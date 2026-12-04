@@ -261,6 +261,12 @@ pub(super) enum Entry {
         workspace: DesktopWorkspace,
         current: bool,
     },
+    /// "New Terminal in …" for one of two or more ready checkouts (legacy
+    /// `commandItems` over `worktreeChoices`); `None` is the primary.
+    NewTerminal {
+        worktree: Option<cate_model::WorktreeId>,
+        label: String,
+    },
     Panel {
         panel: PanelId,
         title: String,
@@ -589,10 +595,19 @@ pub(super) fn sections(
                 .collect()
         })
         .unwrap_or_default();
+    let terminals = document
+        .map(|document| super::canvas::terminal_choices(document, current))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(worktree, label)| Entry::NewTerminal { worktree, label });
     [
         (
             "Commands",
-            commands.into_iter().map(Entry::Command).collect(),
+            commands
+                .into_iter()
+                .map(Entry::Command)
+                .chain(terminals)
+                .collect(),
         ),
         (
             "Workspaces",
@@ -660,7 +675,12 @@ pub(super) fn command_action(command: ShellCommand) -> Box<dyn gpui_kit::Action>
     }
 }
 
-fn item(entry: &Entry, query: Option<&str>, cx: &App) -> CommandItem {
+fn item(
+    entry: &Entry,
+    query: Option<&str>,
+    history: &super::worker::WorkspaceHistory,
+    cx: &App,
+) -> CommandItem {
     let muted = cx.cate().app.text_muted;
     match entry {
         Entry::Command(command) => CommandItem::new()
@@ -670,10 +690,13 @@ fn item(entry: &Entry, query: Option<&str>, cx: &App) -> CommandItem {
             // Confirming dispatches it, so the row shows its shortcut.
             .action(command_action(*command)),
         Entry::Workspace { workspace, current } => {
-            let label = workspace_label(workspace);
+            // Legacy: the workspace's (given) name, its location as detail.
+            let name = history.name(workspace);
+            let location = workspace_label(workspace);
             let current = *current;
             CommandItem::new()
-                .label(label.clone())
+                .label(name.clone())
+                .keywords([location.clone()])
                 .keywords(["workspace", "project"])
                 .child(move |_, _| {
                     div()
@@ -682,7 +705,23 @@ fn item(entry: &Entry, query: Option<&str>, cx: &App) -> CommandItem {
                         .items_center()
                         .gap_2()
                         .child(design::icon(Glyph::FolderOpen))
-                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().child(name.clone()))
+                                .when(location != name, |column| {
+                                    column.child(
+                                        div()
+                                            .truncate()
+                                            .text_size(design::ui_px(11.0))
+                                            .text_color(muted)
+                                            .child(location.clone()),
+                                    )
+                                }),
+                        )
                         .when(current, |row| {
                             row.child(
                                 div()
@@ -727,6 +766,10 @@ fn item(entry: &Entry, query: Option<&str>, cx: &App) -> CommandItem {
                         )
                 })
         }
+        Entry::NewTerminal { label, .. } => CommandItem::new()
+            .label(format!("New Terminal in {label}"))
+            .icon(design::icon(Glyph::Terminal))
+            .keywords(["worktree", "checkout"]),
         Entry::Panel { title, kind, .. } => {
             let title = title.clone();
             let kind = *kind;
@@ -883,9 +926,11 @@ impl WorkspacesView {
             });
         for (label, entries) in &sections {
             command = command.group(
-                CommandGroup::new()
-                    .label(*label)
-                    .items(entries.iter().map(|entry| item(entry, query, cx))),
+                CommandGroup::new().label(*label).items(
+                    entries
+                        .iter()
+                        .map(|entry| item(entry, query, &self.snapshot.history, cx)),
+                ),
             );
         }
         let sections = Rc::new(sections);
@@ -1001,6 +1046,44 @@ mod tests {
 
     fn local(path: &str) -> DesktopWorkspace {
         DesktopWorkspace::Local(PathBuf::from(path))
+    }
+
+    #[test]
+    fn the_palette_offers_a_new_terminal_in_each_checkout_once_two_are_ready() {
+        use cate_model::{Worktree, WorktreeId, WorktreeStatus};
+        let folder = local("/w/repo");
+        let mut document = Document::default();
+        let rows = |document: &Document| -> Vec<(Option<WorktreeId>, String)> {
+            sections(Views::default(), &folder, &[], Some(document))[0]
+                .1
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::NewTerminal { worktree, label } => {
+                        Some((worktree.clone(), label.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(rows(&document).is_empty());
+        let feature = WorktreeId::new("feature").unwrap();
+        document.worktrees.insert(
+            feature.clone(),
+            Worktree {
+                path: "/w/repo-feature".into(),
+                color: "blue".into(),
+                label: Some("feature".into()),
+                pr_number: None,
+                status: WorktreeStatus::Ready,
+            },
+        );
+        assert_eq!(
+            rows(&document),
+            [
+                (None, "repo (primary)".to_owned()),
+                (Some(feature), "feature".to_owned())
+            ]
+        );
     }
 
     #[test]

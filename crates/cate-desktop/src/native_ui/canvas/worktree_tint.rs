@@ -114,15 +114,28 @@ fn worktree_choices(document: &Document, root: Option<&str>) -> Vec<(Option<Work
     choices
 }
 
+/// The workspace folder on its runtime machine, which the primary
+/// worktree's path names; unknown for a direct workspace.
+fn folder_root(folder: &cate_desktop::DesktopWorkspace) -> Option<&str> {
+    match folder {
+        cate_desktop::DesktopWorkspace::Local(path) => path.to_str(),
+        cate_desktop::DesktopWorkspace::Remote { folder, .. } => Some(folder),
+        cate_desktop::DesktopWorkspace::Direct { .. } => None,
+    }
+}
+
+/// The checkouts a new terminal of `folder`'s workspace can start in, for
+/// the palette's "New Terminal in …" rows (legacy `commandItems`).
+pub(in crate::native_ui) fn terminal_choices(
+    document: &Document,
+    folder: &cate_desktop::DesktopWorkspace,
+) -> Vec<(Option<WorktreeId>, String)> {
+    worktree_choices(document, folder_root(folder))
+}
+
 impl WorkspaceCanvas {
-    /// The workspace folder on its runtime machine, which the primary
-    /// worktree's path names; unknown for a direct workspace.
     fn workspace_root(&self) -> Option<&str> {
-        match &self.folder {
-            cate_desktop::DesktopWorkspace::Local(path) => path.to_str(),
-            cate_desktop::DesktopWorkspace::Remote { folder, .. } => Some(folder),
-            cate_desktop::DesktopWorkspace::Direct { .. } => None,
-        }
+        folder_root(&self.folder)
     }
 
     /// The worktree submenu of "New Terminal" (legacy creation menus);

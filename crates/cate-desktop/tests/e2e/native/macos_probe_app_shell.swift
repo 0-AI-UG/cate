@@ -755,7 +755,7 @@ extension MacOSProbeInput {
         try await waitFor(until: deadline, failure: "no second main window showed Welcome") {
             guard ownedWindowIDs(pid: pid).count == 2,
                   let window = focusedWindow(app, pid: pid), !CFEqual(window, first),
-                  attribute(window, kAXTitleAttribute) as? String == "Cate",
+                  (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
                   let open = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Folder"),
                   attribute(open, kAXEnabledAttribute) as? Bool == true else { return nil }
             return window

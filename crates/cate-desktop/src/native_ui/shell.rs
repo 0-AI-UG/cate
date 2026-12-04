@@ -500,7 +500,7 @@ impl WorkspacesView {
                             .truncate()
                             .text_size(ui_px(TEXT_TITLE))
                             .text_color(theme.text_primary)
-                            .child(super::workspace_name(folder)),
+                            .child(self.snapshot.history.name(folder)),
                     )
                     .child(
                         div()
@@ -685,7 +685,7 @@ impl WorkspacesView {
         for (scope, title, glyph) in [
             (
                 Scope::Workspace,
-                super::workspace_name(folder),
+                self.snapshot.history.name(folder),
                 Glyph::FolderOpen,
             ),
             (Scope::Device, "Device".to_owned(), Glyph::Laptop),
@@ -746,7 +746,7 @@ impl WorkspacesView {
         let (scope_title, scope_description) = match page.scope() {
             // Legacy: the name, then where it lives in the description.
             Scope::Workspace => (
-                format!("Workspace: {}", super::workspace_name(folder)),
+                format!("Workspace: {}", self.snapshot.history.name(folder)),
                 format!(
                     "{}. Saved with the workspace. Applies for everyone connected to it.",
                     workspace_label(folder)
@@ -1042,6 +1042,16 @@ impl WorkspacesView {
                     }
                 },
             },
+            Entry::NewTerminal { worktree, .. } => {
+                self.show_canvas(&folder, cx);
+                if let Some((current, canvas)) = &self.canvas
+                    && *current == folder
+                {
+                    canvas.update(cx, |canvas, cx| {
+                        canvas.new_terminal_in(worktree, window, cx)
+                    });
+                }
+            }
             Entry::Workspace { current: true, .. } => {}
             Entry::Workspace { workspace, .. } => self.switch_workspace(workspace, cx),
             Entry::Panel { panel, .. } => self.reveal_panel(&folder, &panel, window, cx),
@@ -1312,6 +1322,7 @@ impl WorkspacesView {
                     "Open Workspaces",
                     "open-workspace",
                     &history.listed,
+                    history,
                     "Close",
                     SavedWorkspaceAction::Close,
                     cx,
@@ -1322,6 +1333,7 @@ impl WorkspacesView {
                     "Recent Workspaces",
                     "recent-workspace",
                     &history.recent,
+                    history,
                     "Forget",
                     SavedWorkspaceAction::Forget,
                     cx,
@@ -1335,6 +1347,7 @@ impl WorkspacesView {
         title: &'static str,
         id: &'static str,
         paths: &[DesktopWorkspace],
+        history: &super::worker::WorkspaceHistory,
         action_label: &'static str,
         action: SavedWorkspaceAction,
         cx: &Context<Self>,
@@ -1347,6 +1360,13 @@ impl WorkspacesView {
             .child(design::section_label(title, cx))
             .children(paths.iter().enumerate().map(|(index, path)| {
                 let label = workspace_label(path);
+                // A renamed workspace shows its name (legacy `entry.name`);
+                // the row's actions keep naming the location.
+                let shown = history
+                    .names
+                    .iter()
+                    .find(|(named, _)| named == path)
+                    .map_or_else(|| label.clone(), |(_, name)| name.clone());
                 let to_open = path.clone();
                 let to_manage = path.clone();
                 div()
@@ -1354,7 +1374,7 @@ impl WorkspacesView {
                     .gap_1()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(bind_button_action(
-                        design::nav_item((id, index), Glyph::Folder, label.clone(), false),
+                        design::nav_item((id, index), Glyph::Folder, shown, false),
                         cx,
                         move |view, _, cx| {
                             view.request(

@@ -1549,7 +1549,7 @@ import Vision
         var nextActivation = clock.now
         func resolve() throws -> (window: AXUIElement, element: AXUIElement)? {
             guard let window = focusedWindow(app, pid: pid),
-                  attribute(window, kAXTitleAttribute) as? String == "Cate",
+                  (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
                   let element = try unique(in: window, pid: pid, role: role, label: label,
                                            expectedValue: expectedValue) else { return nil }
             if role == kAXButtonRole, attribute(element, kAXEnabledAttribute) as? Bool != true { return nil }
@@ -4566,7 +4566,7 @@ import Vision
     static func workspaceWindow(_ app: AXUIElement, pid: Int32) throws
         -> (window: AXUIElement, button: AXUIElement)? {
         guard let window = focusedWindow(app, pid: pid),
-              attribute(window, kAXTitleAttribute) as? String == "Cate",
+              (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
               let button = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Folder"),
               attribute(button, kAXEnabledAttribute) as? Bool == true else { return nil }
         return (window, button)

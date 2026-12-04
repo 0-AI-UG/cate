@@ -33,7 +33,7 @@ extension MacOSProbeInput {
         func nextPageControl() throws -> (AXUIElement, AXUIElement)? {
             // A full page exposes each file button and its nested accessibility nodes.
             guard let window = focusedWindow(app, pid: pid),
-                  attribute(window, kAXTitleAttribute) as? String == "Cate",
+                  (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
                   ownedWindowIDs(pid: pid).count == 1,
                   let element = try unique(in: window, pid: pid, role: kAXButtonRole,
                                            label: "Next Page", nodeBudget: 1024),
@@ -69,7 +69,7 @@ extension MacOSProbeInput {
                 guard ids.count == 1, let id = ids.first,
                       windows.count == 1, let window = windows.first, owns(window, pid: pid),
                       attribute(window, kAXRoleAttribute) as? String == kAXWindowRole,
-                      attribute(window, kAXTitleAttribute) as? String == "Cate",
+                      (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
                       let element = try unique(in: window, pid: pid, role: kAXStaticTextRole,
                                                label: label, nodeBudget: 1024) else { return nil }
                 return (id, window, element)

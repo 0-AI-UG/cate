@@ -337,7 +337,7 @@ struct MacOSWindowProbe {
             if owned.count > 1 {
                 throw ProbeError("the fixture has more than one on-screen main window")
             }
-            if let window = owned.first, windowID != nil || !desktop || window.title == "Cate" {
+            if let window = owned.first, windowID != nil || !desktop || window.title?.hasSuffix("Cate") == true {
                 let filter = SCContentFilter(desktopIndependentWindow: window)
                 let config = SCStreamConfiguration()
                 let size = captureSize(for: window.frame.size, pointPixelScale: CGFloat(filter.pointPixelScale))

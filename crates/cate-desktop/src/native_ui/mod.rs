@@ -490,6 +490,8 @@ struct WorkspacesView {
     update_restart_requested: bool,
     /// "Later" on the update-ready dialog, for this session.
     update_dialog_dismissed: bool,
+    /// The title this window last set (legacy `useWindowTitle`).
+    window_title: String,
     /// "Restart now" from a workspace: restart once the workspace list shows.
     restart_after_back: bool,
     editor: Option<(DesktopWorkspace, u64, Entity<EditorPane>)>,
@@ -789,6 +791,7 @@ impl WorkspacesView {
             app_update,
             update_restart_requested: false,
             update_dialog_dismissed: false,
+            window_title: "Cate".into(),
             restart_after_back: false,
             editor: None,
             editor_drafts,
@@ -1883,6 +1886,11 @@ impl Render for WorkspacesView {
         if shell::shown_page(self.settings_page, self.open_pages()).is_some() {
             self.ensure_settings_search(window, cx);
         }
+        let title = window_title(&self.snapshot);
+        if self.window_title != title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         self.watch_running_threads(cx);
         self.wake_snoozed_threads(cx);
         let sidebar_translucent = sidebar_settings::sync_window_background(
@@ -2626,6 +2634,15 @@ fn workspace_label(workspace: &DesktopWorkspace) -> String {
             "Direct workspace {:02x}{:02x}{:02x}{:02x}",
             scope[0], scope[1], scope[2], scope[3]
         ),
+    }
+}
+
+/// The window title (legacy `useWindowTitle`): the shown workspace's name,
+/// as the sidebar shows it, then the app.
+fn window_title(snapshot: &Snapshot) -> String {
+    match &snapshot.screen {
+        Screen::Workspace { folder, .. } => format!("{} · Cate", snapshot.history.name(folder)),
+        _ => "Cate".into(),
     }
 }
 

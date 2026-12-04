@@ -705,6 +705,17 @@ impl WorkspaceCanvas {
         )
     }
 
+    /// The palette's "New Terminal in …": a new terminal in `worktree`
+    /// (`None` is the primary checkout).
+    pub(in crate::native_ui) fn new_terminal_in(
+        &mut self,
+        worktree: Option<cate_model::WorktreeId>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.create_terminal(Some(worktree), window, cx);
+    }
+
     /// A new terminal; in the picked `worktree` (`Some(None)` is the
     /// primary checkout), else as legacy picks it.
     fn create_terminal(

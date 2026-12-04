@@ -94,6 +94,7 @@ mod window_dock;
 mod worktree_tint;
 mod zoom;
 pub(super) use menu_commands::CanvasCommand;
+pub(super) use worktree_tint::terminal_choices;
 use terminal_find::TerminalFindInput;
 pub(super) use terminal_ime::CompositionReset;
 pub(super) use terminal_links::LinkResolver;

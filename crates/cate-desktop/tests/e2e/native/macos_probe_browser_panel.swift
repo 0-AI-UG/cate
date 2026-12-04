@@ -1176,7 +1176,7 @@ extension MacOSProbeInput {
                   let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
                   windows.count == 1, let window = windows.first, owns(window, pid: pid),
                   attribute(window, kAXRoleAttribute) as? String == kAXWindowRole,
-                  attribute(window, kAXTitleAttribute) as? String == "Cate",
+                  (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
                   expected.map({ CFEqual($0, window) }) ?? true else { return nil }
             let visible = ownedWindowIDs(pid: pid)
             let isFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
@@ -1207,7 +1207,7 @@ extension MacOSProbeInput {
         func ownsExactWindow() -> Bool {
             guard owns(app, pid: pid), owns(window, pid: pid),
                   attribute(window, kAXRoleAttribute) as? String == kAXWindowRole,
-                  attribute(window, kAXTitleAttribute) as? String == "Cate",
+                  (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
                   let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
                   windows.count == 1, let current = windows.first else { return false }
             return CFEqual(current, window)
