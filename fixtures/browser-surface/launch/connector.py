@@ -215,8 +215,22 @@ class Handler(socketserver.StreamRequestHandler):
             if scheme == 3:
                 self.websocket(fixture, route, headers)
             else:
+                body_expected = fixture.expected_bodies.get(route)
+                if body_expected is not None:
+                    length = str(len(body_expected)).encode()
+                    announced = headers.get(b"content-length")
+                    if announced != [length]:
+                        raise ValueError(f"unexpected native Browser body length {announced!r}, expected {length!r}")
+                    if read_exact(self.rfile, len(body_expected)) != body_expected:
+                        raise ValueError("unexpected body in the native Browser fixture")
+                cookie = fixture.required_cookies.get(route)
+                if cookie is not None and headers.get(b"cookie") != [cookie]:
+                    raise ValueError("the private native Browser session cookie was missing")
                 media, body = fixture.page_response(route)
-                cookie_header = fixture.storage_response_header(route, headers) if fixture.storage else b""
+                cookie_header = (
+                    fixture.storage_response_header(route, headers) if fixture.storage
+                    else fixture.response_cookies.get(route, b"")
+                )
                 self.wfile.write(
                     b"HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
                     b"Cache-Control: no-store\r\nConnection: close\r\n%s\r\n%s"
@@ -324,19 +338,20 @@ class Connector:
         self.requests = Counter()
         self.errors = []
         self.request_overrides = {}
-        self.cross_origin = None
+        self.expected_bodies = {}
+        self.required_cookies = {}
+        self.response_cookies = {}
+        self.alternate_ports = {}
         self.history_revisit = None
 
     def port_for(self, route):
-        if self.cross_origin is not None and route == self.cross_origin[0]:
-            return self.cross_origin[1]
-        return self.origin_port
+        return self.alternate_ports.get(route, self.origin_port)
 
     def request_contract(self, route):
         return self.request_overrides.get(route, (b"GET", b"200 OK"))
 
     def url(self, page):
-        return f"http://{self.authority.decode()}{page}"
+        return f"http://{HOST.decode()}:{self.port_for(page.encode())}{page}"
 
     def environment(self):
         environment = {
@@ -385,7 +400,7 @@ class Connector:
             return "version-mismatch"
         if scheme not in self.schemes:
             return "scheme-refused"
-        if port != self.origin_port and (self.cross_origin is None or port != self.cross_origin[1]):
+        if port != self.origin_port and port not in self.alternate_ports.values():
             return "port-refused"
         if host != HOST:
             return "host-refused"

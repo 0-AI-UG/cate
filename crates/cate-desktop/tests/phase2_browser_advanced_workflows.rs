@@ -89,3 +89,8 @@ fn native_clicks_reach_same_origin_and_cross_origin_child_documents() {
 fn native_scrolling_exposes_the_offscreen_link_for_a_real_click() {
     verify_native_workflow("offscreen-link");
 }
+
+#[test]
+fn native_browser_keeps_the_private_shop_session_while_opening_documentation() {
+    verify_native_workflow("shop-and-documentation");
+}

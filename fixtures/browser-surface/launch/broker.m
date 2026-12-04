@@ -937,7 +937,14 @@ static void check_workflow_isolation(int input, int output, mach_port_t endpoint
         sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
                                          "CATE_FIXTURE_WORKFLOW_INITIAL_ACK_FD", false, false);
         click_request(input, output, 1, 32, 32, 0);
-        key_request(input, output, 1, TextKey, "First issue", 0);
+        if (getenv("CATE_FIXTURE_WORKFLOW_SHOP") != NULL) {
+            key_request(input, output, 1, TextKey, "agent@example.test", 0);
+            sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,
+                                             "CATE_FIXTURE_WORKFLOW_EMAIL_ACK_FD", false, false);
+            key_request(input, output, 1, TextKey, "private-fixture-value", 0);
+        } else {
+            key_request(input, output, 1, TextKey, "First issue", 0);
+        }
         if (getenv("CATE_FIXTURE_WORKFLOW_SCROLL_ACK_FD") != NULL) {
             scroll_request(input, output, 1, 32, 2956, 0);
             sequence = wait_for_document_ack(input, output, endpoint, producer, sequence,

@@ -139,6 +139,59 @@ link.addEventListener('click', event => {
 </script>
 """
 
+SIGNED_SHOP = b"""
+<input class="editor" id="email" type="email" aria-label="Email" autocomplete="off">
+<input class="editor" id="password" type="password" aria-label="Password" autocomplete="off" hidden>
+<button class="action" id="shop" type="button">Sign in</button>
+<script>
+const email = document.querySelector('#email');
+const password = document.querySelector('#password');
+const button = document.querySelector('#shop');
+let sessionReady = false;
+email.oninput = () => {
+  if (email.value === 'agent@example.test') {
+    password.hidden = false;
+    password.focus();
+    if (document.activeElement === password) fetch('/shop-email-focused');
+  }
+};
+button.onclick = async () => {
+  button.disabled = true;
+  if (!sessionReady) {
+    const body = new URLSearchParams({email: email.value, password: password.value});
+    const result = await fetch('/signin', {method: 'POST', body});
+    if (result.ok && await result.text() === 'Welcome, automation user') {
+      sessionReady = true;
+      password.value = '';
+      button.textContent = 'Add keyboard to cart';
+      button.disabled = false;
+      fetch('/shop-ready');
+    }
+    return;
+  }
+  const result = await fetch('/cart/add-keyboard', {method: 'POST'});
+  if (result.ok && await result.text() === '1') {
+    document.documentElement.classList.add('changed');
+  }
+};
+</script>
+"""
+
+SIGNED_DOCUMENTATION = b"""
+<input class="editor" aria-label="Search documentation" autocomplete="off">
+<button class="action" type="button">Find documentation</button>
+<script>
+const editor = document.querySelector('.editor');
+document.querySelector('.action').onclick = async () => {
+  if (editor.value !== 'Second issue') return;
+  const result = await fetch('/help-result');
+  if (result.ok && await result.text() === 'Keyboard documentation') {
+    document.documentElement.classList.add('changed');
+  }
+};
+</script>
+"""
+
 MODAL = b"""
 <style>
 #approval{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;
@@ -377,6 +430,11 @@ VARIANTS = {
     "vetoed-checkbox": (VETOED_CHECKBOX, {b"/checkbox-veto-confirmed": b"unchecked"}),
     "failed-post": (FAILED_POST, {b"/missing-api": b"checkout failed 42"}),
     "offscreen-link": (OFFSCREEN_LINK, {b"/offscreen-link-clicked": b"clicked link"}),
+    "shop-and-documentation": (SIGNED_SHOP, {
+        b"/signin": b"Welcome, automation user",
+        b"/cart/add-keyboard": b"1",
+        b"/help-result": b"Keyboard documentation",
+    }),
     "virtual-editor": (VIRTUAL, VIRTUAL_RECEIPTS),
     "rich-editor": (VIRTUAL.replace(
         b'<textarea class="editor" aria-label="Workflow editor"></textarea>',
@@ -397,13 +455,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="browser-advanced-workflows.", dir=target) as private:
         with connector() as routed, ExitStack() as cleanup:
             routed.routes = dict(routed.routes)
-            if variant == "origin-frames":
+            if variant in ("origin-frames", "shop-and-documentation"):
                 second_origin = cleanup.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
                 second_origin.bind(("127.0.0.1", 0))
                 second_port = second_origin.getsockname()[1]
+            if variant == "origin-frames":
                 same_route = b"/same-origin-action"
                 cross_route = b"/cross-origin-action"
-                routed.cross_origin = (cross_route, second_port)
+                routed.alternate_ports[cross_route] = second_port
                 cross = b"http://" + HOST + b":" + str(second_port).encode() + cross_route
                 document = document.replace(b"CROSS_ORIGIN", cross)
                 content_type = b"text/html; charset=utf-8"
@@ -415,6 +474,16 @@ def main():
             other = CONTROL
             if variant == "interleaved-keys":
                 other = SCOPED_KEYS % (b"VWXYZ", b"VWXYZ")
+            if variant == "shop-and-documentation":
+                other = SIGNED_DOCUMENTATION
+                for route in (b"/second", b"/second.css", b"/help-result"):
+                    routed.alternate_ports[route] = second_port
+                for route in (b"/signin", b"/cart/add-keyboard"):
+                    routed.request_overrides[route] = (b"POST", b"200 OK")
+                routed.expected_bodies[b"/signin"] = b"email=agent%40example.test&password=private-fixture-value"
+                cookie = b"cate_fixture_shop=accepted"
+                routed.response_cookies[b"/signin"] = b"Set-Cookie: " + cookie + b"; HttpOnly; SameSite=Lax\r\n"
+                routed.required_cookies[b"/cart/add-keyboard"] = cookie
             for page, html in zip(PAGES, (document, other), strict=True):
                 route = page.encode()
                 media, _ = routed.routes[route]
@@ -434,6 +503,9 @@ def main():
                 gates[b"/frame-first-ready"] = "CATE_FIXTURE_WORKFLOW_INITIAL_ACK_FD"
             if variant == "offscreen-link":
                 gates[b"/offscreen-link-exposed"] = "CATE_FIXTURE_WORKFLOW_SCROLL_ACK_FD"
+            if variant == "shop-and-documentation":
+                gates[b"/shop-email-focused"] = "CATE_FIXTURE_WORKFLOW_EMAIL_ACK_FD"
+                gates[b"/shop-ready"] = "CATE_FIXTURE_WORKFLOW_REPLACEMENT_ACK_FD"
             if gates:
                 readers = {}
                 writers = {}
@@ -449,6 +521,7 @@ def main():
                 page_response = routed.page_response
                 routed.environment = lambda: {
                     **environment(), **{name: str(fd) for name, fd in readers.items()},
+                    **({"CATE_FIXTURE_WORKFLOW_SHOP": "1"} if variant == "shop-and-documentation" else {}),
                 }
                 routed.inherited_fds = lambda: (*inherited(), *readers.values())
 
@@ -466,6 +539,8 @@ def main():
                 print("The private origin served one POST /missing-api with HTTP 404.")
             if variant == "origin-frames":
                 print("The two clicked child documents used distinct private HTTP origins.")
+            if variant == "shop-and-documentation":
+                print("The shop verified the private login and cart cookie, and the other origin served documentation.")
     print(f"Native advanced workflow verified: {variant}")
 
 
