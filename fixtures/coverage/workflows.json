@@ -20029,6 +20029,22 @@
           "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
           "test": "a_legacy_short_code_accepts_uppercase_and_group_separators",
           "gap": "join-parser-does-not-read-legacy-short-code"
+        },
+        {
+          "source": {
+            "line": 256,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "pinned_direct_requires_a_device_hello_and_closes_other_openings"
+        },
+        {
+          "source": {
+            "line": 264,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "pinned_direct_requires_a_device_hello_and_closes_other_openings"
         }
       ],
       "targets": [
@@ -20245,6 +20261,15 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
           "test": "a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_saved_record"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
+          "test": "an_unreachable_same_network_invitation_explains_anywhere_sharing",
+          "gap": "unreachable-pairing-does-not-explain-anywhere-sharing"
         }
       ],
       "targets": [
@@ -27753,6 +27778,15 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
           "test": "native_setup_login_refuses_missing_and_broken_executables_then_starts_a_retry"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_discovery.rs",
+          "test": "native_codex_setup_enables_the_selected_workspace_hook_integration",
+          "gap": "native-agent-setup-does-not-enable-hooks"
         }
       ],
       "targets": [
@@ -39411,6 +39445,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/presence_test.rs",
           "test": "workspace_presence_shares_exact_focus_and_retires_old_attachments"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
+          "test": "the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
+          "test": "the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace"
         }
       ],
       "targets": [
@@ -47637,6 +47687,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
           "test": "the_native_terminal_pastes_the_local_path_and_the_imported_copy_into_a_live_pty"
+        },
+        {
+          "source": {
+            "line": 238,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_workspace"
         }
       ],
       "targets": [
