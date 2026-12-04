@@ -1049,6 +1049,75 @@ mod tests {
     }
 
     #[test]
+    fn review_source_names_distinguish_selected_and_closed_generations_of_the_same_panel() {
+        use super::super::review_session::ReviewSource;
+        use cate_protocol::{
+            agent_rpc::EditCoverage, file_rpc::FilePath, repository_rpc::ChangedFile,
+        };
+
+        let live = SessionId {
+            epoch: EpochId::new("review-source-labels").unwrap(),
+            panel: PanelId::new("authentication").unwrap(),
+            generation: 2,
+        };
+        let closed = SessionId {
+            generation: 1,
+            ..live.clone()
+        };
+        let edit = |id, source: SessionId| RecordedEdit {
+            id,
+            source,
+            provider: AgentProvider::Codex,
+            conversation: "Implement authentication".into(),
+            turn: None,
+            pull_request: None,
+            matching_commit: None,
+            files: vec![EditFile {
+                changed: ChangedFile {
+                    path: FilePath::Utf8("src/auth.rs".into()),
+                    previous_path: None,
+                    kind: ChangeKind::Modified,
+                },
+                coverage: EditCoverage::Fragment,
+            }],
+        };
+        let selected = edit(2, live.clone());
+        let earlier = edit(1, closed.clone());
+        let mut screen = ReviewScreen::idle(true);
+        screen.source = Some(live.clone());
+        screen.sources = Arc::new(vec![
+            ReviewSource {
+                id: closed,
+                label: "Earlier session".into(),
+            },
+            ReviewSource {
+                id: live,
+                label: "Implement auth".into(),
+            },
+        ]);
+
+        let selected_label = source_label(&screen, &selected);
+        let earlier_label = source_label(&screen, &earlier);
+        assert_eq!(selected_label, "Implement auth");
+        assert_eq!(earlier_label, "Earlier session");
+        assert!(file_matches(
+            Some("implement auth"),
+            &selected.files[0],
+            selected_label
+        ));
+        assert!(!file_matches(
+            Some("earlier session"),
+            &selected.files[0],
+            selected_label
+        ));
+        assert!(file_matches(
+            Some("earlier session"),
+            &earlier.files[0],
+            earlier_label
+        ));
+    }
+
+    #[test]
     fn review_display_defaults_and_toggles_like_legacy() {
         let display = ReviewDisplay::default();
         assert!(!display.split && display.word_diff && !display.wrap);
