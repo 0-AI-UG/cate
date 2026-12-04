@@ -16,6 +16,9 @@ mod phase2_desktop_files_git_decoration;
 #[path = "phase2_desktop_editor_view.rs"]
 mod phase2_desktop_editor_view;
 
+#[path = "phase2_desktop_files_tree_state.rs"]
+mod phase2_desktop_files_tree_state;
+
 #[path = "phase2_desktop_worktree_loading.rs"]
 mod phase2_desktop_worktree_loading;
 
