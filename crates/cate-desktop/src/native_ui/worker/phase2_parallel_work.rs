@@ -3,6 +3,9 @@ use crate::native_ui::repository::worktrees::WorktreeView;
 use cate_protocol::repository_rpc::{LinkedCheckout, LinkedWorktree, WorktreeArchiveState};
 use std::future::Future;
 
+#[path = "phase2_worktree_merge_review.rs"]
+mod phase2_worktree_merge_review;
+
 struct RepositoryWorker {
     project: PathBuf,
     requests: mpsc::Sender<Request>,
