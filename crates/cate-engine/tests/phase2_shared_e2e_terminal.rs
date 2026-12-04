@@ -1431,3 +1431,99 @@ async fn forty_eight_canvas_terminal_jobs_can_enter_alternate_screen_concurrentl
         "the native overscan workload requires 48 concurrent PTYs"
     );
 }
+
+#[tokio::test]
+async fn live_pty_link_frames_keep_every_hyperlink_cell_and_resolve_the_local_path_at_both_widths()
+{
+    const URL: &str = "https://example.com/docs?q=42";
+    const LABEL: &str = "Read full guide";
+    const FILE_PATH: &str = "src/parts/linkTarget.ts";
+    const FILE_TEXT: &str = "src/parts/linkTarget.ts:42:7";
+    let mut fixture = SharedTerminal::start().await;
+    fs::create_dir_all(fixture.workspace.join("src/parts")).unwrap();
+    fs::write(fixture.workspace.join(FILE_PATH), "export {}\n").unwrap();
+
+    for columns in [50, 80] {
+        let size = Size {
+            rows: 30,
+            cols: columns,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let resize = fixture.a.resize_terminal(fixture.terminal, size).unwrap();
+        timeout(WAIT, async {
+            loop {
+                if let Some(result) = fixture.a.take_terminal_result()
+                    && result.intent == resize
+                {
+                    assert!(result.result.is_ok());
+                    break;
+                }
+                fixture.a.step().await.unwrap();
+            }
+        })
+        .await
+        .expect("fixture terminal did not acknowledge the resize");
+
+        let output = format!(
+            "printf '\\033[H\\033[2J\\033]8;;{URL}\\033\\\\{LABEL}\\033]8;;\\033\\\\\\n{FILE_TEXT}\\n'; echo LINK-'SETTLED'\r"
+        );
+        raw_input(&mut fixture.a, fixture.terminal, output.as_bytes()).await;
+        let cursor = wait_screen(&mut fixture.a, fixture.a_screen, "LINK-SETTLED").await;
+        let frame = fixture
+            .a
+            .session()
+            .screens()
+            .frame(fixture.a_screen)
+            .unwrap();
+        assert_eq!(frame.size.cols, columns);
+        let rows: Vec<_> = frame.cells.chunks_exact(usize::from(columns)).collect();
+        let label_row = rows
+            .iter()
+            .find(|row| {
+                row.iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<String>()
+                    .trim_end()
+                    == LABEL
+            })
+            .expect("OSC 8 label must remain on one displayed row");
+        for (index, cell) in label_row[..LABEL.len()].iter().enumerate() {
+            let link = cell
+                .link
+                .expect("every label cell must keep the OSC 8 target");
+            assert_eq!(
+                frame.metadata.links[usize::from(link)].uri,
+                URL,
+                "cell {index}"
+            );
+        }
+        assert!(rows.iter().any(|row| {
+            row.iter()
+                .map(|cell| cell.text.as_str())
+                .collect::<String>()
+                .trim_end()
+                == FILE_TEXT
+        }));
+
+        let reply = fixture
+            .a
+            .resolve_terminal_link(&terminal::TerminalLinkRequest {
+                epoch: cursor.epoch,
+                terminal: cursor.terminal,
+                path: FILE_PATH.into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            reply.file,
+            Some(cate_protocol::file_rpc::FilePath::Utf8(FILE_PATH.into()))
+        );
+        assert!(reply.checkout.is_none());
+        println!(
+            "{columns} columns retained {} OSC 8 cells and exact file location text",
+            LABEL.len()
+        );
+    }
+    fixture.finish().await;
+}
