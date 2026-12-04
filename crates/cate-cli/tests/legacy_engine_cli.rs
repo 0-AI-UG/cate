@@ -763,10 +763,14 @@ mod caller {
         );
     }
 
-    fn browser_snapshot_output(fixture: &Endpoint, text: String) -> Output {
+    fn browser_page_output(
+        fixture: &Endpoint,
+        command: &str,
+        action: cate_protocol::browser_data_rpc::PageAction,
+        result: cate_protocol::browser_data_rpc::PageResult,
+    ) -> Output {
         use cate_model::{EpochId, PanelKind};
         use cate_protocol::{
-            browser_data_rpc::{PageAction, PageResult},
             external_api::{
                 ApiPanel, BrowserDrive, BrowserDriveOutcome, BrowserDriveReply,
                 BrowserDriveRequest, TargetSource,
@@ -775,7 +779,7 @@ mod caller {
             terminal_rpc::SessionId,
         };
 
-        let epoch = EpochId::new("cli-snapshot").unwrap();
+        let epoch = EpochId::new("cli-page-output").unwrap();
         let reply = BrowserDriveReply {
             caller: SessionId {
                 epoch: epoch.clone(),
@@ -793,22 +797,33 @@ mod caller {
                 source: TargetSource::Unique,
                 tab: 4,
                 navigation: 9,
-                result: Some(PageResult::Text { text }),
+                result: Some(result),
             },
         };
         exchange_in_fixture::<BrowserDrive>(
             fixture,
-            &["browser", "snapshot"],
+            &["browser", command],
             &[],
             None,
             &BrowserDriveRequest {
                 target: None,
-                action: PageAction::Snapshot {
-                    element: None,
-                    baseline: None,
-                },
+                action,
             },
             BrowserDrive::reply(&reply).unwrap(),
+        )
+    }
+
+    fn browser_snapshot_output(fixture: &Endpoint, text: String) -> Output {
+        use cate_protocol::browser_data_rpc::{PageAction, PageResult};
+
+        browser_page_output(
+            fixture,
+            "snapshot",
+            PageAction::Snapshot {
+                element: None,
+                baseline: None,
+            },
+            PageResult::Text { text },
         )
     }
 
@@ -853,6 +868,38 @@ mod caller {
         let file = PathBuf::from(notice).canonicalize().unwrap();
         assert!(file.starts_with(fixture.0.canonicalize().unwrap()));
         assert_eq!(fs::read_to_string(file).unwrap(), tree);
+    }
+
+    #[test]
+    fn native_browser_screenshot_writes_typed_png_bytes_to_the_reported_file() {
+        use cate_protocol::browser_data_rpc::{PageAction, PageImageFormat, PageResult};
+
+        // An opaque blue, one-pixel RGBA PNG.
+        let png = [
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0x70, 0x68, 0xf8, 0xff, 0x1f, 0x00, 0x05, 0x82, 0x02, 0xbf, 0xe3, 0xae,
+            0x7e, 0x51, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let fixture = Endpoint::new();
+        let output = browser_page_output(
+            &fixture,
+            "screenshot",
+            PageAction::Screenshot,
+            PageResult::image(PageImageFormat::Png, 1, 1, &png).unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stderr.is_empty());
+        let printed = stdout(&output);
+        let path = printed
+            .trim_end()
+            .strip_prefix("screenshot 1x1 saved to ")
+            .expect("screenshot output names the file and dimensions");
+        let file = PathBuf::from(path).canonicalize().unwrap();
+        assert!(file.starts_with(fixture.0.canonicalize().unwrap()));
+        assert_eq!(file.extension().unwrap(), "png");
+        assert_eq!(fs::read(file).unwrap(), png);
     }
 
     fn browser_drive_refusal(

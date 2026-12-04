@@ -7904,6 +7904,14 @@
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
           "test": "native_browser_snapshot_bounds_long_stdout_and_reports_a_full_text_file",
           "gap": "cli-browser-snapshot-does-not-spill-long-output"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_screenshot_writes_typed_png_bytes_to_the_reported_file"
         }
       ],
       "targets": [
@@ -44779,6 +44787,15 @@
           "path": "xtask/tests/phase4_canvas_connection_layer.rs",
           "test": "mounted_relation_flow_retains_sender_color_and_distinguishes_terminal_roots",
           "gap": "canvas-relation-distinct-terminal-flow-colors"
+        },
+        {
+          "source": {
+            "line": 164,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
+          "test": "mounting_a_workspace_with_relations_disabled_hides_its_declared_relation_chips",
+          "gap": "canvas-disabled-workspace-relation-chips"
         }
       ],
       "targets": [
@@ -46152,6 +46169,15 @@
             "column": 3
           },
           "exclusion": "This helper compares IDs on the retired Electron renderer drag-end relay. The native desktop runs without Electron (docs/rust-rewrite.md#technology-policy). Cross-window gesture cancellation and a stale completion during a subsequent native drag remain tracked separately in this workflow."
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
+          "test": "signed_cross_window_terminal_drag_survives_an_unrelated_button_release",
+          "gap": "signed-cross-window-unrelated-button-release"
         }
       ],
       "targets": [
@@ -50374,6 +50400,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_editor_image_session.rs",
           "test": "native_editor_buffers_markdown_and_previews_png_without_a_text_buffer"
+        },
+        {
+          "source": {
+            "line": 82,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_capture.rs",
+          "test": "mounted_markdown_omits_copy_when_the_desktop_has_no_clipboard_capability",
+          "gap": "markdown-copy-control-without-clipboard-capability"
         }
       ],
       "targets": [
