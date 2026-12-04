@@ -332,3 +332,64 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
         );
     }
 }
+
+#[test]
+#[ignore = "gap: canvas-offscreen-browser-projection"]
+fn a_canvas_browser_remains_projected_when_panned_beyond_the_margin() {
+    use cate_model::{Batch, CanvasId, Operation, Panel, PanelKind, PlacementTarget, WindowId};
+
+    let canvas_id = CanvasId::new("canvas").unwrap();
+    let mut document = Document::default();
+    let panel = |kind, title: &str, canvas| Panel {
+        kind,
+        title: title.into(),
+        canvas,
+        worktree: None,
+        fields: Default::default(),
+    };
+    let mut operations = vec![Operation::CreatePanel {
+        id: PanelId::new("canvas-owner").unwrap(),
+        panel: panel(PanelKind::Canvas, "Canvas", Some(canvas_id.clone())),
+        target: PlacementTarget::Window {
+            window: WindowId::main(),
+            stack: DockId::new("main").unwrap(),
+        },
+    }];
+    for (name, kind, x) in [
+        ("browser", PanelKind::Browser, 7000.0),
+        ("ordinary", PanelKind::Editor, 8000.0),
+    ] {
+        operations.push(Operation::CreatePanel {
+            id: PanelId::new(name).unwrap(),
+            panel: panel(kind, name, None),
+            target: PlacementTarget::CanvasNode {
+                canvas: canvas_id.clone(),
+                node: NodeId::new(name).unwrap(),
+                stack: DockId::new(name).unwrap(),
+                rect: rect(x, 0.0, 200.0, 200.0),
+            },
+        });
+    }
+    document
+        .apply_batch(
+            &Batch {
+                operations,
+                discard: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    let canvas = &document.canvases[&canvas_id];
+    let projected = |viewport: CanvasViewport| {
+        viewport
+            .projected_node_rects(canvas, |_| None)
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>()
+    };
+    let before = CanvasViewport::new(point(6900.0, 0.0), 0.5, 1000.0, 800.0).unwrap();
+    assert_eq!(projected(before), ["browser", "ordinary"]);
+    let after = before.pan_by(point(3450.0, 0.0)).unwrap();
+    let offscreen = projected(after);
+    assert!(!offscreen.contains(&"ordinary"));
+    assert_eq!(offscreen, ["browser"]);
+}
