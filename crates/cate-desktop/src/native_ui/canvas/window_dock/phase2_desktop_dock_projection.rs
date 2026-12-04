@@ -190,3 +190,70 @@ fn one_hundred_editors_and_a_terminal_keep_exact_visible_docks_through_120_zoom_
         "120 zoom steps retained the terminal and produced these projected dock counts: {counts:?}"
     );
 }
+
+#[test]
+fn a_removed_maximized_stack_projects_the_surviving_dock_instead_of_an_empty_window() {
+    use cate_model::{Batch, Document, Operation, Panel, PanelKind, Window, WindowId};
+
+    let left = DockId::new("left").unwrap();
+    let right = DockId::new("right").unwrap();
+    let removed = PanelId::new("terminal-a").unwrap();
+    let retained = PanelId::new("terminal-b").unwrap();
+    let main = WindowId::main();
+    let panel = |title: &str| Panel {
+        title: title.into(),
+        kind: PanelKind::Surface,
+        fields: Default::default(),
+        canvas: None,
+        worktree: None,
+    };
+    let mut document = Document {
+        panels: [
+            (removed.clone(), panel("Left")),
+            (retained.clone(), panel("Right")),
+        ]
+        .into(),
+        windows: [(
+            main.clone(),
+            Window {
+                dock: Some(split_dock()),
+            },
+        )]
+        .into(),
+        ..Document::default()
+    };
+    let full = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1040.0,
+        height: 700.0,
+    };
+    let frames = window_stack_frames(
+        document.windows[&main].dock.as_ref().unwrap(),
+        full,
+        None,
+        Some(&left),
+    );
+    assert_eq!(frames.stacks.len(), 1);
+    assert_eq!(frames.stacks[0].panels, [removed.clone()]);
+
+    document
+        .apply_batch(
+            &Batch {
+                operations: vec![Operation::RemovePanel { id: removed }],
+                discard: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    let surviving = document.windows[&main].dock.as_ref().unwrap();
+    let stale_maximize = window_stack_frames(surviving, full, None, Some(&left));
+    let regular = window_stack_frames(surviving, full, None, None);
+    assert_eq!(stale_maximize.stacks, regular.stacks);
+    assert_eq!(stale_maximize.handles, regular.handles);
+    assert_eq!(stale_maximize.stacks.len(), 1);
+    assert_eq!(stale_maximize.stacks[0].stack, &right);
+    assert_eq!(stale_maximize.stacks[0].panels, [retained]);
+    assert_eq!(stale_maximize.stacks[0].rect, full);
+    assert!(stale_maximize.handles.is_empty());
+}
