@@ -6,6 +6,14 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Canvas and layout lane B (2026-12-04). Choosing a connected relation
+  pair again edits it in place and undo restores it; custom labels are
+  trimmed and a blank one refused; terminals store a relation context mode
+  (e30da00c). Edits naming a vanished target fail with
+  `DocumentError::Gone` (106bcfb3). Reveal shows dock tabs and raises
+  detached windows (29c8b190); an unviewed canvas starts at 100%
+  (ae051c94); a canvas tab closes after the legacy Move/Delete question
+  (9f0a429e, `canvas_close` and `tab_menu` tests).
 - Browser lane D round 6 (2026-12-04, protocol compatibility 232). The
   yanked `pin-project-lite` 0.2.17 is repinned to 0.2.19 in the workspace
   lock (015413fd) and, as a declared step after the v4 composition matches,
