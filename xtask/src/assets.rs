@@ -183,6 +183,10 @@ fn collect_test_declarations(
                                     | "command_t_creates_a_terminal_only_on_the_active_secondary_canvas"
                             )
                             | (
+                                "xtask/tests/phase3_provider_settings.rs",
+                                "mounted_providers_keep_seven_compact_hook_control_groups"
+                            )
+                            | (
                                 "xtask/tests/phase2_desktop_relations.rs",
                                 "focused_canvas_node_exposes_a_grip_for_its_shown_panel"
                             )
@@ -689,6 +693,10 @@ mod tests {
         let pi_reload =
             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit";
         let additional_native_tests = [
+            (
+                "xtask/tests/phase3_provider_settings.rs",
+                "mounted_providers_keep_seven_compact_hook_control_groups",
+            ),
             (
                 "xtask/tests/phase3_active_canvas_shortcut.rs",
                 "returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position",

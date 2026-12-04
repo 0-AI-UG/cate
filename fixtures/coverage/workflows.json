@@ -51166,6 +51166,14 @@
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
           "test": "providers_report_a_real_hook_policy_inspection_failure",
           "gap": "native-agent-hook-inspection-error-notice"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "xtask/tests/phase3_provider_settings.rs",
+          "test": "mounted_providers_keep_seven_compact_hook_control_groups"
         }
       ],
       "targets": [
