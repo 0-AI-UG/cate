@@ -353,3 +353,145 @@ async fn a_different_executable_at_the_verified_pid_retires_provider_presence() 
         observation.after_exec.map(|entry| entry.status),
     );
 }
+
+#[tokio::test]
+#[ignore = "spawned only inside a disposable explicitly launched command"]
+async fn unregistered_presence_hook_child() {
+    timeout(Duration::from_secs(8), async {
+        let (mut read, mut write) = hook_peer().await;
+        for (index, (provider, pid)) in [
+            ("claude-code", serde_json::json!(std::process::id())),
+            ("invented-provider", serde_json::json!(std::process::id())),
+            ("claude-code", serde_json::Value::Null),
+            ("claude-code", serde_json::json!(0)),
+            ("claude-code", serde_json::json!(-40)),
+            ("claude-code", serde_json::json!(40.5)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let payload = serde_json::json!({
+                "hook_event_name": "UserPromptSubmit",
+                "session_id": "c0ef7122-5d5c-481e-9387-568fe3731bcc",
+                "cwd": std::env::current_dir().unwrap(),
+                "agentId": provider,
+                "ppid": pid,
+            });
+            assert!(matches!(
+                rpc_reply::<api::ReportAgentHook>(
+                    &mut read,
+                    &mut write,
+                    index as u64 + 1,
+                    &api::AgentHookReport {
+                        payload: payload.as_object().unwrap().clone(),
+                    },
+                )
+                .await,
+                Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
+            ));
+        }
+        fs::write("unregistered-hook-refused", b"").unwrap();
+        wait_for_file(Path::new("unregistered-command-can-exit")).await;
+    })
+    .await
+    .expect("unregistered command's private hook requests did not settle");
+}
+
+#[tokio::test]
+async fn a_command_with_provider_filename_cannot_register_agent_presence() {
+    timeout(Duration::from_secs(20), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        let home = root.join("home");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&home).unwrap();
+        let claude = root.join(AgentProvider::ClaudeCode.definition().executable);
+        script(
+            &claude,
+            r#"
+exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::unregistered_presence_hook_child
+"#,
+        );
+        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
+        let mut runtime = config
+            .start_local_terminals_with_shell(shell(home))
+            .await
+            .unwrap();
+        runtime
+            .configure_agent_launches(BTreeMap::from([(
+                AgentProvider::ClaudeCode,
+                AgentLaunchProfile {
+                    executable: claude.clone(),
+                    environment: BTreeMap::new(),
+                    hook_bridge: None,
+                },
+            )]))
+            .unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        let panel = PanelId::new("unregistered-provider-command").unwrap();
+        add_terminal(runtime.document_handle(), &panel, 1, None).await;
+
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let (read, write) = owner_peer(&config).await;
+        let mut peer = ActivityPeer {
+            read,
+            write,
+            next_request: 1,
+        };
+        let empty = peer.request::<agent::Activity>(&()).await;
+        assert!(empty.entries.is_empty());
+        let session = peer
+            .request::<terminal::Sessions>(&())
+            .await
+            .sessions
+            .remove(0)
+            .id;
+        assert_eq!(session.panel, panel);
+        let options = shell_request(session.clone());
+        let request = terminal::LaunchRequest {
+            session: session.clone(),
+            operation: 1,
+            program: FilePath::Utf8(claude.to_str().unwrap().into()),
+            args: Vec::new(),
+            environment: BTreeMap::from([(
+                "CATE_AGENT_FIXTURE".into(),
+                std::env::current_exe().unwrap().to_str().unwrap().into(),
+            )]),
+            size: options.size,
+            history_lines: options.history_lines,
+            palette: options.palette,
+        };
+        let reply = peer.request::<terminal::Launch>(&request).await;
+        let LaunchOutcome::Started { terminal } = reply.outcome else {
+            panic!("private command did not start: {:?}", reply.outcome);
+        };
+        assert_eq!(reply.session, session);
+        wait_for_file(&workspace.join("unregistered-hook-refused")).await;
+        let live = peer
+            .request::<terminal::Sessions>(&())
+            .await
+            .sessions
+            .remove(0);
+        assert_eq!(live.id, session);
+        assert_eq!(live.terminal, Some(terminal));
+        assert_eq!(live.state, terminal::SessionState::Running);
+        assert_eq!(peer.request::<agent::Activity>(&()).await, empty);
+        fs::write(workspace.join("unregistered-command-can-exit"), b"").unwrap();
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("private native command did not prove that provider presence remained absent");
+}
