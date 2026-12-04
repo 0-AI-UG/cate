@@ -401,6 +401,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
           "test": "signed_native_checkbox_activation_keeps_the_unchecked_state_after_a_veto"
+        },
+        {
+          "source": {
+            "line": 99,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "repeated_native_snapshots_keep_the_scrolled_section_on_one_document"
         }
       ],
       "targets": [],
@@ -28645,6 +28653,14 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_lifecycle.rs",
           "test": "a_native_agent_can_replace_an_idle_live_shell_but_leaves_a_busy_shell_alone",
           "gap": "native-agent-start-cannot-reuse-an-idle-live-shell"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
+          "test": "a_failed_codex_resume_spawn_keeps_the_exited_terminal_available_for_retry"
         }
       ],
       "targets": [
@@ -36096,6 +36112,14 @@
           },
           "path": "crates/cate-desktop/src/browser/page_connector.rs",
           "test": "page_connector_rejects_untyped_or_injected_authorities"
+        },
+        {
+          "source": {
+            "line": 169,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "a_non_loopback_request_keeps_its_http_authority_and_pins_the_checked_address"
         }
       ],
       "targets": [
