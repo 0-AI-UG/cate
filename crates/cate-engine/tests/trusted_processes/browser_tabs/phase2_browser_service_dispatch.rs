@@ -1,5 +1,7 @@
 use super::*;
-use cate_model::{Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget};
+use cate_model::{
+    Batch, BrowserTabOperation, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+};
 use cate_protocol::{
     DocumentRpcResult, Message, Reply, RpcErrorCode, RpcMethod,
     browser_data_rpc::{PageAction, PageKeyName},
@@ -132,6 +134,131 @@ fn an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods() {
         }
 
         drop((caller, peer));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords() {
+    run(async {
+        let (fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut owner = ScreenPeer::open(&config, Some(101), false).await;
+        create_caller_panels(&mut owner, &epoch, &["passwords-caller"]).await;
+        let browser = PanelId::new("passwords-browser").unwrap();
+        let web = "http://127.0.0.1:4173/original";
+        let passwords = "chrome://password-manager/passwords";
+        let created = panel_change(
+            &mut owner,
+            &epoch,
+            2,
+            1,
+            Batch {
+                operations: vec![
+                    Operation::CreatePanel {
+                        id: browser.clone(),
+                        panel: Panel {
+                            kind: PanelKind::Browser,
+                            title: "Browser".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: Default::default(),
+                        },
+                        target: PlacementTarget::Tab {
+                            stack: DockId::new("main").unwrap(),
+                            index: 1,
+                        },
+                    },
+                    Operation::EditBrowser {
+                        id: browser.clone(),
+                        operation: BrowserTabOperation::Navigate {
+                            tab: 1,
+                            expected_navigation: 0,
+                            url: web.into(),
+                        },
+                    },
+                    Operation::EditBrowser {
+                        id: browser.clone(),
+                        operation: BrowserTabOperation::Open {
+                            url: Some(passwords.into()),
+                        },
+                    },
+                ],
+                discard: Default::default(),
+            },
+        )
+        .await;
+        assert!(matches!(created, DocumentRpcResult::Value(_)));
+
+        let session = session_catalog(&mut owner).await.sessions.remove(0).id;
+        let marker = fixture.root().join("passwords-caller");
+        caller_wire_launch(&mut owner, session.clone(), &marker).await;
+        let token = captured_caller(&marker, &config).await;
+        let mut policy = CliPolicy::default();
+        policy.enabled = true;
+        policy.browser.read = true;
+        policy.browser.control = true;
+        assert!(matches!(
+            change_cli(&mut owner, &policy).await,
+            Reply::Ok(_)
+        ));
+        let mut caller = caller_peer(&config, token, false).await;
+        let target = Some(browser.as_str().to_owned());
+        let listing = api::BrowserTabsRequest {
+            target: target.clone(),
+        };
+        let Reply::Ok(value) = caller_terminal::<api::BrowserTabs>(&mut caller, &listing).await
+        else {
+            panic!("the caller could not list the owner-opened tab");
+        };
+        let listed = api::BrowserTabs::decode_output(value).unwrap();
+        assert_eq!(listed.caller, session);
+        assert!(matches!(
+            listed.outcome,
+            api::BrowserTabsOutcome::Listed { panel, active_tab: 2, tabs, .. }
+                if panel.id == browser
+                    && tabs.iter().map(|tab| (tab.id, tab.url.as_str())).eq([(1, web), (2, passwords)])
+        ));
+
+        let drive = api::BrowserDriveRequest {
+            target: target.clone(),
+            action: PageAction::Reload,
+        };
+        let Reply::Ok(value) = caller_terminal::<api::BrowserDrive>(&mut caller, &drive).await
+        else {
+            panic!("expected a scoped reply for the page operation on Passwords");
+        };
+        let reply = api::BrowserDrive::decode_output(value).unwrap();
+        assert!(reply.matches(&drive));
+        assert!(matches!(reply.outcome,
+            api::BrowserDriveOutcome::Refused { panel, tab: 2, reason: api::BrowserDriveRefusal::NoDriver }
+                if panel.id == browser
+        ));
+
+        let select = api::BrowserEditRequest {
+            target,
+            action: api::BrowserEditAction::SelectTab { tab: 1 },
+        };
+        let Reply::Ok(value) = caller_terminal::<api::BrowserEdit>(&mut caller, &select).await
+        else {
+            panic!("the caller could not reselect the original web tab");
+        };
+        let selected = api::BrowserEdit::decode_output(value).unwrap();
+        assert!(selected.matches(&select));
+        assert!(matches!(
+            selected.outcome,
+            api::BrowserEditOutcome::Applied { panel, active_tab: 1, tabs, .. }
+                if panel.id == browser
+                    && tabs.iter().map(|tab| (tab.id, tab.url.as_str())).eq([(1, web), (2, passwords)])
+        ));
+        drop((caller, owner));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
     });
