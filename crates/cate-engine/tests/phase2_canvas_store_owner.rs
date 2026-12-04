@@ -2,7 +2,7 @@
 
 use cate_client::{DocumentConnectionState, LayoutHistoryDirection};
 use cate_desktop::{
-    CanvasArrangement, CanvasViewport, LocalDocumentSession, LocalReconnectSession,
+    CanvasArrangement, CanvasDirection, CanvasViewport, LocalDocumentSession, LocalReconnectSession,
 };
 use cate_engine::{EngineConfig, PanelDocumentGuard};
 use cate_model::{
@@ -457,6 +457,63 @@ async fn a_numbered_free_placement_moves_the_existing_panel_once_and_preserves_n
     assert_eq!(tracked(&workspace.viewer).document, before.document);
     println!(
         "production candidate 1 moved the exact existing dock panel in one guarded revision without overlap; undo restored the dock placement"
+    );
+    workspace.finish().await;
+}
+
+#[tokio::test]
+async fn removing_the_only_panel_retires_its_canvas_node_on_both_clients() {
+    let mut workspace = Workspace::start().await;
+    let before = tracked(&workspace.viewer).clone();
+    let scene = scene();
+    let panel = PanelId::new("m-second").unwrap();
+    let node = NodeId::new("m-second").unwrap();
+    assert!(matches!(
+        &before.document.placements().unwrap()[&panel],
+        Placement::Canvas { node: placed, .. } if placed == &node
+    ));
+    let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1000.0, 800.0).unwrap();
+    assert!(
+        viewport
+            .visible_nodes(&before.document.canvases[&scene])
+            .any(|(id, _)| id == &node)
+    );
+
+    workspace
+        .submit(vec![Operation::RemovePanel { id: panel.clone() }])
+        .await;
+
+    let after = tracked(&workspace.viewer);
+    assert_eq!(after.sequence, before.sequence + 1);
+    assert!(!after.document.panels.contains_key(&panel));
+    assert!(!after.document.placements().unwrap().contains_key(&panel));
+    let visible = viewport
+        .visible_nodes(&after.document.canvases[&scene])
+        .collect::<Vec<_>>();
+    assert_eq!(visible.len(), 2);
+    for (id, survivor) in visible {
+        assert_ne!(id, &node);
+        assert_eq!(survivor, &before.document.canvases[&scene].nodes[id]);
+    }
+    workspace.finish().await;
+}
+
+#[tokio::test]
+async fn canvas_arrows_find_the_neighbor_and_return_from_the_new_selection() {
+    let workspace = Workspace::start().await;
+    let snapshot = tracked(&workspace.viewer);
+    let canvas = &snapshot.document.canvases[&scene()];
+    let first = NodeId::new("z-first").unwrap();
+    let second = NodeId::new("m-second").unwrap();
+    let third = NodeId::new("a-third").unwrap();
+    let viewport = CanvasViewport::new(Point { x: 23.0, y: -16.0 }, 1.4, 500.0, 800.0).unwrap();
+    assert!(viewport.visible_nodes(canvas).all(|(id, _)| id != &second));
+
+    let right = viewport.node_in_direction(canvas, Some(&first), None, CanvasDirection::Right);
+    assert_eq!(right, Some(&second));
+    assert_eq!(
+        viewport.node_in_direction(canvas, right, Some(&third), CanvasDirection::Left),
+        Some(&first)
     );
     workspace.finish().await;
 }
