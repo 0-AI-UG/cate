@@ -689,18 +689,41 @@ mod tests {
             (&BROWSER_DEFINITION, Glyph::Globe),
             (&CANVAS_DEFINITION, Glyph::LayoutDashboard),
             (&REVIEW_DEFINITION, Glyph::GitCompare),
+            (&SURFACE_DEFINITION, Glyph::Plus),
         ];
         let choices = creatable_surfaces(false, true);
-        assert_eq!(choices.len(), fixtures.len());
-        for (choice, (definition, glyph)) in choices.into_iter().zip(fixtures) {
+        assert_eq!(choices.len() + 1, fixtures.len());
+        for (choice, (definition, glyph)) in choices
+            .into_iter()
+            .chain([&SURFACE_DEFINITION])
+            .zip(fixtures)
+        {
             assert!(std::ptr::eq(choice, definition), "{}", definition.label);
             assert_eq!(kind_glyph(choice.kind), glyph);
             let record = fresh_panel(choice, None).unwrap();
-            assert_eq!(record.kind, definition.kind);
             assert_eq!(record.title, definition.default_title);
+            let mut stored = serde_json::to_value(&record).unwrap();
+            let restored: Panel = serde_json::from_value(stored.clone()).unwrap();
+            assert_eq!(restored, record);
+            assert!(std::ptr::eq(
+                super::super::panel_drag::definition(restored.kind),
+                definition,
+            ));
+
+            // Fixtures can declare panel state, but their dock appearance is
+            // always owned by the native view of that panel kind.
+            stored["chrome"] = serde_json::json!({
+                "worktreeChip": false,
+                "flushTabBar": false,
+                "floatingTabBar": false,
+            });
+            let error = serde_json::from_value::<Panel>(stored).unwrap_err();
+            assert!(
+                error.to_string().contains("unknown field `chrome`"),
+                "{error}"
+            );
         }
         assert!(SURFACE_DEFINITION.placeholder);
-        assert_eq!(kind_glyph(SURFACE_DEFINITION.kind), Glyph::Plus);
     }
 
     #[test]
