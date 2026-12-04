@@ -605,6 +605,9 @@ fn seed_native_desktop_canvas_fixture() {
                 std::env::var("CATE_TEST_DESKTOP_BROWSER_DRAG_FIXTURE").as_deref() == Ok("1");
             let browser_concurrent_fixture =
                 std::env::var("CATE_TEST_DESKTOP_BROWSER_CONCURRENT_FIXTURE").as_deref() == Ok("1");
+            let browser_cli_fixture = std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE")
+                .is_some()
+                && std::env::var("CATE_TEST_DESKTOP_TERMINAL_FIXTURE").as_deref() == Ok("1");
             let right = if editor_fixture {
                 (PanelKind::Editor, "Wheel Editor", 300.0, 250.0)
             } else {
@@ -636,9 +639,14 @@ fn seed_native_desktop_canvas_fixture() {
                         },
                     },
                 });
-            } else if browser_drag_fixture || browser_concurrent_fixture {
+            } else if browser_drag_fixture || browser_concurrent_fixture || browser_cli_fixture {
+                let id = if browser_cli_fixture {
+                    "browser-cli-fixture"
+                } else {
+                    "browser-drag"
+                };
                 request.batch.operations.push(Operation::CreatePanel {
-                    id: PanelId::new("browser-drag").unwrap(),
+                    id: PanelId::new(id).unwrap(),
                     panel: Panel {
                         kind: PanelKind::Browser,
                         title: "Browser".into(),
@@ -648,13 +656,22 @@ fn seed_native_desktop_canvas_fixture() {
                     },
                     target: PlacementTarget::CanvasNode {
                         canvas: canvas.clone(),
-                        node: NodeId::new("browser-drag").unwrap(),
-                        stack: DockId::new("browser-drag-stack").unwrap(),
-                        rect: Rect {
-                            x: 120.0,
-                            y: 120.0,
-                            width: 400.0,
-                            height: 300.0,
+                        node: NodeId::new(id).unwrap(),
+                        stack: DockId::new(format!("{id}-stack")).unwrap(),
+                        rect: if browser_cli_fixture {
+                            Rect {
+                                x: 80.0,
+                                y: 20.0,
+                                width: 500.0,
+                                height: 235.0,
+                            }
+                        } else {
+                            Rect {
+                                x: 120.0,
+                                y: 120.0,
+                                width: 400.0,
+                                height: 300.0,
+                            }
                         },
                     },
                 });
@@ -684,8 +701,12 @@ fn seed_native_desktop_canvas_fixture() {
                 ("right", 360.0, right),
             ]
             .into_iter()
-            .filter(|_| markdown.is_none() && !browser_drag_fixture && !browser_concurrent_fixture)
-            {
+            .filter(|_| {
+                markdown.is_none()
+                    && !browser_drag_fixture
+                    && !browser_concurrent_fixture
+                    && !browser_cli_fixture
+            }) {
                 request.batch.operations.push(Operation::CreatePanel {
                     id: PanelId::new(id).unwrap(),
                     panel: Panel {

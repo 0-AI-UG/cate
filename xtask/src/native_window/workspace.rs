@@ -243,18 +243,20 @@ impl Fixture {
         } else {
             (engine, None)
         };
-        let terminal = matches!(
-            kind,
-            FixtureKind::Terminal
-                | FixtureKind::TerminalMouse
-                | FixtureKind::TerminalLink
-                | FixtureKind::TerminalKeyboard
-                | FixtureKind::TerminalFit
-                | FixtureKind::TerminalContinuation
-                | FixtureKind::AgentResume
-                | FixtureKind::PiAgentResume
-                | FixtureKind::RuntimeLifecycle
-        );
+        let terminal = (kind == FixtureKind::Canvas
+            && std::env::var_os("CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE").is_some())
+            || matches!(
+                kind,
+                FixtureKind::Terminal
+                    | FixtureKind::TerminalMouse
+                    | FixtureKind::TerminalLink
+                    | FixtureKind::TerminalKeyboard
+                    | FixtureKind::TerminalFit
+                    | FixtureKind::TerminalContinuation
+                    | FixtureKind::AgentResume
+                    | FixtureKind::PiAgentResume
+                    | FixtureKind::RuntimeLifecycle
+            );
         let folder = if kind == FixtureKind::BrowserLibrary {
             // Keep the save destination unique, using letters that Vision
             // can distinguish without guessing between zero and O.
@@ -1300,7 +1302,30 @@ impl Fixture {
             )),
             _ => None,
         };
-        if let Some(script) = script {
+        if self.kind == FixtureKind::Canvas
+            && let Ok(mode) = std::env::var("CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE")
+        {
+            let cli = std::env::var("CATE_NATIVE_FIXTURE_BROWSER_CLI")
+                .map_err(|_| "the Browser PTY fixture requires an explicit cate executable")?;
+            if !Path::new(&cli).is_absolute() || !matches!(mode.as_str(), "actions" | "snapshot") {
+                return Err("invalid Browser PTY fixture arguments".into());
+            }
+            command
+                .args(["--shell", "/bin/sh", "--shell-home"])
+                .arg(&self.root)
+                .args([
+                    "--shell-arg=-c",
+                    concat!(
+                        "--shell-arg=",
+                        include_str!(
+                            "../../../fixtures/browser-surface/launch/phase2_cate_cli_actions_fixture.sh"
+                        )
+                    ),
+                    "--shell-arg=browser-cli-fixture",
+                ])
+                .arg(format!("--shell-arg={cli}"))
+                .arg(format!("--shell-arg={mode}"));
+        } else if let Some(script) = script {
             command
                 .args(["--shell", "/bin/sh", "--shell-home"])
                 .arg(&self.root)

@@ -274,6 +274,13 @@ private final class BrowserPanelOrigin {
             }
             return
         }
+        let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
+        if browserCliMode != nil, lines.first == "GET \(page)/submitted?text=hello%20cate HTTP/1.1",
+           pageRequests == 1, mutationRequests == 0 {
+            mutationRequests += 1
+            send(connection, contentType: "text/plain", body: "accepted")
+            return
+        }
         let screenshotCase = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SCREENSHOT_CASE"]
         if screenshotCase != nil, lines.first == "GET \(page)/screenshot-ready HTTP/1.1",
            pageRequests == 1, mutationRequests == 0 {
@@ -289,6 +296,10 @@ private final class BrowserPanelOrigin {
         }
         if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
             pageRequests += 1
+            if browserCliMode != nil {
+                sendCliForm(connection)
+                return
+            }
             if let screenshotCase {
                 sendScreenshotPerformancePage(connection, mode: screenshotCase)
                 return
@@ -479,6 +490,28 @@ private final class BrowserPanelOrigin {
               paint();
             });
             addEventListener('popstate',paint);
+            </script>
+            """)
+    }
+
+    private func sendCliForm(_ connection: NWConnection) {
+        send(connection, contentType: "text/html; charset=utf-8", body: """
+            <!doctype html><meta charset=utf-8><title>Form Ready</title><link rel=icon href='data:,'>
+            <style>
+            html{background:#1d67bb}body{margin:0}
+            aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+            input{position:fixed;left:24px;top:24px;width:144px;height:24px;z-index:1}
+            html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}
+            </style>
+            <aside></aside><form><input type=search aria-label="Query"></form>
+            <script>
+            const query = document.querySelector('input');
+            document.querySelector('form').addEventListener('submit',async event=>{
+                event.preventDefault();
+                if (query.value !== 'hello cate') return;
+                const submitted = await fetch('\(page)/submitted?text='+encodeURIComponent(query.value));
+                if (await submitted.text() === 'accepted') document.documentElement.classList.add('changed');
+            });
             </script>
             """)
     }
@@ -1101,6 +1134,42 @@ extension MacOSProbeInput {
         }
     }
 
+    @MainActor
+    private static func browserCliReceipt(in root: URL, step: String, kind: String?,
+                                          until deadline: ContinuousClock.Instant) async throws -> [String: Any] {
+        let ready = root.appendingPathComponent("browser-cli-\(step).ready")
+        let receipt: [String: Any] = try await waitFor(until: deadline, failure: "the real PTY did not complete Browser CLI step \(step)") {
+            if !FileManager.default.fileExists(atPath: ready.path),
+               let raw = try? String(contentsOf: root.appendingPathComponent("browser-cli.failure"), encoding: .utf8) {
+                let failed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if failed == step {
+                    let prefix = root.appendingPathComponent("browser-cli-\(step)")
+                    let status = (try? String(contentsOf: prefix.appendingPathExtension("exit"), encoding: .utf8))?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "unknown"
+                    let detail = (try? String(contentsOf: prefix.appendingPathExtension("err"), encoding: .utf8))?
+                        .split(separator: "\n").first.map(String.init) ?? "no CLI diagnostic"
+                    throw ProbeError("PTY Browser CLI step \(step) exited \(status): \(detail)")
+                }
+                throw ProbeError("PTY Browser CLI did not complete \(step): \(failed)")
+            }
+            guard FileManager.default.fileExists(atPath: ready.path) else { return nil }
+            let bytes = try Data(contentsOf: root.appendingPathComponent("browser-cli-\(step).json"))
+            guard let receipt = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
+                throw ProbeError("PTY Browser CLI step \(step) did not return a JSON object")
+            }
+            if let kind {
+                guard let outcome = receipt["outcome"] as? [String: Any],
+                      outcome["kind"] as? String == kind,
+                      let panel = outcome["panel"] as? [String: Any],
+                      panel["id"] as? String == "browser-cli-fixture" else {
+                    throw ProbeError("PTY Browser CLI step \(step) did not return \(kind) for the fixture panel")
+                }
+            }
+            return receipt
+        }
+        return receipt
+    }
+
     @available(macOS 14.0, *)
     static func verifyBrowserPanel(pid: Int32, report: URL, workspace: URL, usePhysicalInput: Bool,
                                    verifyEditorWheelRouting: Bool, verifyTitleDrag: Bool) async throws {
@@ -1118,6 +1187,7 @@ extension MacOSProbeInput {
         let verifyWheelRouting = verifyEditorWheelRouting ||
             ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_WHEEL_ROUTING"] == "1"
         let verifyClick = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_CLICK"] == "1"
+        let browserCliMode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_BROWSER_CLI_MODE"]
         let verifyNavigation = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_NAVIGATION"] == "1" || verifyNavigationHistory
         let verifyKeyboard = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_KEYBOARD"] == "1"
         let verifyRetry = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_RETRY"] == "1"
@@ -1180,7 +1250,7 @@ extension MacOSProbeInput {
         }
         let clock = ContinuousClock()
         let verifyInput = verifyClick || verifyWheel || verifyNavigation || verifyKeyboard || verifyTitleDrag
-        let seconds = verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
+        let seconds = browserCliMode != nil || verifyHistory || verifyNavigationHistory || verifyRetry || verifyTitle || verifyWheelRouting || verifyReload ||
             verifyHistoryTraversal || verifyFavicon ||
             (verifyClick && verifyWheel) ? 69 : (verifyInput ? 64 : 54)
         let deadline = clock.now.advanced(by: .seconds(seconds))
@@ -1230,7 +1300,7 @@ extension MacOSProbeInput {
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         let owned = try await foregroundBrowserWindow(app: app, pid: pid, until: deadline)
-        if !verifyTitleDrag {
+        if !verifyTitleDrag && browserCliMode == nil {
             if verifyToolbar && usePhysicalInput {
                 try await verifyBrowserToolbar(app: app, pid: pid, window: owned.window,
                                                windowID: owned.id, until: deadline)
@@ -1262,10 +1332,26 @@ extension MacOSProbeInput {
             try await panBrowserDragFixture(app: app, pid: pid, window: owned.window,
                                             windowID: owned.id, until: deadline)
         }
-        try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: address,
-                                     app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
+        let fixtureRoot = workspace.deletingLastPathComponent()
+        var cliCaller: NSDictionary?
+        if browserCliMode != nil {
+            try Data("\(address)\n".utf8).write(to: fixtureRoot.appendingPathComponent("browser-cli-origin"),
+                                                 options: .atomic)
+            let before = try await browserCliReceipt(in: fixtureRoot, step: "before", kind: "listed", until: deadline)
+            let loaded = try await browserCliReceipt(in: fixtureRoot, step: "load", kind: "applied", until: deadline)
+            guard let caller = before["caller"] as? NSDictionary, caller == loaded["caller"] as? NSDictionary,
+                  let previous = before["outcome"] as? [String: Any], previous["active_tab"] as? Int == 1,
+                  let next = loaded["outcome"] as? [String: Any], next["tab"] as? Int == 1,
+                  let tabs = next["tabs"] as? [[String: Any]], tabs.first?["url"] as? String == address else {
+                throw ProbeError("the real PTY did not navigate its Browser tab using its original caller")
+            }
+            cliCaller = caller
+        } else {
+            try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+            try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: address,
+                                         app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
+        }
 
         var capturedWindow: CGWindowID?
         func capture(_ filename: String, address: String, palette: BrowserPanelPalette, dimmed: Bool = false,
@@ -1427,7 +1513,45 @@ extension MacOSProbeInput {
 
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
-                                        dimmed: verifyTitleDrag, timeout: .seconds(45))
+                                        dimmed: verifyTitleDrag || browserCliMode != nil, timeout: .seconds(45))
+        if let browserCliMode, let cliCaller {
+            func receive(_ step: String, _ kind: String?) async throws -> [String: Any] {
+                let receipt = try await browserCliReceipt(in: fixtureRoot, step: step, kind: kind, until: deadline)
+                guard receipt["caller"] as? NSDictionary == cliCaller else {
+                    throw ProbeError("Browser CLI step \(step) used another caller")
+                }
+                return receipt
+            }
+            try Data().write(to: fixtureRoot.appendingPathComponent("browser-cli-drive"), options: .atomic)
+            if browserCliMode == "snapshot" {
+                _ = try await receive("snapshot", nil)
+                try MacOSWindowProbe.printJSON(["browserCliSnapshots": 1])
+                return
+            }
+            for step in ["click", "type", "press"] {
+                let report = try await receive(step, "done")
+                guard let outcome = report["outcome"] as? [String: Any], outcome["tab"] as? Int == 1 else {
+                    throw ProbeError("Browser CLI step \(step) did not reach the active fixture tab")
+                }
+            }
+            let submitted = try await capture("browser-cli-submitted.png", address: address, palette: .changed,
+                                              dimmed: true)
+            guard submitted.id == initial.id, origin.pageRequests == 1, origin.mutationRequests == 1,
+                  origin.failure == nil else {
+                throw ProbeError("PTY Browser CLI did not submit the exact local form in its original window")
+            }
+            let after = try await receive("after", "listed")
+            guard let afterOutcome = after["outcome"] as? [String: Any],
+                  afterOutcome["active_tab"] as? Int == 1,
+                  let tabs = afterOutcome["tabs"] as? [[String: Any]], tabs.count == 1 else {
+                throw ProbeError("the Browser actions did not preserve the original active tab")
+            }
+            try MacOSWindowProbe.printJSON([
+                "browserCliActiveTab": 1, "browserCliActions": 3,
+                "browserCliFormSubmissions": 1, "browserCliRemainingTabs": 1,
+            ])
+            return
+        }
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SCREENSHOT_CASE"] {
             let _: Bool = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(8))),
