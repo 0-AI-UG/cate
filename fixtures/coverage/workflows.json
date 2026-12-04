@@ -716,6 +716,14 @@
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "typing_and_pressing_enter_returns_the_exact_native_javascript_prompt_text",
           "gap": "browser-native-javascript-confirm-response"
+        },
+        {
+          "source": {
+            "line": 437,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
         }
       ],
       "targets": [],
@@ -15086,6 +15094,31 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
           "test": "a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords"
+        },
+        {
+          "source": {
+            "line": 458,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "a_trusted_browser_click_opens_a_page_that_retains_its_javascript_opener",
+          "gap": "browser-native-popup-opener"
+        },
+        {
+          "source": {
+            "line": 363,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
+        },
+        {
+          "source": {
+            "line": 394,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
         }
       ],
       "targets": [
@@ -19422,6 +19455,15 @@
           "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
           "test": "pairing_watch_reports_each_grant_and_revocation_to_its_own_subscriber",
           "gap": "pairing-device-list-has-no-subscription"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_same_network_invitation_reports_that_loopback_is_not_reachable_from_another_device",
+          "gap": "pairing-loopback-only-reachability-warning"
         }
       ],
       "targets": [
@@ -22984,6 +23026,40 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
           "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        },
+        {
+          "source": {
+            "line": 224,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api/placement.rs",
+          "test": "a_panel_caller_starts_an_agent_on_a_named_canvas_or_beside_itself"
+        },
+        {
+          "source": {
+            "line": 229,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api/placement.rs",
+          "test": "a_panel_caller_starts_an_agent_on_a_named_canvas_or_beside_itself"
+        },
+        {
+          "source": {
+            "line": 224,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api/placement.rs",
+          "test": "a_panel_caller_can_choose_explicit_native_agent_coordinates",
+          "gap": "native-agent-start-explicit-position-missing"
+        },
+        {
+          "source": {
+            "line": 229,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_agent_api/placement.rs",
+          "test": "a_workspace_client_without_a_panel_can_start_an_agent",
+          "gap": "native-agent-start-needs-a-calling-terminal"
         }
       ],
       "targets": [
@@ -25817,6 +25893,14 @@
           "path": "xtask/tests/legacy_agent_matrix.rs",
           "test": "installed_codex_gate_rejects_empty_and_unknown_lifecycle_cases_before_building",
           "gap": "native-hook-lifecycle-case-selection"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/services/agent_hooks/phase2_hook_lifecycle_matrix.rs",
+          "test": "every_generated_json_hook_has_a_native_lifecycle_expectation"
         }
       ],
       "targets": [],
@@ -48011,6 +48095,22 @@
           },
           "path": "crates/cate-model/tests/phase2_desktop_panels_files_tree.rs",
           "test": "explicitly_setting_split_weights_keeps_the_existing_columns_in_proportion"
+        },
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+        },
+        {
+          "source": {
+            "line": 76,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
         }
       ],
       "targets": [
@@ -52667,6 +52767,15 @@
           "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
           "test": "native_device_state_keeps_canvas_and_skill_collapse_keys_scoped_by_workspace",
           "gap": "native-sidebar-canvas-skills-collapse-keys"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
+          "test": "device_state_preserves_collapsed_and_cleared_skills_disclosures_after_reopen",
+          "gap": "native-sidebar-skills-collapse-restart"
         }
       ],
       "targets": [
@@ -55578,6 +55687,14 @@
           },
           "path": "crates/cate-engine/src/browser_passwords/tests/phase2_browser_native_credentials.rs",
           "test": "checking_a_submission_does_not_write_either_a_new_login_or_a_replacement"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/mobile_workspace.rs",
+          "test": "mobile_direct_reveal_stays_out_of_the_vault_after_a_browser_tab_and_panel_retire"
         }
       ],
       "targets": [],
