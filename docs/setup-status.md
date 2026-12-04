@@ -11843,6 +11843,14 @@ offscreen frame recorded above.
   service, which new terminals launch with; the device row is gone
   (`workspace_settings::tests::the_default_shell_edit_targets_the_workspace_setting`).
 
+- SSH machines tolerate login output and explain refusals: the machine
+  probe and every engine bridge print a marker before their output, so a
+  banner, MOTD or profile output before it is skipped; SSH failures of the
+  probe and folder browser read like legacy (`refused the login`, host key,
+  unknown host, unreachable) instead of `exit status 255`
+  (`machine_workspace::tests`, `machine_folders::tests`,
+  `machine_bootstrap::tests`, `bridge.rs` banner and refusal tests).
+
 ## Pending before a usable application
 
 - App shell: two main windows can show one workspace (commit 4fa4f0ef). Each

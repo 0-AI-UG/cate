@@ -532,7 +532,7 @@ impl ResourceEndpoint {
                 ))
             }
             Self::Machine(endpoint) => {
-                let (child, stream) = endpoint.spawn()?;
+                let (child, stream) = endpoint.spawn(deadline).await?;
                 Ok((
                     bulk_channel(stream, declaration, handle, deadline).await?,
                     Some(child),
@@ -572,7 +572,7 @@ impl ResourceEndpoint {
                     )
                 }
                 Self::Machine(endpoint) => {
-                    let (child, stream) = endpoint.spawn()?;
+                    let (child, stream) = endpoint.spawn(deadline).await?;
                     (
                         tunnel_channel(stream, declaration, ticket, deadline).await?,
                         Some(child),

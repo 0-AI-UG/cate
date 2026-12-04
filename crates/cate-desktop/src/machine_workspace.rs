@@ -26,7 +26,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{Join, join},
+    io::{AsyncRead, AsyncReadExt, Join, join},
     process::{Child, ChildStdin, ChildStdout, Command},
     time::{Instant, sleep_until, timeout_at},
 };
@@ -59,7 +59,7 @@ pub(crate) struct MachineWorkspaceEndpoint {
 
 impl MachineWorkspaceEndpoint {
     fn existing_command(&self) -> io::Result<Command> {
-        machine_command(
+        bridge_command(
             &self.target,
             &self.launcher,
             &self.bootstrap,
@@ -128,8 +128,14 @@ impl MachineWorkspaceEndpoint {
             ],
             self.askpass.as_ref(),
         )?;
-        let bytes =
-            bounded_machine_output(command, MAX_STOP_REPLY_BYTES, deadline, "machine stop").await?;
+        let bytes = bounded_machine_output(
+            &self.target,
+            command,
+            MAX_STOP_REPLY_BYTES,
+            deadline,
+            "machine stop",
+        )
+        .await?;
         let invalid = || {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -144,8 +150,8 @@ impl MachineWorkspaceEndpoint {
         Err(io::Error::other(WorkspaceStopped { epoch }))
     }
 
-    pub(crate) fn spawn(&self) -> io::Result<(Child, MachineStream)> {
-        spawn_bridge(self.existing_command()?)
+    pub(crate) async fn spawn(&self, deadline: Instant) -> io::Result<(Child, MachineStream)> {
+        spawn_bridge(self.existing_command()?, deadline).await
     }
 }
 
@@ -597,6 +603,7 @@ impl MachineWorkspaceLauncher {
                     self.askpass.as_ref(),
                 )?;
                 let bytes = bounded_machine_output(
+                    &self.target,
                     command,
                     MAX_OVERLAP_REPLY_BYTES,
                     deadline,
@@ -683,7 +690,12 @@ impl MachineWorkspaceLauncher {
             }
         }
         args.extend(["--", &self.workspace]);
-        machine_command(
+        let command = if verb == "bridge" {
+            bridge_command
+        } else {
+            machine_command
+        };
+        command(
             &self.target,
             &self.launcher,
             &self.bootstrap,
@@ -702,7 +714,7 @@ fn update_timeout() -> io::Error {
 }
 
 async fn connect_bridge(
-    command: Command,
+    mut command: Command,
     declaration: ClientDeclaration,
     deadline: Instant,
     missing_exit: u8,
@@ -716,15 +728,17 @@ async fn connect_bridge(
             "invalid machine client declaration",
         ));
     }
-    let (mut child, stream) = spawn_bridge(command)?;
-    match NegotiatedConnection::connect_machine(
-        stream,
-        VersionInfo::default(),
-        declaration,
-        deadline,
-    )
-    .await
-    {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let connected = async {
+        let stream = bridge_stream(&mut child, deadline).await?;
+        NegotiatedConnection::connect_machine(stream, VersionInfo::default(), declaration, deadline)
+            .await
+    };
+    match connected.await {
         Ok(connection) => Ok(Some(MachineBridge { child, connection })),
         Err(error)
             if matches!(
@@ -778,19 +792,127 @@ impl std::fmt::Display for MachineStoppedExit {
 
 impl std::error::Error for MachineStoppedExit {}
 
-fn spawn_bridge(mut command: Command) -> io::Result<(Child, MachineStream)> {
+/// Printed by the remote shell right before it starts the engine bridge.
+/// Anything before it on stdout (an SSH login banner, MOTD or profile
+/// output) is not part of the framed protocol.
+const BRIDGE_MARK: &[u8] = b"cate-machine-bridge-1\n";
+const MAX_LOGIN_OUTPUT: usize = 64 * 1024;
+
+/// A bridge command that announces [`BRIDGE_MARK`] and then becomes the
+/// engine, with the same arguments `machine_command` would pass.
+fn bridge_command(
+    target: &MachineTarget,
+    launcher: &Path,
+    bootstrap: &str,
+    args: &[&str],
+    askpass: Option<&SshAskpassClient>,
+) -> io::Result<Command> {
+    let mut marked = vec![
+        "-c",
+        "printf '%s\\n' cate-machine-bridge-1; exec \"$0\" \"$@\"",
+        bootstrap,
+    ];
+    marked.extend_from_slice(args);
+    machine_command(target, launcher, "/bin/sh", &marked, askpass)
+}
+
+/// Skips the login output before [`BRIDGE_MARK`] and returns the framed
+/// stream. A command that exits first reports `UnexpectedEof`, so its exit
+/// status still explains it.
+async fn bridge_stream(child: &mut Child, deadline: Instant) -> io::Result<MachineStream> {
+    let mut output = child.stdout.take().expect("piped bridge output");
+    timeout_at(deadline, skip_login_output(&mut output))
+        .await
+        .map_err(|_| bridge_timeout())??;
+    Ok(join(
+        output,
+        child.stdin.take().expect("piped bridge input"),
+    ))
+}
+
+async fn skip_login_output(output: &mut (impl AsyncRead + Unpin)) -> io::Result<()> {
+    let mut seen = Vec::new();
+    let mut byte = [0];
+    // Byte reads leave every frame byte after the mark in the pipe.
+    while !seen.ends_with(BRIDGE_MARK) {
+        if seen.len() > MAX_LOGIN_OUTPUT {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "machine login output is too large",
+            ));
+        }
+        if output.read(&mut byte).await? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "machine bridge closed before starting",
+            ));
+        }
+        seen.push(byte[0]);
+    }
+    Ok(())
+}
+
+async fn spawn_bridge(
+    mut command: Command,
+    deadline: Instant,
+) -> io::Result<(Child, MachineStream)> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
-    let stream = join(
-        child.stdout.take().expect("piped bridge output"),
-        child.stdin.take().expect("piped bridge input"),
-    );
+    let stream = bridge_stream(&mut child, deadline).await?;
     Ok((child, stream))
 }
 
 fn bridge_timeout() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "machine bridge startup deadline")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn login_output_before_the_bridge_mark_is_skipped() {
+        let mut output: &[u8] =
+            b"Welcome to fixture\nLast login: today\ncate-machine-bridge-1\n\x01frame";
+        skip_login_output(&mut output).await.unwrap();
+        assert_eq!(output, b"\x01frame");
+        let mut clean: &[u8] = b"cate-machine-bridge-1\n\x01";
+        skip_login_output(&mut clean).await.unwrap();
+        assert_eq!(clean, b"\x01");
+        let mut closed: &[u8] = b"banner only\n";
+        let error = skip_login_output(&mut closed).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn the_bridge_command_announces_the_mark_before_the_engine() {
+        let command = bridge_command(
+            &MachineTarget::Ssh(cate_transport::machine::SshTarget {
+                destination: "fixture".into(),
+                port: None,
+                identity_file: None,
+                jump: None,
+            }),
+            Path::new("/usr/bin/ssh"),
+            "/opt/cate/engine",
+            &["bridge", "--", "/work"],
+            None,
+        )
+        .unwrap();
+        let remote = command
+            .as_std()
+            .get_args()
+            .last()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(
+            remote,
+            "exec '/bin/sh' '-c' 'printf '\\''%s\\n'\\'' cate-machine-bridge-1; exec \"$0\" \"$@\"' '/opt/cate/engine' 'bridge' '--' '/work'"
+        );
+        assert!(BRIDGE_MARK.starts_with(b"cate-machine-bridge-1"));
+    }
 }

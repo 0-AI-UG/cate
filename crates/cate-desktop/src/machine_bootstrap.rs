@@ -1,6 +1,7 @@
 use crate::{
     EngineReleaseAssets, EngineReleaseSource, MachineFolderBrowser, MachineInstallOutcome,
     PreparedMachine, SshAskpassClient,
+    machine_folders::machine_failure,
     machine_install::{
         MachineBinary, MachineReleaseSelection, read_record, read_status, release_version,
         write_release,
@@ -27,8 +28,12 @@ os=$(uname -s)
 cpu=$(uname -m)
 abi=
 if [ "$os" = Linux ] && getconf GNU_LIBC_VERSION >/dev/null 2>&1; then abi=gnu; fi
-printf '%s\000' "$os" "$cpu" "$abi" "$HOME"
+printf '%s\000' cate-machine-probe-1 "$os" "$cpu" "$abi" "$HOME"
 "#;
+
+/// Precedes the probe fields, so a login banner or profile output printed
+/// before them is skipped.
+const PROBE_MARK: &str = "cate-machine-probe-1";
 
 // The shell verifies the signed digest before executing a staged file. The
 // native installer then receives the release header and publishes the build.
@@ -182,17 +187,31 @@ impl MachineBootstrap {
         )?
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
         let mut output = child.stdout.take().expect("piped machine probe").take(8193);
+        let mut diagnostics = child
+            .stderr
+            .take()
+            .expect("piped machine probe diagnostics")
+            .take(16 * 1024);
         timeout_at(deadline, async {
             let mut bytes = Vec::new();
-            output.read_to_end(&mut bytes).await?;
+            let mut stderr = Vec::new();
+            let (read, _) = tokio::join!(
+                output.read_to_end(&mut bytes),
+                diagnostics.read_to_end(&mut stderr)
+            );
+            read?;
             if bytes.len() > 8192 {
                 return Err(invalid("machine probe output is too large"));
             }
             if !child.wait().await?.success() {
-                return Err(io::Error::other("machine probe failed"));
+                return Err(io::Error::other(
+                    machine_failure(&self.target, &String::from_utf8_lossy(&stderr))
+                        .unwrap_or_else(|| "machine probe failed".into()),
+                ));
             }
             parse_probe(&bytes)
         })
@@ -407,7 +426,12 @@ fn installation_root(root: &str) -> io::Result<&str> {
 }
 
 fn parse_probe(bytes: &[u8]) -> io::Result<MachineHostInfo> {
-    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+    let mark = format!("{PROBE_MARK}\0");
+    let start = bytes
+        .windows(mark.len())
+        .position(|window| window == mark.as_bytes())
+        .ok_or_else(|| invalid("invalid machine probe reply"))?;
+    let text = std::str::from_utf8(&bytes[start + mark.len()..]).map_err(io::Error::other)?;
     let fields: Vec<_> = text.split('\0').collect();
     let [system, architecture, abi, home, ""] = fields.as_slice() else {
         return Err(invalid("invalid machine probe reply"));
@@ -443,4 +467,21 @@ fn ensure_time(deadline: Instant) -> io::Result<()> {
 
 fn timed_out() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "machine bootstrap deadline")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_probe_reply_skips_a_leading_login_banner() {
+        assert!(PROBE.contains(&format!("printf '%s\\000' {PROBE_MARK} ")));
+        let clean = b"cate-machine-probe-1\0Darwin\0arm64\0\0/Users/fixture\0";
+        let parsed = parse_probe(clean).unwrap();
+        assert_eq!(parsed.target.as_deref(), Some("aarch64-apple-darwin"));
+        let mut bannered = b"Welcome to the fixture host\nLast login: today\n".to_vec();
+        bannered.extend_from_slice(clean);
+        assert_eq!(parse_probe(&bannered).unwrap(), parsed);
+        assert!(parse_probe(b"Darwin\0arm64\0\0/Users/fixture\0").is_err());
+    }
 }

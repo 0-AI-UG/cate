@@ -82,8 +82,14 @@ impl MachineFolderBrowser {
             &args,
             self.askpass.as_ref(),
         )?;
-        let bytes =
-            bounded_machine_output(command, MAX_REPLY_BYTES, deadline, "machine folder").await?;
+        let bytes = bounded_machine_output(
+            &self.target,
+            command,
+            MAX_REPLY_BYTES,
+            deadline,
+            "machine folder",
+        )
+        .await?;
         match cate_protocol::decode_json(&bytes).map_err(|_| invalid_reply())? {
             FolderReply::Failed { kind } => Err(folder_failure(kind)),
             result => Ok(result),
@@ -92,6 +98,7 @@ impl MachineFolderBrowser {
 }
 
 pub(crate) async fn bounded_machine_output(
+    target: &MachineTarget,
     mut command: Command,
     limit: usize,
     deadline: Instant,
@@ -109,6 +116,7 @@ pub(crate) async fn bounded_machine_output(
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
     let mut output = child
@@ -116,9 +124,19 @@ pub(crate) async fn bounded_machine_output(
         .take()
         .expect("piped machine command output")
         .take((limit + 1) as u64);
+    let mut diagnostics = child
+        .stderr
+        .take()
+        .expect("piped machine command diagnostics")
+        .take(MAX_DIAGNOSTIC_BYTES);
     timeout_at(deadline, async {
         let mut bytes = Vec::new();
-        output.read_to_end(&mut bytes).await?;
+        let mut stderr = Vec::new();
+        let (read, _) = tokio::join!(
+            output.read_to_end(&mut bytes),
+            diagnostics.read_to_end(&mut stderr)
+        );
+        read?;
         if bytes.len() > limit {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -127,14 +145,43 @@ pub(crate) async fn bounded_machine_output(
         }
         let status = child.wait().await?;
         if !status.success() {
-            return Err(io::Error::other(format!(
-                "{operation} command exited with {status}"
-            )));
+            return Err(io::Error::other(
+                machine_failure(target, &String::from_utf8_lossy(&stderr))
+                    .unwrap_or_else(|| format!("{operation} command exited with {status}")),
+            ));
         }
         Ok(bytes)
     })
     .await
     .map_err(|_| deadline_error())?
+}
+
+const MAX_DIAGNOSTIC_BYTES: u64 = 16 * 1024;
+
+/// A readable message for the SSH client's own failure (legacy
+/// `machineErrorMessage`), never its raw diagnostic.
+pub(crate) fn machine_failure(target: &MachineTarget, stderr: &str) -> Option<String> {
+    let MachineTarget::Ssh(ssh) = target else {
+        return None;
+    };
+    let name = &ssh.destination;
+    let text = stderr.to_ascii_lowercase();
+    let has = |needle: &str| text.contains(&needle.to_ascii_lowercase());
+    Some(if has("Permission denied") {
+        format!(
+            "{name} refused the login. Check the password or your SSH keys, and that `ssh {name}` works in a terminal."
+        )
+    } else if has("REMOTE HOST IDENTIFICATION HAS CHANGED") || has("Host key verification failed") {
+        format!(
+            "The host key of {name} does not match the one in known_hosts. Check the machine, then fix known_hosts."
+        )
+    } else if has("Could not resolve hostname") {
+        format!("{name} could not be found.")
+    } else if has("Connection refused") || has("timed out") || has("No route to host") {
+        format!("{name} could not be reached over SSH.")
+    } else {
+        return None;
+    })
 }
 
 fn valid_name(name: &str) -> bool {
@@ -158,4 +205,44 @@ fn folder_failure(failure: FolderFailure) -> io::Error {
         FolderFailure::Unavailable => (ErrorKind::Other, "machine folder is unavailable"),
     };
     io::Error::new(kind, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_transport::machine::SshTarget;
+
+    #[test]
+    fn ssh_failures_read_like_the_legacy_messages() {
+        let target = MachineTarget::Ssh(SshTarget {
+            destination: "u@box".into(),
+            port: None,
+            identity_file: None,
+            jump: None,
+        });
+        let message = |stderr| machine_failure(&target, stderr);
+        assert!(
+            message("u@box: Permission denied (publickey).\n")
+                .unwrap()
+                .starts_with("u@box refused the login. Check the password")
+        );
+        assert!(
+            message("Host key verification failed.")
+                .unwrap()
+                .contains("known_hosts")
+        );
+        assert_eq!(
+            message("ssh: Could not resolve hostname box").as_deref(),
+            Some("u@box could not be found.")
+        );
+        assert_eq!(
+            message("connect to host box port 22: Connection refused").as_deref(),
+            Some("u@box could not be reached over SSH.")
+        );
+        assert_eq!(message("bash: cate: command not found"), None);
+        let wsl = MachineTarget::Wsl {
+            distribution: "Ubuntu".into(),
+        };
+        assert_eq!(machine_failure(&wsl, "Permission denied"), None);
+    }
 }
