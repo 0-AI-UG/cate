@@ -1,5 +1,7 @@
 use cate_protocol::runtime_rpc::RuntimeStopped;
-use cate_protocol::{Message, MethodScope, MethodSpec, Reply, RpcErrorCode, VersionInfo};
+use cate_protocol::{
+    Compatibility, Message, MethodScope, MethodSpec, Reply, RpcErrorCode, RpcMethod, VersionInfo,
+};
 use cate_transport::{
     Admission, Frame, FrameReader, FrameWriter, NegotiatedConnection, RpcRequest, RpcService,
     RpcSession,
@@ -21,7 +23,21 @@ use tokio::{
     time::Instant,
 };
 
+enum Read {}
+const READ_NAME: &str = "test.read";
+
+impl RpcMethod for Read {
+    type Params = HashMap<String, String>;
+    type Output = String;
+    const SPEC: MethodSpec = MethodSpec {
+        name: READ_NAME,
+        scope: MethodScope::Workspace,
+        timeout_ms: 1000,
+    };
+}
+
 const METHODS: &[MethodSpec] = &[
+    Read::SPEC,
     MethodSpec {
         name: "public",
         scope: MethodScope::Recovery,
@@ -98,6 +114,10 @@ impl RpcService for Service {
     async fn call(&self, request: RpcRequest) -> Reply {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match request.method {
+            READ_NAME => {
+                let params = Read::decode_params(request.params).unwrap();
+                Read::reply(&format!("contents of {}", params["path"])).unwrap()
+            }
             "slow" | "deadline" => {
                 let _guard = Guard(self.dropped.clone());
                 pending::<()>().await;
@@ -327,6 +347,75 @@ async fn observed(counter: &AtomicUsize, expected: usize) {
 }
 
 #[test]
+fn release_versions_negotiate_and_dispatch_by_wire_compatibility() {
+    run(async {
+        let client_version = VersionInfo {
+            product: "1.0.0".into(),
+            ..VersionInfo::default()
+        };
+        for (product, compatible) in [
+            ("2.1.0-beta.8", true),
+            ("1.0.1", false),
+            ("1.0.0-beta.1", false),
+            ("0.9.0", false),
+        ] {
+            let server_version = VersionInfo {
+                product: product.into(),
+                compatibility: client_version.compatibility + u32::from(!compatible),
+                ..client_version.clone()
+            };
+            let (client, server) = tokio::io::duplex(64);
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let offered_version = server_version.clone();
+            let task = tokio::spawn(async move {
+                let connection =
+                    NegotiatedConnection::accept(server, offered_version, deadline).await?;
+                RpcSession::new(
+                    connection,
+                    Admission::WorkspaceClient,
+                    Arc::new(Service::default()),
+                )?
+                .serve()
+                .await
+            });
+            let connection =
+                NegotiatedConnection::connect(client, client_version.clone(), deadline)
+                    .await
+                    .unwrap();
+            assert_eq!(connection.peer_version(), &server_version);
+            assert_eq!(
+                connection.compatibility() == Compatibility::Compatible,
+                compatible
+            );
+            let (mut reader, mut writer) = connection.into_parts();
+            writer
+                .enqueue(&Frame::Control(
+                    Read::request(1, &HashMap::from([("path".into(), "/a".into())])).unwrap(),
+                ))
+                .unwrap();
+            writer.flush().await.unwrap();
+            let (id, reply) = response(&mut reader).await;
+            assert_eq!(id, 1);
+            if compatible {
+                let Reply::Ok(value) = reply else {
+                    panic!("the typed read was refused: {reply:?}")
+                };
+                assert_eq!(Read::decode_output(value).unwrap(), "contents of /a");
+            } else {
+                assert_eq!(code(&reply), Some(RpcErrorCode::Incompatible));
+            }
+            request(&mut writer, 2, "public").await;
+            assert_eq!(
+                response(&mut reader).await,
+                (2, Reply::Ok(json!({"id": 2})))
+            );
+            drop((reader, writer));
+            task.await.unwrap().unwrap();
+        }
+    });
+}
+
+#[test]
 fn enforces_admission_caller_isolation_and_recovery_scope_before_calling_handlers() {
     run(async {
         for (admission, incompatible, expected) in [
@@ -474,21 +563,22 @@ fn unknown_method_and_oversized_response_are_explicit_errors() {
     run(async {
         let (mut reader, mut writer, task, service) =
             session(Admission::WorkspaceClient, false, 4096).await;
-        request(&mut writer, 1, "unknown").await;
-        assert_eq!(
-            code(&response(&mut reader).await.1),
-            Some(RpcErrorCode::MethodNotFound)
-        );
+        for (id, name) in [(1, "test.nope"), (2, "ghost.read"), (3, "test.missing")] {
+            request(&mut writer, id, name).await;
+            let (replied, reply) = response(&mut reader).await;
+            assert_eq!(replied, id);
+            assert_eq!(code(&reply), Some(RpcErrorCode::MethodNotFound));
+        }
         assert_eq!(service.calls.load(Ordering::SeqCst), 0);
-        request(&mut writer, 2, "oversized").await;
+        request(&mut writer, 4, "oversized").await;
         assert_eq!(
             code(&response(&mut reader).await.1),
             Some(RpcErrorCode::ResourceExhausted)
         );
-        request(&mut writer, 3, "echo").await;
+        request(&mut writer, 5, "echo").await;
         assert_eq!(
             response(&mut reader).await,
-            (3, Reply::Ok(json!({"id": 3})))
+            (5, Reply::Ok(json!({"id": 5})))
         );
         drop(reader);
         drop(writer);
