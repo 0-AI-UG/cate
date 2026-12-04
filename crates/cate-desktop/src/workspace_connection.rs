@@ -816,11 +816,75 @@ fn negotiated_tunnel_channel<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cate_foundation::SigningKey;
     use cate_transport::Frame;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt, duplex, split},
+        net::UdpSocket,
         time::timeout,
     };
+
+    fn identity() -> DirectIdentity {
+        let (_, secret) = SigningKey::generate().unwrap();
+        DirectIdentity::from_pkcs8(secret.as_bytes()).unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "gap: workspace-dial-reports-only-the-last-path-failure"]
+    async fn network_dial_failure_retains_both_direct_timeout_and_relay_offline() {
+        let owner = identity();
+        let client = identity();
+        let bind = "127.0.0.1:0".parse().unwrap();
+        let unanswered = UdpSocket::bind(bind).await.unwrap();
+        let relay_attempts = Arc::new(AtomicUsize::new(0));
+        let declaration = ClientDeclaration {
+            public_key: client.public_key().to_vec(),
+            name: "Private network diagnostics fixture".into(),
+            features: vec![],
+        };
+        let endpoint = NetworkWorkspaceEndpoint::direct_with_relay(
+            bind,
+            unanswered.local_addr().unwrap(),
+            *owner.public_key(),
+            client,
+            {
+                let relay_attempts = Arc::clone(&relay_attempts);
+                move |_| {
+                    relay_attempts.fetch_add(1, Ordering::Relaxed);
+                    async {
+                        Err::<tokio::io::DuplexStream, _>(io::Error::new(
+                            io::ErrorKind::NotFound,
+                            "relay workspace is offline",
+                        ))
+                    }
+                }
+            },
+        )
+        .unwrap();
+        let (direct_seen, result) = tokio::join!(
+            async {
+                let mut datagram = [0; 1500];
+                timeout(DIRECT_PROBE, unanswered.recv(&mut datagram))
+                    .await
+                    .unwrap()
+                    .unwrap()
+            },
+            timeout(HANDSHAKE + DIRECT_PROBE, endpoint.dial(declaration)),
+        );
+        assert!(direct_seen > 0);
+        assert_eq!(relay_attempts.load(Ordering::Relaxed), 1);
+        let error = result
+            .unwrap()
+            .err()
+            .expect("silent Direct and offline Relay cannot connect");
+        let detail = error.to_string();
+        assert!(detail.contains("relay workspace is offline"), "{detail}");
+        assert!(
+            detail.to_ascii_lowercase().contains("direct"),
+            "connection diagnostics should keep the prior Direct timeout and the Relay result: {detail}"
+        );
+    }
 
     #[tokio::test]
     async fn active_tunnel_stops_when_the_desktop_control_is_retired() {
