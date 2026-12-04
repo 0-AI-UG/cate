@@ -257,8 +257,16 @@ impl Transcript {
         else {
             // Without a reported rollout, Codex's own stores name it by
             // session ID (legacy `locateRollout`).
-            if self.provider == AgentProvider::Codex && payload[path_field].is_null() {
-                return self.discover_codex_rollout(kind, session, payload) || reset;
+            if payload[path_field].is_null() {
+                match self.provider {
+                    AgentProvider::Codex => {
+                        return self.discover_codex_rollout(kind, session, payload) || reset;
+                    }
+                    AgentProvider::Cursor => {
+                        return self.discover_cursor_transcript(kind, session, payload) || reset;
+                    }
+                    _ => {}
+                }
             }
             return reset;
         };
@@ -340,6 +348,38 @@ impl Transcript {
         };
         self.source = Some(source);
         self.codex_archive = Some(proof);
+        true
+    }
+
+    /// A Cursor session's transcript found by its ID: in the bucket of the
+    /// hook's cwd, then of the workspace (legacy `locateTranscript`).
+    fn discover_cursor_transcript(
+        &mut self,
+        kind: AgentHookKind,
+        session: &str,
+        payload: &Value,
+    ) -> bool {
+        let cwd = payload["cwd"]
+            .as_str()
+            .filter(|cwd| cwd.len() <= 4096)
+            .map(Path::new)
+            .filter(|cwd| cwd.is_absolute());
+        let Some(relative) = cwd
+            .into_iter()
+            .chain([self.workspace.as_path()])
+            .filter_map(|bucket| cursor::transcript_path(bucket, session))
+            .find(|relative| {
+                std::fs::symlink_metadata(self.root.join(relative)).is_ok_and(|meta| meta.is_file())
+            })
+        else {
+            return false;
+        };
+        self.source = Some(Source {
+            relative,
+            session: session.to_owned(),
+            pi_leaf: pi::Leaf::Latest,
+        });
+        self.observe_proof(kind, session, payload);
         true
     }
 
@@ -1201,6 +1241,7 @@ fn read_page_from(
         data.provider_title = match plan.provider {
             AgentProvider::Pi => pi::title(directory, plan, &window).ok().flatten(),
             AgentProvider::ClaudeCode => claude::title(directory, plan, &window).ok().flatten(),
+            AgentProvider::Cursor => cursor::title(plan),
             _ => None,
         };
     }

@@ -6,6 +6,36 @@ use super::{
 use rpc::ConversationRole::{Assistant, User};
 use std::path::{Path, PathBuf};
 
+/// How many chat buckets a title lookup reads.
+const MAX_CHAT_BUCKETS: usize = 256;
+const MAX_CHAT_META_BYTES: usize = 64 * 1024;
+
+/// The title Cursor generated for the chat, from
+/// `chats/<opaque workspace key>/<session>/meta.json` beside its projects
+/// (legacy `title`). The key is not the project slug, so every bucket is
+/// tried; one that does not hold this chat or is malformed is skipped.
+pub(super) fn title(plan: &ReadPlan) -> Option<String> {
+    let chats = plan.root.parent()?.join("chats");
+    let directory = ConfinedDirectory::open(&chats).ok()?;
+    let buckets = std::fs::read_dir(&chats).ok()?;
+    buckets
+        .take(MAX_CHAT_BUCKETS)
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|bucket| !bucket.starts_with('.'))
+        .find_map(|bucket| {
+            let meta = directory
+                .read_unaliased(
+                    &Path::new(&bucket)
+                        .join(&plan.source.session)
+                        .join("meta.json"),
+                    MAX_CHAT_META_BYTES,
+                )
+                .ok()?;
+            let meta: Value = serde_json::from_slice(&meta).ok()?;
+            super::normalize_title(meta["title"].as_str()?)
+        })
+}
+
 /// Cursor Agent keeps a workspace's transcripts under a slug of its path:
 /// every run of non-alphanumeric characters becomes one dash, and edge
 /// dashes are trimmed.
