@@ -3,6 +3,9 @@ use super::*;
 use cate_protocol::{Message, Reply, RpcErrorCode, RpcMethod, external_api as api};
 use serde_json::{Value, json};
 
+#[path = "legacy_api_router/phase2_editor_external_api.rs"]
+mod phase2_editor_external_api;
+
 async fn call_raw(peer: &mut ScreenPeer, method: &str, params: Value) -> Reply {
     peer.next += 1;
     let id = peer.next;
