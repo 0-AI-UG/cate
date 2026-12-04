@@ -16,14 +16,15 @@ async fn run(mode: &str) -> Value {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let root = fixture.root();
     let workspace = root.join("Canvas Fixture");
-    let seeder = env::var_os("CATE_NATIVE_FIXTURE_SEED").expect("inject matching seeder");
-    let seed = Command::new(seeder)
+    let seeder =
+        PathBuf::from(env::var_os("CATE_NATIVE_FIXTURE_SEED").expect("inject matching seeder"));
+    let seed = Command::new(&seeder)
         .env_clear()
         .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", root)
         .env("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE", &workspace)
         .args(["--ignored", "--exact", "seed_native_desktop_canvas_fixture"])
         .output()
-        .unwrap();
+        .unwrap_or_else(|error| panic!("run Canvas seeder {}: {error}", seeder.display()));
     assert!(seed.status.success(), "private Canvas seeder: {seed:?}");
     let data = DataPaths::new(&root.join("d")).unwrap();
     let paths = WorkspacePaths::new(&workspace, &data).unwrap();
