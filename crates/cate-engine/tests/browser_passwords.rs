@@ -55,10 +55,13 @@ impl Peer {
     }
 
     async fn call<M: RpcMethod>(&mut self, params: &M::Params) -> Reply {
+        self.request(M::request(self.next + 1, params).unwrap())
+            .await
+    }
+
+    async fn request(&mut self, request: Message) -> Reply {
         self.next += 1;
-        self.writer
-            .enqueue(&Frame::Control(M::request(self.next, params).unwrap()))
-            .unwrap();
+        self.writer.enqueue(&Frame::Control(request)).unwrap();
         self.writer.flush().await.unwrap();
         let Some(Frame::Control(Message::Response { id, reply })) =
             self.reader.next_frame().await.unwrap()
@@ -104,6 +107,57 @@ fn draft(origin: &str, username: &str, password: &str) -> LoginDraft {
         username_element: "email".into(),
         password_element: "password".into(),
     }
+}
+
+#[tokio::test]
+#[ignore = "gap: browser-password-import-local-vault"]
+async fn local_runtime_imports_selected_login_into_its_private_vault() {
+    timeout(Duration::from_secs(10), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d"))
+            .unwrap()
+            .with_browser_passwords(Box::new(MemoryVault::default()))
+            .unwrap();
+        let (stop, task) = start(&config).await;
+        let mut settings = Peer::connect(&config, Some(1), &[]).await;
+        let imported = SavedLogin {
+            origin: "https://import.fixture.test".into(),
+            username: "fixture-account".into(),
+        };
+        let password = "synthetic import value";
+        assert!(settings.ok::<rpc::List>(&()).await.is_empty());
+
+        let reply = settings
+            .request(Message::Request {
+                id: settings.next + 1,
+                method: "browserData.importPasswords".into(),
+                params: serde_json::json!({"credentials": [{
+                    "origin": imported.origin,
+                    "username": imported.username,
+                    "password": password,
+                }]}),
+            })
+            .await;
+        let listed = settings.ok::<rpc::List>(&()).await;
+        let revealed = settings.ok::<rpc::Reveal>(&imported).await;
+        drop(settings);
+        stop.send(()).unwrap();
+        task.await.unwrap();
+
+        match reply {
+            Reply::Ok(result) => {
+                assert_eq!(result["imported"], 1);
+                assert_eq!(result["skipped"], 0);
+            }
+            Reply::Error(error) => panic!("the local password import failed: {error:?}"),
+        }
+        assert_eq!(listed, [imported]);
+        assert_eq!(revealed.expect("missing imported login").password, password);
+    })
+    .await
+    .expect("local password import fixture deadline");
 }
 
 #[tokio::test]
