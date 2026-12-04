@@ -800,3 +800,35 @@ async fn closing_a_running_setup_terminal_restores_the_original_provider_action(
     .await
     .expect("closed native provider setup terminal deadline");
 }
+
+#[tokio::test]
+#[ignore = "gap: native-auto-hook-status-without-provider-config"]
+async fn automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_config() {
+    let provider = AgentProvider::Codex;
+    let mut workspace = SetupWorkspace::open(&[provider], None).await;
+    workspace.wait_for_hook_policy().await;
+    let screen = workspace.owner.screen();
+    let installed = screen
+        .agents
+        .as_ref()
+        .map(|agents| agents.contains(&provider));
+    assert_eq!(installed, Some(true));
+    let mode = screen.hook_mode(provider);
+    assert_eq!(mode, Some(cate_model::AgentHookMode::Auto));
+    assert!(!workspace.workspace.join(".codex").exists());
+    assert!(
+        !workspace
+            .workspace
+            .parent()
+            .unwrap()
+            .join("h/.codex")
+            .exists()
+    );
+    assert!(workspace.launches(provider).is_empty());
+
+    assert_eq!(
+        status(installed, mode),
+        "Not configured in this workspace",
+        "the native Providers row should reflect the absent config in Auto"
+    );
+}

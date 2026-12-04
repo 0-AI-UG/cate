@@ -1,0 +1,14 @@
+Legacy src/shells/desktop/ui/services/agents/AgentHooksSettings.test.tsx 69:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 fd0df102181a3c82b2599d56245cf4df93c4d37e172ebc742acd50f8369c0698
+Fixture engine cate-engine 2.1.0, cate-native compatibility 230, aarch64-apple-darwin
+CARGO_INCREMENTAL=0 CATE_TEST_ENGINE=<private engine clone> cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_config -- --ignored --nocapture
+
+test native_ui::agent_spawn::phase2_agent_setup_settings::automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_config ... FAILED
+assertion left == right failed: the native Providers row should reflect the absent config in Auto
+  left: "Hooks install when the agent is set up here"
+ right: "Not configured in this workspace"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 915 filtered out; finished in 0.29s
+
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop status_explains_installation_and_hook_mode -- --nocapture
+test native_ui::agent_settings::tests::status_explains_installation_and_hook_mode ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 915 filtered out; finished in 0.00s

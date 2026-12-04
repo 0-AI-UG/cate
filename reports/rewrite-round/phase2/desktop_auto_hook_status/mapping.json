@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/services/agents/AgentHooksSettings.test.tsx",
+    "line": 69,
+    "column": 3,
+    "state": "gap",
+    "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+    "test": "automatic_hooks_report_an_unconfigured_workspace_when_codex_has_no_config",
+    "anchor": "native-auto-hook-status-without-provider-config",
+    "summary": "A private real runtime reports the synthetic Codex CLI installed with Auto hook policy and no provider config in either the workspace or fixture shell home. The production Providers row projection shows generic Auto installation guidance. It needs the distinct Not configured in this workspace status for the absent provider configuration.",
+    "evidence": "native.log"
+  }
+]
