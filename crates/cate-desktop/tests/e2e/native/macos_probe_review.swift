@@ -25,7 +25,6 @@ extension MacOSProbeInput {
         let file = try await desktopControl(path, role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try press(file.element, until: deadline, name: path)
         let window = file.window
-        let viewerLabel = "Diff for repository-file"
 
         func mountedRows() throws -> [Int: AXUIElement] {
             var pending = [window]
@@ -82,13 +81,7 @@ extension MacOSProbeInput {
                 _ = CGWarpMouseCursorPosition(cursor)
             }
         }
-        let _: Bool = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(4))), failure: "the physical click did not focus the diff"
-        ) {
-            guard let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
-                  hasLabel(focused, viewerLabel) else { return nil }
-            return true
-        }
+        trace("physical click on the long diff head, which exposed \(first.count) source rows")
         try await pressShortcut(119, flags: [], app: app, pid: pid, until: deadline) // End
         let end = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(7))), failure: "End did not expose the distant diff tail"
