@@ -195,3 +195,135 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
         drop(device.finish_exit().await.unwrap());
     })).await.expect("the admitted WebP preview fixture deadline");
 }
+
+#[tokio::test]
+async fn a_live_workspace_search_match_opens_the_exact_source_and_reveals_its_line() {
+    use cate_protocol::file_rpc::search::{Search, SearchMode};
+
+    tokio::time::timeout(Duration::from_secs(30), Box::pin(async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let project = fixture.root().join("search-project");
+        fs::create_dir(&project).unwrap();
+        let project = project.canonicalize().unwrap();
+        let filename = "search-registration.ts";
+        let expected_line = 42;
+        let text = format!("{}export function registerSearchHandlers() {{}}\n", "// filler\n".repeat(41));
+        fs::write(project.join(filename), &text).unwrap();
+        fs::write(project.join("unrelated.ts"), "export const key = 0;\n").unwrap();
+
+        let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
+        let (requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
+        let (_drafts, drafts) = watch::channel(None);
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let mut owner = Owner {
+            incoming,
+            demanded_canvas,
+            presence_input: watch::channel(None).1,
+            drafts,
+            editor_generation: 0,
+            ssh_launcher: "/usr/bin/ssh".into(),
+            ssh_helper: std::env::current_exe().unwrap(),
+            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates,
+            closing,
+            quit_blockers: Default::default(),
+        };
+        let actions = async {
+            let folder = DesktopWorkspace::Local(project.clone());
+            let files = |intent| Request::Files {
+                folder: folder.clone(),
+                intent,
+            };
+            requests.send(Request::Open(project)).await.unwrap();
+            let state = snapshots
+                .wait_for(|state| matches!(state.screen, Screen::Trust { .. }))
+                .await
+                .unwrap()
+                .screen
+                .clone();
+            let Screen::Trust { request, .. } = state else { unreachable!() };
+            requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
+            snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
+                folder: opened, document: Some(_), ..
+            } if opened == &folder)).await.unwrap();
+
+            requests.send(files(FilesIntent::Open)).await.unwrap();
+            snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
+                files: FilesScreen::Browse(browse), ..
+            } if browse.content_search_allowed && !browse.listing_pending)).await.unwrap();
+            requests.send(files(FilesIntent::Action(FilesAction::Search(Search {
+                query: "registerSearchHandlers".into(),
+                mode: SearchMode::Content,
+                case_sensitive: true,
+                max_matches: 10,
+                scope: None,
+                excludes: Vec::new(),
+                respect_ignore: true,
+            })))).await.unwrap();
+            let search = {
+                let found = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
+                    files: FilesScreen::Browse(browse), ..
+                } if browse.search.as_ref().is_some_and(|search| !search.pending && search.id.is_some())))
+                    .await.unwrap();
+                let Screen::Workspace { files: FilesScreen::Browse(browse), .. } = &found.screen else { unreachable!() };
+                let result = browse.search.as_ref().unwrap();
+                assert!(result.error.is_none());
+                let [only] = result.matches.as_slice() else { panic!("expected exactly one search match") };
+                assert_eq!(only.path, FilePath::UnixBytes(filename.as_bytes().to_vec()));
+                assert_eq!(only.content.as_ref().unwrap().line, expected_line);
+                result.id.unwrap()
+            };
+
+            requests.send(files(FilesIntent::Action(FilesAction::OpenSearchMatch { search, index: 0 }))).await.unwrap();
+            let opened = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
+                files: FilesScreen::Editor(_, editor), ..
+            } if editor.text.is_some())).await.unwrap();
+            let Screen::Workspace { files: FilesScreen::Editor(_, editor), .. } = &opened.screen else { unreachable!() };
+            assert_eq!(editor.title, filename);
+            assert_eq!(editor.text.as_deref(), Some(text.as_str()));
+            assert_eq!(editor.line, Some(expected_line));
+            println!("The live search opened {filename} with exact bytes and revealed line {expected_line}");
+            drop(opened);
+
+            requests.send(Request::AskRuntimeStop(folder.clone())).await.unwrap();
+            let request = {
+                let shown = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
+                    runtime_stop: Some(control), ..
+                } if matches!(**control, RuntimeStopControl::Confirm { .. }))).await.unwrap();
+                let Screen::Workspace { runtime_stop: Some(control), .. } = &shown.screen else { unreachable!() };
+                let RuntimeStopControl::Confirm { request, .. } = **control else { unreachable!() };
+                request
+            };
+            requests.send(Request::AnswerRuntimeStop {
+                folder: folder.clone(),
+                request,
+                approved: true,
+            }).await.unwrap();
+            snapshots.wait_for(|state| matches!(&state.screen, Screen::RuntimeStopped {
+                folder: stopped, ..
+            } if stopped == &folder)).await.unwrap();
+            shutdown.send_replace(true);
+        };
+
+        let (result, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), Box::pin(actions));
+        result.unwrap();
+        for mut child in device.finish_exit().await.unwrap() {
+            let status = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(status) = child.try_wait().unwrap() {
+                        return status;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("confirmed fixture runtime did not exit");
+            assert!(status.success());
+        }
+    })).await.expect("isolated Search result activation exceeded its fixture deadline");
+}
