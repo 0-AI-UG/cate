@@ -108,6 +108,7 @@ private final class BrowserPanelOrigin {
     private(set) var linkedPageRequests = 0
     private(set) var redirectRequests = 0
     private(set) var mutationRequests = 0
+    private(set) var semanticEvents: [String] = []
     private(set) var slowImageRequested: ContinuousClock.Instant?
     private(set) var slowImageReleased = false
     private(set) var timerSamples: [TimerSample] = []
@@ -329,6 +330,15 @@ private final class BrowserPanelOrigin {
             send(connection, contentType: "text/plain", body: "accepted")
             return
         }
+        let semantic = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SEMANTIC_FIXTURE"] == "1"
+        let semanticPrefix = "GET \(page)/semantic/"
+        if semantic, let request = lines.first,
+           let event = ["ready", "armed", "moving", "wrapped-first", "wrapped-later", "transient", "persistent",
+                        "checkbox"].first(where: { request == semanticPrefix + $0 + " HTTP/1.1" }) {
+            semanticEvents.append(event)
+            send(connection, contentType: "text/plain", body: "ok")
+            return
+        }
         let screenshotCase = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SCREENSHOT_CASE"]
         if screenshotCase != nil, lines.first == "GET \(page)/screenshot-ready HTTP/1.1",
            pageRequests == 1, mutationRequests == 0 {
@@ -383,7 +393,11 @@ private final class BrowserPanelOrigin {
                 return
             }
             if browserCliMode != nil {
-                sendCliForm(connection)
+                if semantic {
+                    sendSemanticControls(connection)
+                } else {
+                    sendCliForm(connection)
+                }
                 return
             }
             if let screenshotCase {
@@ -598,6 +612,50 @@ private final class BrowserPanelOrigin {
                 const submitted = await fetch('\(page)/submitted?text='+encodeURIComponent(query.value));
                 if (await submitted.text() === 'accepted') document.documentElement.classList.add('changed');
             });
+            </script>
+            """)
+    }
+
+    private func sendSemanticControls(_ connection: NWConnection) {
+        send(connection, contentType: "text/html; charset=utf-8", body: """
+            <!doctype html><meta charset=utf-8><title>Semantic Browser fixture</title><link rel=icon href='data:,'>
+            <style>
+            html{background:#1d67bb}body{margin:0;color:white}
+            aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
+            #controls{position:absolute;top:24px;left:24px;width:206px}
+            #arm{width:80px;height:24px}#moving{animation:moving .22s infinite alternate linear}
+            @keyframes moving{from{transform:translateX(0)}to{transform:translateX(35px)}}
+            #wrapped{width:62px;line-height:20px;margin-top:55px}
+            .covered{position:relative;width:max-content}
+            .cover{position:absolute;inset:0;background:#fff;color:black;z-index:2}
+            </style>
+            <aside></aside><main id=controls>
+            <button id=arm>Arm</button><input aria-label="Focused textbox" value=baseline>
+            <button id=moving>Moving control</button>
+            <p id=wrapped><a id=link href='#unused' aria-label='Wrapped target'>Wrapped target lines</a></p>
+            <div class=covered><button id=temporary>Temporary cover target</button><span id=transient class=cover hidden>Wait</span></div>
+            <div class=covered><button id=persistent>Persistent cover target</button><div id=consent class=cover>Accept cookies</div></div>
+            <label><input id=check type=checkbox>Prevented checkbox</label>
+            </main>
+            <script>
+            const emit = event => fetch('\(page)/semantic/' + event);
+            const el = id => document.getElementById(id);
+            el('arm').onclick = () => {
+                emit('armed');
+                el('transient').hidden = false;
+                setTimeout(() => { el('transient').hidden = true; }, 700);
+            };
+            el('moving').onclick = () => emit('moving');
+            el('link').onclick = event => {
+                event.preventDefault();
+                const line = el('link').getClientRects()[0];
+                emit(event.clientY >= line.top && event.clientY <= line.bottom ? 'wrapped-first' : 'wrapped-later');
+            };
+            el('temporary').onclick = () => emit('transient');
+            el('persistent').onclick = () => emit('persistent');
+            el('check').onclick = event => { event.preventDefault(); emit('checkbox'); };
+            document.querySelector('input').focus({preventScroll:true});
+            requestAnimationFrame(() => emit('ready'));
             </script>
             """)
     }
@@ -1762,9 +1820,44 @@ extension MacOSProbeInput {
                 }
                 return receipt
             }
+            let semantic = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SEMANTIC_FIXTURE"] == "1"
+            if semantic {
+                let _: Bool = try await waitFor(until: deadline, failure: "the semantic Browser controls did not load") {
+                    origin.semanticEvents.contains("ready") ? true : nil
+                }
+            }
             try Data().write(to: fixtureRoot.appendingPathComponent("browser-cli-drive"), options: .atomic)
             if browserCliMode == "snapshot" {
                 _ = try await receive("snapshot", nil)
+                if semantic {
+                    struct Receipt: Encodable {
+                        let status: Int
+                        let error: String
+                        let output: String
+                    }
+                    struct SemanticReport: Encodable {
+                        let browserSemanticEvents: [String]
+                        let browserSemanticReceipts: [String: Receipt]
+                    }
+                    let steps = ["snapshot-with-image", "snapshot-without-image", "baseline-reuse", "moving", "wrapped", "arm",
+                                 "transient-cover", "persistent-cover", "checked"]
+                    var results: [String: Receipt] = [:]
+                    for step in steps {
+                        let prefix = fixtureRoot.appendingPathComponent("browser-semantic-\(step)")
+                        let status = try String(contentsOf: prefix.appendingPathExtension("exit"), encoding: .utf8)
+                        let errors = try String(contentsOf: prefix.appendingPathExtension("err"), encoding: .utf8)
+                        let output = try String(contentsOf: prefix.appendingPathExtension("out"), encoding: .utf8)
+                        results[step] = Receipt(
+                            status: Int(status.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1,
+                            error: String(errors.prefix(512)),
+                            output: String(output.prefix(32_768))
+                        )
+                    }
+                    try MacOSWindowProbe.printJSON(SemanticReport(
+                        browserSemanticEvents: origin.semanticEvents, browserSemanticReceipts: results
+                    ))
+                    return
+                }
                 try MacOSWindowProbe.printJSON(["browserCliSnapshots": 1])
                 return
             }
