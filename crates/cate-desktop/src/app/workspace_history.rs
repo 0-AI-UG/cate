@@ -831,6 +831,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn persisted_device_recents_round_trip_through_an_independent_history_owner() {
+        let fixture = TestRun::new().unwrap();
+        let root = fixture.root();
+        let first = DesktopWorkspace::Local(root.join("first"));
+        let second = DesktopWorkspace::Local(root.join("second"));
+        let history = DeviceWorkspaceHistory::new(root.to_owned());
+        assert!(history.list().await.unwrap().recent.is_empty());
+        assert!(history.remember_open(first.clone()).await.unwrap());
+        assert!(history.remember_open(second.clone()).await.unwrap());
+        assert!(history.close(&second).await.unwrap());
+        drop(history);
+
+        let bytes = std::fs::read(root.join("local-workspace-history.json")).unwrap();
+        let stored: Stored = serde_json::from_slice(&bytes).unwrap();
+        let expected = vec![second, first.clone()];
+        let stored_recents: Vec<_> = stored
+            .history
+            .recent()
+            .iter()
+            .map(|location| location.decode().unwrap())
+            .collect();
+        assert_eq!(stored_recents, expected);
+
+        let reopened = DeviceWorkspaceHistory::new(root.to_owned());
+        let reloaded = reopened.list().await.unwrap();
+        assert_eq!(reloaded.recent, expected);
+        assert_eq!(reloaded.sidebar, [first]);
+    }
+
+    #[tokio::test]
     async fn closing_the_middle_workspace_persists_the_remaining_sidebar_order() {
         let fixture = TestRun::new().unwrap();
         let workspaces = ["alpha", "beta", "gamma"]
