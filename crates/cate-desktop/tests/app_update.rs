@@ -19,6 +19,10 @@ use std::{
 const EXECUTABLE: &str = "Contents/MacOS/cate-desktop";
 const ARCHIVE_URL: &str = "https://fixture.invalid/Cate.app.tar.gz";
 
+#[cfg(feature = "e2e")]
+#[path = "app_update/dialog.rs"]
+mod dialog;
+
 #[tokio::test]
 async fn signed_update_retries_while_running_and_activates_once_after_handoff() {
     let fixture = TestRun::new().unwrap();
