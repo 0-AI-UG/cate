@@ -6,6 +6,41 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Settings lane B round 6 (2026-12-04, protocol compatibility 231). A
+  corrupt or unreadable `workspace-settings.json` fails closed: it moves
+  aside as quarantine evidence, the new `SettingsQuarantined` workspace
+  warning shows (desktop banner, mobile bridge, iOS text) and every `cli*`
+  API permission area is refused until a valid file is read or written
+  again. A missing file beside retained evidence stays closed across
+  restarts, and an unrelated settings write persists the closed areas;
+  other keys keep per-key recovery or defaults (b93eaca1). Each terminal
+  shell launch reads the workspace `defaultShellPath`: a usable path
+  replaces the runtime shell and `SHELL`, an unusable one keeps it and
+  reports the rejection (66fa733b, real PTY test
+  `workspace_default_shell::each_terminal_launch_reads_the_workspace_default_shell`).
+  The UI scale now also sizes the terminal font and cells, Files, the
+  command palette and the canvas toolbar (af48a90e); node tab bars and
+  minimap geometry stay in pixels. Panel definitions declare the remaining
+  legacy metadata (icon, switchesWorktree, navigable, opens, creation
+  title, toolbar, inWorktree, onPullRequest) and the palette lists only
+  navigable panels, main window first (b907e353). Recovery conflicts show
+  their own connection problem with both durable watermarks and the
+  quarantine indication, or the count of unconfirmed changes, and say the
+  window kept its edits (b8b35aa5). Tests: engine `workspace::settings` 9,
+  `terminal_s` 62, model `panels` 2 plus 4, desktop palette 15, `ui_scale`
+  4, connection problem and reconnect mapping pass; `cargo xtask test
+  --package cate-engine --test bridge` saved-machines picker test passes.
+  An ad-hoc-signed `cargo xtask dev --native --fresh --trust` run at
+  uiScale 1.25 on its isolated data root shows the scaled palette
+  ([capture](../reports/rewrite-round/ui-scale-1.25-palette.png)); the
+  terminal and canvas toolbar were not in view, so their scaling is
+  covered by unit tests only.
+  Remaining: Settings > Terminal still edits the device default shell
+  that the desktop passes as the runtime's resolved shell (the workspace
+  setting overrides it per launch); the desktop does not yet consume
+  `toolbar`, `inWorktree`, `opens` or `onPullRequest` from the
+  definitions; the recovery conflict has no discard action.
+
 - Agents lane C round 4 (2026-12-04, no protocol change). A queue head
   whose agent stops being ready before any byte is pasted waits again in
   its place instead of failing (4234725a, legacy prompts). The chat lets a
@@ -218,15 +253,13 @@ available in Git history and the sibling checkout.
   shell keep their own shape. Device UI scale is stored as `uiScale` and
   scales the GPUI Kit base text. Fixed pixel chrome in the shell, sidebar,
   settings, dialogs, Browser tabs and Usage follows it through
-  `design::ui_px` (723d9cda); canvas chrome, terminal cells, Files and the
-  palette do not scale yet. A new window applies the stored appearance
+  `design::ui_px` (723d9cda); canvas toolbar, terminal cells, Files and the
+  palette followed in round 6 (af48a90e). A new window applies the stored appearance
   (b6586857); before, a launch kept the default theme and scale
   ([1.25 Welcome screenshot](../reports/rewrite-round/ui-scale-1.25-welcome.png),
   manual run on an isolated data root; no xtask probe seeds `uiScale`). Undo of panel replacement and worktree color or label edits uses
   the conditional `ComparePanelRecord` and `CompareWorktree` operations and
-  never involves a Terminal or Editor record or a worktree's lifecycle. The
-  remaining panel definition metadata and the recovery-conflict UI are still
-  pending.
+  never involves a Terminal or Editor record or a worktree's lifecycle.
 
 - Settings lane B round 5 (2026-12-03, compatibility 227). Cate API
   permissions, terminal scrollback and usage price overrides are plain
@@ -244,9 +277,8 @@ available in Git history and the sibling checkout.
   SSH machines and the direct network file are stored in the catalog shapes
   (`sshMachines` records with `id`, `target`, `lastPath`; `runtimeNetwork`
   with `directBind`). Lifetime, network binding and agent hooks keep their
-  owners. Still pending: the default shell in Workspace scope (the runtime
-  has to resolve `defaultShellPath` per launch), the remaining panel
-  definition metadata and the recovery-conflict UI.
+  owners. The default shell, panel definition metadata and recovery-conflict
+  UI followed in round 6.
 
 - Settings and logging lane B round 3 (2026-12-03, no protocol change).
   `cate-model::settings` declares the complete legacy settings catalog with
