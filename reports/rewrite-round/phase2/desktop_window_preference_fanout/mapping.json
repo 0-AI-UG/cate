@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/windowRegistry.test.ts",
+    "line": 52,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+    "test": "a_device_preference_change_reaches_another_live_window_driver",
+    "summary": "Two independent native main-window drivers share a private desktop device. A canvas preference change initiated from one reaches the other live window. The observer closes and its channel retires; the surviving window changes the preference again and persists the new value. The legacy generic channel broadcast, explicit sender exclusion, and focus remain pending.",
+    "evidence": "native.log"
+  }
+]

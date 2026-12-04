@@ -1,0 +1,11 @@
+Legacy src/shells/desktop/main/windowRegistry.test.ts 52:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 b7b79c0b5e40b9e90a83cee15961e3ce33e9d2e807990c8c45a78d6aef34499e
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop a_device_preference_change_reaches_another_live_window_driver
+
+running 2 tests
+test native_ui::worker::phase2_desktop_app_opening::phase2_workspace_opening::a_device_preference_change_reaches_another_live_window_driver ... ok
+test native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_opening::a_device_preference_change_reaches_another_live_window_driver ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 971 filtered out; finished in 1.10s
+
+Two independent native main-window drivers open against a private DesktopDevice. The first toggles Canvas snapping, the second receives the new snapshot and closes. Its independent snapshot channel closes before the surviving driver changes the preference again and confirms persistence. The native device-preference paths cover live-window propagation and closed-window retirement. A generic message, source exclusion, and focus remain pending.

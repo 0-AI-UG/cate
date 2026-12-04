@@ -242,6 +242,88 @@ async fn a_fresh_device_with_no_workspaces_publishes_empty_welcome_history() {
 }
 
 #[tokio::test]
+async fn a_device_preference_change_reaches_another_live_window_driver() {
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let engines = fixture.root().join("empty-engines");
+            prepare_private_directory(&engines).unwrap();
+            let mut device = open_fixture_device(fixture.root().join("d"), engines).await;
+            let initial = device.workspaces().canvas_snapping().await.unwrap();
+            let (observer_ready, ready) = tokio::sync::oneshot::channel();
+            let (observer_closed, closed) = tokio::sync::oneshot::channel();
+            let origin = drive_opening_window(
+                &device,
+                fixture.root(),
+                fixture.root().join("unused-origin-workspace"),
+                None,
+                |mut window| async move {
+                    window.welcome().await;
+                    ready.await.unwrap();
+                    assert_eq!(window.snapshots.borrow().canvas_snapping, initial);
+                    window
+                        .requests
+                        .send(Request::ToggleCanvasSnapping)
+                        .await
+                        .unwrap();
+                    window
+                        .snapshots
+                        .wait_for(|snapshot| snapshot.canvas_snapping != initial)
+                        .await
+                        .unwrap();
+
+                    closed.await.unwrap();
+                    window
+                        .requests
+                        .send(Request::ToggleCanvasSnapping)
+                        .await
+                        .unwrap();
+                    let surviving = window
+                        .snapshots
+                        .wait_for(|snapshot| snapshot.canvas_snapping == initial)
+                        .await
+                        .unwrap();
+                    assert!(matches!(surviving.screen, Screen::Welcome));
+                },
+            );
+            let observer = async {
+                let mut snapshots = drive_opening_window(
+                    &device,
+                    fixture.root(),
+                    fixture.root().join("unused-observer-workspace"),
+                    None,
+                    |mut window| async move {
+                        window.welcome().await;
+                        assert_eq!(window.snapshots.borrow().canvas_snapping, initial);
+                        observer_ready.send(()).unwrap();
+                        let updated = window
+                            .snapshots
+                            .wait_for(|snapshot| snapshot.canvas_snapping != initial)
+                            .await
+                            .unwrap();
+                        assert!(matches!(updated.screen, Screen::Welcome));
+                        drop(updated);
+                        window.snapshots
+                    },
+                )
+                .await;
+                while snapshots.changed().await.is_ok() {}
+                observer_closed.send(()).unwrap();
+            };
+            tokio::join!(origin, observer);
+            assert_eq!(
+                device.workspaces().canvas_snapping().await.unwrap(),
+                initial
+            );
+            assert!(device.finish_exit().await.unwrap().is_empty());
+        }),
+    )
+    .await
+    .expect("the independent native window observers must receive the private preference change");
+}
+
+#[tokio::test]
 #[ignore = "gap: desktop-workspace-opening-status-grace"]
 async fn the_workspace_opening_status_waits_for_the_connection_grace_period() {
     tokio::time::timeout(
