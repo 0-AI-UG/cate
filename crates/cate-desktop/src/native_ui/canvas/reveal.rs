@@ -1,8 +1,11 @@
 //! "Where is panel X, and bring it on screen" (legacy `client/host/reveal.ts`):
 //! show its tab, and for a panel on a canvas also the canvas panel's tab and
-//! the node; show its window.
+//! the node; show its window; a terminal in the main window takes the
+//! keyboard.
 
-use cate_model::{CanvasId, DockId, Document, NodeId, PanelId, Placement, Rect, WindowId};
+use cate_model::{
+    CanvasId, DockId, Document, NodeId, PanelId, PanelKind, Placement, Rect, WindowId,
+};
 
 #[derive(Debug, PartialEq)]
 pub(super) struct RevealPlan {
@@ -12,6 +15,9 @@ pub(super) struct RevealPlan {
     pub node: Option<(CanvasId, NodeId, Rect)>,
     /// The document window showing the panel.
     pub window: Option<WindowId>,
+    /// A terminal shown in the main window takes the keyboard, as legacy
+    /// reveal focused the panel.
+    pub focus_terminal: bool,
 }
 
 pub(super) fn reveal_plan(document: &Document, panel: &PanelId) -> Option<RevealPlan> {
@@ -45,13 +51,23 @@ pub(super) fn reveal_plan(document: &Document, panel: &PanelId) -> Option<Reveal
             (Some((canvas.clone(), node.clone(), rect)), window)
         }
     };
-    Some(RevealPlan { tabs, node, window })
+    let focus_terminal = window == Some(WindowId::main())
+        && document
+            .panels
+            .get(panel)
+            .is_some_and(|record| record.kind == PanelKind::Terminal);
+    Some(RevealPlan {
+        tabs,
+        node,
+        window,
+        focus_terminal,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{Batch, Operation, Panel, PanelKind, PlacementTarget};
+    use cate_model::{Batch, Operation, Panel, PlacementTarget};
 
     fn id(name: &str) -> PanelId {
         PanelId::new(name).unwrap()
@@ -145,6 +161,7 @@ mod tests {
                 tabs: vec![(dock("main"), id("docked"))],
                 node: None,
                 window: Some(WindowId::main()),
+                focus_terminal: true,
             })
         );
         assert_eq!(
@@ -153,6 +170,7 @@ mod tests {
                 tabs: vec![(dock("away-stack"), id("away"))],
                 node: None,
                 window: Some(WindowId::new("detached").unwrap()),
+                focus_terminal: false,
             })
         );
         assert_eq!(reveal_plan(&document, &id("gone")), None);
@@ -174,7 +192,9 @@ mod tests {
                     RECT
                 )),
                 window: Some(WindowId::main()),
+                focus_terminal: false,
             })
         );
+        assert!(reveal_plan(&document, &id("noded")).unwrap().focus_terminal);
     }
 }

@@ -514,11 +514,12 @@ impl WorkspaceCanvas {
 
     /// Brings `panel` on screen (sidebar panel tree, command palette): shows
     /// its tab, and the canvas tab for a panel on a canvas, selects and fits
-    /// its node, and raises a detached window holding it.
+    /// its node, raises a detached window holding it and gives a terminal
+    /// the keyboard.
     pub(super) fn reveal_panel(
         &mut self,
         panel: &PanelId,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(plan) = reveal::reveal_plan(&self.document, panel) else {
@@ -539,6 +540,10 @@ impl WorkspaceCanvas {
             self.terminal_ime.observe(None);
             self.dock_state.revealed = Some((node, panel.clone()));
             self.fit_rect(window, rect);
+        }
+        if plan.focus_terminal {
+            let node = self.dock_state.revealed.as_ref().map(|(node, _)| node.clone());
+            self.focus_terminal(panel, &node, window, cx);
         }
         if let Some(Some(handle)) = plan
             .window

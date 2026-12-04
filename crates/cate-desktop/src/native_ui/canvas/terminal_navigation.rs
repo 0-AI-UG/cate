@@ -168,7 +168,12 @@ impl WorkspaceCanvas {
     }
 
     /// Shows `panel`'s tab and, on a canvas, fits its node.
-    pub(super) fn show_panel(&mut self, panel: &PanelId, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn show_panel(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let stack = match self
             .document
             .placements()
