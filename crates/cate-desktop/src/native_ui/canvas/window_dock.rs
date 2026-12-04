@@ -10,7 +10,7 @@ use super::{
 use crate::native_ui::WORKSPACE_HEADER;
 use cate_desktop::CanvasViewport;
 use cate_model::{
-    CanvasId, Dock, DockId, NodeId, PanelId, PanelKind, Rect, WindowId,
+    CanvasId, Dock, DockId, Document, NodeId, PanelId, PanelKind, Rect, WindowId,
     canvas::{DockFrames, dock_frames_with},
 };
 use gpui_kit::{
@@ -208,6 +208,27 @@ fn window_stack_frames<'a>(
     frames
 }
 
+fn canvas_host_stack(document: &Document, canvas: Option<&CanvasId>) -> Option<(DockId, usize)> {
+    fn find(dock: &Dock, panel: &PanelId) -> Option<(DockId, usize)> {
+        match dock {
+            Dock::Stack { id, panels } => panels
+                .iter()
+                .position(|candidate| candidate == panel)
+                .map(|index| (id.clone(), index)),
+            Dock::Split { children, .. } => children.iter().find_map(|child| find(child, panel)),
+        }
+    }
+    let panel = document
+        .panels
+        .iter()
+        .find(|(_, record)| record.canvas.is_some() && record.canvas.as_ref() == canvas)?
+        .0;
+    find(
+        document.windows.get(&WindowId::main())?.dock.as_ref()?,
+        panel,
+    )
+}
+
 impl WorkspaceCanvas {
     fn root_size(&self, window: &Window) -> (f64, f64) {
         let (width, height) = size_of(self.dock_state.root.get());
@@ -277,24 +298,7 @@ impl WorkspaceCanvas {
 
     /// The window stack holding the drawn canvas, and the canvas's index in it.
     pub(super) fn canvas_host_stack(&self) -> Option<(DockId, usize)> {
-        fn find(dock: &Dock, panel: &PanelId) -> Option<(DockId, usize)> {
-            match dock {
-                Dock::Stack { id, panels } => panels
-                    .iter()
-                    .position(|candidate| candidate == panel)
-                    .map(|index| (id.clone(), index)),
-                Dock::Split { children, .. } => {
-                    children.iter().find_map(|child| find(child, panel))
-                }
-            }
-        }
-        let panel = self
-            .document
-            .panels
-            .iter()
-            .find(|(_, record)| record.canvas.is_some() && record.canvas == self.canvas)?
-            .0;
-        find(self.main_dock()?, panel)
+        canvas_host_stack(&self.document, self.canvas.as_ref())
     }
 
     /// A newly selected canvas becomes the shown tab of its stack.

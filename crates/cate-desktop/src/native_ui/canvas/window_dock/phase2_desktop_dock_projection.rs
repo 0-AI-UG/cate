@@ -4,6 +4,98 @@ use super::{
 use cate_model::{Axis, Point, canvas::dock_frames};
 
 #[test]
+#[ignore = "gap: workspace-document-detached-canvas-dock-target"]
+fn canvas_dock_destination_follows_an_owner_tab_into_a_detached_window() {
+    use super::canvas_host_stack;
+    use cate_model::{
+        Batch, CanvasId, Document, Operation, Panel, PanelKind, PlacementTarget, WindowId,
+    };
+
+    let mut document = Document::default();
+    let canvas = CanvasId::new("canvas").unwrap();
+    let owner = PanelId::new("owner").unwrap();
+    let main = DockId::new("main-tabs").unwrap();
+    let detached = DockId::new("detached-tabs").unwrap();
+    let panel = |kind, canvas| Panel {
+        title: String::new(),
+        kind,
+        canvas,
+        worktree: None,
+        fields: Default::default(),
+    };
+    document
+        .apply_batch(
+            &Batch {
+                operations: vec![
+                    Operation::CreatePanel {
+                        id: PanelId::new("main-tab").unwrap(),
+                        panel: panel(PanelKind::Surface, None),
+                        target: PlacementTarget::Window {
+                            window: WindowId::main(),
+                            stack: main.clone(),
+                        },
+                    },
+                    Operation::CreatePanel {
+                        id: owner.clone(),
+                        panel: panel(PanelKind::Canvas, Some(canvas.clone())),
+                        target: PlacementTarget::Tab {
+                            stack: main.clone(),
+                            index: 1,
+                        },
+                    },
+                    Operation::CreatePanel {
+                        id: PanelId::new("detached-tab").unwrap(),
+                        panel: panel(PanelKind::Surface, None),
+                        target: PlacementTarget::Window {
+                            window: WindowId::new("detached").unwrap(),
+                            stack: detached.clone(),
+                        },
+                    },
+                    Operation::CreatePanel {
+                        id: PanelId::new("canvas-child").unwrap(),
+                        panel: panel(PanelKind::Review, None),
+                        target: PlacementTarget::CanvasNode {
+                            canvas: canvas.clone(),
+                            node: NodeId::new("node").unwrap(),
+                            stack: DockId::new("node-tabs").unwrap(),
+                            rect: Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 400.0,
+                                height: 300.0,
+                            },
+                        },
+                    },
+                ],
+                discard: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(canvas_host_stack(&document, Some(&canvas)), Some((main, 1)));
+
+    document
+        .apply_batch(
+            &Batch {
+                operations: vec![Operation::MovePanel {
+                    id: owner,
+                    target: PlacementTarget::Tab {
+                        stack: detached.clone(),
+                        index: 1,
+                    },
+                }],
+                discard: Default::default(),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(
+        canvas_host_stack(&document, Some(&canvas)),
+        Some((detached, 1))
+    );
+}
+
+#[test]
 fn all_seven_canvas_tabs_remain_in_the_dock_but_only_the_selected_tab_is_projected() {
     use super::super::node_dock::active_panels;
     use std::collections::BTreeMap;
