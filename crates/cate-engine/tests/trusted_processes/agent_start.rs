@@ -14,7 +14,7 @@ use cate_protocol::{
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
-fn fake_codex(bin: &Path, log: &Path, report_title: bool) {
+fn fake_codex(bin: &Path, log: &Path, report_title: bool, terminal_input: &str) {
     let script = bin.join("codex");
     let title_hook = if report_title {
         r#"
@@ -28,7 +28,7 @@ CATE_HOOK_PROVIDER=codex "$CATE_START_TEST_CLI" agent-hook < test-session-start.
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nset -eu\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\nexec /bin/cat\n",
+            "#!/bin/sh\nset -eu\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\n{terminal_input}",
             log.display()
         ),
     )
@@ -74,14 +74,57 @@ fn cli_agent_start_preserves_the_explicit_title_and_reports_its_unproven_live_ru
     verify_agent_start(false, Some("  Alpha "));
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AgentStartScenario {
+    Canvas,
+    Detached,
+    AutomaticShell,
+}
+
+#[test]
+fn cli_started_agent_keeps_its_live_process_when_placed_in_a_detached_window() {
+    verify_agent_start_lifecycle(false, None, AgentStartScenario::Detached);
+}
+
+#[test]
+#[ignore = "gap: started-agent-exit-requires-explicit-shell-continuation"]
+fn exited_cli_started_agent_automatically_replaces_its_terminal_without_replay() {
+    verify_agent_start_lifecycle(false, None, AgentStartScenario::AutomaticShell);
+}
+
 fn verify_agent_start(expect_early_placement: bool, requested_title: Option<&str>) {
+    verify_agent_start_lifecycle(
+        expect_early_placement,
+        requested_title,
+        AgentStartScenario::Canvas,
+    );
+}
+
+fn verify_agent_start_lifecycle(
+    expect_early_placement: bool,
+    requested_title: Option<&str>,
+    scenario: AgentStartScenario,
+) {
     run(async {
         let (fixture, config) = config();
         let workspace = fs::canonicalize(config.runtime.workspace()).unwrap();
         let bin = fixture.root().join("agent-bin");
         fs::create_dir(&bin).unwrap();
         let log = fixture.root().join("codex-launches");
-        fake_codex(&bin, &log, requested_title.is_some());
+        let terminal_input = if scenario == AgentStartScenario::Canvas {
+            "exec /bin/cat\n"
+        } else {
+            r#"
+printf '%s\n' "$$" > agent-started
+while IFS= read -r line; do
+    case "$line" in
+        finish-e2e) exit 0 ;;
+        *) printf '%s %s\n' "$$" "$line" > agent-follow-up ;;
+    esac
+done
+"#
+        };
+        fake_codex(&bin, &log, requested_title.is_some(), terminal_input);
         let home = fixture.root().join("start-home");
         fs::create_dir(&home).unwrap();
         let codex_home = home.join("codex");
@@ -411,13 +454,135 @@ fn verify_agent_start(expect_early_placement: bool, requested_title: Option<&str
                 bytes: bytes.to_vec(),
             },
         };
-        let Reply::Ok(eof) = terminal_command(&mut peer, &input(command, 1, b"\x04")).await else {
-            panic!("the first agent terminal did not accept EOF");
+        let mut sequence = 1;
+        if scenario != AgentStartScenario::Canvas {
+            let started = workspace.join("agent-started");
+            timeout(Duration::from_secs(5), async {
+                while !started.is_file() {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the fixture agent did not enter its input loop");
+            if scenario == AgentStartScenario::Detached {
+                let window = WindowId::new("detached-agent").unwrap();
+                let stack = DockId::new("detached-agent").unwrap();
+                assert!(matches!(
+                    panel_change(
+                        &mut peer,
+                        &epoch,
+                        2,
+                        snapshot.sequence,
+                        Batch {
+                            operations: vec![Operation::MovePanel {
+                                id: source.id.panel.clone(),
+                                target: PlacementTarget::Window {
+                                    window: window.clone(),
+                                    stack: stack.clone(),
+                                },
+                            }],
+                            discard: Default::default(),
+                        },
+                    )
+                    .await,
+                    DocumentRpcResult::Value(_)
+                ));
+                assert_eq!(
+                    caption_snapshot(&mut peer)
+                        .await
+                        .document
+                        .placements()
+                        .unwrap()[&source.id.panel],
+                    Placement::Window {
+                        window,
+                        stack,
+                        index: 0
+                    }
+                );
+                let moved = session_catalog(&mut peer)
+                    .await
+                    .sessions
+                    .into_iter()
+                    .find(|row| row.id == source.id)
+                    .unwrap();
+                assert_eq!(moved.terminal, Some(command));
+                assert_eq!(moved.state, terminal_rpc::SessionState::Running);
+                let follow_up = b"still-here\r";
+                let Reply::Ok(sent) =
+                    terminal_command(&mut peer, &input(command, sequence, follow_up)).await
+                else {
+                    panic!("the detached PTY did not accept the follow-up");
+                };
+                assert_eq!(
+                    terminal_rpc::Control::decode_output(sent).unwrap().outcome,
+                    terminal_rpc::TerminalOutcome::Input {
+                        accepted: follow_up.len() as u32,
+                    }
+                );
+                let reply = workspace.join("agent-follow-up");
+                let expected = format!(
+                    "{} still-here\n",
+                    fs::read_to_string(started).unwrap().trim()
+                );
+                timeout(Duration::from_secs(5), async {
+                    while fs::read_to_string(&reply).ok().as_deref() != Some(&expected) {
+                        sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("the original agent process did not read the detached follow-up");
+                assert_eq!(launches(&log), launched);
+                sequence += 1;
+            }
+        }
+        let exit_input: &[u8] = if scenario == AgentStartScenario::Canvas {
+            b"\x04"
+        } else {
+            b"finish-e2e\r"
+        };
+        let Reply::Ok(eof) =
+            terminal_command(&mut peer, &input(command, sequence, exit_input)).await
+        else {
+            panic!("the first agent terminal did not accept its exit input");
         };
         assert_eq!(
             terminal_rpc::Control::decode_output(eof).unwrap().outcome,
-            terminal_rpc::TerminalOutcome::Input { accepted: 1 }
+            terminal_rpc::TerminalOutcome::Input {
+                accepted: exit_input.len() as u32
+            }
         );
+        if scenario == AgentStartScenario::AutomaticShell {
+            let mut observed = source.clone();
+            let automatically_replaced = timeout(Duration::from_secs(2), async {
+                loop {
+                    observed = session_catalog(&mut peer)
+                        .await
+                        .sessions
+                        .into_iter()
+                        .find(|row| row.id == source.id)
+                        .unwrap();
+                    if observed.state == terminal_rpc::SessionState::Running
+                        && observed
+                            .terminal
+                            .is_some_and(|terminal| terminal != command)
+                    {
+                        break;
+                    }
+                    sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .is_ok();
+            assert_eq!(launches(&log), launched);
+            drop(peer);
+            shutdown.send(()).unwrap();
+            serving.await.unwrap().unwrap();
+            assert!(
+                automatically_replaced,
+                "the agent exited after finish-e2e; its panel kept the original PTY {command:?} as {observed:?} instead of automatically starting a plain shell"
+            );
+            return;
+        }
         let exited = timeout(
             Duration::from_secs(5),
             continuation_exited(&mut peer, &source.id),
@@ -470,7 +635,7 @@ fn verify_agent_start(expect_early_placement: bool, requested_title: Option<&str
         let marker = workspace.join("plain-shell-confirmed");
         let shell_input = b"printf 'plain shell' > plain-shell-confirmed; exit 0\n";
         let Reply::Ok(accepted) =
-            terminal_command(&mut peer, &input(terminal, 2, shell_input)).await
+            terminal_command(&mut peer, &input(terminal, sequence + 1, shell_input)).await
         else {
             panic!("the replacement shell did not accept its command");
         };
