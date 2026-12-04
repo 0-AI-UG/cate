@@ -483,6 +483,10 @@ extension MacOSProbeInput {
             guard let frame = screenBounds(element) else { throw ProbeError("a dock control had no screen geometry") }
             return CGPoint(x: frame.midX, y: frame.midY)
         }
+        func selectTab(_ tab: AXUIElement) async throws {
+            let point = try midpoint(tab)
+            try await dragDockLayout(app: app, window: window, pid: pid, from: point, to: point)
+        }
         func grabStrip(_ bar: Bar) throws -> CGPoint {
             guard let add = screenBounds(bar.add) else { throw ProbeError("a nested dock did not expose its Add Tab button") }
             let grab = CGPoint(x: add.maxX + 16, y: bar.frame.midY)
@@ -507,7 +511,7 @@ extension MacOSProbeInput {
             }
             guard let tabs = initial.windows["main"]?.dock?.leaves.first else { throw ProbeError("missing initial tabs") }
             let outer = try await waitBars(true, count: 1)[0]
-            try press(try tab("Canvas", in: outer), until: deadline, name: "Canvas")
+            try await selectTab(tab("Canvas", in: outer))
             guard let bounds = screenBounds(window) else { throw ProbeError("missing outer window geometry") }
             let start = try midpoint(tab("Untitled", in: outer))
             let openCanvas = CGPoint(x: bounds.minX + bounds.width * 0.72, y: bounds.minY + bounds.height * 0.7)
@@ -542,7 +546,7 @@ extension MacOSProbeInput {
                 attribute($0, kAXRoleAttribute) as? String == kAXRadioButtonRole && hasLabel($0, "Canvas")
             }
             guard canvases.count == 2 else { throw ProbeError("expected the original and the new Canvas tab") }
-            try press(canvases[0], until: deadline, name: "original Canvas")
+            try await selectTab(canvases[0])
             let nested = try await waitBars(false, count: 1)[0]
             let target = CGPoint(x: nested.frame.midX, y: nested.frame.midY)
             try await dragDockLayout(app: app, window: window, pid: pid,
