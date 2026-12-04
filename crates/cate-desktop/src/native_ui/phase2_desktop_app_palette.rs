@@ -72,8 +72,12 @@ fn the_palette_offers_a_terminal_command_for_each_available_worktree() {
     };
     assert!(terminal_entries(&document).is_empty());
 
-    let (feature_id, feature) = worktree("feature", "/wt/feat", "feat");
+    let (feature_id, mut feature) = worktree("feature", "/wt/feat", "feat");
+    feature.status = WorktreeStatus::Creating;
     document.worktrees.insert(feature_id.clone(), feature);
+    assert!(terminal_entries(&document).is_empty());
+
+    document.worktrees.get_mut(&feature_id).unwrap().status = WorktreeStatus::Ready;
     assert_eq!(
         terminal_entries(&document),
         [
@@ -309,7 +313,6 @@ fn the_palette_omits_the_canvas_navigate_up_shortcut() {
 }
 
 #[test]
-#[ignore = "gap: desktop-palette-panel-command-shortcuts"]
 fn the_palette_offers_the_browser_panels_reload_action() {
     use super::{super::browser_tabs::ReloadPage, command_action};
 
