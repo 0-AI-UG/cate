@@ -1,0 +1,9 @@
+Legacy src/shells/desktop/ui/client/layout/dock/DockView.test.tsx 49:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 ff500a4c804ae7ee0b36270ca728981672c93b31430d634ed0fb317ab94719f2
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::canvas::window_dock::phase2_desktop_dock_projection:: -- --nocapture
+
+running 7 tests
+test native_ui::canvas::window_dock::phase2_desktop_dock_projection::the_main_dock_defaults_to_the_first_tab_and_projects_an_independent_client_selection ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 924 filtered out; finished in 0.01s
+
+The native split frames list p1 and p2 on the left, and p3 on the right. Default active projection returns p1 and p3. A client selecting p2 sees p2 and p3, while the independent default client retains p1 and p3. Mounted click/focus and document sequence assertions remain outside the test.

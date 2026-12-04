@@ -348,3 +348,55 @@ fn the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap(
     assert_eq!(frame_ids(expanded, 500.0), ["a", "b", "c", "d", "e"]);
     assert_eq!(frame_ids(panned, 500.0), ["a", "d", "f", "g", "h"]);
 }
+
+#[test]
+fn the_main_dock_defaults_to_the_first_tab_and_projects_an_independent_client_selection() {
+    use super::super::node_dock::active_panels;
+    use std::collections::BTreeMap;
+
+    let [first, second, right] = ["p1", "p2", "p3"].map(|id| PanelId::new(id).unwrap());
+    let left_stack = DockId::new("s1").unwrap();
+    let right_stack = DockId::new("s2").unwrap();
+    let dock = Dock::Split {
+        id: DockId::new("sp").unwrap(),
+        axis: Axis::Horizontal,
+        ratios: vec![0.5, 0.5],
+        children: vec![
+            Dock::Stack {
+                id: left_stack.clone(),
+                panels: vec![first.clone(), second.clone()],
+            },
+            Dock::Stack {
+                id: right_stack.clone(),
+                panels: vec![right.clone()],
+            },
+        ],
+    };
+    let viewport = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1200.0,
+        height: 800.0,
+    };
+    let frames = window_stack_frames(&dock, viewport, None, None);
+    assert_eq!(frames.stacks.len(), 2);
+    assert_eq!(frames.stacks[0].stack, &left_stack);
+    assert_eq!(frames.stacks[0].panels, [first.clone(), second.clone()]);
+    assert_eq!(frames.stacks[1].stack, &right_stack);
+    assert_eq!(frames.stacks[1].panels, [right.clone()]);
+
+    let original = BTreeMap::new();
+    let selecting = BTreeMap::from([(left_stack.clone(), second.clone())]);
+    for (client, expected) in [
+        (&original, [&first, &right]),
+        (&selecting, [&second, &right]),
+        (&original, [&first, &right]),
+    ] {
+        let mut visible = Vec::new();
+        active_panels(client, &dock, &mut visible);
+        assert_eq!(visible, expected);
+    }
+    let frames = window_stack_frames(&dock, viewport, None, None);
+    assert_eq!(frames.stacks[0].panels, [first, second]);
+    assert_eq!(frames.stacks[1].panels, [right]);
+}

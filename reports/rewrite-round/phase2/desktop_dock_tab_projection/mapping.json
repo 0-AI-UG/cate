@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/dock/DockView.test.tsx",
+    "line": 49,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+    "test": "the_main_dock_defaults_to_the_first_tab_and_projects_an_independent_client_selection",
+    "summary": "The production main-dock frame and active-panel projection use the pinned two-tab and one-tab split. The first tab is visible by default; changing one client's left-stack selection changes only that client's projected panel. Tab order and stack frames stay shared. Mouse dispatch, focus and a live document sequence are outside this unit-level check.",
+    "evidence": "native.log"
+  }
+]
