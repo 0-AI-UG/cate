@@ -303,6 +303,8 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
             MenuItem::separator(),
+            canvas_item(CanvasCommand::MoveIntoDock),
+            MenuItem::separator(),
             MenuItem::action("Main Window", ShowMainWindow),
         ]),
         // Legacy Help groups: links, then learn.
@@ -553,6 +555,18 @@ mod tests {
                 ("What's New".into(), false),
             ]
         );
+    }
+
+    #[test]
+    fn the_window_menu_moves_the_focused_panel_into_the_dock() {
+        let window = menus().into_iter().nth(6).unwrap();
+        assert_eq!(window.name, "Window");
+        assert!(window.items.iter().any(|item| matches!(
+            item,
+            MenuItem::Action { name, action, .. }
+                if name.as_ref() == "Move Panel into Dock"
+                    && action.partial_eq(&canvas(CanvasCommand::MoveIntoDock))
+        )));
     }
 
     #[test]

@@ -17,6 +17,9 @@ pub(in crate::native_ui) enum CanvasCommand {
     /// Renames the focused panel in its tab (legacy `renamePanel`,
     /// Command-R; a focused Browser keeps Command-R for Reload).
     RenamePanel,
+    /// Moves the focused canvas panel into the dock beside its canvas
+    /// (legacy Window › `moveIntoDock`).
+    MoveIntoDock,
     Undo,
     Redo,
     Action(CanvasAction),
@@ -30,6 +33,7 @@ impl CanvasCommand {
             Self::NewBrowser => "New Browser",
             Self::ClosePanel => "Close Panel",
             Self::RenamePanel => "Rename Focused Panel",
+            Self::MoveIntoDock => "Move Panel into Dock",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Action(action) => cate_model::interaction::CANVAS_ACTIONS
@@ -61,6 +65,19 @@ impl WorkspaceCanvas {
             CanvasCommand::RenamePanel => {
                 if let Some(panel) = self.focused_panel() {
                     self.begin_tab_rename(&panel, window, cx);
+                }
+            }
+            CanvasCommand::MoveIntoDock => {
+                if let Some(panel) = self.focused_panel()
+                    && matches!(
+                        self.document
+                            .placements()
+                            .ok()
+                            .and_then(|mut placements| placements.remove(&panel)),
+                        Some(cate_model::Placement::Canvas { .. })
+                    )
+                {
+                    self.move_into_dock(&panel, cx);
                 }
             }
             CanvasCommand::Undo | CanvasCommand::Redo => {
