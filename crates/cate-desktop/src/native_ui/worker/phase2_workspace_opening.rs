@@ -295,6 +295,114 @@ async fn restart_publishes_opening_then_the_last_nonempty_workspace_without_welc
 }
 
 #[tokio::test]
+#[ignore = "gap: repository-review-remains-an-overlay-in-empty-dock"]
+async fn reviewing_repository_changes_in_an_empty_workspace_opens_a_review_tab() {
+    let panel_kinds = review_changes_in_empty_workspace(false).await;
+    assert_eq!(
+        panel_kinds,
+        [PanelKind::Review],
+        "the legacy workflow expects a Review tab rather than the observed Repository overlay"
+    );
+}
+
+#[tokio::test]
+async fn the_repository_overlay_after_alias_open_uses_the_canonical_working_diff() {
+    let panel_kinds = review_changes_in_empty_workspace(true).await;
+    assert!(
+        panel_kinds.is_empty(),
+        "the current Repository overlay leaves the dock unchanged"
+    );
+}
+
+async fn review_changes_in_empty_workspace(alias: bool) -> Vec<PanelKind> {
+    use crate::native_ui::repository::ExpandedRepositoryFile;
+    use cate_protocol::repository_rpc::{Comparison, DiffSide};
+    use std::{os::unix::fs::symlink, process::Command};
+
+    tokio::time::timeout(Duration::from_secs(30), Box::pin(async {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let folder = run.root().join("project");
+        let data = run.root().join("d");
+        let engine_root = run.root().join("empty-engine-root");
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(run.root().join("home")).unwrap();
+        prepare_private_directory(&engine_root).unwrap();
+        let canonical = folder.canonicalize().unwrap();
+        fs::write(canonical.join("file.txt"), b"before\n").unwrap();
+        for args in [
+            &["init", "-b", "main"][..],
+            &["add", "--", "file.txt"],
+            &["-c", "user.name=Cate Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-m", "Fixture"],
+        ] {
+            let result = Command::new("/usr/bin/git")
+                .env_clear().env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .current_dir(&canonical).args(["-c", "core.hooksPath=/dev/null"]).args(args).output().unwrap();
+            assert!(result.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&result.stderr));
+        }
+        let opened_as = if alias {
+            let path = run.root().join("project-alias");
+            symlink(&canonical, &path).unwrap();
+            assert_ne!(path, canonical);
+            assert_eq!(path.canonicalize().unwrap(), canonical);
+            path
+        } else {
+            canonical.clone()
+        };
+
+        let runtime = start_fixture_runtime(run.root(), &canonical, &data).await;
+        let mut device = open_fixture_device(data, engine_root).await;
+        let kinds = drive_opening_window(&device, run.root(), canonical.clone(), None, |mut window| async move {
+            window.welcome().await;
+            let folder = window.workspace();
+            window.requests.send(Request::Open(opened_as)).await.unwrap();
+            let request = {
+                let state = window.snapshots.wait_for(|state| matches!(state.screen, Screen::Trust { .. })).await.unwrap();
+                let Screen::Trust { folder: shown, request } = &state.screen else { unreachable!() };
+                assert_eq!(shown, &folder);
+                *request
+            };
+            window.requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
+            {
+                let state = window.snapshots.wait_for(|state| matches!(&state.screen,
+                    Screen::Workspace { folder: shown, status, document: Some(document), .. }
+                        if shown == &folder && *status == TRUSTED_STATUS && document.layout.is_some()
+                )).await.unwrap();
+                let Screen::Workspace { document: Some(doc), .. } = &state.screen else { unreachable!() };
+                assert!(doc.document.panels.is_empty() && doc.document.canvases.is_empty());
+                assert!(doc.document.windows[&WindowId::main()].dock.is_none());
+            }
+            fs::write(canonical.join("file.txt"), b"after\n").unwrap();
+            let repository = |intent| Request::Repository { folder: folder.clone(), intent };
+            window.requests.send(repository(RepositoryIntent::Open)).await.unwrap();
+            window.requests.send(repository(RepositoryIntent::Action(RepositoryAction::ReviewPrimary))).await.unwrap();
+            window.requests.send(repository(RepositoryIntent::Action(RepositoryAction::Compare(Comparison::Working)))).await.unwrap();
+            let file = FilePath::Utf8("file.txt".into());
+            window.snapshots.wait_for(|state| matches!(&state.screen,
+                Screen::Workspace { repository: RepositoryScreen::Open(view), .. }
+                    if view.comparison == Comparison::Working && view.inventory_ready
+                        && view.files.iter().any(|change| change.path == file)
+            )).await.unwrap();
+            window.requests.send(repository(RepositoryIntent::Action(RepositoryAction::Select(file.clone())))).await.unwrap();
+            let state = window.snapshots.wait_for(|state| matches!(&state.screen,
+                Screen::Workspace { repository: RepositoryScreen::Open(view), .. }
+                    if matches!(view.expanded.get(&file), Some(ExpandedRepositoryFile::Diff(_)))
+            )).await.unwrap();
+            let Screen::Workspace { document: Some(doc), repository: RepositoryScreen::Open(view), .. } = &state.screen else { unreachable!() };
+            let ExpandedRepositoryFile::Diff(diff) = &view.expanded[&file] else { unreachable!() };
+            assert_eq!(diff.old, DiffSide::Text { text: "before\n".into() });
+            assert_eq!(diff.new, DiffSide::Text { text: "after\n".into() });
+            assert!(doc.document.canvases.is_empty());
+            println!("The {} project loaded file.txt (before to after) in the native Repository overlay; main dock present: {}", if alias { "aliased" } else { "canonical" }, doc.document.windows[&WindowId::main()].dock.is_some());
+            doc.document.panels.values().map(|panel| panel.kind).collect()
+        }).await;
+        assert!(device.finish_exit().await.unwrap().is_empty());
+        stop_fixture(runtime).await;
+        kinds
+    })).await.expect("private empty-workspace Repository fixture deadline")
+}
+
+#[tokio::test]
 async fn the_native_window_has_no_live_workspace_before_open_or_after_leaving_one() {
     with_window(false, |mut window, _| async move {
         assert!(window.snapshots.borrow().history.listed.is_empty());
