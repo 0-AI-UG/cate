@@ -1,0 +1,6 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/main/updater/updateState.test.ts
+SHA-256 f26e1dabd341728ae8bb9dbbe0a674a13d660795a80003ef4576088ac9161276 verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --test app_update phase2_auto_updater::an_installation_with_no_pending_update_has_no_recovery_or_restart -- --exact --nocapture
+test phase2_auto_updater::an_installation_with_no_pending_update_has_no_recovery_or_restart ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 5 filtered out.
+The signed fixture used a disposable /tmp TestRun and no graphical activation or feed transfer.

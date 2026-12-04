@@ -603,3 +603,47 @@ async fn a_manual_check_during_the_retry_interval_runs_once_without_scheduling_a
     assert!(!installation.join(updater::STAGED).exists());
     assert_eq!(code_hash(&installed), unchanged);
 }
+
+#[test]
+fn an_installation_with_no_pending_update_has_no_recovery_or_restart() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let installation = root.join("installation");
+    let records = root.join("records");
+    for directory in [&installation, &records] {
+        prepare_private_directory(directory).unwrap();
+    }
+    let installed = installation.join(updater::INSTALLED);
+    let hash = signed_app(&installed, "1.2.2", "int main(void) { return 42; }");
+    let inode = fs::metadata(&installed).unwrap().ino();
+    let running = managed_app_launch(&installed.join(EXECUTABLE))
+        .unwrap()
+        .unwrap();
+    let (_, key) = keys(&root);
+
+    assert!(!updater::Installation::was_restored(&installation).unwrap());
+    assert_eq!(
+        updater::Installation::open(&installation)
+            .unwrap()
+            .restored_candidate()
+            .unwrap(),
+        None
+    );
+    let mut updates = controller(
+        &installation,
+        &records,
+        &key,
+        "https://fixture.invalid",
+        Path::new("/usr/bin/false"),
+        EngineReleaseChannel::Stable,
+    );
+    assert!(!updates.verify_restart().unwrap());
+    assert!(updates.take_restart().is_none());
+    assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
+    assert!(!installation.join(JOURNAL).exists());
+    assert!(!installation.join(updater::STAGED).exists());
+    assert_eq!(fs::read_dir(records).unwrap().count(), 0);
+    assert_eq!(fs::metadata(&installed).unwrap().ino(), inode);
+    assert_eq!(code_hash(&installed), hash);
+    drop(running);
+}

@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/main/updater/updateState.test.ts",
+    "line": 11,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+    "test": "an_installation_with_no_pending_update_has_no_recovery_or_restart",
+    "summary": "A private signed 1.2.2 installation with no pending journal reports no restore, no restart and no stage. The controller remains at ordinary scheduled checks. The production probes create no update journal or feed records, and the installed bundle retains its inode and code hash.",
+    "evidence": "native.log"
+  }
+]
