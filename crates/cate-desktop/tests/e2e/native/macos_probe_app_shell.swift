@@ -215,7 +215,10 @@ extension MacOSProbeInput {
             _ = try await desktopControl("Reveal \(title)", role: kAXButtonRole, app: app, pid: pid,
                                          until: min(deadline, clock.now.advanced(by: .seconds(8))))
         }
-        try await pressShortcut(try layoutKeyCode(for: "k"), app: app, pid: pid, until: deadline)
+        guard let openPalette = appShellMenuItem("View", "Command Palette", app: app) else {
+            throw ProbeError("View had no Command Palette action for the title fixture")
+        }
+        try press(openPalette, until: deadline, name: "View > Command Palette")
         func currentPalette() throws -> AXUIElement? {
             guard let window = focusedWindow(app, pid: pid) else { return nil }
             return try appShellElements(in: window, pid: pid) { hasLabel($0, "Command palette") }.first
