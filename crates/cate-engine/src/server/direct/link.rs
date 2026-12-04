@@ -182,6 +182,43 @@ mod tests {
     }
 
     #[test]
+    fn a_selected_private_ipv4_link_keeps_its_prefix_beside_an_ipv6_interface() {
+        let private = link("192.168.1.20:4000", "255.255.255.0");
+        let ipv6 = link("[2001:db8:1::20]:4000", "ffff:ffff:ffff:ffff::");
+        let local_peer = "192.168.1.42:3000".parse().unwrap();
+        let ipv6_peer = "[2001:db8:1::42]:3000".parse().unwrap();
+        assert!(private.allows(local_peer));
+        assert!(!private.allows(ipv6_peer));
+        assert!(ipv6.allows(ipv6_peer));
+        assert!(!ipv6.allows(local_peer));
+    }
+
+    #[test]
+    fn a_selected_nonprivate_ipv4_link_does_not_inherit_the_vm_bridges_subnet() {
+        let wired = link("198.51.100.20:4000", "255.255.255.0");
+        let bridge = link("192.168.139.3:4000", "255.255.255.0");
+        for (peer, on_wire, on_bridge) in [
+            ("198.51.100.42:3000", true, false),
+            ("192.168.139.42:3000", false, true),
+            ("203.0.113.42:3000", false, false),
+        ] {
+            let peer = peer.parse().unwrap();
+            assert_eq!(wired.allows(peer), on_wire);
+            assert_eq!(bridge.allows(peer), on_bridge);
+        }
+    }
+
+    #[test]
+    fn managed_ipv6_uses_its_explicit_prefix_and_refuses_a_missing_host_binding() {
+        let ipv6 = link("[2001:db8:1::20]:4000", "ffff:ffff:ffff:ffff::");
+        assert!(supports_bind(ipv6.bound));
+        assert!(ipv6.allows("[2001:db8:1::42]:3000".parse().unwrap()));
+        assert!(!ipv6.allows("[2001:db8:2::42]:3000".parse().unwrap()));
+        let actual = LinkScope::discover("[::]:4000".parse().unwrap());
+        assert_eq!(actual.unwrap_err().kind(), io::ErrorKind::AddrNotAvailable);
+    }
+
+    #[test]
     fn discovers_real_loopback_and_fails_closed_when_the_observed_prefix_changes() {
         let bound = "127.0.0.1:4000".parse().unwrap();
         let mut observed = LinkScope::discover(bound).unwrap();
