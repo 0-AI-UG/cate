@@ -895,3 +895,7 @@ mod tests {
         assert_eq!(spawn.screen(), &AgentSpawnScreen::default());
     }
 }
+
+#[cfg(test)]
+#[path = "phase2_agent_setup_settings.rs"]
+mod phase2_agent_setup_settings;
