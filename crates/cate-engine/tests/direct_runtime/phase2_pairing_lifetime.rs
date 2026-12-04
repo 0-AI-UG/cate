@@ -1,4 +1,5 @@
 use super::*;
+use cate_desktop::{format_direct_invitation, restore_direct_workspace};
 use cate_protocol::runtime_rpc::{CancelDirectInvitation, DirectCancelInvitationRequest};
 
 fn viewing() -> presence_rpc::PresenceReport {
@@ -9,6 +10,78 @@ fn viewing() -> presence_rpc::PresenceReport {
         attention: presence_rpc::Attention::Active,
         active: true,
     }
+}
+
+#[tokio::test]
+async fn a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_saved_record() {
+    timeout(Duration::from_secs(12), async {
+        let hosted = Hosted::start().await;
+        let recipient = hosted.device("paired-laptop").await;
+        let mut owner = local(&hosted.config, &hosted.host).await;
+        let (invitation, _) = issue(&mut owner, &recipient).await;
+        let scope = invitation.workspace;
+        let path = hosted.fixture.root().join("saved-pairing");
+        assert!(
+            restore_direct_workspace(path.clone(), loopback(), scope, &recipient)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let code = format_direct_invitation(&invitation).unwrap();
+        join(
+            &hosted,
+            &recipient,
+            parse_direct_invitation(&code).unwrap(),
+            "saved-pairing",
+        )
+        .await;
+        let paired = owner.call::<DirectAccess>(&()).await;
+        assert!(paired.pending_invitation_id.is_none());
+        assert_eq!(
+            paired.approved_devices,
+            [format_direct_device_key(recipient.public_key()).unwrap()]
+        );
+        let roster = owner
+            .call::<presence_rpc::Poll>(&PresencePollRequest { after: None })
+            .await;
+        assert!(
+            roster
+                .entries
+                .iter()
+                .all(|row| row.device != device_id(recipient.public_key()))
+        );
+        let epoch = owner.snapshot().await.epoch;
+        let record = fs::read(path.join("pairing.json")).unwrap();
+        let pins: serde_json::Value = serde_json::from_slice(&record).unwrap();
+        assert_eq!(
+            pins["runtime_key"],
+            serde_json::json!(hosted.host.public_key().as_slice())
+        );
+        for name in ["First workspace attachment", "Second workspace attachment"] {
+            let endpoint = restore_direct_workspace(path.clone(), loopback(), scope, &recipient)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut attached = LocalReconnectSession::network(
+                LocalDocumentSession::new(recipient.client_id().clone()),
+                endpoint,
+                recipient.declaration(name.into(), vec![]).unwrap(),
+            );
+            assert_eq!(
+                desktop_file(&mut attached).await,
+                b"private pairing fixture"
+            );
+            let projection = attached.session().core().projection().unwrap();
+            assert_eq!(projection.confirmed().epoch, epoch);
+            assert_eq!(fs::read(path.join("pairing.json")).unwrap(), record);
+            attached.stop();
+        }
+        assert_eq!(owner.call::<DirectAccess>(&()).await, paired);
+        drop(owner);
+        hosted.finish().await;
+    })
+    .await
+    .expect("private saved-pairing reconnect deadline");
 }
 
 #[tokio::test]
