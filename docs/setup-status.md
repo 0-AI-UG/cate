@@ -6,6 +6,17 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Lane E round 2 (2026-12-04). Closing the last Editor of an unsaved file
+  needs explicit discard in the runtime (34ab01f0), and tab close, middle
+  click, Command-W and Close Tabs ask Save / Don't Save / Cancel for the live
+  Editor (38354d3c). Edits typed while disconnected replay after the file
+  reopens (7b6fe85e). SVG files and SVG bytes preview through resvg
+  (bda60b71). Terminals inherit the editor font size by default (f7edbd5a).
+  History stays on the repository root and the composer stays while
+  inspecting a commit (aa08835f); a stale save refreshes instead of failing
+  (208d6f1e). Content search supports regular expressions, whole words and
+  include globs, with Files toggles (f18e77fa).
+
 - Lane D Browser host (2026-12-04). The Servo renderer lives in
   `cate-browser` and hosts build and stage from current sources with the
   repinned lock (9ea7a8fe). The host zooms pages with Servo page zoom
