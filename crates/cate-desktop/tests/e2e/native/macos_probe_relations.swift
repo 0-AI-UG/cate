@@ -251,12 +251,15 @@ extension MacOSProbeInput {
         _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         try await pressShortcut(18, app: app, pid: pid, until: deadline) // Command-1, Zoom to Fit
-        let paths: [(name: String, forward: CGPoint)] = [
+        let environment = ProcessInfo.processInfo.environment
+        let verifyDimming = environment["CATE_NATIVE_RELATION_MODE_CONTROL_DIR"] != nil
+        let allPaths: [(name: String, forward: CGPoint)] = [
             ("Shared first", CGPoint(x: 1, y: 0)),
             ("Shared handoff", CGPoint(x: 1, y: 0)),
             ("Receiver starts", CGPoint(x: 0, y: 1)),
             ("Alternate starts", CGPoint(x: 0, y: -1)),
         ]
+        let paths = verifyDimming ? Array(allPaths.prefix(1)) : allPaths
         for path in paths {
             _ = try await desktopControl(path.name, role: kAXButtonRole, app: app, pid: pid, until: deadline)
         }
@@ -274,32 +277,97 @@ extension MacOSProbeInput {
         }
 
         let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
-        var strokes: [SIMD3<Double>] = []
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-flow-colors.png"),
-            emitSummary: false, until: deadline, desktop: true, expectedLabels: [], windowID: windowID,
-            pixelWitness: { image, frame in
-                let bitmap = NSBitmapImageRep(cgImage: image)
-                var sample: [SIMD3<Double>] = []
-                for path in paths {
-                    guard let chip = try unique(in: window, pid: pid, role: kAXButtonRole, label: path.name),
-                          let bounds = screenBounds(chip), frame.contains(bounds) else { return false }
-                    let side = CGPoint(x: -path.forward.y, y: path.forward.x)
-                    // The persistent chip is offset (5, 4) from the curve midpoint. Sample
-                    // the straight exposed segment upstream and the adjacent Canvas.
-                    let x = bounds.minX - 5 - 24 * path.forward.x
-                    let y = bounds.minY - 4 - 24 * path.forward.y
-                    let measured = [-7.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0, 0, 1, 2, 3, 4, 5, 6, 7].compactMap { offset in
-                        color(in: bitmap, frame: frame, point: CGPoint(x: x + offset * side.x, y: y + offset * side.y))
+        struct Sample {
+            let stroke: SIMD3<Double>
+            let strokeContrast: Double
+            let chipContrast: Double
+        }
+        func capture(_ state: String, accepts: ([Sample]) -> Bool) async throws -> [Sample] {
+            var samples: [Sample] = []
+            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-\(state).png"),
+                emitSummary: false, until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
+                desktop: true, expectedLabels: [], windowID: windowID,
+                pixelWitness: { image, frame in
+                    let bitmap = NSBitmapImageRep(cgImage: image)
+                    var measuredPaths: [Sample] = []
+                    for path in paths {
+                        guard let chip = try unique(in: window, pid: pid, role: kAXButtonRole, label: path.name),
+                              let bounds = screenBounds(chip), frame.contains(bounds) else { return false }
+                        let side = CGPoint(x: -path.forward.y, y: path.forward.x)
+                        // The persistent chip is offset (5, 4) from the curve midpoint. Sample
+                        // the straight exposed segment upstream and the adjacent Canvas.
+                        let x = bounds.minX - 5 - 16 * path.forward.x
+                        let y = bounds.minY - 4 - 16 * path.forward.y
+                        let measured = (-7...7).compactMap { offset in
+                            color(in: bitmap, frame: frame, point: CGPoint(x: x + CGFloat(offset) * side.x,
+                                                                           y: y + CGFloat(offset) * side.y))
+                        }
+                        guard measured.count == 15 else { return false }
+                        let backdrop = (measured[0] + measured[14]) / 2
+                        let peak = measured[3...11].max { distance($0, backdrop) < distance($1, backdrop) }!
+                        let contrast = distance(peak, backdrop)
+                        var chipContrast = 0.0
+                        if verifyDimming {
+                            let region = bounds.insetBy(dx: 5, dy: 5)
+                            guard region.width > 0, region.height > 0 else { return false }
+                            var brightness: [Double] = []
+                            for y in stride(from: region.minY, to: region.maxY, by: 0.5) {
+                                for x in stride(from: region.minX, to: region.maxX, by: 0.5) {
+                                    if let color = color(in: bitmap, frame: frame, point: CGPoint(x: x, y: y)) {
+                                        brightness.append((color.x + color.y + color.z) / 3)
+                                    }
+                                }
+                            }
+                            guard let low = brightness.min(), let high = brightness.max() else { return false }
+                            chipContrast = high - low
+                        }
+                        measuredPaths.append(Sample(stroke: peak, strokeContrast: contrast, chipContrast: chipContrast))
                     }
-                    guard measured.count == 15 else { return false }
-                    let backdrop = (measured[0] + measured[14]) / 2
-                    let peak = measured[3...11].max { distance($0, backdrop) < distance($1, backdrop) }!
-                    guard distance(peak, backdrop) > 0.06 else { return false }
-                    sample.append(peak)
+                    samples = measuredPaths
+                    return accepts(samples)
+                })
+            return samples
+        }
+        if verifyDimming {
+            func setMode(_ mode: String) throws {
+                guard let peer = environment["CATE_NATIVE_FIXTURE_SEED"], peer.hasPrefix("/") else {
+                    throw ProbeError("the live mode probe requires its absolute private seed executable")
                 }
-                strokes = sample
-                return true
-            })
+                let command = Process()
+                command.executableURL = URL(fileURLWithPath: peer)
+                command.arguments = ["--ignored", "--exact", "set_fixture_sender_context_mode"]
+                command.environment = [
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": environment["CATE_NATIVE_RELATION_MODE_CONTROL_DIR"]!,
+                    "CATE_NATIVE_RELATION_MODE_CONTROL_DIR": environment["CATE_NATIVE_RELATION_MODE_CONTROL_DIR"]!,
+                    "CATE_TEST_RELATION_SENDER_CONTEXT_MODE": mode,
+                ]
+                command.standardOutput = FileHandle.standardError
+                try command.run()
+                command.waitUntilExit()
+                guard command.terminationStatus == 0 else {
+                    throw ProbeError("the trusted fixture peer could not apply the \(mode) mode")
+                }
+            }
+            let initial = try await capture("context-always") {
+                $0[0].strokeContrast > 0.07 && $0[0].chipContrast > 0.10
+            }[0]
+            try setMode("off")
+            _ = try await capture("context-off") {
+                $0[0].strokeContrast < initial.strokeContrast * 0.70 &&
+                    $0[0].chipContrast < initial.chipContrast * 0.80
+            }
+            try setMode("always")
+            _ = try await capture("context-restored") {
+                abs($0[0].strokeContrast - initial.strokeContrast) < initial.strokeContrast * 0.15 &&
+                    abs($0[0].chipContrast - initial.chipContrast) < initial.chipContrast * 0.15
+            }
+            try MacOSWindowProbe.printJSON(["dimmedCurveAndChip": true, "restoredCurveAndChip": true])
+            return
+        }
+        let strokes = try await capture("flow-colors") { samples in
+            samples.allSatisfy { $0.strokeContrast > 0.06 }
+        }.map(\.stroke)
         let distinct = 0.10
         guard strokes.count == 4,
               distance(strokes[0], strokes[1]) < distinct,
