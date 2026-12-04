@@ -600,6 +600,93 @@ mod caller {
         );
     }
 
+    fn browser_drive_refusal(
+        reason: cate_protocol::external_api::BrowserDriveRefusal,
+    ) -> std::process::Output {
+        use cate_model::{EpochId, PanelKind};
+        use cate_protocol::{
+            browser_data_rpc::{PageAction, PagePoint},
+            external_api::{
+                ApiPanel, BrowserDrive, BrowserDriveOutcome, BrowserDriveReply, BrowserDriveRequest,
+            },
+            presence_rpc::PresenceCursor,
+            terminal_rpc::SessionId,
+        };
+        let epoch = EpochId::new("cli-click-refusal").unwrap();
+        let request = BrowserDriveRequest {
+            target: Some("browser-panel".into()),
+            action: PageAction::Click {
+                at: PagePoint { x: 1200, y: 80 },
+            },
+        };
+        let reply = BrowserDriveReply {
+            caller: SessionId {
+                epoch: epoch.clone(),
+                panel: PanelId::new("own-terminal").unwrap(),
+                generation: 1,
+            },
+            sequence: 11,
+            focus: PresenceCursor { epoch, revision: 1 },
+            outcome: BrowserDriveOutcome::Refused {
+                panel: ApiPanel {
+                    id: PanelId::new("browser-panel").unwrap(),
+                    kind: PanelKind::Browser,
+                    title: "Example".into(),
+                },
+                tab: 4,
+                reason,
+            },
+        };
+        let output = exchange::<BrowserDrive>(
+            &[
+                "browser",
+                "click",
+                "1200",
+                "80",
+                "--target",
+                "browser-panel",
+            ],
+            &request,
+            BrowserDrive::reply(&reply).unwrap(),
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        output
+    }
+
+    #[test]
+    fn browser_refusal_text_distinguishes_unmounted_page_stale_tab_and_timeout() {
+        use cate_protocol::external_api::BrowserDriveRefusal::*;
+        for (reason, detail) in [
+            (NoDriver, "no client shows the tab"),
+            (Stale, "the tab changed first"),
+            (NoRenderer, "the page is not running"),
+            (Timeout, "the driving client did not answer"),
+        ] {
+            let output = browser_drive_refusal(reason);
+            assert_eq!(
+                stderr(&output),
+                format!(
+                    "cate: Browser panel browser-panel tab t4 did not run the operation ({detail})\n"
+                )
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "gap: browser-point-refusal-lacks-specific-recovery"]
+    fn a_browser_point_outside_the_viewport_has_a_specific_recovery_message() {
+        use cate_protocol::external_api::BrowserDriveRefusal;
+        // The native worker uses this same refusal for an out-of-bounds click
+        // and for a busy host. The CLI has no typed way to tell them apart.
+        let output = browser_drive_refusal(BrowserDriveRefusal::Refused);
+        assert!(
+            stderr(&output).contains("That point is outside the viewport"),
+            "expected the specific point diagnostic for the target tab: {}",
+            stderr(&output)
+        );
+    }
+
     #[test]
     fn agent_list_and_prompt_queue_render_the_returned_agent_and_prompt_identities() {
         let panel_id = PanelId::new("fixture-agent-panel").unwrap();
