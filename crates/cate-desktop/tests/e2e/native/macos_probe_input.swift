@@ -300,7 +300,7 @@ import Vision
 
     static func verifyAgentResume(pid: Int32, report: URL, restarted: Bool, pi: Bool) async throws {
         let resumed = pi ? "CATEPIRESUMED" : "CATEAGENTRESUMED"
-        let deadline = ContinuousClock().now.advanced(by: .seconds(pi || restarted ? 22 : 45))
+        let deadline = ContinuousClock().now.advanced(by: .seconds(pi || restarted ? 22 : 60))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         _ = try await desktopControl("Resume agent", role: kAXButtonRole, app: app, pid: pid,
@@ -355,6 +355,27 @@ import Vision
             try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("thread-activity.png"),
                                                emitSummary: false, until: deadline, desktop: true,
                                                expectedLabels: [])
+            // Legacy AgentChatView: a prompt sent while the agent works waits
+            // in the runtime's queue, shows as Queued and can be taken back.
+            let queued = "CATEQUEUEDPROMPT"
+            try await pressDesktopControl("Show conversation", app: app, pid: pid, until: deadline,
+                                          activate: true)
+            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chat-open.png"),
+                                               emitSummary: false, until: deadline, desktop: true,
+                                               expectedLabels: [])
+            try await replaceDesktopText("Message the agent", role: kAXTextAreaRole, from: "", to: queued,
+                                         app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Send", app: app, pid: pid, until: deadline)
+            _ = try await desktopControl("Queued", role: kAXStaticTextRole, app: app, pid: pid,
+                                         until: deadline, activate: true)
+            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chat-queued.png"),
+                                               emitSummary: false, until: deadline, desktop: true,
+                                               expectedLabels: [queued], matchWords: true)
+            try await pressDesktopControl("Remove", app: app, pid: pid, until: deadline)
+            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chat-withdrawn.png"),
+                                               emitSummary: false, until: deadline, desktop: true,
+                                               expectedLabels: [], matchWords: true, absentLabels: [queued])
+            try await pressDesktopControl("Show terminal", app: app, pid: pid, until: deadline)
             try Data().write(to: report.appendingPathComponent("codex-turn-observed"), options: .atomic)
             try await pressDesktopControl("Mark Fixture Terminal", app: app, pid: pid, until: deadline,
                                           activate: true)

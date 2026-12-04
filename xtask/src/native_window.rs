@@ -1035,7 +1035,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopAgentResume {
                     restart: false,
                     pi: false,
-                } => Duration::from_secs(34),
+                } => Duration::from_secs(50),
                 WindowMode::DesktopAgentResume { .. } => Duration::from_secs(26),
                 WindowMode::DesktopWorkspaceHistory => Duration::from_secs(26),
                 WindowMode::DesktopRuntimeLifecycle => Duration::from_secs(45),
