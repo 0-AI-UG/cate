@@ -1,0 +1,7 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218:src/shells/desktop/ui/app/notifications/display.test.ts
+SHA-256 8fe86708e6f305a5da40885d762e784bf25d1085b4a1cc58e86e10eb656caf19 verified.
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::notifications -- --nocapture
+test native_ui::notifications::phase2_desktop_app::an_unfocused_native_alert_retains_its_terminal_tag_and_display_text ... ok
+test native_ui::notifications::phase2_desktop_app::a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 855 filtered out.
+The native Notifications owner consumed private typed session and activity snapshots. No external notification or mounted click occurred. WorkspacesView still sends SystemNotification with actions: Vec::new().

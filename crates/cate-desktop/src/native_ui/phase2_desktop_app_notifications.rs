@@ -164,3 +164,76 @@ fn desktop_notifications_debounce_per_agent_and_drop_a_cancelled_alert() {
             .is_empty()
     );
 }
+
+#[test]
+fn an_unfocused_native_alert_retains_its_terminal_tag_and_display_text() {
+    let mut fixture = ActivityFixture::new();
+    fixture.observe(0, &[("p1", AgentStatus::Running)]);
+    fixture.observe(1, &[("p1", AgentStatus::Idle)]);
+    let alerts = fixture.observer.take_due(
+        Duration::from_secs(1),
+        NotificationSettings::default(),
+        false,
+    );
+    let [alert] = &alerts[..] else {
+        panic!("one notification is due for the idle terminal");
+    };
+    assert_eq!(alert.title, "Codex needs input");
+    assert_eq!(alert.body, "Codex is waiting for your response.");
+    assert_eq!(alert.source_panel().unwrap().as_str(), "p1");
+    assert_eq!(
+        fixture.observer.record_system_alert(alert).as_deref(),
+        Some("cate-agent-notification-epoch:p1")
+    );
+    assert!(fixture.observer.toasts.is_empty());
+}
+
+#[test]
+fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert() {
+    let mut fixture = ActivityFixture::new();
+    fixture.observe(
+        0,
+        &[("p1", AgentStatus::Running), ("p2", AgentStatus::Running)],
+    );
+    fixture.observe(
+        1,
+        &[
+            ("p1", AgentStatus::AwaitingApproval),
+            ("p2", AgentStatus::AwaitingApproval),
+        ],
+    );
+    let alerts = fixture.observer.take_due(
+        Duration::from_secs(1),
+        NotificationSettings::default(),
+        false,
+    );
+    assert_eq!(alerts.len(), 2);
+    let mut posted = None;
+    let mut shown = None;
+    for alert in alerts {
+        match alert.source_panel().unwrap().as_str() {
+            "p1" => posted = fixture.observer.record_system_alert(&alert),
+            "p2" => shown = Some(fixture.observer.show_banner(alert)),
+            panel => panic!("unexpected notification from {panel}"),
+        }
+    }
+    let posted = posted.unwrap();
+    let shown = shown.unwrap();
+    assert_eq!(fixture.observer.toasts.len(), 1);
+    assert_eq!(shown.source_panel().unwrap().as_str(), "p2");
+
+    fixture.observe(1100, &[("p1", AgentStatus::AwaitingApproval)]);
+    assert!(fixture.observer.toasts.is_empty());
+    assert!(!fixture.observer.dismiss_banner(&shown));
+
+    let mut other = ActivityFixture::new();
+    other.feed.folder = DesktopWorkspace::Local("/other-notification-test".into());
+    assert_eq!(
+        fixture
+            .observer
+            .observe(Some(&other.feed), Duration::from_secs(2)),
+        [posted]
+    );
+    assert!(fixture.observer.toasts.is_empty());
+    assert!(fixture.observer.deadline().is_none());
+}

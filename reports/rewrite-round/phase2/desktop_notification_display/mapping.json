@@ -1,0 +1,22 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/notifications/display.test.ts",
+    "line": 44,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_notifications.rs",
+    "test": "an_unfocused_native_alert_retains_its_terminal_tag_and_display_text",
+    "summary": "The production notification owner produces the due alert for an unfocused desktop, keeping title, body, panel and the system tag scoped to the current epoch. The native system notification currently supplies an empty action list. No OS focus action or delivery was exercised.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/app/notifications/display.test.ts",
+    "line": 123,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_notifications.rs",
+    "test": "a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert",
+    "summary": "The production owner removes the in-app alert for a terminal removed from the live catalog and rejects dismissal through the stale banner handle. Switching to another workspace connection retires the posted tag for the old workspace and clears delivery state. No stale focus action was invoked via mounted client state.",
+    "evidence": "native.log"
+  }
+]
