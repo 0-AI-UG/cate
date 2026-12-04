@@ -29010,7 +29010,68 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
+          "test": "browser_default_routing_consumes_the_native_system_proxy_selection",
+          "gap": "browser-system-proxy-policy"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
+          "test": "browser_routes_fixed_socks_and_per_scheme_proxies_with_host_and_cidr_bypasses",
+          "gap": "browser-fixed-proxy-and-bypass-policy"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
+          "test": "browser_applies_native_pac_proxy_and_direct_results",
+          "gap": "browser-pac-proxy-policy"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-browser/tests/phase2_desktop_browser_proxy_routes.rs",
+          "test": "browser_proxy_userinfo_stays_out_of_the_dial_authority",
+          "gap": "browser-proxy-userinfo-scoped-endpoint"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_browser_proxy_settings.rs",
+          "test": "browser_proxy_setting_defaults_to_blank_and_is_owned_by_the_device"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_browser_proxy_settings.rs",
+          "test": "device_browser_proxy_setting_preserves_fixed_bypass_and_pac_spellings"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase2_desktop_browser_proxy_settings.rs",
+          "test": "device_browser_proxy_setting_preserves_fixed_bypass_and_pac_spellings"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33813,7 +33874,32 @@
       "status": "pending",
       "owner": "cate-desktop native surface placement and clipping",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume/idle_browser_isolation.rs",
+          "test": "first_physical_pan_presents_after_focused_idle_with_and_without_a_mounted_browser"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume/idle_browser_isolation.rs",
+          "test": "first_physical_pan_presents_after_focused_idle_with_and_without_a_mounted_browser"
+        },
+        {
+          "source": {
+            "line": 281,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_title_drag"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -34030,6 +34116,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "a_group_move_updates_both_selected_nodes_in_one_revision_and_keeps_neighbors_fixed"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
         }
       ],
       "targets": [
@@ -35255,7 +35349,56 @@
       "status": "pending",
       "owner": "cate-desktop window dock presentation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 73,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+          "test": "main_dock_maximize_and_restore_only_change_the_requesting_clients_frames"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+          "test": "a_removed_maximized_stack_projects_the_surviving_dock_instead_of_an_empty_window"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "peers_share_dock_split_ratios_canvas_to_dock_moves_and_collapse"
+        }
+      ],
       "targets": [
         "macOS"
       ],
