@@ -1,4 +1,4 @@
-use cate_client::TerminalInputEvent;
+use cate_client::{TerminalInputEvent, TerminalKey, TerminalKeyEvent, TerminalKeyPhase};
 use cate_mobile::{MobileNavigation, MobileTerminalState, MobileWorkspace, MobileWorkspaceControl};
 use cate_model::{
     Batch, ClientId, DockId, Document, EpochId, Operation, Panel, PanelId, PanelKind,
@@ -14,6 +14,8 @@ use cate_protocol::{
 use sha2::{Digest, Sha256};
 use std::num::NonZeroU64;
 
+#[path = "phase2_mobile_view/grid.rs"]
+mod grid;
 #[path = "phase2_mobile_view/handoff.rs"]
 mod handoff;
 #[path = "phase2_mobile_view/links.rs"]
@@ -110,19 +112,31 @@ fn publish(
     revision: u64,
     visible: &str,
 ) -> Frame {
-    let frame = Frame {
-        cursor: Cursor {
+    let frame = terminal_frame(
+        Cursor {
             epoch: epoch.clone(),
             terminal: request.1.terminal,
             revision,
             viewport: 0,
         },
-        size: Size {
+        Size {
             rows: 1,
             cols: 1,
             pixel_width: 0,
             pixel_height: 0,
         },
+        visible,
+    );
+    publish_frame(control, request, &frame, None);
+    frame
+}
+
+fn terminal_frame(cursor: Cursor, size: Size, visible: &str) -> Frame {
+    let mut cells = vec![Cell::default(); size.cells().unwrap()];
+    cells[0].text = visible.into();
+    Frame {
+        cursor,
+        size,
         metadata: Metadata {
             caret: Caret {
                 row: 0,
@@ -138,21 +152,27 @@ fn publish(
             blocked: false,
             clipboard_requests_denied: 0,
         },
-        cells: vec![Cell {
-            text: visible.into(),
-            ..Default::default()
-        }],
-    };
-    publish_frame(control, request, &frame, None);
-    frame
+        cells,
+    }
 }
 
 fn publish_frame(
     control: &mut MobileWorkspaceControl,
-    (id, next): (u64, screen::ScreenNext),
+    request: (u64, screen::ScreenNext),
     frame: &Frame,
     exit: Option<screen::ScreenExit>,
 ) {
+    let bytes = offer_frame(control, request, frame, exit);
+    let fetch = control.take_terminal_bulk_fetch().unwrap();
+    control.complete_terminal_bulk_fetch(&fetch, Some(bytes));
+}
+
+fn offer_frame(
+    control: &mut MobileWorkspaceControl,
+    (id, next): (u64, screen::ScreenNext),
+    frame: &Frame,
+    exit: Option<screen::ScreenExit>,
+) -> Vec<u8> {
     let bytes = Packet::Snapshot(frame.snapshot()).encode_binary().unwrap();
     reply::<screen::Next>(
         control,
@@ -171,8 +191,7 @@ fn publish_frame(
             exit,
         },
     );
-    let fetch = control.take_terminal_bulk_fetch().unwrap();
-    control.complete_terminal_bulk_fetch(&fetch, Some(bytes));
+    bytes
 }
 
 #[test]
@@ -228,6 +247,7 @@ fn one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close() {
             let first = request::<screen::Next>(&requests);
             assert_eq!(first.1.terminal, 19);
             assert_eq!(first.1.after, None);
+            let screen_view = first.1.view;
             let initial = publish(control, first, &epoch, 1, "A");
             assert!(matches!(
                 control.terminal_snapshot(view),
@@ -264,19 +284,18 @@ fn one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close() {
                 &initial.cursor,
                 TerminalInputEvent::Text("x")
             ));
-            let complete_input = |control: &mut MobileWorkspaceControl, text: &str, outcome| {
-                assert!(control.submit_terminal_input(
-                    view,
-                    &changed.cursor,
-                    TerminalInputEvent::Text(text)
-                ));
+            let complete_input = |control: &mut MobileWorkspaceControl,
+                                  event: TerminalInputEvent<'_>,
+                                  expected: &[u8],
+                                  outcome| {
+                assert!(control.submit_terminal_input(view, &changed.cursor, event));
                 let requests = control.take_requests().unwrap();
                 let (receipt, sent) = request::<terminal::Control>(&requests);
                 assert_eq!(sent.terminal, 19);
                 assert_eq!(
                     sent.action,
                     terminal::TerminalAction::Input {
-                        bytes: text.as_bytes().to_vec()
+                        bytes: expected.to_vec()
                     }
                 );
                 reply::<terminal::Control>(
@@ -292,13 +311,28 @@ fn one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close() {
             };
             complete_input(
                 control,
-                "y",
+                TerminalInputEvent::Text("pwd"),
+                b"pwd",
+                terminal::TerminalOutcome::Input { accepted: 3 },
+            );
+            complete_input(
+                control,
+                TerminalInputEvent::Key(TerminalKeyEvent {
+                    key: TerminalKey::Enter,
+                    modifiers: 0,
+                    phase: TerminalKeyPhase::Press,
+                    text: None,
+                    shifted: None,
+                    base_layout: None,
+                }),
+                b"\r",
                 terminal::TerminalOutcome::Input { accepted: 1 },
             );
             assert_eq!(control.terminal_input_error(view), None);
             complete_input(
                 control,
-                "w",
+                TerminalInputEvent::Text("w"),
+                b"w",
                 terminal::TerminalOutcome::Rejected {
                     reason: terminal::TerminalRejection::Untrusted,
                 },
@@ -316,8 +350,17 @@ fn one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close() {
                 TerminalInputEvent::Text("z")
             ));
             let requests = control.take_requests().unwrap();
-            let (close, _) = request::<screen::Close>(&requests);
+            let (close, closing) = request::<screen::Close>(&requests);
+            assert_eq!(closing.view, screen_view);
             reply::<screen::Close>(control, close, &true);
+            assert!(!control.retains_terminal(&panel, view));
+            assert!(!control.close_terminal(view));
+            let requests = control.take_requests().unwrap();
+            assert!(requests.iter().all(|message| !matches!(
+                message,
+                Message::Request { method, .. }
+                    if method == screen::NEXT || method == screen::CLOSE
+            )));
             assert!(
                 control
                     .document()
