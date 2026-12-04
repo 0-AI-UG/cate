@@ -95,7 +95,7 @@ fn fixture() -> DocumentProjection {
             &batch(vec![
                 Operation::CreatePanel {
                     id: panel_id("tab"),
-                    panel: panel("before", PanelKind::Surface),
+                    panel: panel("before", PanelKind::Browser),
                     target: PlacementTarget::Window {
                         window: WindowId::main(),
                         stack: dock_id("tabs"),
@@ -111,7 +111,7 @@ fn fixture() -> DocumentProjection {
                 },
                 Operation::CreatePanel {
                     id: panel_id("x"),
-                    panel: panel("x", PanelKind::Surface),
+                    panel: panel("x", PanelKind::Review),
                     target: PlacementTarget::CanvasNode {
                         canvas: canvas.clone(),
                         node: NodeId::new("x").unwrap(),
@@ -177,27 +177,35 @@ fn accept_local(client: &mut DocumentProjection) {
 }
 
 fn apply_peer(client: &mut DocumentProjection, operations: Vec<Operation>) {
+    let peer = ClientId::new("peer").unwrap();
+    let counter = client
+        .confirmed()
+        .client_counters
+        .get(&peer)
+        .copied()
+        .unwrap_or_default()
+        + 1;
     client
         .apply_event(DocumentEvent::Applied {
             epoch: client.confirmed().epoch.clone(),
             sequence: client.confirmed().sequence + 1,
             key: OperationKey {
-                client: ClientId::new("peer").unwrap(),
-                counter: 1,
+                client: peer,
+                counter,
             },
             batch: batch(operations),
         })
         .unwrap();
 }
 
-fn split_and_detached_fixture() -> DocumentProjection {
+fn split_and_detached_fixture(split_kind: PanelKind) -> DocumentProjection {
     let mut client = fixture();
     apply_peer(
         &mut client,
         vec![
             Operation::CreatePanel {
                 id: panel_id("split-panel"),
-                panel: panel("Split fixture", PanelKind::Surface),
+                panel: panel("Split fixture", split_kind),
                 target: PlacementTarget::Split {
                     stack: dock_id("tabs"),
                     new_stack: dock_id("split-tabs"),
@@ -213,13 +221,6 @@ fn split_and_detached_fixture() -> DocumentProjection {
                 target: PlacementTarget::Window {
                     window: WindowId::new("detached").unwrap(),
                     stack: dock_id("detached-tabs"),
-                },
-            },
-            Operation::AddRelation {
-                id: RelationId::new("split-context").unwrap(),
-                relation: Relation {
-                    from: panel_id("split-panel"),
-                    ..relation("split context")
                 },
             },
         ],
@@ -247,10 +248,32 @@ fn assert_undo_round_trip(mut client: DocumentProjection, operations: Vec<Operat
 }
 
 #[test]
-fn undoing_a_stateless_removal_restores_its_split_ratio_and_relations() {
+fn undoing_a_stateless_removal_restores_its_split_ratio() {
     let after = assert_undo_round_trip(
-        split_and_detached_fixture(),
+        split_and_detached_fixture(PanelKind::Surface),
         vec![Operation::RemovePanel {
+            id: panel_id("split-panel"),
+        }],
+    );
+    assert!(!after.panels.contains_key(&panel_id("split-panel")));
+}
+
+#[test]
+fn undoing_a_recoverable_terminal_close_restores_its_split_ratio_and_relation() {
+    let mut client = split_and_detached_fixture(PanelKind::Terminal);
+    apply_peer(
+        &mut client,
+        vec![Operation::AddRelation {
+            id: RelationId::new("split-context").unwrap(),
+            relation: Relation {
+                from: panel_id("split-panel"),
+                ..relation("split context")
+            },
+        }],
+    );
+    let after = assert_undo_round_trip(
+        client,
+        vec![Operation::CloseRecoverableTerminal {
             id: panel_id("split-panel"),
         }],
     );
@@ -278,14 +301,17 @@ fn undo_restores_the_closed_window_split_ratio_node_extent_and_replaced_record()
             panel: panel("Review fixture", PanelKind::Review),
         },
     ] {
-        assert_undo_round_trip(split_and_detached_fixture(), vec![operation]);
+        assert_undo_round_trip(
+            split_and_detached_fixture(PanelKind::Surface),
+            vec![operation],
+        );
     }
 }
 
 #[test]
 #[ignore = "gap: workspace-document-inverse-operation-order"]
 fn undo_reverses_creation_move_and_removal_in_one_atomic_document_batch() {
-    let with_temporary_panel = split_and_detached_fixture();
+    let with_temporary_panel = split_and_detached_fixture(PanelKind::Surface);
     let after = assert_undo_round_trip(
         with_temporary_panel,
         vec![

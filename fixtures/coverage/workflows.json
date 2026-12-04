@@ -21976,6 +21976,86 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/phase4_legacy_hook_contract.rs",
+          "test": "claude_and_codex_bind_the_reported_transcript_to_the_configured_provider_store"
+        },
+        {
+          "source": {
+            "line": 195,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/phase4_legacy_hook_contract.rs",
+          "test": "claude_and_codex_bind_the_reported_transcript_to_the_configured_provider_store"
+        },
+        {
+          "source": {
+            "line": 269,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/phase4_legacy_hook_contract.rs",
+          "test": "cursor_accepts_a_late_transcript_and_preserves_its_binding_on_a_file_edit"
+        },
+        {
+          "source": {
+            "line": 313,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/phase4_legacy_hook_contract.rs",
+          "test": "cursor_accepts_a_late_transcript_and_preserves_its_binding_on_a_file_edit"
+        },
+        {
+          "source": {
+            "line": 398,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/phase4_legacy_hook_contract.rs",
+          "test": "grok_binds_a_transcript_only_in_the_authenticated_workspace_bucket"
+        },
+        {
+          "source": {
+            "line": 472,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/phase4_legacy_hook_contract.rs",
+          "test": "kiro_and_opencode_keep_conversation_access_scoped_to_the_runtime_checkout"
+        },
+        {
+          "source": {
+            "line": 525,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/phase4_legacy_hook_contract.rs",
+          "test": "kiro_and_opencode_keep_conversation_access_scoped_to_the_runtime_checkout"
+        },
+        {
+          "source": {
+            "line": 195,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_hook_contract.rs",
+          "test": "native_permission_reports_keep_provider_turn_and_command_metadata"
+        },
+        {
+          "source": {
+            "line": 561,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_hook_contract.rs",
+          "test": "native_permission_reports_keep_provider_turn_and_command_metadata"
+        },
+        {
+          "source": {
+            "line": 472,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/phase2_hook_contract.rs",
+          "test": "native_permission_reports_keep_provider_turn_and_command_metadata"
         }
       ],
       "targets": [
@@ -22457,6 +22537,15 @@
           },
           "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
           "test": "pi_conversation_emits_trimmed_text_blocks_and_skips_tool_only_replies"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
+          "test": "pi_conversation_selects_the_latest_tool_only_assistant_if_no_reply_has_text",
+          "gap": "agent-message-newest-tool-only-fallback"
         }
       ],
       "targets": [
@@ -22608,6 +22697,32 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/prompt_context_capability.rs",
           "test": "owned_providers_advertise_and_enforce_their_native_file_context_capability"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_delivers_the_related_panel_once",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "claude_and_codex_prompt_hooks_emit_the_exact_additional_context_envelope"
+        },
+        {
+          "source": {
+            "line": 22,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "kiro_prompt_hook_emits_the_exact_plain_text_context",
+          "gap": "kiro-prompt-hook-wraps-plain-context-in-json"
         }
       ],
       "targets": [
@@ -59846,6 +59961,15 @@
         },
         {
           "source": {
+            "line": 408,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/phase4_canvas_contract.rs",
+          "test": "automatic_placement_uses_the_most_recent_document_node_with_reverse_sorted_identifiers",
+          "gap": "canvas-store-creation-order"
+        },
+        {
+          "source": {
             "line": 420,
             "column": 3
           },
@@ -61405,7 +61529,15 @@
             "column": 3
           },
           "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
-          "test": "undoing_a_stateless_removal_restores_its_split_ratio_and_relations"
+          "test": "undoing_a_stateless_removal_restores_its_split_ratio"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
+          "test": "undoing_a_recoverable_terminal_close_restores_its_split_ratio_and_relation"
         },
         {
           "source": {
@@ -69448,6 +69580,56 @@
           "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
           "test": "blocked_linked_skill_publication_rolls_back_both_consumer_roots",
           "gap": "skill-mirror-publication-does-not-roll-back-canonical-root"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "updating_one_provider_preserves_the_other_bundle_and_seed_intents"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "an_immutable_skill_keeps_its_bytes_and_receipt_after_failed_update_and_removal"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "racing_two_installations_with_seed_intent_preserves_all_records"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "updating_a_bundle_retires_clean_resources_while_preserving_edited_and_unmanaged_files",
+          "gap": "skill-update-refuses-edited-retired-resource"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/phase2_installer_transaction.rs",
+          "test": "an_immutable_skill_keeps_its_bytes_and_receipt_after_failed_update_and_removal"
+        },
+        {
+          "source": {
+            "line": 164,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/external/phase2_skill_service.rs",
+          "test": "a_renamed_catalog_update_retires_the_previous_destination_and_uninstalls_by_receipt",
+          "gap": "skill-update-cannot-relocate-renamed-catalog-install"
         }
       ],
       "targets": [
@@ -69689,6 +69871,42 @@
           "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
           "test": "mirroring_the_source_worktree_returns_unchanged_without_writing_a_mirror",
           "gap": "skill-mirror-self-checkout-rejected"
+        },
+        {
+          "source": {
+            "line": 183,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
+          "test": "generated_worktree_mirror_ownership_is_ignored_by_git",
+          "gap": "skill-mirror-ownership-is-visible-in-git"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
+          "test": "updating_a_locally_edited_mirror_relinquishes_ownership_without_overwriting",
+          "gap": "skill-mirror-keeps-ownership-after-local-edit"
+        },
+        {
+          "source": {
+            "line": 262,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
+          "test": "syncing_an_unowned_preexisting_skill_preserves_it_without_a_mirror_error",
+          "gap": "skill-mirror-rejects-preexisting-unowned-copy"
+        },
+        {
+          "source": {
+            "line": 285,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_mirror_publication.rs",
+          "test": "a_worktree_sync_without_source_ownership_is_a_quiet_noop",
+          "gap": "skill-mirror-missing-source-returns-error"
         }
       ],
       "targets": [
@@ -69851,6 +70069,14 @@
           },
           "path": "crates/cate-engine/src/skill_catalog/registered/phase2_skill_registry.rs",
           "test": "native_skill_source_and_preview_requests_accept_no_caller_credentials"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 1
+          },
+          "path": "crates/cate-engine/src/skill_catalog/curated/phase2_legacy_catalog_ranking.rs",
+          "test": "the_bundled_row_precedes_curated_entries_and_replaces_both_aliases"
         }
       ],
       "targets": [
@@ -70335,6 +70561,15 @@
           "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
           "test": "explicit_bundled_reinstall_replaces_an_edited_seed_for_its_present_target",
           "gap": "skill-service-explicit-bundled-reinstall"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata/phase2_skill_service.rs",
+          "test": "the_packaged_catalog_deduplicates_bundled_skills_and_installs_the_theme_schema",
+          "gap": "skill-service-cate-theme-missing-from-engine-bundle"
         }
       ],
       "targets": [
