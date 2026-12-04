@@ -809,12 +809,14 @@ fn commands() -> Command {
                         .value_parser(clap::value_parser!(u16))
                 };
                 let delta = |name: &'static str| {
-                    Arg::new(name).long(name).value_name("PIXELS").value_parser(
-                        clap::value_parser!(i32).range(
+                    Arg::new(name)
+                        .long(name)
+                        .value_name("PIXELS")
+                        .allow_negative_numbers(true)
+                        .value_parser(clap::value_parser!(i32).range(
                             i64::from(-cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA)
                                 ..=i64::from(cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA),
-                        ),
-                    )
+                        ))
                 };
                 command = match spec.arguments {
                     api::ApiArguments::BrowserClick => command
@@ -1230,29 +1232,35 @@ fn main() -> ExitCode {
         | api::ApiArguments::BrowserOpenTab
         | api::ApiArguments::BrowserSelectTab
         | api::ApiArguments::BrowserCloseTab => {
-            let address = match args.get_one::<String>(BROWSER_URL_ARG) {
+            // Each subcommand declares only its own arguments; reading an
+            // undeclared id panics in clap, so read per subcommand.
+            let address = || match args.get_one::<String>(BROWSER_URL_ARG) {
                 Some(input) => match api::browser_address(input) {
-                    Some(url) => Some(url),
-                    None => {
+                    Some(url) => Ok(Some(url)),
+                    None => Err(()),
+                },
+                None => Ok(None),
+            };
+            let tab = || args.get_one::<u64>(BROWSER_TAB_ARG).copied();
+            let action = match spec.arguments {
+                api::ApiArguments::BrowserGoto | api::ApiArguments::BrowserOpenTab => {
+                    let Ok(url) = address() else {
                         eprintln!("cate: specify an http(s) URL or host without credentials");
                         return ExitCode::FAILURE;
+                    };
+                    if spec.arguments == api::ApiArguments::BrowserGoto {
+                        api::BrowserEditAction::Goto {
+                            url: url.expect("required URL"),
+                            tab: tab(),
+                        }
+                    } else {
+                        api::BrowserEditAction::OpenTab { url }
                     }
-                },
-                None => None,
-            };
-            let tab = args.get_one::<u64>(BROWSER_TAB_ARG).copied();
-            let action = match spec.arguments {
-                api::ApiArguments::BrowserGoto => api::BrowserEditAction::Goto {
-                    url: address.expect("required URL"),
-                    tab,
-                },
-                api::ApiArguments::BrowserOpenTab => {
-                    api::BrowserEditAction::OpenTab { url: address }
                 }
                 api::ApiArguments::BrowserSelectTab => api::BrowserEditAction::SelectTab {
-                    tab: tab.expect("required tab"),
+                    tab: tab().expect("required tab"),
                 },
-                _ => api::BrowserEditAction::CloseTab { tab },
+                _ => api::BrowserEditAction::CloseTab { tab: tab() },
             };
             let request = api::BrowserEditRequest {
                 target: args.get_one::<String>(api::TARGET_ARG).cloned(),
