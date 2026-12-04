@@ -141,6 +141,34 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "gap: native-window-clamp-to-displays"]
+    fn a_saved_frame_spanning_displays_is_clamped_to_its_largest_intersection() {
+        let displays = [
+            display(0.0, 0.0, 1440.0, 900.0),
+            display(1440.0, 0.0, 1920.0, 1080.0),
+        ];
+        assert_eq!(
+            restorable(Some([1300.0, 50.0, 800.0, 600.0]), &displays),
+            Some(display(1440.0, 50.0, 800.0, 600.0)),
+            "the frame should fit within the display that contains most of it"
+        );
+    }
+
+    #[test]
+    #[ignore = "gap: native-window-clamp-to-displays"]
+    fn an_offscreen_oversized_saved_frame_is_restored_with_clamped_dimensions() {
+        let displays = [
+            display(0.0, 0.0, 1440.0, 900.0),
+            display(1440.0, 0.0, 1920.0, 1080.0),
+        ];
+        assert_eq!(
+            restorable(Some([-5000.0, -40.0, 3000.0, 600.0]), &displays),
+            Some(display(0.0, 0.0, 1440.0, 600.0)),
+            "the restored frame should move onto a display and shrink to fit it"
+        );
+    }
+
+    #[test]
     fn a_further_window_cascades_from_the_frontmost_and_wraps_on_its_display() {
         let main = display(0.0, 0.0, 1512.0, 982.0);
         let left = display(-1920.0, 0.0, 1920.0, 1080.0);
