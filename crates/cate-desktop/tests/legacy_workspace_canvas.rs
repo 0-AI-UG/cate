@@ -184,3 +184,57 @@ fn canvas_space_round_trips_and_invalid_zoom_is_refused() {
     );
     assert!(CanvasViewport::new(point(0.0, 0.0), 0.0, 800.0, 600.0).is_none());
 }
+
+#[test]
+#[ignore = "gap: canvas-pan-overscan-does-not-prefetch"]
+fn panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge() {
+    let canvas = Canvas {
+        nodes: [0.0, 1200.0, 1650.0, 2150.0, 5000.0]
+            .into_iter()
+            .enumerate()
+            .map(|(index, x)| {
+                let name = format!("n{index}");
+                (
+                    NodeId::new(&name).unwrap(),
+                    CanvasNode {
+                        rect: rect(x, 0.0, 200.0, 200.0),
+                        dock: Dock::Stack {
+                            id: DockId::new(&name).unwrap(),
+                            panels: vec![PanelId::new(&name).unwrap()],
+                        },
+                    },
+                )
+            })
+            .collect(),
+    };
+    let initial = CanvasViewport::new(point(0.0, 0.0), 1.0, 1000.0, 800.0).unwrap();
+    let admission = |distance: f64| {
+        initial
+            .pan_by(point(-distance, 0.0))
+            .unwrap()
+            .projected_node_rects(&canvas, |_| None)
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>()
+    };
+
+    let at_origin = admission(0.0);
+    let at_first_pan = admission(400.0);
+    let at_second_pan = admission(1050.0);
+    let at_far_pan = admission(4500.0);
+    assert!(at_first_pan.contains(&"n1"));
+    assert!(at_second_pan.contains(&"n2"));
+    assert!(at_far_pan.contains(&"n4"));
+    println!(
+        "Canvas admitted {at_origin:?} initially, {at_first_pan:?} at x=400,          {at_second_pan:?} at x=1050 and {at_far_pan:?} at x=4500"
+    );
+    let prefetched = [
+        at_origin.contains(&"n1"),
+        at_first_pan.contains(&"n2"),
+        at_second_pan.contains(&"n3"),
+    ];
+    assert_eq!(
+        prefetched,
+        [true, true, true],
+        "nearby nodes must be admitted during a pan before becoming visible"
+    );
+}
