@@ -60685,7 +60685,7 @@
     {
       "id": "src/test/shared/transports.test.ts",
       "source_sha256": "117799f3001c31e1d20a9eed7392752de3f92260dc232ee7c7a8dc54e57017c0",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine and cate-transport shared parity",
       "suite": "integration",
       "scenarios": [
