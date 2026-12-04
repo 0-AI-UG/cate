@@ -122,3 +122,64 @@ async fn editor_preview_recognizes_svg_from_captured_workspace_bytes() {
     };
     assert_eq!(image.as_bytes(0).unwrap(), [250, 10, 3, 255]);
 }
+
+#[test]
+#[ignore = "gap: media-profile-large-png-preview"]
+fn native_editor_decodes_the_legacy_full_size_media_profile_pngs() {
+    fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(pixels, width, height, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        bytes
+    }
+
+    let small = encode_png(80, 60, &[3, 10, 250].repeat(80 * 60));
+    let control = decode_image(ImageFormat::Png, small).expect("native PNG decoder control");
+    assert_eq!(u32::from(control.size(0).width), 80);
+    assert_eq!(u32::from(control.size(0).height), 60);
+    assert_eq!(&control.as_bytes(0).unwrap()[..4], &[250, 10, 3, 255]);
+
+    let width = 2048;
+    let height = 1024;
+    let pixels = (width * height) as usize;
+    let solid = encode_png(width, height, &[3, 10, 250].repeat(pixels));
+    let mut random = 0x4141_1013_u32;
+    let noise: Vec<u8> = (0..pixels * 3)
+        .map(|_| {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            random as u8
+        })
+        .collect();
+    let noisy = encode_png(width, height, &noise);
+    assert!(solid.len() < MAX_IMAGE_BYTES as usize);
+    assert!(noisy.len() > MAX_IMAGE_BYTES as usize);
+
+    let mut loaded = Vec::new();
+    for (name, bytes) in [("solid", solid), ("noisy", noisy)] {
+        let reference = image::load_from_memory_with_format(&bytes, ImageFormat::Png).unwrap();
+        assert_eq!((reference.width(), reference.height()), (width, height));
+        let encoded_size = bytes.len();
+        let image = decode_image(ImageFormat::Png, bytes);
+        if let Some(image) = &image {
+            let frame = image.size(0);
+            assert_eq!(
+                (u32::from(frame.width), u32::from(frame.height)),
+                (width, height)
+            );
+            assert_eq!(image.as_bytes(0).unwrap().len(), pixels * 4);
+        }
+        loaded.push(image.is_some());
+        println!(
+            "{name} PNG used {encoded_size} encoded bytes, accepted by native preview: {}",
+            image.is_some()
+        );
+    }
+    assert_eq!(
+        loaded,
+        [true, true],
+        "the media profile requires both valid 2048 by 1024 PNGs to preview"
+    );
+}
