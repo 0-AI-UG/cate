@@ -227,3 +227,66 @@ async fn closing_and_reopening_local_and_machine_history_rows_appends_them_once(
         );
     }
 }
+
+#[tokio::test]
+async fn thirty_five_listed_workspaces_retire_only_the_explicitly_closed_row() {
+    let fixture = TestRun::new().unwrap();
+    let owner = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+    let mut listed = Vec::new();
+    for index in 0..35 {
+        let workspace = local(&fixture, &format!("workspace-{index}"));
+        assert!(owner.remember_open(workspace.clone()).await.unwrap());
+        listed.push(workspace);
+    }
+
+    let recent: Vec<_> = listed.iter().rev().cloned().collect();
+    let selected = listed[17].clone();
+    let mut navigation = owner.navigation().await.unwrap();
+    let window = std::num::NonZeroU64::MIN;
+    navigation.open_window(window, Some(&selected)).unwrap();
+    assert_eq!(navigation.active_workspace(window), Some(&selected));
+    assert_eq!(
+        owner.list().await.unwrap(),
+        WorkspaceHistorySnapshot {
+            recent: recent.clone(),
+            sidebar: listed.clone(),
+        }
+    );
+
+    assert!(owner.close(&selected).await.unwrap());
+    listed.remove(17);
+    navigation.step().await.unwrap();
+    assert_eq!(owner.list().await.unwrap().sidebar, listed);
+    drop(owner);
+
+    let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+    assert_eq!(
+        reopened.list().await.unwrap(),
+        WorkspaceHistorySnapshot {
+            recent,
+            sidebar: listed,
+        }
+    );
+}
+
+#[tokio::test]
+async fn remembering_a_closed_folder_again_reuses_its_durable_history_row() {
+    let fixture = TestRun::new().unwrap();
+    let folder = local(&fixture, "folder");
+    let owner = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+    assert!(owner.remember_open(folder.clone()).await.unwrap());
+    assert!(owner.close(&folder).await.unwrap());
+    assert!(owner.list().await.unwrap().sidebar.is_empty());
+    drop(owner);
+
+    let owner = DeviceWorkspaceHistory::new(fixture.root().to_owned());
+    assert!(owner.remember_open(folder.clone()).await.unwrap());
+    assert!(!owner.remember_open(folder.clone()).await.unwrap());
+    assert_eq!(
+        owner.list().await.unwrap(),
+        WorkspaceHistorySnapshot {
+            recent: vec![folder.clone()],
+            sidebar: vec![folder],
+        }
+    );
+}
