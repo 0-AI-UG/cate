@@ -1,0 +1,30 @@
+Legacy src/shells/desktop/ui/app/workspace/ConnectionBlocker.test.tsx 130:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 b003dd6c69d68754acfa00e18545ae57b9790bd817902794bd76f79d1a9e1d2d
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop opening_a_workspace_reports_the_machine_runtime_upload_progress -- --ignored --nocapture
+The real native opening worker and signed bootstrap ran through private shell and download fixtures. The opening snapshot was captured while the staged executable was physically held at a quarter of its signed length. After release the fixture installed and the isolated worker shut down before the assertion.
+
+running 1 test
+private runtime upload paused after 192 of 768 bytes
+
+thread 'native_ui::worker::remote_test::opening_a_workspace_reports_the_machine_runtime_upload_progress' panicked at crates/cate-desktop/src/native_ui/worker/remote_test.rs:684:9:
+assertion `left == right` failed
+  left: None
+ right: Some("Sending the Cate runtime to fixture")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test native_ui::worker::remote_test::opening_a_workspace_reports_the_machine_runtime_upload_progress ... FAILED
+
+failures:
+
+failures:
+    native_ui::worker::remote_test::opening_a_workspace_reports_the_machine_runtime_upload_progress
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 961 filtered out; finished in 0.39s
+
+error: test failed, to rerun pass `-p cate-desktop --bin cate-desktop`
+
+Existing signed catalog and single-picker controls on the same test binary
+running 2 tests
+test native_ui::worker::remote_test::phase2_remote_picker_contract::opening_the_remote_picker_twice_keeps_the_existing_page_picker ... ok
+test native_ui::worker::remote_test::remote_picker_uses_only_the_signed_cross_target_catalog_entry ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 960 filtered out; finished in 0.46s

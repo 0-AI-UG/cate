@@ -470,6 +470,16 @@ async fn stop_remote_workspace(
 
 #[tokio::test]
 async fn remote_picker_uses_only_the_signed_cross_target_catalog_entry() {
+    run_cross_target_machine_install(false).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-connection-blocker-machine-upload-progress"]
+async fn opening_a_workspace_reports_the_machine_runtime_upload_progress() {
+    run_cross_target_machine_install(true).await;
+}
+
+async fn run_cross_target_machine_install(hold_upload: bool) {
     let fixture = RemoteFixture::open();
     let root = &fixture.0;
     let ssh = root.join("ssh");
@@ -497,7 +507,7 @@ async fn remote_picker_uses_only_the_signed_cross_target_catalog_entry() {
         incomplete: false,
     }))
     .unwrap();
-    let binary = format!(
+    let mut binary = format!(
         r#"#!/bin/sh
 set -eu
 case "$1" in
@@ -514,6 +524,33 @@ case "$1" in
 esac
 "#
     );
+    if hold_upload {
+        binary.push_str("#");
+        binary.extend(std::iter::repeat_n(' ', (4 - binary.len() % 4) % 4));
+        let bin = root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let head = bin.join("head");
+        fs::write(
+            &head,
+            r#"#!/bin/sh
+set -eu
+[ "$#" -eq 2 ] && [ "$1" = -c ] || exec /usr/bin/head "$@"
+count=$(($2 / 4))
+/bin/dd bs=1 count="$count" 2>/dev/null
+printf '%s %s\n' "$count" "$2" > "$HOME/upload-pending"
+/bin/mv "$HOME/upload-pending" "$HOME/upload-quarter"
+waiting=0
+while [ "$waiting" -lt 500 ]; do
+    [ ! -f "$HOME/release-upload" ] || exec /usr/bin/head -c "$(($2 - count))"
+    /bin/sleep 0.02
+    waiting=$((waiting + 1))
+done
+exit 1
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&head, fs::Permissions::from_mode(0o700)).unwrap();
+    }
     fs::write(root.join("binary"), &binary).unwrap();
     fs::write(
         &ssh,
@@ -526,7 +563,7 @@ shift 6
 home=${{0%/*}}
 case "$4" in
     *GNU_LIBC_VERSION*) printf '%s\000' Darwin {architecture} '' "$home" ;;
-    *) exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c "$4" ;;
+    *) exec /usr/bin/env -i PATH="$home/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" /bin/sh -c "$4" ;;
 esac
 "#
         ),
@@ -629,6 +666,27 @@ exec /bin/cat "${0%/*}/$asset"
     assert!(!root.join(".cate").exists());
     manifest.target = target.into();
     write_release(&manifest);
+    if hold_upload {
+        let installed = root.join(format!(".cate/runtime/{build}/cate-engine"));
+        let (screen, receipt, staged_size) =
+            phase2_remote_picker_contract::observe_machine_install_upload(
+                &device, root, ssh, machine, catalog, installed,
+            )
+            .await;
+        assert!(device.finish_exit().await.unwrap().is_empty());
+        assert_eq!(receipt, format!("{} {}\n", binary.len() / 4, binary.len()));
+        assert_eq!(staged_size, (binary.len() / 4) as u64);
+        println!(
+            "private runtime upload paused after {staged_size} of {} bytes",
+            binary.len()
+        );
+        assert!(matches!(screen.screen, Screen::Opening));
+        assert_eq!(
+            screen.notice.as_deref(),
+            Some("Sending the Cate runtime to fixture")
+        );
+        return;
+    }
     let remote = prepare(Some(Arc::clone(&catalog))).await.unwrap();
     assert_eq!(
         remote.prepared().data_root,

@@ -359,3 +359,66 @@ printf '%s\n' '{"status":"listed","path":"/fixture","folders":["project"],"incom
     .await
     .expect("private native saved machine picker deadline");
 }
+
+pub(super) async fn observe_machine_install_upload(
+    device: &DesktopDevice,
+    root: &Path,
+    launcher: PathBuf,
+    target: MachineTarget,
+    catalog: Arc<DesktopSshReleaseConfig>,
+    installed: PathBuf,
+) -> (Snapshot, String, u64) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let (mut owner, harness) = picker_worker(root, launcher);
+        owner.ssh_releases = Some(catalog);
+        let actions = async {
+            harness
+                .requests
+                .send(Request::SavedWorkspace(
+                    DesktopWorkspace::Remote {
+                        target,
+                        folder: "/fixture-project".into(),
+                    },
+                    SavedWorkspaceAction::Open,
+                ))
+                .await
+                .unwrap();
+            let receipt = loop {
+                match fs::read_to_string(root.join("upload-quarter")) {
+                    Ok(receipt) => break receipt,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("the private upload marker is unreadable: {error}"),
+                }
+            };
+            let screen = harness.snapshots.borrow().clone();
+            let staged_size = fs::read_dir(installed.parent().unwrap().parent().unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".bootstrap.")
+                })
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .len();
+            fs::write(root.join("release-upload"), b"").unwrap();
+            // Wait for this installed fixture to finish before cancelling the open.
+            while !installed.is_file() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            harness.requests.send(Request::Back).await.unwrap();
+            harness.shutdown.send_replace(true);
+            (screen, receipt, staged_size)
+        };
+        let (result, observed) = tokio::join!(owner.drive(device.workspaces()), actions);
+        result.unwrap();
+        observed
+    })
+    .await
+    .expect("the private signed transfer should reach and leave the upload gate")
+}

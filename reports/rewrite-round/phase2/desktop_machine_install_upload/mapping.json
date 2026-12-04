@@ -1,0 +1,13 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/workspace/ConnectionBlocker.test.tsx",
+    "line": 130,
+    "column": 3,
+    "state": "gap",
+    "anchor": "desktop-connection-blocker-machine-upload-progress",
+    "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
+    "test": "opening_a_workspace_reports_the_machine_runtime_upload_progress",
+    "summary": "The native worker opens a private fixture workspace through the actual signed machine bootstrap, whose staged executable is held at 25 percent. The native snapshot is Opening with no upload notice or transfer progress, so the legacy runtime-upload text and percentage remain uncovered. The held install is released and cleanup completes before asserting the mismatch.",
+    "evidence": "native.log"
+  }
+]
