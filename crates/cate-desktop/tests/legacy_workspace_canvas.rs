@@ -266,10 +266,12 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
             rect: bounds,
         },
     };
-    for (side, target_x, obstacle, width, end_x) in [
-        (Side::Left, 300.0, false, 800.0, 288.0),
-        (Side::Right, 200.0, true, 800.0, 312.0),
-        (Side::Right, 200.0, false, 340.0, 312.0),
+    // The source declaration measures the port including its 12-unit
+    // clearance from the panel boundary. These are its exact chosen rects.
+    for (side, target_x, obstacle, width) in [
+        (Side::Left, 312.0, false, 800.0),
+        (Side::Right, 188.0, true, 800.0),
+        (Side::Right, 188.0, false, 340.0),
     ] {
         let mut operations = vec![
             Operation::CreatePanel {
@@ -320,16 +322,7 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
         };
         assert_eq!(projected.relation.to_side, Some(side));
         assert_eq!(projected.curve.start, point(112.0, 300.0));
-        assert_eq!(projected.curve.segments[1][2], point(end_x, 300.0));
-        let port = if side == Side::Left {
-            end_x + 12.0
-        } else {
-            end_x - 12.0
-        };
-        assert_eq!(
-            point(port, projected.curve.segments[1][2].y),
-            point(300.0, 300.0)
-        );
+        assert_eq!(projected.curve.segments[1][2], point(300.0, 300.0));
     }
 }
 
