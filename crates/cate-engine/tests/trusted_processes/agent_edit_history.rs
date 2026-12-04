@@ -24,6 +24,9 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 
+#[path = "agent_edit_history/phase2_patch_history.rs"]
+mod phase2_patch_history;
+
 fn path(value: &str) -> FilePath {
     FilePath::Utf8(value.into())
 }
@@ -67,7 +70,26 @@ fn kiro_replacement_report(
 
 fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
     let executable = root.join("codex");
-    fs::write(&executable, b"#!/bin/sh\ncase \"$1\" in *one) CATE_TEST_EDIT_SOURCE=one;; *two) CATE_TEST_EDIT_SOURCE=two;; *empty) CATE_TEST_EDIT_SOURCE=empty;; *matching) CATE_TEST_EDIT_SOURCE=matching;; *linked) CATE_TEST_EDIT_SOURCE=linked;; *pr-review) CATE_TEST_EDIT_SOURCE=pr-review;; *reuse-turn) CATE_TEST_EDIT_SOURCE=reuse-turn;; *) exit 1;; esac\nexport CATE_TEST_EDIT_SOURCE\nexec \"$CATE_TEST_BINARY\" --ignored --exact agent_edit_history::reports_agent_edit_fixture --nocapture\n").unwrap();
+    fs::write(
+        &executable,
+        r#"#!/bin/sh
+case "$1" in
+    *one) CATE_TEST_EDIT_SOURCE=one;;
+    *two) CATE_TEST_EDIT_SOURCE=two;;
+    *empty) CATE_TEST_EDIT_SOURCE=empty;;
+    *matching) CATE_TEST_EDIT_SOURCE=matching;;
+    *linked) CATE_TEST_EDIT_SOURCE=linked;;
+    *pr-review) CATE_TEST_EDIT_SOURCE=pr-review;;
+    *reuse-turn) CATE_TEST_EDIT_SOURCE=reuse-turn;;
+    *patch-history) CATE_TEST_EDIT_SOURCE=patch-history;;
+    *patch-add) CATE_TEST_EDIT_SOURCE=patch-add;;
+    *) exit 1;;
+esac
+export CATE_TEST_EDIT_SOURCE
+exec "$CATE_TEST_BINARY" --ignored --exact agent_edit_history::reports_agent_edit_fixture --nocapture
+"#,
+    )
+    .unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     BTreeMap::from([(
         AgentProvider::Codex,
@@ -156,6 +178,11 @@ fn reports_agent_edit_fixture() {
             next: 0,
             inbox: BTreeMap::new(),
         };
+
+        if matches!(source.as_str(), "patch-history" | "patch-add") {
+            phase2_patch_history::record_patch(&mut peer, &cwd, &source, &token).await;
+            return;
+        }
 
         if source == "reuse-turn" {
             let target = cwd.join("successive.txt");
