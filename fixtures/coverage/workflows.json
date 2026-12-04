@@ -1302,7 +1302,16 @@
       "status": "pending",
       "owner": "cate-browser and cate-desktop",
       "suite": "native integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_load_profile.rs",
+          "test": "observe_a_manual_page_timer_while_its_native_window_is_hidden"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -1474,7 +1483,16 @@
       "status": "pending",
       "owner": "cate-desktop",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
+          "test": "one_hundred_editors_and_a_terminal_keep_exact_visible_docks_through_120_zoom_steps"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -33958,7 +33976,17 @@
       "status": "pending",
       "owner": "cate-desktop canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 37,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge",
+          "gap": "canvas-pan-overscan-does-not-prefetch"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -35703,7 +35731,25 @@
       "status": "pending",
       "owner": "cate-desktop native theme installation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 25,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/editor_legacy.rs",
+          "test": "replacing_a_custom_palette_reprojects_all_native_colors_for_each_builtin_or_fallback"
+        },
+        {
+          "source": {
+            "line": 60,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/editor_legacy.rs",
+          "test": "native_appearance_scale_keeps_the_legacy_upper_clamp_and_nan_default",
+          "gap": "theme-ui-scale-upper-bound"
+        }
+      ],
       "targets": [
         "macOS"
       ],
