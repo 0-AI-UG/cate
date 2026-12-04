@@ -570,3 +570,93 @@ async fn opening_a_saved_sidebar_row_selects_its_live_workspace() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn the_workspace_worker_does_not_apply_a_dock_drop_addressed_to_another_folder() {
+    with_window(false, |mut window, _| async move {
+        window.open_and_accept().await;
+        let folder = window.workspace();
+        let other_path = window.folder.with_file_name("other-workspace");
+        fs::create_dir(&other_path).unwrap();
+        let other_folder = DesktopWorkspace::Local(other_path.canonicalize().unwrap());
+        let epoch = {
+            let state = window.snapshots.wait_for(|state| matches!(
+                &state.screen, Screen::Workspace { document: Some(document), .. }
+                    if document.layout.is_some()
+            )).await.unwrap();
+            let Screen::Workspace { document: Some(document), .. } = &state.screen else {
+                unreachable!()
+            };
+            document.layout.as_ref().unwrap().epoch.clone()
+        };
+
+        let stack = DockId::new("source-dock").unwrap();
+        let first = PanelId::new("first-drop-target").unwrap();
+        let second = PanelId::new("second-drop-target").unwrap();
+        for (id, target) in [
+            (first.clone(), PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: stack.clone(),
+            }),
+            (second.clone(), PlacementTarget::Tab { stack, index: 1 }),
+        ] {
+            window.requests.send(Request::DockLayout {
+                folder: folder.clone(),
+                epoch: epoch.clone(),
+                operation: Box::new(Operation::CreatePanel {
+                    id,
+                    panel: Panel {
+                        title: "Dock transfer fixture".into(),
+                        kind: PanelKind::Surface,
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target,
+                }),
+            }).await.unwrap();
+        }
+        let current = window.snapshots.wait_for(|state| matches!(
+            &state.screen, Screen::Workspace { document: Some(document), .. }
+                if document.document.panels.contains_key(&first)
+                    && document.document.panels.contains_key(&second)
+        )).await.unwrap();
+        let Screen::Workspace { document: Some(document), .. } = &current.screen else {
+            unreachable!()
+        };
+        let initial = document.document.placements().unwrap()[&first].clone();
+        drop(current);
+
+        let foreign = WindowId::new("foreign-window").unwrap();
+        let local = WindowId::new("local-window").unwrap();
+        for (requested, id, destination, dock) in [
+            (other_folder, first.clone(), foreign.clone(), "foreign-dock"),
+            (folder, second.clone(), local.clone(), "local-dock"),
+        ] {
+            window.requests.send(Request::DockLayout {
+                folder: requested,
+                epoch: epoch.clone(),
+                operation: Box::new(Operation::MovePanel {
+                    id,
+                    target: PlacementTarget::Window {
+                        window: destination,
+                        stack: DockId::new(dock).unwrap(),
+                    },
+                }),
+            }).await.unwrap();
+        }
+        let settled = window.snapshots.wait_for(|state| matches!(
+            &state.screen, Screen::Workspace { document: Some(document), .. }
+                if document.document.windows.contains_key(&local)
+                    && document.layout.as_ref().is_some_and(|layout| !layout.settling)
+        )).await.unwrap();
+        let Screen::Workspace { document: Some(document), .. } = &settled.screen else {
+            unreachable!()
+        };
+        let placements = document.document.placements().unwrap();
+        assert_eq!(placements[&first], initial);
+        assert!(matches!(&placements[&second], cate_model::Placement::Window { window, .. } if window == &local));
+        assert!(!document.document.windows.contains_key(&foreign));
+    })
+    .await;
+}

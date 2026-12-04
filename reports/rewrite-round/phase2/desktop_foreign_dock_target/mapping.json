@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/drag/resolve.test.ts",
+    "line": 93,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+    "test": "the_workspace_worker_does_not_apply_a_dock_drop_addressed_to_another_folder",
+    "summary": "The real workspace worker ignores a dock move addressed to a different canonical folder. It successfully processes the following same-workspace move while the foreign move left its panel in the original placement and created no window. This covers native mutation scoping. The resolver geometry for a foreign stack and canvas hit remains outside the test.",
+    "evidence": "native.log"
+  }
+]
