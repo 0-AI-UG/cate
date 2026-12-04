@@ -7470,6 +7470,14 @@
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
           "test": "native_help_wraps_long_arguments_at_sixty_columns",
           "gap": "cli-help-ignores-narrow-output-width"
+        },
+        {
+          "source": {
+            "line": 323,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "plain_native_panel_lookup_preserves_the_exact_id_and_title"
         }
       ],
       "targets": [
@@ -7840,6 +7848,15 @@
           "path": "crates/cate-cli/tests/legacy_serve.rs",
           "test": "legacy_serve_accepts_json_when_asked_to_share_an_explicit_workspace",
           "gap": "cli-serve-json-pairing-entry"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_serve.rs",
+          "test": "native_serve_reaches_the_runtime_installed_beside_it",
+          "gap": "cli-serve-does-not-invoke-adjacent-runtime"
         }
       ],
       "targets": [
@@ -14381,6 +14398,14 @@
           "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
           "test": "browser_address_input_resolves_a_search_phrase_through_a_search_provider",
           "gap": "browser-address-resolution-search"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_browser_url_errors.rs",
+          "test": "a_failed_current_first_frame_publishes_the_generic_browser_fallback"
         }
       ],
       "targets": [
@@ -33023,6 +33048,14 @@
           "path": "crates/cate-engine/tests/legacy_terminal_caller_environment.rs",
           "test": "raw_terminal_drops_saved_caller_credentials",
           "gap": "raw-terminal-keeps-stale-caller-credentials"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "caller_tokens_do_not_survive_panel_recreation_or_runtime_restart"
         }
       ],
       "targets": [
@@ -33665,6 +33698,30 @@
           },
           "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
           "test": "legacy_procfs_decodes_ipv6_listening_inodes_and_rejects_malformed_stat"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "legacy_proc_stat_names_do_not_change_the_decoded_parent"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "legacy_proc_stat_names_do_not_change_the_decoded_parent"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/processes/ports.rs",
+          "test": "legacy_proc_stat_names_do_not_change_the_decoded_parent"
         }
       ],
       "targets": [
@@ -49087,6 +49144,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
           "test": "approval_rows_show_a_short_label_and_keep_the_detail_aside"
+        },
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
+          "test": "a_fresh_codex_approval_read_resolves_new_manual_configuration"
         }
       ],
       "targets": [
@@ -52771,6 +52836,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
           "test": "repository_files_notice_waits_for_the_first_observed_inventory"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_desktop_workspace_source_control.rs",
+          "test": "repository_sources_are_published_only_after_their_runtime_replies"
         }
       ],
       "targets": [
