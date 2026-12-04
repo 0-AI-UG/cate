@@ -834,12 +834,48 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
             "{created:?}"
         );
         let source = session_catalog(&mut peer).await.sessions.remove(0).id;
-        launch_fixture_source(&mut peer, cwd, &source).await;
         let request = EditHistoryRequest {
-            source: Some(source),
+            source: Some(source.clone()),
             before: None,
             limit: 8,
         };
+        let mut observer = ScreenPeer::open(&config, Some(193), false).await;
+        let empty = read::<agent::EditHistory>(&mut observer, &request).await;
+        assert!(empty.records.is_empty());
+        let pending = observer
+            .send::<agent::PollEditHistory>(&EditHistoryPoll {
+                page: request.clone(),
+                after: empty.cursor,
+            })
+            .await;
+        assert!(
+            timeout(Duration::from_millis(100), observer.receive(pending))
+                .await
+                .is_err()
+        );
+        launch_fixture_source(&mut peer, cwd, &source).await;
+        let Reply::Ok(value) = timeout(Duration::from_secs(5), observer.receive(pending))
+            .await
+            .unwrap()
+        else {
+            panic!("the authenticated patch did not notify Review");
+        };
+        let notification = agent::PollEditHistory::decode_output(value).unwrap();
+        let pr_edit = notification
+            .records
+            .iter()
+            .find(|edit| edit.pull_request == Some(42))
+            .unwrap();
+        let readable = read::<agent::ReadEditDiff>(
+            &mut observer,
+            &EditDiffRequest {
+                record: pr_edit.id,
+                path: pr_edit.files[0].changed.path.clone(),
+            },
+        )
+        .await;
+        assert!(readable.fragment.is_some());
+        drop(observer);
         let page = read::<agent::EditHistory>(&mut peer, &request).await;
         assert_eq!(page.records.len(), 6);
         let expected = [
