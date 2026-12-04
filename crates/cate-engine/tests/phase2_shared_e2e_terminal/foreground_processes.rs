@@ -89,9 +89,10 @@ async fn foreground_launchers_keep_their_own_names_when_descendants_resemble_pro
         fixture.workspace.join("probe-launcher"),
         r#"
 ./claude 60 & claude=$!
-./codex 60 & codex=$!
+./codex 60 & first_codex=$!
+./codex 60 & second_codex=$!
 ./opencode 60 & opencode=$!
-printf '%s %s %s %s %s\n' "$1" "$$" "$claude" "$codex" "$opencode" > processes
+printf '%s %s %s %s %s %s\n' "$1" "$$" "$claude" "$first_codex" "$second_codex" "$opencode" > processes
 wait
 "#,
     )
@@ -102,7 +103,15 @@ wait
         (grok.as_slice(), ["npm exec grok", "grok-0.1.2"].as_slice()),
         (
             probes.as_slice(),
-            ["npm run dev", "Electron", "claude", "codex", "opencode"].as_slice(),
+            [
+                "npm run dev",
+                "Electron",
+                "claude",
+                "codex",
+                "codex",
+                "opencode",
+            ]
+            .as_slice(),
         ),
     ] {
         let mut line = command.to_vec();
