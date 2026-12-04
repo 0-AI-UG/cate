@@ -159,6 +159,10 @@ fn collect_test_declarations(
                                 "crates/cate-desktop/tests/phase2_canvas_capture.rs",
                                 "mounted_canvas_omits_recent_screenshots_without_the_capture_capability"
                             )
+                            | (
+                                "crates/cate-desktop/tests/phase2_panel_error_isolation.rs",
+                                "mounted_browser_retries_its_inline_failure_without_replacing_the_sibling"
+                            )
                     );
                 // These exact file-root tests are selected by test-installed-agents.
                 let installed_gate = at_file_root
@@ -719,6 +723,7 @@ mod tests {
         "#;
         let mounted = "crates/cate-desktop/tests/phase2_loading_status.rs";
         let capture = "crates/cate-desktop/tests/phase2_canvas_capture.rs";
+        let panel_recovery = "crates/cate-desktop/tests/phase2_panel_error_isolation.rs";
         let mounted_source = r#"
             #[test]
             #[ignore = "requires a native fixture"]
@@ -734,6 +739,9 @@ mod tests {
             fn mounted_canvas_omits_recent_screenshots_without_the_capture_capability() {}
             #[test]
             #[ignore = "requires a native fixture"]
+            fn mounted_browser_retries_its_inline_failure_without_replacing_the_sibling() {}
+            #[test]
+            #[ignore = "requires a native fixture"]
             fn unregistered_fixture() {}
         "#;
         let spinner =
@@ -742,6 +750,8 @@ mod tests {
         let active_shimmer = "mounted_shimmer_text_paints_tinted_and_default_highlights";
         let no_screenshot_shelf =
             "mounted_canvas_omits_recent_screenshots_without_the_capture_capability";
+        let browser_retry =
+            "mounted_browser_retries_its_inline_failure_without_replacing_the_sibling";
         let installed_source = format!("#[tokio::test]\n#[ignore]\nasync fn {interrupt}() {{}}");
         let pi_source = format!(
             "#[tokio::test]\n#[ignore]\nasync fn {pi_session}() {{}}\n\
@@ -756,6 +766,7 @@ mod tests {
             ("other.rs", native_source),
             (mounted, mounted_source),
             (capture, mounted_source),
+            (panel_recovery, mounted_source),
             ("other_mounted.rs", mounted_source),
             (installed, installed_source.as_str()),
             ("other_installed.rs", installed_source.as_str()),
@@ -800,6 +811,8 @@ mod tests {
             (mounted, "unregistered_fixture", false),
             (capture, no_screenshot_shelf, true),
             (mounted, no_screenshot_shelf, false),
+            (panel_recovery, browser_retry, true),
+            (mounted, browser_retry, false),
             ("other_mounted.rs", spinner, false),
             ("other.rs", "verify_workspace", false),
             ("other.rs", "verify_browser_library", false),
