@@ -24,6 +24,8 @@ mod hook_receipts;
 mod kiro_interrupt;
 #[path = "phase2_agent_hooks/pi_auto_compaction.rs"]
 mod pi_auto_compaction;
+#[path = "phase2_agent_hooks/pi_automatic_work.rs"]
+mod pi_automatic_work;
 #[path = "phase2_agent_hooks/pi_edit.rs"]
 mod pi_edit;
 #[path = "phase2_agent_hooks/pi_fork_usage.rs"]
