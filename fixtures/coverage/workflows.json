@@ -35786,7 +35786,35 @@
       "status": "pending",
       "owner": "cate-desktop worktree territories",
       "suite": "unit",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "a_ring_of_eight_managed_worktree_nodes_fills_its_enclosed_canvas_pocket",
+          "gap": "native-worktree-pocket-field"
+        },
+        {
+          "source": {
+            "line": 49,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "a_ring_of_eight_managed_worktree_nodes_fills_its_enclosed_canvas_pocket",
+          "gap": "native-worktree-pocket-field"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_worktree_territory.rs",
+          "test": "a_ring_of_eight_managed_worktree_nodes_fills_its_enclosed_canvas_pocket",
+          "gap": "native-worktree-pocket-field"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -37319,7 +37347,48 @@
       "status": "pending",
       "owner": "cate-desktop panel failure isolation",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_panel_error_isolation.rs",
+          "test": "mounted_browser_retries_its_inline_failure_without_replacing_the_sibling"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_panel_error_isolation.rs",
+          "test": "mounted_browser_retries_its_inline_failure_without_replacing_the_sibling"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_panel_error_isolation.rs",
+          "test": "mounted_browser_retries_its_inline_failure_without_replacing_the_sibling"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_panel_error_isolation.rs",
+          "test": "mounted_browser_retries_its_inline_failure_without_replacing_the_sibling"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel/phase2_panel_error_isolation.rs",
+          "test": "replacing_the_browser_panel_in_a_visual_slot_clears_its_failed_demand"
+        }
+      ],
       "targets": [
         "macOS"
       ],
