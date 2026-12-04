@@ -16216,6 +16216,22 @@
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
           "test": "save_as_follows_the_saved_file_without_a_second_editor_action",
           "gap": "editor-save-as-does-not-follow-the-saved-file"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_editor_session.rs",
+          "test": "two_admitted_editors_share_one_buffer_and_observe_the_peers_save"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_editor_session.rs",
+          "test": "an_external_edit_refuses_save_and_merges_with_the_unsaved_draft"
         }
       ],
       "targets": [
@@ -23354,8 +23370,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "kiro_prompt_hook_emits_the_exact_plain_text_context",
-          "gap": "kiro-prompt-hook-wraps-plain-context-in-json"
+          "test": "kiro_prompt_hook_emits_the_exact_plain_text_context"
         }
       ],
       "targets": [
@@ -38664,6 +38679,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
           "test": "a_manual_check_waits_for_the_next_outcome_only"
+        },
+        {
+          "source": {
+            "line": 198,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/macos_updates.rs",
+          "test": "a_feed_that_does_not_advance_the_installed_version_is_up_to_date"
         }
       ],
       "targets": [

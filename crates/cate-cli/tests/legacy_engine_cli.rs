@@ -437,7 +437,6 @@ mod caller {
     }
 
     #[test]
-    #[ignore = "gap: kiro-prompt-hook-wraps-plain-context-in-json"]
     fn kiro_prompt_hook_emits_the_exact_plain_text_context() {
         let output = prompt_hook_output("kiro");
         assert!(output.status.success(), "{}", stderr(&output));
