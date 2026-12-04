@@ -57240,6 +57240,15 @@
           "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
           "test": "plain_workspace_accepts_repository_initialization_and_reports_the_new_repository",
           "gap": "worktree-toolbar-initialize-git-repository"
+        },
+        {
+          "source": {
+            "line": 57,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
+          "test": "worktree_menu_shift_extends_row_selection_and_preserves_normal_controls",
+          "gap": "canvas-worktree-toolbar-shift-selection"
         }
       ],
       "targets": [
@@ -58045,6 +58054,69 @@
           },
           "path": "crates/cate-engine/src/skill_catalog/curated/remote.rs",
           "test": "catalog_normalizes_case_variants_to_the_same_repository_identity"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skills_catalog_contains_results_inline",
+          "gap": "native-skills-catalog-inline-content"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skills_catalog_disables_installation_without_an_open_workspace",
+          "gap": "native-skills-catalog-without-workspace"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skills_catalog_uses_its_host_header_actions",
+          "gap": "native-skills-catalog-host-header"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skills_catalog_gear_closes_catalog_and_opens_source_settings",
+          "gap": "native-skills-catalog-opens-source-settings"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_standalone_skills_catalog_fills_the_window_and_dismisses_with_back_or_escape",
+          "gap": "native-skills-catalog-standalone-dismissal"
+        },
+        {
+          "source": {
+            "line": 74,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skills_catalog_switches_layouts_without_losing_the_query",
+          "gap": "native-skills-catalog-layout-toggle"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_workspace_skills.rs",
+          "test": "native_skills_catalog_groups_repositories_and_restores_the_filtered_groups",
+          "gap": "native-skills-catalog-repository-drilldown"
         }
       ],
       "targets": [
