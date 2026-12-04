@@ -40727,6 +40727,23 @@
           },
           "path": "xtask/src/desktop_bundle/macos/phase2_desktop_app_navigation.rs",
           "test": "the_desktop_bundle_registers_cate_pairing_urls_with_launch_services"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/open_requests.rs",
+          "test": "opened_folders_pairing_links_and_web_urls_are_the_only_requests"
+        },
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_open_requests.rs",
+          "test": "launch_services_delivers_pairing_links_before_and_after_the_main_window_opens",
+          "gap": "desktop-pairing-url-cold-and-warm-delivery"
         }
       ],
       "targets": [
