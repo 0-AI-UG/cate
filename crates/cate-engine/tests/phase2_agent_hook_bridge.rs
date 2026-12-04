@@ -2,6 +2,8 @@
 
 #[path = "phase2_agent_hook_bridge/opencode_child.rs"]
 mod opencode_child;
+#[path = "phase2_agent_hook_bridge/permission_details.rs"]
+mod permission_details;
 #[path = "phase2_agent_hook_bridge/relation_prompt.rs"]
 mod relation_prompt;
 #[path = "phase2_agent_hook_bridge/review_sources.rs"]
