@@ -3350,6 +3350,24 @@
           },
           "path": "crates/cate-desktop/tests/local_workspace.rs",
           "test": "nested_workspace_open_reports_the_active_root_without_launching"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase4_nested_workspaces.rs",
+          "test": "an_inner_workspace_explains_the_active_parent_and_stays_listed_when_switching_back",
+          "gap": "nested-workspace-inner-entry-and-switch"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase4_nested_workspaces.rs",
+          "test": "an_enclosing_workspace_can_be_closed_without_removing_the_active_child",
+          "gap": "nested-workspace-enclosing-entry-and-close"
         }
       ],
       "targets": [],
@@ -33270,6 +33288,23 @@
           "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
           "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
           "gap": "browser-native-semantic-observation-actionability"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/host_process.rs",
+          "test": "a_page_controls_host_answers_capture_without_retiring_its_control_stream",
+          "gap": "browser-page-capture-opcode-missing"
+        },
+        {
+          "source": {
+            "line": 14,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
         }
       ],
       "targets": [
@@ -41968,6 +42003,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
           "test": "closing_a_running_setup_terminal_restores_the_original_provider_action"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
+          "test": "a_closed_failed_setup_terminal_is_no_longer_a_navigation_target",
+          "gap": "native-providers-closed-setup-terminal-target"
         }
       ],
       "targets": [
@@ -54025,6 +54069,14 @@
           "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
           "test": "two_scoped_searches_keep_independent_streams_on_one_workspace",
           "gap": "files-search-independent-scopes"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
+          "test": "two_worktree_search_owners_receive_only_their_rows_and_cancel_independently"
         }
       ],
       "targets": [
@@ -55209,21 +55261,19 @@
         },
         {
           "source": {
-            "line": 49,
+            "line": 41,
             "column": 3
           },
-          "path": "xtask/tests/phase3_native_search_dismissal.rs",
-          "test": "dismissing_one_mounted_search_match_keeps_the_other_line_and_file",
-          "gap": "files-mounted-dismiss-match"
+          "path": "crates/cate-desktop/src/native_ui/files/search_groups.rs",
+          "test": "a_search_group_expands_again_without_changing_the_other_group"
         },
         {
           "source": {
             "line": 49,
             "column": 3
           },
-          "path": "xtask/tests/phase3_native_search_dismissal.rs",
-          "test": "dismissing_one_mounted_search_file_keeps_the_other_file",
-          "gap": "files-mounted-dismiss-file"
+          "path": "crates/cate-desktop/src/native_ui/files/search_groups.rs",
+          "test": "dismissing_a_line_or_file_hides_only_it_until_the_next_search"
         }
       ],
       "targets": [

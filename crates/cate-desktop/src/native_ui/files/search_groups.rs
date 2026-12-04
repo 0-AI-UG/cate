@@ -200,6 +200,25 @@ mod tests {
     }
 
     #[test]
+    fn a_search_group_expands_again_without_changing_the_other_group() {
+        let matches = [hit("a.txt", 1, 0), hit("a.txt", 2, 0), hit("b.txt", 4, 0)];
+        let mut state = SearchDismissals::<u64>::default();
+        let target = path("a.txt");
+        let expanded = state.groups(&matches);
+        assert!(expanded.iter().all(|group| !group.collapsed));
+
+        state.toggle_collapsed(&target);
+        let collapsed = state.groups(&matches);
+        assert_eq!(collapsed[0].path, target);
+        assert!(collapsed[0].collapsed);
+        assert_eq!(collapsed[0].lines, expanded[0].lines);
+        assert_eq!(collapsed[1], expanded[1]);
+
+        state.toggle_collapsed(&target);
+        assert_eq!(state.groups(&matches), expanded);
+    }
+
+    #[test]
     fn dismissing_a_line_or_file_hides_only_it_until_the_next_search() {
         let matches = [hit("a.txt", 1, 0), hit("a.txt", 2, 0), hit("b.txt", 1, 0)];
         let first = 1_u64;
