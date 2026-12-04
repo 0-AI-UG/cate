@@ -415,6 +415,62 @@ mod tests {
     }
 
     #[test]
+    fn animated_camera_zoom_projects_every_frame_and_stops_at_the_final_geometry() {
+        use super::super::scene_rect;
+        use cate_model::Rect;
+
+        let start = Instant::now();
+        let anchor = Point { x: 180.0, y: 100.0 };
+        let mut motion = CameraMotion::new(
+            Motion::Zoom {
+                target: 0.5,
+                anchor,
+            },
+            start,
+        );
+        let mut camera = Camera {
+            origin: ORIGIN,
+            zoom: 1.0,
+        };
+        let node = Rect {
+            x: 100.0,
+            y: 40.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        let project = |camera: Camera| {
+            let view = CanvasViewport::new(camera.origin, camera.zoom, 500.0, 300.0).unwrap();
+            scene_rect(view, node, 500.0, 300.0).unwrap()
+        };
+        assert_eq!(project(camera), node);
+        let mut previous = node;
+        let mut settled = false;
+        for frame in 1..=60 {
+            let running;
+            (camera, running) = motion.step(camera, start + Duration::from_millis(frame * 16));
+            let rect = project(camera);
+            assert!(rect.x > previous.x && rect.y > previous.y);
+            assert!(rect.width < previous.width && rect.height < previous.height);
+            assert!((rect.width - 300.0 * camera.zoom).abs() < 1e-8);
+            assert!((rect.height - 200.0 * camera.zoom).abs() < 1e-8);
+            assert_eq!(running, camera.zoom != 0.5);
+            if !running {
+                settled = true;
+                break;
+            }
+            previous = rect;
+        }
+        assert!(settled, "the native zoom did not reach its final frame");
+        let rect = project(camera);
+        assert!((rect.x - 140.0).abs() < 1e-8 && (rect.y - 70.0).abs() < 1e-8);
+        assert!((rect.width - 150.0).abs() < 1e-8 && (rect.height - 100.0).abs() < 1e-8);
+        assert_eq!(
+            motion.step(camera, start + Duration::from_secs(2)),
+            (camera, false)
+        );
+    }
+
+    #[test]
     fn moving_one_native_camera_preserves_the_other_projection_of_shared_nodes() {
         use cate_model::{Canvas, CanvasNode, Dock, DockId, NodeId, PanelId, Rect};
         use std::collections::BTreeMap;

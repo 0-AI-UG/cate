@@ -404,3 +404,266 @@ fn ten_and_twenty_five_overlapping_browser_cards_keep_independent_zoom_geometry(
         }
     }
 }
+
+#[test]
+fn browser_geometry_updates_for_a_dock_layout_change_and_reparent_without_a_new_guest() {
+    use cate_model::{
+        Axis, Batch, CanvasId, DockId, Document, NodeId, Operation, Panel, PanelKind,
+        PlacementTarget, WindowId, canvas::dock_frames,
+    };
+
+    let canvas = CanvasId::new("surface-registry").unwrap();
+    let first = NodeId::new("first").unwrap();
+    let second = NodeId::new("second").unwrap();
+    let first_stack = DockId::new("first-stack").unwrap();
+    let second_stack = DockId::new("second-stack").unwrap();
+    let split = DockId::new("first-split").unwrap();
+    let target = BrowserTarget {
+        attachment: 4,
+        panel: PanelId::new("moving-browser").unwrap(),
+        tab: 1,
+        navigation: 1,
+        viewport: BrowserViewport::Custom {
+            width: 300,
+            height: 200,
+        },
+    };
+    let panel = |name: &str, kind, placement| Operation::CreatePanel {
+        id: PanelId::new(name).unwrap(),
+        panel: Panel {
+            kind,
+            title: name.into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        },
+        target: placement,
+    };
+    let node = |node, stack, x, y| PlacementTarget::CanvasNode {
+        canvas: canvas.clone(),
+        node,
+        stack,
+        rect: Rect {
+            x,
+            y,
+            width: 601.0,
+            height: 400.0,
+        },
+    };
+    let apply = |document: &mut Document, operations| {
+        document
+            .apply_batch(
+                &Batch {
+                    operations,
+                    discard: Default::default(),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+    };
+    let mut document = Document::default();
+    apply(
+        &mut document,
+        vec![
+            Operation::CreatePanel {
+                id: PanelId::new("canvas-owner").unwrap(),
+                panel: Panel {
+                    kind: PanelKind::Canvas,
+                    title: "Surface Registry".into(),
+                    canvas: Some(canvas.clone()),
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::Window {
+                    window: WindowId::main(),
+                    stack: DockId::new("window-dock").unwrap(),
+                },
+            },
+            panel(
+                "first-panel",
+                PanelKind::Surface,
+                node(first.clone(), first_stack.clone(), 20.0, 40.0),
+            ),
+            panel(
+                "second-panel",
+                PanelKind::Surface,
+                node(second.clone(), second_stack.clone(), 670.0, 80.0),
+            ),
+            panel(
+                target.panel.as_str(),
+                PanelKind::Browser,
+                PlacementTarget::Split {
+                    stack: first_stack,
+                    new_stack: DockId::new("browser-stack").unwrap(),
+                    split: split.clone(),
+                    axis: Axis::Horizontal,
+                    ratio: 0.5,
+                    before: false,
+                },
+            ),
+        ],
+    );
+
+    let mut visual = BrowserVisual::default();
+    visual.select(Some(target.clone()));
+    let initial_demand = visual.measure(&target, Some((300, 200))).unwrap();
+    let (channel, mut published) = tokio::sync::watch::channel(vec![initial_demand.clone()]);
+    let viewport = CanvasViewport::new(CanvasPoint { x: 0.0, y: 0.0 }, 1.0, 1300.0, 600.0).unwrap();
+    let project = |document: &Document| {
+        let (id, rect) = viewport
+            .projected_node_rects(&document.canvases[&canvas], |_| None)
+            .find_map(|(id, node, rect)| {
+                let rect = scene_rect(viewport, rect, 1300.0, 600.0).unwrap();
+                dock_frames(&node.dock, rect)
+                    .stacks
+                    .into_iter()
+                    .find(|stack| stack.panels.contains(&target.panel))
+                    .map(|stack| (id.clone(), stack.rect))
+            })
+            .unwrap();
+        (id, rect)
+    };
+    let mut place =
+        |rect: Rect| {
+            let dimensions = physical_viewport(
+                target.viewport,
+                rect.width as f32,
+                rect.height as f32,
+                1.0,
+                (0.0, 0.0),
+            );
+            let demand = visual.measure(&target, dimensions).unwrap();
+            assert_eq!(demand, initial_demand);
+            assert!(!channel.send_if_modified(|rows| {
+                set_browser_demand(rows, &target.panel, Some(&demand))
+            }));
+            assert!(!published.has_changed().unwrap());
+            published.borrow_and_update();
+            let geometry = PageGeometry::fitted(
+                Bounds {
+                    origin: point(px(rect.x as f32), px(rect.y as f32)),
+                    size: size(px(rect.width as f32), px(rect.height as f32)),
+                },
+                size(demand.width, demand.height),
+            );
+            let center = point(
+                px((rect.x + rect.width / 2.0) as f32),
+                px((rect.y + rect.height / 2.0) as f32),
+            );
+            assert_eq!(geometry.position(center), Some((150, 100)));
+            geometry
+        };
+
+    let (node, initial) = project(&document);
+    assert_eq!(node, first);
+    assert_eq!((initial.x, initial.y), (321.0, 40.0));
+    let old_center = point(px((initial.x + initial.width / 2.0) as f32), px(240.0));
+    assert_eq!(place(initial).position(old_center), Some((150, 100)));
+
+    // Reapplying the same split yields the same geometry and sends no demand.
+    apply(
+        &mut document,
+        vec![Operation::SetSplitRatios {
+            split: split.clone(),
+            ratios: vec![0.5, 0.5],
+        }],
+    );
+    let (_, unchanged) = project(&document);
+    assert_eq!(unchanged, initial);
+    place(unchanged);
+
+    apply(
+        &mut document,
+        vec![Operation::SetSplitRatios {
+            split,
+            ratios: vec![0.8, 0.2],
+        }],
+    );
+    let (node, resized) = project(&document);
+    assert_eq!(node, first);
+    assert_eq!((resized.x, resized.y), (501.0, 40.0));
+    assert_eq!(place(resized).position(old_center), None);
+
+    let snapshot = document.panels[&target.panel].clone();
+    apply(
+        &mut document,
+        vec![Operation::MovePanel {
+            id: target.panel.clone(),
+            target: PlacementTarget::Tab {
+                stack: second_stack,
+                index: 1,
+            },
+        }],
+    );
+    assert_eq!(document.panels[&target.panel], snapshot);
+    let (node, reparented) = project(&document);
+    assert_eq!(node, second);
+    assert_eq!((reparented.x, reparented.y), (670.0, 80.0));
+    assert_eq!(place(reparented).position(old_center), None);
+}
+
+#[test]
+fn repeated_pan_and_unchanged_resize_publish_no_updates_for_eight_browser_surfaces() {
+    let origin = CanvasPoint { x: 0.0, y: 0.0 };
+    let viewport = CanvasViewport::new(origin, 1.0, 1100.0, 780.0).unwrap();
+    let panned = viewport.pan_by(CanvasPoint { x: 24.0, y: 36.0 }).unwrap();
+    let mut browsers = (0..8)
+        .map(|index| {
+            let target = BrowserTarget {
+                attachment: 4,
+                panel: PanelId::new(format!("surface-{index}")).unwrap(),
+                tab: 1,
+                navigation: 1,
+                viewport: BrowserViewport::Compact,
+            };
+            let mut visual = BrowserVisual::default();
+            visual.select(Some(target.clone()));
+            let rect = Rect {
+                x: 120.0 + f64::from(index % 4) * 210.0,
+                y: 150.0 + f64::from(index / 4) * 240.0,
+                width: 180.0,
+                height: 120.0,
+            };
+            (target, visual, rect)
+        })
+        .collect::<Vec<_>>();
+    let (channel, mut published) = tokio::sync::watch::channel(Vec::new());
+    let mut project = |camera, scale| {
+        let mut writes = 0;
+        for (target, visual, rect) in &mut browsers {
+            let projected = scene_rect(camera, *rect, 1100.0, 780.0).unwrap();
+            let dimensions = physical_viewport(
+                target.viewport,
+                projected.width as f32,
+                projected.height as f32,
+                scale,
+                (0.0, 0.0),
+            );
+            let demand = visual.measure(target, dimensions).unwrap();
+            writes +=
+                usize::from(channel.send_if_modified(|rows| {
+                    set_browser_demand(rows, &target.panel, Some(&demand))
+                }));
+        }
+        writes
+    };
+
+    assert_eq!(project(viewport, 1.0), 8);
+    let original = published.borrow_and_update().clone();
+    assert_eq!(original.len(), 8);
+    for camera in [viewport, panned, panned, viewport] {
+        assert_eq!(project(camera, 1.0), 0);
+        assert!(!published.has_changed().unwrap());
+    }
+    assert_eq!(*published.borrow(), original);
+
+    assert_eq!(project(viewport, 2.0), 8);
+    let scaled = published.borrow_and_update().clone();
+    for (before, after) in original.iter().zip(&scaled) {
+        assert_eq!(before.panel, after.panel);
+        assert_eq!((after.width, after.height), (360, 240));
+        assert_ne!(before.generation, after.generation);
+    }
+    assert_eq!(project(viewport, 2.0), 0);
+    assert!(!published.has_changed().unwrap());
+}
