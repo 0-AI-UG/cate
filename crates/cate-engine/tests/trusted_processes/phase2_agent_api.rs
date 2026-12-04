@@ -9,6 +9,9 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
 };
 
+#[path = "phase2_agent_api/placement.rs"]
+mod placement;
+
 #[test]
 #[ignore = "spawned only inside a disposable Codex agent API PTY"]
 fn agent_api_child() {
