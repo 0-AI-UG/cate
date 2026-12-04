@@ -12,6 +12,9 @@ use serde_json::json;
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::{sync::oneshot, time::timeout};
 
+#[path = "kiro_lifecycle/approved_edit.rs"]
+mod approved_edit;
+
 async fn rpc<M: RpcMethod>(peer: &mut ScreenPeer, input: &M::Params) -> M::Output {
     let reply = caller_terminal::<M>(peer, input).await;
     let Reply::Ok(value) = reply else {
