@@ -65,6 +65,63 @@ async fn adopt(
 }
 
 #[test]
+fn opening_the_same_filename_in_a_linked_checkout_preserves_the_dirty_primary_buffer() {
+    run(async {
+        let mut fixture = RepositoryFixture::start().await;
+        let (_, selected) = adopt(&mut fixture, "editor-switch").await;
+        let root_file = fixture.root().join("note.txt");
+        let linked_file = fixture.root().join("editor-switch/note.txt");
+        fs::write(&root_file, b"primary").unwrap();
+        fs::write(&linked_file, b"linked").unwrap();
+        let name = FilePath::Utf8("note.txt".into());
+        let root = output::<rpc::OpenText>(
+            fixture
+                .peer
+                .call::<rpc::OpenText>(&text::Open { path: name.clone() })
+                .await,
+        );
+        let dirty = output::<rpc::EditText>(
+            fixture
+                .peer
+                .call::<rpc::EditText>(&text::Edit {
+                    buffer: root.buffer,
+                    edit: TextEdit {
+                        expected: root.version,
+                        start: 0,
+                        delete_bytes: 0,
+                        insert: "unsaved ".into(),
+                    },
+                })
+                .await,
+        );
+        assert!(dirty.dirty);
+
+        let other = output::<rpc::OpenWorktreeText>(
+            fixture
+                .peer
+                .call::<rpc::OpenWorktreeText>(&text::OpenWorktree {
+                    checkout: selected,
+                    path: name.clone(),
+                })
+                .await,
+        );
+        assert_eq!(other.path, FilePath::Utf8("editor-switch/note.txt".into()));
+        assert_ne!(other.head.buffer, dirty.buffer);
+        assert!(!other.head.dirty);
+        let reopened = output::<rpc::OpenText>(
+            fixture
+                .peer
+                .call::<rpc::OpenText>(&text::Open { path: name })
+                .await,
+        );
+        assert_eq!(reopened, dirty);
+        assert_eq!(fs::read(root_file).unwrap(), b"primary");
+        assert_eq!(fs::read(linked_file).unwrap(), b"linked");
+        fixture.stop().await;
+    });
+}
+
+#[test]
 fn an_orphan_with_a_bound_dirty_editor_is_refused_until_the_binding_closes() {
     run(async {
         let (files, config) = config();
