@@ -20582,6 +20582,14 @@
           },
           "path": "crates/cate-engine/src/workspace/power.rs",
           "test": "native_sleep_assertion_is_observed_and_released_when_reaped"
+        },
+        {
+          "source": {
+            "line": 6,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "an_idle_macos_runtime_advertises_keep_awake_without_holding_an_assertion"
         }
       ],
       "targets": [],
@@ -28381,7 +28389,7 @@
         },
         {
           "path": "crates/cate-engine/src/services/agent_usage/codex/tests.rs",
-          "test": "codex_usage_rejects_wrong_header_links_replacements_and_fork_copies"
+          "test": "codex_usage_rejects_wrong_header_links_and_replacements"
         }
       ],
       "foundation_scope": "Authenticated rollout binding, paginated user-visible events with normalized timestamps, bounded recent and older pages, and rejection of out-of-root links and stale file cursors. The Codex PTY fixtures verify stable generation after a replayed SessionStart hook, exactly one live append for a completed line, absence of title before authentication or without an index, and cursor continuity across native title edits and a verified same-file archive move. A path-bearing hook can bind an exact two-UUID reverted rollout and page through verified plain JSONL predecessors, including one explicitly declared same-workspace fork parent. Legacy ID-only lookup of active and archived rollouts and the other pending usage and process-identity scenarios await coverage.",

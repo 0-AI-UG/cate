@@ -33,6 +33,7 @@ impl Fixture {
         let path = store.join("rollout-fixture-fixture-session.jsonl");
         let mut header = json!({"type":"session_meta","payload":{"id": SESSION,"cwd":workspace}});
         if forked {
+            header["timestamp"] = json!("2026-10-01T11:00:00Z");
             header["payload"]["forked_from_id"] = json!("parent");
         }
         let header = format!("{header}\n");
@@ -221,7 +222,7 @@ fn codex_usage_requires_fresh_scope_after_a_malformed_row() {
 }
 
 #[test]
-fn codex_usage_rejects_wrong_header_links_replacements_and_fork_copies() {
+fn codex_usage_rejects_wrong_header_links_and_replacements() {
     let fixture = Fixture::new(false);
     let mut cursor = CodexUsageScan::default();
     let mut source = fixture.source();
@@ -244,15 +245,6 @@ fn codex_usage_rejects_wrong_header_links_replacements_and_fork_copies() {
             .kind(),
         io::ErrorKind::PermissionDenied
     );
-    let fork = Fixture::new(true);
-    assert_eq!(
-        cursor
-            .scan(target(), 1, &fork.source())
-            .err()
-            .unwrap()
-            .kind(),
-        io::ErrorKind::Unsupported
-    );
 }
 
 #[test]
@@ -268,12 +260,18 @@ fn codex_fork_omits_copied_usage_then_attributes_the_child_turn() {
     assert_eq!(control.records[0].tokens.uncached_input, 160);
 
     let fork = Fixture::new(true);
-    fork.append(&format!("{context}{inherited}\n{current}\n"));
-    let scanned = CodexUsageScan::default()
+    fork.append(&format!("{context}{inherited}\n"));
+    let mut scan = CodexUsageScan::default();
+    let copied = scan
         .scan(target(), 1, &fork.source())
         .unwrap_or_else(|error| {
-            panic!("the child has new usage after copied Codex history: {error}")
+            panic!("the first scan of a fork must allow it and skip copied Codex history: {error}")
         });
+    assert!(copied.records.is_empty());
+
+    fork.append(&format!("{current}\n"));
+    let scanned = fork.scan(&mut scan);
+    assert!(!scanned.restarted);
     assert_eq!(scanned.records.len(), 1);
     assert_eq!(scanned.records[0].tokens.uncached_input, 160);
 }
