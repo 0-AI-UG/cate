@@ -16824,6 +16824,63 @@
           },
           "path": "crates/cate-engine/tests/bridge.rs",
           "test": "machine_install_stages_signed_bytes_in_a_private_directory_and_removes_it"
+        },
+        {
+          "source": {
+            "line": 206,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_machine_launch.rs",
+          "test": "the_native_machine_probe_executes_its_script_through_the_private_ssh_launcher"
+        },
+        {
+          "source": {
+            "line": 215,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_machine_launch.rs",
+          "test": "signed_file_bytes_stream_separately_from_the_ssh_shell_script"
+        },
+        {
+          "source": {
+            "line": 224,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_machine_launch.rs",
+          "test": "a_missing_machine_upload_retires_its_exact_local_ssh_child"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_machine_overlap.rs",
+          "test": "simultaneous_workspaces_share_one_actual_signed_machine_upload",
+          "gap": "ssh-machine-overlapping-install-sharing"
+        },
+        {
+          "source": {
+            "line": 115,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_machine_overlap.rs",
+          "test": "cancellation_of_one_native_machine_request_leaves_an_independent_request_running"
+        },
+        {
+          "source": {
+            "line": 304,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/machine/ssh_config/phase2_legacy_config.rs",
+          "test": "legacy_windows_wildcard_and_home_includes_keep_both_original_paths"
+        },
+        {
+          "source": {
+            "line": 304,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/machine/ssh_config/phase2_legacy_config.rs",
+          "test": "native_include_discovery_follows_relative_wildcard_and_home_paths"
         }
       ],
       "targets": [
@@ -17211,6 +17268,32 @@
           },
           "path": "crates/cate-engine/tests/local_boot.rs",
           "test": "executable_rotates_an_oversized_runtime_log_before_announcing_readiness"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_native_install_download.rs",
+          "test": "signed_native_archive_selection_reuses_cache_and_rejects_bad_downloads"
+        },
+        {
+          "source": {
+            "line": 58,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_native_install_download.rs",
+          "test": "an_existing_verified_engine_needs_no_archive_cache_or_second_download",
+          "gap": "installed-engine-selection-still-needs-archive-cache"
+        },
+        {
+          "source": {
+            "line": 91,
+            "column": 1
+          },
+          "path": "crates/cate-foundation/tests/phase2_native_install_prune.rs",
+          "test": "pruning_reclaims_only_abandoned_owned_install_staging",
+          "gap": "engine-prune-leaves-real-abandoned-install-stage"
         }
       ],
       "targets": [
@@ -58265,6 +58348,41 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "directory_watch_reports_changes_and_retires_with_its_control_listing"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_workspace_files_owner.rs",
+          "test": "one_workspace_connection_creates_lists_reads_moves_copies_and_removes_entries"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_workspace_files_owner.rs",
+          "test": "dropped_tree_preserves_existing_bytes_and_publishes_the_next_free_name",
+          "gap": "workspace-files-drop-collision-auto-name"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_workspace_files_owner.rs",
+          "test": "the_admitted_file_owner_opens_the_annotated_capture_upload",
+          "gap": "workspace-files-screenshot-storage"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/phase2_workspace_files_owner.rs",
+          "test": "the_file_owner_selects_its_temporary_directory_only_for_a_containing_checkout",
+          "gap": "workspace-files-temp-directory-near-selection"
         }
       ],
       "targets": [
@@ -61982,6 +62100,42 @@
           },
           "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
           "test": "repository_status_selects_the_authorized_root_only"
+        },
+        {
+          "source": {
+            "line": 35,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_discovery.rs",
+          "test": "repository_discovery_finds_only_immediate_checkouts_in_a_mixed_workspace",
+          "gap": "repository-bounded-descendant-discovery"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_discovery.rs",
+          "test": "repository_discovery_does_not_descend_into_a_checkout_it_found",
+          "gap": "repository-bounded-descendant-discovery"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_discovery.rs",
+          "test": "repository_discovery_skips_dependency_and_hidden_directories",
+          "gap": "repository-bounded-descendant-discovery"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_discovery.rs",
+          "test": "repository_discovery_respects_the_requested_depth",
+          "gap": "repository-bounded-descendant-discovery"
         }
       ],
       "targets": [],
