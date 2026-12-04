@@ -325,6 +325,18 @@ mod caller {
     }
 
     fn exchange<M: RpcMethod>(arguments: &[&str], params: &M::Params, reply: Reply) -> Output {
+        exchange_with_input::<M>(arguments, &[], None, params, reply)
+    }
+
+    fn exchange_with_input<M: RpcMethod>(
+        arguments: &[&str],
+        input: &[u8],
+        hook_provider: Option<&str>,
+        params: &M::Params,
+        reply: Reply,
+    ) -> Output {
+        use std::{io::Write, process::Stdio};
+
         let fixture = Endpoint::new();
         let address = fixture.0.join("s");
         let token = CallerToken::from_bytes([32; 32]);
@@ -335,6 +347,11 @@ mod caller {
             .env("CATE_SOCKET", &address)
             .env("CATE_TOKEN", token.as_str())
             .current_dir(&fixture.0);
+        if let Some(provider) = hook_provider {
+            command
+                .env("CATE_HOOK_PROVIDER", provider)
+                .env("CATE_AGENT_PROVIDER", provider);
+        }
 
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -342,7 +359,17 @@ mod caller {
             .unwrap();
         runtime.block_on(async {
             let listener = LocalListener::bind(&address).unwrap();
-            let probe = thread::spawn(move || command.output().unwrap());
+            let input = input.to_vec();
+            let probe = thread::spawn(move || {
+                let mut child = command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child.stdin.take().unwrap().write_all(&input).unwrap();
+                child.wait_with_output().unwrap()
+            });
             let deadline = Instant::now() + Duration::from_secs(5);
             let (request, expected) = timeout_at(deadline, async {
                 let accepted = listener.accept().await.unwrap();
@@ -369,6 +396,55 @@ mod caller {
             assert_eq!(request, expected);
             output
         })
+    }
+
+    fn prompt_hook_output(provider: &str) -> Output {
+        use cate_protocol::external_api::{AgentHookReply, AgentHookReport, ReportAgentHook};
+
+        let payload = serde_json::json!({
+            "hook_event_name":"UserPromptSubmit",
+            "session_id":"fixture-session",
+            "prompt":"Check the linked panel",
+        });
+        exchange_with_input::<ReportAgentHook>(
+            &["agent-hook"],
+            &serde_json::to_vec(&payload).unwrap(),
+            Some(provider),
+            &AgentHookReport {
+                payload: payload.as_object().unwrap().clone(),
+            },
+            ReportAgentHook::reply(&AgentHookReply {
+                prompt_context: Some("Read the linked panel before answering.".into()),
+            })
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn claude_and_codex_prompt_hooks_emit_the_exact_additional_context_envelope() {
+        for provider in ["claude-code", "codex"] {
+            let output = prompt_hook_output(provider);
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert!(output.stderr.is_empty());
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+                serde_json::json!({
+                    "hookSpecificOutput": {
+                        "hookEventName":"UserPromptSubmit",
+                        "additionalContext":"Read the linked panel before answering.",
+                    }
+                })
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "gap: kiro-prompt-hook-wraps-plain-context-in-json"]
+    fn kiro_prompt_hook_emits_the_exact_plain_text_context() {
+        let output = prompt_hook_output("kiro");
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stderr.is_empty());
+        assert_eq!(stdout(&output), "Read the linked panel before answering.");
     }
 
     #[test]
