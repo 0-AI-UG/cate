@@ -208,6 +208,40 @@ where
 }
 
 #[tokio::test]
+async fn a_fresh_device_with_no_workspaces_publishes_empty_welcome_history() {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        Box::pin(async {
+            let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let engines = fixture.root().join("empty-engine-root");
+            prepare_private_directory(&engines).unwrap();
+            let mut device = open_fixture_device(fixture.root().join("d"), engines).await;
+            drive_opening_window(
+                &device,
+                fixture.root(),
+                fixture.root().join("unused-workspace"),
+                None,
+                |mut window| async move {
+                    window.welcome().await;
+                    let snapshot = window.snapshots.borrow();
+                    assert!(matches!(snapshot.screen, Screen::Welcome));
+                    assert!(snapshot.history.listed.is_empty());
+                    assert!(snapshot.history.recent.is_empty());
+                    assert!(snapshot.notice.is_none());
+                },
+            )
+            .await;
+            let persisted = device.workspaces().history().list().await.unwrap();
+            assert!(persisted.sidebar.is_empty());
+            assert!(persisted.recent.is_empty());
+            assert!(device.finish_exit().await.unwrap().is_empty());
+        }),
+    )
+    .await
+    .expect("the empty workspace history must settle at Welcome");
+}
+
+#[tokio::test]
 #[ignore = "gap: native-startup-publishes-welcome-before-restore"]
 async fn restart_publishes_opening_then_the_last_nonempty_workspace_without_welcome() {
     let seen = tokio::time::timeout(Duration::from_secs(30), Box::pin(async {

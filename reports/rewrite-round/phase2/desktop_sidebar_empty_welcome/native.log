@@ -1,0 +1,11 @@
+Legacy src/shells/desktop/ui/app/sidebar/Sidebar.test.tsx 69:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 df5b0fc7c642379f6993ed962c5c3b67b199a07c21dbfdda046dfc330cd1e8be
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop a_fresh_device_with_no_workspaces_publishes_empty_welcome_history
+
+running 2 tests
+test native_ui::worker::lifecycle_test::phase2_desktop_app_opening::phase2_workspace_opening::a_fresh_device_with_no_workspaces_publishes_empty_welcome_history ... ok
+test native_ui::worker::phase2_desktop_app_opening::phase2_workspace_opening::a_fresh_device_with_no_workspaces_publishes_empty_welcome_history ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 948 filtered out; finished in 0.06s
+
+The native worker settles at Welcome with empty listed and recent histories, and a read of the private device store confirms they remain empty. Both existing module registrations of the shared opening fixture pass. Welcome has its own entry controls and no workspace sidebar. The mounted legacy empty-state message and heading and control checks remain pending.

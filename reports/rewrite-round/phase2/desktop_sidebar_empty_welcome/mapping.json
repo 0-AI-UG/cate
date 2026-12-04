@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/sidebar/Sidebar.test.tsx",
+    "line": 69,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+    "test": "a_fresh_device_with_no_workspaces_publishes_empty_welcome_history",
+    "summary": "The real native opening worker publishes Welcome with empty listed and recent histories from a fresh private device, and leaves persisted history empty. Native Welcome has separate entry controls and no mounted workspace sidebar. Legacy empty-sidebar text, headings, and the absence of its Open Workspace control remain outside the test.",
+    "evidence": "native.log"
+  }
+]
