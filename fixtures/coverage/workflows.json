@@ -3803,6 +3803,22 @@
           },
           "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
           "test": "a_second_native_client_opens_a_different_file_in_the_same_editor_record"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "desktop_save_as_creates_a_distinct_buffer_and_keeps_the_source_bound_to_its_path"
+        },
+        {
+          "source": {
+            "line": 151,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
+          "test": "source_mode_selection_stays_with_its_markdown_editor"
         }
       ],
       "targets": [
@@ -26930,6 +26946,31 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
           "test": "the_owned_claude_conversation_feed_receives_and_names_live_tool_steps"
+        },
+        {
+          "source": {
+            "line": 221,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
+          "test": "native_claude_status_and_notification_edges_follow_authenticated_hooks"
+        },
+        {
+          "source": {
+            "line": 371,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
+          "test": "claude_slash_command_attachments_are_not_given_to_a_subsequent_unmatched_hook"
+        },
+        {
+          "source": {
+            "line": 360,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/cursor_attachment.rs",
+          "test": "cursor_without_attachment_context_receives_the_file_path_after_the_prompt",
+          "gap": "cursor-native-prompt-cannot-fall-back-to-typing-attachment-paths"
         }
       ],
       "targets": [
@@ -27580,6 +27621,31 @@
           "path": "crates/cate-desktop/tests/phase2_browser_ax_observation.rs",
           "test": "a_rendered_browser_form_exposes_its_text_field_and_button_under_the_page",
           "gap": "browser-native-ax-hierarchy"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
+          "test": "native_pointer_activates_a_boxless_checkbox_through_its_wrapping_label"
+        },
+        {
+          "source": {
+            "line": 109,
+            "column": 1
+          },
+          "path": "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
+          "test": "native_pointer_activates_a_transparent_checkbox_through_its_associated_label"
+        },
+        {
+          "source": {
+            "line": 221,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_ax.rs",
+          "test": "authenticated_ax_snapshot_reports_the_unavailable_page_instead_of_an_empty_tree",
+          "gap": "browser-ax-snapshot-unavailable-page"
         }
       ],
       "targets": [
@@ -58280,6 +58346,24 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
           "test": "generated_native_prompt_renders_the_exact_compact_labeled_browser_route",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_sends_context_without_crossing_the_next_terminal",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_sends_context_without_crossing_the_next_terminal",
           "gap": "native-prompt-relation-context-missing"
         }
       ],
