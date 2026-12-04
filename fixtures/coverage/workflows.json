@@ -24084,6 +24084,56 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
           "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "a_detached_descendant_reports_for_its_owned_provider_after_the_hook_process_exits"
+        },
+        {
+          "source": {
+            "line": 126,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "a_detached_descendant_reports_for_its_owned_provider_after_the_hook_process_exits"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "an_owned_provider_without_any_hook_report_is_absent",
+          "gap": "agent-presence-publishes-before-first-hook"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "a_different_executable_at_the_verified_pid_retires_provider_presence",
+          "gap": "agent-presence-retains-an-executed-replacement-image"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "a_command_with_provider_filename_cannot_register_agent_presence"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "a_command_with_provider_filename_cannot_register_agent_presence"
         }
       ],
       "targets": [
@@ -38564,6 +38614,38 @@
           "path": "crates/cate-desktop/src/layout/relations.rs",
           "test": "relation_appears_only_when_the_addressed_tab_is_shown",
           "gap": "canvas-relation-obscured-tab"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
+          "test": "a_declared_connection_disappears_off_canvas_and_returns_with_the_drag_preview"
+        },
+        {
+          "source": {
+            "line": 219,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
+          "test": "a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direction"
+        },
+        {
+          "source": {
+            "line": 237,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
+          "test": "a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direction"
+        },
+        {
+          "source": {
+            "line": 247,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
+          "test": "a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direction"
         }
       ],
       "targets": [
@@ -61202,6 +61284,65 @@
           "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
           "test": "removing_a_shared_worktree_retires_its_running_terminal_and_bound_panels",
           "gap": "shared-worktree-removal-panel-retirement"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_state.rs",
+          "test": "repository_diff_exposes_exact_uncommitted_text_and_loses_access_on_revocation"
+        },
+        {
+          "source": {
+            "line": 162,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_state.rs",
+          "test": "removing_an_externally_deleted_managed_checkout_retires_its_record_and_panel",
+          "gap": "repository-missing-managed-checkout-bound-cleanup"
+        },
+        {
+          "source": {
+            "line": 233,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_state.rs",
+          "test": "archive_preserves_the_terminal_and_reassigns_it_to_the_implicit_primary_checkout",
+          "gap": "repository-archive-rebind-to-primary"
+        },
+        {
+          "source": {
+            "line": 258,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_state.rs",
+          "test": "refused_archive_of_staged_changes_preserves_the_ready_record_and_allows_clean_retry"
+        },
+        {
+          "source": {
+            "line": 285,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_state.rs",
+          "test": "pruning_missing_git_registration_retires_stale_document_metadata_and_bound_panel",
+          "gap": "repository-prune-stale-managed-document-bindings"
+        },
+        {
+          "source": {
+            "line": 297,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_state.rs",
+          "test": "repository_routes_fence_reads_mutations_and_watches_before_trust_and_after_revocation"
+        },
+        {
+          "source": {
+            "line": 323,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_state.rs",
+          "test": "repository_routes_fence_reads_mutations_and_watches_before_trust_and_after_revocation"
         }
       ],
       "targets": [
