@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "phase2_desktop_parallel_work/removal_guards.rs"]
+mod removal_guards;
 #[path = "phase2_desktop_parallel_work/worktree_statuses.rs"]
 mod worktree_statuses;
 
