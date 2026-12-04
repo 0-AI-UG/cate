@@ -1167,6 +1167,7 @@ impl FilesSession {
             FilesAction::OpenFile(_)
             | FilesAction::OpenListedPdf { .. }
             | FilesAction::OpenSearchMatch { .. } => {
+                let mut column = None;
                 let (path, line, observed) = match action {
                     FilesAction::OpenFile(path)
                         if !is_pdf_path(&path) && listed(browser, &path, FileEntryKind::File) =>
@@ -1188,6 +1189,10 @@ impl FilesSession {
                         let Some(result) = search_match(browser, search, index) else {
                             return;
                         };
+                        column = result
+                            .content
+                            .as_ref()
+                            .map(|content| content.snippet_start + u32::from(content.match_start));
                         match result.kind {
                             FileEntryKind::Directory => {
                                 let path = result.path.clone();
@@ -1205,6 +1210,7 @@ impl FilesSession {
                     }
                     _ => return,
                 };
+                let opened = *editor_generation;
                 self.open_file(
                     client,
                     path,
@@ -1212,6 +1218,12 @@ impl FilesSession {
                     OpenSource::Workspace(observed),
                     editor_generation,
                 );
+                // Only an editor this open just created takes the column.
+                if let Some(column) = column.filter(|_| *editor_generation != opened)
+                    && let Some((id, editor)) = self.editor.take()
+                {
+                    self.editor = Some((id, editor.at_column(column)));
+                }
             }
             _ => {}
         }

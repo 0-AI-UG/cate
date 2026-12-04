@@ -4,8 +4,14 @@
 //! that resets with each new search.
 
 use cate_client::WorkspaceSearchId;
-use cate_protocol::file_rpc::{FilePath, search::SearchMatch};
-use std::collections::{BTreeMap, BTreeSet};
+use cate_protocol::file_rpc::{
+    FilePath,
+    search::{ContentMatch, SearchMatch},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 /// One file's matching lines, in first-arrival order.
 #[derive(Debug, PartialEq, Eq)]
@@ -114,10 +120,33 @@ pub(in crate::native_ui) fn group_label(path: &str, count: usize) -> String {
     }
 }
 
+/// Leading indentation a result row trims from its snippet so rows align
+/// (legacy `trimLeading`).
+pub(in crate::native_ui) fn snippet_indent(content: &ContentMatch) -> usize {
+    content.snippet.len() - content.snippet.trim_start().len()
+}
+
+/// The match bounds within the trimmed snippet; none when the runtime
+/// bounds do not fit it.
+pub(in crate::native_ui) fn snippet_match(content: &ContentMatch) -> Option<Range<usize>> {
+    let snippet = &content.snippet;
+    let indent = snippet_indent(content);
+    let start = usize::from(content.match_start).max(indent);
+    let end = usize::from(content.match_end);
+    if end > snippet.len()
+        || start >= end
+        || !snippet.is_char_boundary(start)
+        || !snippet.is_char_boundary(end)
+    {
+        return None;
+    }
+    Some(start - indent..end - indent)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_protocol::file_rpc::{FileEntryKind, search::ContentMatch};
+    use cate_protocol::file_rpc::FileEntryKind;
 
     fn hit(path: &str, line: u32, start: u16) -> SearchMatch {
         SearchMatch {
@@ -194,5 +223,23 @@ mod tests {
         let groups = state.groups(&matches);
         assert_eq!(groups.len(), 2);
         assert!(!groups[1].collapsed);
+    }
+
+    #[test]
+    fn snippet_match_shifts_past_trimmed_indentation_and_rejects_bad_bounds() {
+        let content = |snippet: &str, start: u16, end: u16| ContentMatch {
+            line: 1,
+            snippet: snippet.into(),
+            snippet_start: 0,
+            match_start: start,
+            match_end: end,
+        };
+        let indented = content("    const x = 1", 10, 11);
+        assert_eq!(snippet_indent(&indented), 4);
+        assert_eq!(snippet_match(&indented), Some(6..7));
+        assert_eq!(snippet_match(&content("foo", 0, 3)), Some(0..3));
+        assert_eq!(snippet_match(&content("  a", 0, 3)), Some(0..1));
+        assert_eq!(snippet_match(&content("foo", 2, 9)), None);
+        assert_eq!(snippet_match(&content("é", 1, 2)), None);
     }
 }

@@ -108,6 +108,12 @@ impl EditorSession {
         Self::opening(path, line, None)
     }
 
+    /// Places the opened file's cursor at this byte offset of its line.
+    pub fn at_column(mut self, column: u32) -> Self {
+        Arc::make_mut(&mut self.snapshot).column = Some(column);
+        self
+    }
+
     pub fn open_worktree(request: wire::OpenWorktree) -> Self {
         let mut session = Self::new(request.path.clone(), None);
         session.scoped_open = Some(ScopedOpen::Worktree(request));
@@ -131,6 +137,7 @@ impl EditorSession {
                 diagram_feedback: None,
                 preview_visible: line.is_none() && recovered_buffer.is_none() && is_markdown(&path),
                 line,
+                column: None,
                 edited_through: 0,
                 read_only: true,
                 dirty: false,

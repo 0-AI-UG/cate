@@ -74,6 +74,9 @@ pub(super) struct EditorSnapshot {
     pub diagram_feedback: Option<editor_markdown::DiagramFeedback>,
     pub preview_visible: bool,
     pub line: Option<u32>,
+    /// The UTF-8 byte offset in `line` to place the cursor at (a search
+    /// match's start); the line start without one.
+    pub column: Option<u32>,
     pub edited_through: u64,
     pub read_only: bool,
     pub dirty: bool,
@@ -96,9 +99,17 @@ pub(super) struct EditorSnapshot {
 
 impl EditorSnapshot {
     pub(super) fn initial_file_cursor(&self) -> Option<Position> {
-        self.line
-            .and_then(|line| line.checked_sub(1))
-            .map(|line| Position::new(line, 0))
+        let line = self.line?.checked_sub(1)?;
+        let column = self.column.map_or(0, |column| {
+            // The editor counts characters; convert the byte offset once
+            // the text is known.
+            self.text
+                .as_deref()
+                .and_then(|text| text.split('\n').nth(line as usize))
+                .and_then(|text| text.get(..column as usize))
+                .map_or(column, |prefix| prefix.chars().count() as u32)
+        });
+        Some(Position::new(line, column))
     }
 
     fn ordinary_save_source(&self) -> Option<&ObservedSaveSource> {

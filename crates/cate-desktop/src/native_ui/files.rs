@@ -2387,6 +2387,7 @@ impl FilesPane {
         cx: &Context<Self>,
     ) -> Button {
         let muted = cx.theme().muted_foreground;
+        let highlight = cx.theme().primary.opacity(0.3);
         let path = file_path_label(&result.path);
         let external = result.kind == FileEntryKind::File
             && super::file_export::extension(&result.path).is_some();
@@ -2424,7 +2425,7 @@ impl FilesPane {
                                 .truncate()
                                 .text_sm()
                                 .text_color(muted)
-                                .child(search_snippet_text(content)),
+                                .child(search_snippet(content, highlight)),
                         )
                     })
                     .when(result.kind == FileEntryKind::Directory, |row| {
@@ -3025,8 +3026,25 @@ pub(super) fn is_root(path: &FilePath) -> bool {
     }
 }
 
+/// The snippet a result row shows: leading indentation trimmed so rows
+/// align (legacy `trimLeading`).
 pub(super) fn search_snippet_text(content: &ContentMatch) -> SharedString {
-    SharedString::from(content.snippet.clone())
+    SharedString::from(content.snippet[search_groups::snippet_indent(content)..].to_owned())
+}
+
+/// The snippet with its match highlighted.
+fn search_snippet(content: &ContentMatch, highlight: gpui_kit::Hsla) -> gpui_kit::StyledText {
+    gpui_kit::StyledText::new(search_snippet_text(content)).with_highlights(
+        search_groups::snippet_match(content).map(|range| {
+            (
+                range,
+                gpui_kit::HighlightStyle {
+                    background_color: Some(highlight),
+                    ..Default::default()
+                },
+            )
+        }),
+    )
 }
 
 fn search_label(mode: SearchMode) -> &'static str {
