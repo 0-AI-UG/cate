@@ -922,7 +922,7 @@ mod tests {
     fn scoped_search_applies_globs_and_local_ignore_rules_without_following_aliases() {
         let run = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = run.root().canonicalize().unwrap();
-        for path in ["src/sub", "blocked", ".git"] {
+        for path in ["src/sub/node_modules", "blocked", ".git"] {
             fs::create_dir_all(workspace.join(path)).unwrap();
         }
         fs::write(workspace.join(".gitignore"), "shared.txt\n/blocked/\n").unwrap();
@@ -941,6 +941,7 @@ mod tests {
             "src/sub/generated.txt",
             "src/sub/skip.tmp",
             "src/sub/.hidden",
+            "src/sub/node_modules/dependency.txt",
         ] {
             fs::write(workspace.join(path), "needle\n").unwrap();
         }
@@ -976,6 +977,7 @@ mod tests {
                 FilePath::UnixBytes(b"src/shared.txt".to_vec()),
                 FilePath::UnixBytes(b"src/sub/.hidden".to_vec()),
                 FilePath::UnixBytes(b"src/sub/local.txt".to_vec()),
+                FilePath::UnixBytes(b"src/sub/node_modules/dependency.txt".to_vec()),
                 FilePath::UnixBytes(b"src/sub/shared.txt".to_vec()),
             ]
         );
