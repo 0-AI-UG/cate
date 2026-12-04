@@ -6,6 +6,15 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Lane E files and editor (2026-12-04). Files content results group per
+  file with a match count, collapse, and hover Dismiss file/Dismiss match
+  (01a987f7); snippets trim indentation and highlight the match, and a match
+  opens at its column (9c15ef4b); the last root search returns when Files
+  reopens (bc75b897); blank content queries match nothing (db326837). Text
+  splices from an earlier known version merge instead of failing (c56273e1).
+  Editor images pick the decoder from bytes; a failed first read shows
+  Unavailable (7e269c77). Signed dismissal probes not rerun (display asleep).
+
 - Canvas and layout lane B (2026-12-04). Choosing a connected relation
   pair again edits it in place and undo restores it; custom labels are
   trimmed and a blank one refused; terminals store a relation context mode
