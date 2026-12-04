@@ -734,6 +734,7 @@ fn seed_native_desktop_canvas_fixture() {
                 });
             }
             if std::env::var("CATE_TEST_DESKTOP_TERMINAL_FIXTURE").as_deref() == Ok("1") {
+                let stack = DockId::new("fixture-terminal-stack").unwrap();
                 request.batch.operations.push(Operation::CreatePanel {
                     id: PanelId::new("fixture-terminal").unwrap(),
                     panel: Panel {
@@ -746,7 +747,7 @@ fn seed_native_desktop_canvas_fixture() {
                     target: PlacementTarget::CanvasNode {
                         canvas,
                         node: NodeId::new("fixture-terminal").unwrap(),
-                        stack: DockId::new("fixture-terminal-stack").unwrap(),
+                        stack: stack.clone(),
                         rect: Rect {
                             x: 80.0,
                             y: 280.0,
@@ -755,6 +756,19 @@ fn seed_native_desktop_canvas_fixture() {
                         },
                     },
                 });
+                if std::env::var("CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS").as_deref() == Ok("1") {
+                    request.batch.operations.push(Operation::CreatePanel {
+                        id: PanelId::new("fixture-sibling-tab").unwrap(),
+                        panel: Panel {
+                            kind: PanelKind::Surface,
+                            title: "Fixture Sibling Tab".into(),
+                            canvas: None,
+                            worktree: None,
+                            fields: BTreeMap::new(),
+                        },
+                        target: PlacementTarget::Tab { stack, index: 1 },
+                    });
+                }
             }
             let declaration = ClientDeclaration {
                 public_key: vec![1],

@@ -175,6 +175,9 @@ struct MacOSWindowProbe {
                     try await MacOSProbeInput.verifyTerminal(pid: pid, report: report, mode: mode)
                 } else if ["desktop-agent-resume", "desktop-agent-resume-restart", "desktop-pi-resume-restart"].contains(args[0]) {
                     if args[0] == "desktop-agent-resume",
+                       ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS"] == "1" {
+                        try await MacOSProbeInput.verifyNotificationFocus(pid: pid, report: report)
+                    } else if args[0] == "desktop-agent-resume",
                        ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AGENT_TAB_ACTIVITY"] == "1" {
                         try await MacOSProbeInput.verifyAgentTabActivity(pid: pid, report: report)
                     } else {

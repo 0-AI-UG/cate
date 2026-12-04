@@ -495,6 +495,78 @@ import Vision
         }
     }
 
+    static func verifyNotificationFocus(pid: Int32, report: URL) async throws {
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let deadline = ContinuousClock().now.advanced(by: .seconds(24))
+        let terminal = "Fixture Terminal"
+        let sibling = "Fixture Sibling Tab"
+        let toast = "Show Codex needs input"
+        let resume = try await desktopControl("Resume agent", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: true)
+        let window = resume.window
+        let windows = ownedWindowIDs(pid: pid)
+        guard windows.count == 1, let windowID = windows.first else {
+            throw ProbeError("toast focus requires one owned Cate window")
+        }
+
+        func click(_ label: String, role: String) async throws {
+            let control = try await desktopControl(label, role: role, app: app, pid: pid, until: deadline)
+            guard CFEqual(control.window, window), let bounds = screenBounds(control.element) else {
+                throw ProbeError("the owned \(label) control did not expose mouse bounds")
+            }
+            let point = CGPoint(x: bounds.minX + min(12, bounds.width / 2), y: bounds.midY)
+            guard screenBounds(window)?.contains(point) == true, CGWarpMouseCursorPosition(point) == .success else {
+                throw ProbeError("could not place the pointer on \(label)")
+            }
+            for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                try DisplayState().requireInputSession()
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      ownedWindowIDs(pid: pid) == windows, screenBounds(control.element) == bounds,
+                      let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                          mouseCursorPosition: point, mouseButton: .left) else {
+                    throw ProbeError("the owned \(label) control moved or lost foreground during click")
+                }
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
+                event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID))
+                event.post(tap: .cghidEventTap)
+                try await ContinuousClock().sleep(for: .milliseconds(65))
+            }
+        }
+
+        func selection(isTerminal: Bool) throws -> Bool? {
+            guard let active = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: terminal),
+                  let other = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: sibling),
+                  attribute(active, kAXSelectedAttribute) as? Bool == isTerminal,
+                  attribute(other, kAXSelectedAttribute) as? Bool == !isTerminal else { return nil }
+            return true
+        }
+
+        try press(resume.element, until: deadline, name: "Resume agent")
+        let _: Bool = try await waitFor(until: deadline, failure: "the resumed fixture did not work a turn") {
+            guard let tab = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: terminal),
+                  try unique(in: tab, pid: pid, role: kAXGroupRole, label: "Working") != nil else { return nil }
+            return true
+        }
+        try await click(sibling, role: kAXRadioButtonRole)
+        let _: Bool = try await waitFor(until: deadline, failure: "the sibling tab never became active") {
+            try selection(isTerminal: false)
+        }
+        try Data().write(to: report.appendingPathComponent("codex-turn-observed"), options: .atomic)
+
+        try await click(toast, role: kAXButtonRole)
+        let _: Bool = try await waitFor(until: deadline, failure: "the toast did not select its terminal tab and dismiss") {
+            guard try unique(in: window, pid: pid, role: kAXButtonRole, label: toast) == nil else { return nil }
+            return try selection(isTerminal: true)
+        }
+        try postKey(46, character: 0x6d, app: app, window: window, pid: pid)
+        try postKey(36, app: app, window: window, pid: pid)
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("notification-focus.png"),
+                                           until: deadline, desktop: true,
+                                           expectedLabels: ["CATEAGENTRESUMEDINPUT"], matchWords: true)
+    }
+
     /// Rests the pointer on a control so its hover affordance opens.
     static func hoverDesktopControl(_ label: String, app: AXUIElement, pid: Int32,
                                     until deadline: ContinuousClock.Instant) async throws {

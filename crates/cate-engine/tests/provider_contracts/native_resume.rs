@@ -16,6 +16,28 @@ fn prepare_native_desktop_resume_fixture() {
     let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").unwrap());
     let mut profile =
         super::resume::prepare_codex_fixture(&root.join("native-codex"), &workspace, &bridge);
+    if std::env::var("CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS").as_deref() == Ok("1") {
+        let device = cate_foundation::paths::DataPaths::new(&root.join("d"))
+            .unwrap()
+            .device;
+        cate_foundation::prepare_private_directory(&device).unwrap();
+        let mut settings = cate_foundation::JsonStore::new(
+            &device.join("notification-settings.json"),
+            512,
+            |_| true,
+        )
+        .unwrap();
+        assert!(settings.load_strict().unwrap().is_none());
+        settings
+            .save(&serde_json::json!({
+                "notificationsEnabled": true,
+                "notifyOnlyWhenUnfocused": false,
+            }))
+            .unwrap();
+        profile
+            .environment
+            .insert("CATE_PROVIDER_EXPECT_RESUMED_INPUT".into(), "m".into());
+    }
     // The resumed agent works one turn (a prompt and a shell step) and ends
     // it once the probe signals, so the sidebar shows its activity line and
     // a ready thread to settle and reopen.
