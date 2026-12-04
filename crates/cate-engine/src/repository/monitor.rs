@@ -25,6 +25,8 @@ use tokio::{
 };
 
 mod events;
+#[cfg(test)]
+mod phase2_status_monitor;
 
 const EVENT_REFRESH_INTERVAL: Duration = Duration::from_millis(75);
 const REFRESH_INTERVAL: Duration = Duration::from_millis(350);
