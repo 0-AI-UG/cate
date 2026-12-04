@@ -131,3 +131,83 @@ fn paint_curves(
         window.paint_path(path, color);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_desktop::CanvasViewport;
+    use cate_model::{
+        Canvas, CanvasNode, Dock, DockId, Document, NodeId, Panel, PanelId, PanelKind, Rect,
+        Relation, RelationId,
+    };
+
+    #[test]
+    #[ignore = "gap: canvas-browser-relation-findings-label"]
+    fn a_browser_to_terminal_context_relation_labels_its_findings() {
+        let browser = PanelId::new("source-browser").unwrap();
+        let terminal = PanelId::new("destination-terminal").unwrap();
+        let panel = |kind, title: &str| Panel {
+            kind,
+            title: title.into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        };
+        let mut document = Document::default();
+        document
+            .panels
+            .insert(browser.clone(), panel(PanelKind::Browser, "Browser"));
+        document
+            .panels
+            .insert(terminal.clone(), panel(PanelKind::Terminal, "Agent"));
+        let relation = Relation {
+            from: browser.clone(),
+            to: terminal.clone(),
+            kind: RelationKind::Context,
+            label: None,
+            from_side: None,
+            to_side: None,
+            waypoint: None,
+        };
+        let id = RelationId::new("page-findings").unwrap();
+        document.relations.insert(id.clone(), relation);
+        let node = |name, panel, x| {
+            (
+                NodeId::new(name).unwrap(),
+                CanvasNode {
+                    rect: Rect {
+                        x,
+                        y: 0.0,
+                        width: 400.0,
+                        height: 300.0,
+                    },
+                    dock: Dock::Stack {
+                        id: DockId::new(name).unwrap(),
+                        panels: vec![panel],
+                    },
+                },
+            )
+        };
+        let canvas = Canvas {
+            nodes: [
+                node("browser", browser.clone(), 0.0),
+                node("agent", terminal.clone(), 500.0),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1000.0, 500.0).unwrap();
+        let relations: Vec<_> = viewport.visible_relations(&canvas, &document).collect();
+        let [projected] = relations.as_slice() else {
+            panic!("expected exactly one projected Browser-to-Terminal relation");
+        };
+        assert_eq!(projected.id, &id);
+        assert_eq!(projected.relation.from, browser);
+        assert_eq!(projected.relation.to, terminal);
+        let label = kind_label(projected.relation.kind);
+        assert!(
+            label.contains("Send findings to"),
+            "the Browser-to-Terminal context chip has the generic label {label:?}"
+        );
+    }
+}
