@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/app/palette/items.test.ts",
+    "line": 37,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+    "test": "the_palette_projects_terminal_and_settings_with_their_native_action_identity",
+    "summary": "The production workspace palette lists New Terminal and Settings with the native titles, glyphs and action identities used by the platform menus. The real shell keymap resolves Command-Comma to the same Settings action. This covers the action projection. Legacy stored shortcut overrides, rendered shortcut labels and mounted activation remain outstanding.",
+    "evidence": "native.log"
+  }
+]

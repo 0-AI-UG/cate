@@ -1,0 +1,9 @@
+Legacy src/shells/desktop/ui/app/palette/items.test.ts 37:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 f9857649b8cc08fb5cd60e56ddc899ce783bfe9a95f08143517a8adf9dde0d59
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop the_palette_projects_terminal_and_settings_with_their_native_action_identity -- --nocapture
+
+running 1 test
+test native_ui::palette::phase2_desktop_app::the_palette_projects_terminal_and_settings_with_their_native_action_identity ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 904 filtered out; finished in 0.00s
+
+The test reaches production palette entries, title and glyph projection, action identity in the app menus, and the real native Settings binding. The legacy stored override, displayed shortcut and mounted command execution remain outside the test.

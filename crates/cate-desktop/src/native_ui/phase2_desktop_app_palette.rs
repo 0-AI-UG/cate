@@ -147,3 +147,51 @@ fn the_palette_lists_main_panels_before_detached_panels_and_omits_canvas_owners(
         .collect();
     assert_eq!(titles, ["Shell", "Docs"]);
 }
+
+#[test]
+fn the_palette_projects_terminal_and_settings_with_their_native_action_identity() {
+    use super::{
+        CanvasCommand, Glyph, SettingsPage, ShellCommand, command_action, shell_key_bindings,
+    };
+    use crate::native_ui::app_menu;
+    use gpui_kit::{KeyContext, Keymap, Keystroke, MenuItem};
+
+    let sections = sections(Views::default(), &workspace(), &[], None);
+    let commands = &sections
+        .iter()
+        .find(|(label, _)| *label == "Commands")
+        .expect("a workspace palette has commands")
+        .1;
+    let menus = app_menu::menus();
+    for (command, title, glyph) in [
+        (
+            ShellCommand::Canvas(CanvasCommand::NewTerminal),
+            "New Terminal",
+            Glyph::Terminal,
+        ),
+        (
+            ShellCommand::Settings(SettingsPage::Appearance),
+            "Settings…",
+            Glyph::Settings,
+        ),
+    ] {
+        assert!(commands.contains(&Entry::Command(command)));
+        assert_eq!(command.title(), title);
+        assert_eq!(command.glyph(), glyph);
+
+        let action = command_action(command);
+        assert!(menus.iter().flat_map(|menu| &menu.items).any(|item| {
+            matches!(item, MenuItem::Action { name, action: menu_action, .. }
+                if name.as_ref() == title && menu_action.partial_eq(action.as_ref()))
+        }));
+    }
+
+    let keymap = Keymap::new(shell_key_bindings().into());
+    let keys = [Keystroke::parse("cmd-,").unwrap()];
+    let context = [KeyContext::parse("Workspace").unwrap()];
+    let (bindings, pending) = keymap.bindings_for_input(&keys, &context);
+    assert!(!pending);
+    assert_eq!(bindings.len(), 1);
+    let settings = command_action(ShellCommand::Settings(SettingsPage::Appearance));
+    assert!(bindings[0].action().partial_eq(settings.as_ref()));
+}
