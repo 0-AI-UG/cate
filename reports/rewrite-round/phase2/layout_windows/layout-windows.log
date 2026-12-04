@@ -1,0 +1,42 @@
+Legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+Verified SHA-256 9ce2103125f14f8e520b95aac1a0a0a139d0ec833b0025e20d9cdbc504a503ec
+
+Model placement
+cargo test --locked -p cate-model --test legacy_workspace_document placements_locate_canvas_children_and_detached_tabs_after_a_round_trip -- --exact
+
+test placements_locate_canvas_children_and_detached_tabs_after_a_round_trip ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+Model guard control
+cargo test --locked -p cate-model --test document close_window_guards_all_contents_including_canvas_children_and_prunes_edges -- --exact
+
+test close_window_guards_all_contents_including_canvas_children_and_prunes_edges ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 0.00s
+
+Runtime window transitions
+cargo test --locked -p cate-engine --test phase2_desktop_layout_windows
+
+test the_native_recoverable_close_checks_both_panels_before_committing ... ignored, gap: detached-window-recoverable-close-rejects-editor-before-guards
+test separate_desktop_clients_observe_durable_window_addition_and_close ... ok
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+Runtime guard gap
+cargo test --locked -p cate-engine --test phase2_desktop_layout_windows the_native_recoverable_close_checks_both_panels_before_committing -- --exact --ignored
+
+test the_native_recoverable_close_checks_both_panels_before_committing ... FAILED
+confirmed native Close should admit both panels to the guard before commit. Result: Err(InvalidBatch("window contains an unsupported recoverable panel")), guard calls: [], unchanged document: true
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.03s
+
+Signed preflight
+Native desktop and matching wire-230 fixture built on the shared target. Bundle signature verified. The complete Swift gate passed typecheck with warnings as errors.
+cargo test --locked -p cate-desktop --features e2e --test phase2_desktop_layout_windows --no-run passed.
+Each attempted signed test was invoked under target/lanes/console-lock.sh.
+signed_cancel_preserves_the_detached_window_and_its_terminal
+xtask: native window probe preflight failed (exit status: 1): native input requires an unlocked macOS console session
+signed_canvas_detachment_uses_the_drop_position_without_persisting_window_bounds
+xtask: native window probe preflight failed (exit status: 1): the macOS console requires an awake display and a logged-in session
+signed_detached_window_follows_a_separate_document_clients_placement_and_removal
+xtask: native window probe preflight failed (exit status: 1): the macOS console requires an awake display and a logged-in session
+Read-only console state after waking the display: active=true, asleep=false, onConsole=true, loginDone=true, locked=true.
+The confirmed-editor signed case was not queued again. No signed product assertion was reached in this run.
+Previous signed Cancel evidence: ../desktop_panels/detached-panels-terminal-current.log

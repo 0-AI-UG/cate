@@ -1,0 +1,70 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
+    "line": 32,
+    "column": 3,
+    "state": "partial",
+    "summary": "Validated durable Canvas ownership and both detached tab placements after serialization and reload. The native window title still uses Cate and the leading-panel title was not observed on a mounted window.",
+    "path": "crates/cate-model/tests/legacy_workspace_document.rs",
+    "test": "placements_locate_canvas_children_and_detached_tabs_after_a_round_trip",
+    "evidence": "layout-windows.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
+    "line": 43,
+    "column": 3,
+    "state": "pending",
+    "summary": "Detached opening currently uses the captured display and requested frame. The available console could not run the required multi-display largest-overlap placement assertion."
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
+    "line": 46,
+    "column": 3,
+    "state": "pending",
+    "summary": "The detached window path passes supplied bounds through to native WindowOptions. Exact off-screen relocation and oversized-frame clipping were not verified on the locked console."
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
+    "line": 62,
+    "column": 3,
+    "state": "partial",
+    "summary": "Two independent Native desktop document sessions observed W1 in the initial document, W2 with its exact new panel, and the original W1/main state after CloseWindow(W2). The native OS-window reconciliation and teardown require the signed replay, which compiled and stopped at console preflight.",
+    "path": "crates/cate-engine/tests/phase2_desktop_layout_windows.rs",
+    "test": "separate_desktop_clients_observe_durable_window_addition_and_close",
+    "evidence": "layout-windows.log",
+    "pending_test": "crates/cate-desktop/tests/phase2_desktop_layout_windows.rs::signed_detached_window_follows_a_separate_document_clients_placement_and_removal"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
+    "line": 77,
+    "column": 3,
+    "state": "partial",
+    "summary": "The real runtime document file stores only the detached dock, with its exact stack and panel. Physical local detachment and exact resulting origin remain pending after console preflight stopped the signed replay.",
+    "path": "crates/cate-engine/tests/phase2_desktop_layout_windows.rs",
+    "test": "separate_desktop_clients_observe_durable_window_addition_and_close",
+    "evidence": "layout-windows.log",
+    "pending_test": "crates/cate-desktop/tests/phase2_desktop_layout_windows.rs::signed_canvas_detachment_uses_the_drop_position_without_persisting_window_bounds"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
+    "line": 90,
+    "column": 3,
+    "state": "gap",
+    "summary": "The real document owner receives the same CloseRecoverableWindow operation as native confirmation. An editor and sibling were present, but the operation reported an unsupported recoverable panel before invoking either panel guard and preserved the whole document. Native confirmation and OS-window lifetime are separate from this owner result.",
+    "path": "crates/cate-engine/tests/phase2_desktop_layout_windows.rs",
+    "test": "the_native_recoverable_close_checks_both_panels_before_committing",
+    "anchor": "detached-window-recoverable-close-rejects-editor-before-guards",
+    "evidence": "layout-windows.log",
+    "pending_test": "crates/cate-desktop/tests/phase2_desktop_layout_windows.rs::signed_confirm_removes_the_editor_from_the_window_and_document"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/windows/windows.test.ts",
+    "line": 103,
+    "column": 3,
+    "state": "pending",
+    "summary": "An earlier signed terminal replay pressed the detached native Close and then Cancel, preserving both the owned window set and exact durable document. The new named Rust driver compiled and its rerun stopped at the locked-console preflight, so it has no current passing run.",
+    "pending_test": "crates/cate-desktop/tests/phase2_desktop_layout_windows.rs::signed_cancel_preserves_the_detached_window_and_its_terminal",
+    "historical_evidence": "../desktop_panels/detached-panels-terminal-current.log",
+    "evidence": "layout-windows.log"
+  }
+]
