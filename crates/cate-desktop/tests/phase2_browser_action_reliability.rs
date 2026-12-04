@@ -151,3 +151,28 @@ fn native_back_restores_the_exact_prior_page_in_the_same_browser() {
         "Native Back restored the exact prior page and its pixels under a fresh generation.",
     );
 }
+
+#[test]
+#[ignore = "gap: browser-native-country-select-keyboard"]
+fn native_keys_change_the_exact_country_options_in_order() {
+    let stdout = verify_routed_document(
+        "native-select",
+        "The original combobox reported its received keys and selection sequence.",
+    );
+    let diagnostic = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Native page result: "))
+        .expect("the real select element must report its native input");
+    let state: serde_json::Value = serde_json::from_str(diagnostic).unwrap();
+    assert_eq!(state["focused"], true);
+    assert_eq!(
+        state["keys"],
+        serde_json::json!(["ArrowDown", "ArrowDown", "Home", "Enter"])
+    );
+    assert_eq!(state["value"], "");
+    assert_eq!(
+        state["changes"],
+        serde_json::json!([["de", "Germany"], ["us", "United States"], ["", "Pick one"]]),
+        "accepted native keys must change the focused HTML select through its exact options"
+    );
+}

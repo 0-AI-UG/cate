@@ -10,6 +10,33 @@ from run import ROOT, build_and_run
 
 
 SELECTION = {
+    "native-select": """
+<style>
+#focus{position:fixed;left:24px;top:24px;width:16px;height:16px;z-index:1;opacity:0}
+#country{position:fixed;left:44px;top:44px;z-index:1;opacity:0}
+</style>
+<button id="focus" type="button">Focus country</button>
+<select id="country" aria-label="Country">
+  <option value="">Pick one</option>
+  <optgroup label="Europe"><option value="de">Germany</option></optgroup>
+  <option value="us">United States</option>
+</select>
+<script>
+const country = document.querySelector('#country');
+const changes = [];
+const keys = [];
+document.querySelector('#focus').onclick = () => country.focus();
+country.addEventListener('change', () => changes.push([country.value, country.selectedOptions[0].label]));
+country.addEventListener('keydown', event => {
+  keys.push(event.key);
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  reportFixture({changes, keys, value: country.value, focused: document.activeElement === country}).then(() => {
+    document.documentElement.classList.add('changed');
+  });
+});
+</script>
+""",
     "named-value": """
 <input type="text" id="editor" aria-label="Name" value="abcdef">
 <script>
@@ -242,7 +269,7 @@ def report_action_result(routed, expect_diagnostic=False):
             with routed.lock:
                 if expect_diagnostic:
                     if observed_diagnostic is not None:
-                        raise ValueError("duplicate immutable form diagnostic")
+                        raise ValueError("duplicate native action diagnostic")
                     observed_diagnostic = route
                     routed.routes[route] = response
             stream = sys.stdout if expect_diagnostic else sys.stderr
@@ -290,17 +317,24 @@ def main():
                 environment = routed.environment
                 routed.environment = lambda: {**environment(), "CATE_FIXTURE_NAVIGATE_BACK": "1"}
                 routed.history_revisit = path
+            if variant == "native-select":
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_SELECT": "1"}
             if variant == "frame-focus":
                 routed.routes[b"/focus-child"] = (
                     b"text/html; charset=utf-8",
                     b"<!doctype html><link rel=icon href='data:,'><input id='target'>",
                 )
-            routed.page_response = report_action_result(routed, expect_diagnostic=immutable)
+            routed.page_response = report_action_result(
+                routed, expect_diagnostic=immutable or variant == "native-select",
+            )
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
     if immutable:
         print(f"The native {variant} input reported its value and event state.")
     if variant == "named-value":
         print("The original Name input reported its exact changed value on the same document.")
+    if variant == "native-select":
+        print("The original combobox reported its received keys and selection sequence.")
     print(f"Native routed document verified: {variant}")
 
 

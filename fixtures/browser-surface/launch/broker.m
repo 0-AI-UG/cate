@@ -804,7 +804,7 @@ static void check_link_navigation(int input, int output, mach_port_t endpoint, p
     puts("Servo link navigation reported the exact destination, rejected stale adoption, and published both retained frame colors.");
 }
 
-enum { TextKey = 1, EnterKey = 2, BackspaceKey = 3 };
+enum { TextKey = 1, EnterKey = 2, BackspaceKey = 3, DownKey = 9, HomeKey = 10 };
 
 static uint8_t key_status(int input, int output, uint64_t generation, uint8_t kind,
                           const char *value) {
@@ -865,6 +865,10 @@ static void check_keyboard(int input, int output, mach_port_t endpoint, pid_t pr
 
     if (getenv("CATE_FIXTURE_DRIVER_NAMED_VALUE") != NULL) {
         key_request(input, output, 1, TextKey, "changed", Applied);
+    } else if (getenv("CATE_FIXTURE_DRIVER_SELECT") != NULL) {
+        key_request(input, output, 1, DownKey, NULL, Applied);
+        key_request(input, output, 1, DownKey, NULL, Applied);
+        key_request(input, output, 1, HomeKey, NULL, Applied);
     } else {
         key_request(input, output, 1, TextKey, "Cate ", Applied);
         key_request(input, output, 1, TextKey, "\xc3\xa9!", Applied);
