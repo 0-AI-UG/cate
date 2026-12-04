@@ -153,23 +153,35 @@ below.onclick = () => {
 NESTED = b"""
 <style>#parent{border:0}</style>
 <input class="editor" aria-label="Parent page note" autocomplete="off">
+<button id="shared-action" type="button" style="position:fixed;left:2px;top:2px;opacity:0">Top-level decoy</button>
 <iframe class="action" id="parent" sandbox="allow-scripts" src="/frame-parent-first"></iframe>
 <script>
 const editor = document.querySelector('.editor');
+const decoy = document.querySelector('#shared-action');
+let decoyClicks = 0;
+decoy.onclick = () => { decoyClicks++; };
 let frame = document.querySelector('#parent');
-let completedFirst = false;
+let retiredFrame;
+let retiredWindow;
 window.addEventListener('message', event => {
   if (event.source !== frame.contentWindow || event.origin !== 'null' ||
-      editor.value !== 'First issue' || event.data.isolated !== true) return;
-  if (event.data.version === 'first' && !completedFirst) {
-    completedFirst = true;
+      editor.value !== 'First issue' || event.data.isolated !== true || event.data.target !== decoy.id) return;
+  if (event.data.version === 'first' && !retiredFrame) {
+    retiredFrame = frame;
+    retiredWindow = frame.contentWindow;
     const next = frame.cloneNode(false);
     next.src = '/frame-parent-second';
     next.addEventListener('load', () => fetch('/frame-replacement-ready'), {once:true});
     frame.replaceWith(next);
     frame = next;
-  } else if (event.data.version === 'second' && completedFirst) {
-    document.documentElement.classList.add('changed');
+  } else if (event.data.version === 'second' && retiredFrame) {
+    const detached = !retiredFrame.isConnected;
+    const newWindow = event.source !== retiredWindow;
+    if (detached && newWindow && decoyClicks === 0) {
+      document.documentElement.classList.add('changed');
+    } else {
+      reportFixture({detached, newWindow, decoyClicks});
+    }
   }
 });
 </script>
@@ -189,12 +201,12 @@ window.addEventListener('message', event => {
 
 FRAME_NESTED = b"""<!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
 <style>body{margin:0}button{width:16px;height:16px;padding:0}</style>
-<button type="button" aria-label="Nested action">Go</button>
+<button id="shared-action" type="button" aria-label="Nested action">Go</button>
 <script>
-document.querySelector('button').onclick = () => {
+document.querySelector('#shared-action').onclick = event => {
   let isolated = false;
   try { void top.document; } catch (error) { isolated = error.name === 'SecurityError'; }
-  parent.postMessage({version: '%s', isolated}, '*');
+  parent.postMessage({version: '%s', isolated, target: event.currentTarget.id}, '*');
 };
 </script>
 """
