@@ -849,3 +849,143 @@ while [ ! -f "$root/release-$name" ]; do /bin/sleep 0.02; done
         serving.await.unwrap().unwrap();
     });
 }
+
+#[test]
+#[ignore = "gap: native-agent-setup-restart-loses-interruption-receipt"]
+fn an_interrupted_native_login_is_reported_after_restart_and_can_retry() {
+    run(async {
+        let (fixture, config) = config();
+        let root = fixture.root();
+        let (bin, profile) = isolated_setup_shell(root);
+        fake_cli(
+            &bin.join("codex"),
+            r#"
+case "$*" in
+    '--version') printf '%s\n' 'codex 0.155.0'; exit 0 ;;
+    'login status') printf '%s\n' 'not logged in'; exit 0 ;;
+    'login --device-auth') ;;
+    *) exit 15 ;;
+esac
+printf '%s\n' "$$" >> "$FIXTURE_SETUP_ROOT/login-pids"
+if [ -f "$FIXTURE_SETUP_ROOT/allow-retry" ]; then
+    printf '%s\n' success > "$FIXTURE_SETUP_ROOT/retry-outcome"
+    exit 0
+fi
+exec /bin/sleep 20
+"#,
+        );
+        let start = async |profile| {
+            let mut runtime = config
+                .start_local_terminals_with_shell(profile)
+                .await
+                .unwrap();
+            runtime.enable_agent_discovery(None).unwrap();
+            let trust = runtime.trust();
+            if !trust.current().trusted {
+                grant(&trust).await;
+            }
+            let epoch = runtime.endpoint().epoch().clone();
+            let (stop, stopping) = tokio::sync::oneshot::channel();
+            let owned = tokio::spawn(runtime.serve(async {
+                let _ = stopping.await;
+            }));
+            (epoch, stop, owned)
+        };
+        let launch = async |peer: &mut ScreenPeer, session: &terminal::SessionInfo| {
+            let request = terminal::AgentLaunchRequest {
+                provider: AgentProvider::Codex,
+                setup: Some(terminal::AgentSetupAction::SignIn),
+                prompt: None,
+                terminal: terminal::ShellLaunchRequest {
+                    session: session.id.clone(),
+                    operation: 1,
+                    size: cate_protocol::terminal_screen::Size {
+                        rows: 24,
+                        cols: 80,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    },
+                    history_lines: 0,
+                    palette: terminal_options().palette,
+                },
+            };
+            let reply = caller_terminal::<terminal::LaunchAgent>(peer, &request).await;
+            let Reply::Ok(reply) = reply else {
+                panic!("the native Codex login did not start: {reply:?}");
+            };
+            let reply = terminal::LaunchAgent::decode_output(reply).unwrap();
+            assert_eq!(reply.session, session.id);
+            assert!(matches!(
+                reply.outcome,
+                terminal::LaunchOutcome::Started { .. }
+            ));
+        };
+        let (old_epoch, stop, owned) = start(profile.clone()).await;
+        let mut peer = ScreenPeer::open(&config, Some(222), false).await;
+        create_caller_panels(&mut peer, &old_epoch, &["interrupted-login"]).await;
+        let old = session_catalog(&mut peer).await.sessions.remove(0);
+        launch(&mut peer, &old).await;
+        let pids = root.join("login-pids");
+        let first = timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(value) = fs::read_to_string(&pids)
+                    && let Ok(pid) = value.trim().parse::<u32>()
+                {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the private native login never executed");
+        assert_eq!(
+            session_catalog(&mut peer).await.sessions[0].state,
+            terminal::SessionState::Running
+        );
+        drop(peer);
+        stop.send(()).unwrap();
+        owned.await.unwrap().unwrap();
+        let live = std::process::Command::new("/bin/kill")
+            .args(["-0", &first.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!live, "shutdown failed to reap the private login PTY");
+
+        let (new_epoch, stop, owned) = start(profile).await;
+        let mut peer = ScreenPeer::open(&config, Some(223), false).await;
+        let after = session_catalog(&mut peer).await.sessions.remove(0);
+        assert_eq!(after.id.panel, old.id.panel);
+        assert_ne!(new_epoch, old_epoch);
+        assert_eq!(after.id.epoch, new_epoch);
+        assert!(
+            after.terminal.is_none(),
+            "native startup replayed an unfinished login"
+        );
+        assert_eq!(fs::read_to_string(&pids).unwrap().lines().count(), 1);
+        fs::write(root.join("allow-retry"), b"").unwrap();
+        launch(&mut peer, &after).await;
+        timeout(Duration::from_secs(3), async {
+            loop {
+                if fs::read_to_string(root.join("retry-outcome"))
+                    .is_ok_and(|value| value == "success\n")
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("an explicit new login in the restarted runtime did not finish");
+        assert_eq!(fs::read_to_string(pids).unwrap().lines().count(), 2);
+        drop(peer);
+        stop.send(()).unwrap();
+        owned.await.unwrap().unwrap();
+        assert_eq!(
+            after.state,
+            terminal::SessionState::Exited,
+            "the restarted native owner forgot the interrupted login instead of reporting its end"
+        );
+    });
+}
