@@ -1,5 +1,7 @@
 #[path = "phase2_agent_review.rs"]
 mod phase2_agent_review;
+#[path = "phase2_shared_review_access.rs"]
+mod phase2_shared_review_access;
 
 use super::{ReviewAction, ReviewScreen, ReviewSessions};
 use cate_client::{DocumentConnectionState, LayoutHistoryDirection, TrustState};
@@ -46,6 +48,16 @@ async fn stop_engine(mut runtime: FixtureProcess) {
 }
 
 async fn open(paths: &WorkspacePaths, name: &str, key: u8, grant: bool) -> LocalReconnectSession {
+    open_with_trust(paths, name, key, grant.then_some(true), TrustState::Trusted).await
+}
+
+async fn open_with_trust(
+    paths: &WorkspacePaths,
+    name: &str,
+    key: u8,
+    decision: Option<bool>,
+    expected: TrustState,
+) -> LocalReconnectSession {
     let mut client = LocalReconnectSession::new(
         LocalDocumentSession::new(ClientId::new(name).unwrap()),
         paths.socket(),
@@ -57,17 +69,17 @@ async fn open(paths: &WorkspacePaths, name: &str, key: u8, grant: bool) -> Local
     );
     client.enable_trust().unwrap();
     timeout(WAIT, async {
-        if grant {
+        if let Some(trusted) = decision {
             while client.session().core().state() != DocumentConnectionState::Live
                 || client.session().trust().unwrap().state() != TrustState::AwaitingDecision
             {
                 client.step().await.unwrap();
             }
-            client.decide_trust(true).unwrap();
+            client.decide_trust(trusted).unwrap();
         }
         while client.session().core().state() != DocumentConnectionState::Live
             || !client.session().workspace_ready()
-            || client.session().trust().unwrap().state() != TrustState::Trusted
+            || client.session().trust().unwrap().state() != expected
         {
             client.step().await.unwrap();
         }
