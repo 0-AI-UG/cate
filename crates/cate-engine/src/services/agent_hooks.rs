@@ -436,3 +436,7 @@ mod legacy_contract_tests;
 #[cfg(test)]
 #[path = "agent_hooks/phase2_agent_hooks_contract.rs"]
 mod phase2_agent_hooks;
+
+#[cfg(test)]
+#[path = "agent_hooks/phase2_hook_lifecycle_matrix.rs"]
+mod phase2_hook_lifecycle_matrix;
