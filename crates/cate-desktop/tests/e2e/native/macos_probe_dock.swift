@@ -360,15 +360,17 @@ extension MacOSProbeInput {
               placed.canvases[secondary]?.nodes.count == 1 else {
             throw ProbeError("Command-T placed the terminal outside the active Canvas")
         }
-        _ = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        func terminalFrame() throws -> CGRect? {
+            guard let terminal = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "Terminal") else {
+                return nil
+            }
+            return screenBounds(terminal)
+        }
+        let initialTerminal: CGRect = try await waitFor(
+            until: deadline, failure: "the active Canvas did not mount the new Terminal node"
+        ) { try terminalFrame() }
         var outcomes = ["commandTCreatesTerminalOnActiveCanvas": true, "primaryCanvasUnchanged": true]
         if camera {
-            func terminalFrame() throws -> CGRect? {
-                guard let terminal = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal") else {
-                    return nil
-                }
-                return screenBounds(terminal)
-            }
             func readZoom() async throws -> String {
                 try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
                 let field = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
@@ -379,7 +381,6 @@ extension MacOSProbeInput {
                 try await pressDesktopControl("Cancel Zoom", app: app, pid: pid, until: deadline)
                 return value
             }
-            let initial = try terminalFrame()
             let old = try await readZoom()
             let requested = old == "64" ? "47" : "64"
             try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
@@ -389,7 +390,7 @@ extension MacOSProbeInput {
             // The zoom sheet closes before the native animated camera settles.
             try await clock.sleep(for: .seconds(1))
             guard try await readZoom() == requested, let remembered = try terminalFrame(),
-                  initial != remembered else { throw ProbeError("the secondary Canvas did not paint the requested camera") }
+                  initialTerminal != remembered else { throw ProbeError("the secondary Canvas did not paint the requested camera") }
             try await selectTab(tabs[0])
             let _: Bool = try await waitFor(until: deadline, failure: "the primary Canvas still mounted the secondary terminal") {
                 try terminalFrame() == nil ? true : nil
