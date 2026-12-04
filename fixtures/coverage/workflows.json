@@ -38061,6 +38061,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "servo_distinguishes_failed_main_documents_from_a_successful_load"
+        },
+        {
+          "source": {
+            "line": 308,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "private_browser_destinations_are_denied_before_the_workspace_can_open_a_tunnel"
         }
       ],
       "targets": [
@@ -38833,6 +38841,30 @@
           },
           "path": "crates/cate-desktop/src/app/macos_updates.rs",
           "test": "a_feed_that_does_not_advance_the_installed_version_is_up_to_date"
+        },
+        {
+          "source": {
+            "line": 144,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
+          "test": "automatic_update_refuses_a_signed_feed_without_versions"
+        },
+        {
+          "source": {
+            "line": 126,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+          "test": "an_unbundled_executable_does_not_consume_a_feed_setting"
+        },
+        {
+          "source": {
+            "line": 126,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+          "test": "a_bundled_executable_without_a_managed_feed_has_no_update_owner"
         }
       ],
       "targets": [
@@ -39350,6 +39382,22 @@
         {
           "source": {
             "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-browser/src/routing.rs",
+          "test": "literal_uses_only_its_own_address_and_requires_network_reachability_for_private_ip"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/page_connector/phase2_desktop_web_partitions.rs",
+          "test": "retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stream"
+        },
+        {
+          "source": {
+            "line": 52,
             "column": 3
           },
           "path": "crates/cate-browser/src/routing.rs",
@@ -52779,6 +52827,15 @@
           },
           "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
           "test": "approval_read_coalesces_and_rejects_a_detail_with_control_characters"
+        },
+        {
+          "source": {
+            "line": 64,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_welcome_provider_hooks.rs",
+          "test": "mounted_provider_hooks_ask_for_a_workspace_without_offering_modes",
+          "gap": "native-provider-hooks-without-workspace"
         }
       ],
       "targets": [
