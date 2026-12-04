@@ -64,7 +64,6 @@ fn owned_pid(child: &FixtureProcess) -> Pid {
 }
 
 #[tokio::test]
-#[ignore = "gap: runtime-data-live-status-file"]
 async fn foreground_runtime_status_round_trips_through_its_data_directory() {
     let (run, config) = fixture();
     let (mut child, ready) = foreground(&run, &config).await;

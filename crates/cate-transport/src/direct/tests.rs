@@ -644,7 +644,6 @@ async fn established_direct_session_times_out_after_a_silent_network_loss() {
 }
 
 #[tokio::test]
-#[ignore = "gap: direct-idle-session-lacks-keepalive"]
 async fn legacy_healthy_pinned_direct_session_survives_without_application_traffic() {
     let host = identity();
     let client = identity();

@@ -11327,6 +11327,30 @@
           "path": "crates/cate-engine/tests/direct_runtime/desktop_join/phase2_workspace_list.rs",
           "test": "closing_a_workspace_through_an_independent_history_retires_its_live_connection",
           "gap": "workspace-list-external-close-retires-connection"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history/phase2_workspace_list.rs",
+          "test": "thirty_five_listed_workspaces_retire_only_the_explicitly_closed_row"
+        },
+        {
+          "source": {
+            "line": 160,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history/phase2_workspace_list.rs",
+          "test": "thirty_five_listed_workspaces_retire_only_the_explicitly_closed_row"
+        },
+        {
+          "source": {
+            "line": 177,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/workspace_history/phase2_workspace_list.rs",
+          "test": "remembering_a_closed_folder_again_reuses_its_durable_history_row"
         }
       ],
       "targets": [
@@ -17310,7 +17334,7 @@
     {
       "id": "src/runtime/connect/node/webSocket.test.ts",
       "source_sha256": "51a9e12ec093e9fcf31486f2430658e6b582c6cb9426258e027a86493f5287c4",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine and cate-transport liveness",
       "suite": "integration",
       "scenarios": [
@@ -17344,8 +17368,7 @@
             "column": 1
           },
           "path": "crates/cate-transport/src/direct/tests.rs",
-          "test": "legacy_healthy_pinned_direct_session_survives_without_application_traffic",
-          "gap": "direct-idle-session-lacks-keepalive"
+          "test": "legacy_healthy_pinned_direct_session_survives_without_application_traffic"
         }
       ],
       "targets": [
@@ -17894,7 +17917,7 @@
     {
       "id": "src/runtime/daemon/contract.test.ts",
       "source_sha256": "ed924a7ed0bc8c67da1e1045d5c79a83f652fae5641757836d50d47987f51b5b",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-engine and cate-foundation runtime CLI",
       "suite": "integration",
       "scenarios": [
@@ -17935,6 +17958,14 @@
           },
           "path": "crates/cate-engine/tests/bridge.rs",
           "test": "real_stdio_pipes_forward_admission_and_remote_close_with_stdin_still_open"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/local_boot/phase2_daemon.rs",
+          "test": "daemon_readiness_matches_the_private_socket_and_admitted_client"
         }
       ],
       "targets": [
@@ -18124,6 +18155,22 @@
           "path": "crates/cate-engine/src/workspace/trust/phase2_daemon_shutdown.rs",
           "test": "stalled_native_shutdown_completes_at_its_deadline",
           "gap": "runtime-daemon-stalled-shutdown-deadline"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/local_boot.rs",
+          "test": "confirmed_shared_stop_rechecks_membership_and_notifies_each_admitted_client"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime.rs",
+          "test": "an_admitted_client_cancels_the_idle_deadline_and_departure_starts_a_full_grace_period"
         }
       ],
       "targets": [
@@ -18826,6 +18873,23 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/manual_host.rs",
           "test": "managed_direct_mode_restores_and_disconnects_only_network_sessions"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "host_revocation_is_idempotent_and_preserves_the_other_direct_device"
+        },
+        {
+          "source": {
+            "line": 144,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/manual_host.rs",
+          "test": "runtime_status_tracks_the_bound_direct_endpoint_after_live_settings_changes",
+          "gap": "runtime-daemon-status-omits-live-direct-endpoint"
         }
       ],
       "targets": [
@@ -19491,8 +19555,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_runtime_data.rs",
-          "test": "foreground_runtime_status_round_trips_through_its_data_directory",
-          "gap": "runtime-data-live-status-file"
+          "test": "foreground_runtime_status_round_trips_through_its_data_directory"
         },
         {
           "source": {
@@ -19511,6 +19574,14 @@
           "path": "crates/cate-engine/tests/phase2_runtime_data.rs",
           "test": "a_long_private_data_directory_has_a_dialable_local_endpoint",
           "gap": "runtime-data-long-unix-endpoint"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/local_boot/phase2_daemon.rs",
+          "test": "daemon_readiness_matches_the_private_socket_and_admitted_client"
         }
       ],
       "targets": [
@@ -21347,8 +21418,7 @@
             "column": 3
           },
           "path": "crates/cate-transport/src/direct/tests.rs",
-          "test": "legacy_healthy_pinned_direct_session_survives_without_application_traffic",
-          "gap": "direct-idle-session-lacks-keepalive"
+          "test": "legacy_healthy_pinned_direct_session_survives_without_application_traffic"
         },
         {
           "source": {
@@ -34979,6 +35049,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
           "test": "live_terminal_links_resolve_parent_and_absolute_paths_inside_the_workspace"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal/lifecycle_and_links.rs",
+          "test": "existing_terminal_paths_resolve_consistently_from_two_real_history_offsets"
         }
       ],
       "targets": [
@@ -62695,8 +62773,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/legacy_workspace_document_file.rs",
-          "test": "runtime_missing_panel_edit_returns_a_distinct_structured_error",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "runtime_missing_panel_edit_returns_a_distinct_structured_error"
         },
         {
           "source": {
@@ -62712,8 +62789,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/legacy_workspace_document_file.rs",
-          "test": "runtime_missing_panel_edit_returns_a_distinct_structured_error",
-          "gap": "workspace-document-missing-target-disposition"
+          "test": "runtime_missing_panel_edit_returns_a_distinct_structured_error"
         },
         {
           "source": {
