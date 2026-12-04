@@ -341,7 +341,13 @@ extension MacOSProbeInput {
         _ = try await postBrowserPointer(app: app, pid: pid, window: input.window, windowID: windowID,
                                          page: bounds, click: true, wheel: false, physicalInput: true,
                                          deadline: deadline)
-        _ = try await control(inputName, role: kAXTextFieldRole, value: first)
+        let _: Bool = try await waitFor(until: deadline, failure: "the saved label text input lost its physical click") {
+            guard let field = try unique(in: input.window, pid: pid, role: kAXTextFieldRole, label: inputName),
+                  attribute(field, kAXFocusedAttribute) as? Bool == true,
+                  let current = screenBounds(field), current.origin == bounds.origin,
+                  current.size == bounds.size else { return nil }
+            return true
+        }
         try await replaceDesktopText(inputName, role: kAXTextFieldRole, from: first, to: renamed,
                                      app: app, pid: pid, until: deadline, activate: true)
         try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
@@ -349,9 +355,7 @@ extension MacOSProbeInput {
         _ = try await control("Delete saved relationship \(second)")
         _ = try await control("Relation label", role: kAXTextFieldRole, value: second)
 
-        // The chip and the saved choice can have identical text after reuse.
-        // Give the choice its saved-label action name to resolve it exactly.
-        try await button("Use saved relationship \(renamed)")
+        try await button(renamed)
         try await button("Save Relation")
         try await button(renamed)
         _ = try await control("Relation label", role: kAXTextFieldRole, value: renamed)
