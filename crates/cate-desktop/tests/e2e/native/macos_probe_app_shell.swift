@@ -40,6 +40,16 @@ extension MacOSProbeInput {
             try MacOSWindowProbe.printJSON(["nativePaletteMatchedPanelTitle": true])
             return
         }
+        if let dismissal = environment["CATE_NATIVE_APP_SHELL_SEARCH_DISMISSAL"] {
+            guard dismissal == "match" || dismissal == "file" else {
+                throw ProbeError("unknown Files search dismissal fixture")
+            }
+            try await verifyFilesSearchDismissal(file: dismissal == "file", app: app, pid: pid,
+                                                workspace: workspace)
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
+            try MacOSWindowProbe.printJSON(["nativeSearchDismissed": dismissal])
+            return
+        }
         let welcomeSettingsOnly = environment["CATE_NATIVE_APP_SHELL_WELCOME_SETTINGS"] == "1"
         let focusRoutingOnly = environment["CATE_NATIVE_APP_SHELL_FOCUS_ROUTING"] == "1"
         if !focusRoutingOnly && !welcomeSettingsOnly {
@@ -190,6 +200,59 @@ extension MacOSProbeInput {
                 && (hasLabel(element, "Device") || hasLabel(element, "Workspace")))
         }
         guard tabs.isEmpty else { throw ProbeError("Settings without a workspace shows scope tabs") }
+    }
+
+    private static func verifyFilesSearchDismissal(file: Bool, app: AXUIElement, pid: Int32,
+                                                  workspace: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(25))
+        let first = "dismiss-a.txt"
+        let second = "dismiss-b.txt"
+        let query = "catedismisswitness"
+        try Data("\(query) first\n\(query) second\n".utf8)
+            .write(to: workspace.appendingPathComponent(first), options: .withoutOverwriting)
+        try Data("\(query) control\n".utf8)
+            .write(to: workspace.appendingPathComponent(second), options: .withoutOverwriting)
+
+        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Contents", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Search file contents", role: kAXTextFieldRole, from: "", to: query,
+                                     app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Search", app: app, pid: pid, until: deadline)
+        let firstLine = "\(first), line 1"
+        let otherLine = "\(first), line 2"
+        let controlLine = "\(second), line 1"
+        let target = try await desktopControl(firstLine, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        for label in [otherLine, controlLine] {
+            _ = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        }
+        let label = file ? "Dismiss file" : "Dismiss match"
+        let hoverTarget: String
+        if file {
+            guard let group = ownedElement(target.element, kAXParentAttribute, pid: pid),
+                  hasLabel(group, "\(first), 2 matches") else {
+                throw ProbeError("the mounted search has no file group to dismiss")
+            }
+            hoverTarget = "\(first), 2 matches"
+        } else {
+            hoverTarget = firstLine
+        }
+        try await hoverDesktopControl(hoverTarget, app: app, pid: pid, until: deadline)
+        let action: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(4))),
+            failure: "the mounted search did not expose \(label)"
+        ) {
+            try unique(in: target.window, pid: pid, role: kAXButtonRole, label: label)
+        }
+        try press(action, until: deadline, name: label)
+        let _: Bool = try await waitFor(
+            until: deadline, failure: "\(label) did not remove only its intended search results"
+        ) {
+            let removed = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: firstLine) == nil
+            let sibling = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: otherLine) != nil
+            let control = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: controlLine) != nil
+            return removed && sibling == !file && control ? true : nil
+        }
     }
 
     private static func verifyMainWindowFocusRouting(first: AXUIElement, second: AXUIElement,
