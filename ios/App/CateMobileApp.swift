@@ -103,6 +103,23 @@ private final class MobileAppSession {
 @MainActor
 final class CateMobileAppDelegate: UIResponder, UIApplicationDelegate {
     private var startup: Task<MobileAppSession, Error>?
+    /// This device's APNs registration, shared by every open workspace.
+    let pushTokens = APNsPushTokens(keys: .production())
+
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
+        pushTokens.resume()
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        pushTokens.registered(deviceToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        pushTokens.failed(error)
+    }
 
     func application(
         _ application: UIApplication, configurationForConnecting session: UISceneSession,
@@ -271,6 +288,7 @@ final class CateMobileSceneDelegate: UIResponder, UIWindowSceneDelegate, UINavig
                 throw DirectAppCompositionError.pairingChanged
             }
             try Task.checkCancellation()
+            controller.pushTokens = (UIApplication.shared.delegate as? CateMobileAppDelegate)?.pushTokens
             owner.childShown = true
             owner.navigation?.pushViewController(controller, animated: true)
         }

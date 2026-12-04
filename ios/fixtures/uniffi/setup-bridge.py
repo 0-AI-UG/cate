@@ -6,7 +6,7 @@ import sys
 sources = Path(sys.argv[1]) / "src"
 fixtures = Path(__file__).resolve().parent
 bindings = fixtures.parents[2] / "crates/cate-mobile/bindings"
-modules = ["bridge", "workspace_bridge", "swift_direct"]
+modules = ["bridge", "workspace_bridge", "panel_bridge", "swift_direct"]
 for name in modules:
     shutil.copyfile(bindings / (name + ".rs"), sources / (name + ".rs"))
 if sys.argv[2:] == []:

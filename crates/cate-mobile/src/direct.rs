@@ -1,4 +1,6 @@
-use cate_client::{DocumentBulkFetch, DocumentBulkUpload, ScreenBulkFetch, TerminalTextBulkFetch};
+use cate_client::{
+    DocumentBulkFetch, DocumentBulkUpload, FileBulkFetch, ScreenBulkFetch, TerminalTextBulkFetch,
+};
 use cate_protocol::{
     BulkHandle, ClientDeclaration, Compatibility, Message, Reply, RpcMethod, VersionInfo,
     document_rpc::{MAX_DOCUMENT_BULK_BYTES, MAX_DOCUMENT_UPLOAD_BYTES},
@@ -219,6 +221,15 @@ impl MobileDirectTransport {
         deadline: Instant,
     ) -> io::Result<Vec<u8>> {
         self.fetch_handle(&fetch.handle, u64::from(MAX_TERMINAL_TEXT_BYTES), deadline)
+            .await
+    }
+
+    pub async fn fetch_file(
+        &self,
+        fetch: &FileBulkFetch,
+        deadline: Instant,
+    ) -> io::Result<Vec<u8>> {
+        self.fetch_handle(&fetch.handle, u64::from(fetch.max_bytes()), deadline)
             .await
     }
 

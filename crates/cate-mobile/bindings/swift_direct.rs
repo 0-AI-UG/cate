@@ -306,6 +306,19 @@ async fn pump(
                     })
                     .is_some());
             }
+            let Some(file) =
+                workspace.with_attachment(attachment, |control| control.take_file_bulk_fetch())
+            else {
+                return Ok(false);
+            };
+            if let Some(fetch) = file {
+                let bytes = transport.fetch_file(&fetch, deadline).await.ok();
+                return Ok(workspace
+                    .with_attachment(attachment, |control| {
+                        control.complete_file_bulk_fetch(&fetch, bytes);
+                    })
+                    .is_some());
+            }
         }
         let Some((retry_at, request_deadline, requests)) =
             workspace.with_attachment(attachment, |control| {
@@ -316,6 +329,7 @@ async fn pump(
                     .chain(control.terminal_retry_at(now))
                     .chain(control.power_retry_at(now))
                     .chain(control.workspace_warning_retry_at(now))
+                    .chain(control.panel_retry_at(now))
                     .min();
                 let requests = control.take_requests();
                 (retry_at, control.request_deadline(), requests)

@@ -65,7 +65,8 @@ private final class TerminalViewport: UITextView {
 
 /// Scene-owned Direct workspace presentation over the generated Rust bindings.
 @MainActor
-final class DirectWorkspaceController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UITextViewDelegate {
+final class DirectWorkspaceController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UITextViewDelegate,
+    UIAdaptivePresentationControllerDelegate {
     private final class RelationEndpointPicker: UIPickerView, UIPickerViewDataSource, UIPickerViewDelegate {
         private let panels: [WorkspacePanelRow]
 
@@ -358,11 +359,26 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
     private var terminalFindOpen = false
     private var terminalKeysExpanded = false
     private var terminalFindRejected = false
+    /// The device's push token, shared by every workspace. Without one this
+    /// screen shows the runtime registration only.
+    var pushTokens: (any PushTokenSource)?
+    private var pushState: WorkspacePushState?
+    private var pushRegistered: WorkspaceAttachment?
+    private var agentAttention: [WorkspaceAgentAttention] = []
+    private var panelViewer: (any WorkspacePanelViewer)?
+    private var reportedTerminalVisibility: (view: WorkspaceTerminalView, visible: Bool)?
+    private var reconnectAttempt = 0
+    private var reconnectTask: Task<Void, Never>?
+    /// Automatic retries after a dropped connection while the network path is up.
+    private static let reconnectDelays: [Duration] = [.seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
 
     private let status = UILabel()
     private let workspaceWarningStatus = UILabel()
     private let collaboratorStatus = UILabel()
     private let powerStatus = UILabel()
+    private let notificationStatus = UILabel()
+    private let attentionStatus = UILabel()
+    private let browserNote = UILabel()
     private let worktreeTitle = UILabel()
     private let worktreeTable = UITableView(frame: .zero, style: .plain)
     private let panelTitle = UILabel()
@@ -411,7 +427,12 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         $0.cancelOpen()
     }
     private lazy var reconnectButton = button("Reconnect", id: "direct-reconnect", prominent: true) {
+        $0.reconnectAttempt = 0
         $0.beginConnection(resuming: true)
+    }
+    private lazy var enableNotificationsButton = button("Enable Notifications", id: "direct-notifications-enable") {
+        $0.pushTokens?.request()
+        $0.renderPush()
     }
     private lazy var closeButton = button("Close Workspace", id: "direct-close") {
         $0.closeWorkspace()
@@ -666,6 +687,15 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         powerStatus.adjustsFontForContentSizeCategory = true
         powerStatus.numberOfLines = 0
         powerStatus.accessibilityIdentifier = "direct-power-status"
+        for (label, id) in [(notificationStatus, "direct-notification-status"), (attentionStatus, "direct-agent-attention"),
+                            (browserNote, "direct-browser-note")] {
+            label.font = .preferredFont(forTextStyle: .footnote)
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+            label.isHidden = true
+            label.accessibilityIdentifier = id
+        }
+        browserNote.text = "Browser pages show on the desktop. This phone lists Browser panels without loading their pages."
 
         worktreeTitle.text = "Worktrees"
         worktreeTitle.font = .preferredFont(forTextStyle: .headline)
@@ -836,8 +866,9 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
             folder, status, workspaceWarningStatus, collaboratorStatus, retryHistoryButton,
             openButton, trustButton, declineButton, cancelButton,
             reconnectButton, closeButton, savedWorkspacesButton,
-            powerStatus, keepAwakeButton, turnOffKeepAwakeButton, worktreeTitle, worktreeTable,
-            panelTitle, emptyPanels, panelTable, relationTitle, relationTable, addRelationButton,
+            powerStatus, keepAwakeButton, turnOffKeepAwakeButton, notificationStatus, enableNotificationsButton,
+            worktreeTitle, worktreeTable, attentionStatus,
+            panelTitle, emptyPanels, panelTable, browserNote, relationTitle, relationTable, addRelationButton,
             relationEditor, relationEditStatus,
             terminalStatus, continueTerminalShellButton, resumeTerminalAgentButton, openConversationButton, terminalFindButton,
             terminalFindControls, terminalViewport,
@@ -887,6 +918,9 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         sceneWillResignActive()
         sceneInBackground = true
         networkRecovery?.cancel()
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reportTerminalVisibility()
         stopLiveUpdates()
     }
 
@@ -896,6 +930,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         publishPresence()
         guard sceneInBackground else { return }
         sceneInBackground = false
+        reportTerminalVisibility()
         recheckLiveLink()
     }
 
@@ -996,7 +1031,12 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         case .trusted: status.text = "Workspace open"
         case .untrusted: status.text = "Workspace open without trust"
         case .reconnecting: status.text = "Reconnecting…"
-        case .disconnected: status.text = "Connection lost. Reconnect to resume this workspace."
+        case .disconnected:
+            if reconnectTask != nil {
+                status.text = "Connection lost. Reconnecting automatically (attempt \(reconnectAttempt) of \(Self.reconnectDelays.count))…"
+            } else {
+                status.text = "Connection lost. Reconnect to resume this workspace."
+            }
         case .failed: status.text = "Could not open the workspace. Try opening it again."
         case .pairingChanged: status.text = "The saved pairing changed or was removed. Refresh Saved Workspaces in Welcome."
         }
@@ -1016,8 +1056,166 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         closeButton.isHidden = !canReconnect
         savedWorkspacesButton.isHidden = phase != .pairingChanged
         renderPower()
+        renderPush()
         renderPanelList()
         renderTerminal()
+    }
+
+    private func refreshPush(_ workspace: WorkspaceControl, link: Link) {
+        let state = workspace.pushState(attachment: link.attachment)
+        if let state, state.known, !state.registered, !state.changing, !state.failed,
+           pushRegistered !== link.attachment, case .ready(let target, let key)? = pushTokens?.state,
+           workspace.registerPush(attachment: link.attachment, target: target, key: key) {
+            pushRegistered = link.attachment
+        }
+        pushState = workspace.pushState(attachment: link.attachment)
+        renderPush()
+    }
+
+    /// Apple's token, this runtime's registration and Cate Connect, which
+    /// carries the pushes. Delivery itself needs a signed build and Cate
+    /// Connect credentials.
+    private func renderPush() {
+        let open = committed && (phase == .trusted || phase == .untrusted)
+        notificationStatus.isHidden = !open
+        enableNotificationsButton.isHidden = true
+        guard open else { return }
+        var lines = ["Notifications"]
+        var apple = "none"
+        switch pushTokens?.state {
+        case nil:
+            lines.append("This build does not request push notifications.")
+        case .notRequested?:
+            lines.append("Notifications are off on this device.")
+            enableNotificationsButton.isHidden = false
+            apple = "off"
+        case .requesting?:
+            lines.append("Asking Apple for a push token…")
+            apple = "requesting"
+        case .unavailable(let reason)?:
+            lines.append("Apple push is unavailable: \(reason)")
+            apple = "unavailable"
+        case .ready?:
+            apple = "ready"
+        }
+        var runtime = "unknown"
+        var connect = "unknown"
+        if let state = pushState, state.known {
+            runtime = state.changing ? "changing" : state.registered ? "registered" : "unregistered"
+            if state.failed {
+                runtime = "failed"
+                lines.append("The runtime refused or did not answer the push registration.")
+            } else if state.changing {
+                lines.append("Registering this device with the runtime…")
+            } else {
+                lines.append(state.registered ? "This device is registered for agent notifications."
+                    : "This device is not registered with the runtime.")
+            }
+            switch state.blocked {
+            case .cateConnectOff?:
+                connect = "off"
+                lines.append("Cate Connect is off on the runtime, so pushes cannot reach this phone.")
+            case .serviceUnavailable?:
+                connect = "unavailable"
+                lines.append("Cate Connect is unreachable or does not send pushes.")
+            case nil:
+                connect = "on"
+                lines.append("Pushes go through Cate Connect.")
+            }
+        } else if pushState?.failed == true {
+            runtime = "failed"
+            lines.append("Could not read this device's push registration.")
+        } else {
+            lines.append("Checking this device's push registration…")
+        }
+        notificationStatus.text = lines.joined(separator: "\n")
+        notificationStatus.accessibilityValue = "apple=\(apple) runtime=\(runtime) connect=\(connect)"
+    }
+
+    private func refreshAttention(_ workspace: WorkspaceControl, link: Link) {
+        let attention = workspace.agentAttention(attachment: link.attachment)
+        guard attention != agentAttention else { return }
+        agentAttention = attention
+        if isViewLoaded { panelTable.reloadData() }
+        renderAttention()
+    }
+
+    /// Legacy mobile answered a permission in the agent's own terminal, one
+    /// tap away: the waiting panels show here and open from the panel list.
+    private func renderAttention() {
+        let lines = agentAttention.map { attention -> String in
+            let title = panelList?.rows.first { $0.id == attention.panel }.map { $0.title.isEmpty ? $0.id : $0.title }
+                ?? attention.panel
+            return attention.needsPermission ? "\(attention.agent) needs permission in \(title)."
+                : "\(attention.agent) is waiting for your response in \(title)."
+        }
+        attentionStatus.text = lines.isEmpty ? nil : lines.joined(separator: "\n")
+        attentionStatus.isHidden = lines.isEmpty || !committed
+    }
+
+    private func presentPanel(_ row: WorkspacePanelRow, attachment: WorkspaceAttachment?) -> Bool {
+        guard committed, phase == .trusted || phase == .untrusted, let attachment, let workspace, let link,
+              attachment === panelAttachment, attachment === link.attachment,
+              visiblePanels.contains(row), panelViewer == nil else { return false }
+        let title = row.title.isEmpty ? row.id : row.title
+        let viewer: any WorkspacePanelViewer
+        switch row.kind {
+        case .editor: viewer = FilePanelViewController(title: title, panel: row.id)
+        case .review: viewer = ReviewPanelViewController(title: title)
+        default: return false
+        }
+        viewer.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismissPanelViewer() }
+        )
+        viewer.navigationItem.rightBarButtonItem?.accessibilityIdentifier = "direct-panel-viewer-done"
+        panelViewer = viewer
+        let navigation = UINavigationController(rootViewController: viewer)
+        navigation.presentationController?.delegate = self
+        present(navigation, animated: true)
+        viewer.loadViewIfNeeded()
+        viewer.refresh(workspace, attachment: link.attachment)
+        reportTerminalVisibility()
+        return true
+    }
+
+    private func dismissPanelViewer() {
+        guard let viewer = panelViewer else { return }
+        viewer.retire(workspace)
+        panelViewer = nil
+        if presentedViewController != nil { dismiss(animated: true) }
+        reportTerminalVisibility()
+    }
+
+    /// The shown terminal is visible while the app is in the foreground and
+    /// no panel covers it; the runtime may suspend a terminal no one sees.
+    private func reportTerminalVisibility() {
+        guard let workspace, let link, let terminal = selectedTerminal?.view else {
+            reportedTerminalVisibility = nil
+            return
+        }
+        let visible = !sceneInBackground && panelViewer == nil
+        if let reported = reportedTerminalVisibility, reported.view === terminal, reported.visible == visible { return }
+        if workspace.setTerminalVisible(attachment: link.attachment, view: terminal, visible: visible) {
+            reportedTerminalVisibility = (terminal, visible)
+        }
+    }
+
+    private func scheduleReconnect() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        guard committed, !retired, !sceneInBackground, phase == .disconnected,
+              case .satisfied = networkPath, reconnectAttempt < Self.reconnectDelays.count else { return }
+        let delay = Self.reconnectDelays[reconnectAttempt]
+        reconnectAttempt += 1
+        let ticket = operation
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.operation == ticket else { return }
+            self.reconnectTask = nil
+            guard self.phase == .disconnected else { return }
+            self.beginConnection(resuming: true)
+        }
+        render()
     }
 
     private func renderPower() {
@@ -1132,6 +1330,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         panelTable.isHidden = !showPanels || count == 0
         panelTable.allowsSelection = committed && (phase == .trusted || phase == .untrusted)
         panelHeight.constant = CGFloat(min(count, 4)) * UIFontMetrics.default.scaledValue(for: 58)
+        browserNote.isHidden = !showPanels || !visiblePanels.contains { $0.kind == .browser }
         let showRelations = committed && !relations.isEmpty
         let canAddRelation = showPanels && panelAttachment != nil && (panelList?.rows.count ?? 0) > 1
             && (phase == .trusted || phase == .untrusted)
@@ -1186,16 +1385,26 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         content.text = row.title.isEmpty ? row.id : row.title
         let worktree = worktrees.first { $0.id == row.worktree }
         content.secondaryText = worktree.map { "\(kind) · \(worktreeName($0))" } ?? kind
+        if let attention = agentAttention.first(where: { $0.panel == row.id }) {
+            content.secondaryText = (content.secondaryText ?? kind)
+                + (attention.needsPermission ? " · Needs permission" : " · Waiting for you")
+        }
         cell.contentConfiguration = content
         cell.isAccessibilityElement = true
         cell.accessibilityIdentifier = "direct-panel-\(row.id)"
         cell.accessibilityLabel = "\(content.text ?? row.id), \(content.secondaryText ?? kind)"
-        cell.selectionStyle = row.kind == .terminal ? .default : .none
-        cell.accessoryType = row.kind == .terminal ? .disclosureIndicator : .none
+        let opens = row.kind == .terminal || row.kind == .editor || row.kind == .review
+        cell.selectionStyle = opens ? .default : .none
+        cell.accessoryType = opens ? .disclosureIndicator : .none
         if row.kind == .terminal {
             cell.accessibilityTraits.insert(.button)
             cell.activateRow = { [weak self, attachment = panelAttachment] in
                 self?.selectTerminal(row, attachment: attachment) ?? false
+            }
+        } else if opens {
+            cell.accessibilityTraits.insert(.button)
+            cell.activateRow = { [weak self, attachment = panelAttachment] in
+                self?.presentPanel(row, attachment: attachment) ?? false
             }
         } else {
             cell.accessibilityTraits.remove(.button)
@@ -1428,7 +1637,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         }
         let rows = visiblePanels
         guard rows.indices.contains(indexPath.row),
-              rows[indexPath.row].kind == .terminal else { return nil }
+              [.terminal, .editor, .review].contains(rows[indexPath.row].kind) else { return nil }
         return indexPath
     }
 
@@ -1451,6 +1660,12 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         let cell = tableView.cellForRow(at: indexPath) as? WorkspaceRowCell
         tableView.deselectRow(at: indexPath, animated: true)
         _ = cell?.activateRow?()
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        panelViewer?.retire(workspace)
+        panelViewer = nil
+        reportTerminalVisibility()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -1528,6 +1743,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         terminalStatus.text = "Waiting for terminal output…"
         publishPresence(interacted: true)
         refreshTerminal(workspace, link: link)
+        reportTerminalVisibility()
         return selectedTerminal != nil
     }
 
@@ -2310,6 +2526,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         guard let terminal = selectedTerminal else { return }
         cancelTerminalPaste()
         selectedTerminal = nil
+        reportedTerminalVisibility = nil
         if terminalConversation != nil { clearTerminalConversation() }
         resetTerminalFind()
         if let workspace, let link {
@@ -2326,6 +2543,8 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
 
     private func beginConnection(resuming: Bool) {
         guard !retired else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
         if resuming {
             guard phase == .trusted || phase == .untrusted || phase == .disconnected else { return }
         } else {
@@ -2410,6 +2629,10 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         refreshPanels(workspace, link: link)
         power = workspace.powerState(attachment: link.attachment)
         setWorkspaceWarnings(workspace.workspaceWarnings(attachment: link.attachment))
+        reconnectAttempt = 0
+        refreshPush(workspace, link: link)
+        refreshAttention(workspace, link: link)
+        panelViewer?.refresh(workspace, attachment: link.attachment)
         setPhase(snapshot.trust == .trusted ? .trusted : .untrusted)
         publishPresence()
         monitorNetwork()
@@ -2476,6 +2699,9 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
                     self.refreshPanels(workspace, link: link)
                     self.refreshTerminal(workspace, link: link)
                     self.refreshPower(workspace, link: link)
+                    self.refreshPush(workspace, link: link)
+                    self.refreshAttention(workspace, link: link)
+                    self.panelViewer?.refresh(workspace, attachment: link.attachment)
                     self.setWorkspaceWarnings(workspace.workspaceWarnings(attachment: link.attachment))
                     self.setCollaborators(workspace.collaborators(attachment: link.attachment))
                     if self.phase != phase { self.setPhase(phase) }
@@ -2527,6 +2753,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         if !resuming { workspace = nil }
         let retryPhase: Phase = resuming ? .disconnected : .failed
         setPhase(pairingChanged ? .pairingChanged : retryPhase)
+        if resuming && !pairingChanged { scheduleReconnect() }
     }
 
     private func closeWorkspace() {
@@ -2538,6 +2765,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
                 }
             }
             operation = UUID()
+            dismissPanelViewer()
             closeLink()
             workspace = nil
             committed = false
@@ -2564,6 +2792,9 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         }
         link = nil
         power = nil
+        pushState = nil
+        agentAttention = []
+        renderAttention()
         setPanelList(panelList)
         setWorkspaceWarnings([])
         setCollaborators([])
@@ -2580,6 +2811,9 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
         retired = true
         pathMonitor?.cancel()
         networkRecovery?.cancel()
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        dismissPanelViewer()
         operation = UUID()
         if !committed { _ = workspace?.cancel() }
         closeLink()
