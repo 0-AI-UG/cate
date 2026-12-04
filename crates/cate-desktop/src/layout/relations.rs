@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: relation projection indexes obscured tabs in visible nodes"]
+    #[ignore = "gap: canvas-relation-obscured-tab"]
     fn relation_appears_only_when_the_addressed_tab_is_shown() {
         let mut canvas = Canvas {
             nodes: [
