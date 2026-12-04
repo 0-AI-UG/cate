@@ -14,6 +14,10 @@ extension MacOSProbeInput {
     }
 
     static func verifyShell(pid: Int32, report: URL, workspace: URL) async throws {
+        if let probe = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_CANVAS_CAPTURE"] {
+            try await verifyCanvasCapture(pid: pid, workspace: workspace, probe: probe)
+            return
+        }
         if let source = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PASSWORD_IMPORT_ROOT"] {
             try await verifyPasswordImportSettings(pid: pid, workspace: workspace, report: report,
                                                    source: URL(fileURLWithPath: source, isDirectory: true))
@@ -367,6 +371,117 @@ extension MacOSProbeInput {
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("shell.png"), emitSummary: false,
                           until: deadline, desktop: true, expectedLabels: [])
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private static func verifyCanvasCapture(pid: Int32, workspace: URL, probe: String) async throws {
+        struct CaptureReport: Encodable {
+            let desktopFeatures: [String]
+            let canvasZoomVerified: Bool
+            let canvasCaptureControls: [String]
+            let recentShelf: [String]
+            let annotationControls: [String]
+            let ordinaryPngReady: Bool
+            let pngUnchanged: Bool
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(45))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        guard workspace.lastPathComponent == "Canvas Fixture",
+              let bitmap = NSBitmapImageRep(
+                  bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 12, bitsPerSample: 8,
+                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                  bytesPerRow: 0, bitsPerPixel: 0
+              ) else {
+            throw ProbeError("Canvas screenshot checks require the private workspace fixture")
+        }
+        let cyan = NSColor(deviceRed: 0, green: 1, blue: 1, alpha: 1)
+        let orange = NSColor(deviceRed: 1, green: 0.5, blue: 0, alpha: 1)
+        for y in 0..<12 {
+            for x in 0..<16 {
+                bitmap.setColor(y < 6 ? cyan : orange, atX: x, y: y)
+            }
+        }
+        let name = "synthetic-canvas-upload.png"
+        let file = workspace.appendingPathComponent(name)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw ProbeError("could not encode the fixture's synthetic PNG")
+        }
+        try png.write(to: file, options: .withoutOverwriting)
+
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true, maximumWait: .seconds(12))
+        try await pressMenu("View", "Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressMenu("View", "Reset Zoom", app: app, pid: pid, until: deadline)
+        try await waitZoom("100", app: app, pid: pid, until: deadline)
+        try await pressMenu("View", "Zoom In", app: app, pid: pid, until: deadline)
+        try await waitZoom("125", app: app, pid: pid, until: deadline)
+        let canvas = try await desktopControl("Set Canvas Zoom", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline)
+        if try unique(in: canvas.window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") == nil {
+            try await pressDesktopControl("Toolbar", app: app, pid: pid, until: deadline)
+        }
+        _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid, until: deadline)
+
+        func labels(in window: AXUIElement) throws -> Set<String> {
+            var pending = [window]
+            var seen = Set<AXUIElement>()
+            var names = Set<String>()
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid), seen.insert(element).inserted else { continue }
+                guard seen.count <= 4096 else {
+                    throw ProbeError("the private Canvas exceeded its Accessibility observation budget")
+                }
+                for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
+                    if let label = attribute(element, key) as? String { names.insert(label.lowercased()) }
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return names
+        }
+        let canvasLabels = try labels(in: canvas.window).union(
+            menuBar(app).flatMap { $0.items.map { $0.title.lowercased() } }
+        )
+        let captureControls = canvasLabels.filter {
+            $0 == "screenshot" || $0 == "screen capture" || $0.contains("capture screen")
+                || ($0.contains("screenshot") && ($0.contains("take") || $0.contains("capture")))
+        }.sorted()
+        let recent = canvasLabels.filter {
+            $0.contains("recent screenshot") || $0.contains("screenshot preview")
+        }.sorted()
+
+        let presence = Process()
+        presence.executableURL = URL(fileURLWithPath: probe)
+        presence.arguments = ["--ignored", "--exact", "--nocapture", "read_private_canvas_capture_presence"]
+        presence.environment = ["CATE_CAPTURE_PRESENCE_WORKSPACE": workspace.path]
+        let pipe = Pipe()
+        presence.standardOutput = pipe
+        try presence.run()
+        let receipt = pipe.fileHandleForReading.readDataToEndOfFile()
+        presence.waitUntilExit()
+        guard presence.terminationStatus == 0,
+              let json = String(decoding: receipt, as: UTF8.self).split(separator: "\n")
+                  .first(where: { $0.hasPrefix("canvas-capture-features:") })?
+                  .dropFirst("canvas-capture-features:".count) else {
+            throw ProbeError("the private runtime did not report the mounted desktop's capabilities")
+        }
+        let features = try JSONDecoder().decode([String].self, from: Data(json.utf8))
+
+        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
+        let viewer = try await desktopControl("Fit Image", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Actual Size", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Fit Image", app: app, pid: pid, until: deadline)
+        let viewerLabels = try labels(in: viewer.window)
+        let annotate = canvasLabels.union(viewerLabels).filter {
+            $0.contains("annotate screenshot") || $0 == "screenshot drawing tools"
+                || $0 == "add comment" || $0 == "draw with pen"
+        }.sorted()
+        try MacOSWindowProbe.printJSON(CaptureReport(
+            desktopFeatures: features, canvasZoomVerified: true, canvasCaptureControls: captureControls,
+            recentShelf: recent, annotationControls: annotate, ordinaryPngReady: true,
+            pngUnchanged: try Data(contentsOf: file) == png
+        ))
     }
 
     private static func verifyPasswordImportSettings(pid: Int32, workspace: URL, report: URL,
