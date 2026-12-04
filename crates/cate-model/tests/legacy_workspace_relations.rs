@@ -256,3 +256,237 @@ fn relation_validation_reports_a_gone_panel_separately_from_a_cycle() {
         "the native relation preflight did not identify a missing endpoint: {missing}"
     );
 }
+
+#[test]
+#[ignore = "gap: relation-edit-reselecting-a-pair-does-not-update-it"]
+fn choosing_the_same_relation_pair_again_changes_its_meaning_in_place() {
+    let mut document = workspace();
+    let first = RelationId::new("first-connection").unwrap();
+    let second = RelationId::new("reselected-connection").unwrap();
+    let current = Relation {
+        kind: RelationKind::Context,
+        ..relation("agent", "editor")
+    };
+    let replacement = Relation {
+        kind: RelationKind::Verify,
+        ..current.clone()
+    };
+    apply(
+        &mut document,
+        vec![Operation::CompareRelation {
+            id: first.clone(),
+            expected: None,
+            replacement: Some(Box::new(current.clone())),
+        }],
+    )
+    .unwrap();
+    let again = apply(
+        &mut document,
+        vec![Operation::CompareRelation {
+            id: second,
+            expected: None,
+            replacement: Some(Box::new(replacement.clone())),
+        }],
+    );
+    let updated_automatically =
+        again.is_ok() && document.relations.len() == 1 && document.relations[&first] == replacement;
+    if let Err(error) = &again {
+        assert_eq!(
+            *error,
+            DocumentError::InvalidDocument("panel relation endpoints are already connected")
+        );
+        assert_eq!(document.relations.len(), 1);
+        assert_eq!(document.relations[&first], current);
+        apply(
+            &mut document,
+            vec![Operation::CompareRelation {
+                id: first.clone(),
+                expected: Some(Box::new(current)),
+                replacement: Some(Box::new(replacement.clone())),
+            }],
+        )
+        .unwrap();
+        assert_eq!(document.relations[&first], replacement);
+    }
+    assert!(
+        updated_automatically,
+        "selecting the same pair required editing its existing ID: {again:?}"
+    );
+}
+
+#[test]
+fn a_relation_chain_accepts_a_shortcut_and_refuses_each_return_edge() {
+    let mut document = workspace();
+    let reviewer = panel_id("reviewer");
+    apply(
+        &mut document,
+        vec![Operation::CreatePanel {
+            id: reviewer.clone(),
+            panel: Panel {
+                kind: PanelKind::Terminal,
+                title: "Reviewer".into(),
+                canvas: None,
+                worktree: None,
+                fields: Default::default(),
+            },
+            target: PlacementTarget::Tab {
+                stack: DockId::new("root").unwrap(),
+                index: 4,
+            },
+        }],
+    )
+    .unwrap();
+    apply(
+        &mut document,
+        vec![
+            Operation::AddRelation {
+                id: RelationId::new("agent-editor").unwrap(),
+                relation: relation("agent", "editor"),
+            },
+            Operation::AddRelation {
+                id: RelationId::new("editor-reviewer").unwrap(),
+                relation: relation("editor", "reviewer"),
+            },
+        ],
+    )
+    .unwrap();
+    let chain = document.clone();
+    for target in ["agent", "editor"] {
+        assert_eq!(
+            apply(
+                &mut document,
+                vec![Operation::AddRelation {
+                    id: RelationId::new("cycle").unwrap(),
+                    relation: relation("reviewer", target),
+                }]
+            ),
+            Err(DocumentError::InvalidDocument(
+                "panel relations contain a cycle"
+            ))
+        );
+        assert_eq!(document, chain);
+    }
+    let shortcut = RelationId::new("agent-reviewer").unwrap();
+    apply(
+        &mut document,
+        vec![Operation::AddRelation {
+            id: shortcut.clone(),
+            relation: relation("agent", "reviewer"),
+        }],
+    )
+    .unwrap();
+    assert_eq!(document.relations[&shortcut].to, reviewer);
+    assert_eq!(document.relations.len(), 3);
+}
+
+#[test]
+#[ignore = "gap: relation-edit-keeps-padding-and-whitespace-labels"]
+fn a_custom_relation_label_trims_padding_and_refuses_a_blank_or_retired_target() {
+    let mut document = workspace();
+    let id = RelationId::new("labelled-connection").unwrap();
+    let original = Relation {
+        kind: RelationKind::Verify,
+        ..relation("agent", "editor")
+    };
+    apply(
+        &mut document,
+        vec![Operation::AddRelation {
+            id: id.clone(),
+            relation: original.clone(),
+        }],
+    )
+    .unwrap();
+    let replace = |id, expected, label: &str| Operation::CompareRelation {
+        id,
+        expected: Some(Box::new(expected)),
+        replacement: Some(Box::new(Relation {
+            label: Some(label.into()),
+            ..original.clone()
+        })),
+    };
+    let retired = RelationId::new("retired").unwrap();
+    let _ = apply(
+        &mut document,
+        vec![replace(retired.clone(), original.clone(), "ignored")],
+    );
+    assert!(!document.relations.contains_key(&retired));
+    assert_eq!(document.relations[&id], original);
+    apply(
+        &mut document,
+        vec![replace(id.clone(), original.clone(), "  summarizes for ")],
+    )
+    .unwrap();
+    let stored = document.relations[&id].clone();
+    assert_eq!(stored.kind, original.kind);
+    assert_eq!(stored.from, original.from);
+    assert_eq!(stored.to, original.to);
+    let trimmed = stored.label.as_deref() == Some("summarizes for");
+    let blank = apply(
+        &mut document,
+        vec![replace(id.clone(), stored.clone(), "   ")],
+    );
+    if blank.is_err() {
+        assert_eq!(document.relations[&id], stored);
+    }
+    assert!(
+        trimmed && blank.is_err(),
+        "native relation stored {:?} and accepted a blank label={}",
+        stored.label,
+        blank.is_ok()
+    );
+}
+
+#[test]
+fn an_exact_relation_can_change_meaning_and_be_removed_without_touching_endpoints() {
+    let mut document = workspace();
+    let original_panels = document.panels.clone();
+    let id = RelationId::new("edited-connection").unwrap();
+    let original = Relation {
+        kind: RelationKind::Context,
+        ..relation("agent", "editor")
+    };
+    apply(
+        &mut document,
+        vec![Operation::AddRelation {
+            id: id.clone(),
+            relation: original.clone(),
+        }],
+    )
+    .unwrap();
+    let edited = Relation {
+        kind: RelationKind::Use,
+        label: Some("Mine".into()),
+        ..original.clone()
+    };
+    apply(
+        &mut document,
+        vec![Operation::CompareRelation {
+            id: id.clone(),
+            expected: Some(Box::new(original.clone())),
+            replacement: Some(Box::new(edited.clone())),
+        }],
+    )
+    .unwrap();
+    assert_eq!(document.relations[&id], edited);
+    apply(
+        &mut document,
+        vec![Operation::CompareRelation {
+            id: id.clone(),
+            expected: Some(Box::new(original)),
+            replacement: None,
+        }],
+    )
+    .unwrap();
+    assert_eq!(document.relations[&id], edited);
+    apply(
+        &mut document,
+        vec![Operation::CompareRelation {
+            id,
+            expected: Some(Box::new(edited)),
+            replacement: None,
+        }],
+    )
+    .unwrap();
+    assert!(document.relations.is_empty());
+    assert_eq!(document.panels, original_panels);
+}
