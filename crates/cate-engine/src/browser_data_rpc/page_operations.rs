@@ -24,6 +24,10 @@ use tokio::sync::{Notify, oneshot};
 const MAX_PENDING: usize = 64;
 /// How long a caller waits for the driving client's report.
 pub(crate) const REPORT_DEADLINE: Duration = Duration::from_secs(10);
+/// After a driver let a delivered operation time out, a new operation it does
+/// not take within this window fails at once instead of waiting a full report
+/// deadline, as the legacy one-second refusal did.
+const STALLED_DELIVERY_DEADLINE: Duration = Duration::from_millis(500);
 
 type Reply = oneshot::Sender<Result<(), Refusal>>;
 
@@ -41,6 +45,8 @@ struct Driver {
     owner: Weak<()>,
     pages: Vec<DrivenPage>,
     wake: Arc<Notify>,
+    /// A delivered operation timed out and no report has arrived since.
+    stalled: bool,
 }
 
 struct Pending {
@@ -120,6 +126,7 @@ impl PageOperationRouter {
             }
             let owner = driver.owner.clone();
             let wake = driver.wake.clone();
+            let stalled = driver.stalled;
             let id = router.next.checked_add(1).ok_or(Refusal::Refused)?;
             router.next = id;
             let (reply, receiver) = oneshot::channel();
@@ -133,18 +140,52 @@ impl PageOperationRouter {
                 },
             );
             wake.notify_one();
-            (id, receiver)
+            (id, receiver, stalled)
         };
-        let (id, receiver) = receiver;
-        let result = tokio::time::timeout(REPORT_DEADLINE, receiver).await;
+        let (id, mut receiver, stalled) = receiver;
+        // A caller that stops waiting withdraws its operation, so an abandoned
+        // action never reaches the renderer ahead of a live successor.
+        let _withdraw = Withdraw(self, id);
+        let deadline = tokio::time::Instant::now() + REPORT_DEADLINE;
+        let result = match stalled {
+            true => match tokio::time::timeout(STALLED_DELIVERY_DEADLINE, &mut receiver).await {
+                Ok(reply) => Some(reply),
+                Err(_) if !self.delivered(id) => None,
+                Err(_) => tokio::time::timeout_at(deadline, receiver).await.ok(),
+            },
+            false => tokio::time::timeout_at(deadline, receiver).await.ok(),
+        };
+        if let Ok(mut router) = self.0.lock()
+            && let Some(pending) = router.pending.remove(&id)
+            && pending.delivered
+            && result.is_none()
+            && let Some(driver) = router
+                .drivers
+                .iter_mut()
+                .find(|driver| driver.owner.ptr_eq(&pending.owner))
+        {
+            driver.stalled = true;
+        }
+        match result {
+            Some(Ok(result)) => result,
+            Some(Err(_)) => Err(Refusal::NoDriver),
+            None => Err(Refusal::Timeout),
+        }
+    }
+
+    fn withdraw(&self, id: u64) {
         if let Ok(mut router) = self.0.lock() {
             router.pending.remove(&id);
         }
-        match result {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(Refusal::NoDriver),
-            Err(_) => Err(Refusal::Timeout),
-        }
+    }
+
+    fn delivered(&self, id: u64) -> bool {
+        self.0.lock().is_ok_and(|router| {
+            router
+                .pending
+                .get(&id)
+                .is_some_and(|pending| pending.delivered)
+        })
     }
 
     /// Record `owner`'s declaration and wait for an operation for one of its
@@ -186,6 +227,7 @@ impl PageOperationRouter {
                         owner: weak.clone(),
                         pages: declared.pages,
                         wake: wake.clone(),
+                        stalled: false,
                     });
                     wake
                 }
@@ -249,6 +291,13 @@ impl PageOperationRouter {
             .pending
             .remove(&report.id)
             .expect("checked operation");
+        if let Some(driver) = router
+            .drivers
+            .iter_mut()
+            .find(|driver| driver.owner.ptr_eq(&weak))
+        {
+            driver.stalled = false;
+        }
         let page = &pending.operation.page;
         let result = match router.driver_of(&page.panel, page.tab) {
             Some((driver, _)) if !driver.owner.ptr_eq(&weak) => Err(Refusal::LeaseMoved),
@@ -277,6 +326,14 @@ impl PageOperationRouter {
         self.0
             .lock()
             .map_err(|_| rpc_error(RpcErrorCode::Internal, "browser page operations failed"))
+    }
+}
+
+struct Withdraw<'a>(&'a PageOperationRouter, u64);
+
+impl Drop for Withdraw<'_> {
+    fn drop(&mut self) {
+        self.0.withdraw(self.1);
     }
 }
 
