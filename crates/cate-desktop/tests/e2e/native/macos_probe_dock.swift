@@ -1112,6 +1112,82 @@ extension MacOSProbeInput {
             }
         }
 
+        if mode == "canvas-move-new-tab" {
+            let (bar, _, _) = try await mountedDragStrip(movingBy: .zero)
+            guard let add = try unique(in: bar, pid: pid, role: kAXButtonRole, label: "New Tab") else {
+                throw ProbeError("the mounted Canvas node did not expose its New Tab button")
+            }
+            try press(add, until: deadline, name: "Canvas node New Tab")
+            func positions() throws -> (CGRect, CGRect)? {
+                guard let mountedBar = try terminalBar(),
+                      let add = try unique(in: mountedBar, pid: pid, role: kAXButtonRole, label: "New Tab"),
+                      let addBounds = screenBounds(add),
+                      let picker = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Open a surface"),
+                      let terminal = try unique(in: picker, pid: pid, role: kAXButtonRole, label: "Terminal"),
+                      let rowBounds = screenBounds(terminal) else { return nil }
+                return (addBounds, rowBounds)
+            }
+            var before: (CGRect, CGRect) = try await waitFor(
+                until: deadline, failure: "New Tab did not mount a terminal choice inside the Canvas node"
+            ) {
+                try positions()
+            }
+            guard let windowBounds = screenBounds(window), let original = CGEvent(source: nil)?.location else {
+                throw ProbeError("the Canvas window or physical pointer was unavailable")
+            }
+            let point = CGPoint(x: windowBounds.minX + 30, y: before.0.midY + 45)
+            let system = AXUIElementCreateSystemWide()
+            try boundMessaging(system)
+            var hit: AXUIElement?
+            try DisplayState().requireInputSession()
+            guard windowBounds.contains(point), point.x < before.0.minX - 40,
+                  CGPreflightPostEventAccess(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                  hit.map({ owns($0, pid: pid) }) == true,
+                  CGWarpMouseCursorPosition(point) == .success else {
+                throw ProbeError("the wheel target was not the owned blank Canvas")
+            }
+            defer {
+                if CGEvent(source: nil).map({ hypot($0.location.x - point.x, $0.location.y - point.y) < 3 }) == true {
+                    _ = CGWarpMouseCursorPosition(original)
+                }
+            }
+            for wheel in 1...2 {
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                      CGEvent(source: nil).map({ hypot($0.location.x - point.x, $0.location.y - point.y) < 3 }) == true,
+                      let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                          wheel1: -44, wheel2: 0, wheel3: 0) else {
+                    throw ProbeError("the owned Canvas lost wheel focus")
+                }
+                event.location = point
+                event.post(tap: .cghidEventTap)
+                let after: (CGRect, CGRect) = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                    failure: "the mounted New Tab picker did not move with its control after wheel \(wheel)"
+                ) {
+                    guard let moved = try positions(), abs(moved.0.minY - before.0.minY) >= 10,
+                          abs((moved.1.minY - moved.0.minY) - (before.1.minY - before.0.minY)) <= 2,
+                          abs((moved.1.minX - moved.0.minX) - (before.1.minX - before.0.minX)) <= 2 else { return nil }
+                    return moved
+                }
+                trace("wheel \(wheel) moved the New Tab control and mounted picker by \(after.0.minY - before.0.minY) points")
+                try await Task.sleep(for: .seconds(1))
+                guard let settled = try positions(), abs(settled.0.minY - after.0.minY) <= 2,
+                      abs(settled.1.minY - after.1.minY) <= 2 else {
+                    throw ProbeError("the New Tab control and picker did not settle during idle")
+                }
+                before = settled
+            }
+            guard try recordedNode()?.rect == sealed.rect else {
+                throw ProbeError("panning a mounted picker changed the saved node rectangle")
+            }
+            try MacOSWindowProbe.printJSON(["relativePositionStayedFixed": true,
+                                           "idlePositionStayedFixed": true, "savedNodeGeometryStayedFixed": true])
+            return
+        }
+
         let zoomPercent: String
         let delta: CGSize
         let expected: CGSize
