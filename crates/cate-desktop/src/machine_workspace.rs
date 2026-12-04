@@ -1,7 +1,7 @@
 use crate::{
     DocumentTransportError, IdleUpdateProgress, IdleUpdateResult, LocalDocumentSession,
     LocalReconnectSession, SshAskpassClient,
-    machine_folders::bounded_machine_output,
+    machine_folders::{bounded_machine_output, machine_error_message},
     machine_install::{MachineBinary, install, release_version},
     ssh_askpass::machine_command,
     workspace_connection::{Control, WorkspaceEndpoint},
@@ -95,6 +95,7 @@ impl MachineWorkspaceEndpoint {
             declaration,
             deadline,
             MACHINE_RUNTIME_MISSING_EXIT,
+            Some(&self.target),
         )
         .await;
         self.report_stop(result, deadline).await
@@ -485,6 +486,7 @@ impl MachineWorkspaceLauncher {
                 declaration.clone(),
                 deadline,
                 MACHINE_ENGINE_MISSING_EXIT,
+                None,
             )
             .await
             {
@@ -582,7 +584,15 @@ impl MachineWorkspaceLauncher {
         declaration: ClientDeclaration,
         deadline: Instant,
     ) -> io::Result<Option<MachineBridge>> {
-        match connect_bridge(command, declaration, deadline, MACHINE_ENGINE_MISSING_EXIT).await {
+        match connect_bridge(
+            command,
+            declaration,
+            deadline,
+            MACHINE_ENGINE_MISSING_EXIT,
+            Some(&self.target),
+        )
+        .await
+        {
             Err(error)
                 if error
                     .get_ref()
@@ -718,6 +728,7 @@ async fn connect_bridge(
     declaration: ClientDeclaration,
     deadline: Instant,
     missing_exit: u8,
+    machine: Option<&MachineTarget>,
 ) -> io::Result<Option<MachineBridge>> {
     if deadline <= Instant::now() {
         return Err(bridge_timeout());
@@ -731,8 +742,26 @@ async fn connect_bridge(
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
+    // Keep the first diagnostics for a failure message and drain the rest so
+    // the remote side never blocks on a full pipe.
+    let diagnostics = child.stderr.take().map(|mut stderr| {
+        tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let mut kept = Vec::new();
+            let mut chunk = [0; 4096];
+            while let Ok(read) = stderr.read(&mut chunk).await {
+                if read == 0 {
+                    break;
+                }
+                let room = MAX_BRIDGE_DIAGNOSTICS.saturating_sub(kept.len());
+                kept.extend_from_slice(&chunk[..read.min(room)]);
+            }
+            kept
+        })
+    });
     let connected = async {
         let stream = bridge_stream(&mut child, deadline).await?;
         NegotiatedConnection::connect_machine(stream, VersionInfo::default(), declaration, deadline)
@@ -761,10 +790,20 @@ async fn connect_bridge(
             if status.code() == Some(i32::from(MACHINE_WORKSPACE_STOPPED_EXIT)) {
                 return Err(io::Error::other(MachineStoppedExit));
             }
-            Err(io::Error::new(
-                error.kind(),
-                format!("machine bridge exited with {status}: {error}"),
-            ))
+            let stderr = match diagnostics {
+                Some(task) => timeout_at(deadline, task)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default(),
+                None => Vec::new(),
+            };
+            let message = machine
+                .and_then(|machine| {
+                    machine_error_message(machine, &String::from_utf8_lossy(&stderr))
+                })
+                .unwrap_or_else(|| format!("machine bridge exited with {status}: {error}"));
+            Err(io::Error::new(error.kind(), message))
         }
         Err(error) => Err(error),
     }
@@ -797,6 +836,7 @@ impl std::error::Error for MachineStoppedExit {}
 /// output) is not part of the framed protocol.
 const BRIDGE_MARK: &[u8] = b"cate-machine-bridge-1\n";
 const MAX_LOGIN_OUTPUT: usize = 64 * 1024;
+const MAX_BRIDGE_DIAGNOSTICS: usize = 16 * 1024;
 
 /// A bridge command that announces [`BRIDGE_MARK`] and then becomes the
 /// engine, with the same arguments `machine_command` would pass.

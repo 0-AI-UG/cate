@@ -184,6 +184,26 @@ pub(crate) fn machine_failure(target: &MachineTarget, stderr: &str) -> Option<St
     })
 }
 
+/// Legacy `machineErrorMessage` in full: a known SSH failure reads as above,
+/// otherwise the last diagnostic line is shown with the machine's name.
+pub(crate) fn machine_error_message(target: &MachineTarget, stderr: &str) -> Option<String> {
+    let MachineTarget::Ssh(ssh) = target else {
+        return None;
+    };
+    machine_failure(target, stderr).or_else(|| {
+        let text = stderr.replace('\0', "");
+        let last = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .last();
+        Some(match last {
+            Some(line) => format!("{}: {line}", ssh.destination),
+            None => format!("The command on {} failed.", ssh.destination),
+        })
+    })
+}
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_BYTES
@@ -244,5 +264,22 @@ mod tests {
             distribution: "Ubuntu".into(),
         };
         assert_eq!(machine_failure(&wsl, "Permission denied"), None);
+        assert_eq!(
+            machine_error_message(
+                &target,
+                "debug1: x\nchannel 0: open failed: administratively prohibited\n"
+            )
+            .unwrap(),
+            "u@box: channel 0: open failed: administratively prohibited"
+        );
+        assert_eq!(
+            machine_error_message(&target, "").unwrap(),
+            "The command on u@box failed."
+        );
+        assert!(
+            machine_error_message(&target, "Permission denied (publickey).")
+                .unwrap()
+                .starts_with("u@box refused the login.")
+        );
     }
 }
