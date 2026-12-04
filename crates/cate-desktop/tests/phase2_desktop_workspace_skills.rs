@@ -174,19 +174,21 @@ async fn run(mode: &str) -> Value {
     assert_eq!(ready["runtime_id"], paths.runtime_id());
     assert_eq!(ready["socket"].as_str(), paths.socket().to_str());
     let mut client = connect(&paths).await;
-    let providers = if mode == "sources" {
-        let source = client
-            .add_skill_source(&SkillSourceSpec {
-                repo: "fixture-owner/one".into(),
-                reference: None,
-                path: None,
-            })
-            .await
-            .unwrap();
-        assert_eq!(source.repo, "fixture-owner/one");
-        Vec::new()
-    } else {
-        install_fixture(&mut client, &workspace).await
+    let providers = match mode {
+        "sources" => {
+            let source = client
+                .add_skill_source(&SkillSourceSpec {
+                    repo: "fixture-owner/one".into(),
+                    reference: None,
+                    path: None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(source.repo, "fixture-owner/one");
+            None
+        }
+        "management" | "tree" => Some(install_fixture(&mut client, &workspace).await),
+        _ => None,
     };
 
     let app = PathBuf::from(
@@ -276,7 +278,7 @@ async fn run(mode: &str) -> Value {
                 .map(|source| source.repo)
                 .collect::<Vec<_>>()
         );
-    } else {
+    } else if let Some(providers) = providers {
         row["typedEmptyBeforeInstallation"] = true.into();
         row["typedRepeatReused"] = true.into();
         row["typedInstalledProviders"] = json!(providers);
@@ -346,4 +348,78 @@ async fn native_workspace_overview_shows_installed_skills_when_its_preference_is
         json!(["Skills", "Claude Code", "cate-cli", "Codex", "cate-cli"]),
         "the enabled workspace overview must render the installed Skills tree: {row}"
     );
+}
+
+#[tokio::test]
+#[ignore = "gap: native-skills-catalog-inline-content"]
+async fn native_skills_catalog_contains_results_inline() {
+    let row = run("inline").await;
+    assert_eq!(row["containsResult"], true);
+    assert_eq!(row["isInDialog"], false);
+}
+
+#[tokio::test]
+#[ignore = "gap: native-skills-catalog-host-header"]
+async fn native_skills_catalog_uses_its_host_header_actions() {
+    let row = run("host-header").await;
+    assert_eq!(row["hostOwnsActions"], true);
+    assert_eq!(row["catalogHasDuplicateHeading"], false);
+}
+
+#[tokio::test]
+#[ignore = "gap: native-skills-catalog-opens-source-settings"]
+async fn native_skills_catalog_gear_closes_catalog_and_opens_source_settings() {
+    let row = run("sources-from-catalog").await;
+    assert_eq!(row["catalogClosedAndSourcesOpened"], true);
+}
+
+#[tokio::test]
+#[ignore = "gap: native-skills-catalog-standalone-dismissal"]
+async fn native_standalone_skills_catalog_fills_the_window_and_dismisses_with_back_or_escape() {
+    let row = run("standalone").await;
+    assert_eq!(row["coveredWindowViaBack"], true);
+    assert_eq!(row["coveredWindowViaEscape"], true);
+}
+
+#[tokio::test]
+#[ignore = "gap: native-skills-catalog-layout-toggle"]
+async fn native_skills_catalog_switches_layouts_without_losing_the_query() {
+    let row = run("layout").await;
+    let list = json!({
+        "toggleCount": 1,
+        "query": "academic-paper",
+        "verticallyStacked": true,
+        "sideBySide": false,
+    });
+    assert_eq!(row["initialList"], list);
+    assert_eq!(
+        row["cards"],
+        json!({
+            "toggleCount": 1,
+            "query": "academic-paper",
+            "verticallyStacked": false,
+            "sideBySide": true,
+        })
+    );
+    assert_eq!(row["restoredList"], list);
+}
+
+#[tokio::test]
+#[ignore = "gap: native-skills-catalog-repository-drilldown"]
+async fn native_skills_catalog_groups_repositories_and_restores_the_filtered_groups() {
+    let row = run("repositories").await;
+    assert_eq!(
+        row["selectedSkills"],
+        json!(["Manage academic-paper", "Manage academic-paper-reviewer"])
+    );
+    assert_eq!(
+        row["repositoriesBefore"],
+        json!([
+            "Browse huggingface/skills",
+            "Browse imbad0202/academic-research-skills",
+            "Browse k-dense-ai/scientific-agent-skills"
+        ])
+    );
+    assert_eq!(row["repositoriesAfter"], row["repositoriesBefore"]);
+    assert_eq!(row["query"], "paper");
 }

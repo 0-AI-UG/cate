@@ -92,6 +92,12 @@ struct WorkspaceSkillsOwnerProbe {
         case "management": return try await management()
         case "sources": return try await sources(root: root)
         case "tree": return try await workspaceTree(root: root)
+        case "inline": return try await inlineCatalog()
+        case "host-header": return try await catalogHostHeader()
+        case "sources-from-catalog": return try await catalogSources()
+        case "standalone": return try await standaloneCatalog()
+        case "layout": return try await catalogLayout()
+        case "repositories": return try await catalogRepositories()
         default: throw SkillsProbeError("unknown Skills test mode")
         }
     }
@@ -100,6 +106,137 @@ struct WorkspaceSkillsOwnerProbe {
         try key(43, flags: .maskCommand) // Settings
         try await type(query, into: "Search settings")
         try await press(name)
+    }
+
+    private func inlineCatalog() async throws -> [String: Any] {
+        try await showSettingsPage("Skills", button: "Skills")
+        let catalog = try await wait(.seconds(5), "mounted Skills content") { self.labelled("Skills catalog") }
+        try await type("cate-cli", into: "Search skills")
+        try await press("Search")
+        let result = try await wait(.seconds(5), "the exact pinned skill") { self.button("Manage cate-cli") }
+        let isInDialog = ([catalog] + ancestors(of: catalog)).contains { element in
+            attribute(element, kAXSubroleAttribute) as? String == kAXDialogSubrole
+                || attribute(element, kAXRoleAttribute) as? String == kAXSheetRole
+        }
+        return ["containsResult": contains(catalog, result), "isInDialog": isInDialog]
+    }
+
+    private func catalogHostHeader() async throws -> [String: Any] {
+        try await showSettingsPage("Skills", button: "Skills")
+        let host = try await wait(.seconds(5), "the Settings host") { self.labelled("Settings") }
+        let catalog = try await wait(.seconds(5), "mounted Skills content") { self.labelled("Skills catalog") }
+        let addSource = try await wait(.seconds(5), "Add a skill source in the host header") {
+            self.button("Add a skill source")
+        }
+        let hostOwnsActions = contains(host, catalog) && contains(host, addSource) && !contains(catalog, addSource)
+        let catalogHasDuplicateHeading = controls().contains { element in
+            attribute(element, kAXRoleAttribute) as? String == kAXHeadingRole
+                && labels(element).contains("Skills") && contains(catalog, element)
+        }
+        return ["hostOwnsActions": hostOwnsActions, "catalogHasDuplicateHeading": catalogHasDuplicateHeading]
+    }
+
+    private func catalogSources() async throws -> [String: Any] {
+        try await showSettingsPage("Skills", button: "Skills")
+        try await press("Skill sources & settings")
+        let _: AXUIElement = try await wait(.seconds(5), "Skill Sources after the catalog closes") {
+            guard self.control("Search skills", role: kAXTextFieldRole) == nil else { return nil }
+            return self.control("GitHub repository", role: kAXTextFieldRole)
+        }
+        return ["catalogClosedAndSourcesOpened": true]
+    }
+
+    private func standaloneCatalog() async throws -> [String: Any] {
+        func open() async throws -> Bool {
+            try key(1, flags: [.maskAlternate, .maskCommand]) // Option-Command-S, Skills
+            let catalog = try await wait(.seconds(5), "the standalone Skills catalog") { self.labelled("Skills catalog") }
+            guard let window = controls().first, let windowFrame = frame(window), let catalogFrame = frame(catalog) else {
+                throw SkillsProbeError("the standalone catalog and its window must have native bounds")
+            }
+            return catalogFrame.width >= windowFrame.width * 0.95 && catalogFrame.height >= windowFrame.height * 0.9
+        }
+        func returnedToWorkspace() async throws {
+            let _: AXUIElement = try await wait(.seconds(5), "Skills to dismiss and return to the workspace") {
+                guard self.labelled("Skills catalog") == nil else { return nil }
+                return self.button("Show Canvas")
+            }
+        }
+        let coveredWindowViaBack = try await open()
+        try await press("Back")
+        try await returnedToWorkspace()
+        let coveredWindowViaEscape = try await open()
+        try key(53, flags: []) // Escape
+        try await returnedToWorkspace()
+        return ["coveredWindowViaBack": coveredWindowViaBack, "coveredWindowViaEscape": coveredWindowViaEscape]
+    }
+
+    private func catalogLayout() async throws -> [String: Any] {
+        try await showSettingsPage("Skills", button: "Skills")
+        let query = "academic-paper"
+        try await type(query, into: "Search skills")
+        try await press("Search")
+        func layout(_ offeredLayout: String) async throws -> [String: Any] {
+            let (control, first, second) = try await wait(.seconds(5), "\(offeredLayout) and the two filtered skills") {
+                guard self.button(offeredLayout) != nil,
+                      let paper = self.button("Manage academic-paper"), let first = self.frame(paper),
+                      let reviewer = self.button("Manage academic-paper-reviewer"), let second = self.frame(reviewer),
+                      let control = self.control("Search skills", role: kAXTextFieldRole) else { return nil as (AXUIElement, CGRect, CGRect)? }
+                return (control, first, second)
+            }
+            let toggles = controls().filter { element in
+                attribute(element, kAXRoleAttribute) as? String == kAXButtonRole
+                    && labels(element).contains { $0 == "Card view" || $0 == "List view" }
+            }
+            let verticallyStacked = abs(first.midX - second.midX) < 12 && abs(first.midY - second.midY) > 12
+            let sideBySide = abs(first.midY - second.midY) < 12 && abs(first.midX - second.midX) > 12
+            return ["toggleCount": toggles.count, "query": attribute(control, kAXValueAttribute) as? String ?? "",
+                    "verticallyStacked": verticallyStacked, "sideBySide": sideBySide]
+        }
+        let initial = try await layout("Card view")
+        try await press("Card view")
+        let cards = try await layout("List view")
+        try await press("List view")
+        let restored = try await layout("Card view")
+        return ["initialList": initial, "cards": cards, "restoredList": restored]
+    }
+
+    private func catalogRepositories() async throws -> [String: Any] {
+        try await showSettingsPage("Skills", button: "Skills")
+        try await type("paper", into: "Search skills")
+        try await press("Search")
+        let _: AXUIElement = try await wait(.seconds(5), "the filtered Skills results") {
+            guard self.button("Manage huggingface-papers") != nil else { return nil }
+            return self.button("Manage academic-paper")
+        }
+        try await press("Repositories")
+        func browseButtons() -> [String] {
+            controls().compactMap { element in
+                guard attribute(element, kAXRoleAttribute) as? String == kAXButtonRole else { return nil }
+                return labels(element).first(where: { $0.hasPrefix("Browse ") })
+            }.sorted()
+        }
+        let academic = "Browse imbad0202/academic-research-skills"
+        let huggingFace = "Browse huggingface/skills"
+        let before = try await wait(.seconds(5), "two distinct repository choices") {
+            let rows = browseButtons()
+            return rows.contains(academic) && rows.contains(huggingFace) ? rows : nil
+        }
+        try await press(academic)
+        let selected = try await wait(.seconds(5), "only the two matching skills from the selected repository") {
+            guard self.button("All repositories") != nil else { return nil as [String]? }
+            let rows = self.controls().compactMap { element -> String? in
+                guard self.attribute(element, kAXRoleAttribute) as? String == kAXButtonRole else { return nil }
+                return self.labels(element).first(where: { $0.hasPrefix("Manage ") })
+            }.sorted()
+            return rows.isEmpty ? nil : rows
+        }
+        try await press("All repositories")
+        let after = try await wait(.seconds(5), "the original repository choices after leaving the selected repository") {
+            let rows = browseButtons()
+            return rows.contains(academic) && rows.contains(huggingFace) ? rows : nil
+        }
+        let query = control("Search skills", role: kAXTextFieldRole).flatMap { attribute($0, kAXValueAttribute) as? String }
+        return ["repositoriesBefore": before, "repositoriesAfter": after, "selectedSkills": selected, "query": query ?? ""]
     }
 
     private func management() async throws -> [String: Any] {
@@ -244,6 +381,27 @@ struct WorkspaceSkillsOwnerProbe {
     }
 
     private func button(_ label: String) -> AXUIElement? { control(label, role: kAXButtonRole) }
+
+    private func labelled(_ label: String) -> AXUIElement? {
+        controls().first { labels($0).contains(label) }
+    }
+
+    private func contains(_ parent: AXUIElement, _ child: AXUIElement) -> Bool {
+        ancestors(of: child).contains { CFEqual($0, parent) }
+    }
+
+    private func ancestors(of child: AXUIElement) -> [AXUIElement] {
+        var current = child
+        var chain: [AXUIElement] = []
+        for _ in 0..<32 {
+            guard let value = attribute(current, kAXParentAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else {
+                break
+            }
+            current = value as! AXUIElement
+            chain.append(current)
+        }
+        return chain
+    }
 
     private func control(_ label: String, role: String) -> AXUIElement? {
         matching(role: role) { $0 == label }
