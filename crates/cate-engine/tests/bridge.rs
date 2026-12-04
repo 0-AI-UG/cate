@@ -311,10 +311,20 @@ fn real_stdio_pipes_forward_admission_and_remote_close_with_stdin_still_open() {
 
 #[test]
 fn machine_installer_streams_a_signed_build_and_bridge_launches_it_only_when_needed() {
+    exercise_machine_installer(false);
+}
+
+#[test]
+#[ignore = "gap: machine-install-live-byte-progress"]
+fn machine_install_reports_partial_bytes_before_the_verified_ready_status() {
+    exercise_machine_installer(true);
+}
+
+fn exercise_machine_installer(expect_partial_progress: bool) {
     use cate_protocol::RpcMethod;
     use cate_transport::machine::{MachineTarget, SshTarget};
     use std::os::unix::fs::PermissionsExt;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     fn machine_command(
         verb: &str,
@@ -413,6 +423,59 @@ fn machine_installer_streams_a_signed_build_and_bridge_launches_it_only_when_nee
         )
         .unwrap();
         let command = || machine_command("install-engine", &config, &root, &manifest.build, &hex);
+
+        if expect_partial_progress {
+            let (mut child, mut input, mut output) = installer(command());
+            header(&mut input, &bytes, &signature).await;
+            assert_eq!(status(&mut output).await["status"], "upload");
+            let mut binary = File::open(&source).await.unwrap();
+            let mut chunk = [0; 64 * 1024];
+            assert!(manifest.binary_size > chunk.len() as u64);
+            binary.read_exact(&mut chunk).await.unwrap();
+            input.write_all(&chunk).await.unwrap();
+            input.flush().await.unwrap();
+            let has_observation = match timeout(Duration::from_millis(300), output.fill_buf()).await
+            {
+                Ok(Ok(slice)) => {
+                    assert!(
+                        !slice.is_empty(),
+                        "the installer exited during an incomplete upload"
+                    );
+                    true
+                }
+                Ok(Err(error)) => panic!("read the partial installer observation: {error}"),
+                Err(_) => false,
+            };
+            let observed = if has_observation {
+                Some(status(&mut output).await)
+            } else {
+                None
+            };
+            assert!(!root.join(&manifest.build).exists());
+            let remaining = tokio::io::copy(&mut binary, &mut input).await.unwrap();
+            assert_eq!(remaining + chunk.len() as u64, manifest.binary_size);
+            drop(input);
+            let ready = status(&mut output).await;
+            assert_eq!(
+                serde_json::from_value::<cate_protocol::MachineInstallStatus>(ready).unwrap(),
+                cate_protocol::MachineInstallStatus::Ready { version: expected }
+            );
+            assert!(child.exited(Duration::from_secs(5)).await.success());
+            assert!(root.join(&manifest.build).is_dir());
+            println!(
+                "verified install transferred {} of {} signed bytes during its first step; partial observation={observed:?}; exact Ready followed the remainder",
+                chunk.len(),
+                manifest.binary_size
+            );
+            assert_eq!(
+                observed
+                    .as_ref()
+                    .and_then(|value| value["received"].as_u64()),
+                Some(chunk.len() as u64),
+                "received byte counts should be observable while a machine installation is still active"
+            );
+            return;
+        }
 
         let (mut child, mut input, _output) = installer(command());
         header(&mut input, &bytes, &[0; 64]).await;
