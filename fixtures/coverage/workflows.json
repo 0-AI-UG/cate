@@ -3295,6 +3295,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/camera/phase2_canvas_performance.rs",
           "test": "ninety_legacy_zoom_samples_project_each_terminal_at_the_requested_scale"
+        },
+        {
+          "source": {
+            "line": 593,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "the_legacy_paced_typing_workload_advances_one_live_editor_revision_per_key"
         }
       ],
       "targets": [],
@@ -23261,6 +23269,22 @@
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/opencode_child.rs",
           "test": "generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel",
           "gap": "legacy-native-opencode-child-edit-linkage"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "authenticated_agent_edit_history_survives_terminal_close_and_restart"
+        },
+        {
+          "source": {
+            "line": 66,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "legacy_agent_edits_keep_reused_tool_ids_in_distinct_turns"
         }
       ],
       "targets": [
@@ -43578,6 +43602,14 @@
           },
           "path": "crates/cate-model/src/canvas/drop.rs",
           "test": "placements_reorder_move_and_split_through_the_document"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "a_native_group_drag_commits_both_selected_nodes_in_one_arrangement"
         }
       ],
       "targets": [
@@ -43959,6 +43991,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 108,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+          "test": "the_node_drag_previews_the_same_grid_cell_it_commits"
         }
       ],
       "targets": [
@@ -46472,6 +46512,14 @@
           },
           "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_client_flows.rs",
           "test": "opening_the_same_filename_in_a_linked_checkout_preserves_the_dirty_primary_buffer"
+        },
+        {
+          "source": {
+            "line": 369,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
+          "test": "retrying_a_failed_save_preserves_the_shared_draft_and_its_revision"
         }
       ],
       "targets": [
@@ -52476,6 +52524,22 @@
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_worktree_create.rs",
           "test": "typed_worktree_form_name_binds_the_selected_base_before_submission",
           "gap": "repository-worktree-form-sanitized-label"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_picker_sources.rs",
+          "test": "refreshing_native_branch_choices_fetches_and_replaces_the_observed_inventory"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_picker_sources.rs",
+          "test": "refreshing_native_branch_choices_fetches_and_replaces_the_observed_inventory"
         }
       ],
       "targets": [
