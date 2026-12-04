@@ -481,6 +481,68 @@ async fn pinned_direct_negotiation_closes_an_over_limit_control_frame_before_adm
 }
 
 #[tokio::test]
+async fn pinned_direct_requires_a_device_hello_and_closes_other_openings() {
+    let runtime = identity();
+    let client = identity();
+    let listener = DirectListener::bind(loopback(), &runtime, &[*client.public_key()]).unwrap();
+    let dialer = DirectDialer::bind(loopback(), &client, *runtime.public_key()).unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut caller: cate_protocol::HelloInfo = VersionInfo::default().into();
+    caller.caller = Some(cate_protocol::CallerToken::from_bytes([7; 32]));
+
+    for (opening, kind, diagnostic) in [
+        (
+            Message::Hello { version: caller },
+            io::ErrorKind::PermissionDenied,
+            "direct workspace hello did not match the authenticated device",
+        ),
+        (
+            Message::Cancel { id: 1 },
+            io::ErrorKind::InvalidData,
+            "expected protocol hello",
+        ),
+    ] {
+        let until = deadline();
+        let rejected_peer = async {
+            let connection = dialer
+                .endpoint
+                .connect(address, "cate.invalid")
+                .unwrap()
+                .await
+                .unwrap();
+            let (send, receive) = connection.open_bi().await.unwrap();
+            let mut writer = FrameWriter::new(send);
+            let mut reader = FrameReader::new(receive);
+            writer.enqueue(&Frame::Control(opening)).unwrap();
+            writer.flush().await.unwrap();
+            let first = timeout_at(until, reader.next_frame()).await.unwrap();
+            let closed = if matches!(first, Ok(Some(Frame::Control(Message::Hello { .. })))) {
+                timeout_at(until, reader.next_frame()).await.unwrap()
+            } else {
+                first
+            };
+            assert!(
+                matches!(closed, Ok(None) | Err(_)),
+                "refused opening delivered a workspace frame: {closed:?}"
+            );
+        };
+        let (accepted, ()) = tokio::join!(
+            listener.accept_session(VersionInfo::default(), until),
+            rejected_peer
+        );
+        let error = accepted
+            .err()
+            .expect("only a device hello can admit a peer");
+        assert_eq!(error.kind(), kind);
+        assert_eq!(error.to_string(), diagnostic);
+    }
+
+    let ((admitted, control), _) = connect_for_liveness(&listener, &dialer, address, &client).await;
+    assert_eq!(control.peer_client(), Some(&declaration(&client)));
+    assert!(admitted.connection.close_reason().is_none());
+}
+
+#[tokio::test]
 async fn pinned_workspace_hello_can_finish_after_the_address_probe_deadline() {
     let runtime = identity();
     let client = identity();
