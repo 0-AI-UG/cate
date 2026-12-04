@@ -508,6 +508,9 @@ fn peer_key(connection: &Connection) -> io::Result<[u8; 44]> {
         })
 }
 
+/// Well inside Quinn's default 30 second idle timeout.
+const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn transport_config(peer_streams: u32, total_streams: u32) -> Arc<TransportConfig> {
     let connection_window = STREAM_WINDOW * total_streams;
     let mut config = TransportConfig::default();
@@ -518,7 +521,10 @@ fn transport_config(peer_streams: u32, total_streams: u32) -> Arc<TransportConfi
         .receive_window(VarInt::from_u32(connection_window))
         .send_window(u64::from(connection_window))
         .datagram_receive_buffer_size(None)
-        .datagram_send_buffer_size(0);
+        .datagram_send_buffer_size(0)
+        // A healthy idle peer answers these, so only a silent one reaches
+        // the idle timeout (legacy Direct keepalive).
+        .keep_alive_interval(Some(KEEP_ALIVE));
     Arc::new(config)
 }
 
