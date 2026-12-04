@@ -1,5 +1,6 @@
 use super::{lifecycle_test::fixture_device, *};
 use crate::native_ui::file_drop::MAX_DROP_FILES;
+use cate_protocol::file_rpc::{CreateEntryRequest, FileEntryKind, MoveEntryRequest};
 use cate_test_support::TestRun;
 use std::{fs, os::unix::fs::symlink, path::Path, time::Duration};
 
@@ -14,6 +15,8 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
         let project = project.canonicalize().unwrap();
         fs::create_dir(project.join("inbox")).unwrap();
         fs::write(project.join("inbox/occupied"), b"keep").unwrap();
+        let movable = b"export const moved = true;\n";
+        fs::write(project.join("a.ts"), movable).unwrap();
         fs::write(dropped.join("occupied"), b"competing").unwrap();
         let bytes = [0, 128, 255, 10];
         fs::write(dropped.join("canvas.bin"), bytes).unwrap();
@@ -151,6 +154,59 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             assert!(!project.join("row.bin").exists());
             assert!(!project.join("inbox/stale").exists());
             assert!(!project.join(".cate/tmp/stale").exists());
+
+            let source_name = FilePath::UnixBytes(b"a.ts".to_vec());
+            let (page, document) = {
+                let shown = snapshots.borrow();
+                let Screen::Workspace {
+                    document: Some(canvas),
+                    files: FilesScreen::Browse(files),
+                    ..
+                } = &shown.screen else {
+                    unreachable!();
+                };
+                let page = files.page.as_ref().unwrap();
+                assert!(page.entries.iter().any(|entry| {
+                    entry.name == source_name && entry.kind == FileEntryKind::File
+                }));
+                (Arc::clone(page), Arc::clone(&canvas.document))
+            };
+            requests
+                .send(Request::Files {
+                    folder: folder.clone(),
+                    intent: FilesIntent::Action(FilesAction::MoveEntry {
+                        kind: FileEntryKind::File,
+                        request: MoveEntryRequest {
+                            source: CreateEntryRequest {
+                                parent: root.clone(),
+                                name: source_name.clone(),
+                            },
+                            destination: CreateEntryRequest {
+                                parent: inbox.clone(),
+                                name: source_name.clone(),
+                            },
+                            observed: None,
+                        },
+                        page,
+                    }),
+                })
+                .await
+                .unwrap();
+            {
+                let shown = snapshots.wait_for(|state| matches!(
+                    &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                        if files.directory == root && files.entry_actions_allowed
+                            && files.page.as_ref().is_some_and(|page| {
+                                page.entries.iter().all(|entry| entry.name != source_name)
+                            }),
+                )).await.unwrap();
+                let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
+                    unreachable!();
+                };
+                assert_eq!(canvas.document, document, "a Files move must leave Canvas and dock panels untouched");
+            }
+            assert_eq!(fs::read(project.join("inbox/a.ts")).unwrap(), movable);
+            assert!(!project.join("a.ts").exists());
 
             requests.send(Request::Files {
                 folder: folder.clone(), intent: FilesIntent::Action(FilesAction::Expand(inbox.clone())),
