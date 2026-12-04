@@ -1,16 +1,16 @@
 #![cfg(unix)]
 
-use cate_desktop::{MachineBootstrap, MachineInstallOutcome};
+use cate_desktop::{MachineBootstrap, MachineFolderBrowser, MachineInstallOutcome};
 use cate_foundation::{
     EngineInstallError, EngineReleaseManifest, SigningKey, VerifiedEngineRelease,
     engine_release_signing_message, sha256_hex_digest, sha256_reader,
 };
-use cate_protocol::VersionInfo;
+use cate_protocol::{EngineMetadataError, VersionInfo};
 use cate_test_support::TestRun;
 use cate_transport::machine::{MachineTarget, SshTarget};
 use std::{
     fs, io,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -26,11 +26,11 @@ fn local_sh_launcher(fixture: &TestRun) -> (MachineBootstrap, PathBuf) {
         r#"#!/bin/sh
 set -eu
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = ssh-fixture ] || exit 2
+base=${0%/*}
 case "$4" in
-    "exec '/bin/sh' '-c' "*) ;;
+    "exec '/bin/sh' '-c' "*|"exec '$base/fixture engine' 'machine-folder'"*) ;;
     *) exit 3 ;;
 esac
-base=${0%/*}
 if [ -f "$base/with-banner" ]; then printf 'fixture login banner\n'; fi
 exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$base/machine home" /bin/sh -c "$4"
 "#,
@@ -127,6 +127,30 @@ async fn the_private_machine_distinguishes_an_absent_build_from_exact_signed_reu
     assert_missing_source(&absent);
     assert!(fs::read_dir(&install).unwrap().next().is_none());
 
+    let other = if tag == "unused-machine-probe" {
+        "another-machine-probe"
+    } else {
+        "unused-machine-probe"
+    };
+    let requested = signed_release(
+        &EngineReleaseManifest {
+            build: other.into(),
+            ..manifest
+        },
+        &signer,
+    );
+    let stale = machine
+        .install(root, &requested, signer.public_key(), &engine, deadline())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        stale
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<EngineMetadataError>()),
+        Some(&EngineMetadataError::Mismatch),
+    );
+    assert!(fs::read_dir(&install).unwrap().next().is_none());
+
     let (installed, outcome) = machine
         .install(root, &exact, signer.public_key(), &engine, deadline())
         .await
@@ -142,18 +166,6 @@ async fn the_private_machine_distinguishes_an_absent_build_from_exact_signed_reu
         .unwrap();
     assert_eq!(reused, (installed.clone(), MachineInstallOutcome::Reused));
 
-    let other = if tag == "unused-machine-probe" {
-        "another-machine-probe"
-    } else {
-        "unused-machine-probe"
-    };
-    let requested = signed_release(
-        &EngineReleaseManifest {
-            build: other.into(),
-            ..manifest
-        },
-        &signer,
-    );
     let different = machine
         .install(
             root,
@@ -177,6 +189,42 @@ async fn the_private_machine_distinguishes_an_absent_build_from_exact_signed_reu
     println!(
         "the absent build requested a transfer, the exact signed build was reused without one, and another build could not reuse it"
     );
+}
+
+#[tokio::test]
+async fn ssh_folder_picker_lists_and_creates_paths_under_the_remote_home() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let (machine, home) = local_sh_launcher(&fixture);
+    let home = home.canonicalize().unwrap();
+    let engine = std::env::var_os("CATE_TEST_ENGINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_cate-engine")));
+    let remote_engine = fixture.root().join("fixture engine");
+    symlink(engine, &remote_engine).unwrap();
+    let browser = MachineFolderBrowser {
+        target: machine.target,
+        launcher: machine.launcher,
+        bootstrap: remote_engine.to_str().unwrap().into(),
+        askpass: None,
+    };
+    for folder in ["b", "a dir", ".hidden"] {
+        fs::create_dir(home.join(folder)).unwrap();
+    }
+    fs::write(home.join("file"), b"").unwrap();
+
+    let listing = browser.list(None, deadline()).await.unwrap();
+    assert_eq!(Path::new(&listing.path), home);
+    assert_eq!(listing.folders, ["a dir", "b", ".hidden"]);
+    assert!(!listing.incomplete);
+    let nested = browser.list(Some("~/b"), deadline()).await.unwrap();
+    assert_eq!(Path::new(&nested.path), home.join("b"));
+    let error = browser.list(Some("nope"), deadline()).await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+
+    let path = "projects/it's new";
+    let created = browser.create(path, deadline()).await.unwrap();
+    assert_eq!(Path::new(&created), home.join(path));
+    assert!(home.join(path).is_dir());
 }
 
 #[tokio::test]
