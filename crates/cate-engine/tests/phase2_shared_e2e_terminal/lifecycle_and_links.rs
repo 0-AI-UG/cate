@@ -117,6 +117,57 @@ async fn existing_terminal_paths_resolve_consistently_from_two_real_history_offs
 }
 
 #[tokio::test]
+async fn live_terminal_links_resolve_parent_and_absolute_paths_inside_the_workspace() {
+    let mut fixture = SharedTerminal::start().await;
+    for directory in ["sub", "x", "abs"] {
+        fs::create_dir(fixture.workspace.join(directory)).unwrap();
+    }
+    fs::write(fixture.workspace.join("x/b.ts"), b"// parent path").unwrap();
+    let absolute = fixture.workspace.join("abs/c.ts");
+    fs::write(&absolute, b"// absolute workspace path").unwrap();
+    let outside = fixture.fixture.root().join("outside.ts");
+    fs::write(&outside, b"// outside workspace").unwrap();
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"root=$(pwd -P); cd sub && printf '%s\\n' '../x/b.ts' \"$root/abs/c.ts\" \"${root%/*}/outside.ts\"; echo LINKS-$((20+3))\r",
+    )
+    .await;
+    let cursor = wait_screen(&mut fixture.a, fixture.a_screen, "LINKS-23").await;
+    let screen = frame_text(
+        fixture
+            .a
+            .session()
+            .screens()
+            .frame(fixture.a_screen)
+            .unwrap(),
+    );
+    assert!(screen.contains("../x/b.ts"));
+    assert!(screen.contains(absolute.canonicalize().unwrap().to_str().unwrap()));
+    assert!(screen.contains(outside.canonicalize().unwrap().to_str().unwrap()));
+
+    for (written, expected) in [
+        ("../x/b.ts".to_owned(), Some("x/b.ts")),
+        (absolute.to_str().unwrap().to_owned(), Some("abs/c.ts")),
+        (outside.to_str().unwrap().to_owned(), None),
+    ] {
+        let request = terminal::TerminalLinkRequest {
+            epoch: cursor.epoch.clone(),
+            terminal: cursor.terminal,
+            path: written,
+        };
+        let resolved = fixture.b.resolve_terminal_link(&request).await.unwrap();
+        assert!(resolved.matches(&request));
+        assert_eq!(
+            resolved.file,
+            expected.map(|path| FilePath::Utf8(path.into()))
+        );
+        assert!(resolved.checkout.is_none());
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
 #[ignore = "gap: terminal-links-lack-row-observation"]
 async fn terminal_links_use_the_observed_text_and_row_counted_from_the_end() {
     use cate_protocol::{Message, Reply, VersionInfo};
