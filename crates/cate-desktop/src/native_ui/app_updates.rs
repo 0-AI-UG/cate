@@ -321,3 +321,79 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
         },
     )))
 }
+
+#[cfg(test)]
+mod legacy_availability_tests {
+    use super::*;
+    use cate_test_support::TestRun;
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+    #[test]
+    #[ignore = "spawned only with a disposable updater configuration root"]
+    fn inspect_private_update_availability_child() {
+        let path = PathBuf::from(std::env::var_os("CATE_UPDATER_FIXTURE_EXECUTABLE").unwrap());
+        let data = PathBuf::from(std::env::var_os("CATE_DESKTOP_DATA_ROOT").unwrap());
+        assert!(path.starts_with(data.parent().unwrap()));
+        assert!(data.is_dir());
+        assert!(load(&path).unwrap().is_none());
+        assert!(!data.join("app-updates").exists());
+    }
+
+    fn assert_updates_are_inactive(executable: &Path, data: &Path) {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .env("CATE_DESKTOP_DATA_ROOT", data)
+            .env("CATE_UPDATER_FIXTURE_EXECUTABLE", executable)
+            .args([
+                "--ignored",
+                "--exact",
+                "native_ui::app_updates::legacy_availability_tests::inspect_private_update_availability_child",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "private updater composition failed: {}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("1 passed;"),
+            "private updater composition did not run the selected assertion"
+        );
+    }
+
+    #[test]
+    fn an_unbundled_executable_does_not_consume_a_feed_setting() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let data = fixture.root().join("data");
+        fs::create_dir(&data).unwrap();
+        let feed = data.join("app-update.json");
+        fs::write(&feed, b"intentionally invalid managed feed").unwrap();
+        fs::set_permissions(&feed, fs::Permissions::from_mode(0o600)).unwrap();
+        let executable = fixture.root().join("bin/cate-desktop");
+        fs::create_dir(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, b"private development layout marker").unwrap();
+
+        assert_updates_are_inactive(&executable, &data);
+        assert_eq!(
+            fs::read(feed).unwrap(),
+            b"intentionally invalid managed feed"
+        );
+    }
+
+    #[test]
+    fn a_bundled_executable_without_a_managed_feed_has_no_update_owner() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let data = fixture.root().join("data");
+        fs::create_dir(&data).unwrap();
+        let executable = fixture
+            .root()
+            .join("installed/Cate.app/Contents/MacOS/cate-desktop");
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, b"private packaged layout marker").unwrap();
+
+        assert_updates_are_inactive(&executable, &data);
+        assert!(!data.join("app-update.json").exists());
+        assert_eq!(fs::read_dir(data).unwrap().count(), 0);
+    }
+}

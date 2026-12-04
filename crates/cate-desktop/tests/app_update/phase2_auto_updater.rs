@@ -550,3 +550,56 @@ int main(void) {
         "postponed restart reused signed 2.1.0-beta.2 stage; kernel spawn refusal restored and relaunched previous app; same signed beta was rejected on rediscovery"
     );
 }
+
+#[tokio::test]
+async fn a_manual_check_during_the_retry_interval_runs_once_without_scheduling_a_second_transfer() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let root = fixture.root().canonicalize().unwrap();
+    let origin = Origin::start(&root).await;
+    let installation = root.join("installation");
+    let records = root.join("records");
+    prepare_private_directory(&installation).unwrap();
+    let installed = installation.join(updater::INSTALLED);
+    let unchanged = signed_app(&installed, "1.0.0", "int main(void) { return 42; }");
+    let (_, key) = keys(&root);
+    let mut updates = controller(
+        &installation,
+        &records,
+        &key,
+        &origin.url,
+        &root.join("transfer"),
+        EngineReleaseChannel::Stable,
+    );
+
+    let failure = updates.step().await.unwrap_err();
+    assert!(failure.to_string().contains("metadata transfer failed"));
+    assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
+    assert_eq!(origin.requests(), ["/feed.json"]);
+    assert!(
+        timeout(Duration::from_millis(80), updates.step())
+            .await
+            .is_err(),
+        "the regular retry interval has not elapsed"
+    );
+    assert_eq!(origin.requests(), ["/feed.json"]);
+
+    assert!(updates.check_now());
+    let manual = timeout(Duration::from_secs(3), updates.step())
+        .await
+        .expect("manual check must interrupt the regular retry interval")
+        .unwrap_err();
+    assert!(manual.to_string().contains("metadata transfer failed"));
+    assert_eq!(origin.requests(), ["/feed.json", "/feed.json"]);
+    assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
+    assert!(
+        timeout(Duration::from_millis(80), updates.step())
+            .await
+            .is_err(),
+        "manual check completion must restore ordinary retry scheduling"
+    );
+    assert_eq!(origin.requests(), ["/feed.json", "/feed.json"]);
+    assert!(updates.take_restart().is_none());
+    assert!(!records.exists());
+    assert!(!installation.join(updater::STAGED).exists());
+    assert_eq!(code_hash(&installed), unchanged);
+}
