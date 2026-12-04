@@ -952,6 +952,16 @@ fn codex_resume_survives_restart_only_for_the_original_worktree() {
         });
 }
 
+#[tokio::test]
+async fn a_failed_codex_resume_spawn_keeps_the_exited_terminal_available_for_retry() {
+    timeout(
+        Duration::from_secs(30),
+        check_restarted_resume(Some("resume-spawn"), false),
+    )
+    .await
+    .expect("disposable Codex resume failure fixture timed out");
+}
+
 async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");
@@ -1081,6 +1091,7 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
         fs::rename(&transcript, &original).unwrap();
         fs::copy(original, transcript).unwrap();
     }
+    let executable = profile.executable.clone();
     let mut runtime = config.start_local_terminals().await.unwrap();
     runtime
         .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
@@ -1093,7 +1104,7 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
     let restored = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0);
     assert_ne!(restored.id.epoch, session.epoch);
     assert_eq!(restored.id.panel, session.panel);
-    if changed.is_some() {
+    if changed.is_some_and(|change| change != "resume-spawn") {
         assert_eq!(restored.state, rpc::SessionState::Idle, "{changed:?}");
         assert!(!restored.can_resume_agent);
         if use_worktree {
@@ -1125,11 +1136,45 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
         };
         reject::<rpc::ResumeAgent>(&mut peer, &stale, RpcErrorCode::Gone).await;
         let source = cursor(&mut peer, restored.terminal.unwrap()).await;
-        let request = rpc::ResumeAgentRequest {
+        let mut request = rpc::ResumeAgentRequest {
             session: restored.id,
             source,
             operation: 1,
         };
+        if changed == Some("resume-spawn") {
+            let original = fs::read(&executable).unwrap();
+            fs::write(
+                &executable,
+                format!(
+                    "#!{}\n",
+                    provider_root.join("missing-interpreter").display()
+                ),
+            )
+            .unwrap();
+            let failed = retry_capacity::<rpc::ResumeAgent>(&mut peer, &request).await;
+            assert_eq!(
+                failed.outcome,
+                rpc::LaunchOutcome::Rejected {
+                    reason: rpc::LaunchRejection::Internal
+                }
+            );
+            let catalog = peer.call::<rpc::Sessions>(&()).await;
+            let [still_exited] = catalog.sessions.as_slice() else {
+                panic!("failed resume must leave exactly the original terminal session");
+            };
+            assert_eq!(still_exited.id, request.session);
+            assert_eq!(still_exited.terminal, Some(request.source.terminal));
+            assert_eq!(still_exited.state, rpc::SessionState::Exited);
+            assert!(still_exited.can_resume_agent);
+            assert!(!provider_root.join("resume-argv").exists());
+            assert_eq!(
+                retry_capacity::<rpc::ResumeAgent>(&mut peer, &request).await,
+                failed
+            );
+            fs::write(&executable, original).unwrap();
+            request.operation += 1;
+            request.source = cursor(&mut peer, request.source.terminal).await;
+        }
         let started = peer.call::<rpc::ResumeAgent>(&request).await;
         assert!(
             matches!(started.outcome, rpc::LaunchOutcome::Started { .. }),
