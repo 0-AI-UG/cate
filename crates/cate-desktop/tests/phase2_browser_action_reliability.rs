@@ -318,3 +318,20 @@ fn signed_browser_protects_a_slot_while_its_main_document_is_loading() {
         "the loading slot should refuse retirement and remain selectable: {output}"
     );
 }
+
+#[test]
+fn signed_closed_select_keeps_distinct_labels_and_values_for_boxless_options() {
+    let output = verify_routed_document(
+        "native-select",
+        "The original combobox reported its received keys and selection sequence.",
+    );
+    let state = native_page_result(&output);
+    assert_eq!(
+        state["options"],
+        serde_json::json!([
+            {"label": "Pick one", "value": "", "hasBox": false},
+            {"label": "Germany", "value": "de", "hasBox": false},
+            {"label": "United States", "value": "us", "hasBox": false},
+        ])
+    );
+}

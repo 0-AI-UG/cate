@@ -115,6 +115,9 @@ document.getElementById('verify').addEventListener('click', event => {
 </select>
 <script>
 const country = document.querySelector('#country');
+const options = Array.from(country.options, option => ({
+  label: option.label, value: option.value, hasBox: option.getClientRects().length > 0,
+}));
 const changes = [];
 const keys = [];
 document.querySelector('#focus').onclick = () => country.focus();
@@ -123,7 +126,7 @@ country.addEventListener('keydown', event => {
   keys.push(event.key);
   if (event.key !== 'Enter') return;
   event.preventDefault();
-  reportFixture({changes, keys, value: country.value, focused: document.activeElement === country}).then(() => {
+  reportFixture({changes, keys, options, value: country.value, focused: document.activeElement === country}).then(() => {
     document.documentElement.classList.add('changed');
   });
 });
