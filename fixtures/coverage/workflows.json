@@ -50206,7 +50206,7 @@
     {
       "id": "src/shells/desktop/ui/panels/terminal/parts/input.test.ts",
       "source_sha256": "77158a9ca28afb8c29f4c7f807a8dbdcc91add0bd1c1b5b8d0322b15ddf9b374",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
@@ -50233,6 +50233,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_keys/phase2_desktop_panels_terminal_input.rs",
           "test": "macos_control_v_stays_a_terminal_byte_while_command_v_selects_clipboard_paste"
+        },
+        {
+          "source": {
+            "line": 29,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_keys.rs",
+          "test": "ctrl_v_pastes_off_mac_keyboards_only"
         }
       ],
       "targets": [
