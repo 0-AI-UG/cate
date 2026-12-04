@@ -891,6 +891,7 @@ async fn serve_mobile_swift_direct_fixture() {
                 let power_off_checked = output.join("direct-app-power-off-checked");
                 let mut foreground_interrupted = false;
                 let mut foreground_retired = false;
+                let mut viewers_created = false;
                 while !stop.is_file() {
                     if writer.is_none() && output.join("direct-app-panel-add").is_file() {
                         let mut peer = local(&config, &host).await;
@@ -1543,6 +1544,59 @@ async fn serve_mobile_swift_direct_fixture() {
                             fs::write(output.join("direct-app-foreground-retired-return"), [])
                                 .unwrap();
                             foreground_retired = true;
+                        }
+                        if foreground_retired
+                            && !viewers_created
+                            && output.join("direct-app-panel-viewers").is_file()
+                        {
+                            fs::write(
+                                workspace.join("mobile-notes.md"),
+                                "# Mobile notes\nRead only on the phone.\n",
+                            )
+                            .unwrap();
+                            let stack = DockId::new("fixture-mobile-viewer-stack").unwrap();
+                            mutate_swift_fixture_panels(
+                                peer,
+                                11,
+                                vec![
+                                    Operation::CreatePanel {
+                                        id: PanelId::new("fixture-mobile-editor").unwrap(),
+                                        panel: Panel {
+                                            kind: PanelKind::Editor,
+                                            title: "mobile-notes.md".into(),
+                                            canvas: None,
+                                            worktree: None,
+                                            fields: [(
+                                                "filePath".to_owned(),
+                                                serde_json::json!({
+                                                    "encoding": "utf8",
+                                                    "path": "mobile-notes.md",
+                                                }),
+                                            )]
+                                            .into(),
+                                        },
+                                        target: PlacementTarget::Window {
+                                            window: WindowId::main(),
+                                            stack: stack.clone(),
+                                        },
+                                    },
+                                    Operation::CreatePanel {
+                                        id: PanelId::new("fixture-mobile-review").unwrap(),
+                                        panel: Panel {
+                                            kind: PanelKind::Review,
+                                            title: "Fixture Review".into(),
+                                            canvas: None,
+                                            worktree: None,
+                                            fields: Default::default(),
+                                        },
+                                        target: PlacementTarget::Tab { stack, index: 1 },
+                                    },
+                                ],
+                                None,
+                            )
+                            .await;
+                            fs::write(output.join("direct-app-panel-viewers-ready"), []).unwrap();
+                            viewers_created = true;
                         }
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;

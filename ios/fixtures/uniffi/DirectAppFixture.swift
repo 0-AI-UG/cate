@@ -608,9 +608,68 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             saved: choice.pairing, store: store, checkpointStore: checkpointStore,
             connections: connections, location: location, worktreeMode: worktreeMode
         )
+        try await verifyPanelViewers(controller: reopened.controller)
         try secrets.write(JSONEncoder().encode(context), account: FixtureContext.account)
         let worktreeResult = worktreeMode ? " filtered panels by an admitted Git worktree and retired stale worktree selections," : ""
-        return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, and reconnected on scene activation without reviving a retired scene"
+        return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, reconnected on scene activation without reviving a retired scene, registered a fixture push target with the runtime, read an Editor file read only, and opened agent edit Review"
+    }
+
+    /// A synthetic APNs target in an isolated Keychain service. The runtime
+    /// stores the registration; nothing is delivered through Apple.
+    @MainActor
+    private final class FixturePushTokens: PushTokenSource {
+        let state: PushTokenState
+        init(key: String) {
+            state = .ready(target: "apns:sandbox:" + String(repeating: "c4", count: 32), key: key)
+        }
+        func request() {}
+    }
+
+    private func verifyPanelViewers(controller: DirectWorkspaceController) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(25))
+        let view = controller.view!
+        let keys = try PushKeyStore(service: "dev.cate.mobile-fixture.push-registration")
+        defer { try? keys.remove() }
+        let key = try keys.loadOrCreate().withUnsafeBytes { Data($0) }.base64EncodedString()
+        controller.pushTokens = FixturePushTokens(key: key)
+        try await wait(until: deadline, "register the fixture push target and show Cate Connect off") {
+            self.find("direct-notification-status", in: view)?.accessibilityValue
+                == "apple=ready runtime=registered connect=off"
+        }
+
+        try Data().write(to: cacheFile("direct-app-panel-viewers"), options: .atomic)
+        let ready = try cacheFile("direct-app-panel-viewers-ready")
+        try await wait(until: deadline, "show the Editor and Review panels the runtime added") {
+            FileManager.default.fileExists(atPath: ready.path)
+                && self.find("direct-panel-fixture-mobile-editor", in: view) is UITableViewCell
+                && self.find("direct-panel-fixture-mobile-review", in: view) is UITableViewCell
+        }
+        func openPanel(_ panel: String, until shown: @escaping (UIView) -> Bool, _ requirement: String) async throws {
+            guard let row = find("direct-panel-\(panel)", in: view) as? UITableViewCell else {
+                throw FixtureFailure.requirement("find the \(panel) row")
+            }
+            try require(row.accessibilityActivate(), "open \(panel) from the panel list")
+            try await wait(until: deadline, requirement) {
+                guard let presented = controller.presentedViewController?.view else { return false }
+                return shown(presented)
+            }
+            guard let presented = controller.presentedViewController,
+                  let presentation = presented.presentationController else {
+                throw FixtureFailure.requirement("present \(panel) over the workspace")
+            }
+            controller.dismiss(animated: false)
+            controller.presentationControllerDidDismiss(presentation)
+        }
+        try await openPanel("fixture-mobile-editor", until: { presented in
+            (self.find("direct-file-status", in: presented)?.accessibilityValue == "text")
+                && (self.find("direct-file-text", in: presented) as? UITextView)?.text
+                    == "# Mobile notes\nRead only on the phone.\n"
+                && (self.find("direct-file-text", in: presented) as? UITextView)?.isEditable == false
+        }, "read the Editor panel's exact file read only")
+        try await openPanel("fixture-mobile-review", until: { presented in
+            let status = self.find("direct-review-status", in: presented) as? UILabel
+            return status?.accessibilityValue == "ready" && status?.text == "No agent edits recorded yet."
+        }, "open Review with the runtime's empty edit history")
     }
 
     private func verifyBrowserEntrypoint(in view: UIView) async throws -> String {

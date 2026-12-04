@@ -21,7 +21,8 @@ wait_for_direct_app_result() {
                 direct-app-conversation-withdraw-check \
                 direct-app-conversation-interrupt-check \
                 direct-app-conversation-remove direct-app-resume-start direct-app-resume-exit direct-app-resume-check \
-                direct-app-foreground-backgrounded direct-app-foreground-retired-backgrounded; do
+                direct-app-foreground-backgrounded direct-app-foreground-retired-backgrounded \
+                direct-app-panel-viewers; do
                 if [[ -f "$cache/$signal" && ! -f "$transport_fixture/$signal" ]]; then
                     touch "$transport_fixture/$signal"
                     case "$signal" in
@@ -34,7 +35,8 @@ wait_for_direct_app_result() {
             for signal in direct-app-peer-presence-published direct-app-reapproved direct-app-conversation-ready direct-app-conversation-queue-checked \
                 direct-app-conversation-edit-checked direct-app-conversation-withdraw-checked direct-app-conversation-interrupt-checked direct-app-resume-checked \
                 direct-app-power-timed-checked direct-app-power-off-checked \
-                direct-app-relation-create-checked direct-app-relation-edit-checked direct-app-relation-removal-checked; do
+                direct-app-relation-create-checked direct-app-relation-edit-checked direct-app-relation-removal-checked \
+                direct-app-panel-viewers-ready; do
                 if [[ -f "$transport_fixture/$signal" && ! -f "$cache/$signal" ]]; then
                     touch "$cache/$signal"
                     case "$signal" in
@@ -163,6 +165,7 @@ PLIST
         "$root/ios/App/DeviceIdentityStore.swift" "$root/ios/App/DirectEnrollmentOwner.swift" \
         "$root/ios/App/DirectEnrollmentController.swift" "$root/ios/App/DirectAppComposition.swift" \
         "$root/ios/App/DirectWelcomeController.swift" "$root/ios/Shared/PushKey.swift" \
+        "$root/ios/App/WorkspacePanelViewers.swift" "$root/ios/App/PushRegistration.swift" \
         "$root/ios/Notifications/NotificationService.swift" \
         "$fixture/DirectAppFixture.swift" "$library" -o "$app/CateMobileDirect"
     cat > "$app/Info.plist" <<'PLIST'
