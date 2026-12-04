@@ -36,6 +36,136 @@ async fn replace(peer: &mut Peer, head: &text::Head, original: &str, updated: &s
     )
 }
 
+fn prepare_save(head: &text::Head, operation: u64) -> text::PrepareSave {
+    text::PrepareSave {
+        recreate: false,
+        create_parents: false,
+        destination: None,
+        overwrite: None,
+        buffer: head.buffer,
+        operation,
+        expected: head.version.clone(),
+        baseline: head.baseline,
+    }
+}
+
+async fn save(peer: &mut Peer, head: &text::Head, operation: u64) -> text::Head {
+    let prepared = output::<rpc::PrepareTextSave>(
+        peer.call::<rpc::PrepareTextSave>(&prepare_save(head, operation))
+            .await,
+    );
+    assert_eq!(prepared.status, text::SaveStatus::Pending);
+    let saved = output::<rpc::SaveText>(
+        peer.call::<rpc::SaveText>(&text::Save {
+            buffer: head.buffer,
+            operation,
+        })
+        .await,
+    );
+    assert_eq!(saved.info.status, text::SaveStatus::Saved);
+    assert!(!saved.head.dirty);
+    saved.head
+}
+
+#[test]
+fn two_admitted_editors_share_one_buffer_and_observe_the_peers_save() {
+    use cate_protocol::document_rpc;
+
+    run(async {
+        let (_fixture, config) = config();
+        let file = config.runtime.workspace().join("a.ts");
+        fs::write(&file, "one").unwrap();
+        let (stop, task) = start(&config).await;
+        let mut a = Peer::open(&config, Some(44), false).await;
+        let mut b = Peer::open(&config, Some(45), false).await;
+        let clean = open(&mut a, "a.ts").await;
+        assert!(!clean.dirty);
+        assert_eq!(open(&mut b, "a.ts").await, clean);
+
+        let dirty = replace(&mut a, &clean, "one", "two").await;
+        assert!(dirty.dirty);
+        let buffer = text::Buffer {
+            buffer: dirty.buffer,
+        };
+        assert_eq!(
+            output::<rpc::TextHead>(b.call::<rpc::TextHead>(&buffer).await),
+            dirty
+        );
+        let cate_protocol::DocumentRpcResult::Value(snapshot) =
+            output::<document_rpc::Snapshot>(b.call::<document_rpc::Snapshot>(&()).await)
+        else {
+            panic!("the admitted peer should see a workspace snapshot")
+        };
+        let catalog = output::<rpc::ListText>(
+            b.call::<rpc::ListText>(&text::List {
+                epoch: snapshot.epoch,
+                after: None,
+            })
+            .await,
+        );
+        let [entry] = catalog.entries.as_slice() else {
+            panic!("expected one shared buffer")
+        };
+        assert_eq!(entry.buffer, dirty.buffer);
+        assert_eq!(entry.path, path("a.ts"));
+        assert!(entry.dirty);
+
+        let saved = save(&mut b, &dirty, 1).await;
+        assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+        assert_eq!(
+            output::<rpc::TextHead>(a.call::<rpc::TextHead>(&buffer).await),
+            saved
+        );
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
+fn an_external_edit_refuses_save_and_merges_with_the_unsaved_draft() {
+    run(async {
+        let (_fixture, config) = config();
+        let file = config.runtime.workspace().join("c.txt");
+        let original = "a\nb\nc\n";
+        let external = "a\nb\nC\n";
+        fs::write(&file, original).unwrap();
+        let (stop, task) = start(&config).await;
+        let mut peer = Peer::open(&config, Some(44), false).await;
+        let clean = open(&mut peer, "c.txt").await;
+        let dirty = replace(&mut peer, &clean, original, "A\nb\nc\n").await;
+        fs::write(&file, external).unwrap();
+        rejected(
+            peer.call::<rpc::PrepareTextSave>(&prepare_save(&dirty, 1))
+                .await,
+            RpcErrorCode::Conflict,
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), external);
+        let buffer = text::Buffer {
+            buffer: dirty.buffer,
+        };
+        let conflict = output::<rpc::RefreshText>(peer.call::<rpc::RefreshText>(&buffer).await);
+        let observed = conflict
+            .external
+            .expect("the external edit must be observed");
+        assert!(conflict.dirty);
+        let merged = output::<rpc::ResolveText>(
+            peer.call::<rpc::ResolveText>(&text::Resolve {
+                buffer: dirty.buffer,
+                expected: conflict.version,
+                external: observed,
+                resolution: text::Resolution::ThreeWayMerge,
+            })
+            .await,
+        );
+        assert!(merged.dirty && merged.external.is_none());
+        assert_eq!(fs::read_to_string(&file).unwrap(), external);
+        save(&mut peer, &merged, 2).await;
+        assert_eq!(fs::read_to_string(&file).unwrap(), "A\nb\nC\n");
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
 fn rename(old: &str, new: &str) -> rpc::RenameEntryRequest {
     rpc::RenameEntryRequest {
         parent: path("."),
