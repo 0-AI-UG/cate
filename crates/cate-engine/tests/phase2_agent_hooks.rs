@@ -1639,3 +1639,122 @@ exec /bin/cat
     .await
     .expect("disposable hook setup and retry did not finish");
 }
+
+#[tokio::test]
+async fn scoped_hook_modes_preserve_other_providers_and_remove_only_the_auto_override() {
+    timeout(Duration::from_secs(12), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+
+        async fn connect(config: &EngineConfig) -> ActivityPeer {
+            let stream = connect_local(&config.runtime.socket()).await.unwrap();
+            let (read, write) = NegotiatedConnection::connect_client(
+                stream,
+                VersionInfo::default(),
+                ClientDeclaration {
+                    public_key: vec![111],
+                    name: "Scoped agent hook modes fixture".into(),
+                    features: vec![],
+                },
+                Instant::now() + Duration::from_secs(4),
+            )
+            .await
+            .unwrap()
+            .into_parts();
+            ActivityPeer {
+                read,
+                write,
+                next_request: 1,
+            }
+        }
+
+        let runtime = config.start_local_terminals().await.unwrap();
+        let trust = runtime.trust();
+        trust
+            .change(TrustChange {
+                expected: trust.current().cursor,
+                trusted: true,
+            })
+            .await
+            .unwrap();
+        drop(trust);
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = connect(&config).await;
+        let initial = peer.request::<agent::HookPolicy>(&()).await;
+        assert!(initial.overrides.is_empty());
+
+        let codex = peer
+            .request::<agent::SetHookMode>(&HookModeChange {
+                expected: initial.cursor,
+                provider: AgentProvider::Codex,
+                mode: AgentHookMode::Off,
+            })
+            .await;
+        assert_eq!(
+            codex.overrides,
+            BTreeMap::from([(AgentProvider::Codex, AgentHookMode::Off)])
+        );
+        let both = peer
+            .request::<agent::SetHookMode>(&HookModeChange {
+                expected: codex.cursor.clone(),
+                provider: AgentProvider::ClaudeCode,
+                mode: AgentHookMode::On,
+            })
+            .await;
+        assert_eq!(
+            both.overrides,
+            BTreeMap::from([
+                (AgentProvider::Codex, AgentHookMode::Off),
+                (AgentProvider::ClaudeCode, AgentHookMode::On),
+            ])
+        );
+        let remove = HookModeChange {
+            expected: both.cursor.clone(),
+            provider: AgentProvider::Codex,
+            mode: AgentHookMode::Auto,
+        };
+        let stale = HookModeChange {
+            expected: codex.cursor,
+            ..remove.clone()
+        };
+        let stale_reply = rpc_reply::<agent::SetHookMode>(
+            &mut peer.read,
+            &mut peer.write,
+            peer.next_request,
+            &stale,
+        )
+        .await;
+        peer.next_request += 1;
+        assert!(matches!(stale_reply, Reply::Error(error) if error.code == RpcErrorCode::Conflict));
+        assert_eq!(peer.request::<agent::HookPolicy>(&()).await, both);
+
+        let confirmed = peer.request::<agent::SetHookMode>(&remove).await;
+        assert_eq!(
+            confirmed.overrides,
+            BTreeMap::from([(AgentProvider::ClaudeCode, AgentHookMode::On)])
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        let runtime = config.start_local_terminals().await.unwrap();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = connect(&config).await;
+        let restored = peer.request::<agent::HookPolicy>(&()).await;
+        assert_ne!(restored.cursor.epoch, confirmed.cursor.epoch);
+        assert_eq!(restored.overrides, confirmed.overrides);
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    })
+    .await
+    .expect("isolated native hook policy update deadline");
+}
