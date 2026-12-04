@@ -138,6 +138,54 @@ fn editor_save_reports_storage_failure_without_reporting_a_conflict_as_failure()
 }
 
 #[test]
+fn retrying_a_failed_save_preserves_the_shared_draft_and_its_revision() {
+    use cate_client::EditorFailure;
+    use cate_protocol::{RpcError, RpcErrorCode};
+
+    let (mut editor, _) = conflict();
+    editor.open = false;
+    let mut head = editor.head.clone().unwrap();
+    head.external = None;
+    head.dirty = true;
+    let text = "the unsaved shared text";
+    let mut client = idle_client();
+    capture(&mut editor, head.clone(), text);
+    editor.publish_snapshot(&client);
+    let revision = editor.snapshot().edited_through;
+    editor.act(visible_save(&editor, revision, text));
+    let Some(EditorCommand::PrepareSave(first)) = editor.take_save() else {
+        panic!("initial save did not prepare the dirty draft");
+    };
+    editor.receive(EditorResult {
+        command: EditorCommand::PrepareSave(first.clone()),
+        outcome: Err(EditorFailure::Remote(RpcError {
+            code: RpcErrorCode::Internal,
+            message: "disk full".into(),
+        })),
+    });
+    assert!(matches!(
+        editor.next_action(&mut client),
+        Some(EditorCommand::Capture(request)) if request.buffer == first.buffer
+    ));
+    capture(&mut editor, head, text);
+    editor.publish_snapshot(&client);
+    assert_eq!(editor.snapshot().error.as_deref(), Some("disk full"));
+    assert_eq!(editor.snapshot().text.as_deref(), Some(text));
+    assert!(editor.snapshot().dirty);
+    assert!(editor.take_save().is_none());
+
+    editor.act(visible_save(&editor, revision, text));
+    let Some(EditorCommand::PrepareSave(retried)) = editor.take_save() else {
+        panic!("explicit retry did not prepare the retained draft");
+    };
+    assert_eq!(retried.buffer, first.buffer);
+    assert_eq!(retried.operation, first.operation);
+    assert_eq!(retried.expected, first.expected);
+    assert_eq!(retried.baseline, first.baseline);
+    assert!(retried.destination.is_none());
+}
+
+#[test]
 fn recovered_draft_copy_uses_the_retained_buffer_and_an_explicit_destination() {
     use crate::native_ui::editor::EditorAction;
 
