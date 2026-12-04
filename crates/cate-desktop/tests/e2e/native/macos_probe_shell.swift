@@ -14,6 +14,11 @@ extension MacOSProbeInput {
     }
 
     static func verifyShell(pid: Int32, report: URL, workspace: URL) async throws {
+        if let source = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PASSWORD_IMPORT_ROOT"] {
+            try await verifyPasswordImportSettings(pid: pid, workspace: workspace, report: report,
+                                                   source: URL(fileURLWithPath: source, isDirectory: true))
+            return
+        }
         switch ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AGENT_LAUNCHER"] {
         case "1":
             try await verifyEmptyAgentLauncher(pid: pid)
@@ -359,6 +364,66 @@ extension MacOSProbeInput {
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("shell.png"), emitSummary: false,
                           until: deadline, desktop: true, expectedLabels: [])
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private static func verifyPasswordImportSettings(pid: Int32, workspace: URL, report: URL,
+                                                     source: URL) async throws {
+        let csv = try source.appendingPathComponent("chrome-passwords.csv").resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        let fixtureProfile = try source.appendingPathComponent("Default", isDirectory: true).resourceValues(
+            forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard csv.isRegularFile == true, csv.isSymbolicLink != true, (csv.fileSize ?? 0) > 0,
+              fixtureProfile.isDirectory == true, fixtureProfile.isSymbolicLink != true else {
+            throw ProbeError("the password-import witness needs its private synthetic CSV and profile folder")
+        }
+
+        let deadline = ContinuousClock().now.advanced(by: .seconds(25))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
+        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Tools settings", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Passwords", app: app, pid: pid, until: deadline)
+        let page = try await desktopControl("Hide Passwords", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let vault = try passwordFixtureCommand("inspect", workspace: workspace, authority: "http://127.0.0.1:39101")
+        guard vault.count == 0, vault.exactOrigin, vault.otherOriginEmpty else {
+            throw ProbeError("the private runtime did not serve an empty synthetic password fixture")
+        }
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chrome-import-settings.png"),
+                                           emitSummary: false, until: deadline, desktop: true, expectedLabels: [])
+
+        var pending = [page.window]
+        var visited = Set<AXUIElement>()
+        var imports = Set<String>()
+        while let element = pending.popLast() {
+            guard owns(element, pid: pid), visited.insert(element).inserted else { continue }
+            guard visited.count < 4096 else {
+                throw ProbeError("the private Passwords settings tree exceeded its read budget")
+            }
+            let role = attribute(element, kAXRoleAttribute) as? String
+            if (role == kAXButtonRole || role == kAXMenuItemRole),
+               attribute(element, kAXEnabledAttribute) as? Bool == true {
+                for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
+                    if let label = attribute(element, key) as? String, label.lowercased().contains("import") {
+                        imports.insert(label)
+                    }
+                }
+            }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        struct PasswordImportReport: Encodable {
+            let savedPasswordsMounted: Bool
+            let fixtureVaultEmpty: Bool
+            let syntheticCSVPresent: Bool
+            let privateProfilePresent: Bool
+            let enabledImportActions: [String]
+        }
+        try MacOSWindowProbe.printJSON(PasswordImportReport(
+            savedPasswordsMounted: true, fixtureVaultEmpty: true, syntheticCSVPresent: true, privateProfilePresent: true,
+            enabledImportActions: imports.sorted()
+        ))
     }
 
     private struct MenuEntry {

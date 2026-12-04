@@ -2598,7 +2598,7 @@ extension MacOSProbeInput {
         try MacOSWindowProbe.printJSON(evidence)
     }
 
-    private struct PasswordFixtureState: Codable {
+    struct PasswordFixtureState: Codable {
         let count: Int
         let exactOrigin: Bool
         let otherOriginEmpty: Bool
@@ -2608,7 +2608,7 @@ extension MacOSProbeInput {
         let replacementSaved: Bool
     }
 
-    private static func passwordFixtureCommand(_ command: String, workspace: URL,
+    static func passwordFixtureCommand(_ command: String, workspace: URL,
                                                authority: String) throws -> PasswordFixtureState {
         guard let engine = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_ENGINE"] else {
             throw ProbeError("inject the isolated MemoryVault fixture executable")
