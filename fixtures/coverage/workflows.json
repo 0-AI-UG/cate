@@ -31299,6 +31299,22 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
           "test": "a_native_click_reaches_an_opaque_nested_frame_before_and_after_parent_replacement"
+        },
+        {
+          "source": {
+            "line": 121,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "signed_native_file_inputs_keep_their_single_and_multiple_selection_metadata"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "signed_closed_select_keeps_distinct_labels_and_values_for_boxless_options"
         }
       ],
       "targets": [
@@ -36849,6 +36865,14 @@
           },
           "path": "crates/cate-browser/src/routing.rs",
           "test": "a_non_loopback_request_keeps_its_http_authority_and_pins_the_checked_address"
+        },
+        {
+          "source": {
+            "line": 116,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "servo_distinguishes_failed_main_documents_from_a_successful_load"
         }
       ],
       "targets": [
@@ -42601,6 +42625,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 165,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "moving_a_tab_from_a_multi_tab_canvas_node_preserves_the_original_node"
         }
       ],
       "targets": [
@@ -44536,6 +44568,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
           "test": "signed_dock_tab_dropped_on_an_existing_mini_dock_joins_its_node"
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "moving_a_panel_between_canvas_panes_retires_only_the_emptied_source_node"
         }
       ],
       "targets": [
@@ -45787,6 +45827,14 @@
           "path": "crates/cate-desktop/src/native_ui/window_geometry.rs",
           "test": "an_offscreen_oversized_saved_frame_is_restored_with_clamped_dimensions",
           "gap": "native-window-clamp-to-displays"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/detached.rs",
+          "test": "cancelling_a_detached_window_close_leaves_the_close_action_unsubmitted"
         }
       ],
       "targets": [
@@ -57525,6 +57573,14 @@
           },
           "path": "crates/cate-engine/tests/direct_runtime/mobile_workspace.rs",
           "test": "mobile_direct_observes_desktop_and_mobile_browser_navigation_in_order"
+        },
+        {
+          "source": {
+            "line": 86,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_history/mobile_followed_load.rs",
+          "test": "the_native_browser_reports_local_visits_and_does_not_publish_a_followed_redirect"
         }
       ],
       "targets": [
