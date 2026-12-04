@@ -17,6 +17,9 @@ pub struct CuratedSkillSeed {
 pub struct CuratedSkillSeedEntry {
     pub id: String,
     pub name: String,
+    /// Searched by the catalog; not part of a catalog entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub source: SkillSourceSpec,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stars: Option<u32>,
@@ -48,6 +51,10 @@ impl CuratedSkillSeed {
                 || !references.insert((skill.source.repo.as_str(), skill.source.path.as_deref()))
                 || skill.name.trim().is_empty()
                 || !bounded_text(&skill.name, 256)
+                || skill
+                    .description
+                    .as_ref()
+                    .is_some_and(|description| !bounded_text(description, 4096))
                 || skill
                     .updated_at
                     .as_ref()

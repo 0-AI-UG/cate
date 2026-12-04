@@ -362,6 +362,8 @@ fn discovered_candidate(
         entry: CuratedSkillSeedEntry {
             id: format!("{source_id}/{}", slug(&name)),
             name,
+            // Published once, beside the entry.
+            description: None,
             source,
             stars: metadata.map(|metadata| metadata.stargazers_count),
             updated_at: metadata.and_then(|metadata| metadata.pushed_at.clone()),
