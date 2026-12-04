@@ -40,6 +40,8 @@ mod legacy_api_router;
 mod legacy_terminal_session;
 #[path = "trusted_processes/phase2_agent_api.rs"]
 mod phase2_agent_api;
+#[path = "trusted_processes/terminal_panel_contract.rs"]
+mod terminal_panel_contract;
 #[path = "trusted_processes/terminal_scrollback.rs"]
 mod terminal_scrollback;
 
