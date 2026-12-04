@@ -632,3 +632,106 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
             "connected editors must flush before a native prompt and block it when a related disk revision conflicts");
     }).await.expect("connected-editor prompt preflight fixture deadline");
 }
+
+async fn confirmed_relation_workspace()
+-> (TestRun, EngineConfig, cate_engine::LocalRuntime, PanelId) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("p");
+    fs::create_dir(&workspace).unwrap();
+    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+    let runtime = config.start_local_terminals().await.unwrap();
+    let trust = runtime.trust();
+    trust
+        .change(TrustChange {
+            expected: trust.current().cursor,
+            trusted: true,
+        })
+        .await
+        .unwrap();
+    let panel = PanelId::new("relation-context-terminal").unwrap();
+    add_terminal(runtime.document_handle(), &panel, 1).await;
+    attach_browser_to_agent(runtime.document_handle(), &panel, "Docs").await;
+    (fixture, config, runtime, panel)
+}
+
+async fn relation_reply(peer: &mut Peer, request: Message) -> Reply {
+    let id = peer.next;
+    peer.next += 1;
+    peer.write.enqueue(&Frame::Control(request)).unwrap();
+    peer.write.flush().await.unwrap();
+    let Some(Frame::Control(Message::Response {
+        id: observed,
+        reply,
+    })) = timeout(Duration::from_secs(8), peer.read.next_frame())
+        .await
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("the runtime did not return a relation fixture response");
+    };
+    assert_eq!(observed, id);
+    reply
+}
+
+#[tokio::test]
+async fn a_connected_browser_is_not_an_agent_prompt_target() {
+    let (_fixture, config, runtime, terminal_panel) = confirmed_relation_workspace().await;
+    let (shutdown, stopped) = tokio::sync::oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+    let mut peer = connect_owner(&config).await;
+    let sessions = peer.call::<terminal::Sessions>(&()).await;
+    assert_eq!(sessions.sessions.len(), 1);
+    let source = &sessions.sessions[0].id;
+    assert_eq!(source.panel, terminal_panel);
+    let browser = terminal::SessionId {
+        panel: PanelId::new("related-browser").unwrap(),
+        ..source.clone()
+    };
+    let request = agent::ChangePrompt::request(
+        peer.next,
+        &agent::PromptChange {
+            session: browser,
+            expected_revision: 0,
+            action: agent::PromptAction::Enqueue {
+                text: "Fixture prompt".into(),
+            },
+        },
+    )
+    .unwrap();
+    let reply = relation_reply(&mut peer, request).await;
+    assert!(matches!(reply, Reply::Error(error)
+        if error.code == RpcErrorCode::Gone && error.message == "agent prompt queue request rejected"));
+    assert_eq!(peer.call::<terminal::Sessions>(&()).await, sessions);
+    drop(peer);
+    shutdown.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "gap: desktop-relation-context-preview"]
+async fn a_connected_terminal_can_request_the_runtime_context_preview() {
+    let (_fixture, config, runtime, terminal) = confirmed_relation_workspace().await;
+    let (shutdown, stopped) = tokio::sync::oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
+    let mut peer = connect_owner(&config).await;
+    let before = peer
+        .call::<cate_protocol::document_rpc::Snapshot>(&())
+        .await;
+    let request = Message::Request {
+        id: peer.next,
+        method: "agents.previewContext".into(),
+        params: json!({ "panelId": terminal }),
+    };
+    let reply = relation_reply(&mut peer, request).await;
+    let after = peer
+        .call::<cate_protocol::document_rpc::Snapshot>(&())
+        .await;
+    assert_eq!(after, before, "preview must not edit the document");
+    drop(peer);
+    shutdown.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+    assert!(
+        matches!(&reply, Reply::Ok(Value::String(text)) if text.contains("Docs")),
+        "the runtime did not preview the confirmed related Browser: {reply:?}"
+    );
+}
