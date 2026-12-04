@@ -24,8 +24,8 @@ use cate_desktop::DesktopWorkspace;
 use cate_model::{Document, PanelId, PanelKind, Placement, WindowId, WorktreeStatus};
 use cate_protocol::terminal_rpc::ForegroundProgram;
 use gpui_kit::{
-    AnyElement, Context, DragMoveEvent, ElementId, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Render, SharedString, Styled, Window,
+    AnyElement, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window,
     component::{Selectable, Sizable},
     div,
     prelude::*,
@@ -563,6 +563,13 @@ impl WorkspacesView {
         let label = workspace_label(workspace);
         let target = workspace.clone();
         let menu_target = workspace.clone();
+        let dropped = workspace.clone();
+        let selected = !current && self.sidebar_selection.contains(workspace);
+        let drop_line = theme.accent.opacity(0.6);
+        let drag = super::sidebar_selection::WorkspaceDrag {
+            workspace: workspace.clone(),
+            label: super::workspace_name(workspace).to_string(),
+        };
         div()
             .id(("sidebar-workspace", index))
             .role(gpui_kit::Role::Button)
@@ -580,15 +587,25 @@ impl WorkspacesView {
             } else {
                 theme.text_secondary
             })
+            .when(selected, |row| row.bg(theme.accent.opacity(0.18)))
             .when(!current, |row| {
-                row.cursor_pointer()
-                    .hover(|row| row.bg(theme.hover))
-                    .on_click(
-                        cx.listener(move |view, _, _, cx| {
-                            view.switch_workspace(target.clone(), cx)
-                        }),
-                    )
+                row.cursor_pointer().hover(|row| row.bg(theme.hover))
             })
+            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                view.click_workspace_row(target.clone(), event.modifiers(), cx)
+            }))
+            // Rows reorder by dragging while nothing is multi-selected.
+            .when(self.sidebar_selection.len() < 2, |row| {
+                row.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            })
+            .drag_over::<super::sidebar_selection::WorkspaceDrag>(move |row, _, _, _| {
+                row.border_t_2().border_color(drop_line)
+            })
+            .on_drop(cx.listener(
+                move |view, drag: &super::sidebar_selection::WorkspaceDrag, _, cx| {
+                    view.drop_workspace_row(&drag.workspace, &dropped, cx)
+                },
+            ))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |view, event: &MouseDownEvent, _, cx| {

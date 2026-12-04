@@ -47,6 +47,7 @@ mod shell;
 mod shortcuts;
 mod sidebar;
 mod sidebar_menu;
+mod sidebar_selection;
 mod sidebar_settings;
 mod skill_catalog;
 mod skill_sources;
@@ -122,6 +123,15 @@ impl StatefulInteractiveElement for StatefulButton {}
 
 /// How long an in-app notification toast stays (legacy `TOAST_LIFETIME_MS`).
 const TOAST_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Bounces the Dock icon once (`NSInformationalRequest`), as legacy did for
+/// every system notification.
+fn bounce_dock_icon() {
+    if let Some(main_thread) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSApplication::sharedApplication(main_thread)
+            .requestUserAttention(objc2_app_kit::NSRequestUserAttentionType::InformationalRequest);
+    }
+}
 
 fn bind_button_action<T: 'static>(
     button: Button,
@@ -215,7 +225,12 @@ pub(super) fn run() -> io::Result<()> {
     // Paths and links opened with the app arrive before and after launch.
     let (opened_urls, mut opened) = mpsc::unbounded_channel::<Vec<String>>();
     let open_requests = requests.clone();
-    let main_view = Rc::new(RefCell::new(None::<gpui_kit::WeakEntity<WorkspacesView>>));
+    let main_view = Rc::new(RefCell::new(
+        None::<(
+            gpui_kit::AnyWindowHandle,
+            gpui_kit::WeakEntity<WorkspacesView>,
+        )>,
+    ));
     let opened_main_view = main_view.clone();
     let application = gpui_kit::application()
         .with_assets(design::Assets)
@@ -291,7 +306,7 @@ pub(super) fn run() -> io::Result<()> {
                 let opened = open_main_window(first_window, app_update, dev_view, bounds, cx);
                 match opened {
                     Ok((window, view)) => {
-                        *opened_main_view.borrow_mut() = Some(view.downgrade());
+                        *opened_main_view.borrow_mut() = Some((window.into(), view.downgrade()));
                         app_menu::attach_main_window(window, view.downgrade(), cx)
                     }
                     Err(error) => {
@@ -320,17 +335,27 @@ pub(super) fn run() -> io::Result<()> {
                         Some(open_requests::OpenRequest::Folder(path)) => {
                             let _ = open_requests.send(Request::Open(path)).await;
                         }
-                        Some(open_requests::OpenRequest::Join(link)) => {
+                        Some(request) => {
                             // A cold launch delivers before the window opens.
-                            let view = loop {
-                                if let Some(view) = main_view.borrow().clone() {
-                                    break view;
+                            let (window, view) = loop {
+                                if let Some(main) = main_view.borrow().clone() {
+                                    break main;
                                 }
                                 cx.background_executor()
                                     .timer(FIRST_WINDOW_STATE_POLL)
                                     .await;
                             };
-                            let _ = view.update(cx, |view, cx| view.show_join_link(link, cx));
+                            let _ = window.update(cx, |_, window, cx| {
+                                view.update(cx, |view, cx| match request {
+                                    open_requests::OpenRequest::Join(link) => {
+                                        view.show_join_link(link, cx)
+                                    }
+                                    open_requests::OpenRequest::Web(url) => {
+                                        view.open_web_link(url, window, cx)
+                                    }
+                                    open_requests::OpenRequest::Folder(_) => {}
+                                })
+                            });
                         }
                         None => continue,
                     }
@@ -438,6 +463,9 @@ struct WorkspacesView {
     shortcuts_expanded: bool,
     /// The Shortcuts page action recording a chord, with its key intercept.
     recording_shortcut: Option<(&'static str, gpui_kit::Subscription)>,
+    /// The sidebar's multi-selected workspace rows and the last clicked row.
+    sidebar_selection: Vec<DesktopWorkspace>,
+    sidebar_anchor: Option<DesktopWorkspace>,
     share_inputs: Option<workspace_share::ShareInputs>,
     share_copy_task: Option<Task<()>>,
     app_update: Option<app_updates::Controls>,
@@ -735,6 +763,8 @@ impl WorkspacesView {
             sidebar_translucent: false,
             shortcuts_expanded: false,
             recording_shortcut: None,
+            sidebar_selection: Vec::new(),
+            sidebar_anchor: None,
             share_inputs: None,
             share_copy_task: None,
             app_update,
@@ -966,12 +996,19 @@ impl WorkspacesView {
                     .update(cx, |_, window, _| window.is_window_active())
                     .unwrap_or(true)
             });
-            for shown in self
+            let mut posted = false;
+            let shown = self
                 .notifications
                 .deliver_due(now, settings, focused, |notification| {
                     cx.show_system_notification(notification);
-                })
-            {
+                    posted = true;
+                });
+            // Legacy `showOsNotification`: a posted alert also bounces the
+            // Dock icon once.
+            if posted {
+                bounce_dock_icon();
+            }
+            for shown in shown {
                 // Toasts leave on their own after legacy's 8 seconds.
                 cx.spawn(async move |view, cx| {
                     cx.background_executor().timer(TOAST_LIFETIME).await;
@@ -1601,6 +1638,26 @@ impl WorkspacesView {
 
     /// A pairing link opened with the app (legacy `openUrl`): Join Workspace
     /// shows it for the person to confirm; nothing joins on its own.
+    /// A web URL handed to the app (legacy `openUrl`): a Browser panel of
+    /// the shown workspace opens it; without a workspace it goes to the
+    /// system browser, unless it names a loopback address (a runtime's
+    /// machine, D10).
+    fn open_web_link(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Screen::Workspace { folder, .. } = &self.snapshot.screen {
+            let folder = folder.clone();
+            self.show_canvas(&folder, cx);
+            if let Some((shown, canvas)) = &self.canvas
+                && *shown == folder
+            {
+                canvas.update(cx, |canvas, cx| canvas.open_browser(Some(url), window, cx));
+                return;
+            }
+        }
+        if !open_requests::loopback(&url) {
+            cx.open_url(&url);
+        }
+    }
+
     fn show_join_link(&mut self, link: String, cx: &mut Context<Self>) {
         self.join_input = None;
         self.join_prefill = Some(zeroize::Zeroizing::new(link));

@@ -29,6 +29,8 @@ use gpui_kit::{
 pub(super) enum MenuTarget {
     Workspace(DesktopWorkspace),
     Panel(PanelId),
+    /// Two or more selected workspace rows (legacy bulk menu).
+    Selection(usize),
 }
 
 pub(super) struct SidebarMenu {
@@ -54,6 +56,7 @@ enum Item {
     CopyDirectory,
     CloseAllPanels,
     CloseWorkspace,
+    CloseSelected,
     Rename,
     MoveToWindow,
     Close,
@@ -69,6 +72,7 @@ impl Item {
             Self::CopyDirectory => "Copy Working Directory",
             Self::CloseAllPanels => "Close All Panels",
             Self::CloseWorkspace => "Close Workspace",
+            Self::CloseSelected => "Close Selected Workspaces",
             Self::Rename => "Rename",
             Self::MoveToWindow => "Move into New Window",
             Self::Close => "Close",
@@ -120,6 +124,12 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
+        let target = match (target, self.bulk_selection()) {
+            (MenuTarget::Workspace(workspace), Some(selected)) if selected.contains(&workspace) => {
+                MenuTarget::Selection(selected.len())
+            }
+            (target, _) => target,
+        };
         self.sidebar_menu = Some(SidebarMenu {
             target,
             at: event.position,
@@ -163,6 +173,9 @@ impl WorkspacesView {
                 "Workspace Menu",
             ),
             MenuTarget::Panel(_) => (panel_items(), "Panel Menu"),
+            MenuTarget::Selection(_) => {
+                (vec![vec![(Item::CloseSelected, true)]], "Workspaces Menu")
+            }
         };
         let theme = &cx.cate().app;
         let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
@@ -195,11 +208,14 @@ impl WorkspacesView {
                 list = list.child(div().h(px(1.0)).my_1().bg(border));
             }
             for (item, enabled) in group {
-                let label = item.label();
+                let label: gpui_kit::SharedString = match &menu.target {
+                    MenuTarget::Selection(count) => format!("Close {count} Workspaces").into(),
+                    _ => item.label().into(),
+                };
                 let row = div()
-                    .id(label)
+                    .id(item.label())
                     .role(Role::MenuItem)
-                    .aria_label(label)
+                    .aria_label(label.clone())
                     .h(ui_px(ROW_HEIGHT))
                     .px_2()
                     .flex()
@@ -243,6 +259,7 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         match (target, item) {
+            (MenuTarget::Selection(_), _) => self.close_selected_workspaces(cx),
             (MenuTarget::Workspace(workspace), Item::SelectWorkspace) => {
                 self.switch_workspace(workspace.clone(), cx)
             }
@@ -403,7 +420,7 @@ impl WorkspacesView {
 
 /// The workspace to show after closing the shown `closing`: the next one
 /// listed after it, else the one before it.
-fn next_after_close(
+pub(super) fn next_after_close(
     listed: &[DesktopWorkspace],
     closing: &DesktopWorkspace,
 ) -> Option<DesktopWorkspace> {

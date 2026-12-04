@@ -229,6 +229,8 @@ pub(super) enum Request {
         approved: bool,
     },
     SavedWorkspace(DesktopWorkspace, SavedWorkspaceAction),
+    /// The sidebar's workspaces in a new order (a row dragged elsewhere).
+    ReorderWorkspaces(Vec<DesktopWorkspace>),
     ReviewLayout {
         folder: DesktopWorkspace,
         operation: Box<cate_model::Operation>,
@@ -1346,6 +1348,18 @@ impl Owner {
                     }
                     Request::Back if failed_open.take().is_some() => {
                         self.show(Screen::Welcome, None);
+                        continue;
+                    }
+                    Request::ReorderWorkspaces(order) => {
+                        let notice = Self::reorder_history(workspaces, &order)
+                            .await
+                            .err()
+                            .map(|error| error.to_string());
+                        let refreshed = self.refresh_history(workspaces).await;
+                        self.updates.send_modify(|snapshot| {
+                            snapshot.notice =
+                                notice.or_else(|| refreshed.err().map(|error| error.to_string()))
+                        });
                         continue;
                     }
                     Request::SavedWorkspace(workspace, action) => {
@@ -3199,6 +3213,30 @@ impl Owner {
                         client.retry().map_err(io::Error::other)?;
                     }
                 }
+                // The sidebar edits the list while a workspace is shown: another
+                // workspace closes or is forgotten, or the rows move.
+                Some(Request::SavedWorkspace(
+                    workspace,
+                    action @ (SavedWorkspaceAction::Close | SavedWorkspaceAction::Forget),
+                )) if workspace != folder => {
+                    let result = match action {
+                        SavedWorkspaceAction::Forget => workspaces.forget_closed(&workspace).await,
+                        _ => workspaces.history().close(&workspace).await,
+                    };
+                    if let Err(error) =
+                        result.and(self.refresh_history(workspaces).await.map(|()| true))
+                    {
+                        notice = Some(error.to_string());
+                    }
+                }
+                Some(Request::ReorderWorkspaces(order)) => {
+                    if let Err(error) = Self::reorder_history(workspaces, &order)
+                        .await
+                        .and(self.refresh_history(workspaces).await)
+                    {
+                        notice = Some(error.to_string());
+                    }
+                }
                 Some(Request::ReconnectWorkspace(requested)) if requested == folder => {
                     if let Some(client) = connection.client_mut() {
                         client.retry().map_err(io::Error::other)?;
@@ -3787,6 +3825,15 @@ impl Owner {
         if let Some(exports) = self.exports.take() {
             exports.finish().await;
         }
+    }
+
+    /// Stores a new sidebar order; a list that changed meanwhile keeps its
+    /// own order.
+    async fn reorder_history(
+        workspaces: &DesktopWorkspaces,
+        order: &[DesktopWorkspace],
+    ) -> io::Result<()> {
+        workspaces.history().reorder(order).await.map(|_| ())
     }
 
     async fn refresh_history(&self, workspaces: &DesktopWorkspaces) -> io::Result<()> {

@@ -896,7 +896,7 @@ impl WorkspacesView {
                     self.show_settings(&folder, None, cx);
                 }
             }
-        } else {
+        } else if !self.clear_sidebar_selection(cx) {
             return;
         }
         cx.stop_propagation();
