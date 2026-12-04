@@ -251,3 +251,7 @@ fn days_since_epoch(year: i64, month: i64, day: i64) -> Option<i64> {
             - 719_468,
     )
 }
+
+#[cfg(test)]
+#[path = "cursor/phase2_transcript_metadata.rs"]
+mod phase2_transcript_metadata;
