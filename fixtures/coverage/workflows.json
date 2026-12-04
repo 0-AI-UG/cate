@@ -3819,6 +3819,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
           "test": "source_mode_selection_stays_with_its_markdown_editor"
+        },
+        {
+          "source": {
+            "line": 127,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "a_second_native_client_opens_a_different_file_in_the_same_editor_record"
+        },
+        {
+          "source": {
+            "line": 179,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "a_second_native_client_opens_a_different_file_in_the_same_editor_record"
         }
       ],
       "targets": [
@@ -13722,6 +13738,24 @@
           },
           "path": "crates/cate-engine/src/browser_passwords/tests/phase2_browser_native_credentials.rs",
           "test": "a_selected_login_releases_no_secret_for_a_different_or_missing_origin"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_file_paths_use_runtime_owned_urls_on_navigation_and_new_tabs",
+          "gap": "browser-session-runtime-file-navigation"
+        },
+        {
+          "source": {
+            "line": 167,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_file_paths_use_runtime_owned_urls_on_navigation_and_new_tabs",
+          "gap": "browser-session-runtime-file-navigation"
         }
       ],
       "targets": [
@@ -26080,6 +26114,86 @@
           },
           "path": "crates/cate-model/tests/agent_activity.rs",
           "test": "late_hooks_and_native_exit_cannot_resurrect_a_finished_turn"
+        },
+        {
+          "source": {
+            "line": 121,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "authenticated_provider_lifecycles_remain_stable_for_two_consecutive_turns"
+        },
+        {
+          "source": {
+            "line": 141,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "a_deferred_codex_session_start_preserves_the_active_first_turn"
+        },
+        {
+          "source": {
+            "line": 153,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "codex_approved_bash_remains_running_after_pre_tool_use"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "claude_approved_bash_remains_running_after_pre_tool_use"
+        },
+        {
+          "source": {
+            "line": 191,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "ambiguous_bash_permission_checks_stay_silent_until_the_turn_boundary"
+        },
+        {
+          "source": {
+            "line": 211,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "claude_only_notifies_once_a_permission_check_escalates_to_a_human"
+        },
+        {
+          "source": {
+            "line": 223,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "claude_denied_permission_and_failed_tool_reports_resume_silently"
+        },
+        {
+          "source": {
+            "line": 230,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "codex_and_claude_subagent_hooks_cannot_change_parent_readiness"
+        },
+        {
+          "source": {
+            "line": 241,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "a_different_provider_session_cannot_settle_the_current_turn"
+        },
+        {
+          "source": {
+            "line": 250,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
+          "test": "ordinary_provider_tool_checks_do_not_publish_a_human_wait"
         }
       ],
       "targets": [
@@ -27028,6 +27142,14 @@
           "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
           "test": "claude_attachment_only_prompt_supplies_the_file_and_browser_to_the_exact_turn",
           "gap": "claude-attachment-only-prompt-loses-placeholder-and-browser-context"
+        },
+        {
+          "source": {
+            "line": 707,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
+          "test": "each_native_provider_keeps_its_active_turn_running_after_terminal_return"
         }
       ],
       "targets": [
@@ -56702,6 +56824,102 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_file_operations_cannot_mutate_runtime_private_data_via_a_workspace_alias"
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "explicit_workspace_owners_publish_imports_to_primary_nested_and_external_checkouts"
+        },
+        {
+          "source": {
+            "line": 144,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "explicit_workspace_owners_publish_imports_to_primary_nested_and_external_checkouts"
+        },
+        {
+          "source": {
+            "line": 102,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "a_persisted_legacy_grant_file_does_not_expand_native_runtime_authority"
+        },
+        {
+          "source": {
+            "line": 115,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "a_persisted_legacy_grant_file_does_not_expand_native_runtime_authority"
+        },
+        {
+          "source": {
+            "line": 139,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "a_persisted_legacy_grant_file_does_not_expand_native_runtime_authority"
+        },
+        {
+          "source": {
+            "line": 144,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "a_persisted_legacy_grant_file_does_not_expand_native_runtime_authority"
+        },
+        {
+          "source": {
+            "line": 151,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "a_deep_missing_workspace_read_reports_gone_without_creating_any_parents"
+        },
+        {
+          "source": {
+            "line": 205,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "existing_file_below_an_unsearchable_parent_fails_closed_and_recovers_after_permission_restore"
+        },
+        {
+          "source": {
+            "line": 216,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/files/phase2_path_scope.rs",
+          "test": "observed_posix_file_paths_require_the_exact_case_of_the_listed_name"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "managed_worktree_file_reads_bind_owned_checkout_and_bulk_lifetime"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_file_operations_cannot_mutate_runtime_private_data_via_a_workspace_alias"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "downloads_verify_bytes_and_survive_workspace_restart"
         }
       ],
       "targets": [
