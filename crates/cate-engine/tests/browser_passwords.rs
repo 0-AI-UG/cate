@@ -262,3 +262,70 @@ async fn a_runtime_without_a_vault_reports_saved_passwords_unavailable() {
     .await
     .expect("saved password fixture deadline");
 }
+
+#[tokio::test]
+async fn two_matching_saved_logins_are_listed_by_name_without_private_values() {
+    timeout(Duration::from_secs(10), async {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = fixture.root().join("p");
+        fs::create_dir(&workspace).unwrap();
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d"))
+            .unwrap()
+            .with_browser_passwords(Box::new(MemoryVault::default()))
+            .unwrap();
+        let (stop, task) = start(&config).await;
+        let mut page = Peer::connect(&config, Some(11), &["pageDriver"]).await;
+        let mut chooser = Peer::connect(&config, Some(12), &[]).await;
+        let origin = "https://checkout.fixture.test";
+        let proposed = [
+            (origin, "Alice", "synthetic-alpha-value"),
+            (origin, "Bob", "synthetic-beta-value"),
+            (
+                "https://other.fixture.test",
+                "Other",
+                "synthetic-other-value",
+            ),
+        ];
+        for (origin, user, password) in proposed {
+            let Reply::Ok(receipt) = page.call::<rpc::Save>(&draft(origin, user, password)).await
+            else {
+                panic!("the admitted fixture page could not save its synthetic login");
+            };
+            assert!(!receipt.to_string().contains(password));
+            let added = rpc::Save::decode_output(receipt).unwrap();
+            assert_eq!(added.disposition, SaveDisposition::Create);
+            assert_eq!(added.login.username, user);
+        }
+        let Reply::Ok(result) = chooser
+            .call::<rpc::Lookup>(&LoginPage {
+                url: format!("{origin}/choose?session=fixture"),
+            })
+            .await
+        else {
+            panic!("the native chooser could not list saved names");
+        };
+        for (_, _, password) in proposed {
+            assert!(!result.to_string().contains(password));
+        }
+        let options = rpc::Lookup::decode_output(result).unwrap();
+        assert_eq!(
+            options,
+            [
+                SavedLogin {
+                    origin: origin.into(),
+                    username: "Alice".into()
+                },
+                SavedLogin {
+                    origin: origin.into(),
+                    username: "Bob".into()
+                },
+            ]
+        );
+        assert_eq!(chooser.ok::<rpc::List>(&()).await.len(), 3);
+        drop((page, chooser));
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    })
+    .await
+    .expect("native saved login choices did not settle");
+}
