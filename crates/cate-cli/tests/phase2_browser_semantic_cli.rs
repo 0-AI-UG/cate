@@ -53,6 +53,49 @@ fn browser_cli_can_find_and_wait_for_semantic_page_controls() {
 }
 
 #[test]
+#[ignore = "gap: browser-public-role-name-locator"]
+fn browser_find_accepts_role_name_and_exact_selectors() {
+    reaches_terminal_authorization(&[
+        &["find", "--role", "Button", "--name", "save"],
+        &["find", "--name", "saved items"],
+        &["find", "--role", "textbox"],
+        &["find", "--role", "button", "--name", "Save", "--exact"],
+        &["find", "--name", "save", "--exact"],
+    ]);
+}
+
+#[test]
+#[ignore = "gap: browser-public-observation-command"]
+fn browser_snapshot_accepts_an_element_id_to_scope_the_observation() {
+    reaches_terminal_authorization(&[
+        &["snapshot", "5"],
+        &["snapshot", "6"],
+        &["snapshot", "1"],
+        &["snapshot", "10"],
+    ]);
+}
+
+#[test]
+#[ignore = "gap: browser-public-observation-command"]
+fn browser_snapshot_accepts_a_baseline_and_an_optional_screenshot() {
+    reaches_terminal_authorization(&[
+        &["snapshot"],
+        &["snapshot", "--observation-id", "fixture-observation"],
+        &["snapshot", "--screenshot"],
+    ]);
+}
+
+#[test]
+fn an_invalid_browser_scroll_reports_the_argument_problem_without_a_retry_hint() {
+    let error = browser_error(&["scroll"]);
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(
+        error.trim_end().ends_with("scroll (give --dy or --dx)"),
+        "{error}"
+    );
+}
+
+#[test]
 #[ignore = "gap: browser-cli-select-text-with-affixes"]
 fn browser_cli_accepts_a_text_selection_with_exact_adjacent_context() {
     reaches_terminal_authorization(&[
