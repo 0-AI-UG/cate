@@ -1,7 +1,6 @@
 use super::*;
 
 #[test]
-#[ignore = "gap: repository-history-primary-checkout"]
 fn selecting_worktree_changes_preserves_the_primary_history_target() {
     let mut repo = RepositorySession {
         screen: RepositoryScreen::Closed,

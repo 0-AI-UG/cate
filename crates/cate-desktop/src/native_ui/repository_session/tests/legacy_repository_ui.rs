@@ -88,7 +88,6 @@ fn reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh() {
 }
 
 #[test]
-#[ignore = "gap: repository-history-retain-commit-draft"]
 fn inspecting_history_preserves_the_visible_commit_draft() {
     let mut session = RepositorySession {
         screen: RepositoryScreen::Closed,

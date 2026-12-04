@@ -2186,8 +2186,10 @@ impl RepositorySession {
         }
     }
 
+    /// Like legacy, History stays on the repository root while Changes
+    /// selects a linked checkout.
     fn history_checkout(&self) -> Option<&WorktreeRepositorySelection> {
-        self.checkout()
+        None
     }
 
     fn ignoring_whitespace(&self) -> bool {
