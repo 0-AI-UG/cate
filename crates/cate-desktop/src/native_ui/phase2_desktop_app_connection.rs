@@ -258,7 +258,6 @@ fn an_exhausted_formerly_live_connection_displays_its_last_connected_age() {
 }
 
 #[test]
-#[ignore = "gap: workspace-network-dial-wording"]
 fn a_dial_explanation_is_the_main_network_unreachable_message() {
     let explanation = "Cate Connect is unreachable. Check your internet connection.";
     let error = DocumentTransportError::Io(io::Error::new(

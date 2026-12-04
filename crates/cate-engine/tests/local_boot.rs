@@ -232,7 +232,6 @@ fn executable_rotates_an_oversized_runtime_log_before_announcing_readiness() {
 }
 
 #[test]
-#[ignore = "gap: runtime-log-failure-blocks-readiness"]
 fn legacy_runtime_log_sink_failure_does_not_interrupt_startup() {
     run(async {
         let (_fixture, config) = fixture();

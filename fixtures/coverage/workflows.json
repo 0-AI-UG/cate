@@ -9027,8 +9027,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
-          "test": "a_dial_explanation_is_the_main_network_unreachable_message",
-          "gap": "workspace-network-dial-wording"
+          "test": "a_dial_explanation_is_the_main_network_unreachable_message"
         },
         {
           "source": {
@@ -12857,8 +12856,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/local_boot.rs",
-          "test": "legacy_runtime_log_sink_failure_does_not_interrupt_startup",
-          "gap": "runtime-log-failure-blocks-readiness"
+          "test": "legacy_runtime_log_sink_failure_does_not_interrupt_startup"
         },
         {
           "source": {
@@ -20081,8 +20079,41 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
-          "test": "a_same_network_invitation_reports_that_loopback_is_not_reachable_from_another_device",
-          "gap": "pairing-loopback-only-reachability-warning"
+          "test": "a_same_network_invitation_reports_that_loopback_is_not_reachable_from_another_device"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/server/direct/same_network.rs",
+          "test": "a_public_ipv4_interface_means_the_network_keeps_devices_apart"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/server/direct/same_network.rs",
+          "test": "private_and_tailscale_invitations_have_no_problem"
+        },
+        {
+          "source": {
+            "line": 201,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_machine_user_device_is_known_on_the_network_after_its_local_admission",
+          "gap": "pairing-machine-user-device-not-known-on-network"
+        },
+        {
+          "source": {
+            "line": 223,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_pairing_lifetime.rs",
+          "test": "a_local_owner_cannot_issue_an_invitation_without_fresh_acknowledgment",
+          "gap": "pairing-invitation-needs-explicit-acknowledgment"
         }
       ],
       "targets": [
@@ -21088,6 +21119,15 @@
           },
           "path": "crates/cate-transport/src/direct/tests.rs",
           "test": "admitted_direct_session_frees_the_only_pending_slot_while_a_silent_peer_holds_it"
+        },
+        {
+          "source": {
+            "line": 183,
+            "column": 3
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "direct_refuses_a_fifth_pending_admission_from_the_same_address",
+          "gap": "direct-pending-admission-lacks-per-source-limit"
         }
       ],
       "targets": [
@@ -21420,6 +21460,22 @@
           },
           "path": "crates/cate-transport/src/direct/tests.rs",
           "test": "admitted_direct_session_frees_the_only_pending_slot_while_a_silent_peer_holds_it"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/direct/tests.rs",
+          "test": "closing_direct_retires_both_admitted_and_hello_pending_peers"
+        },
+        {
+          "source": {
+            "line": 52,
+            "column": 1
+          },
+          "path": "crates/cate-transport/src/relay/admission/tests.rs",
+          "test": "admitted_relay_session_releases_one_route_slot_and_an_unmatched_peer_holds_it"
         }
       ],
       "targets": [
@@ -67694,6 +67750,15 @@
           },
           "path": "crates/cate-engine/src/repository/worktrees/publication/removal/tests/pull_request_fetch.rs",
           "test": "the_owned_pull_request_checkout_keeps_its_number_in_the_shared_document"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
+          "test": "reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review",
+          "gap": "repository-pr-reopen-queues-another-checkout"
         }
       ],
       "targets": [
@@ -67891,6 +67956,14 @@
           },
           "path": "crates/cate-client/tests/phase2_repository_client_cache.rs",
           "test": "repository_diff_cache_evicts_old_results_under_capacity_without_dropping_the_visible_diff"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-client/tests/phase2_repository_client_cache.rs",
+          "test": "a_repository_inventory_refresh_keeps_the_last_success_until_the_replacement_arrives"
         }
       ],
       "targets": [
