@@ -591,3 +591,38 @@ fn blocked_response_on_one_connection_does_not_block_another_connection() {
         );
     });
 }
+
+#[test]
+fn a_negotiated_rpc_session_rejects_duplicate_method_registration_before_dispatch() {
+    struct Duplicate(AtomicUsize);
+    impl RpcService for Duplicate {
+        fn methods(&self) -> &'static [MethodSpec] {
+            use cate_protocol::{RpcMethod, external_api::Panels};
+            &[Panels::SPEC, Panels::SPEC]
+        }
+
+        async fn call(&self, _: RpcRequest) -> Reply {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Reply::Ok(Value::Null)
+        }
+    }
+
+    run(async {
+        let (client, server) = tokio::io::duplex(16 * 1024);
+        let service = Arc::new(Duplicate(AtomicUsize::new(0)));
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let task = tokio::spawn(async move {
+            NegotiatedConnection::accept(server, VersionInfo::default(), deadline).await
+        });
+        let client = NegotiatedConnection::connect(client, VersionInfo::default(), deadline)
+            .await
+            .unwrap();
+        let server = task.await.unwrap().unwrap();
+        let result = RpcSession::new(server, Admission::ApiCaller, Arc::clone(&service));
+        let error = result.err().expect("second registration must be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("duplicate RPC method"));
+        assert_eq!(service.0.load(Ordering::SeqCst), 0);
+        drop(client);
+    });
+}
