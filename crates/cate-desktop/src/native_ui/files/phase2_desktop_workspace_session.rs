@@ -421,6 +421,81 @@ async fn same_workspace_paste_in_the_source_folder_keeps_original_and_copy() {
 }
 
 #[tokio::test]
+async fn opening_the_second_search_result_uses_its_own_file_and_line() {
+    let alpha = ("alpha.ts", "\n\nexport const registerSearchHandlers = 1;\n");
+    let beta = (
+        "beta.ts",
+        "\n\n\n\nexport const registerSearchHandlers = 2;\n",
+    );
+    let workspace =
+        Workspace::start(&[(alpha.0, alpha.1.as_bytes()), (beta.0, beta.1.as_bytes())]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::Search(Search {
+            query: "registerSearchHandlers".into(),
+            mode: SearchMode::Content,
+            case_sensitive: true,
+            max_matches: 8,
+            scope: None,
+            excludes: Vec::new(),
+            respect_ignore: true,
+        }),
+        &mut generation,
+    );
+    let shown = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let search = shown.search.as_ref().unwrap();
+    assert_eq!(search.error, None);
+    let [first, selected] = search.matches.as_slice() else {
+        panic!("expected exactly two live search results");
+    };
+    assert_ne!(first.path, selected.path);
+    let (name, source, line) = if selected.path == FilePath::UnixBytes(alpha.0.as_bytes().to_vec())
+    {
+        (alpha.0, alpha.1, 3)
+    } else {
+        assert_eq!(
+            selected.path,
+            FilePath::UnixBytes(beta.0.as_bytes().to_vec())
+        );
+        (beta.0, beta.1, 5)
+    };
+    assert_eq!(selected.content.as_ref().unwrap().line, line);
+
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenSearchMatch {
+            search: search.id.unwrap(),
+            index: 1,
+        },
+        &mut generation,
+    );
+    let editor = timeout(Duration::from_secs(8), async {
+        loop {
+            if let FilesScreen::Editor(_, editor) = files.screen()
+                && editor.text.is_some()
+            {
+                break editor;
+            }
+            client.step().await.unwrap();
+            files.reconcile(&mut client);
+        }
+    })
+    .await
+    .expect("the selected Files result did not load");
+    workspace.stop(client).await;
+
+    assert_eq!(editor.title, name);
+    assert_eq!(editor.text.as_deref(), Some(source));
+    assert_eq!(editor.line, Some(line));
+    assert_eq!(editor.initial_file_cursor().unwrap().line, line - 1);
+}
+
+#[tokio::test]
 #[ignore = "gap: files-search-result-cursor-column"]
 async fn opening_a_content_match_places_cursor_at_the_matching_line_and_column() {
     let source = "\n".repeat(41) + "const value = 1\n";
