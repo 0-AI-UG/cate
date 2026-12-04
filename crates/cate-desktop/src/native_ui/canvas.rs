@@ -48,6 +48,7 @@ mod canvas_close;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, page_key};
 mod detached;
 mod dropped_files;
+mod editor_close;
 mod editor_panel;
 mod grid;
 mod layout_history;
@@ -147,6 +148,8 @@ pub(super) struct WorkspaceCanvas {
     /// Review panels' open search fields (client-only, like legacy).
     review_search: BTreeMap<PanelId, review_panel::ReviewSearch>,
     mounted_files: Option<(CanvasFilesMount, AnyView, bool)>,
+    /// The Editor that closes once the save its close prompt started lands.
+    close_after_save: Option<Subscription>,
     browser_traversal: Arc<super::browser_traversal::TraversalControls>,
     browser_favicons: Entity<super::browser_favicons::BrowserFavicons>,
     browser_selection: BTreeMap<PanelId, u64>,
@@ -280,6 +283,7 @@ impl WorkspaceCanvas {
             review_display: Default::default(),
             review_search: BTreeMap::new(),
             mounted_files: None,
+            close_after_save: None,
             browser_traversal: Arc::clone(&document.browser_traversal),
             browser_favicons: cx.new(super::browser_favicons::BrowserFavicons::new),
             browser_selection: BTreeMap::new(),

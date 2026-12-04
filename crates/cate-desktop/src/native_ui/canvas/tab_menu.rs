@@ -301,6 +301,9 @@ impl WorkspaceCanvas {
             })
             .cloned()
             .collect();
+        if self.close_asking_unsaved(&closing, window, cx) {
+            return;
+        }
         let mut running = Vec::new();
         let mut names = Vec::new();
         for panel in &closing {

@@ -407,6 +407,24 @@ impl EditorPane {
         }
     }
 
+    /// Whether closing this editor would lose edits (legacy close guard).
+    pub(super) fn has_unsaved_changes(&self) -> bool {
+        self.unsaved()
+    }
+
+    /// Whether a save this editor started is still in flight.
+    pub(super) fn saving(&self) -> bool {
+        self.snapshot.busy
+    }
+
+    /// Saves before closing; false when the file cannot be saved in place
+    /// now (a conflict, a missing file or a read-only buffer).
+    pub(super) fn save_before_close(&self) -> bool {
+        let can_save = self.can_save() && self.input.is_some();
+        self.save();
+        can_save
+    }
+
     fn recreation(&self) -> Option<&ObservedRecreation> {
         self.snapshot.recreate.as_ref().filter(|_| {
             self.can_edit()

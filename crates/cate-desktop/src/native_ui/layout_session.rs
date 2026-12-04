@@ -284,9 +284,9 @@ pub(super) fn edit_dock(
         .map_err(|_| "The layout change could not be queued.")
 }
 
-/// Removes a live terminal panel, or a canvas panel with everything on it.
-/// The runtime closes a shell at its prompt freely and requires `discard`
-/// while it runs a program.
+/// Removes a live terminal or Editor panel, or a canvas panel with everything
+/// on it. The runtime closes a shell at its prompt freely and requires
+/// `discard` while it runs a program, or for an Editor's unsaved edits.
 pub(super) fn remove_terminal(
     client: Option<&mut LocalReconnectSession>,
     epoch: &EpochId,
@@ -303,7 +303,9 @@ pub(super) fn remove_terminal(
         .ok_or("The workspace document is unavailable.")?
         .visible();
     let removed = match document.panels.get(panel) {
-        Some(record) if record.kind == PanelKind::Terminal => vec![panel.clone()],
+        Some(record) if matches!(record.kind, PanelKind::Terminal | PanelKind::Editor) => {
+            vec![panel.clone()]
+        }
         Some(record) if record.kind == PanelKind::Canvas => {
             let placements = document
                 .placements()
