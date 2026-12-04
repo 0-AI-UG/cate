@@ -246,6 +246,62 @@ async fn closing_then_reopening_files_restores_its_search_at_the_same_workspace_
 }
 
 #[tokio::test]
+async fn files_search_replaces_its_case_option_without_changing_directory_state() {
+    let workspace =
+        Workspace::start(&[("Needle.txt", b"first"), ("needle-other.txt", b"second")]).await;
+    let (mut client, mut files) = workspace.open(false).await;
+    let original = advance(&mut files, &mut client, |view| {
+        view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    let mut generation = 0;
+    let mut observed_id = None;
+    for (case_sensitive, count) in [(false, 2), (true, 1)] {
+        files.browse_action(
+            &mut client,
+            FilesAction::Search(Search {
+                query: "Needle".into(),
+                mode: SearchMode::Path,
+                case_sensitive,
+                max_matches: 8,
+                scope: None,
+                excludes: Vec::new(),
+                respect_ignore: true,
+            }),
+            &mut generation,
+        );
+        let FilesScreen::Browse(pending) = files.screen() else {
+            panic!("a new query or case option must keep the Files view open");
+        };
+        let started = pending.search.as_ref().unwrap();
+        assert!(started.pending && started.matches.is_empty());
+        assert!(started.id.is_some());
+        assert_ne!(started.id, observed_id);
+        observed_id = started.id;
+
+        let complete = advance(&mut files, &mut client, |view| {
+            view.search.as_ref().is_some_and(|search| !search.pending)
+        })
+        .await;
+        let result = complete.search.as_ref().unwrap();
+        assert_eq!(result.id, observed_id);
+        assert_eq!(result.mode, SearchMode::Path);
+        assert_eq!(result.error, None);
+        assert_eq!(result.matches.len(), count);
+        assert!(
+            result
+                .matches
+                .iter()
+                .any(|entry| { entry.path == FilePath::UnixBytes(b"Needle.txt".to_vec()) })
+        );
+        assert_eq!(complete.directory, original.directory);
+        assert_eq!(complete.page, original.page);
+    }
+    assert_eq!(generation, 0, "search delivery does not allocate an editor");
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 async fn the_native_files_match_action_opens_the_workspace_file_at_line_three_column_one() {
     let source = b"\n\nx\n";
     let workspace = Workspace::start(&[("index.ts", source)]).await;
