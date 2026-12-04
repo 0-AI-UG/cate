@@ -1530,6 +1530,9 @@ mod phase2_desktop_panels_agent_cursor;
 #[cfg(test)]
 mod phase2_desktop_panels_page_host;
 
+#[cfg(test)]
+mod phase2_browser_url_errors;
+
 mod driven;
 
 fn selected_url<'a>(state: &'a BrowserPanelState, demand: &BrowserCanvasDemand) -> Option<&'a str> {

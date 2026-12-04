@@ -665,6 +665,9 @@ pub(super) fn typed_address(input: &str) -> Option<url::Url> {
 }
 
 #[cfg(test)]
+mod phase2_browser_url;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cate_model::{Panel, PanelKind};
