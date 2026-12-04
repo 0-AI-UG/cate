@@ -278,3 +278,60 @@ fn skill_catalog_management_discards_inventory_for_the_previous_selection() {
         None
     );
 }
+
+#[test]
+fn a_skill_install_target_is_withdrawn_when_the_workspace_detaches() {
+    let mut catalog = SkillCatalog::default();
+    let id = "cate/fixture";
+    let provider = AgentProvider::Codex;
+    let epoch = EpochId::new("catalog").unwrap();
+    catalog.observe_connection(Some(epoch.clone()));
+    catalog.act(SkillCatalogIntent::Toggle);
+    start(&mut catalog);
+    complete(
+        &mut catalog,
+        Ok(SkillCatalogResponse::Page(page(id, false))),
+    );
+    catalog
+        .mutations
+        .observe(&mut catalog.screen.management, Some(&epoch), true);
+    send(&mut catalog, Action::Manage(id.into()));
+    send(
+        &mut catalog,
+        Action::Provider {
+            id: id.into(),
+            provider,
+        },
+    );
+    catalog.complete(
+        SkillCatalogCommand::Installations(rpc::CatalogInstallationsRequest { id: id.into() }),
+        Ok(SkillCatalogResponse::Installations(
+            rpc::CatalogInstallationsSnapshot {
+                id: id.into(),
+                targets: Vec::new(),
+            },
+        )),
+    );
+    assert_eq!(
+        catalog.screen.managed_installation(id, provider),
+        Some(false)
+    );
+
+    catalog.reconcile(None);
+    assert_eq!(catalog.screen.managed_installation(id, provider), None);
+    send(
+        &mut catalog,
+        Action::Mutate {
+            id: id.into(),
+            provider,
+            operation: MutationOperation::Install,
+            expected: None,
+        },
+    );
+    assert!(catalog.screen.management.busy.is_none());
+    assert!(catalog.screen.mutation_outcome().is_none());
+    assert_eq!(
+        catalog.screen.status(),
+        Some("Waiting for the workspace connection…")
+    );
+}

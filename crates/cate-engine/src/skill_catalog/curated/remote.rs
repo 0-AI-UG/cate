@@ -270,6 +270,19 @@ mod tests {
             .refresh_with(async { CuratedIndex::parse(index) })
             .await;
         assert_eq!(refreshed.status, Status::Refreshed);
+        let all_repositories = || SkillCatalogRequest {
+            query: None,
+            after: None,
+        };
+        let all = catalog.catalog_page(all_repositories()).await.unwrap();
+        assert_eq!(all.skills.len(), 3);
+        assert_eq!(
+            all.skills
+                .iter()
+                .map(|skill| skill.source.as_ref().unwrap().repo.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            ["org/repo", "other/source"].into()
+        );
         let filtered = catalog
             .catalog_page(SkillCatalogRequest {
                 query: Some("ORG/REPO".into()),
@@ -288,6 +301,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("test/first", "org/repo"), ("test/second", "org/repo")]
         );
+        assert_eq!(catalog.catalog_page(all_repositories()).await.unwrap(), all);
     }
 
     #[tokio::test]

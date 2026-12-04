@@ -1592,6 +1592,26 @@ mod tests {
     }
 
     #[test]
+    fn skill_catalog_closes_before_skill_sources_or_when_dismissing_settings() {
+        let catalog = OpenPages {
+            skills: true,
+            ..NONE
+        };
+        assert_eq!(shown_page(None, catalog), Some(SettingsPage::Skills));
+        assert_eq!(
+            page_toggles(catalog, Some(SettingsPage::SkillSources)),
+            [SettingsPage::Skills, SettingsPage::SkillSources]
+        );
+        let sources = OpenPages {
+            skill_sources: true,
+            ..NONE
+        };
+        assert_eq!(shown_page(None, sources), Some(SettingsPage::SkillSources));
+        assert_eq!(page_toggles(catalog, None), [SettingsPage::Skills]);
+        assert_eq!(shown_page(None, NONE), None);
+    }
+
+    #[test]
     fn switching_pages_closes_others_before_opening_the_target() {
         let open = OpenPages {
             skills: true,
