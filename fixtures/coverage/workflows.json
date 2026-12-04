@@ -13707,6 +13707,55 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
+        },
+        {
+          "source": {
+            "line": 175,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_editor_session.rs",
+          "test": "renaming_a_directory_keeps_both_editors_on_the_dirty_child",
+          "gap": "editor-dirty-descendant-rename-follow"
+        },
+        {
+          "source": {
+            "line": 302,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_editor_session.rs",
+          "test": "renaming_a_clean_directory_moves_real_descendants_and_keeps_a_prefix_sibling"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
+        },
+        {
+          "source": {
+            "line": 226,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc"
+        },
+        {
+          "source": {
+            "line": 160,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "save_as_copies_a_dirty_draft_with_an_unavailable_conflict_source"
+        },
+        {
+          "source": {
+            "line": 236,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "managed_worktree_text_open_attaches_to_the_exact_workspace_file"
         }
       ],
       "targets": [
@@ -32165,6 +32214,78 @@
             "column": 3
           },
           "exclusion": "The native GPUI application window renders native views, and has no Electron BrowserWindow web navigation or app-page URL to lock down (docs/rust-rewrite.md#technology-policy)."
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_web_security.rs",
+          "test": "live_workspace_authority_owns_the_canonical_browser_host_profile_and_connector"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/local_workspace/phase2_web_security.rs",
+          "test": "live_workspace_authority_owns_the_canonical_browser_host_profile_and_connector"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/browser/sandbox.rs",
+          "test": "resource_host_policy_confines_reads_to_stages_and_writes_to_the_profile"
+        },
+        {
+          "source": {
+            "line": 55,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_networking.rs",
+          "test": "servo_http_and_websocket_echo_keep_their_origin_through_the_workspace_runtime"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "typed_http_addresses_preserve_explicit_schemes_and_url_components"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_address_input_excludes_ambient_local_file_paths_and_authorities"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs/phase2_browser_url.rs",
+          "test": "browser_web_admission_excludes_internal_and_data_scheme_addresses"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
+          "test": "address_and_reload_shortcuts_are_bound_only_inside_the_browser_panel"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_recovery.rs",
+          "test": "the_signed_browser_reloads_fresh_pixels_at_the_same_tab_and_url"
         }
       ],
       "targets": [
@@ -32467,7 +32588,17 @@
       "status": "pending",
       "owner": "cate-desktop/xtask performance",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_startup_performance.rs",
+          "test": "signed_performance_mode_exposes_the_hud_needed_for_an_independent_reset",
+          "gap": "native-renderer-performance-window-entrypoint"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
