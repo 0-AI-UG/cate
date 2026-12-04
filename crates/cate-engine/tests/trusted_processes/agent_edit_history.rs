@@ -275,12 +275,35 @@ fn reports_agent_edit_fixture() {
                 "kiro-replace",
                 json!(format!("Replaced text in {}", target.display())),
             );
-            let failed = kiro_replacement_report(
+            let failed = [
+                ("kiro-failed-replace", json!({"success": false})),
+                (
+                    "kiro-tool-error",
+                    json!({"success": true, "is_error": true}),
+                ),
+                (
+                    "kiro-tool-failed",
+                    json!({"success": true, "status": "failed"}),
+                ),
+                (
+                    "kiro-tool-declined",
+                    json!({"success": true, "status": "declined"}),
+                ),
+            ]
+            .map(|(tool, response)| kiro_replacement_report(&cwd, &target, tool, response));
+            let outside = kiro_replacement_report(
+                &cwd,
+                &cwd.join("../outside.txt"),
+                "kiro-outside-replace",
+                json!({"success": true}),
+            );
+            let mut sessionless = kiro_replacement_report(
                 &cwd,
                 &target,
-                "kiro-failed-replace",
-                json!({"success":false}),
+                "kiro-sessionless-replace",
+                json!({"success": true}),
             );
+            sessionless.payload.insert("session_id".into(), json!(""));
             let alias = cwd.join("alias.txt");
             let aliased = kiro_replacement_report(
                 &cwd,
@@ -288,7 +311,10 @@ fn reports_agent_edit_fixture() {
                 "kiro-aliased-replace",
                 json!(format!("Replaced text in {}", alias.display())),
             );
-            for report in [&replaced, &replaced, &failed, &aliased] {
+            for report in [&replaced, &replaced, &aliased, &outside, &sessionless]
+                .into_iter()
+                .chain(&failed)
+            {
                 assert!(matches!(
                     caller_terminal::<api::ReportAgentHook>(&mut peer, report).await,
                     Reply::Ok(_)
