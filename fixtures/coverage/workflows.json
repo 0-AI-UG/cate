@@ -484,6 +484,91 @@
           "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_durability.rs",
           "test": "a_second_browser_operation_fails_promptly_while_the_same_driver_stays_unresponsive",
           "gap": "browser-stalled-driver-fast-refusal"
+        },
+        {
+          "source": {
+            "line": 203,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "a_native_click_reaches_an_opaque_nested_frame_before_and_after_parent_replacement"
+        },
+        {
+          "source": {
+            "line": 229,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "a_native_modal_approves_only_its_own_page_note"
+        },
+        {
+          "source": {
+            "line": 288,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "native_input_edits_a_textarea_and_selects_a_replaced_virtual_row"
+        },
+        {
+          "source": {
+            "line": 349,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "a_native_click_reaches_the_target_after_the_sticky_footer_exposes_it"
+        },
+        {
+          "source": {
+            "line": 288,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "native_input_edits_rich_text_before_selecting_a_replaced_virtual_row",
+          "gap": "browser-native-rich-editable-workflow"
+        },
+        {
+          "source": {
+            "line": 355,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
+          "gap": "browser-upload-file-transfer"
+        },
+        {
+          "source": {
+            "line": 368,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
+          "gap": "browser-upload-file-transfer"
+        },
+        {
+          "source": {
+            "line": 381,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
+          "gap": "browser-upload-file-transfer"
+        },
+        {
+          "source": {
+            "line": 401,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
+          "gap": "browser-upload-file-transfer"
+        },
+        {
+          "source": {
+            "line": 527,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/browser/macos_page.rs",
+          "test": "windows_sharing_a_host_cannot_take_or_close_each_others_pages"
         }
       ],
       "targets": [],
@@ -24883,6 +24968,15 @@
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
           "test": "codex_cwdless_hook_requires_a_session_and_uses_the_bound_checkout"
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/provider_contracts/stamp_cursor.rs",
+          "test": "cursor_stamps_the_existing_transcript_on_session_start",
+          "gap": "cursor-session-start-does-not-stamp-verified-transcript"
         }
       ],
       "targets": [
@@ -59031,6 +59125,135 @@
           },
           "path": "crates/cate-foundation/src/engine_archive/package.rs",
           "test": "bundled_skill_catalog_rejects_unsafe_paths_and_modified_members"
+        },
+        {
+          "source": {
+            "line": 16,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "a_skill_without_frontmatter_keeps_its_plain_preview_without_metadata"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
+          "gap": "native-skill-frontmatter-catalog-projection"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
+          "gap": "native-skill-frontmatter-catalog-projection"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
+          "gap": "native-skill-frontmatter-catalog-projection"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
+          "gap": "native-skill-frontmatter-catalog-projection"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
+          "gap": "native-skill-frontmatter-catalog-projection"
+        },
+        {
+          "source": {
+            "line": 54,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "native_skill_catalog_projects_frontmatter_without_changing_preview_bytes",
+          "gap": "native-skill-frontmatter-catalog-projection"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "installed_opencode_skills_receive_the_provider_safe_frontmatter_name",
+          "gap": "native-skill-install-frontmatter-name"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "installed_opencode_skills_receive_the_provider_safe_frontmatter_name",
+          "gap": "native-skill-install-frontmatter-name"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_skill_metadata.rs",
+          "test": "installed_opencode_skills_receive_the_provider_safe_frontmatter_name",
+          "gap": "native-skill-install-frontmatter-name"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/legacy_skill_sources.rs",
+          "test": "skill_source_accepts_owner_repo_and_github_urls_with_suffixes"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/legacy_skill_sources.rs",
+          "test": "skill_source_rejects_an_invalid_repository_before_registration"
+        },
+        {
+          "source": {
+            "line": 95,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/skill_catalog/legacy.rs",
+          "test": "legacy_skill_names_become_opencode_safe_directory_slugs"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "workspace_skill_sources_are_admitted_validated_and_durable"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files.rs",
+          "test": "workspace_skill_sources_are_admitted_validated_and_durable"
         }
       ],
       "targets": [
