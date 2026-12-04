@@ -81,7 +81,17 @@ async fn acknowledging_a_release_retires_its_unread_state_across_device_reopen()
         feed: None,
         bundled_engine: None,
     };
-    let launch_version = "1.2.0-beta.2";
+    let launch_version = super::VERSION;
+    let notes = releases(super::CHANGELOG);
+    let current = &notes[position(&notes, launch_version).expect("bundled notes for this build")];
+    assert!(current.sections.iter().any(|(_, items)| !items.is_empty()));
+    let launch = |state: &DesktopUiState| {
+        on_launch(
+            launch_version,
+            &state.whats_new_seen_version,
+            position(&notes, launch_version).is_some(),
+        )
+    };
     let mut device = DesktopDevice::open(config()).await.unwrap();
     let previous = DesktopUiState {
         whats_new_seen_version: "0.0.1".into(),
@@ -90,7 +100,7 @@ async fn acknowledging_a_release_retires_its_unread_state_across_device_reopen()
     };
     device.workspaces().save_ui_state(previous).await.unwrap();
     let mut state = device.workspaces().ui_state().await.unwrap();
-    assert_eq!(launch(&state, launch_version), Launch::Pending);
+    assert_eq!(launch(&state), Launch::Pending);
     state.whats_new_seen_version = launch_version.into();
     device
         .workspaces()
@@ -101,8 +111,9 @@ async fn acknowledging_a_release_retires_its_unread_state_across_device_reopen()
     drop(device);
 
     let mut reopened = DesktopDevice::open(config()).await.unwrap();
-    assert_eq!(reopened.workspaces().ui_state().await.unwrap(), state);
-    assert_eq!(launch(&state, launch_version), Launch::None);
+    let restored = reopened.workspaces().ui_state().await.unwrap();
+    assert_eq!(restored, state);
+    assert_eq!(launch(&restored), Launch::None);
     assert!(reopened.finish_exit().await.unwrap().is_empty());
 }
 
