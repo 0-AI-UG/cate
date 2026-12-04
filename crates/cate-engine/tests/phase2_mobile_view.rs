@@ -14,6 +14,9 @@ use cate_protocol::{
 use sha2::{Digest, Sha256};
 use std::num::NonZeroU64;
 
+#[path = "phase2_mobile_view/links.rs"]
+mod links;
+
 fn request<M: RpcMethod>(requests: &[Message]) -> (u64, M::Params) {
     requests
         .iter()
@@ -105,11 +108,10 @@ fn publish(
     revision: u64,
     visible: &str,
 ) -> Frame {
-    let (id, next) = request;
     let frame = Frame {
         cursor: Cursor {
             epoch: epoch.clone(),
-            terminal: next.terminal,
+            terminal: request.1.terminal,
             revision,
             viewport: 0,
         },
@@ -139,6 +141,15 @@ fn publish(
             ..Default::default()
         }],
     };
+    publish_frame(control, request, &frame);
+    frame
+}
+
+fn publish_frame(
+    control: &mut MobileWorkspaceControl,
+    (id, next): (u64, screen::ScreenNext),
+    frame: &Frame,
+) {
     let bytes = Packet::Snapshot(frame.snapshot()).encode_binary().unwrap();
     reply::<screen::Next>(
         control,
@@ -149,7 +160,7 @@ fn publish(
             frame: BulkHandle {
                 ticket: BulkTicket::from_bytes([1; 16]),
                 descriptor: BulkDescriptor {
-                    id: revision,
+                    id: frame.cursor.revision,
                     length: bytes.len() as u64,
                     sha256: Sha256::digest(&bytes).into(),
                 },
@@ -159,7 +170,6 @@ fn publish(
     );
     let fetch = control.take_terminal_bulk_fetch().unwrap();
     control.complete_terminal_bulk_fetch(&fetch, Some(bytes));
-    frame
 }
 
 #[test]
