@@ -1,0 +1,9 @@
+Legacy src/shells/desktop/ui/client/layout/drag/resolve.test.ts 108:3
+Source 97315bf67446bbf2e7afd82debdb44a673ae2218 SHA-256 3128eb2fa4622bdc6fd714d1afe11672d7d3ea502fab14b919d8bb509f577d14
+CARGO_INCREMENTAL=0 cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::canvas::node_drag::phase2_desktop_drag_move:: -- --nocapture
+
+running 6 tests
+test native_ui::canvas::node_drag::phase2_desktop_drag_move::the_node_drag_previews_the_same_grid_cell_it_commits ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 908 filtered out; finished in 0.00s
+
+At unit zoom, cursor (137,93) and grab offset (10,10) produce a raw preview (127,83,200,100) and a snapped preview (120,80,200,100). The native geometry request preserves each preview rectangle exactly.

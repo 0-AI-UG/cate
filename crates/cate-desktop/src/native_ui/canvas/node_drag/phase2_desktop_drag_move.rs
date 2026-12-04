@@ -170,3 +170,32 @@ fn a_native_group_drag_commits_both_selected_nodes_in_one_arrangement() {
     assert_eq!(canvas.nodes[&second].rect, rect(520.0, 40.0));
     assert_eq!(canvas.nodes[&unrelated].rect, rect(0.0, 600.0));
 }
+
+#[test]
+fn the_node_drag_previews_the_same_grid_cell_it_commits() {
+    let origin = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 200.0,
+        height: 100.0,
+    };
+    let cursor = point(px(137.0), px(93.0));
+    let folder = cate_desktop::DesktopWorkspace::Direct { scope: [12; 32] };
+    for (snap, x, y) in [(false, 127.0, 83.0), (true, 120.0, 80.0)] {
+        let mut drag = single_node_drag();
+        drag.expected = origin;
+        drag.start = point(px(10.0), px(10.0));
+        drag.viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 800.0, 600.0).unwrap();
+        let preview = drag.target(cursor, snap).expect("the pointer moved");
+        let DragPreview::Single(shown) = preview else {
+            panic!("a node reposition must preview one rectangle");
+        };
+        assert_eq!(shown, Rect { x, y, ..origin });
+        let Request::EditCanvasGeometry { change, .. } = drag.request(folder.clone(), preview)
+        else {
+            panic!("the same target must produce one node reposition");
+        };
+        assert_eq!(change.expected, origin);
+        assert_eq!(change.replacement, shown);
+    }
+}

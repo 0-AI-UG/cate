@@ -1,0 +1,12 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/client/layout/drag/resolve.test.ts",
+    "line": 108,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/canvas/node_drag/phase2_desktop_drag_move.rs",
+    "test": "the_node_drag_previews_the_same_grid_cell_it_commits",
+    "summary": "The production node drag calculates the raw origin (127, 83) and snapped preview (120, 80) from the pinned pointer and grab offset. The preview keeps the 200 by 100 size, and the reposition request uses the exact preview rectangle. This covers the legacy resolver geometry without mounting a window.",
+    "evidence": "native.log"
+  }
+]
