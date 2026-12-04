@@ -4,6 +4,9 @@ use cate_model::{BrowserPanelState, DockId, Operation, Panel, PlacementTarget, W
 use cate_test_support::TestRun;
 use std::{fs, path::Path, time::Duration};
 
+#[path = "phase2_editor_image_session.rs"]
+mod phase2_editor_image_session;
+
 #[tokio::test]
 async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
     tokio::time::timeout(Duration::from_secs(30), Box::pin(async {
