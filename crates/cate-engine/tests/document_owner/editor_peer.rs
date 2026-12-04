@@ -429,7 +429,9 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
         assert_eq!(a_original, b_original);
         let EditorValue::Head(old) = command(
             &mut first,
-            EditorCommand::Open(text::Open { path: original }),
+            EditorCommand::Open(text::Open {
+                path: original.clone(),
+            }),
         )
         .await
         else {
@@ -465,7 +467,9 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
         assert_eq!(b_replaced, b_original);
         let EditorValue::Head(followed) = command(
             &mut first,
-            EditorCommand::Open(text::Open { path: replacement }),
+            EditorCommand::Open(text::Open {
+                path: replacement.clone(),
+            }),
         )
         .await
         else {
@@ -482,6 +486,116 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
         };
         assert_eq!(snapshot.text, "# Second\n");
         assert!(!snapshot.head.dirty);
+
+        let local = "# A retained second-file draft\n";
+        let EditorValue::Head(second_draft) = command(
+            &mut second,
+            EditorCommand::Edit(text::Edit {
+                buffer: new.buffer,
+                edit: TextEdit {
+                    expected: new.version,
+                    start: 0,
+                    delete_bytes: new.bytes,
+                    insert: local.into(),
+                },
+            }),
+        )
+        .await
+        else {
+            panic!("the second client's draft was not accepted");
+        };
+        assert!(second_draft.dirty);
+        first
+            .submit(Batch {
+                operations: vec![Operation::ReplacePanel {
+                    id: id.clone(),
+                    panel: record(&original),
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        let (a_returned, b_returned) = tokio::join!(
+            panel_at(&mut first, &id, &original),
+            panel_at(&mut second, &id, &original)
+        );
+        assert_eq!(a_returned, a_original);
+        assert_eq!(b_returned, b_original);
+        let EditorValue::Capture(retained) = command(
+            &mut second,
+            EditorCommand::Capture(text::Buffer { buffer: new.buffer }),
+        )
+        .await
+        else {
+            panic!("retargeting retired the second client's draft");
+        };
+        assert_eq!(retained.head, second_draft);
+        assert_eq!(retained.text, local);
+        assert_eq!(
+            fs::read_to_string(root.join("second.md")).unwrap(),
+            "# Second\n"
+        );
+
+        let EditorValue::Head(first_draft) = command(
+            &mut first,
+            EditorCommand::Edit(text::Edit {
+                buffer: old.buffer,
+                edit: TextEdit {
+                    expected: old.version,
+                    start: 0,
+                    delete_bytes: old.bytes,
+                    insert: "# Retained after closing the panel\n".into(),
+                },
+            }),
+        )
+        .await
+        else {
+            panic!("could not create the draft owned behind the closing panel");
+        };
+        assert!(first_draft.dirty);
+        second
+            .submit(Batch {
+                operations: vec![Operation::RemovePanel { id: id.clone() }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        let removed = async |session: &mut LocalDocumentSession| {
+            while session
+                .core()
+                .projection()
+                .unwrap()
+                .confirmed()
+                .document
+                .panels
+                .contains_key(&id)
+            {
+                session.step().await.unwrap();
+            }
+        };
+        tokio::join!(removed(&mut first), removed(&mut second));
+        let EditorValue::Head(reopened) = command(
+            &mut second,
+            EditorCommand::Open(text::Open { path: original }),
+        )
+        .await
+        else {
+            panic!("closing the panel retired the retained file draft");
+        };
+        assert_eq!(reopened, first_draft);
+        let EditorValue::Capture(retained) = command(
+            &mut second,
+            EditorCommand::Capture(text::Buffer {
+                buffer: reopened.buffer,
+            }),
+        )
+        .await
+        else {
+            panic!("the reopened draft could not be captured");
+        };
+        assert_eq!(retained.text, "# Retained after closing the panel\n");
+        assert_eq!(
+            fs::read_to_string(root.join("first.md")).unwrap(),
+            "# First\n"
+        );
         drop((first, second));
         stop.send(()).unwrap();
         owner.await.unwrap().unwrap();
