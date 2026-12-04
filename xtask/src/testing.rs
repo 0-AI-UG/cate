@@ -291,6 +291,9 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
         "installed_codex::macos::authenticated::installed_codex_authenticates_its_native_session_hook",
         "installed_codex::macos::authenticated::edits::installed_codex_records_its_native_edit",
         "installed_codex::macos::approval::installed_codex_resolves_its_approval_configuration",
+        "installed_codex::macos::authenticated::interactive::installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session",
+        "installed_codex::macos::bootstrap::installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell",
+        "installed_codex::macos::bootstrap::installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty",
     ];
     const PI_TESTS: &[&str] = &[
         "installed_pi::installed_pi_authenticates_its_native_session_hook",

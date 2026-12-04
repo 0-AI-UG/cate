@@ -155,6 +155,15 @@ fn collect_test_declarations(
                     && matches!(
                         (path, name.as_str()),
                         (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/interactive.rs",
+                            "installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session"
+                        ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                            "installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell"
+                        ) | (
+                            "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                            "installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty"
+                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_opencode.rs",
                             "installed_opencode_interrupts_an_interactive_turn"
                         ) | (
@@ -598,6 +607,24 @@ mod tests {
         let pi_retry = "installed_pi_keeps_one_busy_turn_across_recovered_and_exhausted_retries";
         let pi_reload =
             "installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit";
+        let codex_tests = [
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/interactive.rs",
+                "installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                "installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell",
+            ),
+            (
+                "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
+                "installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty",
+            ),
+        ];
+        let codex_source = codex_tests
+            .iter()
+            .map(|(_, name)| format!("#[tokio::test]\n#[ignore]\nasync fn {name}() {{}}\n"))
+            .collect::<String>();
         let native_source = r#"
             pub(crate) fn verify_workspace() {}
             pub(crate) fn verify_relations() {}
@@ -636,6 +663,8 @@ mod tests {
             (edits, pi_source.as_str()),
             (reload, pi_source.as_str()),
             (retry, pi_source.as_str()),
+            (codex_tests[0].0, codex_source.as_str()),
+            (codex_tests[1].0, codex_source.as_str()),
         ] {
             let path = run.root().join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -692,6 +721,21 @@ mod tests {
                 test_reference(run.root(), reference, false, &mut declarations).is_ok(),
                 *expected,
                 "{reference}"
+            );
+        }
+        for (path, test) in codex_tests {
+            let wrong_file = if path == codex_tests[0].0 {
+                codex_tests[1].0
+            } else {
+                codex_tests[0].0
+            };
+            let reference = json!({"path": path, "test": test});
+            let wrong_reference = json!({"path": wrong_file, "test": test});
+            let mut codex_declarations = HashMap::new();
+            assert!(test_reference(run.root(), &reference, false, &mut codex_declarations).is_ok());
+            assert!(
+                test_reference(run.root(), &wrong_reference, false, &mut codex_declarations)
+                    .is_err()
             );
         }
         let gap = json!({
