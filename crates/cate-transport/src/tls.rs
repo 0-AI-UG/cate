@@ -54,3 +54,6 @@ fn require_alpn(selected: Option<&[u8]>, expected: &[u8]) -> io::Result<()> {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;
