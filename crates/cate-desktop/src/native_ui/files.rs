@@ -357,6 +357,8 @@ impl FilesSnapshot {
 pub(super) struct FilesSearchSnapshot {
     pub id: Option<WorkspaceSearchId>,
     pub mode: SearchMode,
+    /// The query text, so a reopened Files view shows what it searched.
+    pub query: String,
     pub matches: Vec<SearchMatch>,
     pub pending: bool,
     pub truncated: bool,
@@ -372,6 +374,7 @@ impl FilesSearchSnapshot {
         Self {
             id,
             mode,
+            query: String::new(),
             matches: Vec::new(),
             pending: id.is_some(),
             truncated: false,
@@ -2798,9 +2801,25 @@ impl Render for FilesPane {
         if let Some(drafts) = self.snapshot.drafts.as_ref() {
             return self.drafts(drafts, cx);
         }
+        if self.query.is_none()
+            && let Some(search) = &self.snapshot.search
+        {
+            // A restored search shows its mode and query.
+            self.mode = search.mode;
+        }
         let label = search_label(self.mode);
+        let restored = self
+            .snapshot
+            .search
+            .as_ref()
+            .map(|search| search.query.clone())
+            .unwrap_or_default();
         let query = self.query.get_or_insert_with(|| {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(label));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(label)
+                    .default_value(restored)
+            });
             self._query_events = Some(cx.subscribe(&input, |view, _, event, cx| match event {
                 InputEvent::PressEnter { .. } => view.search(cx),
                 InputEvent::Change if view.query_error.take().is_some() => cx.notify(),

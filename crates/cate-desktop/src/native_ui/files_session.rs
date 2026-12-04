@@ -28,7 +28,7 @@ use cate_protocol::{
     file_rpc::{
         CreateEntryRequest, FileEntryKind, FileHandoff, FileListPage, FilePath, FileSourcePage,
         MAX_FILE_READ_BYTES, MoveEntryRequest, RemoveEntryRequest, RenameEntryRequest,
-        search::{SearchMatch, SearchMode},
+        search::{Search, SearchMatch, SearchMode},
         text as wire,
     },
     repository_rpc::WorktreeRepositorySelection,
@@ -124,6 +124,11 @@ pub(super) struct FilesSession {
     active_drafts: Option<DraftPageRequest>,
     export: Option<ExportRead>,
     pdf_preview_available: bool,
+    /// The last root-level search and the workspace folder it ran in
+    /// (legacy per-root search store): reopening Files at that folder runs
+    /// it again.
+    saved_search: Option<(String, Search)>,
+    restore_search: bool,
 }
 
 #[derive(Default)]
@@ -749,6 +754,9 @@ impl FilesSession {
         if let Some(browser) = &mut self.browser
             && browser.root_path != root
         {
+            self.restore_search = browser.search.is_none()
+                && root.is_some()
+                && self.saved_search.as_ref().map(|(saved, _)| saved) == root.as_ref();
             Arc::make_mut(browser).root_path = root;
         }
     }
@@ -1140,6 +1148,7 @@ impl FilesSession {
                 if request.scope.as_ref() == search_scope(&browser.directory) =>
             {
                 let mode = request.mode;
+                let query = request.query.clone();
                 if mode == SearchMode::Content && !trusted(client) {
                     client.cancel_workspace_search();
                     self.search = None;
@@ -1147,6 +1156,11 @@ impl FilesSession {
                     browser.content_search_allowed = false;
                     return;
                 }
+                self.saved_search = browser
+                    .root_path
+                    .clone()
+                    .filter(|_| request.scope.is_none())
+                    .map(|root| (root, request.clone()));
                 let (id, error) = match client.start_workspace_search(request) {
                     Ok(id) => (Some(id), None),
                     Err(error) => (None, Some(error.to_string())),
@@ -1155,10 +1169,14 @@ impl FilesSession {
                     client.cancel_workspace_search();
                 }
                 self.search = id;
-                browser.search = Some(FilesSearchSnapshot::new(mode, id, error));
+                browser.search = Some(FilesSearchSnapshot {
+                    query,
+                    ..FilesSearchSnapshot::new(mode, id, error)
+                });
                 self.retire_export(client);
             }
             FilesAction::CancelSearch => {
+                self.saved_search = None;
                 client.cancel_workspace_search();
                 self.search = None;
                 browser.search = None;
@@ -1419,6 +1437,11 @@ impl FilesSession {
         self.epoch = epoch.cloned();
         let allow_contents = ready && trusted(client);
         let allow_repository_review = client.repository_connection().is_some();
+        if std::mem::take(&mut self.restore_search)
+            && let Some((_, request)) = self.saved_search.clone()
+        {
+            self.browse_action(client, FilesAction::Search(request), &mut 0);
+        }
         if let Some(browser) = &mut self.browser {
             let retire_search = browser.search.as_ref().is_some_and(|search| {
                 !ready || search.mode == SearchMode::Content && !allow_contents
@@ -2134,6 +2157,7 @@ mod tests {
             search: Some(FilesSearchSnapshot {
                 id: Some(current),
                 mode: SearchMode::Path,
+                query: String::new(),
                 matches: vec![SearchMatch {
                     path: path.clone(),
                     kind: FileEntryKind::File,
@@ -2454,6 +2478,7 @@ mod tests {
                 search: Some(FilesSearchSnapshot {
                     id: Some(search),
                     mode: SearchMode::Path,
+                    query: String::new(),
                     matches: vec![SearchMatch {
                         path: path.clone(),
                         kind: FileEntryKind::File,
