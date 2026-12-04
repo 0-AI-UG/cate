@@ -1530,40 +1530,64 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
             limit: 1,
         };
         let mut observer = ScreenPeer::open(&config, Some(174), false).await;
-        let empty = read::<agent::EditHistory>(&mut observer, &request).await;
+        let mut parallel = ScreenPeer::open(&config, Some(175), false).await;
+        let current_request = EditHistoryRequest {
+            limit: 2,
+            ..request.clone()
+        };
+        let empty = read::<agent::EditHistory>(&mut observer, &current_request).await;
         assert!(empty.records.is_empty());
-        let pending = observer
-            .send::<agent::PollEditHistory>(&EditHistoryPoll {
-                page: request.clone(),
-                after: empty.cursor,
-            })
-            .await;
-        assert!(
-            timeout(Duration::from_millis(100), observer.receive(pending))
-                .await
-                .is_err()
+        assert_eq!(
+            read::<agent::EditHistory>(&mut parallel, &current_request).await,
+            empty
         );
+        let mut current = empty;
         let mut token = None;
         for name in ["one", "two"] {
+            let from = EditHistoryPoll {
+                page: current_request.clone(),
+                after: current.cursor.clone(),
+            };
+            let (pending, same_cursor) = tokio::join!(
+                observer.send::<agent::PollEditHistory>(&from),
+                parallel.send::<agent::PollEditHistory>(&from),
+            );
+            let (waiting, also_waiting) = tokio::join!(
+                timeout(Duration::from_millis(100), observer.receive(pending)),
+                timeout(Duration::from_millis(100), parallel.receive(same_cursor)),
+            );
+            assert!(
+                waiting.is_err() && also_waiting.is_err(),
+                "neither reader should return a page before the next authenticated write"
+            );
+
             let found = sessions
                 .iter()
                 .find(|session| session.id.panel.as_str() == name)
                 .unwrap();
             let data = launch_fixture_source(&mut peer, cwd, &found.id).await;
             token = Some(CallerToken::parse(data["token"].as_str().unwrap().into()).unwrap());
-            if name == "one" {
-                let reply = timeout(Duration::from_secs(3), observer.receive(pending))
-                    .await
-                    .unwrap();
-                let Reply::Ok(value) = reply else {
-                    panic!("live edit history did not return a page: {reply:?}")
-                };
-                let live = agent::PollEditHistory::decode_output(value).unwrap();
-                assert_eq!(live.cursor.revision, 1);
-                assert_eq!(live.records[0].source, found.id);
-            }
+            let (first, second) = timeout(Duration::from_secs(3), async {
+                tokio::join!(observer.receive(pending), parallel.receive(same_cursor))
+            })
+            .await
+            .expect("both pending Review readers must observe the committed edit");
+            let (Reply::Ok(first), Reply::Ok(second)) = (first, second) else {
+                panic!("both readers must receive a typed EditHistory page");
+            };
+            let first = agent::PollEditHistory::decode_output(first).unwrap();
+            let second = agent::PollEditHistory::decode_output(second).unwrap();
+            assert_eq!(first, second);
+            assert_eq!(first.cursor.revision, current.cursor.revision + 1);
+            assert_eq!(first.records[0].source, found.id);
+            assert_eq!(&first.records[1..], current.records.as_slice());
+            current = first;
         }
-        drop(observer);
+        assert_eq!(
+            read::<agent::EditHistory>(&mut peer, &current_request).await,
+            current
+        );
+        drop((observer, parallel));
         let policy = cli_policy(&mut peer).await;
         let mut caller_admission = policy.clone();
         caller_admission.enabled = true;
