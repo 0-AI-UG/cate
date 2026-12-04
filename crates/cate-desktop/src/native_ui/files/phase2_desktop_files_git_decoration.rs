@@ -437,3 +437,185 @@ fn native_themes_provide_distinct_modified_and_untracked_git_tints() {
         );
     }
 }
+
+#[tokio::test]
+async fn native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_nodes() {
+    let workspace = Workspace::start(&[
+        (".gitignore", b"src/build/\n"),
+        ("src/kept.ts", b"clean\n"),
+        ("src/mod.ts", b"original\n"),
+        ("src/deleted-index.ts", b"staged deletion\n"),
+        ("src/deleted-working.ts", b"working deletion\n"),
+        ("src/build/out.js", b"ignored\n"),
+    ])
+    .await;
+    let root = workspace.paths.workspace();
+    let tracked = [
+        ".gitignore",
+        "src/kept.ts",
+        "src/mod.ts",
+        "src/deleted-index.ts",
+        "src/deleted-working.ts",
+    ];
+    git(root, &["init", "-b", "main"]);
+    let mut add = vec!["add", "--"];
+    add.extend(tracked);
+    git(root, &add);
+    let mut commit = vec!["commit", "-m", "baseline", "--"];
+    commit.extend(tracked);
+    git(root, &commit);
+    assert!(
+        git_command(root, &["check-ignore", "--quiet", "--", "src/build/out.js"])
+            .status
+            .success()
+    );
+    assert!(
+        git_command(root, &["ls-files", "--error-unmatch", "--", "src/kept.ts"])
+            .status
+            .success()
+    );
+    assert!(
+        !git_command(
+            root,
+            &["ls-files", "--error-unmatch", "--", "src/build/out.js"]
+        )
+        .status
+        .success()
+    );
+
+    // Observe both real Files rows before withdrawing them from the filesystem.
+    let (mut client, mut files) = workspace.open(true).await;
+    files.show_root(&super::DesktopWorkspace::Local(root.to_owned()));
+    let mut generation = 0;
+    files.browse_action(
+        &mut client,
+        FilesAction::Expand(unix("src")),
+        &mut generation,
+    );
+    let before = advance(&mut files, &mut client, |view| {
+        view.directory == unix("src") && view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    for path in ["src/deleted-index.ts", "src/deleted-working.ts"] {
+        assert_eq!(
+            before.entry_parent(&unix(path), FileEntryKind::File),
+            Some(unix("src"))
+        );
+    }
+
+    git(root, &["rm", "--", "src/deleted-index.ts"]);
+    fs::remove_file(root.join("src/deleted-working.ts")).unwrap();
+    fs::write(root.join("src/mod.ts"), b"modified\n").unwrap();
+    fs::write(root.join("src/new.ts"), b"untracked\n").unwrap();
+    let inventory = client
+        .repository_combined_status(&CombinedStatusRequest {
+            checkout: None,
+            ignore_whitespace: false,
+        })
+        .await
+        .unwrap();
+    assert!(inventory.valid() && inventory.repository_present);
+    let mut repository = CombinedRepository::default();
+    let effective = repository.replace_inventory(inventory);
+    let path = |name: &str| FilePath::Utf8(name.into());
+    assert_eq!(
+        repository.rows[&path("src/deleted-index.ts")]
+            .staged
+            .as_ref()
+            .unwrap()
+            .kind,
+        ChangeKind::Deleted
+    );
+    assert_eq!(
+        repository.rows[&path("src/deleted-working.ts")]
+            .working
+            .as_ref()
+            .unwrap()
+            .kind,
+        ChangeKind::Deleted
+    );
+    for (name, kind) in [
+        ("src/mod.ts", ChangeKind::Modified),
+        ("src/new.ts", ChangeKind::Untracked),
+    ] {
+        assert!(
+            effective
+                .iter()
+                .any(|row| row.path == path(name) && row.kind == kind)
+        );
+    }
+    for clean in ["src/kept.ts", "src/build/out.js"] {
+        assert!(!repository.rows.contains_key(&path(clean)));
+    }
+
+    files.browse_action(
+        &mut client,
+        FilesAction::Expand(unix("src/build")),
+        &mut generation,
+    );
+    advance(&mut files, &mut client, |view| {
+        view.directory == unix("src/build") && view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    files.browse_action(
+        &mut client,
+        FilesAction::Expand(unix("src")),
+        &mut generation,
+    );
+    let shown = advance(&mut files, &mut client, |view| {
+        view.directory == unix("src") && view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    let parent = |name| shown.entry_parent(&unix(name), FileEntryKind::File);
+    assert_eq!(parent("src/deleted-index.ts"), None);
+    assert_eq!(parent("src/deleted-working.ts"), None);
+    assert_eq!(parent("src/new.ts"), Some(unix("src")));
+    assert_eq!(parent("src/kept.ts"), Some(unix("src")));
+    assert_eq!(parent("src/build/out.js"), Some(unix("src/build")));
+    assert_eq!(parent("../outside.ts"), None);
+    assert_eq!(parent("src/mod.ts"), Some(unix("src")));
+    assert_eq!(shown.root_path.as_deref(), root.to_str());
+    workspace.stop(client).await;
+}
+
+#[test]
+fn files_rows_match_normalized_windows_wire_entries_but_not_raw_absolute_paths() {
+    use crate::native_ui::files::FilesSnapshot;
+    use cate_protocol::file_rpc::{FileEntry, FileListPage};
+    use std::sync::Arc;
+
+    let windows = |name: &str| FilePath::WindowsUtf16(name.encode_utf16().collect());
+    let root = FilePath::Utf8(".".into());
+    let dir = windows("src");
+    let page = |listing, name, kind| {
+        Arc::new(FileListPage {
+            listing,
+            page: 1,
+            entries: vec![FileEntry {
+                name: windows(name),
+                kind,
+            }],
+            complete: true,
+        })
+    };
+    let directory = page(1, "src", FileEntryKind::Directory);
+    let children = page(2, "a.ts", FileEntryKind::File);
+    assert!(directory.valid() && children.valid());
+    let listing = FilesSnapshot {
+        page: Some(directory),
+        cached: [(dir.clone(), children)].into(),
+        expanded: [(dir.clone(), root)].into(),
+        ..FilesSnapshot::default()
+    };
+    let normalized = windows("src/a.ts");
+    assert_eq!(
+        listing.entry_parent(&normalized, FileEntryKind::File),
+        Some(dir)
+    );
+    assert_eq!(file_path_label(&normalized), "src/a.ts");
+    let raw = windows(r"C:\repo\src\a.ts");
+    assert!(!raw.is_relative_file());
+    assert_eq!(listing.entry_parent(&raw, FileEntryKind::File), None);
+    assert_eq!(file_path_label(&raw), r"C:\\repo\\src\\a.ts");
+    assert!(!windows("../outside.ts").is_relative_file());
+}
