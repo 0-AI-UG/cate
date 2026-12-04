@@ -3,7 +3,7 @@
 use cate_protocol::browser_host::BOOTSTRAP_VERSION;
 use std::{path::Path, process::Command};
 
-fn verify_routed_document(variant: &str, witness: &str) {
+fn verify_routed_document(variant: &str, witness: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -36,6 +36,7 @@ fn verify_routed_document(variant: &str, witness: &str) {
         "the signed driver must witness the rendered result for {variant}: {stdout}"
     );
     println!("{stdout}");
+    stdout.into_owned()
 }
 
 fn verify_keyboard_document(variant: &str) {
@@ -48,6 +49,42 @@ fn verify_keyboard_document(variant: &str) {
 #[test]
 fn native_typing_replaces_only_the_selected_text_in_an_input() {
     verify_keyboard_document("input-selection");
+}
+
+fn verify_immutable_input(variant: &str) {
+    let stdout = verify_routed_document(
+        variant,
+        &format!("The native {variant} input reported its value and event state."),
+    );
+    let reply = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Native noneditable text reply: "))
+        .expect("the real Browser keyboard boundary must report its outcome");
+    let page = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Native page result: "))
+        .expect("the loaded document must report the form state after the real input");
+    let state: serde_json::Value = serde_json::from_str(page).unwrap();
+    assert_eq!(state["pointerHit"], true);
+    assert_eq!(state["focused"], variant == "readonly");
+    assert_eq!(state["readOnly"], variant == "readonly");
+    assert_eq!(state["disabled"], variant == "disabled");
+    assert!(
+        reply == "1" && state["value"] == "original" && state["events"] == serde_json::json!([]),
+        "expected Unavailable with unchanged value and no input events for {variant}, observed status {reply} and {state}"
+    );
+}
+
+#[test]
+#[ignore = "gap: browser-native-immutable-control-refusal"]
+fn native_readonly_input_refuses_writes_and_keeps_its_value() {
+    verify_immutable_input("readonly");
+}
+
+#[test]
+#[ignore = "gap: browser-native-immutable-control-refusal"]
+fn native_disabled_input_refuses_writes_and_keeps_its_value() {
+    verify_immutable_input("disabled");
 }
 
 #[test]

@@ -188,12 +188,46 @@ const reportFixture = detail => fetch('/action-fixture-diagnostic?' +
 """
 
 
-def report_unexpected_result(page_response):
+IMMUTABLE_INPUT = """
+<input id="editor" aria-label="Immutable input" value="original" %s>
+<script>
+const editor = document.querySelector('#editor');
+const events = [];
+editor.addEventListener('beforeinput', event => events.push(event.type));
+editor.addEventListener('input', event => events.push(event.type));
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  const state = {
+    value: editor.value, events, disabled: editor.disabled, readOnly: editor.readOnly,
+    focused: document.activeElement === editor,
+    pointerHit: document.elementFromPoint(32, 32) === editor,
+  };
+  reportFixture(state).then(() => {
+    document.documentElement.classList.add('changed');
+  });
+});
+</script>
+"""
+
+
+def report_action_result(routed, expect_diagnostic=False):
+    page_response = routed.page_response
+    observed_diagnostic = None
+
     def respond(route):
+        nonlocal observed_diagnostic
         diagnostic = b"/action-fixture-diagnostic?"
         if route.startswith(diagnostic):
-            print(f"Native page result: {unquote(route.removeprefix(diagnostic).decode())}", file=sys.stderr, flush=True)
-            return b"text/plain", b"fixture received"
+            response = b"text/plain", b"fixture received"
+            with routed.lock:
+                if expect_diagnostic:
+                    if observed_diagnostic is not None:
+                        raise ValueError("duplicate immutable form diagnostic")
+                    observed_diagnostic = route
+                    routed.routes[route] = response
+            stream = sys.stdout if expect_diagnostic else sys.stderr
+            print(f"Native page result: {unquote(route.removeprefix(diagnostic).decode())}", file=stream, flush=True)
+            return response
         return page_response(route)
     return respond
 
@@ -201,8 +235,11 @@ def report_unexpected_result(page_response):
 def main():
     host_path, protocol, variant = sys.argv[1:]
     navigation = variant == "wrapped-link-navigation"
+    immutable = variant in ("readonly", "disabled")
     if navigation:
         page, document = NAVIGATION_PAGE, WRAPPED_LINK
+    elif immutable:
+        page, document = KEYBOARD_PAGE, IMMUTABLE_INPUT % variant
     elif variant in SELECTION:
         page, document = KEYBOARD_PAGE, SELECTION[variant]
     else:
@@ -215,13 +252,18 @@ def main():
             media, _ = routed.routes[path]
             routed.routes = dict(routed.routes)
             routed.routes[path] = (media, (HTML % path) + DIAGNOSTICS.encode() + document.encode())
+            if immutable:
+                environment = routed.environment
+                routed.environment = lambda: {**environment(), "CATE_FIXTURE_DRIVER_NONEDITABLE": "1"}
             if variant == "frame-focus":
                 routed.routes[b"/focus-child"] = (
                     b"text/html; charset=utf-8",
                     b"<!doctype html><link rel=icon href='data:,'><input id='target'>",
                 )
-            routed.page_response = report_unexpected_result(routed.page_response)
+            routed.page_response = report_action_result(routed, expect_diagnostic=immutable)
             build_and_run(Path(private), Path(host_path), False, routed, False, False, None, None, int(protocol))
+    if immutable:
+        print(f"The native {variant} input reported its value and event state.")
     print(f"Native routed document verified: {variant}")
 
 
