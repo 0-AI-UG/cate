@@ -14,9 +14,15 @@ extension MacOSProbeInput {
     }
 
     static func verifyShell(pid: Int32, report: URL, workspace: URL) async throws {
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AGENT_LAUNCHER"] == "1" {
+        switch ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AGENT_LAUNCHER"] {
+        case "1":
             try await verifyEmptyAgentLauncher(pid: pid)
             return
+        case "hooks-off":
+            try await verifyAgentHooksOff(pid: pid, workspace: workspace)
+            return
+        default:
+            break
         }
         let deadline = ContinuousClock().now.advanced(by: .seconds(110))
         let app = AXUIElementCreateApplication(pid)
@@ -480,25 +486,8 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        let trigger = try await desktopControl("Add Terminal", role: kAXButtonRole, app: app, pid: pid,
-                                               until: deadline, activate: true, maximumWait: .seconds(18))
-        guard let bounds = screenBounds(trigger.element),
-              let previous = CGEvent(source: nil)?.location else {
-            throw ProbeError("the signed launcher button exposed no screen position")
-        }
-        let point = CGPoint(x: bounds.midX, y: bounds.midY)
-        let system = AXUIElementCreateSystemWide()
-        try boundMessaging(system)
-        try DisplayState().requireInputSession()
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-              hit.map({ owns($0, pid: pid) }) == true,
-              let hover = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
-                                  mouseCursorPosition: point, mouseButton: .left) else {
-            throw ProbeError("the pointer target did not belong to the fixture launcher")
-        }
+        let previous = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
         defer { _ = CGWarpMouseCursorPosition(previous) }
-        hover.post(tap: .cghidEventTap)
         let setup = try await desktopControl("Set up AI agents", role: kAXButtonRole, app: app, pid: pid,
                                              until: deadline)
         guard owns(setup.element, pid: pid),
@@ -524,6 +513,83 @@ extension MacOSProbeInput {
         try MacOSWindowProbe.printJSON([
             "launcherOpenedOnHover": true, "setupEnabledForEmptyLauncher": true,
             "offeredUnconfiguredProvider": false, "openedProviders": true, "dismissedLauncher": true
+        ])
+    }
+
+    private static func hoverAgentLauncher(app: AXUIElement, pid: Int32,
+                                           until deadline: ContinuousClock.Instant) async throws -> CGPoint {
+        let trigger = try await desktopControl("Add Terminal", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline, activate: true, maximumWait: .seconds(18))
+        guard let bounds = screenBounds(trigger.element),
+              let previous = CGEvent(source: nil)?.location else {
+            throw ProbeError("the signed launcher button exposed no screen position")
+        }
+        let point = CGPoint(x: bounds.midX, y: bounds.midY)
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        try DisplayState().requireInputSession()
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              hit.map({ owns($0, pid: pid) }) == true,
+              let hover = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                  mouseCursorPosition: point, mouseButton: .left) else {
+            throw ProbeError("the pointer target did not belong to the fixture launcher")
+        }
+        hover.post(tap: .cghidEventTap)
+        return previous
+    }
+
+    private static func verifyAgentHooksOff(pid: Int32, workspace: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(32))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        _ = try await desktopControl("Add Terminal", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true, maximumWait: .seconds(14))
+        let warningLabel = "Hooks off. Open Providers settings"
+        try await waitLabel(warningLabel, present: false, app: app, pid: pid, until: deadline)
+        let previous = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
+        defer { _ = CGWarpMouseCursorPosition(previous) }
+        try await pressDesktopControl("New Claude Code", app: app, pid: pid, until: deadline)
+        let release = workspace.appendingPathComponent("hooks-off-agent-release")
+        defer { try? Data().write(to: release, options: .withoutOverwriting) }
+        let ready = workspace.appendingPathComponent("hooks-off-agent-ready")
+        let childWitness: String = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                                          failure: "the runtime did not launch the isolated Claude fixture") {
+            guard let text = try? String(contentsOf: ready, encoding: .utf8),
+                  let child = Int32(text), child > 0 else { return nil }
+            return text
+        }
+        trace("the isolated Claude process started and wrote its owned witness, PID \(childWitness)")
+        guard let seeder = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_SEED"] else {
+            throw ProbeError("the Hooks Off probe requires its typed seeder")
+        }
+        let observer = Process()
+        observer.executableURL = URL(fileURLWithPath: seeder)
+        observer.arguments = ["--ignored", "--exact", "--nocapture", "prepare_native_agent_hooks_off"]
+        observer.environment = [
+            "CATE_TEST_DESKTOP_FIXTURE_ROOT": workspace.deletingLastPathComponent().path,
+            "CATE_TEST_DESKTOP_FIXTURE_WORKSPACE": workspace.path,
+            "CATE_TEST_NATIVE_OBSERVE_HOOKS_OFF": "1"
+        ]
+        observer.standardOutput = FileHandle.standardError
+        observer.standardError = FileHandle.standardError
+        try observer.run()
+        observer.waitUntilExit()
+        guard observer.terminationStatus == 0 else {
+            throw ProbeError("the running Claude fixture had no confirmed Hooks Off activity")
+        }
+        let warning = try await desktopControl(warningLabel, role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline)
+        try press(warning.element, until: deadline, name: warningLabel)
+        try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Hide Providers", app: app, pid: pid, until: deadline)
+        try await waitLabel(warningLabel, present: true, app: app, pid: pid, until: deadline)
+        try Data().write(to: release, options: .withoutOverwriting)
+        try await waitLabel(warningLabel, present: false, app: app, pid: pid, until: deadline)
+        try MacOSWindowProbe.printJSON([
+            "warningInitiallyAbsent": true, "warningForActualSilentProvider": true,
+            "warningOpenedProviders": true, "warningClearedAfterProviderExit": true
         ])
     }
 

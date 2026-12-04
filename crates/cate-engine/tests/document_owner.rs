@@ -2245,3 +2245,109 @@ fn verify_native_empty_agent_catalog() {
         }
     });
 }
+
+#[test]
+#[ignore = "configures the private engine started by the signed hooks-off fixture"]
+fn prepare_native_agent_hooks_off() {
+    use cate_foundation::paths::{DataPaths, WorkspacePaths};
+    use cate_model::{AgentHookMode, AgentProvider, AgentStatus};
+    use cate_protocol::{
+        ClientDeclaration, Message, Reply, RpcMethod, VersionInfo,
+        agent_rpc::{Activity, HookModeChange, HookPolicy, SetHookMode},
+        terminal_rpc::AgentProviders,
+    };
+    use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
+
+    async fn call<M: RpcMethod>(
+        reader: &mut FrameReader<tokio::io::ReadHalf<tokio::net::UnixStream>>,
+        writer: &mut FrameWriter<tokio::io::WriteHalf<tokio::net::UnixStream>>,
+        id: u64,
+        params: &M::Params,
+    ) -> M::Output {
+        writer
+            .enqueue(&Frame::Control(M::request(id, params).unwrap()))
+            .unwrap();
+        writer.flush().await.unwrap();
+        let Some(Frame::Control(Message::Response {
+            id: observed,
+            reply: Reply::Ok(output),
+        })) = reader.next_frame().await.unwrap()
+        else {
+            panic!("expected response for {}", M::SPEC.name);
+        };
+        assert_eq!(observed, id);
+        M::decode_output(output).unwrap()
+    }
+
+    run(async {
+        let root = PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_ROOT").unwrap());
+        let workspace =
+            PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE").unwrap());
+        assert_eq!(workspace.parent(), Some(root.as_path()));
+        let data = DataPaths::new(&root.join("d")).unwrap();
+        let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+        let stream = connect_local(&paths.socket()).await.unwrap();
+        let (mut reader, mut writer) = NegotiatedConnection::connect_client(
+            stream,
+            VersionInfo::default(),
+            ClientDeclaration {
+                public_key: vec![111],
+                name: "Signed hook warning observer".into(),
+                features: vec![],
+            },
+            deadline,
+        )
+        .await
+        .unwrap()
+        .into_parts();
+        assert_eq!(
+            call::<AgentProviders>(&mut reader, &mut writer, 1, &()).await,
+            [AgentProvider::ClaudeCode]
+        );
+        let policy = call::<HookPolicy>(&mut reader, &mut writer, 2, &()).await;
+        if std::env::var("CATE_TEST_NATIVE_OBSERVE_HOOKS_OFF").as_deref() == Ok("1") {
+            assert_eq!(
+                policy.overrides[&AgentProvider::ClaudeCode],
+                AgentHookMode::Off
+            );
+            for id in 3.. {
+                let activity = call::<Activity>(&mut reader, &mut writer, id, &()).await;
+                if let Some(entry) = activity
+                    .entries
+                    .iter()
+                    .find(|row| row.provider == AgentProvider::ClaudeCode)
+                {
+                    assert_eq!(entry.status, AgentStatus::Unknown);
+                    println!(
+                        "native workspace reports the current fixture Claude Code terminal as Unknown (Hooks Off)"
+                    );
+                    return;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    panic!(
+                        "the owned Claude process ran, but the live workspace activity had no Claude terminal"
+                    );
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            unreachable!();
+        }
+        let disabled = call::<SetHookMode>(
+            &mut reader,
+            &mut writer,
+            3,
+            &HookModeChange {
+                expected: policy.cursor,
+                provider: AgentProvider::ClaudeCode,
+                mode: AgentHookMode::Off,
+            },
+        )
+        .await;
+        assert_eq!(
+            disabled.overrides[&AgentProvider::ClaudeCode],
+            AgentHookMode::Off
+        );
+        println!("native workspace admitted only fixture Claude Code and persisted Hooks Off");
+    });
+}

@@ -1183,6 +1183,50 @@ impl Fixture {
             .arg(&self.folder)
             .arg("--data-root")
             .arg(&self.data);
+        let launcher = std::env::var("CATE_NATIVE_FIXTURE_AGENT_LAUNCHER").ok();
+        if self.kind == FixtureKind::Canvas && launcher.as_deref() == Some("hooks-off") {
+            let agent = self.root.join("claude");
+            let source = self.root.join("hooks-off-agent.c");
+            fs::write(
+                &source,
+                br#"#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void) {
+    const char *workspace = getenv("CATE_FIXTURE_WORKSPACE");
+    if (workspace == NULL || chdir(workspace) != 0) return 29;
+    FILE *ready = fopen("hooks-off-agent-ready", "w");
+    if (ready == NULL) return 30;
+    fprintf(ready, "%d", getpid());
+    if (fclose(ready) != 0) return 30;
+    for (int attempt = 0; attempt < 800; ++attempt) {
+        if (access("hooks-off-agent-release", F_OK) == 0) return 0;
+        usleep(50000);
+    }
+    return 31;
+}
+"#,
+            )?;
+            crate::run(
+                std::process::Command::new("/usr/bin/cc")
+                    .arg(&source)
+                    .arg("-o")
+                    .arg(&agent),
+            )?;
+            let profiles = self.root.join("hooks-off-agent-profiles.json");
+            fs::write(
+                &profiles,
+                serde_json::to_vec(&serde_json::json!({
+                    "claude-code": {
+                        "executable": agent,
+                        "environment": { "CATE_FIXTURE_WORKSPACE": self.folder },
+                        "hook_bridge": null
+                    }
+                }))?,
+            )?;
+            command.arg("--agent-profiles").arg(profiles);
+        }
         if self.review_harness.is_some() {
             command
                 .arg("--agent-profiles")
@@ -1358,17 +1402,15 @@ impl Fixture {
             }
         })
         .await??;
-        if self.kind == FixtureKind::Canvas
-            && std::env::var("CATE_NATIVE_FIXTURE_AGENT_LAUNCHER").as_deref() == Ok("1")
-        {
+        let catalog_gate = match (self.kind, launcher.as_deref()) {
+            (FixtureKind::Canvas, Some("1")) => Some("verify_native_empty_agent_catalog"),
+            (FixtureKind::Canvas, Some("hooks-off")) => Some("prepare_native_agent_hooks_off"),
+            _ => None,
+        };
+        if let Some(gate) = catalog_gate {
             crate::run(
                 std::process::Command::new(&self.seed)
-                    .args([
-                        "--ignored",
-                        "--exact",
-                        "--nocapture",
-                        "verify_native_empty_agent_catalog",
-                    ])
+                    .args(["--ignored", "--exact", "--nocapture", gate])
                     .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", &self.root)
                     .env("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE", &self.folder)
                     .stdout(fs::File::create(report.join("agent-catalog.log"))?),

@@ -110,3 +110,39 @@ fn installed_codex_gate_rejects_empty_and_unknown_lifecycle_cases_before_buildin
         "empty, trailing and misspelled lifecycle cases must be rejected before the fixture build"
     );
 }
+
+#[test]
+#[ignore = "gap: native-hooks-off-launcher-warning"]
+fn a_signed_terminal_warns_when_its_live_agent_runs_with_hooks_off() {
+    use cate_test_support::TestRun;
+    use std::{env, fs, path::Path};
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let home = fixture.root().join("home");
+    fs::create_dir(&home).unwrap();
+    let required = |key| env::var_os(key).unwrap_or_else(|| panic!("inject {key}"));
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["test-native", "--desktop-shell"])
+        .arg(required("CATE_NATIVE_AGENT_WARNING_APP"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("TMPDIR", "/tmp")
+        .env("CATE_NATIVE_FIXTURE_AGENT_LAUNCHER", "hooks-off")
+        .env(
+            "CATE_NATIVE_FIXTURE_ENGINE",
+            required("CATE_NATIVE_FIXTURE_ENGINE"),
+        )
+        .env(
+            "CATE_NATIVE_FIXTURE_SEED",
+            required("CATE_NATIVE_FIXTURE_SEED"),
+        )
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .output()
+        .unwrap();
+    eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "the signed terminal must show Hooks Off for its current running agent, open Providers on activation, and clear the warning on exit"
+    );
+}
