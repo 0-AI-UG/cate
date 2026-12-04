@@ -682,6 +682,14 @@
             "column": 1
           },
           "exclusion": "The legacy fixture kills the dedicated Chromium Network Service utility process identified by Electron app metrics. The native Browser uses an isolated Servo host with a separate native recovery boundary. This Chromium process-lifecycle assertion is outside that architecture (docs/rust-rewrite.md#ownership-and-process-structure)."
+        },
+        {
+          "source": {
+            "line": 409,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "a_native_click_delivers_the_exact_failed_post_to_the_page"
         }
       ],
       "targets": [],
@@ -3991,6 +3999,22 @@
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_browser.rs",
           "test": "the_shared_browser_accepts_valid_page_zoom_and_rejects_out_of_range_zoom",
           "gap": "shared-browser-page-zoom-operation"
+        },
+        {
+          "source": {
+            "line": 105,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
         }
       ],
       "targets": [
@@ -26310,6 +26334,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
           "test": "a_command_with_provider_filename_cannot_register_agent_presence"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "repeated_native_hooks_stay_idempotent_when_the_same_provider_is_relaunched"
+        },
+        {
+          "source": {
+            "line": 133,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/hook_peer.rs",
+          "test": "a_bounded_native_ancestry_walk_refuses_an_overlong_detached_chain"
         }
       ],
       "targets": [
@@ -29300,6 +29340,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
           "test": "native_claude_status_and_notification_edges_follow_authenticated_hooks"
+        },
+        {
+          "source": {
+            "line": 355,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/activity_admission.rs",
+          "test": "session_and_turn_hooks_publish_running_only_for_an_admitted_native_agent"
         }
       ],
       "targets": [
@@ -39722,6 +39770,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
           "test": "the_requested_runtime_page_activates_workspace_navigation"
+        },
+        {
+          "source": {
+            "line": 87,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "the_native_settings_rail_expands_only_the_requested_scope_group"
         }
       ],
       "targets": [
@@ -46807,6 +46863,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
           "test": "retired_markdown_file_actions_are_inert_while_only_the_files_tree_is_open"
+        },
+        {
+          "source": {
+            "line": 336,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
+          "test": "recovered_editor_draft_can_be_copied_into_a_linked_git_checkout"
         }
       ],
       "targets": [
