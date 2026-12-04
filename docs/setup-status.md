@@ -1833,6 +1833,12 @@ available in Git history and the sibling checkout.
     and Direct profiles have no vault.
   - Saving from pages and filling need form observation and fill in the
     Servo host, which waits for the Servo rebuild.
+- The Servo host rebuild's build mode ran once (536a10fe) and stopped at
+  the dependency audit: the locked `pin-project-lite` 0.2.17 is now yanked
+  and the policy denies yanked crates. Force Reload, screenshots, script
+  evaluation, file picker routing and credential capture wait for a
+  repinned candidate. See the Servo rebuild section of
+  [development.md](development.md).
 - A detached Browser opens its workspace's Browser Settings in the
   existing main window. The signed two-window probe verified concurrent
   repaint, opened the detached menu, found Open links in the original main
