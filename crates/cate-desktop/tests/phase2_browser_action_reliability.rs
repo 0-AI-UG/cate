@@ -248,3 +248,33 @@ fn native_in_page_history_proposes_and_restores_the_url_without_reloading() {
         "The private origin served only the original document during both in-page navigations."
     ));
 }
+
+#[test]
+fn servo_distinguishes_failed_main_documents_from_a_successful_load() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    let host = root.join(format!(
+        "target/servo-dev-stage-v{BOOTSTRAP_VERSION}/cate-browser-host"
+    ));
+    let profile = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+    let output = Command::new(host)
+        .args(["--servo-frame-probe", "--profile"])
+        .arg(profile.root())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the audited Servo main-resource probe failed:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        stdout.contains(
+            "Servo distinguished a complete document from a disconnected and a truncated response"
+        ) && stdout.contains("Servo reported the title of the current successful document"),
+        "expected the signed candidate to verify both failed main-document loads: {stdout}"
+    );
+    println!("{stdout}");
+}
