@@ -40601,6 +40601,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test/phase2_panel_host.rs",
           "test": "an_absent_panel_record_creates_no_native_terminal_pane_or_screen"
+        },
+        {
+          "source": {
+            "line": 113,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_surface_registry.rs",
+          "test": "identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope"
         }
       ],
       "targets": [
@@ -44700,6 +44708,15 @@
           "path": "crates/cate-desktop/src/native_ui/design/theme/editor_legacy.rs",
           "test": "native_appearance_scale_keeps_the_legacy_upper_clamp_and_nan_default",
           "gap": "theme-ui-scale-upper-bound"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_desktop_main.rs",
+          "test": "light_theme_boot_projects_the_exact_legacy_background",
+          "gap": "theme-native-boot-background"
         }
       ],
       "targets": [
@@ -45570,6 +45587,22 @@
         {
           "source": {
             "line": 147,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_browser_library"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_session/open_page_test.rs",
+          "test": "browser_library_opens_displayed_entries_after_runtime_confirmation"
+        },
+        {
+          "source": {
+            "line": 176,
             "column": 3
           },
           "path": "xtask/src/native_window.rs",
@@ -47695,6 +47728,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_workspace"
+        },
+        {
+          "source": {
+            "line": 280,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
+          "test": "a_new_terminal_attachment_cannot_close_a_busy_process_before_observing_it"
         }
       ],
       "targets": [
@@ -54119,6 +54160,14 @@
           },
           "path": "crates/cate-mobile/src/workspace_control.rs",
           "test": "power_routes_exact_displayed_changes_and_discards_retired_replies"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control.rs",
+          "test": "one_mobile_workspace_attachment_reads_power_and_its_device_push_status"
         }
       ],
       "targets": [],
@@ -54308,6 +54357,15 @@
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
           "test": "two_native_editor_views_receive_each_others_exact_buffer_revisions"
+        },
+        {
+          "source": {
+            "line": 65,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_workspace.rs",
+          "test": "the_native_editor_appends_a_legacy_mobile_edit_past_eof",
+          "gap": "editor-wire-rejects-legacy-mobile-edit-past-eof"
         }
       ],
       "targets": [],
