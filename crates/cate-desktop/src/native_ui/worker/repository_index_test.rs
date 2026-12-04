@@ -25,6 +25,36 @@ use std::{
 #[path = "phase2_parallel_work.rs"]
 mod phase2_parallel_work;
 
+#[path = "phase2_source_control_initial.rs"]
+mod phase2_source_control_initial;
+
+async fn trusted_repository_connection(
+    device: &DesktopDevice,
+    project: &Path,
+) -> DesktopWorkspaceConnection {
+    let workspaces = device.workspaces();
+    let mut connection =
+        DesktopWorkspaceConnection::Local(Box::new(workspaces.open(project).await.unwrap()));
+    while connection
+        .client()
+        .unwrap()
+        .repository_connection()
+        .is_none()
+    {
+        let client = connection.client_mut().unwrap();
+        if client.session().core().state() == DocumentConnectionState::Live
+            && client
+                .session()
+                .trust()
+                .is_some_and(|trust| trust.state() == TrustState::AwaitingDecision)
+        {
+            client.decide_trust(true).unwrap();
+        }
+        connection.step(workspaces.host()).await.unwrap();
+    }
+    connection
+}
+
 #[tokio::test]
 async fn repository_opens_the_requested_file_with_full_diff_context_available() {
     tokio::time::timeout(
@@ -58,27 +88,7 @@ async fn repository_opens_the_requested_file_with_full_diff_context_available() 
             fs::write(project.join("other.ts"), b"unselected change\n").unwrap();
 
             let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
-            let workspaces = device.workspaces();
-            let mut connection = DesktopWorkspaceConnection::Local(Box::new(
-                workspaces.open(&project).await.unwrap(),
-            ));
-            while connection
-                .client()
-                .unwrap()
-                .repository_connection()
-                .is_none()
-            {
-                let client = connection.client_mut().unwrap();
-                if client.session().core().state() == DocumentConnectionState::Live
-                    && client
-                        .session()
-                        .trust()
-                        .is_some_and(|trust| trust.state() == TrustState::AwaitingDecision)
-                {
-                    client.decide_trust(true).unwrap();
-                }
-                connection.step(workspaces.host()).await.unwrap();
-            }
+            let mut connection = trusted_repository_connection(&device, &project).await;
             let client = connection.client_mut().unwrap();
             let mut repository = RepositorySession::default();
             repository.reconcile(Some(client));
