@@ -31811,7 +31811,34 @@
       "status": "pending",
       "owner": "cate-desktop native Join form",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 28,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/join_form.rs",
+          "test": "signed_join_form_uses_prefilled_code_and_selects_the_exact_workspace",
+          "gap": "signed-inline-join-prefill"
+        },
+        {
+          "source": {
+            "line": 38,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/join_form.rs",
+          "test": "signed_join_form_keeps_pending_and_failed_code_available_for_retry",
+          "gap": "signed-inline-join-pending-code-retention"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/join_form.rs",
+          "test": "signed_join_form_back_closes_join_and_leaves_the_workspace_picker_available"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33698,7 +33725,16 @@
       "status": "pending",
       "owner": "cate-desktop native terminal panel chrome",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "panel_agent_follows_only_the_current_terminal"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33913,7 +33949,32 @@
       "status": "pending",
       "owner": "cate-desktop canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 134,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_group_move_updates_both_selected_nodes_in_one_revision_and_keeps_neighbors_fixed"
+        },
+        {
+          "source": {
+            "line": 156,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_group_move_updates_both_selected_nodes_in_one_revision_and_keeps_neighbors_fixed"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -34000,7 +34061,56 @@
       "status": "pending",
       "owner": "cate-desktop canvas",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 51,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
+          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return"
+        },
+        {
+          "source": {
+            "line": 97,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
+          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
+          "test": "four_live_terminals_pan_from_the_first_physical_wheel_after_os_application_return"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "moving_a_canvas_panel_into_its_dock_inserts_it_beside_the_canvas_and_retires_the_node"
+        },
+        {
+          "source": {
+            "line": 75,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_layout.rs",
+          "test": "a_worktree_created_by_one_peer_hosts_a_linked_pty_visible_to_both"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
+          "test": "three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -34163,7 +34273,57 @@
       "status": "pending",
       "owner": "cate-desktop canvas relations",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 97,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_relations"
+        },
+        {
+          "source": {
+            "line": 237,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_relations"
+        },
+        {
+          "source": {
+            "line": 247,
+            "column": 3
+          },
+          "path": "xtask/src/native_window.rs",
+          "test": "verify_relations"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/layout/relations.rs",
+          "test": "node_drag_preview_moves_the_link_and_leaves_the_document_intact"
+        },
+        {
+          "source": {
+            "line": 219,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/layout/relations.rs",
+          "test": "honors_explicit_sides_and_waypoint_under_pan_and_zoom"
+        },
+        {
+          "source": {
+            "line": 305,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/layout/relations.rs",
+          "test": "relation_appears_only_when_the_addressed_tab_is_shown",
+          "gap": "canvas-relation-obscured-tab"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -40809,7 +40969,32 @@
       "status": "pending",
       "owner": "cate-desktop shared agent runtime observations",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 20,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "panel_agent_follows_only_the_current_terminal"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_panels.rs",
+          "test": "live_agent_panels_publish_only_changed_provider_state_and_remove_closed_panels"
+        }
+      ],
       "targets": [
         "macOS"
       ],
