@@ -677,7 +677,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         try await wait(until: deadline, "remove the Editor and Review panels again") {
             FileManager.default.fileExists(atPath: removed.path)
                 && self.find("direct-panel-fixture-mobile-editor", in: view) == nil
-                && self.find("direct-empty-panels", in: view)?.isHidden == false
+                && self.find("direct-panel-fixture-mobile-review", in: view) == nil
                 && self.find("direct-status", in: view)?.accessibilityValue == "untrusted"
         }
         controller.pushTokens = nil
