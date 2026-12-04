@@ -385,6 +385,14 @@
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "native_disabled_input_refuses_writes_and_keeps_its_value",
           "gap": "browser-native-immutable-control-refusal"
+        },
+        {
+          "source": {
+            "line": 143,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
+          "test": "twelve_alternating_page_generations_display_only_the_current_native_viewport"
         }
       ],
       "targets": [],
@@ -23369,6 +23377,23 @@
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
           "test": "codex_app_server_file_change_keeps_the_deleted_rows",
           "gap": "agent-edit-app-server-file-change-deletion"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "edit_fragments_keep_unchanged_context_and_writes_keep_unavailable_file_identity"
+        },
+        {
+          "source": {
+            "line": 94,
+            "column": 3
+          },
+          "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
+          "test": "codex_structured_edit_response_retains_before_after_and_unchanged_context",
+          "gap": "agent-edit-structured-response-before-after"
         }
       ],
       "targets": [
@@ -40896,6 +40921,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_desktop_app_opening.rs",
           "test": "each_workspace_opens_only_after_the_matching_trust_question_is_answered"
+        },
+        {
+          "source": {
+            "line": 96,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "the_workspace_worker_withholds_the_window_document_until_the_runtime_replies"
         }
       ],
       "targets": [
@@ -50359,6 +50392,22 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_file_drop"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/file_drop_test.rs",
+          "test": "workspace_worker_imports_local_drops_into_displayed_folders_and_rows"
+        },
+        {
+          "source": {
+            "line": 142,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/file_drop_test.rs",
+          "test": "workspace_worker_imports_local_drops_into_displayed_folders_and_rows"
         }
       ],
       "targets": [
@@ -50624,6 +50673,30 @@
         {
           "source": {
             "line": 172,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/editor.rs",
+          "test": "save_as_paths_preserve_names_and_reject_absolute_and_alias_components"
+        },
+        {
+          "source": {
+            "line": 104,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files_session.rs",
+          "test": "tree_expands_folders_live_and_collapses_back_to_the_parent"
+        },
+        {
+          "source": {
+            "line": 133,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files_session.rs",
+          "test": "tree_expands_folders_live_and_collapses_back_to_the_parent"
+        },
+        {
+          "source": {
+            "line": 140,
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/editor.rs",
@@ -50999,6 +51072,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
           "test": "unavailable_source_cannot_publish_a_copy_in_another_workspace"
+        },
+        {
+          "source": {
+            "line": 189,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
+          "test": "a_copied_workspace_search_match_opens_the_new_file_at_its_original_line"
         }
       ],
       "targets": [
