@@ -120,6 +120,11 @@ impl TrustHandle {
             .await;
     }
 
+    /// The workspace default shell a new terminal launch prefers.
+    pub(crate) fn default_shell_path(&self) -> Option<std::path::PathBuf> {
+        self.inner.settings.default_shell_path()
+    }
+
     /// Agents observe the Cate API policy; tell them it moved.
     pub(crate) fn cli_policy_changed(&self) {
         self.inner.agent_changes.send_replace(());

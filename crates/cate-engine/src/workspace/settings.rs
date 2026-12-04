@@ -156,6 +156,19 @@ impl SettingsView {
             .unwrap_or(true)
     }
 
+    /// The workspace default shell (`defaultShellPath`); empty means the
+    /// runtime's resolved shell.
+    pub(crate) fn default_shell_path(&self) -> Option<std::path::PathBuf> {
+        self.0
+            .borrow()
+            .values
+            .get("defaultShellPath")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(Into::into)
+    }
+
     /// Wait for the next accepted change. Fails once the service stopped.
     pub(crate) async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
         self.0.changed().await

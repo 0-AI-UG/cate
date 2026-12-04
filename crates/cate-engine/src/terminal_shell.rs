@@ -196,6 +196,33 @@ impl ResolvedTerminalShell {
     pub(crate) fn environment(&self) -> &BTreeMap<String, String> {
         &self.environment
     }
+    /// This shell with the workspace default shell `program` preferred when
+    /// it is usable. A rejected program keeps this shell and reports why.
+    pub(crate) fn preferring(&self, program: Option<&Path>) -> Self {
+        let mut shell = self.clone();
+        let Some(program) = program else {
+            return shell;
+        };
+        let preferred = ShellCandidate {
+            program: program.to_owned(),
+            args: self.args.clone(),
+        };
+        match (candidate(&preferred), program.to_str()) {
+            (Ok(()), Some(path)) => {
+                shell.resolution = ShellResolution {
+                    program: cate_protocol::file_rpc::FilePath::Utf8(path.into()),
+                    source: ShellSource::Preferred,
+                    preferred_rejection: None,
+                };
+                shell.environment.insert("SHELL".into(), path.into());
+            }
+            (Ok(()), None) => {
+                shell.resolution.preferred_rejection = Some(ShellRejection::InvalidPath)
+            }
+            (Err(rejection), _) => shell.resolution.preferred_rejection = Some(rejection),
+        }
+        shell
+    }
     pub(crate) fn capture_spec(&self, args: Vec<String>) -> TrustedProcessSpec {
         let program = match &self.resolution.program {
             cate_protocol::file_rpc::FilePath::Utf8(path) => PathBuf::from(path),

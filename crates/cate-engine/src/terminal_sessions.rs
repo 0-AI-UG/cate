@@ -1121,9 +1121,9 @@ impl TerminalSessions {
         if !request.valid() {
             return Err(TerminalSessionError::InvalidCommand);
         }
-        let shell = {
+        let (shell, workspace_shell) = {
             let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-            ready(&state)?;
+            let workspace_shell = ready(&state)?.default_shell_path();
             if state
                 .login
                 .as_ref()
@@ -1136,8 +1136,9 @@ impl TerminalSessions {
                 .clone()
                 .ok_or(TerminalSessionError::ShellUnavailable)?;
             state.shell_sealed = true;
-            shell
+            (shell, workspace_shell)
         };
+        let shell = shell.preferring(workspace_shell.as_deref());
         let launch = self
             .launch_authorized_kind(shell.request(request), authorized_by, LaunchKind::Shell)
             .await?;

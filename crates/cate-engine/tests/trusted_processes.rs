@@ -46,6 +46,8 @@ mod phase2_agent_api;
 mod terminal_panel_contract;
 #[path = "trusted_processes/terminal_scrollback.rs"]
 mod terminal_scrollback;
+#[path = "trusted_processes/workspace_default_shell.rs"]
+mod workspace_default_shell;
 
 fn run(test: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
