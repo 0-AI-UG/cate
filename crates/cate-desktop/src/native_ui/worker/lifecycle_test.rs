@@ -6,6 +6,8 @@ mod phase2_desktop_app_opening;
 mod phase2_desktop_quit;
 #[path = "phase2_workspace_transitions.rs"]
 mod phase2_workspace_transitions;
+#[path = "phase4_nested_workspaces.rs"]
+mod phase4_nested_workspaces;
 
 use super::*;
 use cate_desktop::{DesktopDeviceConfig, InstalledEngineVerifier};
