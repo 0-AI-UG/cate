@@ -3527,6 +3527,65 @@ import Vision
         try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
     }
 
+    static func verifyEditorCloseChoices(pid: Int32, workspace: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(32))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let name = "fixture-editor-close.txt"
+        let file = workspace.appendingPathComponent(name)
+        let original = "CATECLOSEORIGINAL\n"
+        let draft = "CATECLOSEDRAFT\n"
+        try Data(original.utf8).write(to: file, options: .withoutOverwriting)
+
+        func openEditor() async throws -> AXUIElement {
+            try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+            try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
+            let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
+                                                  until: deadline, expectedValue: original)
+            return editor.window
+        }
+
+        func waitClosed(_ window: AXUIElement) async throws {
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(7))),
+                                            failure: "the requested Editor did not close in the owned window") {
+                guard let current = focusedWindow(app, pid: pid), CFEqual(current, window),
+                      try unique(in: current, pid: pid, role: kAXTextAreaRole, label: "File contents") == nil,
+                      try unique(in: current, pid: pid, role: kAXButtonRole, label: "Don't Save") == nil
+                else { return nil }
+                return true
+            }
+        }
+
+        let clean = try await openEditor()
+        try postKey(13, flags: .maskCommand, app: app, window: clean, pid: pid)
+        try await waitClosed(clean)
+        trace("Command-W closed the clean Editor directly")
+
+        let dirty = try await openEditor()
+        try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: original, to: draft,
+                                     app: app, pid: pid, until: deadline, activate: true)
+        try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
+        try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
+        _ = try await desktopControl("Don't Save", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Cancel", app: app, pid: pid, until: deadline)
+        let retained = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
+                                                until: deadline, expectedValue: draft)
+        guard CFEqual(retained.window, dirty), try Data(contentsOf: file) == Data(original.utf8) else {
+            throw ProbeError("cancelling Editor close lost its draft or changed the file")
+        }
+        trace("Cancel kept the original Editor, unsaved draft and disk bytes")
+
+        try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
+        try await pressDesktopControl("Don't Save", app: app, pid: pid, until: deadline)
+        try await waitClosed(dirty)
+        _ = try await openEditor()
+        guard try Data(contentsOf: file) == Data(original.utf8) else {
+            throw ProbeError("closing with Don't Save changed the file")
+        }
+        trace("Don't Save closed the dirty Editor and reopened the original file bytes")
+    }
+
     static func verifyEditorConflicts(pid: Int32, report: URL, workspace: URL, peerHarness: URL) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(68))

@@ -1,4 +1,7 @@
 use super::*;
+use cate_client::{
+    AgentNotificationActivity, NotificationEvent, NotificationGate, NotificationSettings,
+};
 use cate_model::{AgentProvider, AgentStatus, PanelId};
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -95,26 +98,73 @@ fn the_same_agent_panel_id_has_independent_activity_on_each_workspace_attachment
     let beta = epoch("beta");
     let mut first = AgentNotificationRequests::default();
     let mut second = AgentNotificationRequests::default();
-    for (watch, epoch) in [(&mut first, alpha.clone()), (&mut second, beta.clone())] {
-        let initial = activity(&epoch, 1);
-        watch.watch(Some(epoch));
+    let mut first_activity = AgentNotificationActivity::new(alpha.clone());
+    let mut second_activity = AgentNotificationActivity::new(beta.clone());
+    let mut alerts = NotificationGate::default();
+    let pending = NotificationEvent::AgentNeedsInput {
+        panel: PanelId::new("agent").unwrap(),
+        title: "Codex needs input".into(),
+        body: "Codex is waiting.".into(),
+    };
+    for (watch, observer, epoch) in [
+        (&mut first, &mut first_activity, &alpha),
+        (&mut second, &mut second_activity, &beta),
+    ] {
+        let mut initial = activity(epoch, 1);
+        let entry = &mut initial.entries[0];
+        entry.status = AgentStatus::Idle;
+        initial.turn_completions.push(AgentTurnCompletion {
+            terminal: TerminalResource {
+                session: entry.session.clone(),
+                terminal: entry.terminal,
+            },
+            sequence: 1,
+        });
+        watch.watch(Some(epoch.clone()));
         request(watch, 1, Activity::SPEC.name);
         watch.receive(1, Activity::reply(&initial).unwrap(), now);
         request(watch, 2, Sessions::SPEC.name);
         watch.receive(2, Sessions::reply(&sessions(&initial)).unwrap(), now);
-        assert_eq!(watch.take_snapshot().unwrap().activity, initial);
+        let paired = watch.take_snapshot().unwrap();
+        assert_eq!(paired.activity, initial);
+        observer.observe(
+            &paired.activity,
+            &paired.sessions,
+            &mut alerts,
+            epoch,
+            Duration::ZERO,
+        );
         assert_eq!(
             request(watch, 3, PollActivity::SPEC.name),
             serde_json::to_value(&initial.cursor).unwrap()
         );
     }
+    assert_eq!(alerts.next_deadline(), None);
+    alerts.schedule(alpha.clone(), pending.clone(), Duration::ZERO);
+    alerts.schedule(beta.clone(), pending.clone(), Duration::ZERO);
 
     let mut running = activity(&alpha, 2);
     running.entries[0].status = AgentStatus::Running;
     first.receive(3, PollActivity::reply(&running).unwrap(), now);
     request(&mut first, 4, Sessions::SPEC.name);
     first.receive(4, Sessions::reply(&sessions(&running)).unwrap(), now);
-    assert_eq!(first.take_snapshot().unwrap().activity, running);
+    let paired = first.take_snapshot().unwrap();
+    assert_eq!(paired.activity, running);
+    first_activity.observe(
+        &paired.activity,
+        &paired.sessions,
+        &mut alerts,
+        &alpha,
+        Duration::from_millis(10),
+    );
+    assert_eq!(
+        alerts.take_due(
+            Duration::from_secs(5),
+            NotificationSettings::default(),
+            false,
+        ),
+        vec![(beta.clone(), pending)]
+    );
     assert!(second.take_snapshot().is_none());
     assert!(second.take_request().is_none());
 

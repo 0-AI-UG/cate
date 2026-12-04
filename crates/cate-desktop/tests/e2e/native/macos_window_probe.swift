@@ -201,13 +201,17 @@ struct MacOSWindowProbe {
                         pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-files" {
                     let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
-                    try await MacOSProbeInput.verifyMarkdownDefault(pid: pid, report: report)
-                    try await MacOSProbeInput.verifyDirectoryPagination(
-                        pid: pid, report: report, workspace: workspace)
-                    try await MacOSProbeInput.verifyFiles(
-                        pid: pid, report: report, workspace: workspace)
-                    try await MacOSProbeInput.verifyFileDrop(
-                        pid: pid, report: report, workspace: workspace)
+                    if ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_CHOICES"] == "1" {
+                        try await MacOSProbeInput.verifyEditorCloseChoices(pid: pid, workspace: workspace)
+                    } else {
+                        try await MacOSProbeInput.verifyMarkdownDefault(pid: pid, report: report)
+                        try await MacOSProbeInput.verifyDirectoryPagination(
+                            pid: pid, report: report, workspace: workspace)
+                        try await MacOSProbeInput.verifyFiles(
+                            pid: pid, report: report, workspace: workspace)
+                        try await MacOSProbeInput.verifyFileDrop(
+                            pid: pid, report: report, workspace: workspace)
+                    }
                 } else if args[0] == "desktop-file-drop" {
                     let deadline = ContinuousClock().now.advanced(by: .seconds(12))
                     let app = AXUIElementCreateApplication(pid)

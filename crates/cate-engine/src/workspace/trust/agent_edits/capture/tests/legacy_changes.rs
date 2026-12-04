@@ -128,7 +128,6 @@ fn legacy_opencode_whole_file_write_preserves_unavailable_evidence() {
 }
 
 #[test]
-#[ignore = "gap: native-edit-history-unified-patch-fragments"]
 fn legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths() {
     let root = Path::new("/repo");
     let hunk = |path| {
@@ -159,7 +158,6 @@ fn legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths() {
 }
 
 #[test]
-#[ignore = "gap: native-claude-write-without-before-image-loses-file-identity"]
 fn legacy_claude_write_without_a_before_image_still_records_the_file() {
     let root = Path::new("/repo");
     let mut payload = json!({
@@ -210,7 +208,6 @@ fn legacy_claude_structured_patch_preserves_reported_line_coordinates() {
 }
 
 #[test]
-#[ignore = "gap: agent-edit-git-octal-path"]
 fn unified_agent_patch_decodes_an_octal_utf8_file_name() {
     let root = Path::new("/repo");
     let native = "*** Begin Patch\n*** Update File: é.ts\n@@\n-a\n+b\n*** End Patch\n";
@@ -313,7 +310,6 @@ fn native_multiline_edits_and_creations_keep_exact_changed_line_counts() {
 }
 
 #[test]
-#[ignore = "gap: agent-edit-app-server-file-change-deletion"]
 fn codex_app_server_file_change_keeps_the_deleted_rows() {
     let root = Path::new("/repo");
     let payload = json!({
@@ -396,7 +392,6 @@ fn edit_fragments_keep_unchanged_context_and_writes_keep_unavailable_file_identi
 }
 
 #[test]
-#[ignore = "gap: agent-edit-structured-response-before-after"]
 fn codex_structured_edit_response_retains_before_after_and_unchanged_context() {
     let root = Path::new("/repo");
     let structured = json!({

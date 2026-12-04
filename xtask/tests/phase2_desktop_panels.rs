@@ -3,6 +3,30 @@
 use std::{env, process::Command};
 
 #[test]
+#[ignore = "gap: editor-view-native-close-choices"]
+fn closing_a_native_editor_handles_clean_cancel_and_discard() {
+    let bundle = env::var_os("CATE_NATIVE_FIXTURE_EDITOR_APP")
+        .expect("inject the signed Editor development bundle for this native test");
+    let engine = env::var_os("CATE_NATIVE_FIXTURE_ENGINE")
+        .expect("inject the fixture engine that matches the signed bundle");
+    let seed = env::var_os("CATE_NATIVE_FIXTURE_SEED").expect("inject the matching fixture seeder");
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["test-native", "--desktop-files"])
+        .arg(bundle)
+        .env("CATE_NATIVE_EDITOR_CLOSE_CHOICES", "1")
+        .env("CATE_NATIVE_FIXTURE_ENGINE", engine)
+        .env("CATE_NATIVE_FIXTURE_SEED", seed)
+        .output()
+        .expect("launch the signed Editor close probe");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "Editor close choices failed\n{stdout}{stderr}"
+    );
+}
+
+#[test]
 #[ignore = "gap: browser-tab-drag-origin"]
 fn dragging_from_a_tab_scrolls_the_overflow_strip_without_selecting_it() {
     let bundle = env::var_os("CATE_NATIVE_FIXTURE_BROWSER_APP")

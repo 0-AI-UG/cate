@@ -22007,7 +22007,7 @@
     {
       "id": "src/services/agents/client/working.test.ts",
       "source_sha256": "30c1517b5bdafd7b130d4f941ae496730b46a8f1be4cb2d97755274ab1c26d20",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-client agent activity and desktop workspace binding",
       "suite": "integration",
       "scenarios": [
@@ -24369,8 +24369,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "codex_app_server_file_change_keeps_the_deleted_rows",
-          "gap": "agent-edit-app-server-file-change-deletion"
+          "test": "codex_app_server_file_change_keeps_the_deleted_rows"
         },
         {
           "source": {
@@ -24386,8 +24385,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "codex_structured_edit_response_retains_before_after_and_unchanged_context",
-          "gap": "agent-edit-structured-response-before-after"
+          "test": "codex_structured_edit_response_retains_before_after_and_unchanged_context"
         },
         {
           "source": {
@@ -24556,8 +24554,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "unified_agent_patch_decodes_an_octal_utf8_file_name",
-          "gap": "agent-edit-git-octal-path"
+          "test": "unified_agent_patch_decodes_an_octal_utf8_file_name"
         },
         {
           "source": {
@@ -24774,8 +24771,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths",
-          "gap": "native-edit-history-unified-patch-fragments"
+          "test": "legacy_unified_patch_keeps_safe_files_deletions_and_quoted_paths"
         },
         {
           "source": {
@@ -24783,8 +24779,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_claude_write_without_a_before_image_still_records_the_file",
-          "gap": "native-claude-write-without-before-image-loses-file-identity"
+          "test": "legacy_claude_write_without_a_before_image_still_records_the_file"
         },
         {
           "source": {
@@ -41914,6 +41909,48 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_shell"
+        },
+        {
+          "source": {
+            "line": 93,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "a_sidebar_drag_moves_the_paired_workspace_past_both_local_rows"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "sidebar_workspace_modifiers_build_the_same_selection_without_opening_a_row"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/sidebar_connection.rs",
+          "test": "signed_sidebar_delete_closes_only_the_selected_rows_and_shows_the_next_workspace",
+          "gap": "desktop-sidebar-delete-selected-workspaces"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
+          "test": "sidebar_workspace_modifiers_build_the_same_selection_without_opening_a_row"
+        },
+        {
+          "source": {
+            "line": 132,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_paired_naming/sidebar_connection.rs",
+          "test": "signed_sidebar_delete_closes_only_the_selected_rows_and_shows_the_next_workspace",
+          "gap": "desktop-sidebar-delete-selected-workspaces"
         }
       ],
       "targets": [
@@ -41999,7 +42036,7 @@
     {
       "id": "src/shells/desktop/ui/app/sidebar/agentTitles.test.tsx",
       "source_sha256": "bef0b450278b7395effef073edf3672954e687c646c2623a84ced33e3cb3ca4a",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop terminal sidebar captions",
       "suite": "native desktop",
       "scenarios": [
@@ -48981,6 +49018,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_editor_view.rs",
           "test": "recreating_a_deleted_editor_file_saves_the_exact_dirty_buffer"
+        },
+        {
+          "source": {
+            "line": 388,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_panels.rs",
+          "test": "closing_a_native_editor_handles_clean_cancel_and_discard",
+          "gap": "editor-view-native-close-choices"
+        },
+        {
+          "source": {
+            "line": 400,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_panels.rs",
+          "test": "closing_a_native_editor_handles_clean_cancel_and_discard",
+          "gap": "editor-view-native-close-choices"
         }
       ],
       "targets": [
@@ -57949,6 +58004,14 @@
           "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline_residual.rs",
           "test": "a_completed_turn_before_step_retention_has_a_placeholder_between_messages",
           "gap": "mobile-conversation-omits-earlier-step-retention-placeholder"
+        },
+        {
+          "source": {
+            "line": 33,
+            "column": 3
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_chat_timeline.rs",
+          "test": "mobile_conversation_keeps_legacy_arrival_timestamps_across_history_and_a_live_patch"
         }
       ],
       "targets": [
@@ -58228,6 +58291,31 @@
           "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_conversation_paging.rs",
           "test": "an_assistant_first_page_renders_its_tool_step_before_the_reply",
           "gap": "mobile-conversation-omits-first-reply-tool-step"
+        },
+        {
+          "source": {
+            "line": 137,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_conversation_paging.rs",
+          "test": "clearing_the_same_conversation_discards_its_paginated_history"
+        },
+        {
+          "source": {
+            "line": 149,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_conversation_paging.rs",
+          "test": "switching_between_equally_long_conversations_reopens_the_latest_page"
+        },
+        {
+          "source": {
+            "line": 103,
+            "column": 1
+          },
+          "path": "crates/cate-mobile/src/workspace_control/terminal/conversation/tests/phase2_mobile_conversation_paging.rs",
+          "test": "delayed_history_after_an_empty_snapshot_exposes_only_the_latest_ten_messages",
+          "gap": "mobile-conversation-initial-window-exceeds-legacy-ten"
         }
       ],
       "targets": [
@@ -59447,8 +59535,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_slow_shared_workspace/shared_editor.rs",
-          "test": "concurrent_typing_survives_an_actual_client_disconnect_and_reconnect",
-          "gap": "shared-editor-offline-typing-replay"
+          "test": "concurrent_typing_survives_an_actual_client_disconnect_and_reconnect"
         },
         {
           "source": {
@@ -68153,6 +68240,15 @@
           },
           "path": "crates/cate-engine/src/repository/tests/legacy_repository_runtime.rs",
           "test": "ignored_only_changes_leave_status_clean_and_mixed_changes_report_the_source_path"
+        },
+        {
+          "source": {
+            "line": 8,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase4_repository_queries.rs",
+          "test": "scoped_git_ignore_query_distinguishes_ignored_and_mixed_path_batches",
+          "gap": "repository-all-ignored-query"
         }
       ],
       "targets": [],
@@ -68233,6 +68329,24 @@
           },
           "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_file_url.rs",
           "test": "github_file_link_encodes_the_current_branch_and_each_path_segment",
+          "gap": "repository-github-blob-url-is-unavailable"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase4_repository_queries.rs",
+          "test": "scoped_git_file_url_returns_none_without_a_github_origin",
+          "gap": "repository-github-blob-url-is-unavailable"
+        },
+        {
+          "source": {
+            "line": 34,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase4_repository_queries.rs",
+          "test": "scoped_git_file_url_returns_none_in_a_non_repository_workspace",
           "gap": "repository-github-blob-url-is-unavailable"
         }
       ],
@@ -68325,6 +68439,24 @@
           },
           "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_discovery.rs",
           "test": "repository_discovery_respects_the_requested_depth",
+          "gap": "repository-bounded-descendant-discovery"
+        },
+        {
+          "source": {
+            "line": 28,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_discovery.rs",
+          "test": "repository_discovery_prefers_the_root_checkout_to_its_children",
+          "gap": "repository-bounded-descendant-discovery"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_discovery.rs",
+          "test": "repository_discovery_returns_an_empty_result_without_checkouts",
           "gap": "repository-bounded-descendant-discovery"
         }
       ],
@@ -68450,6 +68582,15 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_push_publishes_only_the_observed_commit_to_the_configured_upstream"
+        },
+        {
+          "source": {
+            "line": 7,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase4_repository_queries.rs",
+          "test": "scoped_git_remotes_publish_distinct_fetch_and_push_urls",
+          "gap": "repository-scoped-named-remotes"
         }
       ],
       "targets": [],
@@ -68642,6 +68783,14 @@
           "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_review.rs",
           "test": "a_requested_patch_export_contains_both_tracked_and_untracked_changes",
           "gap": "repository-review-explicit-complete-patch"
+        },
+        {
+          "source": {
+            "line": 159,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/files/legacy_repository/phase2_repository_review.rs",
+          "test": "scoped_review_omits_large_patch_data_and_refuses_a_stale_commit_ref"
         }
       ],
       "targets": [
