@@ -911,6 +911,44 @@ mod tests {
     }
 
     #[test]
+    fn the_native_keymap_resolves_one_shell_action_and_ignores_an_unbound_key() {
+        use gpui_kit::{KeyContext, Keymap, Keystroke};
+
+        let keymap = Keymap::new(shell_key_bindings().into());
+        let context = [KeyContext::parse("Workspace").unwrap()];
+        let chord = [Keystroke::parse("cmd-k").unwrap()];
+        let (bindings, pending) = keymap.bindings_for_input(&chord, &context);
+        assert!(!pending);
+        assert_eq!(bindings.len(), 1);
+        assert!(bindings[0].action().partial_eq(&ToggleCommandPalette));
+
+        let unbound = [Keystroke::parse("cmd-j").unwrap()];
+        let (bindings, pending) = keymap.bindings_for_input(&unbound, &context);
+        assert!(!pending);
+        assert!(bindings.is_empty());
+    }
+
+    #[test]
+    fn canvas_commands_only_appear_when_a_workspace_is_selected() {
+        let welcome = welcome_sections(&[local("/w/a")], &[]);
+        let expected = Entry::Command(ShellCommand::Canvas(CanvasCommand::NewTerminal));
+        assert!(
+            welcome
+                .iter()
+                .flat_map(|(_, entries)| entries)
+                .all(|entry| { !matches!(entry, Entry::Command(ShellCommand::Canvas(_))) })
+        );
+
+        let workspace = sections(Views::default(), &local("/w/a"), &[], None);
+        assert!(
+            workspace
+                .iter()
+                .flat_map(|(_, entries)| entries)
+                .any(|entry| entry == &expected)
+        );
+    }
+
+    #[test]
     #[ignore = "gap: renderer-menu-palette-shortcut-alias"]
     fn legacy_declared_palette_alias_dispatches_the_same_native_action() {
         use gpui_kit::{KeyContext, Keymap, Keystroke};

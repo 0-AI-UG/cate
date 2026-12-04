@@ -698,6 +698,35 @@ mod tests {
     }
 
     #[test]
+    fn browser_reload_takes_precedence_over_the_shell_rename_binding() {
+        use crate::native_ui::{
+            app_menu::RunCommand, canvas::CanvasCommand, palette::ShellCommand,
+        };
+
+        let rename = || RunCommand(ShellCommand::Canvas(CanvasCommand::RenamePanel));
+        let keymap = Keymap::new(
+            std::iter::once(KeyBinding::new("cmd-r", rename(), None))
+                .chain(bindings())
+                .collect(),
+        );
+        let root = KeyContext::parse("Root").unwrap();
+        let browser = KeyContext::parse(BROWSER_CONTEXT).unwrap();
+        let stroke = [Keystroke::parse("cmd-r").unwrap()];
+        let (outside, pending) = keymap.bindings_for_input(&stroke, std::slice::from_ref(&root));
+        assert!(!pending);
+        assert_eq!(outside.len(), 1);
+        assert!(outside[0].action().partial_eq(&rename()));
+
+        let (inside, pending) = keymap.bindings_for_input(&stroke, &[root, browser]);
+        assert!(!pending);
+        assert!(
+            inside
+                .first()
+                .is_some_and(|binding| binding.action().partial_eq(&ReloadPage))
+        );
+    }
+
+    #[test]
     fn typed_browser_addresses_normalize_web_hosts_with_safe_schemes() {
         for (input, expected) in [
             ("  example.com  ", "https://example.com/"),
