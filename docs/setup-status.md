@@ -1299,6 +1299,22 @@ available in Git history and the sibling checkout.
   `--desktop-shell` run hit on this tree (run-402ee3670212a064). Browser
   Force Reload is not implemented: Servo 0.8 reload cannot bypass its cache.
   Remaining differences: [app-shell parity](../reports/rewrite-round/app-shell-parity.md).
+- App shell (round 11, lane A): signed probes start again. The tree-wide
+  startup failure (no Hide Sidebar in the first window) occurred only between
+  92ecaa0f and its repair 2afa2987 and no longer reproduces:
+  `--desktop-shell` passed every step
+  ([steps](../reports/native-window/run-904a24ed7532da9c/desktop-shell.json)) and
+  `--desktop-app-shell` passed through Shift-Command-N, then failed at its
+  terminal close guard step ("Add Terminal did not show a new terminal",
+  [log](../reports/native-window/run-b8f3cecd0304552d/desktop-app-shell.err)).
+  The native harness keeps desktop stderr, runtime logs under the run's data
+  roots and the AX window state of a missing control (5541bb4b). The launch
+  window reopens the last listed workspace (4f2ca127), closing a detached
+  window with panels asks first (fd53b640) and File › Rename Focused Panel
+  (Command-R) renames the focused tab (b001efda). Tests: `workspace_history`
+  1 new, `worker::windows` 1 extended, `detached` 1 new, `app_menu` 1 updated.
+  Not verified natively: launch reopen, the detached close question and
+  Command-R.
 - Canvas & Dock: Split Right and "+" work again (surface IDs were built from
   "Open a surface" with spaces and silently failed). Command-Z during a still
   confirming edit (e.g. right after Remove Relation) now waits and applies. The
