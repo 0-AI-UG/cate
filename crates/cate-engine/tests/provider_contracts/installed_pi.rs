@@ -45,6 +45,8 @@ mod reload;
 mod reset;
 #[path = "installed_pi/retry.rs"]
 mod retry;
+#[path = "installed_pi/setup_login.rs"]
+mod setup_login;
 #[path = "installed_pi/signed.rs"]
 mod signed;
 
