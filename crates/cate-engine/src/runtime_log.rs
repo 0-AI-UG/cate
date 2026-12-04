@@ -282,4 +282,19 @@ mod tests {
         assert_eq!(second.lines().count(), 1);
         assert!(second.ends_with("[debug] [b] loud\n"));
     }
+
+    #[test]
+    fn a_runtime_log_keeps_the_parent_and_child_scopes_on_successive_records() {
+        let run = TestRun::new().unwrap();
+        let mut log = RuntimeLog::open(run.root(), Severity::Info).unwrap();
+        log.record(Severity::Warn, "state", "x y").unwrap();
+        log.record(Severity::Error, "state:file", "boom").unwrap();
+
+        let records = fs::read_to_string(run.root().join(ACTIVE)).unwrap();
+        let scopes = records
+            .lines()
+            .map(|line| line.split_once("] ").unwrap().1)
+            .collect::<Vec<_>>();
+        assert_eq!(scopes, ["[warn] [state] x y", "[error] [state:file] boom"]);
+    }
 }

@@ -275,6 +275,69 @@ fn legacy_runtime_log_sink_failure_does_not_interrupt_startup() {
 }
 
 #[test]
+#[ignore = "gap: runtime-log-failure-interrupts-shutdown"]
+fn runtime_log_rotation_failure_does_not_change_successful_shutdown() {
+    use std::io::{Seek, SeekFrom};
+
+    run(async {
+        const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+        let (_fixture, config) = fixture();
+        let directory = config.runtime.directory();
+        let active = directory.join("runtime.log");
+        let previous = directory.join("runtime.log.previous");
+
+        let mut baseline = Process::spawn_with_args(&config, &["--new-session"]);
+        baseline.ready().await;
+        baseline.signal(rustix::process::Signal::TERM);
+        assert!(baseline.exited().await.success());
+        let records = fs::read_to_string(&active).unwrap();
+        let (ready, stopped) = records.split_once('\n').unwrap();
+        assert!(ready.ends_with(" ready") && stopped.ends_with(" stopped\n"));
+        assert_eq!(stopped.lines().count(), 1);
+
+        // Leave enough room for startup and one byte less than shutdown needs.
+        let seed_bytes = LOG_LIMIT - records.len() as u64 + 1;
+        fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&active)
+            .unwrap()
+            .set_len(seed_bytes)
+            .unwrap();
+
+        let mut runtime = Process::spawn_with_args(&config, &["--new-session"]);
+        let readiness = runtime.ready().await;
+        let epoch = readiness["epoch"].as_str().unwrap();
+        let peer = connect(&config, true).await;
+        let mut active_log = fs::File::open(&active).unwrap();
+        active_log.seek(SeekFrom::Start(seed_bytes)).unwrap();
+        let mut written = String::new();
+        active_log.read_to_string(&mut written).unwrap();
+        assert_eq!(written.len(), ready.len() + 1);
+        assert!(written.ends_with(&format!("] {epoch} ready\n")));
+
+        fs::create_dir(&previous).unwrap();
+        runtime.signal(rustix::process::Signal::TERM);
+        let status = runtime.exited().await;
+        drop(peer);
+        assert!(previous.is_dir());
+        assert!(!config.runtime.socket().exists());
+        let mut error = String::new();
+        runtime
+            .0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut error)
+            .unwrap();
+        assert!(
+            status.success(),
+            "runtime made log rotation a shutdown dependency: {error}"
+        );
+    });
+}
+
+#[test]
 fn confirmed_shared_stop_rechecks_membership_and_notifies_each_admitted_client() {
     use cate_protocol::runtime_rpc::{
         COMMIT_CONFIRMED_STOP, COMMIT_IDLE_STOP, Readiness, RuntimeStopped, STOP_READINESS,
