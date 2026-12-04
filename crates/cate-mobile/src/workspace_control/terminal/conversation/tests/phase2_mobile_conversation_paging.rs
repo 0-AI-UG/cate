@@ -110,6 +110,117 @@ fn a_long_chat_rolls_the_latest_window_then_loads_each_older_page_once() {
 }
 
 #[test]
+fn clearing_the_same_conversation_discards_its_paginated_history() {
+    let (mut conversation, view) = paginated_recent_conversation();
+    let history = conversation.snapshot(view, None).unwrap();
+    assert!(history.older_message_count > 0);
+
+    publish_patch(
+        &mut conversation,
+        2,
+        rpc::ConversationDelta {
+            terminal: agent_target(),
+            generation: 1,
+            state: AgentStatus::Idle,
+            drop_front: 0,
+            retain: 0,
+            append: Vec::new(),
+            older: None,
+            steps: None,
+        },
+    );
+    let cleared = conversation.snapshot(view, Some(history.version)).unwrap();
+    assert!(matches!(
+        cleared.state,
+        MobileTerminalConversationState::Ready
+    ));
+    assert_eq!(cleared.generation, history.generation);
+    assert!(cleared.messages.as_ref().is_some_and(Vec::is_empty));
+    assert_eq!(cleared.older_message_count, 0);
+    assert!(!cleared.can_load_older);
+    assert!(!cleared.can_interrupt);
+
+    publish_patch(
+        &mut conversation,
+        3,
+        rpc::ConversationDelta {
+            terminal: agent_target(),
+            generation: 1,
+            state: AgentStatus::Idle,
+            drop_front: 0,
+            retain: 0,
+            append: vec![message("First after clear")],
+            older: None,
+            steps: None,
+        },
+    );
+    let resumed = conversation.snapshot(view, Some(cleared.version)).unwrap();
+    assert_eq!(texts(&resumed), ["First after clear"]);
+}
+
+#[test]
+fn switching_between_equally_long_conversations_reopens_the_latest_page() {
+    let (mut conversation, view) = paginated_recent_conversation();
+    let previous = conversation.snapshot(view, None).unwrap();
+    let limit = rpc::MAX_CONVERSATION_MESSAGES;
+    assert_eq!(texts(&previous).len(), 2 * limit);
+    assert_eq!(previous.older_message_count, limit as u32);
+
+    publish_page(
+        &mut conversation,
+        3,
+        conversation_page(
+            2,
+            numbered_messages(limit, 2 * limit),
+            Some(older_cursor(2, limit as u64)),
+        ),
+    );
+    let switched = conversation.snapshot(view, Some(previous.version)).unwrap();
+    assert_eq!(switched.generation, Some(2));
+    assert_eq!(texts(&switched), texts(&previous)[limit..]);
+    assert_eq!(switched.older_message_count, 0);
+    assert!(switched.can_load_older);
+    assert!(!conversation.older(view, previous.version));
+}
+
+#[test]
+#[ignore = "gap: mobile-conversation-initial-window-exceeds-legacy-ten"]
+fn delayed_history_after_an_empty_snapshot_exposes_only_the_latest_ten_messages() {
+    let mut conversation = MobileTerminalConversation::default();
+    let view = conversation.open(agent_target()).unwrap();
+    publish_page(&mut conversation, 1, conversation_page(1, Vec::new(), None));
+    let empty = conversation.snapshot(view, None).unwrap();
+    assert!(matches!(
+        empty.state,
+        MobileTerminalConversationState::Ready
+    ));
+    assert!(empty.messages.as_ref().is_some_and(Vec::is_empty));
+
+    let recent_start = 50 - rpc::MAX_CONVERSATION_MESSAGES;
+    publish_patch(
+        &mut conversation,
+        1,
+        rpc::ConversationDelta {
+            terminal: agent_target(),
+            generation: 1,
+            state: AgentStatus::Idle,
+            drop_front: 0,
+            retain: 0,
+            append: history(recent_start, 50),
+            older: Some(older_cursor(1, recent_start as u64)),
+            steps: None,
+        },
+    );
+    let loaded = conversation.snapshot(view, Some(empty.version)).unwrap();
+    assert!(matches!(
+        loaded.state,
+        MobileTerminalConversationState::Ready
+    ));
+    assert!(loaded.can_load_older);
+    assert_history(&loaded, 40, 50);
+}
+
+#[test]
 #[ignore = "gap: mobile-conversation-growth-discards-restored-history"]
 fn growing_chat_retains_paginated_history_after_another_live_append() {
     let mut conversation = MobileTerminalConversation::default();
