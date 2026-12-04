@@ -449,34 +449,8 @@ async fn desktop_closes_a_just_created_terminal_without_discard() {
 async fn desktop_closes_a_busy_terminal_only_with_discard() {
     timeout(Duration::from_secs(20), async {
         let mut fresh = fresh_with(Some("printf 'busy-shell-ready\\n'; exec /bin/sh -i")).await;
-        let wanted = [fresh.panel.clone()];
-        let mut views = TerminalViews::default();
+        let mut views = start_busy_terminal(&mut fresh).await;
         let mut refresh = tokio::time::interval(Duration::from_millis(250));
-        let mut typed = false;
-        loop {
-            if let Some(result) = fresh.client.take_terminal_action_result() {
-                assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
-            }
-            views.reconcile(&mut fresh.client, &wanted);
-            assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
-            if let Some(pane) = views.panes().get(&fresh.panel)
-                && let Some(frame) = &pane.frame
-                && pane.writable
-            {
-                if pane.foreground.is_some() {
-                    break;
-                }
-                let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
-                if !typed && text.contains("busy-shell-ready") {
-                    fresh
-                        .client
-                        .terminal_input(frame.cursor.terminal, b"/bin/sleep 30\n".to_vec())
-                        .unwrap();
-                    typed = true;
-                }
-            }
-            fresh.step(&mut refresh).await;
-        }
         assert!(
             !fresh.close(false, &mut views, &mut refresh).await,
             "a running program closed without discard"
@@ -485,6 +459,91 @@ async fn desktop_closes_a_busy_terminal_only_with_discard() {
             fresh.close(true, &mut views, &mut refresh).await,
             "the person's discard did not close the busy terminal"
         );
+        fresh.stop().await;
+    })
+    .await
+    .unwrap();
+}
+
+async fn start_busy_terminal(fresh: &mut Fresh) -> TerminalViews {
+    let wanted = [fresh.panel.clone()];
+    let mut views = TerminalViews::default();
+    let mut refresh = tokio::time::interval(Duration::from_millis(250));
+    let mut typed = false;
+    loop {
+        if let Some(result) = fresh.client.take_terminal_action_result() {
+            assert!(result.result.is_ok(), "launch failed: {:?}", result.result);
+        }
+        views.reconcile(&mut fresh.client, &wanted);
+        assert_eq!(views.auto_start(&mut fresh.client, &wanted, &[]), None);
+        if let Some(pane) = views.panes().get(&fresh.panel)
+            && let Some(frame) = &pane.frame
+            && pane.writable
+        {
+            if pane.foreground.is_some() {
+                return views;
+            }
+            let text: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+            if !typed && text.contains("busy-shell-ready") {
+                fresh
+                    .client
+                    .terminal_input(frame.cursor.terminal, b"/bin/sleep 30\n".to_vec())
+                    .unwrap();
+                typed = true;
+            }
+        }
+        fresh.step(&mut refresh).await;
+    }
+}
+
+#[tokio::test]
+async fn a_new_terminal_attachment_cannot_close_a_busy_process_before_observing_it() {
+    use crate::native_ui::{canvas::terminal_close_asks, layout_session::editable_epoch};
+
+    timeout(Duration::from_secs(20), async {
+        let mut fresh = fresh_with(Some("printf 'busy-shell-ready\\n'; exec /bin/sh -i")).await;
+        let existing_views = start_busy_terminal(&mut fresh).await;
+        let existing = &existing_views.panes()[&fresh.panel];
+        assert!(terminal_close_asks(Some(existing)).is_some());
+        let root = fresh.fixture.root();
+        let paths = WorkspacePaths::new(&root.join("p"), &DataPaths::new(&root.join("d")).unwrap())
+            .unwrap();
+        let mut newcomer = LocalReconnectSession::new(
+            cate_desktop::LocalDocumentSession::new(ClientId::new("closing-terminal").unwrap()),
+            paths.socket(),
+            ClientDeclaration {
+                public_key: vec![23],
+                name: "Desktop close observer fixture".into(),
+                features: vec![],
+            },
+        );
+        newcomer.enable_trust().unwrap();
+        while editable_epoch(&newcomer).is_none() {
+            newcomer.step().await.unwrap();
+        }
+        let original = std::mem::replace(&mut fresh.client, newcomer);
+        let mut closing_views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(250));
+        let wanted = [fresh.panel.clone()];
+        closing_views.reconcile(&mut fresh.client, &wanted);
+        assert!(closing_views.panes().get(&fresh.panel).is_none());
+        assert!(
+            !fresh.close(false, &mut closing_views, &mut refresh).await,
+            "an unconfirmed close removed an unobserved busy terminal"
+        );
+        loop {
+            closing_views.reconcile(&mut fresh.client, &wanted);
+            if let Some(observed) = closing_views.panes().get(&fresh.panel)
+                && terminal_close_asks(Some(observed)).is_some()
+            {
+                assert_eq!(observed.session.id, existing.session.id);
+                assert_eq!(observed.session.terminal, existing.session.terminal);
+                break;
+            }
+            fresh.step(&mut refresh).await;
+        }
+        assert!(fresh.close(true, &mut closing_views, &mut refresh).await);
+        drop(original);
         fresh.stop().await;
     })
     .await
