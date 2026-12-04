@@ -13166,6 +13166,143 @@
           },
           "path": "crates/cate-engine/tests/local_boot.rs",
           "test": "executable_restores_browser_tabs_and_rejects_stale_navigation_intents"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
+          "test": "live_browser_slots_reselect_the_original_page_and_reload_its_navigation"
+        },
+        {
+          "source": {
+            "line": 178,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
+          "test": "live_browser_slots_reselect_the_original_page_and_reload_its_navigation"
+        },
+        {
+          "source": {
+            "line": 196,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_session_persistence.rs",
+          "test": "live_browser_slots_reselect_the_original_page_and_reload_its_navigation"
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data.rs",
+          "test": "driven_visits_require_the_current_connection_and_page_lease"
+        },
+        {
+          "source": {
+            "line": 196,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/local_boot.rs",
+          "test": "executable_restores_browser_tabs_and_rejects_stale_navigation_intents"
+        },
+        {
+          "source": {
+            "line": 196,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
+        },
+        {
+          "source": {
+            "line": 220,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
+        },
+        {
+          "source": {
+            "line": 482,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
+        },
+        {
+          "source": {
+            "line": 502,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
+        },
+        {
+          "source": {
+            "line": 525,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
+          "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
+        },
+        {
+          "source": {
+            "line": 235,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_data/phase2_browser_download_authority.rs",
+          "test": "browser_download_snapshot_publishes_panel_origin_and_newest_completion_first"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
+          "test": "an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods"
+        },
+        {
+          "source": {
+            "line": 245,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 255,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 427,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 502,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_drive.rs",
+          "test": "page_operations_need_browser_control_and_reach_only_the_declaring_driver"
+        },
+        {
+          "source": {
+            "line": 294,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_agent_cursor.rs",
+          "test": "an_applied_browser_click_publishes_native_cursor_and_click_feedback",
+          "gap": "browser-agent-cursor-feedback"
         }
       ],
       "targets": [
@@ -25361,6 +25498,15 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear"
+        },
+        {
+          "source": {
+            "line": 417,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/prompt_delivery.rs",
+          "test": "claude_pending_prompt_accepts_enter_from_another_client",
+          "gap": "agent-terminal-external-enter-before-deadline"
         }
       ],
       "targets": [
@@ -31679,6 +31825,14 @@
             "column": 1
           },
           "exclusion": "The native release tooling uses signed per-target binaries and manifests (docs/rust-rewrite.md, Packaging). The npm dist-runtime tarball path and Docker build suggestion belonged to checkout-only TypeScript tooling."
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/local_workspace.rs",
+          "test": "fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_release"
         }
       ],
       "targets": [
