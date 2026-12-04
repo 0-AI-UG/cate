@@ -15,6 +15,9 @@ use std::{
 };
 use tokio::time::timeout;
 
+#[path = "agent_discovery/phase2_setup_async.rs"]
+mod phase2_setup_async;
+
 fn fake_cli(path: &Path, body: &str) {
     fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
