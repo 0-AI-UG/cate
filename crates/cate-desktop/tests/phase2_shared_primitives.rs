@@ -61,6 +61,19 @@ fn mounted_tooltip_keeps_the_legacy_eight_point_viewport_inset() {
 
 #[test]
 #[ignore = "requires the signed GPUI shared controls fixture and the macOS console"]
+fn mounted_tooltip_flips_with_the_legacy_offsets_on_top_and_bottom_edges() {
+    let result = mounted_components("geometry");
+    let top = &result["before"][2];
+    let bottom = &result["before"][3];
+    let height = result["originalHeight"].as_f64().unwrap();
+    assert_eq!(top["side"], "Bottom");
+    assert_eq!(top["top"].as_f64(), Some(28.0));
+    assert_eq!(bottom["side"], "Top");
+    assert_eq!(bottom["bottom"].as_f64(), Some(height - 28.0));
+}
+
+#[test]
+#[ignore = "requires the signed GPUI shared controls fixture and the macOS console"]
 fn mounted_tooltip_positioner_flips_when_the_window_is_resized() {
     let result = mounted_components("geometry");
     assert!(result["resizedWidth"].as_f64().unwrap() < result["originalWidth"].as_f64().unwrap());
@@ -70,6 +83,13 @@ fn mounted_tooltip_positioner_flips_when_the_window_is_resized() {
     assert_eq!(after["side"], "Left");
     assert_eq!(before["left"].as_f64(), Some(240.0));
     assert_eq!(after["right"].as_f64(), Some(204.0));
+    let edge_before = &result["before"][5];
+    let edge_after = &result["after"][5];
+    let width = result["originalWidth"].as_f64().unwrap();
+    assert_eq!(edge_before["side"], "Left");
+    assert_eq!(edge_before["left"].as_f64(), Some(width - 24.0 - 186.0));
+    assert_eq!(edge_after["side"], "Right");
+    assert_eq!(edge_after["left"].as_f64(), Some(30.0));
     inside(
         [&result["resizedWidth"], &result["resizedHeight"]],
         after,
@@ -83,6 +103,8 @@ fn mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order() {
     let result = mounted_components("dialogs");
     assert_eq!(result["afterFirst"], json!(["child"]));
     assert_eq!(result["parentRemained"], true);
+    assert_eq!(result["childOwnedFocus"], true);
+    assert_eq!(result["parentRecoveredFocus"], true);
     assert_eq!(result["afterSecond"], json!(["child", "parent"]));
     assert_eq!(result["dismissedOnEscape"], true);
     assert_eq!(result["dismissedOnOutside"], true);

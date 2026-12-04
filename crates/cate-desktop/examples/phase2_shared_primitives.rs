@@ -27,9 +27,14 @@ mod native {
             let variants = [
                 (px(0.0), px(120.0), Placement::Top),
                 (width - px(24.0), px(120.0), Placement::Top),
-                (width.half(), px(0.0), Placement::Bottom),
-                (width.half(), height - px(24.0), Placement::Top),
+                (width.half(), px(0.0), Placement::Top),
+                (width.half(), height - px(24.0), Placement::Bottom),
                 (px(210.0), px(105.0), Placement::Right),
+                (
+                    if width > px(400.0) { width - px(24.0) } else { px(0.0) },
+                    px(105.0),
+                    Placement::Right,
+                ),
             ];
             div()
                 .size_full()
@@ -44,7 +49,7 @@ mod native {
                                 size(px(24.0), px(24.0)),
                             ))
                             .placement(side)
-                            .offset(px(6.0))
+                            .offset(px(if index < 4 { 4.0 } else { 6.0 }))
                             .into_element()
                             .on_position(move |position| {
                                 samples.borrow_mut()[index] = Some(position)
@@ -202,7 +207,7 @@ mod native {
                 return;
             }
             if mode == "geometry" {
-                let samples = Rc::new(RefCell::new(vec![None; 5]));
+                let samples = Rc::new(RefCell::new(vec![None; 6]));
                 let window = cx.open_window(window_options(), |_, cx| {
                     cx.new(|_| TooltipProbe(samples.clone()))
                 }).unwrap();
@@ -235,26 +240,33 @@ mod native {
             cx.spawn(async move |cx| {
                 let first = canceled.clone();
                 let second = canceled.clone();
-                cx.update_window(window.into(), |_, window, cx| {
+                let (parent_focus, child_focus) = cx.update_window(window.into(), |_, window, cx| {
                     window.open_dialog(cx, move |dialog, _, _| {
                         let first = first.clone();
                         dialog.title("Parent").child("Parent contents")
                             .on_cancel(move |_, _, _| { first.borrow_mut().push("parent"); true })
                     });
+                    let parent_focus = window.focused(cx).expect("parent dialog focus");
                     window.open_dialog(cx, move |dialog, _, _| {
                         let second = second.clone();
-                        dialog.title("Child").child("Child contents")
+                        dialog.title("Child").child(Button::new("child-action").label("Child action"))
                             .on_cancel(move |_, _, _| { second.borrow_mut().push("child"); true })
                     });
+                    (parent_focus, window.focused(cx).expect("child dialog focus"))
                 }).unwrap();
                 executor.timer(settle).await;
-                cx.update_window(window.into(), |_, window, cx| escape(window, cx)).unwrap();
+                let child_owned_focus = cx.update_window(window.into(), |_, window, cx| {
+                    let owns = child_focus != parent_focus && child_focus.contains_focused(window, cx);
+                    escape(window, cx);
+                    owns
+                }).unwrap();
                 executor.timer(settle).await;
                 let after_first = canceled.borrow().clone();
-                let parent_remained = cx.update_window(window.into(), |_, window, cx| {
+                let (parent_remained, parent_recovered_focus) = cx.update_window(window.into(), |_, window, cx| {
                     let parent_remained = window.has_active_dialog(cx);
+                    let parent_recovered_focus = parent_focus.contains_focused(window, cx);
                     escape(window, cx);
-                    parent_remained
+                    (parent_remained, parent_recovered_focus)
                 }).unwrap();
                 executor.timer(settle).await;
                 let after_second = canceled.borrow().clone();
@@ -282,6 +294,7 @@ mod native {
                 let dismissed_on_outside = cx.update_window(window.into(), |_, window, cx| !window.has_active_dialog(cx)).unwrap();
                 print_and_quit(cx, json!({
                     "afterFirst": after_first, "parentRemained": parent_remained,
+                    "childOwnedFocus": child_owned_focus, "parentRecoveredFocus": parent_recovered_focus,
                     "afterSecond": after_second, "dismissedOnEscape": dismissed_on_escape,
                     "dismissedOnOutside": dismissed_on_outside, "outsideCancel": backdrop.get(),
                 }));
