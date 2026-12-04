@@ -443,7 +443,14 @@ mod tests {
     use super::*;
     use cate_test_support::TestRun;
     use serde_json::json;
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::{
+        fs,
+        future::Future,
+        os::unix::fs::PermissionsExt,
+        path::Path,
+        pin::Pin,
+        task::{Context, Waker},
+    };
 
     struct Fixture {
         _run: TestRun,
@@ -485,6 +492,12 @@ mod tests {
             WorkspaceSettingsFeed::Snapshot { values, .. } => values,
             WorkspaceSettingsFeed::Change { patch, .. } => patch,
         }
+    }
+
+    fn pending(future: Pin<&mut impl Future>) -> bool {
+        future
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
     }
 
     #[tokio::test]
@@ -667,6 +680,137 @@ mod tests {
         let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
         assert_eq!(stored["browserHomepage"], json!("https://b.test/"));
         assert_eq!(stored["closeWorktreePanelsOnDelete"], json!(false));
+    }
+
+    #[tokio::test]
+    async fn settings_poll_ignores_a_disk_echo_and_releases_a_cancelled_observer() {
+        let fixture = Fixture::new();
+        let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+            .await
+            .unwrap();
+        let local = settings
+            .set(set("browserHomepage", json!("https://local.test/")))
+            .await
+            .unwrap();
+        let cursor = local.cursor();
+        let mut observing = Box::pin(settings.poll(cursor.clone()));
+        assert!(pending(observing.as_mut()));
+        assert_eq!(settings.state.receiver_count(), 1);
+        fixture.write(&fs::read(fixture.path()).unwrap());
+        assert!(settings.refresh_external().await.unwrap());
+        assert!(
+            pending(observing.as_mut()),
+            "a file echo advanced the live observer"
+        );
+        assert_eq!(settings.state.borrow().revision, cursor.revision);
+        fixture.write(br#"{"browserHomepage":"https://external.test/"}"#);
+        assert!(settings.refresh_external().await.unwrap());
+        let external = observing.await.unwrap();
+        assert_eq!(settings.state.receiver_count(), 0);
+        assert_eq!(
+            external,
+            WorkspaceSettingsFeed::Change {
+                epoch: cursor.epoch,
+                revision: cursor.revision + 1,
+                patch: json!({"browserHomepage": "https://external.test/"})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            }
+        );
+
+        let mut cancelled = Box::pin(settings.poll(external.cursor()));
+        assert!(pending(cancelled.as_mut()));
+        assert_eq!(settings.state.receiver_count(), 1);
+        drop(cancelled);
+        fixture.write(br#"{"browserHomepage":"https://later.test/"}"#);
+        assert!(settings.refresh_external().await.unwrap());
+        assert_eq!(settings.state.receiver_count(), 0);
+        let later = settings.poll(external.cursor()).await.unwrap();
+        assert_eq!(later.cursor().revision, external.cursor().revision + 1);
+        assert_eq!(
+            values(&later)["browserHomepage"],
+            json!("https://later.test/")
+        );
+    }
+
+    #[test]
+    fn pending_settings_publication_preserves_outside_changes_and_ignores_old_disk_observations() {
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let fixture = Fixture::new();
+                fixture.write(br#"{"browserHomepage":"https://initial.test/"}"#);
+                let settings = WorkspaceSettings::open(fixture.endpoint.clone())
+                    .await
+                    .unwrap();
+                let initial = settings.state.borrow().snapshot().cursor();
+
+                // Pause the blocking worker after set acquires the store
+                // mutex, before it can compare and publish its disk revision.
+                let (ready, entered) = tokio::sync::oneshot::channel();
+                let (release, proceed) = tokio::sync::oneshot::channel();
+                let blocking = tokio::task::spawn_blocking(move || {
+                    ready.send(()).unwrap();
+                    proceed.blocking_recv().unwrap();
+                });
+                entered.await.unwrap();
+                let (stale, ()) = tokio::join!(
+                    biased;
+                    settings.set(set("browserHomepage", json!("https://stale.test/"))),
+                    async {
+                        fixture.write(br#"{"browserHomepage":"https://outside.test/"}"#);
+                        assert!(!settings.refresh_external().await.unwrap());
+                        release.send(()).unwrap();
+                    }
+                );
+                blocking.await.unwrap();
+                assert_eq!(stale.unwrap_err().code, RpcErrorCode::Conflict);
+                assert!(settings.refresh_external().await.unwrap());
+                let outside = settings.poll(initial.clone()).await.unwrap();
+                assert_eq!(outside.cursor().revision, initial.revision + 1);
+                assert_eq!(
+                    values(&outside)["browserHomepage"],
+                    json!("https://outside.test/")
+                );
+                assert_eq!(
+                    fs::read(fixture.path()).unwrap(),
+                    br#"{"browserHomepage":"https://outside.test/"}"#
+                );
+
+                let (ready, entered) = tokio::sync::oneshot::channel();
+                let (release, proceed) = tokio::sync::oneshot::channel();
+                let blocking = tokio::task::spawn_blocking(move || {
+                    ready.send(()).unwrap();
+                    proceed.blocking_recv().unwrap();
+                });
+                entered.await.unwrap();
+                let (newest, ()) = tokio::join!(
+                    biased;
+                    settings.set(set("browserHomepage", json!("https://final.test/"))),
+                    async {
+                        // The previous accepted bytes are still on disk.
+                        assert!(!settings.refresh_external().await.unwrap());
+                        release.send(()).unwrap();
+                    }
+                );
+                blocking.await.unwrap();
+                let newest = newest.unwrap();
+                assert_eq!(newest.cursor().revision, outside.cursor().revision + 1);
+                assert!(settings.refresh_external().await.unwrap());
+                let current = settings.state.borrow().snapshot();
+                assert_eq!(current.cursor(), newest.cursor());
+                assert_eq!(
+                    values(&current)["browserHomepage"],
+                    json!("https://final.test/")
+                );
+                let disk: Value =
+                    serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
+                assert_eq!(disk["browserHomepage"], json!("https://final.test/"));
+            });
     }
 
     fn quarantined(fixture: &Fixture) -> usize {
