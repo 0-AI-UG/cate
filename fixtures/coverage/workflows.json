@@ -1351,6 +1351,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven.rs",
           "test": "a_fresh_compact_frame_accepts_a_click_after_a_mobile_viewport_round_trip"
+        },
+        {
+          "source": {
+            "line": 443,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_advanced_workflows.rs",
+          "test": "native_clicks_reach_same_origin_and_cross_origin_child_documents"
         }
       ],
       "targets": [],
@@ -4015,6 +4023,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_session_contract.rs",
           "test": "browser_callers_keep_exact_panel_and_tab_receipts_across_open_select_and_close"
+        },
+        {
+          "source": {
+            "line": 63,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "native_back_restores_the_exact_prior_page_in_the_same_browser"
         }
       ],
       "targets": [
@@ -16150,6 +16166,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/review_sources.rs",
           "test": "filtering_native_review_preserves_two_different_provider_sources"
+        },
+        {
+          "source": {
+            "line": 226,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
+          "test": "selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_argument"
         }
       ],
       "targets": [
@@ -26488,6 +26512,32 @@
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
           "test": "generated_native_prompt_delivers_the_related_panel_once",
           "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_leaves_the_receiver_off_for_both_turns",
+          "gap": "native-prompt-receiver-context-mode-missing"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_preserves_always_on_context_through_two_turns",
+          "gap": "native-prompt-receiver-context-mode-missing"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_does_not_consume_context_with_workspace_relations_off"
         }
       ],
       "targets": [
@@ -40631,6 +40681,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/connection_problem.rs",
           "test": "newer_runtime_asks_for_a_cate_update_and_names_both_versions"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_newer_runtime.rs",
+          "test": "a_compatible_newer_runtime_stays_editable_and_is_ineligible_for_a_downgrade"
         }
       ],
       "targets": [
@@ -52300,6 +52358,15 @@
           "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
           "test": "device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scopes",
           "gap": "workspace-sidebar-collapse-external-state"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
+          "test": "native_device_state_keeps_canvas_and_skill_collapse_keys_scoped_by_workspace",
+          "gap": "native-sidebar-canvas-skills-collapse-keys"
         }
       ],
       "targets": [
