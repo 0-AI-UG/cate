@@ -1747,7 +1747,8 @@ extension MacOSProbeInput {
         switch mode {
         case "canvas-move-unit", "canvas-move-detach", "canvas-move-return-from-outside",
              "canvas-move-recover", "canvas-move-lock", "canvas-move-legacy-lifecycle",
-             "canvas-move-cross-window-dock", "canvas-move-cross-window-canvas":
+             "canvas-move-cross-window-dock", "canvas-move-cross-window-canvas",
+             "canvas-move-cross-window-unrelated-release":
             zoomPercent = "100"
             delta = CGSize(width: 200, height: 150)
             expected = delta
@@ -2095,11 +2096,13 @@ extension MacOSProbeInput {
         }
         let grab = CGPoint(x: source.midX, y: source.midY)
         let toCanvas = mode == "canvas-move-cross-window-canvas"
+        let unrelatedRelease = mode == "canvas-move-cross-window-unrelated-release"
+        let openCanvas = [0.45, 0.30, 0.60].map {
+            CGPoint(x: mainFrame.minX + mainFrame.width * $0, y: mainFrame.midY)
+        }.first { !sourceFrame.contains($0) }
         let landing: CGPoint
         if toCanvas {
-            guard let openCanvas = [0.45, 0.30, 0.60].map({
-                CGPoint(x: mainFrame.minX + mainFrame.width * $0, y: mainFrame.midY)
-            }).first(where: { !sourceFrame.contains($0) }) else {
+            guard let openCanvas else {
                 throw ProbeError("the private detached window covered every safe landing point in the Canvas")
             }
             landing = openCanvas
@@ -2128,7 +2131,7 @@ extension MacOSProbeInput {
         var escapePreserved = false
         var tabGhostOutside = floatingGhost
         var tabGhostHiddenInside = ghostHiddenInside
-        if !toCanvas {
+        if !toCanvas && !unrelatedRelease {
             let display = CGDisplayBounds(CGMainDisplayID())
             let outside = [
                 CGPoint(x: display.minX + 24, y: display.midY),
@@ -2166,9 +2169,75 @@ extension MacOSProbeInput {
             escapePreserved = true
         }
 
-        try await dragOutsideDock(app: app, window: detached, pid: pid, from: grab, to: landing,
-                                  windowBounds: sourceFrame, beforeRelease: { try checkHeldSource() }) {
+        // The middle release occurs over a different valid drop region. If it
+        // consumes the left capture, a late durable write cannot mimic the dock placement.
+        let intermediate: CGPoint
+        if unrelatedRelease {
+            var intermediateHit: AXUIElement?
+            guard let openCanvas, hypot(openCanvas.x - landing.x, openCanvas.y - landing.y) > 40,
+                  AXUIElementCopyElementAtPosition(system, Float(openCanvas.x), Float(openCanvas.y),
+                                                   &intermediateHit) == .success,
+                  intermediateHit.map({ owns($0, pid: pid) }) == true else {
+                throw ProbeError("the unrelated release needs an exposed Canvas point distinct from the final dock")
+            }
+            intermediate = openCanvas
+        } else {
+            intermediate = landing
+        }
+        var releaseMiddleOnFailure: CGEvent?
+        defer {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                releaseMiddleOnFailure?.post(tap: .cghidEventTap)
+            }
+        }
+        try await dragOutsideDock(app: app, window: detached, pid: pid, from: grab, to: intermediate,
+                                  windowBounds: sourceFrame, returnTo: unrelatedRelease ? landing : nil,
+                                  beforeRelease: {
             try checkHeldSource()
+            if unrelatedRelease {
+                try DisplayState().requireInputSession()
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      CGEventSource.buttonState(.combinedSessionState, button: .left),
+                      CGEventSource.buttonState(.combinedSessionState, button: .center),
+                      let up = CGEvent(mouseEventSource: nil, mouseType: .otherMouseUp,
+                                       mouseCursorPosition: intermediate, mouseButton: .center) else {
+                    throw ProbeError("the two physical button gestures must both be held over the target")
+                }
+                up.post(tap: .cghidEventTap)
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(2))),
+                    failure: "the middle-button release did not leave the original left drag held"
+                ) {
+                    !CGEventSource.buttonState(.combinedSessionState, button: .center)
+                        && CGEventSource.buttonState(.combinedSessionState, button: .left) ? true : nil
+                }
+                releaseMiddleOnFailure = nil
+                try await clock.sleep(for: .milliseconds(350))
+                try checkHeldSource()
+            }
+        }) {
+            try checkHeldSource()
+            if unrelatedRelease {
+                try DisplayState().requireInputSession()
+                guard let point = CGEvent(source: nil)?.location, sourceFrame.contains(point),
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      CGEventSource.buttonState(.combinedSessionState, button: .left),
+                      !CGEventSource.buttonState(.combinedSessionState, button: .center),
+                      let down = CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown,
+                                         mouseCursorPosition: point, mouseButton: .center),
+                      let cleanup = CGEvent(mouseEventSource: nil, mouseType: .otherMouseUp,
+                                            mouseCursorPosition: point, mouseButton: .center) else {
+                    throw ProbeError("could not begin a separate middle-button gesture inside the source window")
+                }
+                releaseMiddleOnFailure = cleanup
+                down.post(tap: .cghidEventTap)
+                let _: Bool = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(2))),
+                    failure: "the native session did not register the separate middle-button press"
+                ) {
+                    CGEventSource.buttonState(.combinedSessionState, button: .center) ? true : nil
+                }
+            }
         }
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))),
@@ -2205,6 +2274,7 @@ extension MacOSProbeInput {
             "canvasReceivedNewNode": toCanvas,
             "unclaimedDetachedDropPreservedSource": outsidePreserved,
             "escapePreservedSource": escapePreserved,
+            "unrelatedReleasePreservedHeldSource": unrelatedRelease,
             "floatingGhostWhileOutside": tabGhostOutside,
             "floatingGhostHiddenInside": tabGhostHiddenInside,
         ])
