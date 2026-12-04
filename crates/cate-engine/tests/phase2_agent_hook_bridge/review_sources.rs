@@ -98,7 +98,7 @@ async fn publish_provider_edit_from_its_own_terminal() {
     wait_for_file(&cwd.join("close-fixture-terminals")).await;
 }
 
-async fn verify_provider_review_scope(provider: AgentProvider) {
+async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");
     let home = fixture.root().join("home");
@@ -109,11 +109,6 @@ async fn verify_provider_review_scope(provider: AgentProvider) {
         b"unreported workspace edit\n",
     )
     .unwrap();
-    let executable = fixture.root().join(provider.definition().executable);
-    fs::write(&executable,
-        b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact review_sources::publish_provider_edit_from_its_own_terminal --nocapture\n"
-    ).unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
     let mut runtime = config
         .start_local_terminals_with_shell(TerminalShellProfile {
@@ -128,8 +123,17 @@ async fn verify_provider_review_scope(provider: AgentProvider) {
         })
         .await
         .unwrap();
-    runtime
-        .configure_agent_launches(BTreeMap::from([(
+    let mut profiles = BTreeMap::new();
+    for provider in providers {
+        if profiles.contains_key(&provider) {
+            continue;
+        }
+        let executable = fixture.root().join(provider.definition().executable);
+        fs::write(&executable,
+            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact review_sources::publish_provider_edit_from_its_own_terminal --nocapture\n"
+        ).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        profiles.insert(
             provider,
             AgentLaunchProfile {
                 executable,
@@ -145,8 +149,9 @@ async fn verify_provider_review_scope(provider: AgentProvider) {
                 ]),
                 hook_bridge: None,
             },
-        )]))
-        .unwrap();
+        );
+    }
+    runtime.configure_agent_launches(profiles).unwrap();
     let trust = runtime.trust();
     trust
         .change(TrustChange {
@@ -167,7 +172,10 @@ async fn verify_provider_review_scope(provider: AgentProvider) {
     }));
     let mut peer = connect_owner(&config).await;
     let mut sources = Vec::new();
-    for (panel, file) in [(&primary, "own.ts"), (&other, "other.ts")] {
+    for ((panel, file), provider) in [(&primary, "own.ts"), (&other, "other.ts")]
+        .into_iter()
+        .zip(providers)
+    {
         fs::write(workspace.join(file), b"before\n").unwrap();
         fs::write(workspace.join("fixture-edit-input"), file).unwrap();
         eprintln!("Running {provider:?} edit fixture for {file}");
@@ -182,11 +190,14 @@ async fn verify_provider_review_scope(provider: AgentProvider) {
         limit: 8,
     };
     let all = peer.call::<EditHistory>(&read).await;
-    assert_eq!(all.records.len(), 2, "{provider:?} edit history: {all:?}");
-    for (source, conversation, file) in [
+    assert_eq!(all.records.len(), 2, "{providers:?} edit history: {all:?}");
+    for ((source, conversation, file), provider) in [
         (&sources[0], "ses_one", "own.ts"),
         (&sources[1], "ses_two", "other.ts"),
-    ] {
+    ]
+    .into_iter()
+    .zip(providers)
+    {
         let scoped = peer
             .call::<EditHistory>(&EditHistoryRequest {
                 source: Some(source.clone()),
@@ -219,11 +230,13 @@ async fn verify_provider_review_scope(provider: AgentProvider) {
         assert_eq!(before.lines().collect::<Vec<_>>(), ["before"]);
         assert_eq!(after.lines().collect::<Vec<_>>(), ["after"]);
     }
+    let reopened = peer.call::<EditHistory>(&read).await;
+    assert_eq!(reopened.records, all.records);
     fs::write(workspace.join("close-fixture-terminals"), b"").unwrap();
     drop(peer);
     shutdown.send(()).unwrap();
     serving.await.unwrap().unwrap();
-    eprintln!("Verified exact terminal-scoped native captures for {provider:?}");
+    eprintln!("Verified exact terminal-scoped native captures for {providers:?}");
 }
 
 #[tokio::test]
@@ -238,9 +251,19 @@ async fn authenticated_review_history_isolates_all_six_native_agent_sources() {
     ] {
         timeout(
             Duration::from_secs(12),
-            verify_provider_review_scope(provider),
+            verify_provider_review_scope([provider; 2]),
         )
         .await
         .unwrap_or_else(|_| panic!("native {provider:?} edit scope timed out"));
     }
+}
+
+#[tokio::test]
+async fn filtering_native_review_preserves_two_different_provider_sources() {
+    timeout(
+        Duration::from_secs(12),
+        verify_provider_review_scope([AgentProvider::Codex, AgentProvider::Grok]),
+    )
+    .await
+    .expect("mixed-provider native Review fixture timed out");
 }
