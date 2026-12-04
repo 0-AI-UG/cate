@@ -1,0 +1,32 @@
+[
+  {
+    "legacy_id": "src/shells/desktop/ui/panels/terminal/parts/drop.test.ts",
+    "line": 9,
+    "column": 3,
+    "state": "partial",
+    "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
+    "test": "a_preformatted_line_reference_survives_the_native_terminal_paste_codec",
+    "summary": "The production native terminal drop and paste codec preserves the complete /repo/src/a.ts:42 token byte-for-byte. Native Files search rows open the matching source on click. They have no drag event carrying a typed search-line reference, so the codec is reached here with an already assembled token.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/panels/terminal/parts/drop.test.ts",
+    "line": 13,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
+    "test": "multiple_dropped_paths_preserve_order_and_use_one_space_between_words",
+    "summary": "The same production formatter used by local terminal file drops emits /a.ts /b.ts:3 in input order with one separating space. Bracketed paste mode frames the entire list once. The codec input already includes the line reference.",
+    "evidence": "native.log"
+  },
+  {
+    "legacy_id": "src/shells/desktop/ui/panels/terminal/parts/drop.test.ts",
+    "line": 17,
+    "column": 3,
+    "state": "covered",
+    "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
+    "test": "shell_metacharacters_and_spaces_keep_the_entire_path_in_one_quoted_word",
+    "summary": "Actual terminal paste bytes match the legacy quoted path and line reference exactly. Additional whitespace and literal shell metacharacters stay inside one word, and mixed quoted/plain paths fit inside a single bracketed paste. The codec input already includes the line reference.",
+    "evidence": "native.log"
+  }
+]

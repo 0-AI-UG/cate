@@ -115,3 +115,6 @@ mod tests {
         assert_eq!(terminal_paste(&paths), None);
     }
 }
+
+#[cfg(test)]
+mod phase2_terminal_drop_format;

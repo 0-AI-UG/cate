@@ -1,0 +1,14 @@
+Pinned legacy source 97315bf67446bbf2e7afd82debdb44a673ae2218
+SHA-256 1f549b2752a59faab0fe299e20155ed62641ccd32f88215fcd3387b8d4d396ee
+No AppKit windows, real file IO, shell commands or non-fixture data were used. Tests exercise the actual To Terminal drop-path formatter, TerminalInput::paste_text, and shared terminal encoder.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::canvas::terminal_drop:: -- --nocapture
+9:3 a_preformatted_line_reference_survives_the_native_terminal_paste_codec ... ok
+13:3 multiple_dropped_paths_preserve_order_and_use_one_space_between_words ... ok
+17:3 shell_metacharacters_and_spaces_keep_the_entire_path_in_one_quoted_word ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 849 filtered out.
+
+cargo test --locked -p cate-desktop --features native-ui --bin cate-desktop native_ui::terminal_paths::tests::
+test result: ok. 2 passed; 0 failed; 0 ignored; 852 filtered out.
+
+9:3 still needs an exact search-result drag action. The existing native Files results produce OpenSearchMatch on click. FilesDrag is constructed only from tree-entry path strings and cannot carry the separate search-result line field. The positive codec test supplies the colon reference as input.
