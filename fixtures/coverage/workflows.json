@@ -3747,6 +3747,62 @@
           },
           "path": "crates/cate-engine/tests/text_buffers.rs",
           "test": "dirty_conflicts_require_current_heads_and_fresh_disk_identity_for_explicit_resolution"
+        },
+        {
+          "source": {
+            "line": 37,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "two_native_editor_clients_share_save_clean_reload_and_conflict_resolution"
+        },
+        {
+          "source": {
+            "line": 48,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "two_native_editor_clients_share_save_clean_reload_and_conflict_resolution"
+        },
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "two_native_editor_clients_share_save_clean_reload_and_conflict_resolution"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "two_native_editor_clients_share_save_clean_reload_and_conflict_resolution"
+        },
+        {
+          "source": {
+            "line": 85,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "two_native_editor_clients_share_save_clean_reload_and_conflict_resolution"
+        },
+        {
+          "source": {
+            "line": 166,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "two_native_editor_clients_share_save_clean_reload_and_conflict_resolution"
+        },
+        {
+          "source": {
+            "line": 117,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/document_owner/editor_peer.rs",
+          "test": "a_second_native_client_opens_a_different_file_in_the_same_editor_record"
         }
       ],
       "targets": [
@@ -26824,6 +26880,56 @@
           "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
           "test": "owned_codex_session_is_visible_before_its_first_authenticated_hook",
           "gap": "codex-process-session-discovery-before-hook"
+        },
+        {
+          "source": {
+            "line": 526,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
+          "test": "natural_exit_reports_the_panel_code_and_removes_live_agent_activity",
+          "gap": "exited-pty-persists-in-live-agent-activity"
+        },
+        {
+          "source": {
+            "line": 577,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
+          "test": "six_owned_providers_name_completed_edits_and_first_command_lines_as_panel_steps"
+        },
+        {
+          "source": {
+            "line": 577,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
+          "test": "codex_apply_patch_and_command_steps_display_the_edited_path_and_first_command_line",
+          "gap": "codex-patch-step-shows-directive-instead-of-path"
+        },
+        {
+          "source": {
+            "line": 591,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
+          "test": "failed_claude_and_kiro_tool_reports_remain_visible_without_recording_edits"
+        },
+        {
+          "source": {
+            "line": 603,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
+          "test": "hook_tool_steps_require_an_admitted_caller_and_cannot_target_another_terminal"
+        },
+        {
+          "source": {
+            "line": 612,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
+          "test": "the_owned_claude_conversation_feed_receives_and_names_live_tool_steps"
         }
       ],
       "targets": [
