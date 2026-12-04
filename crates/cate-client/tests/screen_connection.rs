@@ -91,6 +91,34 @@ fn next(core: &mut ScreenConnection) -> Message {
         .unwrap()
 }
 #[test]
+#[ignore = "gap: remounted-screen-loses-cached-frame-before-linger"]
+fn a_terminal_remount_within_the_linger_reuses_its_last_screen_immediately() {
+    let mut core = ScreenConnection::default();
+    let attachment = core.attach().unwrap();
+    let epoch = EpochId::new("epoch").unwrap();
+    let view = core.open(epoch.clone(), 7).unwrap();
+    let request = next(&mut core);
+    let initial = frame(1);
+    let (response, bytes) = offer(&request, Packet::Snapshot(initial.snapshot()), None);
+    core.receive(attachment, response).unwrap();
+    let fetch = core.take_bulk_fetch().unwrap();
+    core.complete_bulk_fetch(&fetch, bytes).unwrap();
+    assert_eq!(core.frame(view), Some(&initial));
+
+    assert!(core.close(view));
+    let close = core.take_requests().unwrap().pop().unwrap().message;
+    assert!(matches!(&close, Message::Request { method, .. } if method == rpc::CLOSE));
+    core.receive(attachment, reply::<rpc::Close>(rpc_id(&close), &true))
+        .unwrap();
+    let remounted = core.open(epoch, 7).unwrap();
+    assert_eq!(
+        core.frame(remounted),
+        Some(&initial),
+        "an immediate remount lost its already confirmed screen"
+    );
+}
+
+#[test]
 fn verified_install_precedes_ack_and_final_frame_survives_remote_cleanup() {
     let mut core = ScreenConnection::default();
     let attachment = core.attach().unwrap();
