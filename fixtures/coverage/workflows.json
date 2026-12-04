@@ -44869,7 +44869,16 @@
       "status": "pending",
       "owner": "cate-mobile and iOS external link routing",
       "suite": null,
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_view/links.rs",
+          "test": "selected_mobile_terminal_keeps_scoped_link_destinations_across_frame_replacement"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -45186,6 +45195,47 @@
           },
           "path": "crates/cate-mobile/src/workspace_control/terminal.rs",
           "test": "replaced_terminal_selection_requires_fresh_discovery_and_closes_only_its_feed"
+        },
+        {
+          "source": {
+            "line": 146,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_view/links.rs",
+          "test": "selected_mobile_terminal_keeps_scoped_link_destinations_across_frame_replacement"
+        },
+        {
+          "source": {
+            "line": 121,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_view/handoff.rs",
+          "test": "selected_mobile_terminal_follows_the_same_panel_to_a_replacement_pty_after_exit",
+          "gap": "mobile-terminal-peer-replacement-not-followed"
+        },
+        {
+          "source": {
+            "line": 100,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_view/grid.rs",
+          "test": "selected_mobile_terminal_commits_each_grid_with_its_validated_screen"
+        },
+        {
+          "source": {
+            "line": 83,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_view.rs",
+          "test": "one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close"
+        },
+        {
+          "source": {
+            "line": 136,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_mobile_view.rs",
+          "test": "one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close"
         }
       ],
       "targets": [
