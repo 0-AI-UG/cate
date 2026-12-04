@@ -659,6 +659,108 @@ async fn repository_changes_use_the_canonical_checkout_opened_through_a_workspac
     timeout(WAIT, serving).await.unwrap().unwrap().unwrap();
 }
 
+#[tokio::test]
+async fn repository_session_loads_and_stages_the_full_thousand_line_diff_without_review() {
+    use cate_protocol::repository_rpc::{
+        ChangeArea, Comparison, DiffRequest, DiffSide, IndexEdit, IndexEditRequest,
+    };
+
+    let mut workspace = Workspace::start(true).await;
+    let filename = "large.ts";
+    let original = "before\n";
+    fs::write(workspace.root.join(filename), original).unwrap();
+    git(&workspace.root, &["add", "--", filename]);
+    git(
+        &workspace.root,
+        &[
+            "-c",
+            "user.name=Cate Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "-m",
+            "Capture before state",
+            "--",
+            filename,
+        ],
+    );
+    let replacement = (1..=1000)
+        .map(|line| format!("const value{line} = 'after'"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(workspace.root.join(filename), &replacement).unwrap();
+
+    let mut request = DiffRequest {
+        comparison: Comparison::Working,
+        path: path(filename),
+        previous_path: None,
+    };
+    for (area, edit) in [
+        (ChangeArea::Working, Some(IndexEdit::Stage)),
+        (ChangeArea::Staged, Some(IndexEdit::Unstage)),
+        (ChangeArea::Working, None),
+    ] {
+        let status = workspace.a.repository_status().await.unwrap();
+        let [change] = status.changes.as_slice() else {
+            panic!("expected exactly one changed file during {area:?}");
+        };
+        assert_eq!(change.path, request.path);
+        assert_eq!(change.area, area);
+        request.comparison = match edit {
+            Some(IndexEdit::Unstage) => Comparison::Staged,
+            _ => Comparison::Working,
+        };
+
+        let diff = workspace.a.repository_diff(&request).await.unwrap();
+        assert_eq!(
+            diff.old,
+            DiffSide::Text {
+                text: original.into()
+            }
+        );
+        let DiffSide::Text { text } = &diff.new else {
+            panic!("the long diff did not supply text");
+        };
+        assert_eq!(text, &replacement);
+        assert_eq!(text.lines().count(), 1000);
+        assert_eq!(text.lines().nth(200), Some("const value201 = 'after'"));
+        assert_eq!(text.lines().last(), Some("const value1000 = 'after'"));
+
+        if let Some(edit) = edit {
+            let plan = workspace
+                .a
+                .repository_prepare_index_edit(&IndexEditRequest {
+                    checkout: None,
+                    path: request.path.clone(),
+                    previous_path: None,
+                    edit,
+                })
+                .await
+                .unwrap();
+            assert_eq!(plan.diff, diff);
+            workspace
+                .a
+                .repository_apply_index_edit(&plan)
+                .await
+                .unwrap();
+        }
+    }
+
+    assert_eq!(
+        fs::read_to_string(workspace.root.join(filename)).unwrap(),
+        replacement
+    );
+    assert!(
+        durable_document(&mut workspace.a, 0)
+            .await
+            .document
+            .panels
+            .is_empty()
+    );
+    workspace.finish().await;
+}
+
 fn presence(client: &LocalReconnectSession) -> Option<&PresenceSnapshot> {
     client.session().presence()?.projection().snapshot()
 }
