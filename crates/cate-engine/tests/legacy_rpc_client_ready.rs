@@ -14,6 +14,8 @@ async fn a_first_connection_dispatches_a_file_read_submitted_before_ready() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let project = fixture.root().join("project");
         fs::create_dir(&project).unwrap();
+        fs::create_dir(project.join("observed")).unwrap();
+        fs::write(project.join("observed/first.txt"), b"listing member").unwrap();
         fs::write(project.join("early.txt"), b"exact early text").unwrap();
         fs::write(project.join("control.txt"), b"post-ready control").unwrap();
         let config = EngineConfig::new(&project, &fixture.root().join("d")).unwrap();
@@ -22,7 +24,10 @@ async fn a_first_connection_dispatches_a_file_read_submitted_before_ready() {
         let serving = tokio::spawn(runtime.serve(async { let _ = closed.await; }));
         let mut desktop = LocalDocumentSession::new(ClientId::new("cold-rpc-client").unwrap());
         let early = desktop.read_file(FilePath::Utf8("early.txt".into()), 128);
+        let directory = FilePath::Utf8("observed".into());
+        let early_listing = desktop.open_directory(directory.clone());
         assert!(desktop.take_file_result().is_none());
+        assert!(desktop.take_directory_page().is_none());
         desktop.connect(&config.runtime.socket(), ClientDeclaration {
             public_key: vec![93], name: "Private readiness fixture".into(), features: vec!["canvas".into()],
         }).await.unwrap();
@@ -30,20 +35,35 @@ async fn a_first_connection_dispatches_a_file_read_submitted_before_ready() {
             desktop.step().await.unwrap();
         }
         desktop.read_file(FilePath::Utf8("control.txt".into()), 128).unwrap();
+        let listing = match &early_listing {
+            Ok(id) => *id,
+            Err(_) => desktop.open_directory(directory).unwrap(),
+        };
         let mut returned = Vec::new();
-        loop {
+        let mut page = None;
+        let mut found_control = false;
+        while !found_control || page.is_none() {
             if let Some(result) = desktop.take_file_result() {
                 let content = result.result.unwrap().bytes;
-                let found_control = content == b"post-ready control";
+                found_control |= content == b"post-ready control";
                 returned.push(content);
-                if found_control { break; }
             }
-            desktop.step().await.unwrap();
+            if page.is_none() {
+                page = desktop.take_directory_page();
+            }
+            if !found_control || page.is_none() {
+                desktop.step().await.unwrap();
+            }
         }
         desktop.disconnect();
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        assert!(early.is_ok(), "a file read submitted before connection readiness was refused: {early:?}; completed: {returned:?}");
+        let page = page.unwrap();
+        assert_eq!(page.listing, listing);
+        assert!(page.page.complete);
+        assert_eq!(page.page.entries.len(), 1);
+        assert_eq!(page.page.entries[0].name, FilePath::UnixBytes(b"first.txt".to_vec()));
+        assert!(early.is_ok() && early_listing.is_ok(), "read and listing submitted before readiness must both be retained: read={early:?}, listing={early_listing:?}; completed reads={returned:?}");
         assert_eq!(returned, [b"exact early text".to_vec(), b"post-ready control".to_vec()]);
     }).await.unwrap();
 }
