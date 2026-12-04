@@ -551,4 +551,27 @@ mod restart_prompt_tests {
         assert!(!controls.check_now(&mut dismissed));
         assert!(matches!(actions.try_recv(), Ok(Action::CheckNow)));
     }
+
+    #[test]
+    #[ignore = "gap: desktop-update-manual-check-does-not-reopen-other-windows"]
+    fn a_manual_check_reopens_the_dismissed_update_in_every_window() {
+        let (first_window, status, mut actions) = staged_update();
+        let other_window = first_window.for_new_window();
+        let mut first_dismissed = true;
+        let other_dismissed = true;
+        assert!(!first_window.ready_dialog_visible(first_dismissed, false, false));
+        assert!(!other_window.ready_dialog_visible(other_dismissed, false, false));
+
+        assert!(first_window.check_now(&mut first_dismissed));
+        assert!(first_window.ready_dialog_visible(first_dismissed, false, false));
+        assert!(matches!(*status.borrow(), Status::Ready));
+        assert!(matches!(
+            actions.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        assert!(
+            other_window.ready_dialog_visible(other_dismissed, false, false),
+            "checking a staged update should reopen its dialog in the other window too"
+        );
+    }
 }
