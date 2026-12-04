@@ -1977,6 +1977,9 @@ fn custom_viewport(input: &str) -> Option<BrowserViewport> {
 mod phase2_desktop_panels_agent_cursor;
 
 #[cfg(test)]
+mod phase2_panel_error_isolation;
+
+#[cfg(test)]
 mod browser_tests {
     use super::*;
     use cate_model::{Batch, DockId, Panel, PlacementTarget};

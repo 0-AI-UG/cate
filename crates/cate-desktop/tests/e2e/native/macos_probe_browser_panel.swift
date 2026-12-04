@@ -1815,11 +1815,16 @@ extension MacOSProbeInput {
         }
 
         if verifyRetry {
+            let verifyIsolation = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PANEL_ISOLATION"] == "1"
             _ = try await desktopControl("Loading page…", role: kAXStaticTextRole,
                                          app: app, pid: pid, until: deadline)
+            let siblingLabel = "Right Fixture Panel"
+            if verifyIsolation {
+                _ = try await desktopControl(siblingLabel, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+            }
             // Let the held response approach the two snapshot deadlines before polling Accessibility.
             try await clock.sleep(until: min(deadline, clock.now.advanced(by: .seconds(35))))
-            let retry: (window: AXUIElement, element: AXUIElement)
+            var retry: (window: AXUIElement, element: AXUIElement)
             do {
                 retry = try await desktopControl("Try Again", role: kAXButtonRole,
                                                  app: app, pid: pid, until: deadline, activate: true,
@@ -1836,13 +1841,37 @@ extension MacOSProbeInput {
                 }
                 throw error
             }
+            if verifyIsolation {
+                _ = try await desktopControl("Failed to load page", role: kAXStaticTextRole,
+                                             app: app, pid: pid, until: deadline)
+                let sibling = try await desktopControl(siblingLabel, role: kAXRadioButtonRole,
+                                                       app: app, pid: pid, until: deadline)
+                guard CFEqual(sibling.window, retry.window), ownedWindowIDs(pid: pid) == [owned.id] else {
+                    throw ProbeError("the Browser failure replaced the sibling or its owning Canvas")
+                }
+                try press(sibling.element, until: deadline, name: siblingLabel)
+                retry = try await desktopControl("Try Again", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            }
             try origin.releasePage()
             try press(retry.element, until: deadline, name: "Try Again")
             let rendered = try await capture("browser-canvas-retried.png", address: address, palette: .initial)
             guard CFEqual(rendered.window, retry.window), origin.pageRequests == 1, origin.failure == nil else {
                 throw ProbeError("Retry did not display the original routed document in the same window")
             }
-            try MacOSWindowProbe.printJSON(["browserPageRequests": origin.pageRequests, "browserRetries": 1])
+            if verifyIsolation {
+                let sibling = try await desktopControl(siblingLabel, role: kAXRadioButtonRole,
+                                                       app: app, pid: pid, until: deadline)
+                guard CFEqual(sibling.window, rendered.window),
+                      try unique(in: rendered.window, pid: pid, role: kAXButtonRole, label: "Try Again") == nil else {
+                    throw ProbeError("Retry did not clear the local fallback beside the live sibling")
+                }
+                try MacOSWindowProbe.printJSON([
+                    "browserPageRequests": origin.pageRequests, "browserRetries": 1,
+                    "inlineBrowserFailure": 1, "siblingActivatedDuringFailure": 1, "fallbackCleared": 1,
+                ])
+            } else {
+                try MacOSWindowProbe.printJSON(["browserPageRequests": origin.pageRequests, "browserRetries": 1])
+            }
             return
         }
 
