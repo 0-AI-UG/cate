@@ -5,6 +5,10 @@ import Foundation
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     static func verifyRelations(pid: Int32) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_SAVED_LABELS"] == "1" {
+            try await verifySavedRelationLabels(pid: pid)
+            return
+        }
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_HANDLE_CASE"] {
             try await verifyRelationHandles(pid: pid, mode: mode)
             return
@@ -139,6 +143,85 @@ extension MacOSProbeInput {
             "createdDirectedRelation": true, "changedKindAndLabel": true,
             "rejectedDuplicate": true, "undidAndRedidRemoval": true,
             "toggledMinimapByShortcut": true, "createdTerminalFromCanvasMenu": true,
+        ])
+    }
+
+    private static func verifySavedRelationLabels(pid: Int32) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(36))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
+        let first = "summarizes for"
+        let second = "checks with"
+        let renamed = "reports to"
+
+        func button(_ name: String) async throws {
+            try await pressDesktopControl(name, app: app, pid: pid, until: deadline, activate: true)
+        }
+
+        func control(_ name: String, role: String = kAXButtonRole,
+                     value: String? = nil) async throws -> (window: AXUIElement, element: AXUIElement) {
+            try await desktopControl(name, role: role, app: app, pid: pid, until: deadline,
+                                     activate: true, expectedValue: value)
+        }
+
+        func dismissAndRead(_ expected: String) async throws {
+            try await button("Close")
+            _ = try await control(expected)
+            try await button(expected)
+            _ = try await control("Relation label", role: kAXTextFieldRole, value: expected)
+        }
+
+        try await button("Connect Panels")
+        try await button("Left Fixture Panel")
+        try await button("Right Fixture Panel")
+        try await replaceDesktopText("Relation label", role: kAXTextFieldRole, from: "", to: first,
+                                     app: app, pid: pid, until: deadline, activate: true)
+        try await button("Save Relation")
+        try await button(first)
+        try await replaceDesktopText("Relation label", role: kAXTextFieldRole, from: first, to: second,
+                                     app: app, pid: pid, until: deadline, activate: true)
+        try await button("Save Relation")
+        try await button(second)
+        _ = try await control("Relation label", role: kAXTextFieldRole, value: second)
+        trace("the confirmed relation kept its custom label after the editor reopened")
+
+        // The exact personal-label action distinguishes library behavior from
+        // editing this confirmed relation's label.
+        try await button("Edit saved relationship \(first)")
+        let inputName = "Edit saved relationship \(first)"
+        let input = try await control(inputName, role: kAXTextFieldRole, value: first)
+        guard let bounds = screenBounds(input.element), let windowID = ownedWindowIDs(pid: pid).first else {
+            throw ProbeError("the saved label text input had no owned hit target")
+        }
+        let restore = try placeBrowserPointer(app: app, pid: pid, window: input.window,
+                                              windowID: windowID, page: bounds)
+        defer { restore() }
+        _ = try await postBrowserPointer(app: app, pid: pid, window: input.window, windowID: windowID,
+                                         page: bounds, click: true, wheel: false, physicalInput: true,
+                                         deadline: deadline)
+        _ = try await control(inputName, role: kAXTextFieldRole, value: first)
+        try await replaceDesktopText(inputName, role: kAXTextFieldRole, from: first, to: renamed,
+                                     app: app, pid: pid, until: deadline, activate: true)
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+        _ = try await control("Delete saved relationship \(renamed)")
+        _ = try await control("Delete saved relationship \(second)")
+        _ = try await control("Relation label", role: kAXTextFieldRole, value: second)
+
+        // The chip and the saved choice can have identical text after reuse.
+        // Give the choice its saved-label action name to resolve it exactly.
+        try await button("Use saved relationship \(renamed)")
+        try await button("Save Relation")
+        try await button(renamed)
+        _ = try await control("Relation label", role: kAXTextFieldRole, value: renamed)
+        try await button("Delete saved relationship \(renamed)")
+        let remaining = try await control("Delete saved relationship \(second)")
+        let _: Bool = try await waitFor(until: deadline, failure: "the deleted saved label remained in the menu") {
+            try unique(in: remaining.window, pid: pid, role: kAXButtonRole,
+                       label: "Delete saved relationship \(renamed)") == nil ? true : nil
+        }
+        try await dismissAndRead(renamed)
+        try MacOSWindowProbe.printJSON([
+            "renamedAndReusedSavedLabel": true, "deletingSavedLabelPreservedRelationCopy": true,
         ])
     }
 
