@@ -1688,6 +1688,23 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_dock"
+        },
+        {
+          "source": {
+            "line": 50,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/detached.rs",
+          "test": "closing_a_detached_window_asks_with_its_panel_count"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_detached_settings.rs",
+          "test": "settings_requested_by_the_focused_detached_editor_stay_in_its_window",
+          "gap": "detached-window-settings-locality"
         }
       ],
       "targets": [
@@ -2261,7 +2278,16 @@
       "status": "pending",
       "owner": "cate-desktop and cate-browser",
       "suite": "performance/soak",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 10,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
+          "test": "five_filled_pty_screen_feeds_release_offscreen_and_keep_history_until_closed"
+        }
+      ],
       "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
@@ -31374,7 +31400,24 @@
       "status": "pending",
       "owner": "cate-desktop native remote setup",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 9,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/remote_test.rs",
+          "test": "remote_picker_cancels_inflight_browse_and_opens_exact_saved_workspace"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_remote_picker.rs",
+          "test": "the_picker_reports_the_saved_machines_error_then_retries_the_same_host"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -31434,7 +31477,24 @@
       "status": "pending",
       "owner": "cate-desktop native workspace picker",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 37,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
+          "test": "recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selected_closed_row"
+        },
+        {
+          "source": {
+            "line": 67,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_desktop_app_settings_store.rs",
+          "test": "recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selected_closed_row"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -33598,7 +33658,16 @@
       "status": "pending",
       "owner": "cate-desktop canvas wallpaper",
       "suite": "native desktop",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 72,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_contract.rs",
+          "test": "native_wallpaper_scrim_projection_keeps_transparent_and_opaque_theme_tokens_distinct"
+        }
+      ],
       "targets": [
         "macOS"
       ],
