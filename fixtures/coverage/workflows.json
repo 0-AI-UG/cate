@@ -15151,6 +15151,15 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "native_in_page_history_proposes_and_restores_the_url_without_reloading"
+        },
+        {
+          "source": {
+            "line": 270,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/browser_page/phase2_desktop_panels_agent_cursor.rs",
+          "test": "an_applied_browser_click_publishes_native_cursor_and_click_feedback",
+          "gap": "browser-agent-cursor-feedback"
         }
       ],
       "targets": [
@@ -25120,6 +25129,22 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/hook_subscription.rs",
           "test": "cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installed_bridge"
+        },
+        {
+          "source": {
+            "line": 119,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/claude_bash.rs",
+          "test": "generated_claude_hook_quotes_the_native_bridge_and_reads_bash_stdin"
+        },
+        {
+          "source": {
+            "line": 128,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/claude_bash.rs",
+          "test": "generated_claude_hook_quotes_the_native_bridge_and_reads_bash_stdin"
         }
       ],
       "targets": [
@@ -26216,6 +26241,14 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_fork_usage.rs",
           "test": "authenticated_pi_branch_and_fork_preserve_the_selected_chat_and_deduplicate_usage"
+        },
+        {
+          "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/pi_automatic_work.rs",
+          "test": "native_pi_keeps_queued_input_held_until_automatic_work_settles"
         }
       ],
       "targets": [],
@@ -31916,6 +31949,15 @@
           },
           "path": "crates/cate-engine/src/browser_data_rpc/page_operations/phase2_browser_service_preemption.rs",
           "test": "cancelling_a_queued_click_does_not_deliver_it_to_the_same_driver",
+          "gap": "browser-canceled-queued-action"
+        },
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/phase2_desktop_panels_browser_driver.rs",
+          "test": "cancelling_a_held_browser_action_retires_its_driver_receipt",
           "gap": "browser-canceled-queued-action"
         }
       ],
@@ -41679,6 +41721,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "persisted_trust_opens_the_first_confirmed_layout_without_another_question"
+        },
+        {
+          "source": {
+            "line": 110,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "the_workspace_opening_status_waits_for_the_connection_grace_period",
+          "gap": "desktop-workspace-opening-status-grace"
         }
       ],
       "targets": [
@@ -46926,6 +46977,14 @@
           },
           "path": "xtask/src/native_window.rs",
           "test": "verify_browser_library"
+        },
+        {
+          "source": {
+            "line": 118,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/browser_tabs/phase2_browser_service_dispatch.rs",
+          "test": "a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords"
         }
       ],
       "targets": [
@@ -51094,6 +51153,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/saved_passwords.rs",
           "test": "the_password_page_distinguishes_waiting_failed_and_confirmed_empty_reads"
+        },
+        {
+          "source": {
+            "line": 98,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
         }
       ],
       "targets": [
@@ -51269,6 +51336,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/file_drop_test.rs",
           "test": "workspace_worker_imports_local_drops_into_displayed_folders_and_rows"
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
+          "test": "nested_file_row_uses_its_own_displayed_parent_as_the_drop_folder"
         }
       ],
       "targets": [
