@@ -9,8 +9,9 @@ extension MacOSProbeInput {
             try await verifyFilesGitDecorations(pid: pid, workspace: workspace)
             return
         }
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_VIRTUAL_FILES_ROWS"] == "1" {
-            try await verifyVirtualFilesRows(pid: pid, workspace: workspace)
+        if let probe = ProcessInfo.processInfo.environment["CATE_NATIVE_VIRTUAL_FILES_ROWS"],
+           probe == "1" || probe == "keyboard-rename" {
+            try await verifyVirtualFilesRows(pid: pid, workspace: workspace, keyboardAndRename: probe == "keyboard-rename")
             return
         }
         let folder = workspace.appendingPathComponent("fixture-pages", isDirectory: true)
@@ -261,30 +262,36 @@ extension MacOSProbeInput {
         }
     }
 
-    private static func verifyVirtualFilesRows(pid: Int32, workspace: URL) async throws {
+    private static func verifyVirtualFilesRows(pid: Int32, workspace: URL, keyboardAndRename: Bool) async throws {
         let files = FileManager.default
         let folder = workspace.appendingPathComponent("fixture-virtual-files", isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: false)
-        let names = Set((0..<100).map { String(format: "virtual-row-%03d.txt", $0) })
+        let count = keyboardAndRename ? 5_000 : 100
+        let names = Set((0..<count).map { String(format: "virtual-row-%04d.txt", $0) })
         for name in names {
             try Data().write(to: folder.appendingPathComponent(name), options: .withoutOverwriting)
         }
 
-        let deadline = ContinuousClock().now.advanced(by: .seconds(20))
+        let deadline = ContinuousClock().now.advanced(by: .seconds(keyboardAndRename ? 35 : 20))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl(folder.lastPathComponent, app: app, pid: pid, until: deadline)
         let listing = try await desktopControl("Drop files into current folder", role: kAXGroupRole,
                                                app: app, pid: pid, until: deadline)
-        guard let region = screenBounds(listing.element), !region.isEmpty else {
-            throw ProbeError("the mounted Files tree has no scroll region")
+        func scrollRegion() throws -> CGRect {
+            guard let region = screenBounds(listing.element), !region.isEmpty else {
+                throw ProbeError("the mounted Files tree has no scroll region")
+            }
+            return region
         }
-        func currentRows() throws -> (mounted: Set<String>, visible: Set<String>) {
+        func currentRows() throws -> (mounted: Set<String>, visible: Set<String>, top: String?) {
+            let region = try scrollRegion()
             var pending = [listing.element]
             var visited: [AXUIElement] = []
             var mounted = Set<String>()
             var visible = Set<String>()
+            var top: (name: String, y: CGFloat)?
             while let element = pending.popLast() {
                 guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) }) else { continue }
                 guard visited.count < 1536 else { throw ProbeError("the Files row tree exceeded its probe budget") }
@@ -296,33 +303,81 @@ extension MacOSProbeInput {
                     mounted.insert(name)
                     if let bounds = screenBounds(element), region.contains(CGPoint(x: bounds.midX, y: bounds.midY)) {
                         visible.insert(name)
+                        if top.map({ bounds.midY < $0.y }) ?? true {
+                            top = (name, bounds.midY)
+                        }
                     }
                 }
                 pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
             }
-            return (mounted, visible)
+            return (mounted, visible, top?.name)
         }
         let before = try await waitFor(until: deadline, failure: "the Files viewport had no initial fixture rows") {
             let rows = try currentRows()
             return rows.visible.count >= 2 ? rows : nil
         }
-        let system = AXUIElementCreateSystemWide()
-        try boundMessaging(system)
-        let point = CGPoint(x: region.midX, y: region.midY)
-        try DisplayState().requireInputSession()
-        var target: AXUIElement?
-        guard CGPreflightPostEventAccess(),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              focusedWindow(app, pid: pid).map({ CFEqual($0, listing.window) }) == true,
-              ownedWindowIDs(pid: pid).count == 1,
-              AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &target) == .success,
-              target.map({ owns($0, pid: pid) }) == true,
-              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                  wheel1: -Int32(region.height * 2), wheel2: 0, wheel3: 0) else {
-            throw ProbeError("could not post a wheel event to the owned Files tree")
+        func scrollDown() throws {
+            let region = try scrollRegion()
+            let system = AXUIElementCreateSystemWide()
+            try boundMessaging(system)
+            let point = CGPoint(x: region.midX, y: region.midY)
+            try DisplayState().requireInputSession()
+            var target: AXUIElement?
+            guard CGPreflightPostEventAccess(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  focusedWindow(app, pid: pid).map({ CFEqual($0, listing.window) }) == true,
+                  ownedWindowIDs(pid: pid).count == 1,
+                  AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &target) == .success,
+                  target.map({ owns($0, pid: pid) }) == true,
+                  let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                      wheel1: -Int32(region.height * 2), wheel2: 0, wheel3: 0) else {
+                throw ProbeError("could not post a wheel event to the owned Files tree")
+            }
+            wheel.location = point
+            wheel.post(tap: .cghidEventTap)
         }
-        wheel.location = point
-        wheel.post(tap: .cghidEventTap)
+
+        if keyboardAndRename {
+            guard let first = before.top else { throw ProbeError("the Files tree had no keyboard starting row") }
+            // Command-click focuses the tree without opening a file. Then target a row beyond the initial viewport.
+            try await clickFilesRow(first, flags: .maskCommand, app: app, pid: pid, until: deadline)
+            for _ in 0..<45 {
+                try await pressShortcut(125, flags: [], app: app, pid: pid, until: deadline)
+            }
+            let keyboard = try await waitFor(until: deadline, failure: "ArrowDown did not reveal an offscreen Files row") {
+                let rows = try currentRows()
+                return rows.top != nil && !rows.visible.isSubset(of: before.visible) ? rows : nil
+            }
+            guard let renamed = keyboard.top else { throw ProbeError("keyboard scrolling left no visible Files rows") }
+            try await chooseFromContextMenu("Rename…", target: renamed, app: app, pid: pid, until: deadline)
+            let draft = "unfinished rename.txt"
+            try await replaceDesktopText("New name", role: kAXTextFieldRole, from: renamed, to: draft,
+                                         app: app, pid: pid, until: deadline)
+            let edit = try await desktopControl("New name", role: kAXTextFieldRole, app: app, pid: pid,
+                                                until: deadline, expectedValue: draft)
+            try scrollDown()
+            let scrolled = try await waitFor(until: deadline, failure: "the editing row did not leave the Files viewport") {
+                let rows = try currentRows()
+                return !rows.visible.isEmpty && !rows.visible.contains(renamed) ? rows : nil
+            }
+            let retained = try await desktopControl("New name", role: kAXTextFieldRole, app: app, pid: pid,
+                                                    until: deadline, expectedValue: draft)
+            guard CFEqual(edit.element, retained.element) else {
+                throw ProbeError("scrolling replaced the offscreen Files rename control")
+            }
+            try await pressDesktopControl("Cancel Rename", app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(until: deadline, failure: "cancelling kept the offscreen editor mounted") {
+                try unique(in: retained.window, pid: pid, role: kAXTextFieldRole, label: "New name") == nil ? true : nil
+            }
+            guard [before, keyboard, scrolled].allSatisfy({ $0.mounted.count <= $0.visible.count + 15 }) else {
+                throw ProbeError("a 5000-file tree left too many rows mounted during keyboard reveal or rename")
+            }
+            trace("keyboard reveal and the offscreen rename kept a bounded Files viewport")
+            try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+            return
+        }
+
+        try scrollDown()
         let after = try await waitFor(until: deadline, failure: "scrolling did not reveal a different range of Files rows") {
             let rows = try currentRows()
             return rows.visible.count >= 2 && before.visible.isDisjoint(with: rows.visible) ? rows : nil
