@@ -8,6 +8,21 @@ use std::io::ErrorKind;
 use tokio::io::AsyncReadExt;
 
 pub(super) async fn verify_interrupt() {
+    verify_interrupt_with(InterruptInput::AgentAction).await;
+}
+
+enum InterruptInput {
+    AgentAction,
+    TerminalControlC,
+}
+
+#[tokio::test]
+#[ignore = "requires the verified installed macOS Codex fixture and local PTY access"]
+async fn installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session() {
+    verify_interrupt_with(InterruptInput::TerminalControlC).await;
+}
+
+async fn verify_interrupt_with(interrupt: InterruptInput) {
     timeout(DEADLINE, async {
         let (run, fixture, command) = installed_fixture().await;
         let root = run.root().canonicalize().unwrap();
@@ -93,7 +108,16 @@ pub(super) async fn verify_interrupt() {
         assert_eq!(next.files, 1);
         fs::write(&attachment, "edited after enqueue").unwrap();
 
-        peer.call::<agent_rpc::Interrupt>(&owner).await;
+        let rename_sequence = match interrupt {
+            InterruptInput::AgentAction => {
+                peer.call::<agent_rpc::Interrupt>(&owner).await;
+                1
+            }
+            InterruptInput::TerminalControlC => {
+                input(&mut peer, &owner, 1, &[3]).await;
+                2
+            }
+        };
         let disconnected = timeout(Duration::from_secs(5), held.read(&mut [0; 1]))
             .await
             .expect("interactive Codex did not cancel its pending Responses connection");
@@ -189,8 +213,8 @@ pub(super) async fn verify_interrupt() {
             panic!("expected one Codex historical usage bucket: {buckets:?}");
         };
         assert_eq!(bucket.tokens, tokens);
-        verify_native_rename(&mut peer, &completed, &root).await;
-        input(&mut peer, &owner, 2, &[4]).await;
+        verify_native_rename(&mut peer, &completed, &root, rename_sequence).await;
+        input(&mut peer, &owner, rename_sequence + 1, &[4]).await;
         let exit = timeout(Duration::from_secs(5), async {
             loop {
                 match reply::<terminal_rpc::List>(&mut peer, &()).await {
@@ -229,6 +253,7 @@ async fn verify_native_rename(
     peer: &mut Peer,
     completed: &agent_rpc::ConversationPage,
     root: &Path,
+    sequence: u64,
 ) {
     const TITLE: &str = "Cate Codex fixture café λ";
     let owner = &completed.terminal;
@@ -246,7 +271,7 @@ async fn verify_native_rename(
     poll.after = Some(revision);
 
     let rename = format!("\x1b[200~/rename {TITLE}\x1b[201~\r");
-    input(peer, owner, 1, rename.as_bytes()).await;
+    input(peer, owner, sequence, rename.as_bytes()).await;
     timeout(Duration::from_secs(5), async {
         loop {
             match peer.call::<PollConversation>(&poll).await {
