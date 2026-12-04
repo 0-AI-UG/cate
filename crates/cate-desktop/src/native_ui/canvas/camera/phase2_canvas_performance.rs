@@ -9,6 +9,67 @@ use std::collections::BTreeMap;
 const WIDTH: f64 = 1200.0;
 const HEIGHT: f64 = 800.0;
 
+#[test]
+fn the_canvas_scene_keeps_both_nodes_and_projects_the_legacy_zoom_and_offset() {
+    let canvas = Canvas {
+        nodes: [("n1", "p1", 0.0), ("n2", "p2", 400.0)]
+            .into_iter()
+            .map(|(node, panel, x)| {
+                (
+                    NodeId::new(node).unwrap(),
+                    CanvasNode {
+                        rect: Rect {
+                            x,
+                            y: 0.0,
+                            width: 300.0,
+                            height: 200.0,
+                        },
+                        dock: Dock::Stack {
+                            id: DockId::new(node).unwrap(),
+                            panels: vec![PanelId::new(panel).unwrap()],
+                        },
+                    },
+                )
+            })
+            .collect(),
+    };
+    let before = canvas.clone();
+    let zero = Point { x: 0.0, y: 0.0 };
+    let initial = CanvasViewport::new(zero, 1.0, WIDTH, HEIGHT).unwrap();
+    let moved = initial
+        .zoom_at(zero, 2.0)
+        .unwrap()
+        .pan_by(Point { x: 10.0, y: 20.0 })
+        .unwrap();
+    for (viewport, xs, y, width, height) in [
+        (initial, [0.0, 400.0], 0.0, 300.0, 200.0),
+        (moved, [10.0, 810.0], 20.0, 600.0, 400.0),
+    ] {
+        let actual: Vec<_> = viewport
+            .projected_node_rects(&canvas, |_| None)
+            .map(|(id, _, rect)| {
+                (
+                    id.as_str(),
+                    scene_rect(viewport, rect, WIDTH, HEIGHT).unwrap(),
+                )
+            })
+            .collect();
+        let expected = ["n1", "n2"].into_iter().zip(xs).map(|(id, x)| {
+            (
+                id,
+                Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+            )
+        });
+        assert!(actual.into_iter().eq(expected));
+    }
+    assert_eq!(canvas, before);
+}
+
 fn terminal_canvas(count: u32) -> Canvas {
     let (columns, offset, step_x, step_y) = if count == 9 {
         (4, 60.0, 300.0, 240.0)

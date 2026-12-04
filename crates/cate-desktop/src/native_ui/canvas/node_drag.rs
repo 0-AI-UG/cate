@@ -701,6 +701,39 @@ mod tests {
     }
 
     #[test]
+    fn a_canvas_drag_previews_the_same_panel_without_moving_its_document_node() {
+        use cate_model::{Canvas, CanvasNode, Dock};
+
+        let mut drag = single_node_drag();
+        let panel = PanelId::new("shown-panel").unwrap();
+        let original = CanvasNode {
+            rect: drag.expected,
+            dock: Dock::Stack {
+                id: DockId::new("source-stack").unwrap(),
+                panels: vec![panel],
+            },
+        };
+        let canvas = Canvas {
+            nodes: [(drag.node.clone(), original.clone())].into(),
+        };
+        let pointer = drag.start + point(px(160.0), px(120.0));
+        let Some(DragPreview::Single(preview)) = drag.target(pointer, false) else {
+            panic!("a moved pointer must preview the source node");
+        };
+        let [(id, node, shown)] = drag
+            .viewport
+            .projected_node_rects(&canvas, |id| (id == &drag.node).then_some(preview))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("the preview must keep one projected node");
+        };
+        assert_eq!(id, &drag.node);
+        assert_eq!(node, &original);
+        assert_eq!(shown, rect(180.0, 160.0));
+        assert_eq!(canvas.nodes[&drag.node], original);
+    }
+
+    #[test]
     fn successive_move_previews_commit_only_the_final_guarded_rect() {
         let mut drag = single_node_drag();
         let initial = drag.expected;

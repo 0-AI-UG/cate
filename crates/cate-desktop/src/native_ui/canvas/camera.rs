@@ -582,6 +582,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "gap: canvas-delayed-motion-overrides-fresh-pan"]
+    fn a_delayed_first_camera_frame_cannot_override_a_new_pan_after_idle() {
+        let start = Instant::now();
+        let mut pending = CameraMotion::new(
+            Motion::Glide {
+                target: Point { x: 500.0, y: 120.0 },
+            },
+            start,
+        );
+        let zero = Point { x: 0.0, y: 0.0 };
+        let initial = CanvasViewport::new(zero, 1.0, 1000.0, 800.0).unwrap();
+        let delta = Point { x: -4.0, y: -2.0 };
+        let first = initial.pan_by(delta).unwrap();
+        assert_eq!(first.canvas_to_screen(zero), Some(delta));
+        let fresh = first.pan_by(delta).unwrap();
+        assert_eq!(
+            fresh.canvas_to_screen(zero),
+            Some(Point { x: -8.0, y: -4.0 })
+        );
+
+        let camera = Camera {
+            origin: fresh.screen_to_canvas(zero).unwrap(),
+            zoom: 1.0,
+        };
+        assert_eq!(
+            pending.step(camera, start + Duration::from_secs(1)),
+            (camera, false)
+        );
+    }
+
+    #[test]
     fn a_fast_release_coasts_against_the_drag_and_stops_within_half_a_second() {
         let start = Instant::now();
         let mut samples = PanSamples::default();
