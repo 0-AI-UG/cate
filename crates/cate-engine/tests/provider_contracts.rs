@@ -20,6 +20,8 @@ mod native_resume;
 mod responses;
 #[path = "provider_contracts/resume.rs"]
 mod resume;
+#[path = "provider_contracts/stamp_cursor.rs"]
+mod stamp_cursor;
 
 use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_model::{
