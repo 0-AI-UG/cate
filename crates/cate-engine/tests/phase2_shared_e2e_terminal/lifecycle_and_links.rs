@@ -115,3 +115,68 @@ async fn existing_terminal_paths_resolve_consistently_from_two_real_history_offs
     }
     fixture.finish().await;
 }
+
+#[tokio::test]
+async fn a_stalled_viewer_cannot_pause_the_live_pty_or_another_viewer() {
+    let mut fixture = SharedTerminal::start().await;
+    let stale = fixture
+        .b
+        .session()
+        .screens()
+        .frame(fixture.b_screen)
+        .unwrap()
+        .cursor
+        .clone();
+    assert_eq!(fixture.screen_feeds.usage().viewers, 2);
+
+    let input = b"i=0; while [ \"$i\" -lt 240 ]; do echo live-byte-$i; i=$((i+1)); done; echo fast-done-$((721+2))\r";
+    raw_input(&mut fixture.a, fixture.terminal, input).await;
+    let first = wait_screen(&mut fixture.a, fixture.a_screen, "fast-done-723").await;
+    assert!(first.revision > stale.revision);
+    assert_eq!(
+        fixture
+            .b
+            .session()
+            .screens()
+            .frame(fixture.b_screen)
+            .unwrap()
+            .cursor,
+        stale
+    );
+    let live = await_terminal(&mut fixture.a, fixture.terminal, |entry| !entry.blocked).await;
+    assert!(live.exit.is_none());
+
+    // Keep the second real transport idle past the legacy five-second window.
+    sleep(Duration::from_millis(5_100)).await;
+    raw_input(
+        &mut fixture.a,
+        fixture.terminal,
+        b"echo still-live-$((8*9))\r",
+    )
+    .await;
+    let latest = wait_screen(&mut fixture.a, fixture.a_screen, "still-live-72").await;
+    assert!(latest.revision > first.revision);
+    assert_eq!(
+        fixture
+            .b
+            .session()
+            .screens()
+            .frame(fixture.b_screen)
+            .unwrap()
+            .cursor,
+        stale
+    );
+    let resumed = wait_screen(&mut fixture.b, fixture.b_screen, "still-live-72").await;
+    assert_eq!(resumed.epoch, latest.epoch);
+    assert_eq!(resumed.terminal, latest.terminal);
+    assert!(resumed.revision >= latest.revision);
+    assert!(
+        fixture
+            .b
+            .session()
+            .screens()
+            .exit(fixture.b_screen)
+            .is_none()
+    );
+    fixture.finish().await;
+}
