@@ -32558,6 +32558,14 @@
           "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
           "test": "native_signup_password_pair_notifies_both_fields_of_input",
           "gap": "browser-native-signup-input-events"
+        },
+        {
+          "source": {
+            "line": 225,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/browser_passwords.rs",
+          "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
         }
       ],
       "targets": [
@@ -32847,6 +32855,24 @@
           },
           "path": "crates/cate-desktop/tests/phase2_browser_frame_observation.rs",
           "test": "a_partial_native_frame_reply_closes_its_control_at_the_frame_deadline"
+        },
+        {
+          "source": {
+            "line": 25,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "signed_browser_protects_a_slot_while_its_main_document_is_loading",
+          "gap": "browser-native-loading-slot-retirement"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase2_browser_action_reliability.rs",
+          "test": "signed_browser_protects_a_slot_while_its_main_document_is_loading",
+          "gap": "browser-native-loading-slot-retirement"
         }
       ],
       "targets": [
@@ -36544,6 +36570,15 @@
           },
           "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
           "test": "postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
+          "test": "staged_update_waits_for_confirmation_while_client_local_work_is_held",
+          "gap": "desktop-update-restart-client-local-work-confirmation"
         }
       ],
       "targets": [
@@ -40451,6 +40486,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
           "test": "opening_settings_without_a_section_defaults_to_appearance"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
+          "test": "device_settings_are_still_available_after_leaving_a_workspace",
+          "gap": "settings-welcome-device-pages"
         }
       ],
       "targets": [
@@ -40693,6 +40737,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
           "test": "the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
+          "test": "desktop_share_pairs_and_revokes_a_device_through_the_live_runtime"
         }
       ],
       "targets": [
@@ -42619,6 +42671,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_resume.rs",
           "test": "three_terminals_pan_after_six_quiet_minutes_and_match_a_focused_control"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/sidebar.rs",
+          "test": "sidebar_lists_both_canvas_terminal_targets_without_a_canvas_view"
         }
       ],
       "targets": [
@@ -55267,6 +55327,15 @@
           "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
           "test": "repository_settings_can_read_github_connection_status_without_starting_sign_in",
           "gap": "native-repository-github-account-status"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
+          "test": "repository_settings_sign_in_is_recognized_before_workspace_dispatch",
+          "gap": "native-repository-github-login-admission"
         }
       ],
       "targets": [
@@ -56004,6 +56073,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_start.rs",
           "test": "cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv"
+        },
+        {
+          "source": {
+            "line": 246,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/terminal_panel_contract/mobile_agent_worktree_name.rs",
+          "test": "native_agents_run_in_managed_checkouts_with_the_exact_supplied_prompt_names"
         }
       ],
       "targets": [
