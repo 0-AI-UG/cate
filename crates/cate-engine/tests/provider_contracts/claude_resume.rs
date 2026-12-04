@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "stamp_rotation.rs"]
+mod stamp_rotation;
+
 const SESSION: &str = "341e6a85-2dd3-4f97-a0d8-8471ad223648";
 const WRAPPER: &str = r#"#!/bin/sh
 set -eu
@@ -14,7 +17,13 @@ if [ "${1-}" = --resume ]; then
 fi
 CATE_HOOK_PROVIDER=claude-code "$CATE_CLAUDE_BRIDGE" agent-hook < "$fixture/start-hook"
 : > "$fixture/ready"
-while [ ! -f "$fixture/exit" ]; do /bin/sleep 0.01; done
+while [ ! -f "$fixture/exit" ]; do
+    if [ -f "$fixture/next-hook" ]; then
+        CATE_HOOK_PROVIDER=claude-code "$CATE_CLAUDE_BRIDGE" agent-hook < "$fixture/next-hook"
+        /bin/mv "$fixture/next-hook" "$fixture/hook-ack"
+    fi
+    /bin/sleep 0.01
+done
 if [ -f "$fixture/turn-hook" ]; then
     CATE_HOOK_PROVIDER=claude-code "$CATE_CLAUDE_BRIDGE" agent-hook < "$fixture/turn-hook"
 fi

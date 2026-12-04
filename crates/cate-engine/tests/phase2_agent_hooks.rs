@@ -16,6 +16,8 @@ mod pi_edit;
 mod prompt_delivery;
 #[path = "phase2_agent_hooks/review_source.rs"]
 mod review_source;
+#[path = "phase2_agent_hooks/stamp_pi.rs"]
+mod stamp_pi;
 #[path = "phase2_agent_hooks/terminal_lifecycle.rs"]
 mod terminal_lifecycle;
 
