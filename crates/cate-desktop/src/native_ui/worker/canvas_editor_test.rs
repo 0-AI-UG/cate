@@ -11,6 +11,9 @@ use cate_test_support::TestRun;
 use cate_transport::{Frame, NegotiatedConnection, connect_local};
 use std::{fs, path::Path, time::Duration};
 
+#[path = "phase2_canvas_connection_layer.rs"]
+mod phase2_canvas_connection_layer;
+
 #[path = "phase2_save_path_dialog.rs"]
 mod phase2_save_path_dialog;
 
