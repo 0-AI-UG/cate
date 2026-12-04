@@ -33,6 +33,12 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
         let environment = ProcessInfo.processInfo.environment
+        if environment["CATE_NATIVE_APP_SHELL_WORKSPACE_POPOVER"] == "1" {
+            try await verifyWorkspacePopover(app: app, pid: pid)
+            try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
+            try MacOSWindowProbe.printJSON(["workspacePopoverAnchoredAndDismissed": true])
+            return
+        }
         if environment["CATE_NATIVE_APP_SHELL_ALL_PANELS"] == "1" {
             try await verifyAllMountedPanelKinds(app: app, pid: pid, report: report)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
@@ -151,6 +157,84 @@ extension MacOSProbeInput {
         try await verifyCancelThenQuit(app: app, pid: pid, until: deadline)
         step("Warn before quit: Cancel keeps Cate, then Quit ends it")
         try MacOSWindowProbe.printJSON(summary)
+    }
+
+    private static func verifyWorkspacePopover(app: AXUIElement, pid: Int32) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(12))
+        let window = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: true).window
+        let label = "Open Workspace…"
+        let trigger: AXUIElement = try await waitFor(until: deadline, failure: "the workspace sidebar has no Open Workspace plus button") {
+            try unique(in: window, pid: pid, role: kAXButtonRole, label: label)
+        }
+        guard let anchor = screenBounds(trigger), let frame = screenBounds(window),
+              let previousPointer = CGEvent(source: nil)?.location else {
+            throw ProbeError("the workspace picker fixture has no screen geometry")
+        }
+        defer { _ = CGWarpMouseCursorPosition(previousPointer) }
+        let center = CGPoint(x: anchor.midX, y: anchor.midY)
+        guard let windowID = windowAt(center), ownedWindowIDs(pid: pid).contains(windowID) else {
+            throw ProbeError("the workspace picker trigger is obscured")
+        }
+        func send(_ kind: CGEventType, at location: CGPoint) throws {
+            try DisplayState().requireInputSession()
+            guard frame.contains(location), windowAt(location) == windowID,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  CGPreflightPostEventAccess(),
+                  let target = focusedWindow(app, pid: pid), CFEqual(target, window),
+                  let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                      mouseCursorPosition: location, mouseButton: .left) else {
+                throw ProbeError("workspace picker input requires its focused, unobscured window")
+            }
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.post(tap: .cghidEventTap)
+        }
+        func pickerFrame() throws -> CGRect? {
+            try appShellElements(in: window, pid: pid) {
+                (attribute($0, kAXSubroleAttribute) as? String) == "AXDialog" && hasLabel($0, "Open a workspace")
+            }.first.flatMap(screenBounds)
+        }
+        func openPicker() async throws -> CGRect {
+            try send(.mouseMoved, at: center)
+            try send(.leftMouseDown, at: center)
+            try send(.leftMouseUp, at: center)
+            return try await waitFor(until: deadline, failure: "the sidebar plus button did not open a picker in the workspace") {
+                try pickerFrame()
+            }
+        }
+
+        let picker = try await openPicker()
+        let expectedLeft = max(frame.minX, min(anchor.minX, frame.maxX - picker.width))
+        guard abs(picker.minX - expectedLeft) <= 16,
+              picker.minY >= anchor.maxY - 2, picker.minY <= anchor.maxY + 24 else {
+            throw ProbeError("Open Workspace is not anchored below its sidebar button: anchor \(anchor), picker \(picker)")
+        }
+        try send(.leftMouseDown, at: center)
+        var pressed = true
+        defer { if pressed { try? send(.leftMouseUp, at: center) } }
+        try await clock.sleep(for: .milliseconds(150))
+        guard try pickerFrame() != nil else {
+            throw ProbeError("pointer down on the trigger dismissed the picker as an outside click")
+        }
+        try send(.leftMouseUp, at: center)
+        pressed = false
+        let _: Bool = try await waitFor(until: deadline, failure: "completing the trigger click did not toggle the picker closed") {
+            try pickerFrame() == nil ? true : nil
+        }
+
+        let reopened = try await openPicker()
+        let outside = CGPoint(x: frame.maxX - 18, y: frame.maxY - 18)
+        guard !reopened.contains(outside), !anchor.contains(outside) else {
+            throw ProbeError("the workspace fixture has no safe outside click point")
+        }
+        try send(.mouseMoved, at: outside)
+        try send(.leftMouseDown, at: outside)
+        try send(.leftMouseUp, at: outside)
+        let _: Bool = try await waitFor(until: deadline, failure: "outside click did not dismiss the picker and keep the workspace") {
+            guard try pickerFrame() == nil else { return nil }
+            return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Hide Sidebar") != nil ? true : nil
+        }
     }
 
     private static func verifyAllMountedPanelKinds(app: AXUIElement, pid: Int32, report: URL) async throws {
