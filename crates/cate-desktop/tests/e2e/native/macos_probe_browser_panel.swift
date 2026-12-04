@@ -274,6 +274,13 @@ private final class BrowserPanelOrigin {
             }
             return
         }
+        let screenshotCase = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SCREENSHOT_CASE"]
+        if screenshotCase != nil, lines.first == "GET \(page)/screenshot-ready HTTP/1.1",
+           pageRequests == 1, mutationRequests == 0 {
+            mutationRequests += 1
+            send(connection, contentType: "text/plain", body: "ready")
+            return
+        }
         if verifyTitleDrag, ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_AX_SCALE"] == "1",
            lines.first == "GET \(page)/controls-ready HTTP/1.1", pageRequests == 1, mutationRequests == 0 {
             mutationRequests += 1
@@ -282,6 +289,10 @@ private final class BrowserPanelOrigin {
         }
         if lines.first == "GET \(page) HTTP/1.1", pageRequests == 0 {
             pageRequests += 1
+            if let screenshotCase {
+                sendScreenshotPerformancePage(connection, mode: screenshotCase)
+                return
+            }
             if verifyRetry {
                 heldPage = connection
                 return
@@ -468,6 +479,33 @@ private final class BrowserPanelOrigin {
               paint();
             });
             addEventListener('popstate',paint);
+            </script>
+            """)
+    }
+
+    private func sendScreenshotPerformancePage(_ connection: NWConnection, mode: String) {
+        let fields = mode == "dense" ? (0..<500).map { index in
+            let type = index == 499 ? "password" : "text"
+            let value = index == 499 ? "fixture-password" : "value-\(index)"
+            return "<label>Field \(index)<input type='\(type)' value='\(value)'></label>"
+        }.joined() : ""
+        let background = mode == "opaque" ? "white" : "transparent"
+        send(connection, contentType: "text/html; charset=utf-8", body: """
+            <!doctype html><meta charset=utf-8><title>Screenshot performance</title><link rel=icon href='data:,'>
+            <style>
+            html,body{margin:0;min-height:100vh;background:\(background)}
+            #left,#right,#green{position:fixed;z-index:1}
+            #left{inset:10vh 65vw 10vh 10vw;background:#1d67bb}
+            #right{inset:10vh 10vw 10vh 65vw;background:#f1a92b}
+            #green{inset:35vh 38vw;background:rgb(20,180,70)}
+            #fields{position:absolute;top:110vh}
+            </style>
+            <main><div id=left></div><div id=right></div><div id=green></div><section id=fields>\(fields)</section></main>
+            <script>
+            if (document.querySelector('#green') &&
+                document.querySelectorAll('#fields input').length === \(mode == "dense" ? 500 : 0)) {
+                fetch('\(page)/screenshot-ready');
+            }
             </script>
             """)
     }
@@ -1390,6 +1428,42 @@ extension MacOSProbeInput {
         // The routed host allows up to 20 seconds of rendering per snapshot attempt.
         let initial = try await capture("browser-canvas-initial.png", address: address, palette: .initial,
                                         dimmed: verifyTitleDrag, timeout: .seconds(45))
+        if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_SCREENSHOT_CASE"] {
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                failure: "the rendered page did not confirm the screenshot fixture controls"
+            ) {
+                if let failure = origin.failure { throw ProbeError(failure) }
+                return origin.pageRequests == 1 && origin.mutationRequests == 1 ? true : nil
+            }
+            let started = clock.now
+            let screenshot = try await capture("browser-sampled-window.png", address: address, palette: .initial)
+            let elapsed = started.duration(to: clock.now).components
+            guard screenshot.id == initial.id, screenshot.localRegion == initial.localRegion,
+                  let window = screenBounds(screenshot.window) else {
+                throw ProbeError("screenshot observation changed the owned Browser geometry")
+            }
+            let samples = try decodedBrowserPngSwatches(report.appendingPathComponent("browser-sampled-window.png"),
+                                                         window: window.size, page: screenshot.localRegion)
+            let sample = samples[1]
+            let expected = [20, 180, 70, 255]
+            guard zip(sample, expected).allSatisfy({ abs($0.0 - $0.1) <= 5 }) else {
+                throw ProbeError("the Browser window PNG displayed \(sample), expected \(expected)")
+            }
+            struct ScreenshotEvidence: Encodable {
+                let browserScreenshotCase: String
+                let browserWindowImageFormat: String
+                let browserWindowSampleRGBA: [Int]
+                let browserScreenshotFields: Int
+                let browserWindowCaptureMs: Int64
+            }
+            try MacOSWindowProbe.printJSON(ScreenshotEvidence(
+                browserScreenshotCase: mode, browserWindowImageFormat: "PNG",
+                browserWindowSampleRGBA: sample, browserScreenshotFields: mode == "dense" ? 500 : 0,
+                browserWindowCaptureMs: elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+            ))
+            return
+        }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_PNG_SWATCHES"] == "1" {
             guard !verifyTitleDrag, origin.pageRequests == 1, origin.failure == nil,
                   let window = screenBounds(initial.window) else {
@@ -2307,6 +2381,7 @@ extension MacOSProbeInput {
 
     private static func decodedBrowserPngSwatches(_ path: URL, window: CGSize, page: CGRect) throws -> [[Int]] {
         guard let source = CGImageSourceCreateWithURL(path as CFURL, nil),
+              CGImageSourceGetType(source) as String? == "public.png",
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               window.width > 0, window.height > 0,
               CGRect(origin: .zero, size: window).contains(page),
