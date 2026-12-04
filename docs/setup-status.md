@@ -11875,6 +11875,11 @@ offscreen frame recorded above.
   send QUIC keepalives (0b08c669); a forbidden rendezvous registration is not
   retried (ed87bb87); `serve` publishes a private runtime.json (7e298871).
 
+- `cargo xtask perf --resources` (50150670) measures release runtimes on isolated
+  /tmp roots: one idle runtime 13.4 MiB RSS, 0.8 idle wakeups/s; four 53.2
+  MiB, 4.4/s; 0% CPU. Desktop, browser and panel workloads remain pending
+  (signed graphical run). [Baselines](../reports/perf/runtime-baselines-2026-12-04.md)
+
 ## Pending before a usable application
 
 - App shell: two main windows can show one workspace (commit 4fa4f0ef). Each
