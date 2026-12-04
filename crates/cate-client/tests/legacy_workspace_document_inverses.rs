@@ -5,6 +5,7 @@ use cate_model::{
     Worktree, WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{DocumentEvent, DocumentSnapshot, OperationKey};
+use serde_json::json;
 
 fn panel_id(id: &str) -> PanelId {
     PanelId::new(id).unwrap()
@@ -376,6 +377,63 @@ fn confirmed_inverse_preserves_later_peer_changes_and_restores_independent_geome
 }
 
 #[test]
+#[ignore = "gap: workspace-document-conditional-field-history"]
+fn confirmed_undo_restores_only_fields_unchanged_by_a_peer() {
+    let mut client = fixture();
+    let panel = panel_id("y");
+    let local = Panel {
+        title: "local".into(),
+        fields: [("k".into(), json!(1)), ("j".into(), json!(2))].into(),
+        ..client.confirmed().document.panels[&panel].clone()
+    };
+    client
+        .submit(batch(vec![
+            Operation::ReplacePanel {
+                id: panel.clone(),
+                panel: local.clone(),
+            },
+            geometry("x", 10.0, 10.0),
+            geometry("y", 520.0, 20.0),
+            compare_relation("before", "local"),
+        ]))
+        .unwrap();
+    accept_local(&mut client);
+    let mut peer = local.clone();
+    peer.title = "peer".into();
+    peer.fields.insert("k".into(), json!(9));
+    apply_peer(
+        &mut client,
+        vec![
+            Operation::ComparePanelRecord {
+                id: panel.clone(),
+                expected: Box::new(local),
+                replacement: Box::new(peer),
+            },
+            geometry("y", 540.0, 40.0),
+            compare_relation("local", "peer"),
+        ],
+    );
+
+    client
+        .submit_layout_history(LayoutHistoryDirection::Undo)
+        .expect("a mixed field and geometry edit should have a confirmed inverse");
+    accept_local(&mut client);
+    let restored = &client.confirmed().document;
+    assert_eq!(restored.panels[&panel].title, "peer");
+    assert_eq!(
+        restored.panels[&panel].fields,
+        [("k".into(), json!(9))].into()
+    );
+    assert_eq!(
+        restored.relations[&RelationId::new("link").unwrap()],
+        relation("peer")
+    );
+    let nodes = &restored.canvases[&CanvasId::new("canvas").unwrap()].nodes;
+    assert_eq!(nodes[&NodeId::new("x").unwrap()].rect, rect(0.0, 0.0));
+    assert_eq!(nodes[&NodeId::new("y").unwrap()].rect, rect(540.0, 40.0));
+}
+
+#[test]
 fn conditional_undo_skips_both_the_removed_panel_and_its_relation() {
     let mut client = fixture();
     client
@@ -456,6 +514,85 @@ fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
         accept_local(&mut client);
         assert_eq!(client.confirmed().document, changed, "{details}");
     }
+}
+
+#[test]
+fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
+    let mut checked = 0;
+    for seed in 100_u64..=140 {
+        let mut random = seed;
+        for step in 0..120 {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let value = format!("seed-{seed}-step-{step}");
+            let changed = match (random >> 32) % 10 {
+                0 => Operation::CreatePanel {
+                    id: panel_id("created"),
+                    panel: panel(&value, PanelKind::Surface),
+                    target: PlacementTarget::Tab {
+                        stack: dock_id("tabs"),
+                        index: 2,
+                    },
+                },
+                1 => Operation::MovePanel {
+                    id: panel_id("split-panel"),
+                    target: PlacementTarget::Tab {
+                        stack: dock_id("tabs"),
+                        index: 1,
+                    },
+                },
+                2 => Operation::RemovePanel {
+                    id: panel_id("split-panel"),
+                },
+                3 => Operation::ReplacePanel {
+                    id: panel_id("split-panel"),
+                    panel: panel(&value, PanelKind::Review),
+                },
+                4 => Operation::SetSplitRatios {
+                    split: dock_id("main-split"),
+                    ratios: vec![f64::from(step + 1), 120.0],
+                },
+                5 => geometry("x", f64::from(step + 1), 30.0),
+                6 => Operation::CloseWindow {
+                    window: WindowId::new("detached").unwrap(),
+                },
+                7 => compare_relation("before", &value),
+                8 => Operation::RemoveRelation {
+                    id: RelationId::new("link").unwrap(),
+                },
+                _ => Operation::SetWorktree {
+                    id: WorktreeId::new("checkout").unwrap(),
+                    worktree: Worktree {
+                        label: Some(value.clone()),
+                        ..worktree("blue", WorktreeStatus::Ready)
+                    },
+                },
+            };
+            assert_undo_round_trip(
+                split_and_detached_fixture(PanelKind::Surface),
+                vec![title("tab", &value), changed],
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked > 2000,
+        "{checked} confirmed inverse and redo round trips"
+    );
+}
+
+#[test]
+#[ignore = "gap: workspace-document-panel-worktree-history"]
+fn confirmed_undo_restores_a_panel_worktree_binding() {
+    let panel = panel_id("tab");
+    let checkout = WorktreeId::new("checkout").unwrap();
+    let after = assert_undo_round_trip(
+        fixture(),
+        vec![Operation::SetPanelWorktree {
+            id: panel.clone(),
+            worktree: Some(checkout.clone()),
+        }],
+    );
+    assert_eq!(after.panels[&panel].worktree, Some(checkout));
 }
 
 #[test]
