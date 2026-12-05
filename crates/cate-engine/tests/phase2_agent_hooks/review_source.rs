@@ -81,6 +81,14 @@ async fn review_conditional_history_observes_source_title_renames() {
         let panel_id = PanelId::new("review-source").unwrap();
         let document = runtime.document_handle().clone();
         add_terminal(&document, &panel_id, 1, None).await;
+        let original_title = "Original review source";
+        update_source_panel(
+            &document,
+            1,
+            Operation::SetTitle { id: panel_id.clone(), title: original_title.into() },
+            None,
+        )
+        .await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let (mut read, mut write) = owner_peer(&config).await;
@@ -96,7 +104,7 @@ async fn review_conditional_history_observes_source_title_renames() {
         let first = peer.request::<agent::EditHistory>(&request).await;
         assert_eq!(first.records.len(), 1);
         assert_eq!(first.records[0].source, target.session);
-        assert_eq!(document.snapshot().await.unwrap().document.panels[&panel_id].title, "Terminal");
+        assert_eq!(document.snapshot().await.unwrap().document.panels[&panel_id].title, original_title);
 
         let latest_title = "Fix checkout races";
         let (renamed, rename_observed) = {
@@ -109,7 +117,7 @@ async fn review_conditional_history_observes_source_title_renames() {
 
             update_source_panel(
                 &document,
-                1,
+                2,
                 Operation::SetTitle { id: panel_id.clone(), title: latest_title.into() },
                 None,
             )
@@ -123,7 +131,7 @@ async fn review_conditional_history_observes_source_title_renames() {
         fs::write(workspace.join("retire-pi-edit-fixture"), b"").unwrap();
         update_source_panel(
             &document,
-            2,
+            3,
             Operation::RemovePanel { id: panel_id.clone() },
             Some(panel_id.clone()),
         )
@@ -153,7 +161,14 @@ async fn review_conditional_history_observes_source_title_renames() {
             first.cursor.revision
         );
         let observed = rename_observed.expect("the conditional edit history read missed the source rename");
-        assert_eq!(observed.cursor, renamed.cursor);
+        assert_eq!(observed, renamed);
+        // Check the public history response so capture-time storage alone cannot
+        // pass the title contract.
+        for (page, title) in [(&first, original_title), (&renamed, latest_title), (&reloaded, latest_title)] {
+            let response = serde_json::to_string(page).unwrap();
+            let expected = serde_json::to_string(title).unwrap();
+            assert!(response.contains(&expected), "history omitted source title {title:?}: {response}");
+        }
     })
     .await
     .expect("disposable Review history title fixture did not finish");

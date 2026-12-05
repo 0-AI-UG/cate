@@ -62,7 +62,6 @@ async fn authenticated_edit_store_shares_canonical_history_and_diffs_after_resta
 }
 
 #[tokio::test]
-#[ignore = "gap: review-closed-source-titles"]
 async fn authenticated_edit_store_preserves_its_source_title_after_panel_removal() {
     exercise(EditStoreCase::Title).await;
 }
@@ -228,7 +227,7 @@ while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
         serving.await.unwrap().unwrap();
         match case {
             EditStoreCase::Persist => assert_eq!(raw["records"].as_array().unwrap().len(), 1),
-            EditStoreCase::Title => assert!(raw.to_string().contains(TITLE), "the durable edit retained the source ID but omitted the original title"),
+            EditStoreCase::Title => assert_eq!(raw["records"][0]["source_title"], TITLE),
             EditStoreCase::RawPatch => {
                 let file = &raw["records"][0]["files"][0];
                 assert!(file["patch"].as_str().is_some_and(|patch| patch.contains("+first addition"))
