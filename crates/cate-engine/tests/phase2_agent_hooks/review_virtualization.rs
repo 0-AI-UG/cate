@@ -52,8 +52,11 @@ async fn review_record_child() {
             "tool_name": tool, "tool_use_id": "review-change", "tool_input": input, "tool_response": result,
         });
         call::<api::ReportAgentHook>(&mut read, &mut write, 2, &api::AgentHookReport { payload: edit.as_object().unwrap().clone() }).await;
+        drop((read, write));
         fs::write(format!("{provider}-review-ready"), b"").unwrap();
-        wait_for_file(Path::new("retire-review-agents")).await;
+        // Keep the provider alive until the runtime removes the panel or shuts
+        // down. A voluntary exit must not race the panel-removal assertion.
+        std::future::pending::<()>().await;
     }).await.expect("native Review PTY stand-in deadline");
 }
 
@@ -134,7 +137,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
             None
         };
 
-        fs::write(workspace.join("retire-review-agents"), b"").unwrap();
         if captured.is_some() {
             let current = document.snapshot().await.unwrap();
             document.apply(DocumentMutation {
