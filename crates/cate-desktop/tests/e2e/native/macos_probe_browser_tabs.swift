@@ -229,7 +229,7 @@ extension MacOSProbeInput {
             }
         }
         func requireBlankAddress() async throws {
-            let visible = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            let visible = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                                   until: deadline, expectedValue: "")
             guard CFEqual(window, visible.window), attribute(visible.element, kAXValueAttribute) as? String == "" else {
                 throw ProbeError("the displayed Browser address was not empty")
@@ -279,11 +279,15 @@ extension MacOSProbeInput {
         try await physicalClick(try await tabControls(2, label: "New Tab")[1], button: .center)
         _ = try await observe([second], active: 2, mutations: 8, last: 4, after: "middle-clicking to close")
         _ = try await closeControls(1)
-        try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
         let editable = try await desktopControl(addressLabel, role: kAXTextFieldRole, app: app, pid: pid,
                                                 until: deadline, expectedValue: "")
         guard CFEqual(window, editable.window), attribute(editable.element, kAXValueAttribute) as? String == "" else {
             throw ProbeError("the surviving blank tab's editable address was not empty")
+        }
+        // The address bar is always an input; focus it as a click would.
+        guard AXUIElementSetAttributeValue(editable.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                == .success else {
+            throw ProbeError("the surviving blank tab's address did not accept focus")
         }
         try await replaceDesktopText(addressLabel, role: kAXTextFieldRole, from: "", to: "draft.example",
                                      app: app, pid: pid, until: deadline)
@@ -341,13 +345,12 @@ extension MacOSProbeInput {
                 guard screenBounds(tabButtons[1]) == tab else {
                     throw ProbeError("a one-point tab press moved the overflowing Browser strip")
                 }
-                // Selection is local. The toolbar's Close Tab targets the displayed tab.
-                let closeSelected = try await desktopControl("Close Tab", role: kAXButtonRole, app: app,
-                                                             pid: pid, until: deadline)
-                guard CFEqual(closeSelected.window, window) else {
-                    throw ProbeError("the displayed tab's Close Tab button was outside its owned window")
+                // Selection is local. The selected chip's own close icon closes it.
+                let closeSelected = try await tabControls(nil, label: closeTab)[1]
+                guard screenBounds(closeSelected).map({ strip.contains($0) }) == true else {
+                    throw ProbeError("the displayed tab's close icon was outside the overflowing strip")
                 }
-                try press(closeSelected.element, until: deadline, name: "Close Tab")
+                try press(closeSelected, until: deadline, name: closeTab)
                 let selected = overflowTabs.remove(at: 1)
                 _ = try await observe(overflowTabs, active: 10, mutations: 15, last: 10,
                                       after: "selecting overflow tab \(selected.id) after a one-point wobble")
