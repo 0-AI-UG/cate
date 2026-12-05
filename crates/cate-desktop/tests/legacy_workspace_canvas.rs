@@ -1,7 +1,7 @@
 #[path = "legacy_workspace_canvas/phase2_geometry.rs"]
 mod phase2_geometry;
 
-use cate_desktop::{CanvasViewport, ConnectionCurve, ResizeEdge};
+use cate_desktop::{CanvasViewport, ConnectionCurve, MountLinger, ResizeEdge};
 use cate_model::{
     Canvas, CanvasNode, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect, Relation,
     RelationId, RelationKind, Side,
@@ -239,23 +239,51 @@ fn panning_admits_nearby_canvas_nodes_before_they_cross_the_viewport_edge() {
 }
 
 #[test]
-#[ignore = "gap: canvas-pan-retires-the-trailing-node-before-settling"]
 fn a_pan_keeps_the_trailing_node_mounted_until_settling() {
+    use std::time::{Duration, Instant};
+
     let canvas = canvas_pan_mount_fixture();
-    let viewport = CanvasViewport::new(point(400.0, 0.0), 1.0, 1000.0, 800.0).unwrap();
-    let mounted = |viewport: CanvasViewport| {
-        viewport
-            .mounted_node_rects(&canvas, |_| None, |_, _| false)
+    let canvas_id = cate_model::CanvasId::new("c1").unwrap();
+    let initial = CanvasViewport::new(point(0.0, 0.0), 1.0, 1000.0, 800.0).unwrap();
+    let start = Instant::now();
+    let mut linger = MountLinger::default();
+    let frames: [(u64, f64, &[&str], &[&str]); 9] = [
+        (0, 0.0, &["n0"], &["n0", "n1"]),
+        (1, 400.0, &["n1"], &["n0", "n1", "n2"]),
+        (40, 500.0, &["n1"], &["n0", "n1", "n2"]),
+        // The first pan's deadline cannot settle the newer camera position.
+        (121, 500.0, &["n1"], &["n0", "n1", "n2"]),
+        // Settle at 120 ms after the last pan, including when off-screen.
+        (159, 500.0, &["n1"], &["n0", "n1", "n2"]),
+        (160, 500.0, &["n1"], &["n1", "n2"]),
+        (161, 1050.0, &["n1", "n2"], &["n1", "n2", "n3"]),
+        (162, 4500.0, &["n4"], &["n1", "n2", "n3", "n4"]),
+        (282, 4500.0, &["n4"], &["n4"]),
+    ];
+    for (elapsed_ms, distance, expected_on_screen, expected_mounted) in frames {
+        let viewport = initial.pan_by(point(-distance, 0.0)).unwrap();
+        let trailing = linger.observe(
+            Some(&canvas_id),
+            viewport,
+            viewport
+                .mounted_node_rects(&canvas, |_| None, |_, _| false)
+                .map(|(id, _, _)| id),
+            start + Duration::from_millis(elapsed_ms),
+        );
+        let mounted: Vec<_> = viewport
+            .mounted_node_rects(&canvas, |_| None, |id, _| trailing.contains(id))
             .map(|(id, _, _)| id.as_str())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(mounted(viewport), ["n0", "n1", "n2"]);
-    let ongoing_pan = viewport.pan_by(point(-100.0, 0.0)).unwrap();
-    assert_eq!(
-        mounted(ongoing_pan),
-        ["n0", "n1", "n2"],
-        "the trailing node must stay mounted until the pan settles"
-    );
+            .collect();
+        let on_screen: Vec<_> = viewport
+            .projected_node_rects(&canvas, |_| None)
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        assert_eq!(mounted, expected_mounted, "mount set at {elapsed_ms} ms");
+        assert_eq!(
+            on_screen, expected_on_screen,
+            "on-screen set at {elapsed_ms} ms"
+        );
+    }
 }
 
 #[test]
