@@ -24694,8 +24694,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_turn.rs",
-          "test": "claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns",
-          "gap": "legacy-native-edit-turn-ids-missing"
+          "test": "claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns"
         },
         {
           "source": {
@@ -25512,8 +25511,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
-          "test": "a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta",
-          "gap": "live-conversation-publishes-ready-before-the-final-reply"
+          "test": "a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta"
         },
         {
           "source": {
@@ -30806,8 +30804,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
-          "test": "native_claude_session_end_is_silent_and_still_admits_a_prompt",
-          "gap": "legacy-agent-session-end-prompt-fence"
+          "test": "native_claude_session_end_is_silent_and_still_admits_a_prompt"
         },
         {
           "source": {
