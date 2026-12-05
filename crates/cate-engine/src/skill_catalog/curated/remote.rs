@@ -107,7 +107,10 @@ mod tests {
     use crate::skill_catalog::BundledSkills;
     use cate_protocol::{
         RpcErrorCode,
-        skill_rpc::{SkillCatalogOrigin, SkillCatalogRequest, SkillPreviewRequest},
+        skill_rpc::{
+            SkillCatalogEntry, SkillCatalogOrigin, SkillCatalogRequest, SkillPreviewRequest,
+            SkillSourceSpec,
+        },
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -200,7 +203,42 @@ mod tests {
 
     #[tokio::test]
     async fn catalog_search_matches_all_terms_across_skill_name_and_description() {
-        let catalog = BundledSkills::open(None).await.unwrap();
+        let mut catalog = BundledSkills::open(None).await.unwrap();
+        for id in ["cate/pdf-merge", "cate/pdf-read"] {
+            catalog.skills.insert(
+                id.into(),
+                [("SKILL.md".into(), b"local bundled fixture".to_vec())].into(),
+            );
+        }
+        const SOURCE: &str = "b0c971d3-566d-4fa0-8f32-f7053de9a7ec";
+        let mut registered: Vec<_> = [
+            ("pdf-import", "skills/merge/pdf-import"),
+            ("pdf-view", "skills/view/pdf-view"),
+        ]
+        .into_iter()
+        .map(|(name, path)| SkillCatalogEntry {
+            id: format!(
+                "registered-{SOURCE}/{}",
+                cate_foundation::sha256_hex(path.as_bytes())
+            ),
+            name: name.into(),
+            origin: SkillCatalogOrigin::Registered,
+            source: Some(SkillSourceSpec {
+                repo: "example/tools".into(),
+                reference: Some("a".repeat(40)),
+                path: Some(path.into()),
+            }),
+            stars: None,
+            updated_at: None,
+        })
+        .collect();
+        registered.sort_by(|left, right| left.id.cmp(&right.id));
+        catalog
+            .registered
+            .snapshots
+            .lock()
+            .await
+            .insert(SOURCE.into(), registered);
         let index = br#"{
             "generatedAt":"2099-10-01T00:00:00.000Z",
             "skills":[
@@ -227,9 +265,16 @@ mod tests {
         assert_eq!(
             pdf.skills
                 .iter()
-                .map(|skill| skill.id.as_str())
+                .map(|skill| skill.name.as_str())
                 .collect::<Vec<_>>(),
-            ["test/pdf-tools", "test/pdf-viewer"]
+            [
+                "pdf-merge",
+                "pdf-read",
+                "pdf-view",
+                "pdf-import",
+                "PDF Tools",
+                "PDF Viewer",
+            ]
         );
 
         let filtered = catalog
@@ -243,10 +288,14 @@ mod tests {
             filtered
                 .skills
                 .iter()
-                .map(|skill| skill.id.as_str())
+                .map(|skill| (skill.name.as_str(), skill.origin))
                 .collect::<Vec<_>>(),
-            ["test/pdf-tools"],
-            "each term may match different metadata on the same skill"
+            [
+                ("pdf-merge", SkillCatalogOrigin::Bundled),
+                ("pdf-import", SkillCatalogOrigin::Registered),
+                ("PDF Tools", SkillCatalogOrigin::Curated),
+            ],
+            "each origin applies every term, including terms in separate fields"
         );
     }
 
