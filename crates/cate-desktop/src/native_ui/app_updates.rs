@@ -663,5 +663,15 @@ mod restart_prompt_tests {
             other_window.ready_dialog_visible(other_dismissed, false, false),
             "checking a staged update should reopen its dialog in the other window too"
         );
+
+        let remounted_window = first_window.for_new_window();
+        assert!(remounted_window.ready_dialog_visible(false, false, false));
+        assert!(!remounted_window.ready_dialog_visible(true, false, false));
+        assert!(!first_window.ready_dialog_visible(first_dismissed, false, false));
+        assert!(!other_window.ready_dialog_visible(other_dismissed, false, false));
+        assert!(matches!(
+            actions.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
     }
 }
