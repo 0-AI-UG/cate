@@ -102,7 +102,7 @@ in Git history and the sibling checkout.
 - Saved Browser passwords live in the Keychain. Only host clients reveal
   or save them; agents and `cate` never see them.
 - A repository-scoped GitHub credential file is used only for its trusted
-  origin. The document model rejects relation cycles.
+  origin.
 
 ### Workspace document and Canvas
 
@@ -131,8 +131,12 @@ in Git history and the sibling checkout.
   toolbar, right-click menu, node lock, stacking order and the legacy
   keyboard set. Wheel, pinch and camera easing follow legacy. Nodes fade in
   and out, and off-screen nodes unmount after the camera rests.
-- Relations draw with direction and label and are edited through Connect
-  Panels, the relation editor and the node grip.
+- Relations draw as neutral curves with one midpoint control. The node
+  grip connects by drag or by its "Connect to…" menu, and the midpoint
+  control removes the connection.
+- Relations are untyped connections with no kind, label or saved-label
+  library. A pair connected in either direction is refused again, loops
+  are allowed, and mobile creates and removes connections.
 - OS file drops open Files panels at the drop point, copying outside files
   to `.cate/tmp`.
 - With two or more ready worktrees, tabs take the worktree color and "New
@@ -433,6 +437,8 @@ in Git history and the sibling checkout.
   panels and resource lifecycle undo.
 - Relation context: compiling, previewing and sending connected-panel
   context needs an agent-context RPC.
+- Dragging a connection's midpoint control to bend its curve, as in
+  Electron.
 - Legacy 85% node scale-in, worktree wash setting, sidebar peek, Keep
   Awake and screenshot toolbar items, grid style and wallpaper settings,
   New Canvas.

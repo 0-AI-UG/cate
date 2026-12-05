@@ -1068,12 +1068,17 @@ succeed.
 
 ### 9.7 Relations
 
-Relations form a typed acyclic graph with use, context, verify and trigger
-meanings. Each ordered panel pair has at most one relation. Panel definitions
-declare participation. Runtime guards validate both ends and prevent cycles.
+Relations are untyped connections between two panels. A relation stores its
+endpoints, optional sides and an optional waypoint; the endpoint order is
+geometry, not meaning. Each unordered panel pair has at most one relation, so
+a pair connected in either direction is refused again. Loops are allowed.
+Panel definitions declare participation. Runtime guards validate both ends.
 Clients edit the graph using the same pure rules. The runtime compiles prompt
-context and supplies its preview. Context inclusion has once, always and off
-modes. Personal relation labels are device settings.
+context from the connected panels' references and supplies its preview.
+Context inclusion has once, always and off modes.
+
+Relations are untyped connections: do not add relation kinds, labels, a label
+library or a meaning picker.
 
 Connected text editors expose ordinary working files to agents. Untitled buffers
 receive persistent checkout-local drafts. Connected edits autosave, and prompt
@@ -1756,19 +1761,17 @@ attachment. Retired attachments cannot supply panel updates.
 The iOS Worktrees view uses confirmed worktree identities, status and panel
 bindings from its current attachment. Selecting a worktree filters the panel
 list locally. A deleted worktree or replaced attachment clears that filter.
-The iOS Relations view shows the direction, kind, and label of confirmed
-panel relations. Following a relation rechecks the observed record and the
+The iOS Relations view shows the endpoints of confirmed panel relations. Following a relation rechecks the observed record and the
 visible Terminal destination under the current attachment and worktree
 filter before opening the screen view. If that Terminal is already
 displayed, recheck its exact view receipt and preserve the screen and draft.
 Creating a relation explicitly selects two confirmed workspace panels and
 binds the request to the displayed attachment and document revision. The
 document owner validates the new identity, direction, and graph.
-Changing a relation's kind or label and removing a relation use the displayed
-attachment, document revision, and exact relation in a conditional edit to
-the shared graph. The row shows the confirmed relation until the runtime
-acknowledges a change. Updating preserves the relation ID and both endpoints.
-Removal preserves both endpoint panels.
+Removing a relation uses the displayed attachment, document revision, and
+exact relation in a conditional edit to the shared graph. The row shows the
+confirmed relation until the runtime acknowledges the removal. Removal
+preserves both endpoint panels.
 Mobile shows collaborators from the admitted presence stream and groups their
 connections by device. The snapshot identifies the admitted local device
 independently of publication. Mobile excludes that device's connections,

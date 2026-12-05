@@ -408,14 +408,17 @@ its own native window, which publishes its shown panels with the canvas.
 The native canvas projects shared panel relations between distinct visible
 nodes. It resolves panel IDs through each node's mini dock, uses stored sides
 or the closest edges, and routes the curve through an optional stored waypoint.
-The shell draws oriented paths below the nodes and positions their labels
-from the same projection. Connect Panels selects the source and destination
-from different nodes in one canvas. Selecting an existing link's label
-opens its kind, label and removal controls. The worker binds each request
-to a trusted live document and submits a compare operation against the
-observed relation. It keeps the draft open until confirmed document state
-reflects the change. Confirmed relation changes participate in conditional
-layout history.
+The shell draws neutral paths below the nodes, without arrowheads, and
+places one midpoint control from the same projection. Relations are untyped
+connections: do not add relation kinds, labels, a label library or a meaning
+picker. Dragging a node grip onto another node connects the facing sides.
+Clicking the grip, or choosing "Connect to…" in the node menu, lists the
+panels on other nodes that are not yet connected. Clicking the midpoint
+control offers "Remove connection"; a stored waypoint bends the curve. The
+worker binds each request to a trusted live document and submits a compare
+operation against the observed relation. Connecting a pair that is already
+connected in either direction updates that relation. Confirmed relation
+changes participate in conditional layout history.
 
 ### Layout history
 
@@ -4307,7 +4310,7 @@ GitHub credentials:
 | Search | On-demand Rust search using ripgrep's [grep and ignore libraries](https://github.com/BurntSushi/ripgrep); bounded results and cancellation |
 | Agents | Provider CLI adapters, hooks, explicit prompt state machines, incremental transcripts, resume and usage tracking |
 | Skills | Declarative provider targets, manifests, atomic publication and protection of edited copies |
-| Relations | Typed graph, validation, prompt context and native curve drawing |
+| Relations | Untyped connections, validation, prompt context and native curve drawing |
 | Notifications and push | Engine events, encrypted push payloads and native client display |
 | Native OS integration | Rust adapters for menus, dialogs, clipboard, capture, passkeys, power, discovery and lifecycle |
 | CLI | [clap](https://github.com/clap-rs/clap) backed by shared API metadata; commands reach the same domain operations as the interface |
@@ -5121,7 +5124,7 @@ browser/protocol implementation technologies are replaced.
 | workspace/files | engine/workspace/files + client/features/files | Path grants, symlinks, CRUD/search/watch, imports, scoped serving and conflicts |
 | workspace/repository | engine/workspace/repository + client/features/repository | Git operations, PRs/auth, worktree reconcile, bounded status/diff caches |
 | workspace/skills | engine/workspace/skills + client/features/skills | Sources/registry, install/mirrors, trust, atomic publish, edited-copy protection |
-| workspace/relations | model/relations + engine/workspace/relations + client/features | Cycle guards, context modes, connected drafts/autosave/prompt flush |
+| workspace/relations | model/relations + engine/workspace/relations + client/features | Duplicate-pair guards, context modes, connected drafts/autosave/prompt flush |
 | workspace/notifications | engine/workspace/notifications + client/features | Retained warnings, focus/settings gate, cancellation and banners |
 | services/terminal | engine/services/terminal + desktop/panels/terminal | Real PTY, screen protocol, shell/env, cwd/ports, idle suspend, continuation |
 | services/browser | engine/services/browser + browser + desktop/browser | Data/passwords, page operations, focus, routing, uploads/downloads, passkeys |
