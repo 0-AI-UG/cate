@@ -643,9 +643,8 @@ A newly opened UTF-8 file separates its leading byte-order marker from the
 editable text. Disk observations and save receipts still cover the encoded
 bytes. Save and Save As preserve the source encoding. Restored legacy
 replicas keep their existing offsets until the buffer closes and reopens.
-An admitted file that cannot decode as UTF-8 opens as a bounded read-only
-text preview. The runtime retains the raw disk identity and refuses editor
-writes. Closing and reopening rechecks encoding.
+Undecodable files follow the read-only preview rules above; the runtime
+refuses editor writes and rechecks encoding on close and reopen.
 Admitted workspace clients may share a buffer through typed file commands.
 Connected splices bind the observed causal version and run under the native
 owner with an actor derived from the admitted device. Immutable text captures
@@ -955,13 +954,12 @@ Ignore Whitespace in Changes filters the bounded HEAD-to-working summary
 and projects each expanded patch with the same line matching. The runtime
 keeps rows whose sides cannot be compared within the inventory budget.
 Stage, Unstage and Discard require the unfiltered patch.
+The Desktop selected-file whitespace mode projects the checked diff with
+the original line numbers and source text.
 An expanded raster comparison requests the two exact Git sides through
 the connection's bounded bulk file lane. Tree and index sides come from
 their Git blobs. A working side uses a confined file capture. Desktop
 decodes these bytes with the existing bounded image decoder.
-The Desktop selected-file whitespace mode projects the checked diff with
-the original line numbers and source text. Stage and Unstage are available
-in the raw comparison.
 Opening a working file from Repository hands the selected runtime-relative
 path to the workspace Files session. The action binds the displayed
 inventory row to the current repository connection. Opening a file in a
@@ -998,20 +996,20 @@ read budget. Rows remain visible when their counts are unavailable. An expanded
 row captures HEAD, index, and working sides together and both patches reuse
 the captured index. The runtime revalidates the checkout and captured identities
 before replying.
-Compatibility 177 adds whitespace-filtered inventories for working, staged,
-and immutable comparisons, including working and staged comparisons of a
-verified linked worktree. The runtime omits regular text modifications
+Whitespace-filtered inventories cover working, staged, and immutable
+comparisons, including working and staged comparisons of a verified linked
+worktree. The runtime omits regular text modifications
 whose line sequences differ only in whitespace. Structural changes and
 unavailable text remain visible. Raw inventories, file diff sides, and
 index edit receipts retain their existing contract.
-Compatibility 178 adds history and commit file lists for the selected linked
-checkout. History reads that checkout's HEAD and uses the existing bounded
+History and commit file lists also work for the selected linked checkout.
+History reads that checkout's HEAD and uses the existing bounded
 pagination and shallow-boundary checks. The runtime revalidates the selected
 registration for each page, file list, and lazy commit diff. Changing the
 Desktop checkout retires its history, comparison, and pending reads.
 Queued commit and older-page actions retain their displayed history page.
-Compatibility 179 adds branch comparisons for the selected linked checkout.
-The branch inventory identifies its current branch and HEAD. Selection
+Branch comparisons also work for the selected linked checkout. The branch
+inventory identifies its current branch and HEAD. Selection
 captures both displayed tip IDs and computes their merge base within the
 verified repository. Desktop retires a queued row selection when its
 inventory or checkout changes. The file list and lazy diff use those
@@ -1406,7 +1404,7 @@ Missing or ambiguous evidence never deletes edits. Persist one patch/hunk
 representation, cache bounded decoded results and show cold records before slow
 attribution finishes. Fully verified reverted contributions can be pruned.
 
-The initial matching-commit view verifies complete Codex file additions in the
+The matching-commit view verifies complete Codex file additions in the
 confined primary checkout. It captures a named Git HEAD baseline and checks a
 later first-parent child on that branch for the same regular-file bytes.
 Competing retained evidence leaves the path in its conversation group. A
