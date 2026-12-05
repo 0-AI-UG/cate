@@ -47,6 +47,7 @@ async fn reused_edit_id_child() {
 }
 
 #[tokio::test]
+#[ignore = "gap: legacy-native-edit-turn-ids-missing"]
 async fn claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns() {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();

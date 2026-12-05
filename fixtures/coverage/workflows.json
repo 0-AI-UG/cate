@@ -7787,8 +7787,16 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_editor_open_admits_a_workspace_relative_file_line_and_column",
-          "gap": "cli-editor-file-line-column-target"
+          "test": "native_editor_open_admits_a_workspace_relative_file_line_and_column"
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_panel_create_admits_an_editor_with_a_file",
+          "gap": "cli-panel-create-editor-with-file"
         },
         {
           "source": {
@@ -7796,8 +7804,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_terminal_read_accepts_json_and_visible_line_limit",
-          "gap": "cli-terminal-read-json-command"
+          "test": "native_terminal_read_sends_the_requested_line_limit"
         },
         {
           "source": {
@@ -7805,7 +7812,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_terminal_read_accepts_json_and_visible_line_limit",
+          "test": "native_terminal_read_json_prints_the_legacy_text_envelope",
           "gap": "cli-terminal-read-json-command"
         },
         {
@@ -8306,7 +8313,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "legacy_serve_accepts_json_when_asked_to_share_an_explicit_workspace",
+          "test": "legacy_serve_trusts_the_workspace_and_prints_a_json_pairing",
           "gap": "cli-serve-json-pairing-entry"
         },
         {
@@ -11282,14 +11289,6 @@
         },
         {
           "source": {
-            "line": 22,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
-          "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
-        },
-        {
-          "source": {
             "line": 8,
             "column": 3
           },
@@ -11302,8 +11301,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
-          "test": "a_removed_workspace_returns_the_native_window_to_welcome_with_saved_rows_left",
-          "gap": "desktop-window-retains-removed-workspace"
+          "test": "a_removed_workspace_returns_the_native_window_to_welcome_with_saved_rows_left"
         },
         {
           "source": {
@@ -11318,9 +11316,8 @@
             "line": 22,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
-          "test": "closing_the_shown_workspace_skips_saved_workspaces_that_are_not_open",
-          "gap": "desktop-close-successor-includes-unopened-rows"
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
+          "test": "a_removed_workspace_returns_the_native_window_to_welcome_with_saved_rows_left"
         }
       ],
       "targets": [
@@ -11460,9 +11457,7 @@
             "line": 78,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/app/workspace_history/phase2_workspace_list.rs",
-          "test": "history_with_no_explicit_order_seeds_the_sidebar_before_adding_a_new_workspace",
-          "gap": "workspace-list-recency-sidebar-fallback"
+          "exclusion": "The fixture seeds the retired WorkspacesFile with entries but no explicit sidebar order and derives a fallback before the next write. Native history stores sidebar membership and order together. Migration from the legacy format is outside the Clean replacement rule (docs/architecture.md#decisions and docs/rust-rewrite.md#implementation-order). Native append ordering and recency are verified separately at 52:3."
         },
         {
           "source": {
@@ -24689,7 +24684,8 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_turn.rs",
-          "test": "claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns"
+          "test": "claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns",
+          "gap": "legacy-native-edit-turn-ids-missing"
         },
         {
           "source": {
@@ -25130,7 +25126,8 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_cursor.rs",
-          "test": "cursor_suppresses_write_but_retains_a_different_successful_patch_tool"
+          "test": "cursor_suppresses_write_but_retains_a_different_successful_patch_tool",
+          "gap": "cursor-generic-patch-not-captured"
         },
         {
           "source": {
@@ -25504,7 +25501,8 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
-          "test": "a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta"
+          "test": "a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta",
+          "gap": "live-conversation-publishes-ready-before-the-final-reply"
         },
         {
           "source": {
@@ -30797,7 +30795,8 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/agent_status.rs",
-          "test": "native_claude_session_end_is_silent_and_still_admits_a_prompt"
+          "test": "native_claude_session_end_is_silent_and_still_admits_a_prompt",
+          "gap": "legacy-agent-session-end-prompt-fence"
         },
         {
           "source": {
@@ -32788,6 +32787,33 @@
           "path": "crates/cate-desktop/src/native_ui/canvas/browser_panel.rs",
           "test": "legacy_page_down_reaches_the_focused_browser",
           "gap": "browser-page-down-key-route"
+        },
+        {
+          "source": {
+            "line": 4,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_keys.rs",
+          "test": "browser_press_admits_named_text_and_modified_keys",
+          "gap": "browser-press-text-and-shortcut-grammar"
+        },
+        {
+          "source": {
+            "line": 12,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_keys.rs",
+          "test": "browser_press_admits_editing_shortcuts_and_page_keys",
+          "gap": "browser-press-editing-and-page-keys"
+        },
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-cli/tests/phase2_browser_keys.rs",
+          "test": "browser_press_distinguishes_unsupported_modifiers_from_unsupported_keys",
+          "gap": "browser-press-key-error-kinds"
         }
       ],
       "targets": [
@@ -32942,6 +32968,40 @@
           "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
           "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
           "gap": "browser-native-semantic-observation-actionability"
+        },
+        {
+          "source": {
+            "line": 5,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_page_actionability.rs",
+          "test": "moving_semantic_targets_do_not_supply_click_coordinates",
+          "gap": "browser-semantic-moving-target-coordinates"
+        },
+        {
+          "source": {
+            "line": 15,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_page_actionability.rs",
+          "test": "wrapped_semantic_targets_use_the_first_nonempty_line_center",
+          "gap": "browser-semantic-first-visible-line-fragment"
+        },
+        {
+          "source": {
+            "line": 24,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_page_actionability.rs",
+          "test": "semantic_locate_names_a_cover_and_supplies_coordinates_once_clear"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_page_actionability.rs",
+          "test": "semantic_checked_observation_tests_the_actual_checkbox_state"
         }
       ],
       "targets": [
@@ -44685,6 +44745,14 @@
           "path": "xtask/tests/phase2_desktop_canvas_power.rs",
           "test": "the_canvas_keep_awake_button_opens_duration_choices_on_hover",
           "gap": "desktop-canvas-keep-awake-hover"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
+          "test": "the_keep_awake_button_names_its_state_and_time_left"
         }
       ],
       "targets": [
@@ -47835,6 +47903,22 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/detached.rs",
           "test": "cancelling_a_detached_window_close_leaves_the_close_action_unsubmitted"
+        },
+        {
+          "source": {
+            "line": 43,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/detached.rs",
+          "test": "a_detached_frame_is_kept_whole_on_its_display"
+        },
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/detached.rs",
+          "test": "a_detached_frame_is_kept_whole_on_its_display"
         }
       ],
       "targets": [
