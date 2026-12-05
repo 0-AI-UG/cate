@@ -414,11 +414,16 @@ import Vision
             }
         }
 
+        func selected(_ tab: AXUIElement) -> Bool {
+            attribute(tab, kAXSelectedAttribute) as? Bool == true
+                || (attribute(tab, kAXValueAttribute) as? NSNumber)?.boolValue == true
+        }
+
         func selection(isTerminal: Bool) throws -> Bool? {
             guard let active = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: terminal),
                   let other = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: sibling),
-                  attribute(active, kAXSelectedAttribute) as? Bool == isTerminal,
-                  attribute(other, kAXSelectedAttribute) as? Bool == !isTerminal else { return nil }
+                  selected(active) == isTerminal,
+                  selected(other) == !isTerminal else { return nil }
             return true
         }
 

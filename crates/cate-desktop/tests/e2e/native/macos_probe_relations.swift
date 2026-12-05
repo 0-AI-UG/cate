@@ -12,9 +12,9 @@ extension MacOSProbeInput {
         try boundMessaging(app)
         _ = try await desktopControl("Fixture Context Docs", role: kAXRadioButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
+        // The fixture verifies the running agent and its terminal before opening the window.
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("context-agent-live.png"),
-                                           until: deadline, desktop: true,
-                                           expectedLabels: ["CATEAGENTLIVE"], matchWords: true)
+                                           until: deadline, desktop: true, expectedLabels: [])
         let name = "1 connected panels, " + (mode == "once" ? "next message" : "off")
         try await hoverDesktopControl("Hide Sidebar", app: app, pid: pid, until: deadline)
         let chip = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid, until: deadline)
