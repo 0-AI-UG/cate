@@ -83,6 +83,13 @@ available in Git history and the sibling checkout.
     profile: without one every terminal launch failed with ShellUnavailable,
     which is why the signed app shell close guard never saw a live terminal.
     Signed rerun blocked by other lanes' build breaks.
+- Canvas and layout lane B round 3 (2026-12-05, no protocol change).
+  - A node leaving the mount margin during a pan or zoom stays mounted until
+    the camera has been still for 120 ms (`MountLinger`, 6a09883c).
+  - Undo restores a panel's worktree binding, and keeps panel fields a peer
+    changed while reverting the rest (b71a80d8).
+  - A shown workspace missing from the committed sidebar returns the window
+    to Welcome (f6fc53b7).
 - Browser lane D round 6 (2026-12-04, protocol compatibility 232). The
   yanked `pin-project-lite` 0.2.17 is repinned to 0.2.19 in the workspace
   lock (015413fd) and, as a declared step after the v4 composition matches,
