@@ -18,7 +18,6 @@ use std::{collections::BTreeSet, fs, path::Path, sync::Arc, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
 
 #[test]
-#[ignore = "gap: canvas-store-creation-order"]
 fn canvas_projection_preserves_creation_order_with_reverse_sorted_identifiers() {
     let panel = |kind, canvas| Panel {
         kind,

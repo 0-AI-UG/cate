@@ -247,7 +247,6 @@ fn review_can_request_a_terminal_source_without_recorded_edits() {
 }
 
 #[tokio::test]
-#[ignore = "gap: review-closed-source-titles"]
 async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
     let fixture = TestRun::new_in(std::path::Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);

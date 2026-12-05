@@ -5,7 +5,6 @@ use cate_model::{
 };
 
 #[test]
-#[ignore = "gap: canvas-store-creation-order"]
 fn automatic_placement_uses_the_most_recent_document_node_with_reverse_sorted_identifiers() {
     let canvas = CanvasId::new("canvas").unwrap();
     let panel = |kind, canvas| Panel {
@@ -57,9 +56,9 @@ fn automatic_placement_uses_the_most_recent_document_node_with_reverse_sorted_id
 
     // The desktop supplies its document nodes to the shared placement planner.
     let rects: Vec<_> = document.canvases[&canvas]
-        .nodes
-        .values()
-        .map(|node| node.rect)
+        .nodes_by_creation()
+        .into_iter()
+        .map(|(_, node)| node.rect)
         .collect();
     let plan = plan_placement(&rects, size, PlacementContext::default(), false);
     let PlacementPlan::Place(placement) = plan else {
