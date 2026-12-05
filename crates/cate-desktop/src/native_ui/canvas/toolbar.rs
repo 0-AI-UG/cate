@@ -185,7 +185,7 @@ impl WorkspaceCanvas {
 
     /// Legacy `bar-outline`: a faint outline at 60% of the subtle border and
     /// no resting shadow, so the bar sits flat on the canvas.
-    fn card(&self, cx: &Context<Self>) -> gpui_kit::Div {
+    pub(super) fn card(&self, cx: &Context<Self>) -> gpui_kit::Div {
         let theme = &cx.cate().app;
         div()
             .rounded(ui_px(12.0))
