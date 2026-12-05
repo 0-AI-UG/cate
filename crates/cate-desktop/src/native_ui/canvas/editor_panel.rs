@@ -166,11 +166,15 @@ impl WorkspaceCanvas {
             let selected = view == Some(target);
             let mounted = mounted.clone();
             let has_file = path.is_some();
+            let panel = panel.clone();
             icon_button(format!("{id}-{}", panel.as_str()), glyph, label)
                 .selected(selected)
                 .on_click(cx.listener(move |canvas, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
+                    // A panel that does not hold the workspace's Files
+                    // session takes it first, like a click in the panel.
                     let Some((mount, _)) = mounted.clone() else {
+                        canvas.mount_files(panel.clone());
                         return;
                     };
                     if selected && has_file {
@@ -199,21 +203,18 @@ impl WorkspaceCanvas {
                     .text_color(cx.theme().muted_foreground)
                     .children(path.as_ref().map(file_path_label)),
             )
-            .when(mounted.is_some(), |header| {
-                header
-                    .child(toggle(
-                        "canvas-files-sidebar",
-                        Glyph::Files,
-                        "Files sidebar",
-                        FilesView::Explorer,
-                    ))
-                    .child(toggle(
-                        "canvas-files-search",
-                        Glyph::Search,
-                        "Search sidebar",
-                        FilesView::Search,
-                    ))
-            })
+            .child(toggle(
+                "canvas-files-sidebar",
+                Glyph::Files,
+                "Files sidebar",
+                FilesView::Explorer,
+            ))
+            .child(toggle(
+                "canvas-files-search",
+                Glyph::Search,
+                "Search sidebar",
+                FilesView::Search,
+            ))
     }
 
     pub(super) fn render_editor_panel(
