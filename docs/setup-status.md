@@ -6,6 +6,23 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Lane F round 2 (2026-12-04, protocol compatibility 235). Direct pairing
+  invites warn when the network keeps devices apart or the machine has no
+  local address, and an unreachable pairing explains "Anywhere" (e22ad25f).
+  CLI help wraps to the terminal width (ef8f2ac5) and a missing CATE_SOCKET or
+  CATE_TOKEN exits 3 as in legacy (6f7a1fe3). A runtime stuck in shutdown is
+  taken over, and over-long socket paths connect through a private /tmp link
+  (b7081179). An unwritable runtime log no longer blocks readiness (9bf6d94e).
+  SSH open/reconnect failures show the ssh stderr in legacy wording (407521e4).
+  The skill mirror tolerates a vanished source, the self checkout and a
+  concurrent publish (8864565c).
+- Performance comparison (lane F, 2026-12-04). `cargo xtask perf --resources
+  --desktop` measures the release desktop, runtime and browser host on
+  seeded workloads (dcd23a64, 56f5bb93, 92a0bbbe). Legacy Electron was
+  measured in an isolated profile. Idle native footprint is about 47 MiB vs
+  270 to 345 MiB for Electron. The panel workloads are not valid yet: the
+  console was locked, so no panel drew and no shell or browser host started.
+  The rerun is queued; see reports/perf/native-vs-electron-2026-12-04.md.
 - Lane E round 2 (2026-12-04). Closing the last Editor of an unsaved file
   needs explicit discard in the runtime (34ab01f0), and tab close, middle
   click, Command-W and Close Tabs ask Save / Don't Save / Cancel for the live
