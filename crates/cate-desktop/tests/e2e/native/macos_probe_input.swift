@@ -715,6 +715,11 @@ import Vision
             guard captureWindowID != nil else {
                 throw ProbeError("the Terminal link readiness check lost its owned window")
             }
+        } else if mode == .keyboard {
+            // The owned terminal is already verified through Accessibility.
+            // Its PTY marker is the readiness condition for keyboard input.
+            readyLabels = ["CATEPTYREADY"]
+            captureWindowID = nil
         } else {
             readyLabels = ["Fixture Terminal", "CATEPTYREADY"]
             captureWindowID = nil
@@ -753,19 +758,34 @@ import Vision
                                               expectedLabels: ["CATEPTYALTCLICK"],
                                               absentLabels: ["CATEPTYALTMISMATCH"])
         } else if mode == .keyboard {
+            guard let terminalFrame = screenBounds(terminal.element) else {
+                throw ProbeError("the keyboard fixture has no owned terminal bounds")
+            }
+            func captureMarker(_ marker: String, excluding mismatch: String, to name: String) async throws {
+                do {
+                    try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent(name),
+                        until: deadline, desktop: true, expectedLabels: [], pixelWitness: { image, window in
+                            let scale = CGFloat(image.width) / window.width
+                            let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                            let markerArea = CGRect(x: (terminalFrame.minX - window.minX) * scale,
+                                y: (terminalFrame.minY - window.minY) * scale,
+                                width: min(terminalFrame.width, 360) * scale,
+                                height: min(terminalFrame.height, 120) * scale).intersection(bounds)
+                            guard !markerArea.isEmpty, let raster = image.cropping(to: markerArea) else { return false }
+                            return try MacOSWindowProbe.desktopLabels(in: raster, expected: [marker, mismatch],
+                                matchWords: true, textRegion: nil) == [marker]
+                        })
+                } catch {
+                    throw ProbeError("the owned terminal did not show \(marker) without \(mismatch): \(error)")
+                }
+            }
             // The fixture disables terminal signals and accepts exactly the
             // negotiated Kitty press and release for Control-C.
             try postKey(8, flags: .maskControl, app: app, window: window, pid: pid)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("keyboard.png"),
-                                              until: deadline, desktop: true,
-                                              expectedLabels: ["CATEPTYKEYPAIR"],
-                                              absentLabels: ["CATEPTYKEYMISMATCH"])
+            try await captureMarker("CATEPTYKEYPAIR", excluding: "CATEPTYKEYMISMATCH", to: "keyboard.png")
             // With Kitty modes popped, Shift-Return sends legacy CSI u.
             try postKey(36, flags: .maskShift, app: app, window: window, pid: pid)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("shift-return.png"),
-                                              until: deadline, desktop: true,
-                                              expectedLabels: ["CATEPTYSHIFTENTER"],
-                                              absentLabels: ["CATEPTYSHIFTMISMATCH"])
+            try await captureMarker("CATEPTYSHIFTENTER", excluding: "CATEPTYSHIFTMISMATCH", to: "shift-return.png")
         } else {
             // Standard macOS virtual key codes for the A key and Return. The
             // printable key also carries explicit Unicode for the fixture input.

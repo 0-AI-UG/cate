@@ -2,7 +2,7 @@
 
 use std::{env, fs, path::Path, process::Command};
 
-fn dismiss_search_result(kind: &str, missing_action: &str) {
+fn dismiss_search_result(kind: &str) {
     let app = env::var_os("CATE_PHASE3_SIGNED_DESKTOP")
         .expect("provide a freshly built signed desktop and use the native console lock");
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
@@ -14,13 +14,10 @@ fn dismiss_search_result(kind: &str, missing_action: &str) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     eprint!("{stderr}");
-    if !output.status.success() {
-        assert!(
-            stderr.contains(missing_action),
-            "the signed search fixture failed before the expected product assertion\n{stdout}{stderr}"
-        );
-        panic!("{missing_action}");
-    }
+    assert!(
+        output.status.success(),
+        "signed search {kind} dismissal failed\n{stdout}{stderr}"
+    );
     let report = stderr
         .lines()
         .find_map(|line| line.strip_prefix("Native window evidence in "))
@@ -36,11 +33,11 @@ fn dismiss_search_result(kind: &str, missing_action: &str) {
     ignore = "requires the signed desktop fixture and the macOS console"
 )]
 fn dismissing_one_mounted_search_match_keeps_the_other_line_and_file() {
-    dismiss_search_result("match", "the mounted search did not expose Dismiss match");
+    dismiss_search_result("match");
 }
 
 #[test]
 #[ignore = "gap: files-mounted-dismiss-file"]
 fn dismissing_one_mounted_search_file_keeps_the_other_file() {
-    dismiss_search_result("file", "the mounted search has no file group to dismiss");
+    dismiss_search_result("file");
 }

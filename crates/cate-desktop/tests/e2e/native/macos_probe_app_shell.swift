@@ -432,13 +432,14 @@ extension MacOSProbeInput {
             _ = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid, until: deadline)
         }
         let label = file ? "Dismiss file" : "Dismiss match"
+        let groupLabel = "\(first), 2 matches"
         let hoverTarget: String
         if file {
             guard let group = ownedElement(target.element, kAXParentAttribute, pid: pid),
-                  hasLabel(group, "\(first), 2 matches") else {
+                  hasLabel(group, groupLabel) else {
                 throw ProbeError("the mounted search has no file group to dismiss")
             }
-            hoverTarget = "\(first), 2 matches"
+            hoverTarget = "Collapse \(first)"
         } else {
             hoverTarget = firstLine
         }
@@ -456,7 +457,12 @@ extension MacOSProbeInput {
             let removed = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: firstLine) == nil
             let sibling = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: otherLine) != nil
             let control = try unique(in: target.window, pid: pid, role: kAXButtonRole, label: controlLine) != nil
-            return removed && sibling == !file && control ? true : nil
+            let groupRemoved = if file {
+                try unique(in: target.window, pid: pid, role: kAXGroupRole, label: groupLabel) == nil
+            } else {
+                true
+            }
+            return removed && sibling == !file && control && groupRemoved ? true : nil
         }
     }
 
