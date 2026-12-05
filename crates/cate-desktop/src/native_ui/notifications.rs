@@ -364,8 +364,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: desktop-notifications-without-system-adapter"]
-    fn an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery() {
+    fn an_unfocused_agent_alert_uses_only_the_installed_system_adapter() {
         let mut attached = feed();
         let mut notifications = Notifications::default();
         observation(&mut attached, 1, AgentStatus::Running);
@@ -373,24 +372,24 @@ mod tests {
         observation(&mut attached, 2, AgentStatus::AwaitingApproval);
         notifications.observe(Some(&attached), Duration::ZERO);
 
-        let mut attempted_tag = None;
+        let mut posted = Vec::new();
         let banners = notifications.deliver_due(
             Duration::from_secs(1),
             NotificationSettings::default(),
             false,
-            |notification| attempted_tag = Some(notification.tag),
+            |notification| posted.push(notification),
         );
-        assert_eq!(attempted_tag.as_deref(), Some("cate-agent-epoch:agent"));
+        let [alert] = posted.as_slice() else {
+            panic!("the installed adapter should receive one notification");
+        };
+        assert_eq!(alert.title.as_str(), "Codex needs permission");
+        assert_eq!(alert.tag.as_str(), "cate-agent-epoch:agent");
         assert_eq!(
-            banners.len(),
-            1,
-            "the system adapter did not display anything"
+            notifications.posted_alert(&alert.tag),
+            Some(Some(PanelId::new("agent").unwrap()))
         );
-        assert_eq!(notifications.toasts.len(), 1);
-        assert_eq!(
-            banners[0].source_panel(),
-            Some(&PanelId::new("agent").unwrap())
-        );
+        assert!(banners.is_empty());
+        assert!(notifications.toasts.is_empty());
     }
 
     #[test]
