@@ -10,17 +10,12 @@ fn paths() -> (PathBuf, PathBuf) {
 }
 
 #[test]
-#[ignore = "fixture producer for the signed agent resume probe"]
-fn prepare_native_desktop_resume_fixture() {
+#[ignore = "fixture producer for the signed live-agent probes"]
+fn prepare_native_desktop_live_agent_fixture() {
     let (root, workspace) = paths();
     let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").unwrap());
     let mut profile =
         super::resume::prepare_codex_fixture(&root.join("native-codex"), &workspace, &bridge);
-    if std::env::var_os("CATE_NATIVE_FIXTURE_RELATION_CONTEXT_CHIP").is_some() {
-        profile
-            .environment
-            .insert("CATE_PROVIDER_CONTEXT_CHIP".into(), "1".into());
-    }
     if std::env::var("CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS").as_deref() == Ok("1") {
         let device = cate_foundation::paths::DataPaths::new(&root.join("d"))
             .unwrap()
@@ -41,14 +36,29 @@ fn prepare_native_desktop_resume_fixture() {
             .unwrap();
         profile
             .environment
-            .insert("CATE_PROVIDER_EXPECT_RESUMED_INPUT".into(), "m".into());
+            .insert("CATE_PROVIDER_EXPECT_LIVE_INPUT".into(), "m".into());
     }
-    // The resumed agent works one turn (a prompt and a shell step) and ends
-    // it once the probe signals, so the sidebar shows its activity line and
-    // a ready thread to settle and reopen.
-    if let Some(report) = std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_REPORT") {
-        let transcript = profile.environment["CATE_PROVIDER_TRANSCRIPT"].clone();
-        let hook = |event: serde_json::Value| {
+    let report = PathBuf::from(std::env::var_os("CATE_TEST_DESKTOP_FIXTURE_REPORT").unwrap());
+    assert!(report.is_absolute() && report.is_dir());
+    // Hold the turn open until the native probe has observed it.
+    if std::env::var_os("CATE_NATIVE_FIXTURE_RELATION_CONTEXT_CHIP").is_none() {
+        let transcript = &profile.environment["CATE_PROVIDER_TRANSCRIPT"];
+        let provider = root.join("native-codex");
+        for (name, event) in [
+            (
+                "live-prompt.json",
+                serde_json::json!({"hook_event_name":"UserPromptSubmit","prompt":"Run the tests"}),
+            ),
+            (
+                "live-tool.json",
+                serde_json::json!({"hook_event_name":"PostToolUse","tool_name":"shell",
+                                  "tool_use_id":"call-1","tool_input":{"command":["cargo","test"]}}),
+            ),
+            (
+                "live-stop.json",
+                serde_json::json!({"hook_event_name":"Stop"}),
+            ),
+        ] {
             let mut payload = serde_json::json!({
                 "session_id": "fixture-session", "transcript_path": transcript,
             });
@@ -56,50 +66,28 @@ fn prepare_native_desktop_resume_fixture() {
                 .as_object_mut()
                 .unwrap()
                 .extend(event.as_object().unwrap().clone());
-            serde_json::to_vec(&payload).unwrap()
-        };
-        let provider = root.join("native-codex");
-        for (name, event) in [
-            (
-                "resume-turn-1.json",
-                serde_json::json!({"hook_event_name":"SessionStart","source":"resume"}),
-            ),
-            (
-                "resume-turn-2.json",
-                serde_json::json!({"hook_event_name":"UserPromptSubmit","prompt":"Run the tests"}),
-            ),
-            (
-                "resume-turn-3.json",
-                serde_json::json!({"hook_event_name":"PostToolUse","tool_name":"shell",
-                "tool_use_id":"call-1","tool_input":{"command":["cargo","test"]}}),
-            ),
-            (
-                "resume-turn-stop.json",
-                serde_json::json!({"hook_event_name":"Stop"}),
-            ),
-        ] {
-            fs::write(provider.join(name), hook(event)).unwrap();
+            fs::write(provider.join(name), serde_json::to_vec(&payload).unwrap()).unwrap();
         }
-        profile.environment.insert(
-            "CATE_PROVIDER_SIGNALS".into(),
-            PathBuf::from(report).to_str().unwrap().to_owned(),
-        );
     }
+    profile.environment.insert(
+        "CATE_PROVIDER_LIVE_SIGNALS".into(),
+        report.to_str().unwrap().to_owned(),
+    );
     let profile = serde_json::json!({ "codex": {
         "executable": profile.executable,
         "environment": profile.environment,
         "hook_bridge": profile.hook_bridge,
     }});
     fs::write(
-        root.join("resume-agent-profiles.json"),
+        root.join("live-agent-profiles.json"),
         serde_json::to_vec(&profile).unwrap(),
     )
     .unwrap();
 }
 
 #[test]
-#[ignore = "start and finish the original Codex fixture process against the running signed probe engine"]
-fn start_native_desktop_resume_source() {
+#[ignore = "start the live Codex fixture process against the signed probe engine"]
+fn start_native_desktop_live_agent() {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -118,28 +106,22 @@ fn start_native_desktop_resume_source() {
             request.terminal.palette.foreground = [230; 3];
             request.terminal.palette.cursor = [255; 3];
             let receipt = terminal_call::<terminal_rpc::LaunchAgent>(&mut peer, &request).await;
-            assert!(matches!(
-                receipt.outcome,
-                terminal_rpc::LaunchOutcome::Started { .. }
-            ));
+            assert_eq!(receipt.session, request.terminal.session);
+            assert_eq!(receipt.operation, request.terminal.operation);
+            let terminal_rpc::LaunchOutcome::Started { terminal } = receipt.outcome else {
+                panic!("the live fixture launch was refused: {receipt:?}");
+            };
             let provider = root.join("native-codex");
             wait_file(&provider.join("ready")).await;
-            fs::write(provider.join("exit"), []).unwrap();
-            timeout(WAIT, async {
-                loop {
-                    let catalog = terminal_call::<terminal_rpc::Sessions>(&mut peer, &()).await;
-                    if catalog.sessions.iter().any(|entry| {
-                        entry.id == session.id
-                            && entry.state == terminal_rpc::SessionState::Exited
-                            && entry.can_resume_agent
-                    }) {
-                        return;
-                    }
-                    sleep(Duration::from_millis(25)).await;
-                }
-            })
-            .await
-            .expect("the authenticated fixture agent did not become resumable");
+            let catalog = terminal_call::<terminal_rpc::Sessions>(&mut peer, &()).await;
+            assert!(
+                catalog.sessions.iter().any(|entry| {
+                    entry.id == receipt.session
+                        && entry.terminal == Some(terminal)
+                        && entry.state == terminal_rpc::SessionState::Running
+                }),
+                "the fixture agent did not stay live in the expected panel"
+            );
         });
 }
 
@@ -153,10 +135,10 @@ async fn terminal_call<M: RpcMethod>(peer: &mut Peer, params: &M::Params) -> M::
                 {
                     sleep(Duration::from_millis(25)).await;
                 }
-                reply => panic!("native resume fixture RPC rejected: {reply:?}"),
+                reply => panic!("native live agent fixture RPC rejected: {reply:?}"),
             }
         }
     })
     .await
-    .expect("native resume fixture terminal RPC deadline")
+    .expect("native live agent fixture terminal RPC deadline")
 }

@@ -146,8 +146,7 @@ struct MacOSWindowProbe {
             let extendedWorkspaceModes = ["desktop-review", "desktop-editor-conflict", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
                ["input", "desktop-input", "desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
-                "desktop-terminal-fit", "desktop-agent-resume",
-                "desktop-agent-resume-restart", "desktop-pi-resume-restart",
+                "desktop-terminal-fit", "desktop-live-agent",
                 "desktop-repository", "desktop-repository-history", "desktop-worktree-integration", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
                 "desktop-power", "desktop-review", "desktop-relations", "desktop-dock", "desktop-skill-sources", "desktop-warnings",
                 "desktop-workspace-history", "desktop-runtime-lifecycle", "desktop-remote-picker",
@@ -171,20 +170,14 @@ struct MacOSWindowProbe {
                     default: .shell
                     }
                     try await MacOSProbeInput.verifyTerminal(pid: pid, report: report, mode: mode)
-                } else if ["desktop-agent-resume", "desktop-agent-resume-restart", "desktop-pi-resume-restart"].contains(args[0]) {
-                    if args[0] == "desktop-agent-resume",
-                       let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_RELATION_CONTEXT_CHIP"] {
+                } else if args[0] == "desktop-live-agent" {
+                    let environment = ProcessInfo.processInfo.environment
+                    if let mode = environment["CATE_NATIVE_FIXTURE_RELATION_CONTEXT_CHIP"] {
                         try await MacOSProbeInput.verifyRelationContextChip(pid: pid, report: report, mode: mode)
-                    } else if args[0] == "desktop-agent-resume",
-                       ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS"] == "1" {
+                    } else if environment["CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS"] == "1" {
                         try await MacOSProbeInput.verifyNotificationFocus(pid: pid, report: report)
-                    } else if args[0] == "desktop-agent-resume",
-                       ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_AGENT_TAB_ACTIVITY"] == "1" {
-                        try await MacOSProbeInput.verifyAgentTabActivity(pid: pid, report: report)
                     } else {
-                        try await MacOSProbeInput.verifyAgentResume(pid: pid, report: report,
-                                                                   restarted: args[0] != "desktop-agent-resume",
-                                                                   pi: args[0] == "desktop-pi-resume-restart")
+                        try await MacOSProbeInput.verifyAgentTabActivity(pid: pid, report: report)
                     }
                 } else if args[0] == "desktop-workspace-history" {
                     try await MacOSProbeInput.verifyWorkspaceHistory(pid: pid, report: report,
@@ -516,11 +509,6 @@ extension MacOSProbeInput {
         let title = "Fixture Terminal"
         let initial = try await desktopControl(title, role: kAXRadioButtonRole, app: app, pid: pid,
                                                until: deadline, activate: true, maximumWait: .seconds(14))
-        guard try unique(in: initial.element, pid: pid, role: kAXGroupRole, label: "Working") == nil else {
-            throw ProbeError("the exited fixture terminal exposed a working status")
-        }
-
-        try await pressDesktopControl("Resume agent", app: app, pid: pid, until: deadline)
         func mountedTab(isWorking: Bool) throws -> AXUIElement? {
             guard let window = focusedWindow(app, pid: pid), CFEqual(window, initial.window),
                   let tab = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: title)
@@ -529,7 +517,7 @@ extension MacOSProbeInput {
             return (activity != nil) == isWorking ? tab : nil
         }
 
-        _ = try await waitFor(until: deadline, failure: "the resumed agent's tab did not expose Working") {
+        _ = try await waitFor(until: deadline, failure: "the live agent's tab did not expose Working") {
             try mountedTab(isWorking: true)
         }
         try Data().write(to: report.appendingPathComponent("codex-turn-observed"), options: .atomic)

@@ -4,9 +4,9 @@ use std::{env, process::Command};
 
 fn verify_signed_relation_context_chip(mode: &str) {
     let app = env::var_os("CATE_NATIVE_FIXTURE_RELATION_CONTEXT_APP")
-        .expect("inject the signed agent-resume development bundle");
+        .expect("inject the signed live-agent development bundle");
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["test-native", "--desktop-agent-resume"])
+        .args(["test-native", "--desktop-live-agent"])
         .arg(app)
         .env("CATE_NATIVE_FIXTURE_RELATION_CONTEXT_CHIP", mode)
         .output()

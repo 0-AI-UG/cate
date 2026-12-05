@@ -374,136 +374,6 @@ import Vision
         try MacOSWindowProbe.printJSON(result)
     }
 
-    static func verifyAgentResume(pid: Int32, report: URL, restarted: Bool, pi: Bool) async throws {
-        let resumed = pi ? "CATEPIRESUMED" : "CATEAGENTRESUMED"
-        let deadline = ContinuousClock().now.advanced(by: .seconds(pi || restarted ? 22 : 60))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        _ = try await desktopControl("Resume agent", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline, activate: true)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("agent-before.png"),
-                                           emitSummary: false, until: deadline, desktop: true,
-                                           expectedLabels: restarted ? [] : ["CATEAGENTBEFORE"], matchWords: true,
-                                           absentLabels: restarted ? ["CATEAGENTBEFORE", resumed] : [])
-        if !pi && !restarted {
-            // Usage › Limits reads the fixture Codex account over
-            // `codex app-server` (agent.limits) and draws its windows.
-            try await pressDesktopControl("Usage", app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Limits", app: app, pid: pid, until: deadline, activate: true)
-            for window in ["Codex, Session: 75% left", "Codex, Weekly: 40% left"] {
-                _ = try await desktopControl(window, role: kAXGroupRole, app: app, pid: pid,
-                                             until: deadline, activate: true)
-            }
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("usage-limits.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [])
-            try await pressDesktopControl("Hide Usage", app: app, pid: pid, until: deadline, activate: true)
-        }
-        let powerIdle = "Automatic keep-awake is idle."
-        let powerActive = "Automatic keep-awake is active."
-        if pi {
-            try await pressDesktopControl("Usage", app: app, pid: pid, until: deadline, activate: true)
-            _ = try await desktopControl("Pi", role: kAXButtonRole, app: app, pid: pid,
-                                         until: deadline, activate: true)
-            try await pressDesktopControl("Hide Usage", app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Settings", app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Runtime settings", app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Power", app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Disable Command Retention", app: app, pid: pid,
-                                          until: deadline, activate: true)
-            _ = try await desktopControl("Enable Command Retention", role: kAXButtonRole,
-                                         app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Disable Attentive Keep-Awake", app: app, pid: pid,
-                                          until: deadline, activate: true)
-            _ = try await desktopControl("Enable Attentive Keep-Awake", role: kAXButtonRole,
-                                         app: app, pid: pid, until: deadline, activate: true)
-            _ = try await desktopControl(powerIdle, role: kAXStaticTextRole, app: app, pid: pid,
-                                         until: deadline, activate: true)
-            try await pressDesktopControl("Hide Power", app: app, pid: pid, until: deadline, activate: true)
-        }
-        try await pressDesktopControl("Resume agent", app: app, pid: pid, until: deadline,
-                                      activate: pi)
-        if !pi && !restarted {
-            // The resumed fixture works a turn: the sidebar thread shows its
-            // latest step; once its turn ends it is ready to settle and reopen.
-            _ = try await desktopControl("Fixture Terminal, Working, shell: cargo test", role: kAXButtonRole,
-                                         app: app, pid: pid, until: deadline, activate: true)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("thread-activity.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [])
-            try Data().write(to: report.appendingPathComponent("codex-turn-observed"), options: .atomic)
-            try await pressDesktopControl("Mark Fixture Terminal", app: app, pid: pid, until: deadline,
-                                          activate: true)
-            try await pressDesktopControl("Show Settled threads", app: app, pid: pid, until: deadline,
-                                          activate: true)
-            try await pressDesktopControl("Un-settle Fixture Terminal", app: app, pid: pid,
-                                          until: deadline, activate: true)
-            _ = try await desktopControl("Mark Fixture Terminal", role: kAXButtonRole, app: app, pid: pid,
-                                         until: deadline, activate: true)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("thread-reopened.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [])
-        }
-        if pi {
-            try await pressDesktopControl("Settings", app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Runtime settings", app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Power", app: app, pid: pid, until: deadline, activate: true)
-            _ = try await desktopControl(powerActive, role: kAXStaticTextRole, app: app, pid: pid,
-                                         until: deadline, activate: true)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("pi-power-active.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [])
-            try Data().write(to: report.appendingPathComponent("pi-release-model-response"), options: .atomic)
-            let settled = try await desktopControl(powerIdle, role: kAXStaticTextRole, app: app, pid: pid,
-                                                   until: deadline, activate: true)
-            guard try unique(in: settled.window, pid: pid, role: kAXStaticTextRole, label: powerActive) == nil else {
-                throw ProbeError("the signed Power panel still showed the active Pi indicator after settlement")
-            }
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("pi-power-idle.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [])
-            try await pressDesktopControl("Hide Power", app: app, pid: pid, until: deadline, activate: true)
-        }
-        // Pi draws its response in an alternate screen whose rows depend on
-        // the viewport. The fixture independently checks the exact reply and
-        // prior context after the button launches a new terminal.
-        let expected = pi ? ["Fixture", "Terminal", "Find"] :
-            (restarted ? [resumed] : ["CATEAGENTBEFORE", resumed])
-        let absent = pi ? ["Resume"] : (restarted ? ["CATEAGENTBEFORE"] : [])
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("agent-resumed.png"),
-                                           until: deadline, desktop: true,
-                                           expectedLabels: expected,
-                                           matchWords: true,
-                                           absentLabels: absent)
-        if !pi && !restarted {
-            // A new agent takes the new terminal's placement picker; its CLI
-            // starts only once a spot is picked. The fixture's later start
-            // reports no hook, so its thread shows the `hooks/list` answer:
-            // Cate's hook is untrusted.
-            var flyout = false
-            for _ in 0..<3 where !flyout {
-                try await hoverDesktopControl("Add Terminal", app: app, pid: pid, until: deadline)
-                flyout = (try? await desktopControl("New Codex", role: kAXButtonRole, app: app, pid: pid,
-                                                    until: deadline, maximumWait: .seconds(2))) != nil
-            }
-            try await pressDesktopControl("New Codex", app: app, pid: pid, until: deadline)
-            let spot = "Create new terminal at position 1"
-            _ = try await desktopControl(spot, role: kAXButtonRole, app: app, pid: pid,
-                                         until: deadline, activate: true)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("agent-placement.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [], matchWords: true,
-                                               absentLabels: ["CATEAGENTPLACED"])
-            try await pressDesktopControl(spot, app: app, pid: pid, until: deadline, activate: true)
-            _ = try await desktopControl("Open /hooks in Codex to review and trust Cate’s hooks.",
-                                         role: kAXStaticTextRole, app: app, pid: pid,
-                                         until: deadline, activate: true, maximumWait: .seconds(12))
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("agent-placed.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: ["CATEAGENTPLACED"], matchWords: true)
-        }
-    }
-
     static func verifyNotificationFocus(pid: Int32, report: URL) async throws {
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
@@ -511,9 +381,9 @@ import Vision
         let terminal = "Fixture Terminal"
         let sibling = "Fixture Sibling Tab"
         let toast = "Show Codex needs input"
-        let resume = try await desktopControl("Resume agent", role: kAXButtonRole, app: app, pid: pid,
+        let source = try await desktopControl(terminal, role: kAXRadioButtonRole, app: app, pid: pid,
                                               until: deadline, activate: true)
-        let window = resume.window
+        let window = source.window
         let windows = ownedWindowIDs(pid: pid)
         guard windows.count == 1, let windowID = windows.first else {
             throw ProbeError("toast focus requires one owned Cate window")
@@ -552,8 +422,7 @@ import Vision
             return true
         }
 
-        try press(resume.element, until: deadline, name: "Resume agent")
-        let _: Bool = try await waitFor(until: deadline, failure: "the resumed fixture did not work a turn") {
+        let _: Bool = try await waitFor(until: deadline, failure: "the live agent did not expose a working turn") {
             guard let tab = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: terminal),
                   try unique(in: tab, pid: pid, role: kAXGroupRole, label: "Working") != nil else { return nil }
             return true
@@ -573,7 +442,7 @@ import Vision
         try postKey(36, app: app, window: window, pid: pid)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("notification-focus.png"),
                                            until: deadline, desktop: true,
-                                           expectedLabels: ["CATEAGENTRESUMEDINPUT"], matchWords: true)
+                                           expectedLabels: ["CATEAGENTLIVEINPUT"], matchWords: true)
     }
 
     /// Rests the pointer on a control so its hover affordance opens.

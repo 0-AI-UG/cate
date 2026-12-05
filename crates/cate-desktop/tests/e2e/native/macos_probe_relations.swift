@@ -12,10 +12,9 @@ extension MacOSProbeInput {
         try boundMessaging(app)
         _ = try await desktopControl("Fixture Context Docs", role: kAXRadioButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
-        try await pressDesktopControl("Resume agent", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("context-agent-resumed.png"),
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("context-agent-live.png"),
                                            until: deadline, desktop: true,
-                                           expectedLabels: ["CATEAGENTRESUMED"], matchWords: true)
+                                           expectedLabels: ["CATEAGENTLIVE"], matchWords: true)
         let name = "1 connected panels, " + (mode == "once" ? "next message" : "off")
         try await hoverDesktopControl("Hide Sidebar", app: app, pid: pid, until: deadline)
         let chip = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid, until: deadline)

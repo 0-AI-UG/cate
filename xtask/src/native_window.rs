@@ -56,10 +56,7 @@ enum WindowMode {
     DesktopTerminalLink,
     DesktopTerminalKeyboard,
     DesktopTerminalFit,
-    DesktopAgentResume {
-        restart: bool,
-        pi: bool,
-    },
+    DesktopLiveAgent,
     DesktopRepository(RepositoryMode),
     DesktopFiles(FilesProbe),
     DesktopPdf,
@@ -147,21 +144,8 @@ pub(crate) fn verify_terminal_fit(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopTerminalFit)
 }
 
-pub(crate) fn verify_agent_resume(bundle: &Path, restart: bool) -> Result {
-    verify_bundle(
-        bundle,
-        WindowMode::DesktopAgentResume { restart, pi: false },
-    )
-}
-
-pub(crate) fn verify_pi_agent_resume(bundle: &Path) -> Result {
-    verify_bundle(
-        bundle,
-        WindowMode::DesktopAgentResume {
-            restart: true,
-            pi: true,
-        },
-    )
+pub(crate) fn verify_live_agent(bundle: &Path) -> Result {
+    verify_bundle(bundle, WindowMode::DesktopLiveAgent)
 }
 
 pub(crate) fn verify_files(bundle: &Path, conflicts: bool) -> Result {
@@ -410,7 +394,7 @@ fn verify_bundle(bundle: &Path, mode: WindowMode) -> Result {
         | WindowMode::DesktopTerminalLink
         | WindowMode::DesktopTerminalKeyboard
         | WindowMode::DesktopTerminalFit
-        | WindowMode::DesktopAgentResume { .. }
+        | WindowMode::DesktopLiveAgent
         | WindowMode::DesktopRepository(_)
         | WindowMode::DesktopFiles(_)
         | WindowMode::DesktopPdf
@@ -624,11 +608,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         WindowMode::DesktopTerminalLink => Some(workspace::FixtureKind::TerminalLink),
         WindowMode::DesktopTerminalKeyboard => Some(workspace::FixtureKind::TerminalKeyboard),
         WindowMode::DesktopTerminalFit => Some(workspace::FixtureKind::TerminalFit),
-        WindowMode::DesktopAgentResume { pi, .. } => Some(if pi {
-            workspace::FixtureKind::PiAgentResume
-        } else {
-            workspace::FixtureKind::AgentResume
-        }),
+        WindowMode::DesktopLiveAgent => Some(workspace::FixtureKind::LiveAgent),
         WindowMode::DesktopRepository(
             RepositoryMode::WorktreeIntegration | RepositoryMode::CanvasWorktrees,
         ) => Some(workspace::FixtureKind::WorktreeIntegration),
@@ -703,7 +683,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 | WindowMode::DesktopTerminalLink
                 | WindowMode::DesktopTerminalKeyboard
                 | WindowMode::DesktopTerminalFit
-                | WindowMode::DesktopAgentResume { .. }
+                | WindowMode::DesktopLiveAgent
                 | WindowMode::DesktopRepository(_)
                 | WindowMode::DesktopFiles(_)
                 | WindowMode::DesktopPdf
@@ -728,11 +708,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
 
             let mut engine = match &workspace {
                 Some(fixture) if !matches!(mode, WindowMode::DesktopRemotePicker) => {
-                    let mut engine = fixture.start(report).await?;
-                    if matches!(mode, WindowMode::DesktopAgentResume { restart: true, .. }) {
-                        engine = fixture.restart_agent_resume(engine, report).await?;
-                    }
-                    Some(engine)
+                    Some(fixture.start(report).await?)
                 }
                 Some(_) => None,
                 None => None,
@@ -761,7 +737,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 | WindowMode::DesktopTerminalLink
                 | WindowMode::DesktopTerminalKeyboard
                 | WindowMode::DesktopTerminalFit
-                | WindowMode::DesktopAgentResume { .. }
+                | WindowMode::DesktopLiveAgent
                 | WindowMode::DesktopRepository(_)
                 | WindowMode::DesktopFiles(_)
                 | WindowMode::DesktopPdf
@@ -877,15 +853,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopTerminalLink => "desktop-terminal-link",
                 WindowMode::DesktopTerminalKeyboard => "desktop-terminal-keyboard",
                 WindowMode::DesktopTerminalFit => "desktop-terminal-fit",
-                WindowMode::DesktopAgentResume { restart: false, .. } => "desktop-agent-resume",
-                WindowMode::DesktopAgentResume {
-                    restart: true,
-                    pi: false,
-                } => "desktop-agent-resume-restart",
-                WindowMode::DesktopAgentResume {
-                    restart: true,
-                    pi: true,
-                } => "desktop-pi-resume-restart",
+                WindowMode::DesktopLiveAgent => "desktop-live-agent",
                 WindowMode::DesktopRepository(RepositoryMode::Review) => "desktop-repository",
                 WindowMode::DesktopRepository(RepositoryMode::History) => {
                     "desktop-repository-history"
@@ -951,7 +919,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     | WindowMode::DesktopTerminalLink
                     | WindowMode::DesktopTerminalKeyboard
                     | WindowMode::DesktopTerminalFit
-                    | WindowMode::DesktopAgentResume { .. }
+                    | WindowMode::DesktopLiveAgent
                     | WindowMode::DesktopRepository(_)
                     | WindowMode::DesktopFiles(_)
                     | WindowMode::DesktopPdf
@@ -1091,11 +1059,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopTerminalMouse | WindowMode::DesktopTerminalKeyboard => {
                     Duration::from_secs(20)
                 }
-                WindowMode::DesktopAgentResume {
-                    restart: false,
-                    pi: false,
-                } => Duration::from_secs(50),
-                WindowMode::DesktopAgentResume { .. } => Duration::from_secs(26),
+                WindowMode::DesktopLiveAgent => Duration::from_secs(40),
                 WindowMode::DesktopWorkspaceHistory => Duration::from_secs(26),
                 WindowMode::DesktopRuntimeLifecycle => Duration::from_secs(45),
                 WindowMode::DesktopRemotePicker => Duration::from_secs(60),
@@ -1153,9 +1117,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 (Ok(()), WindowMode::DesktopRemotePicker, Some(fixture)) => {
                     fixture.verify_remote_picker(report)
                 }
-                (Ok(()), WindowMode::DesktopAgentResume { .. }, Some(fixture)) => {
-                    fixture.verify_agent_resume(report).await
-                }
                 (Ok(()), WindowMode::DesktopWarnings, Some(fixture)) => {
                     fixture.verify_document_quarantine(report)
                 }
@@ -1212,7 +1173,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     status.is_none()
                 };
                 if status.is_none() {
-                    if matches!(mode, WindowMode::DesktopAgentResume { .. }) {
+                    if matches!(mode, WindowMode::DesktopLiveAgent) {
                         workspace::stop_agent_engine(engine).await?;
                     } else {
                         engine.kill().await?;

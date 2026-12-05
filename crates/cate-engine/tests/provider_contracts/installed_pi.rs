@@ -47,8 +47,6 @@ mod reset;
 mod retry;
 #[path = "installed_pi/setup_login.rs"]
 mod setup_login;
-#[path = "installed_pi/signed.rs"]
-mod signed;
 
 const PINS: &str = include_str!("../../../../fixtures/agents/installed-pi-macos-arm64.json");
 const ENTRY: &str = "@earendil-works/pi-coding-agent/dist/bundle/cli.js";

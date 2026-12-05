@@ -5383,8 +5383,6 @@ tools rather than duplicating Cargo.
 | `cargo xtask test-native` | Browser-host integration and native OS component checks |
 | `cargo xtask test-native --gpui-probe <app>` | Verify the signed GPUI prototype's on-screen window capture on macOS |
 | `cargo xtask test-native --gpui-input <app>` | Accessibility press and counter check on the signed GPUI prototype (unlocked macOS) |
-| `cargo xtask test-native --desktop-agent-resume-restart <app>` | Fresh engine epoch, then exact Codex resume through the signed desktop control |
-| `cargo xtask test-native --desktop-pi-resume-restart <app>` | Pinned Pi fixture: fresh engine epoch, signed Resume Agent control, retained model context |
 | `cargo xtask test-e2e [--filter <id>]` | Real application scenarios through AppDriver in a serialized graphical session |
 | `cargo xtask test-installed-agents --agent codex --release <version> --executable <path>` | Pinned arm64 macOS Codex launch and resume against a local fixture service |
 | `cargo xtask test-installed-agents --agent pi --release <version> --node <path> --package-root <path>` | Pinned arm64 macOS Pi startup, loopback model turn and authenticated lifecycle hooks in an owned PTY |

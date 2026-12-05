@@ -6,9 +6,9 @@ use std::{env, process::Command};
 #[ignore = "gap: native-notification-toast-focus-verification"]
 fn clicking_a_native_agent_toast_activates_and_focuses_its_inactive_terminal_tab() {
     let app = env::var_os("CATE_NATIVE_FIXTURE_NOTIFICATION_APP")
-        .expect("inject the signed agent-resume development bundle");
+        .expect("inject the signed live-agent development bundle");
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["test-native", "--desktop-agent-resume"])
+        .args(["test-native", "--desktop-live-agent"])
         .arg(app)
         .env("CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS", "1")
         .output()

@@ -42,7 +42,7 @@ This is how to set up, build, test, run and release the Rust rewrite.
 | `cargo xtask test-native --desktop-terminal-fit <app>` | Resize the window, verify the PTY grid stays intact until Fit Terminal, then rename the terminal |
 | `cargo xtask test-native --desktop-terminal-mouse <app>` | Verify exact PTY mouse-report bytes when the system pointer is already inside the first cell of the owned Cate terminal |
 | `cargo xtask test-native --desktop-terminal-link <app>` | Verify an OSC 8 link replaced during Command-click is retired and a fresh click opens the exact loopback URL in Cate Browser |
-| `cargo xtask test-native --desktop-agent-resume <app>` | Resume an authenticated Codex fixture in a second PTY and verify the retained terminal output and exact resume arguments |
+| `cargo xtask test-native --desktop-live-agent <app>` | Start a private Codex PTY before opening the signed app and verify its tab caption and working status |
 | `cargo xtask test-native --desktop-workspace-history <app>` | Close an isolated local workspace to recents, reopen it, and forget it without changing project files |
 | `cargo xtask test-native --desktop-runtime-lifecycle <app>` | Cancel a busy Stop, confirm it, and explicitly Start the signed fixture runtime under a fresh epoch |
 | `cargo xtask test-native --desktop-repository <app>` | Verify repository diffs, linked worktree adoption, and managed archive verification and restoration in signed Cate |

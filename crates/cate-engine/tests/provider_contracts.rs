@@ -17,8 +17,8 @@ mod installed_opencode;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "provider_contracts/installed_pi.rs"]
 mod installed_pi;
-#[path = "provider_contracts/native_resume.rs"]
-mod native_resume;
+#[path = "provider_contracts/native_live_agent.rs"]
+mod native_live_agent;
 #[path = "provider_contracts/pre_hook_identity.rs"]
 mod pre_hook_identity;
 #[path = "provider_contracts/prompt_context_capability.rs"]

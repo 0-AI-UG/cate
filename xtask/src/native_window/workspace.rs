@@ -24,8 +24,7 @@ pub(super) enum FixtureKind {
     TerminalFit,
     RuntimeLifecycle,
     RemotePicker,
-    AgentResume,
-    PiAgentResume,
+    LiveAgent,
     Repository,
     WorktreeIntegration,
     Files,
@@ -116,8 +115,7 @@ pub(super) struct Fixture {
     seed: PathBuf,
     engine_recovery: Option<EngineRecoveryFixture>,
     review_harness: Option<PathBuf>,
-    resume_harness: Option<PathBuf>,
-    pi_resume: Option<std::process::Child>,
+    live_agent_harness: Option<PathBuf>,
     _terminal_link_origin: Option<std::net::TcpListener>,
     kind: FixtureKind,
 }
@@ -255,8 +253,7 @@ impl Fixture {
                     | FixtureKind::TerminalLink
                     | FixtureKind::TerminalKeyboard
                     | FixtureKind::TerminalFit
-                    | FixtureKind::AgentResume
-                    | FixtureKind::PiAgentResume
+                    | FixtureKind::LiveAgent
                     | FixtureKind::RuntimeLifecycle
             );
         let folder = if kind == FixtureKind::BrowserLibrary {
@@ -281,8 +278,7 @@ impl Fixture {
             seed,
             engine_recovery,
             review_harness: None,
-            resume_harness: None,
-            pi_resume: None,
+            live_agent_harness: None,
             _terminal_link_origin: None,
             kind,
         };
@@ -332,9 +328,7 @@ impl Fixture {
         crate::run(&mut seed)?;
         match kind {
             FixtureKind::Review => fixture.seed_review(report)?,
-            FixtureKind::AgentResume | FixtureKind::PiAgentResume => {
-                fixture.seed_agent_resume(report)?
-            }
+            FixtureKind::LiveAgent => fixture.seed_live_agent(report)?,
             FixtureKind::Repository => fixture.seed_repository()?,
             FixtureKind::WorktreeIntegration => fixture.seed_worktree_integration()?,
             FixtureKind::TerminalLink => {
@@ -429,7 +423,7 @@ impl Fixture {
         Ok(())
     }
 
-    fn seed_agent_resume(&mut self, report: &Path) -> Result {
+    fn seed_live_agent(&mut self, report: &Path) -> Result {
         let mut build = cargo();
         build.args([
             "test",
@@ -441,99 +435,25 @@ impl Fixture {
         ]);
         let harness = building::executables(build, None, "test", &["provider_contracts"])?
             .remove("provider_contracts")
-            .ok_or("Cargo did not report the agent resume fixture producer")?;
+            .ok_or("Cargo did not report the live agent fixture producer")?;
         let mut build = cargo();
         build.arg("build");
         let cli = building::binaries(build, None, &["cate-cli"], &["cate"])?
             .remove("cate")
-            .ok_or("Cargo did not report the agent resume hook bridge")?;
-        if self.kind == FixtureKind::PiAgentResume {
-            let child = std::process::Command::new(&harness)
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "--nocapture",
-                    "installed_pi::signed::drive_signed_pi_resume",
-                ])
-                .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", &self.root)
-                .env("CATE_TEST_DESKTOP_FIXTURE_REPORT", report)
-                .env("CATE_TEST_CLI", &cli)
-                .stdin(Stdio::null())
-                .stdout(fs::File::create(report.join("pi-resume-driver.log"))?)
-                .stderr(fs::File::create(report.join("pi-resume-driver.err"))?)
-                .spawn()?;
-            self.pi_resume = Some(child);
-            let deadline = std::time::Instant::now() + Duration::from_secs(15);
-            let driver = self.pi_resume.as_mut().expect("started Pi fixture driver");
-            while !self.root.join("resume-agent-profiles.json").is_file() {
-                if let Some(status) = driver.try_wait()? {
-                    return Err(format!(
-                        "pinned Pi resume fixture exited before readiness ({status})"
-                    )
-                    .into());
-                }
-                if std::time::Instant::now() >= deadline {
-                    return Err(
-                        "pinned Pi resume fixture did not publish the isolated profile".into(),
-                    );
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            return Ok(());
-        }
+            .ok_or("Cargo did not report the live agent hook bridge")?;
         crate::run(
             std::process::Command::new(&harness)
                 .args([
                     "--ignored",
                     "--exact",
-                    "native_resume::prepare_native_desktop_resume_fixture",
+                    "native_live_agent::prepare_native_desktop_live_agent_fixture",
                 ])
                 .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", &self.root)
                 .env("CATE_TEST_DESKTOP_FIXTURE_REPORT", report)
                 .env("CATE_TEST_CLI", cli)
-                .stdout(fs::File::create(report.join("resume-fixture.log"))?),
+                .stdout(fs::File::create(report.join("live-agent-fixture.log"))?),
         )?;
-        self.resume_harness = Some(harness);
-        Ok(())
-    }
-
-    pub(super) async fn verify_agent_resume(&self, report: &Path) -> Result {
-        if self.pi_resume.is_some() {
-            self.wait_pi_marker("pi-resume-proof.json").await?;
-            fs::copy(
-                self.root.join("pi-resume-proof.json"),
-                report.join("pi-resume-proof.json"),
-            )?;
-            return Ok(());
-        }
-        let args = fs::read(self.root.join("native-codex/resume-argv"))?;
-        if args != b"resume\0fixture-session\0" {
-            return Err(
-                "the Codex fixture did not resume the original session exactly once".into(),
-            );
-        }
-        fs::write(report.join("resume-argv.txt"), "resume\nfixture-session\n")?;
-        // The probe placed a new Codex from the canvas: it started once, in
-        // the workspace the original agent ran in.
-        if report.join("agent-placed.png").try_exists()? {
-            let started = fs::read(self.root.join("native-codex/start-cwd"))?;
-            if fs::read(self.root.join("native-codex/placed-cwd")).ok() != Some(started) {
-                return Err("the placed Codex did not start in the fixture workspace".into());
-            }
-        }
-        fs::write(self.root.join("native-codex/resume-exit"), [])?;
-        Ok(())
-    }
-
-    async fn wait_pi_marker(&self, name: &str) -> Result {
-        tokio::time::timeout(Duration::from_secs(12), async {
-            while !self.root.join(name).try_exists()? {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Ok::<_, Box<dyn std::error::Error>>(())
-        })
-        .await
-        .map_err(|_| format!("pinned Pi resume fixture did not publish {name}"))??;
+        self.live_agent_harness = Some(harness);
         Ok(())
     }
 
@@ -1124,42 +1044,6 @@ exit 7
         ])
     }
 
-    pub(super) async fn start(&self, report: &Path) -> Result<tokio::process::Child> {
-        self.start_engine(report, true).await
-    }
-
-    pub(super) async fn restart_agent_resume(
-        &self,
-        mut initial: tokio::process::Child,
-        report: &Path,
-    ) -> Result<tokio::process::Child> {
-        let ready = report.join("engine-ready.json");
-        let before: serde_json::Value = serde_json::from_slice(&fs::read(&ready)?)?;
-        stop_agent_engine(&mut initial).await?;
-        fs::rename(ready, report.join("engine-before-restart.json"))?;
-        fs::rename(
-            report.join("engine.err"),
-            report.join("engine-before-restart.err"),
-        )?;
-        let replacement = self.start_engine(report, false).await?;
-        let after: serde_json::Value =
-            serde_json::from_slice(&fs::read(report.join("engine-ready.json"))?)?;
-        if before["runtime_id"].as_str().is_none()
-            || before["runtime_id"] != after["runtime_id"]
-            || before["epoch"].as_str().is_none()
-            || after["epoch"].as_str().is_none()
-            || before["epoch"] == after["epoch"]
-            || self.root.join("native-codex/resume-argv").try_exists()?
-        {
-            return Err("agent resume requires a fresh epoch and an explicit resume action".into());
-        }
-        if self.pi_resume.is_some() {
-            fs::write(self.root.join("pi-restart-request"), [])?;
-            self.wait_pi_marker("pi-awaiting-action").await?;
-        }
-        Ok(replacement)
-    }
-
     /// Once the probe has shown the mismatch, stop the mismatched runtime and
     /// serve the same workspace from the current engine for Retry to reach.
     pub(super) async fn replace_mismatched_engine(
@@ -1190,21 +1074,19 @@ exit 7
             report.join("engine.err"),
             report.join("engine-mismatched.err"),
         )?;
-        let replacement = self.start_engine_from(compatible, report, false).await?;
+        let replacement = self.start_engine_from(compatible, report).await?;
         fs::write(report.join(COMPATIBLE_READY), [])?;
         Ok(replacement)
     }
 
-    async fn start_engine(&self, report: &Path, seed_agent: bool) -> Result<tokio::process::Child> {
-        self.start_engine_from(&self.engine, report, seed_agent)
-            .await
+    pub(super) async fn start(&self, report: &Path) -> Result<tokio::process::Child> {
+        self.start_engine_from(&self.engine, report).await
     }
 
     async fn start_engine_from(
         &self,
         engine: &Path,
         report: &Path,
-        seed_agent: bool,
     ) -> Result<tokio::process::Child> {
         let endpoint = WorkspacePaths::new(&self.folder, &DataPaths::new(&self.data)?)?;
         let ready = report.join("engine-ready.json");
@@ -1320,10 +1202,10 @@ int main(void) {
                 .arg("--agent-profiles")
                 .arg(self.root.join("review-agent-profiles.json"));
         }
-        if self.resume_harness.is_some() || self.pi_resume.is_some() {
+        if self.live_agent_harness.is_some() {
             command
                 .arg("--agent-profiles")
-                .arg(self.root.join("resume-agent-profiles.json"));
+                .arg(self.root.join("live-agent-profiles.json"));
         }
         let script = match self.kind {
             FixtureKind::Terminal | FixtureKind::RuntimeLifecycle => Some(concat!(
@@ -1520,26 +1402,22 @@ int main(void) {
                 return Err(format!("native live Review fixture source exited ({status})").into());
             }
         }
-        if seed_agent && self.pi_resume.is_some() {
-            fs::write(self.root.join("pi-source-request"), [])?;
-            self.wait_pi_marker("pi-source-exited").await?;
-        }
-        if seed_agent && let Some(harness) = &self.resume_harness {
+        if let Some(harness) = &self.live_agent_harness {
             let mut source = tokio::process::Command::new(harness)
                 .args([
                     "--ignored",
                     "--exact",
-                    "native_resume::start_native_desktop_resume_source",
+                    "native_live_agent::start_native_desktop_live_agent",
                 ])
                 .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", &self.root)
                 .stdin(Stdio::null())
-                .stdout(fs::File::create(report.join("resume-agent.log"))?)
-                .stderr(fs::File::create(report.join("resume-agent.err"))?)
+                .stdout(fs::File::create(report.join("live-agent.log"))?)
+                .stderr(fs::File::create(report.join("live-agent.err"))?)
                 .kill_on_drop(true)
                 .spawn()?;
             let status = tokio::time::timeout(Duration::from_secs(12), source.wait()).await??;
             if !status.success() {
-                return Err(format!("native resume fixture source exited ({status})").into());
+                return Err(format!("native live agent fixture exited ({status})").into());
             }
         }
         Ok(child)
@@ -1561,12 +1439,6 @@ fn fixture_git(root: &Path, args: &[&str]) -> Result {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.pi_resume {
-            if child.try_wait().ok().flatten().is_none() {
-                let _ = child.kill();
-            }
-            let _ = child.wait();
-        }
         if let Err(error) = fs::remove_dir_all(&self.root) {
             eprintln!("Removing private desktop workspace fixture: {error}");
         }

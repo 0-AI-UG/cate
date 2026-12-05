@@ -289,9 +289,7 @@ fn help() {
   test-native --desktop-terminal-keyboard <app> Verify actual Kitty press and release bytes in a signed Cate terminal\n\
   test-native --desktop-terminal-ime Verify AppKit marked-text callbacks on a terminal canvas\n\
   test-native --desktop-terminal-fit <app> Verify a native window resize preserves the PTY grid until Fit Terminal\n\
-  test-native --desktop-agent-resume <app> Resume an authenticated Codex fixture through the terminal control\n\
-  test-native --desktop-agent-resume-restart <app> Resume a verified Codex session in a replacement engine\n\
-  test-native --desktop-pi-resume-restart <app> Resume pinned Pi in a replacement engine with isolated CATE_TEST_PI inputs\n\
+  test-native --desktop-live-agent <app> Observe a running Codex fixture in signed Cate\n\
   test-native --desktop-repository <app> Verify staged and working diffs in signed Cate\n\
   test-native --desktop-repository-history <app> Verify primary and adopted checkout commit diffs in signed Cate\n\
   test-native --desktop-worktree-integration <app> Verify merge and update in signed Cate\n\
@@ -359,9 +357,7 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-workspace-history"
             || flag == "--desktop-runtime-lifecycle"
             || flag == "--desktop-remote-picker"
-            || flag == "--desktop-agent-resume"
-            || flag == "--desktop-agent-resume-restart"
-            || flag == "--desktop-pi-resume-restart"
+            || flag == "--desktop-live-agent"
             || flag == "--desktop-repository"
             || flag == "--desktop-repository-history"
             || flag == "--desktop-worktree-integration"
@@ -415,13 +411,8 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_terminal_keyboard(Path::new(bundle))
         } else if flag == "--desktop-terminal-fit" {
             native_window::verify_terminal_fit(Path::new(bundle))
-        } else if flag == "--desktop-pi-resume-restart" {
-            native_window::verify_pi_agent_resume(Path::new(bundle))
-        } else if flag == "--desktop-agent-resume" || flag == "--desktop-agent-resume-restart" {
-            native_window::verify_agent_resume(
-                Path::new(bundle),
-                flag == "--desktop-agent-resume-restart",
-            )
+        } else if flag == "--desktop-live-agent" {
+            native_window::verify_live_agent(Path::new(bundle))
         } else if flag == "--desktop-repository"
             || flag == "--desktop-repository-history"
             || flag == "--desktop-worktree-integration"

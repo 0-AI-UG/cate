@@ -54,50 +54,38 @@ if [ "${1-}" = resume ]; then
     printf 'CATEAGENTRESUMED\n'
     printf '%s\000' "$@" >> "$fixture/resume-argv"
     : > "$fixture/resume-ready"
-    # The native probe's turn: a prompt and a shell step, then Stop once
-    # the probe has seen the step.
-    if [ -n "${CATE_PROVIDER_SIGNALS-}" ] && [ -f "$fixture/resume-turn-1.json" ]; then
-        CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/resume-turn-1.json"
-        # A context chip probe observes an active agent before its first prompt.
-        if [ -z "${CATE_PROVIDER_CONTEXT_CHIP-}" ]; then
-            for hook in 2 3; do
-                CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/resume-turn-$hook.json"
-            done
-            while [ ! -f "$CATE_PROVIDER_SIGNALS/codex-turn-observed" ] && [ ! -f "$fixture/resume-exit" ]; do
-                /bin/sleep 0.01
-            done
-            CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/resume-turn-stop.json" || true
-        fi
-    fi
-    if [ -n "${CATE_PROVIDER_EXPECT_RESUMED_INPUT-}" ]; then
-        IFS= read -r resumed_input
-        test "$resumed_input" = "$CATE_PROVIDER_EXPECT_RESUMED_INPUT" || exit 72
-        printf 'CATEAGENTRESUMEDINPUT\n'
-        : > "$fixture/resume-input"
-    fi
     while [ ! -f "$fixture/resume-exit" ]; do
         /bin/sleep 0.01
     done
     exit 0
 fi
 
-if [ -f "$fixture/exit" ]; then
-    # A later start (the native probe's agent placed from the canvas): it
-    # reports no hook, so its thread shows what `hooks/list` says.
-    pwd -P > "$fixture/placed-cwd"
-    printf 'CATEAGENTPLACED\n'
-    while [ ! -f "$fixture/resume-exit" ]; do
-        /bin/sleep 0.01
-    done
-    exit 0
-fi
 pwd -P > "$fixture/start-cwd"
-printf 'CATEAGENTBEFORE\n'
+if [ -n "${CATE_PROVIDER_LIVE_SIGNALS-}" ]; then
+    printf 'CATEAGENTLIVE\n'
+else
+    printf 'CATEAGENTBEFORE\n'
+fi
 if [ ! -f "$fixture/unverified" ]; then
     /bin/cat "$fixture/header" > "$CATE_PROVIDER_TRANSCRIPT"
     CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/payload"
 fi
+if [ -n "${CATE_PROVIDER_LIVE_SIGNALS-}" ] && [ -f "$fixture/live-prompt.json" ]; then
+    CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/live-prompt.json"
+    CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/live-tool.json"
+fi
 : > "$fixture/ready"
+if [ -n "${CATE_PROVIDER_LIVE_SIGNALS-}" ] && [ -f "$fixture/live-stop.json" ]; then
+    while [ ! -f "$CATE_PROVIDER_LIVE_SIGNALS/codex-turn-observed" ] && [ ! -f "$fixture/exit" ]; do
+        /bin/sleep 0.01
+    done
+    CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/live-stop.json"
+fi
+if [ -n "${CATE_PROVIDER_EXPECT_LIVE_INPUT-}" ]; then
+    IFS= read -r input
+    test "$input" = "$CATE_PROVIDER_EXPECT_LIVE_INPUT" || exit 72
+    printf 'CATEAGENTLIVEINPUT\n'
+fi
 while [ ! -f "$fixture/exit" ]; do
     # A hook the test asks this provider process to report.
     if [ -f "$fixture/hook.json" ]; then
