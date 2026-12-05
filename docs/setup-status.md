@@ -622,8 +622,7 @@ in Git history and the sibling checkout.
 - Join pairs while opening: a valid code leaves the shown workspace first,
   and a failed join returns to Welcome with the error in the picker's Join
   field (Electron pairs before leaving). The picker lists saved SSH machines
-  but not SSH config hosts or WSL distributions. Join still offers Copy
-  Device Key for Host.
+  but not SSH config hosts or WSL distributions.
 - Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).

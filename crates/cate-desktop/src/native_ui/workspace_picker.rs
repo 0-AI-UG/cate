@@ -19,8 +19,8 @@ use super::{
 use cate_desktop::DesktopWorkspace;
 use cate_transport::machine::SshTarget;
 use gpui_kit::{
-    AnyElement, Bounds, ClipboardItem, Context, Entity, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, PromptLevel, Role, SharedString, Styled, Subscription, Window, anchored,
+    AnyElement, Bounds, Context, Entity, IntoElement, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, PromptLevel, Role, SharedString, Styled, Subscription, Window, anchored,
     base::Disableable,
     canvas,
     component::{
@@ -254,25 +254,6 @@ impl WorkspacesView {
                 )
                 .into_any_element(),
             })
-            // Kept until pairing is redesigned: the key a host admits.
-            .when_some(
-                self.snapshot
-                    .direct_device_key
-                    .clone()
-                    .filter(|_| self.join_form.is_some()),
-                |list, key| {
-                    list.child(bind_button_action(
-                        Button::new("copy-direct-device-key")
-                            .ghost()
-                            .xsmall()
-                            .label("Copy Device Key for Host"),
-                        cx,
-                        move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(key.to_string()));
-                        },
-                    ))
-                },
-            )
             .into_any_element()
     }
 

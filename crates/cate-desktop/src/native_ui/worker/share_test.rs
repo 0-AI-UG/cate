@@ -265,7 +265,6 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             let (copy, obsolete) = tokio::sync::oneshot::channel();
             send(ShareIntent::Issue {
                 scope,
-                key,
                 advertised: String::new(),
                 copy,
             })

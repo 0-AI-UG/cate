@@ -584,7 +584,6 @@ pub(super) const STOPPED_STATUS: &str = "Workspace runtime stopped";
 #[derive(Clone)]
 pub(super) struct Snapshot {
     pub history: WorkspaceHistory,
-    pub direct_device_key: Option<Arc<str>>,
     pub screen: Screen,
     pub notice: Option<String>,
     pub ssh_prompt: Option<Arc<ssh_prompt::Prompt>>,
@@ -626,7 +625,6 @@ impl Snapshot {
     fn starting() -> Self {
         Self {
             history: WorkspaceHistory::default(),
-            direct_device_key: None,
             screen: Screen::Starting,
             notice: None,
             ssh_prompt: None,
@@ -1038,11 +1036,6 @@ impl Owner {
         browser_updates: Option<mpsc::Sender<BrowserUpdate>>,
         terminal_palette: Option<watch::Receiver<LaunchPalette>>,
     ) -> io::Result<()> {
-        let key =
-            cate_protocol::pairing::format_direct_device_key(workspaces.identity().public_key())
-                .ok_or_else(|| io::Error::other("Invalid desktop Direct public key"))?;
-        self.updates
-            .send_modify(|snapshot| snapshot.direct_device_key = Some(key.into()));
         let mut preference_error = match workspaces.canvas_snapping().await {
             Ok(enabled) => {
                 self.updates
