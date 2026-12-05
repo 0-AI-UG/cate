@@ -704,6 +704,42 @@
           },
           "path": "crates/cate-engine/tests/browser_passwords.rs",
           "test": "native_saves_keep_generated_and_supplied_login_values_out_of_metadata"
+        },
+        {
+          "source": {
+            "line": 355,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_upload_actions.rs",
+          "test": "mounted_browser_upload_selects_two_workspace_files_in_order",
+          "gap": "browser-native-workspace-file-handoff"
+        },
+        {
+          "source": {
+            "line": 368,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_upload_actions.rs",
+          "test": "mounted_browser_upload_drops_a_workspace_file_on_the_page",
+          "gap": "browser-native-workspace-file-handoff"
+        },
+        {
+          "source": {
+            "line": 381,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_upload_actions.rs",
+          "test": "mounted_browser_upload_uses_both_hidden_input_chooser_routes",
+          "gap": "browser-native-workspace-file-handoff"
+        },
+        {
+          "source": {
+            "line": 401,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_upload_actions.rs",
+          "test": "mounted_browser_upload_explains_the_outside_file_refusal",
+          "gap": "browser-native-workspace-file-handoff"
         }
       ],
       "targets": [],
@@ -1430,6 +1466,15 @@
           "path": "xtask/tests/phase4_browser_password_manager_content.rs",
           "test": "mounted_browser_password_manager_uses_the_complete_content_area",
           "gap": "browser-password-manager-full-content-area"
+        },
+        {
+          "source": {
+            "line": 483,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_workspace_upload.rs",
+          "test": "mounted_browser_upload_sends_the_exact_workspace_file",
+          "gap": "browser-native-workspace-upload-exact-bytes"
         }
       ],
       "targets": [],
@@ -7725,8 +7770,16 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_browser_tab_group_accepts_short_handles",
+          "test": "native_browser_tab_group_rejects_bare_numeric_handles",
           "gap": "cli-browser-grouped-tab-handle"
+        },
+        {
+          "source": {
+            "line": 84,
+            "column": 3
+          },
+          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
+          "test": "native_browser_tab_group_dispatches_prefixed_handles"
         },
         {
           "source": {
@@ -22690,8 +22743,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/permission_details.rs",
-          "test": "opencode_permission_notice_names_its_reported_command",
-          "gap": "native-agent-permission-body-loses-hook-detail"
+          "test": "opencode_permission_notice_names_its_reported_command"
         },
         {
           "source": {
@@ -24621,8 +24673,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_turn.rs",
-          "test": "claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns",
-          "gap": "legacy-native-edit-turn-ids-missing"
+          "test": "claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate_turns"
         },
         {
           "source": {
@@ -25445,8 +25496,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
-          "test": "a_turn_with_an_unanswered_last_step_defers_ready_then_settles_without_a_reply",
-          "gap": "live-conversation-has-no-grace-period-after-the-last-tool-step"
+          "test": "a_turn_with_an_unanswered_last_step_defers_ready_then_settles_without_a_reply"
         },
         {
           "source": {
@@ -30747,8 +30797,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/permission_details.rs",
-          "test": "opencode_permission_notice_names_its_reported_command",
-          "gap": "native-agent-permission-body-loses-hook-detail"
+          "test": "opencode_permission_notice_names_its_reported_command"
         },
         {
           "source": {
@@ -42294,8 +42343,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
-          "test": "a_closed_failed_setup_terminal_is_no_longer_a_navigation_target",
-          "gap": "native-providers-closed-setup-terminal-target"
+          "test": "a_closed_failed_setup_terminal_is_no_longer_a_navigation_target"
         }
       ],
       "targets": [
@@ -53393,8 +53441,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
-          "test": "unknown_account_is_explained_while_a_missing_provider_can_still_install_or_download",
-          "gap": "native-providers-unknown-account-omits-unavailable-state"
+          "test": "unknown_account_is_explained_while_a_missing_provider_can_still_install_or_download"
         },
         {
           "source": {
@@ -53402,8 +53449,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
-          "test": "all_registered_provider_setup_actions_start_and_cancel_only_their_native_pty",
-          "gap": "native-providers-cancel-requires-unoffered-discard-confirmation"
+          "test": "all_registered_provider_setup_actions_start_and_cancel_only_their_native_pty"
         },
         {
           "source": {
@@ -53419,8 +53465,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
-          "test": "the_native_setup_view_keeps_the_failed_login_terminal_available_for_inspection",
-          "gap": "native-providers-drops-a-failed-login-before-its-exit-details-arrive"
+          "test": "the_native_setup_view_keeps_the_failed_login_terminal_available_for_inspection"
         },
         {
           "source": {
@@ -53452,8 +53497,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
-          "test": "a_closed_failed_setup_terminal_is_no_longer_a_navigation_target",
-          "gap": "native-providers-closed-setup-terminal-target"
+          "test": "a_closed_failed_setup_terminal_is_no_longer_a_navigation_target"
         }
       ],
       "targets": [
@@ -58812,8 +58856,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/permission_details.rs",
-          "test": "opencode_permission_notice_names_its_reported_command",
-          "gap": "native-agent-permission-body-loses-hook-detail"
+          "test": "opencode_permission_notice_names_its_reported_command"
         },
         {
           "source": {
@@ -70897,6 +70940,14 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history.rs",
           "test": "matching_commit_groups_only_unambiguous_captured_additions_and_survives_restart"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/trusted_processes/agent_edit_history/phase2_patch_history.rs",
+          "test": "a_clean_checkout_keeps_an_unattributed_edit_without_matching_commit_bytes"
         }
       ],
       "targets": [],

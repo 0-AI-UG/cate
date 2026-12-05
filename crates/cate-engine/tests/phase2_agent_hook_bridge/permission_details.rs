@@ -4,7 +4,6 @@ use cate_client::{
 };
 
 #[tokio::test]
-#[ignore = "gap: native-agent-permission-body-loses-hook-detail"]
 async fn opencode_permission_notice_names_its_reported_command() {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();

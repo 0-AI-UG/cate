@@ -422,7 +422,6 @@ async fn reopening_providers_preserves_the_exact_running_setup_and_its_cancel_ta
 }
 
 #[tokio::test]
-#[ignore = "gap: native-providers-cancel-requires-unoffered-discard-confirmation"]
 async fn all_registered_provider_setup_actions_start_and_cancel_only_their_native_pty() {
     tokio::time::timeout(Duration::from_secs(35), async {
         let mut workspace = SetupWorkspace::open(&AgentProvider::ALL, None).await;
@@ -528,7 +527,6 @@ async fn enabling_hooks_for_an_installed_provider_is_applied_to_the_next_workspa
 }
 
 #[tokio::test]
-#[ignore = "gap: native-providers-unknown-account-omits-unavailable-state"]
 async fn unknown_account_is_explained_while_a_missing_provider_can_still_install_or_download() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let workspace = SetupWorkspace::open(&[AgentProvider::Pi], None).await;
@@ -681,7 +679,6 @@ async fn one_runtime_roster_change_removes_the_launch_choice_and_labels_the_prov
 }
 
 #[tokio::test]
-#[ignore = "gap: native-providers-drops-a-failed-login-before-its-exit-details-arrive"]
 async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_inspection() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let provider = AgentProvider::Codex;
@@ -713,7 +710,6 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
 }
 
 #[tokio::test]
-#[ignore = "gap: native-providers-closed-setup-terminal-target"]
 async fn a_closed_failed_setup_terminal_is_no_longer_a_navigation_target() {
     use crate::native_ui::layout_session::{editable_epoch, remove_terminal};
 
