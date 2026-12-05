@@ -3,9 +3,6 @@
 use super::{SettingDef, SettingsScope::Device, SettingsScope::Workspace};
 use serde_json::{Value, json};
 
-/// Characters a saved relation label may hold, as the legacy UTF-16 length.
-const RELATION_LABEL_MAX: usize = 80;
-
 const fn any(_: &Value) -> bool {
     true
 }
@@ -72,12 +69,6 @@ fn ssh_machine(value: &Value) -> bool {
             jump.as_str()
                 .is_some_and(|jump| jump.split(',').all(ssh_host))
         })
-}
-
-fn relation_label(value: &Value) -> bool {
-    value.as_str().is_some_and(|label| {
-        !label.trim().is_empty() && label.encode_utf16().count() <= RELATION_LABEL_MAX
-    })
 }
 
 /// Structural only: the native design module parses and validates themes.
@@ -185,11 +176,6 @@ pub static CATALOG: &[SettingDef] = &[
     // Notifications (device).
     def!("notificationsEnabled", Device, true),
     def!("notifyOnlyWhenUnfocused", Device, true),
-    // A personal library of relation labels (device).
-    def!("savedPanelRelationLabels", Device, [], |v| every_item(
-        v,
-        relation_label
-    )),
     // Cate API permissions (workspace).
     def!("cliEnabled", Workspace, true),
     def!("cliSkillInstallEnabled", Workspace, true),

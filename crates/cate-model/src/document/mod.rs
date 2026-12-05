@@ -302,15 +302,6 @@ impl Canvas {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum RelationKind {
-    Use,
-    Context,
-    Verify,
-    Trigger,
-}
-pub const MAX_RELATION_LABEL_BYTES: usize = 1024;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum Side {
     Top,
     Right,
@@ -319,32 +310,14 @@ pub enum Side {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+/// An untyped connection between two panels. Endpoint order only stores
+/// canvas geometry; both ends see each other.
 pub struct Relation {
     pub from: PanelId,
     pub to: PanelId,
-    pub kind: RelationKind,
-    pub label: Option<String>,
     pub from_side: Option<Side>,
     pub to_side: Option<Side>,
     pub waypoint: Option<Point>,
-}
-
-impl Relation {
-    /// The relation as stored: a custom label loses surrounding whitespace,
-    /// and a blank one is refused (`None` is the default wording).
-    pub fn normalized(&self) -> Result<Self, DocumentError> {
-        let mut relation = self.clone();
-        if let Some(label) = &mut relation.label {
-            let trimmed = label.trim();
-            if trimmed.is_empty() {
-                return Err(DocumentError::InvalidOperation("relation label is blank"));
-            }
-            if trimmed.len() != label.len() {
-                *label = trimmed.to_owned();
-            }
-        }
-        Ok(relation)
-    }
 }
 
 impl PanelKind {
@@ -359,7 +332,7 @@ impl PanelKind {
 
 impl Document {
     /// The relation already connecting the two panels in either direction;
-    /// choosing the same pair again edits it instead of adding another.
+    /// a pair shares one connection.
     pub fn relation_between(&self, a: &PanelId, b: &PanelId) -> Option<(&RelationId, &Relation)> {
         self.relations.iter().find(|(_, relation)| {
             (&relation.from == a && &relation.to == b) || (&relation.from == b && &relation.to == a)

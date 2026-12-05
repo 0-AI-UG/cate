@@ -609,7 +609,7 @@ impl Document {
                 if self.relations.contains_key(id) {
                     return Err(invalid("relation ID already exists"));
                 }
-                self.relations.insert(id.clone(), relation.normalized()?);
+                self.relations.insert(id.clone(), relation.clone());
             }
             Operation::RemoveRelation { id } => {
                 self.relations
@@ -621,18 +621,14 @@ impl Document {
                 expected,
                 replacement,
             } => {
-                let replacement = replacement
-                    .as_deref()
-                    .map(Relation::normalized)
-                    .transpose()?;
                 if self.relations.get(id) == expected.as_deref() {
-                    match replacement {
+                    match replacement.as_deref().cloned() {
                         Some(relation)
                             if self.panels.contains_key(&relation.from)
                                 && self.panels.contains_key(&relation.to) =>
                         {
-                            // Choosing an already connected pair again changes
-                            // that relation in place.
+                            // Connecting an already connected pair again
+                            // updates that relation in place.
                             let id = match expected {
                                 None => self
                                     .relation_between(&relation.from, &relation.to)

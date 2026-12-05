@@ -1,7 +1,6 @@
 use cate_model::{
     BROWSER_DEFINITION, Batch, DockId, Document, Operation, Panel, PanelId, PanelKind,
-    PanelRegistry, PlacementTarget, Relation, RelationId, RelationKind, TERMINAL_DEFINITION,
-    WindowId,
+    PanelRegistry, PlacementTarget, Relation, RelationId, TERMINAL_DEFINITION, WindowId,
 };
 
 #[test]
@@ -41,8 +40,6 @@ fn an_attached_terminal_persists_each_explicit_relation_context_mode() {
                         replacement: Some(Box::new(Relation {
                             from: source.clone(),
                             to: docs,
-                            kind: RelationKind::Use,
-                            label: None,
                             from_side: None,
                             to_side: None,
                             waypoint: None,

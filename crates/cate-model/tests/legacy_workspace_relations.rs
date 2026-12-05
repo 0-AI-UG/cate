@@ -1,7 +1,7 @@
 use cate_model::{
     Batch, CANVAS_DEFINITION, CanvasId, DockId, Document, DocumentError, EDITOR_DEFINITION,
-    Operation, Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget, Relation, RelationId,
-    RelationKind, SURFACE_DEFINITION, TERMINAL_DEFINITION, WindowId,
+    Operation, Panel, PanelId, PanelKind, PanelRegistry, PlacementTarget, Point, Relation,
+    RelationId, SURFACE_DEFINITION, Side, TERMINAL_DEFINITION, WindowId,
 };
 use serde_json::json;
 
@@ -65,8 +65,6 @@ fn relation(from: &str, to: &str) -> Relation {
     Relation {
         from: panel_id(from),
         to: panel_id(to),
-        kind: RelationKind::Use,
-        label: None,
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -90,39 +88,6 @@ fn self_and_missing_relation_endpoints_leave_the_graph_unchanged() {
         assert!(result.is_err(), "{from} -> {to}: {result:?}");
         assert_eq!(document, before);
     }
-}
-
-#[test]
-fn custom_relation_label_edits_preserve_kind_and_endpoints() {
-    let mut document = workspace();
-    let id = RelationId::new("connection").unwrap();
-    let original = Relation {
-        kind: RelationKind::Verify,
-        ..relation("agent", "editor")
-    };
-    apply(
-        &mut document,
-        vec![Operation::AddRelation {
-            id: id.clone(),
-            relation: original.clone(),
-        }],
-    )
-    .unwrap();
-    let labeled = Relation {
-        label: Some("summarizes for".into()),
-        ..original.clone()
-    };
-    apply(
-        &mut document,
-        vec![Operation::CompareRelation {
-            id: id.clone(),
-            expected: Some(Box::new(original)),
-            replacement: Some(Box::new(labeled.clone())),
-        }],
-    )
-    .unwrap();
-    assert_eq!(document.relations.len(), 1);
-    assert_eq!(document.relations[&id], labeled);
 }
 
 #[test]
@@ -201,7 +166,7 @@ fn terminal_context_mode_is_accepted_by_the_workspace_panel_registry() {
 
 #[test]
 #[ignore = "gap: relation-graph-missing-endpoint-diagnostic"]
-fn relation_validation_reports_a_gone_panel_separately_from_a_cycle() {
+fn relation_validation_reports_a_gone_panel_separately_from_a_duplicate() {
     let mut document = workspace();
     let id = RelationId::new("connection").unwrap();
     apply(
@@ -213,17 +178,17 @@ fn relation_validation_reports_a_gone_panel_separately_from_a_cycle() {
     )
     .unwrap();
     let before = document.clone();
-    let cycle = apply(
+    let duplicate = apply(
         &mut document,
         vec![Operation::AddRelation {
-            id: RelationId::new("cycle").unwrap(),
+            id: RelationId::new("reverse").unwrap(),
             relation: relation("editor", "agent"),
         }],
     );
     assert_eq!(
-        cycle,
+        duplicate,
         Err(DocumentError::InvalidDocument(
-            "panel relations contain a cycle"
+            "panel relation endpoints are already connected"
         ))
     );
     assert_eq!(document, before);
@@ -253,63 +218,41 @@ fn relation_validation_reports_a_gone_panel_separately_from_a_cycle() {
 }
 
 #[test]
-fn choosing_the_same_relation_pair_again_changes_its_meaning_in_place() {
+fn connecting_the_same_pair_again_updates_its_connection_in_place() {
     let mut document = workspace();
     let first = RelationId::new("first-connection").unwrap();
     let second = RelationId::new("reselected-connection").unwrap();
-    let current = Relation {
-        kind: RelationKind::Context,
-        ..relation("agent", "editor")
-    };
+    let current = relation("agent", "editor");
+    // Either direction is the same pair; the endpoint order is geometry.
     let replacement = Relation {
-        kind: RelationKind::Verify,
-        ..current.clone()
+        from_side: Some(Side::Left),
+        to_side: Some(Side::Right),
+        ..relation("editor", "agent")
     };
     apply(
         &mut document,
         vec![Operation::CompareRelation {
             id: first.clone(),
             expected: None,
-            replacement: Some(Box::new(current.clone())),
+            replacement: Some(Box::new(current)),
         }],
     )
     .unwrap();
-    let again = apply(
+    apply(
         &mut document,
         vec![Operation::CompareRelation {
             id: second,
             expected: None,
             replacement: Some(Box::new(replacement.clone())),
         }],
-    );
-    let updated_automatically =
-        again.is_ok() && document.relations.len() == 1 && document.relations[&first] == replacement;
-    if let Err(error) = &again {
-        assert_eq!(
-            *error,
-            DocumentError::InvalidDocument("panel relation endpoints are already connected")
-        );
-        assert_eq!(document.relations.len(), 1);
-        assert_eq!(document.relations[&first], current);
-        apply(
-            &mut document,
-            vec![Operation::CompareRelation {
-                id: first.clone(),
-                expected: Some(Box::new(current)),
-                replacement: Some(Box::new(replacement.clone())),
-            }],
-        )
-        .unwrap();
-        assert_eq!(document.relations[&first], replacement);
-    }
-    assert!(
-        updated_automatically,
-        "selecting the same pair required editing its existing ID: {again:?}"
-    );
+    )
+    .unwrap();
+    assert_eq!(document.relations.len(), 1);
+    assert_eq!(document.relations[&first], replacement);
 }
 
 #[test]
-fn a_relation_chain_accepts_a_shortcut_and_refuses_each_return_edge() {
+fn a_relation_loop_is_accepted_and_a_reverse_duplicate_is_refused() {
     let mut document = workspace();
     let reviewer = panel_id("reviewer");
     apply(
@@ -345,99 +288,38 @@ fn a_relation_chain_accepts_a_shortcut_and_refuses_each_return_edge() {
     )
     .unwrap();
     let chain = document.clone();
-    for target in ["agent", "editor"] {
-        assert_eq!(
-            apply(
-                &mut document,
-                vec![Operation::AddRelation {
-                    id: RelationId::new("cycle").unwrap(),
-                    relation: relation("reviewer", target),
-                }]
-            ),
-            Err(DocumentError::InvalidDocument(
-                "panel relations contain a cycle"
-            ))
-        );
-        assert_eq!(document, chain);
-    }
-    let shortcut = RelationId::new("agent-reviewer").unwrap();
+    assert_eq!(
+        apply(
+            &mut document,
+            vec![Operation::AddRelation {
+                id: RelationId::new("reverse").unwrap(),
+                relation: relation("reviewer", "editor"),
+            }]
+        ),
+        Err(DocumentError::InvalidDocument(
+            "panel relation endpoints are already connected"
+        ))
+    );
+    assert_eq!(document, chain);
+    let closing = RelationId::new("reviewer-agent").unwrap();
     apply(
         &mut document,
         vec![Operation::AddRelation {
-            id: shortcut.clone(),
-            relation: relation("agent", "reviewer"),
+            id: closing.clone(),
+            relation: relation("reviewer", "agent"),
         }],
     )
     .unwrap();
-    assert_eq!(document.relations[&shortcut].to, reviewer);
+    assert_eq!(document.relations[&closing].from, reviewer);
     assert_eq!(document.relations.len(), 3);
 }
 
 #[test]
-fn a_custom_relation_label_trims_padding_and_refuses_a_blank_or_retired_target() {
-    let mut document = workspace();
-    let id = RelationId::new("labelled-connection").unwrap();
-    let original = Relation {
-        kind: RelationKind::Verify,
-        ..relation("agent", "editor")
-    };
-    apply(
-        &mut document,
-        vec![Operation::AddRelation {
-            id: id.clone(),
-            relation: original.clone(),
-        }],
-    )
-    .unwrap();
-    let replace = |id, expected, label: &str| Operation::CompareRelation {
-        id,
-        expected: Some(Box::new(expected)),
-        replacement: Some(Box::new(Relation {
-            label: Some(label.into()),
-            ..original.clone()
-        })),
-    };
-    let retired = RelationId::new("retired").unwrap();
-    let _ = apply(
-        &mut document,
-        vec![replace(retired.clone(), original.clone(), "ignored")],
-    );
-    assert!(!document.relations.contains_key(&retired));
-    assert_eq!(document.relations[&id], original);
-    apply(
-        &mut document,
-        vec![replace(id.clone(), original.clone(), "  summarizes for ")],
-    )
-    .unwrap();
-    let stored = document.relations[&id].clone();
-    assert_eq!(stored.kind, original.kind);
-    assert_eq!(stored.from, original.from);
-    assert_eq!(stored.to, original.to);
-    let trimmed = stored.label.as_deref() == Some("summarizes for");
-    let blank = apply(
-        &mut document,
-        vec![replace(id.clone(), stored.clone(), "   ")],
-    );
-    if blank.is_err() {
-        assert_eq!(document.relations[&id], stored);
-    }
-    assert!(
-        trimmed && blank.is_err(),
-        "native relation stored {:?} and accepted a blank label={}",
-        stored.label,
-        blank.is_ok()
-    );
-}
-
-#[test]
-fn an_exact_relation_can_change_meaning_and_be_removed_without_touching_endpoints() {
+fn an_exact_relation_can_change_geometry_and_be_removed_without_touching_endpoints() {
     let mut document = workspace();
     let original_panels = document.panels.clone();
     let id = RelationId::new("edited-connection").unwrap();
-    let original = Relation {
-        kind: RelationKind::Context,
-        ..relation("agent", "editor")
-    };
+    let original = relation("agent", "editor");
     apply(
         &mut document,
         vec![Operation::AddRelation {
@@ -447,8 +329,7 @@ fn an_exact_relation_can_change_meaning_and_be_removed_without_touching_endpoint
     )
     .unwrap();
     let edited = Relation {
-        kind: RelationKind::Use,
-        label: Some("Mine".into()),
+        waypoint: Some(Point { x: 40.0, y: -12.0 }),
         ..original.clone()
     };
     apply(
@@ -517,84 +398,30 @@ fn workspace_for_relation_pair(from: PanelKind, to: PanelKind) -> Document {
 }
 
 #[test]
-fn each_native_panel_pair_can_keep_each_explicit_relation_kind() {
+fn each_native_panel_pair_can_be_connected_and_reopened() {
     let panels = [
         PanelKind::Terminal,
         PanelKind::Browser,
         PanelKind::Editor,
         PanelKind::Review,
     ];
-    let kinds = [
-        RelationKind::Use,
-        RelationKind::Context,
-        RelationKind::Verify,
-        RelationKind::Trigger,
-    ];
     let id = RelationId::new("pair-relation").unwrap();
     for from in panels {
         for to in panels {
             let mut document = workspace_for_relation_pair(from, to);
-            let mut previous = None;
-            for kind in kinds {
-                let requested = Relation {
-                    kind,
-                    ..relation("from", "to")
-                };
-                let operation = match previous {
-                    None => Operation::AddRelation {
-                        id: id.clone(),
-                        relation: requested.clone(),
-                    },
-                    Some(expected) => Operation::CompareRelation {
-                        id: id.clone(),
-                        expected: Some(expected),
-                        replacement: Some(Box::new(requested.clone())),
-                    },
-                };
-                apply(&mut document, vec![operation])
-                    .unwrap_or_else(|error| panic!("{from:?} -> {to:?}, {kind:?}: {error}"));
-                assert_eq!(document.relations.len(), 1);
-                assert_eq!(document.relations[&id], requested);
-                previous = Some(Box::new(requested));
-            }
+            let requested = relation("from", "to");
+            apply(
+                &mut document,
+                vec![Operation::AddRelation {
+                    id: id.clone(),
+                    relation: requested.clone(),
+                }],
+            )
+            .unwrap_or_else(|error| panic!("{from:?} -> {to:?}: {error}"));
+            let reopened: Document =
+                serde_json::from_slice(&serde_json::to_vec(&document).unwrap()).unwrap();
+            assert_eq!(reopened.relations.len(), 1);
+            assert_eq!(reopened.relations[&id], requested);
         }
-    }
-}
-
-#[test]
-fn legacy_pair_specific_wording_round_trips_when_explicitly_declared() {
-    use PanelKind::{Browser, Editor, Review, Terminal};
-    use RelationKind::{Context, Trigger, Use, Verify};
-
-    let id = RelationId::new("explicit-intent").unwrap();
-    for (from, to, kind, label) in [
-        (Terminal, Terminal, Trigger, "Hand off to"),
-        (Review, Terminal, Context, "Send changes to"),
-        (Terminal, Review, Verify, "Review in"),
-        (Browser, Editor, Use, "Fix in"),
-        (Browser, Terminal, Context, "Send findings to"),
-        (Editor, Browser, Verify, "Verify in"),
-        (Review, Editor, Context, "Reference alongside"),
-        (Terminal, Editor, Use, "Work in"),
-    ] {
-        let mut document = workspace_for_relation_pair(from, to);
-        let requested = Relation {
-            kind,
-            label: Some(label.into()),
-            ..relation("from", "to")
-        };
-        apply(
-            &mut document,
-            vec![Operation::AddRelation {
-                id: id.clone(),
-                relation: requested.clone(),
-            }],
-        )
-        .unwrap();
-        let reopened: Document =
-            serde_json::from_slice(&serde_json::to_vec(&document).unwrap()).unwrap();
-        assert_eq!(reopened.relations[&id], requested);
-        assert_eq!(reopened.panels[&requested.from].kind, from);
-        assert_eq!(reopened.panels[&requested.to].kind, to);
     }
 }

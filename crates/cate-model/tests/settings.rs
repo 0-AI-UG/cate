@@ -117,9 +117,6 @@ fn catalog_checks_values() {
     assert!(device.validate("uiScale", &json!(1.2)));
     assert!(!device.validate("uiScale", &json!(2)));
     assert!(device.validate("canvasGridStyle", &json!("dots")));
-    assert!(!device.validate("savedPanelRelationLabels", &json!(["ok", " "])));
-    assert!(!device.validate("savedPanelRelationLabels", &json!(["x".repeat(81)])));
-    assert!(device.validate("savedPanelRelationLabels", &json!(["ok"])));
     assert!(device.validate(
         "customShortcuts",
         &json!({"panel.new.terminal": {"key": "k", "command": true, "shift": false, "option": false, "control": false}})
@@ -207,18 +204,8 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
 }
 
 #[test]
-fn saved_relation_labels_preserve_order_and_case_in_the_device_setting() {
-    let device = SettingsTable::device();
-    let workspace = SettingsTable::workspace();
+fn relations_have_no_saved_label_library() {
     let key = "savedPanelRelationLabels";
-    assert_eq!(device.default_value(key), Some(json!([])));
-    assert!(!workspace.has(key));
-
-    let labels = json!(["Feeds", "reviews", "feeds"]);
-    let persisted = json!({ (key): labels });
-    let reopened: Value = serde_json::from_slice(&serde_json::to_vec(&persisted).unwrap()).unwrap();
-    assert!(device.validate(key, &labels));
-    assert_eq!(device.normalize(&reopened)[key], labels);
-    assert!(!device.validate(key, &json!(["Feeds", "  "])));
-    assert_eq!(device.normalize(&json!({ (key): [] }))[key], json!([]));
+    assert!(!SettingsTable::device().has(key));
+    assert!(!SettingsTable::workspace().has(key));
 }

@@ -71,12 +71,10 @@ fn two_panels() -> Document {
 }
 
 #[test]
-fn document_relations_reject_cycles_and_preserve_the_confirmed_graph() {
-    let relation = |from, to, kind| Relation {
+fn document_relations_allow_loops_and_reject_a_pair_connected_in_either_direction() {
+    let relation = |from, to| Relation {
         from: p(from),
         to: p(to),
-        kind,
-        label: None,
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -90,83 +88,55 @@ fn document_relations_reject_cycles_and_preserve_the_confirmed_graph() {
         &mut document,
         vec![
             create("c", tab("main-stack", 2)),
-            create("d", tab("main-stack", 3)),
-            add("one", relation("a", "b", RelationKind::Use)),
-            add("two", relation("b", "c", RelationKind::Context)),
+            add("one", relation("a", "b")),
+            add("two", relation("b", "c")),
+            // Several panels may form a loop.
+            add("three", relation("c", "a")),
         ],
     );
     let before = document.clone();
-    let cycle_error = DocumentError::InvalidDocument("panel relations contain a cycle");
-    for kind in [
-        RelationKind::Use,
-        RelationKind::Context,
-        RelationKind::Verify,
-        RelationKind::Trigger,
-    ] {
-        let cyclic_batch = batch(vec![
+    let duplicate =
+        DocumentError::InvalidDocument("panel relation endpoints are already connected");
+    for (from, to) in [("a", "b"), ("b", "a")] {
+        let duplicate_batch = batch(vec![
             Operation::SetTitle {
-                id: p("d"),
+                id: p("c"),
                 title: "Do not commit".into(),
             },
-            add("closing-edge", relation("c", "a", kind)),
+            add("again", relation(from, to)),
         ]);
         assert_eq!(
-            document.apply_batch(&cyclic_batch, |_| panic!(
-                "cyclic candidate reached the guard"
+            document.apply_batch(&duplicate_batch, |_| panic!(
+                "duplicate candidate reached the guard"
             )),
-            Err(cycle_error.clone())
+            Err(duplicate.clone())
         );
         assert_eq!(document, before);
     }
 
-    let downstream = relation("c", "d", RelationKind::Use);
-    apply(&mut document, vec![add("three", downstream.clone())]);
-    let before = document.clone();
-    let id = RelationId::new("three").unwrap();
-    let cycle = relation("c", "a", RelationKind::Use);
-    let compare = |expected| Operation::CompareRelation {
-        id: id.clone(),
-        expected,
-        replacement: Some(Box::new(cycle.clone())),
-    };
-    apply(&mut document, vec![compare(None)]);
-    assert_eq!(document, before);
-    assert_eq!(
-        document.apply_batch(
-            &batch(vec![compare(Some(Box::new(downstream)))]),
-            |_| Ok(())
-        ),
-        Err(cycle_error.clone())
-    );
-    assert_eq!(document, before);
-
     let mut stored = document.clone();
-    stored.relations.insert(id, cycle.clone());
+    stored
+        .relations
+        .insert(RelationId::new("reverse").unwrap(), relation("b", "a"));
     let persisted: Document =
         serde_json::from_slice(&serde_json::to_vec(&stored).unwrap()).unwrap();
-    assert_eq!(persisted.validate(), Err(cycle_error));
+    assert_eq!(persisted.validate(), Err(duplicate));
 
-    apply(
-        &mut document,
-        vec![
-            add("closing-edge", cycle),
-            Operation::RemoveRelation {
-                id: RelationId::new("two").unwrap(),
-            },
-        ],
-    );
+    let untyped = serde_json::from_value::<Relation>(serde_json::json!({
+        "from": "a", "to": "b", "kind": "use", "label": null,
+        "fromSide": null, "toSide": null, "waypoint": null,
+    }));
+    assert!(untyped.is_err(), "a relation carries no kind or label");
 }
 
 #[test]
-fn document_relations_have_one_id_per_ordered_pair_and_allow_updates() {
+fn document_relations_have_one_id_per_pair_and_allow_geometry_updates() {
     let mut document = two_panels();
     let id = RelationId::new("r1").unwrap();
     let duplicate = RelationId::new("r2").unwrap();
     let original = Relation {
         from: p("a"),
         to: p("b"),
-        kind: RelationKind::Use,
-        label: None,
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -181,8 +151,7 @@ fn document_relations_have_one_id_per_ordered_pair_and_allow_updates() {
     assert_eq!(document.relations[&id], original);
 
     let updated = Relation {
-        kind: RelationKind::Verify,
-        label: Some("L".into()),
+        from_side: Some(Side::Right),
         waypoint: Some(Point { x: 1.0, y: 2.0 }),
         ..original.clone()
     };
@@ -203,7 +172,7 @@ fn document_relations_have_one_id_per_ordered_pair_and_allow_updates() {
     let mut stored = document.clone();
     stored.relations.insert(duplicate.clone(), updated.clone());
     assert_eq!(stored.validate(), Err(invalid_pair));
-    // Choosing the connected pair again changes the existing relation in place.
+    // Connecting the pair again updates the existing relation in place.
     let mut reselected = document.clone();
     apply(
         &mut reselected,
@@ -219,7 +188,7 @@ fn document_relations_have_one_id_per_ordered_pair_and_allow_updates() {
     );
 
     let cleared = Relation {
-        label: None,
+        from_side: None,
         waypoint: None,
         ..updated.clone()
     };
@@ -328,8 +297,6 @@ fn canvas_document() -> Document {
                 relation: Relation {
                     from: p("a"),
                     to: p("external"),
-                    kind: RelationKind::Context,
-                    label: None,
                     from_side: None,
                     to_side: None,
                     waypoint: None,

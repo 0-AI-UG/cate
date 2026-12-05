@@ -1,7 +1,7 @@
 use cate_model::{
     Axis, Batch, CanvasId, Dock, DockId, Document, DocumentError, NodeId, Operation, Panel,
-    PanelId, PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, RelationKind,
-    WindowId, Worktree, WorktreeId, WorktreeStatus,
+    PanelId, PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, WindowId, Worktree,
+    WorktreeId, WorktreeStatus,
 };
 use serde_json::json;
 
@@ -154,7 +154,7 @@ fn missing_placement_and_record_targets_leave_no_partial_change() {
 
 #[test]
 fn vanished_document_targets_have_a_distinct_disposition_from_invalid_edits() {
-    use cate_model::{Relation, RelationId, RelationKind};
+    use cate_model::{Relation, RelationId};
     let mut document = window_and_canvas();
     apply(
         &mut document,
@@ -174,8 +174,6 @@ fn vanished_document_targets_have_a_distinct_disposition_from_invalid_edits() {
                 relation: Relation {
                     from: panel_id("main"),
                     to: panel_id("right"),
-                    kind: RelationKind::Use,
-                    label: None,
                     from_side: None,
                     to_side: None,
                     waypoint: None,
@@ -681,7 +679,7 @@ fn persisted_document_shape_and_placement_corruption_are_rejected() {
     );
     let mut broken = valid.clone();
     broken["relations"]["invalid"] = json!({
-        "from": "main", "to": "missing", "kind": "use", "label": null,
+        "from": "main", "to": "missing",
         "fromSide": null, "toSide": null, "waypoint": null
     });
     assert!(
@@ -900,8 +898,6 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                     relation: Relation {
                         from: id,
                         to: panel_id("node-panel"),
-                        kind: RelationKind::Use,
-                        label: None,
                         from_side: None,
                         to_side: None,
                         waypoint: None,
@@ -923,7 +919,10 @@ fn seeded_mixed_batches_preserve_invariants_and_roll_back_failures() {
                     vec![Operation::CompareRelation {
                         id: link.clone(),
                         replacement: Some(Box::new(Relation {
-                            label: Some(name),
+                            waypoint: Some(cate_model::Point {
+                                x: f64::from(step),
+                                y: 0.0,
+                            }),
                             ..expected.clone()
                         })),
                         expected: Some(Box::new(expected)),

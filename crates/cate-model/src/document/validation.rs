@@ -140,52 +140,28 @@ impl Document {
         Ok(placements)
     }
 
+    /// Relations are untyped connections: loops are allowed, and a pair
+    /// shares one connection whichever end it was drawn from.
     fn validate_relations(&self) -> Result<(), DocumentError> {
-        let mut incoming = BTreeMap::<&PanelId, usize>::new();
-        let mut outgoing = BTreeMap::<&PanelId, BTreeSet<&PanelId>>::new();
+        let mut pairs = BTreeSet::<(&PanelId, &PanelId)>::new();
         for relation in self.relations.values() {
             if relation.from == relation.to
                 || !self.panels.contains_key(&relation.from)
                 || !self.panels.contains_key(&relation.to)
-                || relation
-                    .label
-                    .as_ref()
-                    .is_some_and(|label| label.len() > MAX_RELATION_LABEL_BYTES)
                 || relation
                     .waypoint
                     .is_some_and(|point| !point.x.is_finite() || !point.y.is_finite())
             {
                 return Err(invalid("invalid panel relation"));
             }
-            if !outgoing
-                .entry(&relation.from)
-                .or_default()
-                .insert(&relation.to)
-            {
+            let pair = if relation.from < relation.to {
+                (&relation.from, &relation.to)
+            } else {
+                (&relation.to, &relation.from)
+            };
+            if !pairs.insert(pair) {
                 return Err(invalid("panel relation endpoints are already connected"));
             }
-            incoming.entry(&relation.from).or_default();
-            *incoming.entry(&relation.to).or_default() += 1;
-        }
-
-        // Remove panels in topological order without recursing through the graph.
-        let mut ready: Vec<_> = incoming
-            .iter()
-            .filter_map(|(&panel, &count)| (count == 0).then_some(panel))
-            .collect();
-        let mut visited = 0;
-        while let Some(panel) = ready.pop() {
-            visited += 1;
-            for &target in outgoing.get(panel).into_iter().flatten() {
-                let count = incoming.get_mut(target).expect("indexed relation endpoint");
-                *count -= 1;
-                if *count == 0 {
-                    ready.push(target);
-                }
-            }
-        }
-        if visited != incoming.len() {
-            return Err(invalid("panel relations contain a cycle"));
         }
         Ok(())
     }
