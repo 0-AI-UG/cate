@@ -88,6 +88,9 @@ pub struct RecordedEdit {
     /// Pull request associated with the verified checkout when the edit was captured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<u32>,
+    /// The source panel's title, kept after that panel closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_title: Option<String>,
     /// A verified Git commit matching the retained file contribution.
     pub matching_commit: Option<String>,
     pub files: Vec<EditFile>,

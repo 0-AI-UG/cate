@@ -30,6 +30,7 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
         conversation: "fixture".into(),
         turn: None,
         pull_request: Some(19),
+        source_title: None,
         matching_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
         files: vec![file.clone()],
     };

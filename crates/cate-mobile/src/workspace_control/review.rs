@@ -485,6 +485,7 @@ mod tests {
             conversation: "conversation".into(),
             turn: None,
             pull_request: None,
+            source_title: None,
             matching_commit: None,
             files: vec![EditFile {
                 changed: ChangedFile {

@@ -1071,6 +1071,7 @@ mod tests {
             conversation: "Implement authentication".into(),
             turn: None,
             pull_request: None,
+            source_title: None,
             matching_commit: None,
             files: vec![EditFile {
                 changed: ChangedFile {
@@ -1154,6 +1155,7 @@ mod tests {
             conversation: "first".into(),
             turn: None,
             pull_request: Some(42),
+            source_title: None,
             matching_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
             files: Vec::new(),
         };
@@ -1219,6 +1221,7 @@ mod tests {
             conversation: "first conversation".into(),
             turn: None,
             pull_request: None,
+            source_title: None,
             matching_commit: None,
             files: Vec::new(),
         };

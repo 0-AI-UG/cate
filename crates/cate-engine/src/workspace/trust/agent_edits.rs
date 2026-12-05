@@ -350,6 +350,7 @@ impl Edit {
             conversation: self.conversation.clone(),
             turn: self.turn.clone(),
             pull_request: self.pull_request,
+            source_title: self.source_title.clone(),
             matching_commit: match &self.attribution {
                 Some(Attribution::Matched(commit)) => Some(commit.clone()),
                 _ => None,

@@ -750,6 +750,7 @@ mod tests {
             conversation: "fixture".into(),
             turn: None,
             pull_request: None,
+            source_title: None,
             matching_commit: None,
             files: vec![file.clone()],
         };
@@ -833,6 +834,7 @@ mod tests {
             conversation: "fixture".into(),
             turn: None,
             pull_request: Some(42),
+            source_title: None,
             matching_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
             files: vec![EditFile {
                 changed: ChangedFile {
@@ -951,6 +953,7 @@ mod tests {
             conversation: "fixture".into(),
             turn: None,
             pull_request: None,
+            source_title: None,
             matching_commit: None,
             files: vec![file("one.txt"), file("two.txt")],
         };
@@ -1010,6 +1013,7 @@ mod tests {
             conversation: "fixture".into(),
             turn: None,
             pull_request: None,
+            source_title: None,
             matching_commit: None,
             files: vec![EditFile {
                 changed: ChangedFile {
@@ -1096,6 +1100,7 @@ mod tests {
             conversation: "fixture".into(),
             turn: None,
             pull_request: None,
+            source_title: None,
             matching_commit: None,
             files: vec![EditFile {
                 changed: ChangedFile {

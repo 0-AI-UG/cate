@@ -33,6 +33,7 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
         conversation: "fixture".into(),
         turn: None,
         pull_request: None,
+        source_title: None,
         matching_commit: None,
         files: (0..21)
             .map(|index| EditFile {
