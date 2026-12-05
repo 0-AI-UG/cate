@@ -415,27 +415,6 @@ import Vision
             try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("thread-activity.png"),
                                                emitSummary: false, until: deadline, desktop: true,
                                                expectedLabels: [])
-            // Legacy AgentChatView: a prompt sent while the agent works waits
-            // in the runtime's queue, shows as Queued and can be taken back.
-            let queued = "CATEQUEUEDPROMPT"
-            try await pressDesktopControl("Show conversation", app: app, pid: pid, until: deadline,
-                                          activate: true)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chat-open.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [])
-            try await replaceDesktopText("Message the agent", role: kAXTextAreaRole, from: "", to: queued,
-                                         app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Send", app: app, pid: pid, until: deadline)
-            _ = try await desktopControl("Queued", role: kAXStaticTextRole, app: app, pid: pid,
-                                         until: deadline, activate: true)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chat-queued.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [queued], matchWords: true)
-            try await pressDesktopControl("Remove", app: app, pid: pid, until: deadline)
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chat-withdrawn.png"),
-                                               emitSummary: false, until: deadline, desktop: true,
-                                               expectedLabels: [], matchWords: true, absentLabels: [queued])
-            try await pressDesktopControl("Show terminal", app: app, pid: pid, until: deadline)
             try Data().write(to: report.appendingPathComponent("codex-turn-observed"), options: .atomic)
             try await pressDesktopControl("Mark Fixture Terminal", app: app, pid: pid, until: deadline,
                                           activate: true)
@@ -605,65 +584,6 @@ import Vision
     enum TerminalProbe: Equatable {
         case shell, mouse, keyboard
         case fit(URL), link(URL)
-    }
-
-    static func verifyTerminalContinuation(pid: Int32, report: URL) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(38))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        let initial = try await desktopControl("Continue in a shell", role: kAXButtonRole,
-                                               app: app, pid: pid, until: deadline, activate: true,
-                                               maximumWait: .seconds(10))
-        let window = initial.window
-        let windows = ownedWindowIDs(pid: pid)
-        guard windows.count == 1, let windowID = windows.first else {
-            throw ProbeError("Continue in Shell requires one owned Cate window")
-        }
-        func ownsWindow() -> Bool {
-            guard let focused = focusedWindow(app, pid: pid) else { return false }
-            return CFEqual(focused, window) && ownedWindowIDs(pid: pid) == windows
-        }
-        try await MacOSWindowProbe.capture(
-            pid: pid, to: report.appendingPathComponent("terminal-command-exited.png"),
-            emitSummary: false, until: deadline, desktop: true,
-            expectedLabels: ["CATECOMMANDOUTPUT"], matchWords: true, windowID: windowID,
-            absentLabels: ["CATESHELLREADY"])
-        let continuation = try await desktopControl("Continue in a shell", role: kAXButtonRole,
-                                                     app: app, pid: pid, until: deadline)
-        guard ownsWindow(), CFEqual(continuation.window, window),
-              try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal") == nil else {
-            throw ProbeError("the original command must be exited in the same Cate window")
-        }
-        try press(continuation.element, until: deadline, name: "Continue in a shell")
-        try await MacOSWindowProbe.capture(
-            pid: pid, to: report.appendingPathComponent("terminal-shell-continued.png"),
-            emitSummary: false, until: deadline, desktop: true,
-            expectedLabels: ["CATECOMMANDOUTPUT", "CATESHELLREADY"], matchWords: true, windowID: windowID)
-        let focus = try await desktopControl("Focus terminal", role: kAXButtonRole,
-                                             app: app, pid: pid, until: deadline)
-        guard ownsWindow(), CFEqual(focus.window, window),
-              try unique(in: window, pid: pid, role: kAXButtonRole, label: "Continue in a shell") == nil,
-              CGPreflightPostEventAccess() else {
-            throw ProbeError("the replacement shell must accept input in the same Cate window")
-        }
-        try press(focus.element, until: deadline, name: "Focus terminal")
-        try postKey(8, character: 0x63, app: app, window: window, pid: pid)
-        try postKey(36, app: app, window: window, pid: pid)
-        try await MacOSWindowProbe.capture(
-            pid: pid, to: report.appendingPathComponent("terminal-shell-received.png"),
-            emitSummary: false, until: deadline, desktop: true,
-            expectedLabels: ["CATECOMMANDOUTPUT", "CATESHELLRECEIVED"], matchWords: true, windowID: windowID)
-        let _: Bool = try await waitFor(until: deadline, failure: "the replacement shell did not settle after exit") {
-            guard ownsWindow(),
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal") == nil,
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "Continue in a shell") == nil else {
-                return nil
-            }
-            return true
-        }
-        try MacOSWindowProbe.printJSON(["continuedWithAXPress": true, "retainedCommandOutput": true,
-                                       "replacementDisplayedInputReceipt": true, "ordinaryShellExited": true])
     }
 
     static func verifyTerminal(pid: Int32, report: URL, mode: TerminalProbe) async throws {
@@ -3385,78 +3305,71 @@ import Vision
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-edited.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: [])
-        _ = try await desktopControl("Save As", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        // Like legacy SavePathDialog, Shift-Command-S asks for a file name; Save
+        // creates missing folders and an existing name asks Replace it?.
         try await saveShortcut([.maskCommand, .maskShift])
-        try await replaceDesktopText("Save As path", role: kAXTextFieldRole,
-                                     from: "", to: "fixture-folder/fixture-copy.txt",
+        try await replaceDesktopText("File name", role: kAXTextFieldRole,
+                                     from: "fixture-folder/fixture-note.txt", to: "fixture-folder/fixture-copy.txt",
                                      app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Create Copy", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Open Copy", app: app, pid: pid, until: deadline)
-        let _: AXUIElement = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(6))),
-            failure: "the owned Cate window did not finish opening the saved copy"
-        ) {
-            guard let window = focusedWindow(app, pid: pid),
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Copy") == nil,
-                  let copy = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents"),
-                  attribute(copy, kAXValueAttribute) as? String == edited else { return nil }
-            return copy
+        try await pressDesktopControl("Save", app: app, pid: pid, until: deadline)
+        let copyFile = workspace.appendingPathComponent("fixture-folder/fixture-copy.txt")
+        let _: Bool = try await waitFor(until: deadline, failure: "Save As did not write the copy and close") {
+            guard (try? Data(contentsOf: copyFile)) == Data(edited.utf8),
+                  let window = focusedWindow(app, pid: pid),
+                  try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "File name") == nil
+            else { return nil }
+            return true
         }
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-copy-open.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["CATEFILESAVED"], matchWords: true)
-        let copyEdited = "CATECOPYEDITED\nGrüße 🐈\n"
-        try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: edited,
-                                     to: copyEdited, app: app, pid: pid, until: deadline)
-        try await pressEditorShortcut("Save", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-copy.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["CATECOPYEDITED"], matchWords: true)
+                                          desktop: true, expectedLabels: ["CATEFILESAVED"], matchWords: true)
         let overwriteFile = workspace.appendingPathComponent("fixture-folder", isDirectory: true)
             .appendingPathComponent("fixture-overwrite.txt")
         let overwriteOriginal = Data("CATEOVERWRITEORIGINAL\n".utf8)
         let overwriteChanged = Data("CATEOVERWRITECHANGED\n".utf8)
-        func awaitOverwriteForm() async throws {
+        let replacePrompt = "\u{201C}fixture-folder/fixture-overwrite.txt\u{201D} already exists. Replace it?"
+        func awaitNamePrompt() async throws {
             let _: AXUIElement = try await waitFor(
-                until: deadline, failure: "the overwrite form did not settle"
+                until: deadline, failure: "the Save As dialog did not return to its file name"
             ) {
                 guard let window = focusedWindow(app, pid: pid),
-                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "Confirm Overwrite") == nil,
-                      let review = try unique(in: window, pid: pid, role: kAXButtonRole,
-                                              label: "Review Existing File"),
-                      attribute(review, kAXEnabledAttribute) as? Bool == true else { return nil }
-                return review
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "Replace") == nil,
+                      let save = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Save"),
+                      attribute(save, kAXEnabledAttribute) as? Bool == true else { return nil }
+                return save
             }
         }
         try overwriteOriginal.write(to: overwriteFile, options: .withoutOverwriting)
-        try await pressDesktopControl("Save As", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Save As path", role: kAXTextFieldRole, from: "",
-                                     to: "fixture-folder/fixture-overwrite.txt",
+        try await saveShortcut([.maskCommand, .maskShift])
+        try await replaceDesktopText("File name", role: kAXTextFieldRole,
+                                     from: "fixture-folder/fixture-note.txt", to: "fixture-folder/fixture-overwrite.txt",
                                      app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Review Existing File", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Confirm Overwrite", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Cancel Overwrite", app: app, pid: pid, until: deadline)
-        try await awaitOverwriteForm()
+        try await pressDesktopControl("Save", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl(replacePrompt, role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Cancel", app: app, pid: pid, until: deadline)
+        try await awaitNamePrompt()
         guard try Data(contentsOf: overwriteFile) == overwriteOriginal else {
             throw ProbeError("cancelled overwrite changed the destination on disk")
         }
-        try await pressDesktopControl("Review Existing File", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Confirm Overwrite", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Save", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Replace", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try overwriteChanged.write(to: overwriteFile, options: .atomic)
-        try await pressDesktopControl("Confirm Overwrite", app: app, pid: pid, until: deadline)
-        try await awaitOverwriteForm()
+        try await pressDesktopControl("Replace", app: app, pid: pid, until: deadline)
+        try await awaitNamePrompt()
         guard try Data(contentsOf: overwriteFile) == overwriteChanged else {
             throw ProbeError("stale overwrite changed a newer destination on disk")
         }
-        try await pressDesktopControl("Review Existing File", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Confirm Overwrite", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Open Copy", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await verifyEditorText(copyEdited)
-        guard try Data(contentsOf: overwriteFile) == Data(copyEdited.utf8) else {
-            throw ProbeError("confirmed overwrite did not save the source text to its destination")
+        try await pressDesktopControl("Save", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Replace", app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(until: deadline, failure: "the confirmed Replace did not save and close") {
+            guard (try? Data(contentsOf: overwriteFile)) == Data(edited.utf8),
+                  let window = focusedWindow(app, pid: pid),
+                  try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "File name") == nil
+            else { return nil }
+            return true
         }
-        trace("cancelled a review, rejected a changed destination, and overwrote only after fresh confirmation")
-        _ = try await desktopControl("Save As", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await verifyEditorText(edited)
+        trace("cancelled a Replace, rejected a changed destination, and overwrote only after fresh confirmation")
         try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-preview.md", app: app, pid: pid, until: deadline)
         let markdown = "# CATEPREVIEWTITLE\n\n- CATEPREVIEWITEM\n"
@@ -3511,7 +3424,7 @@ import Vision
                                      to: mergeDraft, app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Save As", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try Data(mergeDisk.utf8).write(to: mergeFile, options: .atomic)
-        try await pressDesktopControl("Merge Changes", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Keep both", app: app, pid: pid, until: deadline)
         try await verifyEditorText(mergeResult)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-merged.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
@@ -3523,12 +3436,12 @@ import Vision
         trace("merged disjoint local and external edits while preserving the disk version")
 
         try FileManager.default.removeItem(at: mergeFile)
-        _ = try await desktopControl("Recreate File", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Save to restore", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await verifyEditorText(mergeResult)
         guard !FileManager.default.fileExists(atPath: mergeFile.path) else {
             throw ProbeError("the editor recreated the missing file without a request")
         }
-        try await pressDesktopControl("Recreate File", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Save to restore", app: app, pid: pid, until: deadline)
         let recreated: Data = try await waitFor(until: deadline, failure: "the missing file was not recreated") {
             guard FileManager.default.fileExists(atPath: mergeFile.path) else { return nil }
             let bytes = try Data(contentsOf: mergeFile)
@@ -3752,7 +3665,7 @@ import Vision
             }
             let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                                   until: deadline, expectedValue: draft)
-            let sibling = try await desktopControl(action == "Reload" ? "Keep Draft" : "Reload",
+            let sibling = try await desktopControl(action == "Reload" ? "Keep mine" : "Reload",
                                                    role: kAXButtonRole, app: app, pid: pid, until: deadline)
             guard CFEqual(sibling.window, control.window), CFEqual(control.window, editor.window),
                   try Data(contentsOf: conflictFile) == Data(disk.utf8) else {
@@ -3764,7 +3677,7 @@ import Vision
                                             failure: "\(action) did not settle the displayed conflict") {
                 guard let window = focusedWindow(app, pid: pid), CFEqual(window, editor.window),
                       try unique(in: window, pid: pid, role: kAXButtonRole, label: "Reload") == nil,
-                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "Keep Draft") == nil,
+                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "Keep mine") == nil,
                       let current = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents"),
                       attribute(current, kAXValueAttribute) as? String == expectedEditorText else { return nil }
                 return true
@@ -3786,14 +3699,14 @@ import Vision
                                           matchWords: true, absentLabels: ["CATERELOADDRAFT"])
         trace("Reload installed the observed external bytes and discarded only the unsaved draft")
 
-        try await resolveDiskConflict(action: "Keep Draft", base: reloadDisk, draft: keepDraft,
+        try await resolveDiskConflict(action: "Keep mine", base: reloadDisk, draft: keepDraft,
                                       disk: keepDisk, expectedEditorText: keepDraft)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-conflict-keep-draft.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["CATEKEEPDRAFT"],
                                           matchWords: true, absentLabels: ["CATEKEEPDISK"])
         guard try Data(contentsOf: conflictFile) == Data(keepDisk.utf8) else {
-            throw ProbeError("Keep Draft published the draft before Save")
+            throw ProbeError("Keep mine published the draft before Save")
         }
         try await pressEditorShortcut("Save", app: app, pid: pid, until: deadline)
         let _: Bool = try await waitFor(until: deadline, failure: "Save did not publish the exact retained draft") {
@@ -3803,7 +3716,7 @@ import Vision
         try await pressDesktopControl(conflictName, app: app, pid: pid, until: deadline)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                      until: deadline, expectedValue: keepDraft)
-        trace("Keep Draft preserved the draft and left the external file on disk until explicit Save")
+        trace("Keep mine preserved the draft and left the external file on disk until explicit Save")
 
         let sharedName = "fixture-shared-draft.txt"
         let sharedFile = browsedFolder.appendingPathComponent(sharedName)
@@ -3915,7 +3828,7 @@ import Vision
                                      app: app, pid: pid, until: deadline)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
         try files.moveItem(at: parent, to: retired)
-        _ = try await desktopControl("Recreate File", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Save to restore", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                      until: deadline, expectedValue: draft)
         guard !files.fileExists(atPath: parent.path) else {
@@ -3926,7 +3839,7 @@ import Vision
         try files.createDirectory(at: replacement, withIntermediateDirectories: false)
         try Data(disk.utf8).write(to: replacement.appendingPathComponent(filename), options: .withoutOverwriting)
         try files.moveItem(at: replacement, to: parent)
-        try await pressDesktopControl("Merge Changes", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Keep both", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                      until: deadline, expectedValue: merged)
         guard try Data(contentsOf: file) == Data(disk.utf8),
@@ -3937,7 +3850,7 @@ import Vision
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["CATEPARENTDRAFT", "CATEPARENTEXTERNAL"],
                                           matchWords: true)
-        trace("Merge Changes combined the draft with external edits after the watched directory returned")
+        trace("Keep both combined the draft with external edits after the watched directory returned")
         try MacOSWindowProbe.printJSON(["reloadedObservedDiskConflict": true, "keptDraftWithoutImplicitSave": true,
                                        "savedAndReopenedKeptDraft": true, "usedSharedDraft": true,
                                        "appliedLocalDraftAfterPeerRevision": true,

@@ -536,14 +536,22 @@ impl EditorPane {
         );
         let replacing = self.snapshot.overwrite.clone();
         let footer = if let Some(observed) = replacing {
+            let prompt = format!(
+                "\u{201c}{}\u{201d} already exists. Replace it?",
+                file_path_label(&observed.destination)
+            );
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().child(format!(
-                    "\u{201c}{}\u{201d} already exists. Replace it?",
-                    file_path_label(&observed.destination)
-                )))
+                .child(
+                    div()
+                        .id("editor-save-as-replace-prompt")
+                        .role(gpui_kit::Role::Label)
+                        .aria_value(prompt.clone())
+                        .flex_1()
+                        .child(prompt),
+                )
                 .child(bind_button_action(
                     Button::new("editor-save-as-keep").label("Cancel"),
                     cx,
