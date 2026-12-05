@@ -210,7 +210,7 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-files" {
                     let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
                     try await MacOSProbeInput.verifyMarkdownDefault(pid: pid, report: report)
-                    try await MacOSProbeInput.verifyDirectoryPagination(
+                    try await MacOSProbeInput.verifyWholeDirectoryListing(
                         pid: pid, report: report, workspace: workspace)
                     try await MacOSProbeInput.verifyFiles(
                         pid: pid, report: report, workspace: workspace)

@@ -4,7 +4,7 @@ import Foundation
 
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
-    static func verifyDirectoryPagination(pid: Int32, report: URL, workspace: URL) async throws {
+    static func verifyWholeDirectoryListing(pid: Int32, report: URL, workspace: URL) async throws {
         if ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_GIT_DECORATIONS"] == "1" {
             try await verifyFilesGitDecorations(pid: pid, workspace: workspace)
             return
@@ -16,8 +16,8 @@ extension MacOSProbeInput {
         }
         let folder = workspace.appendingPathComponent("fixture-pages", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        // One more than the protocol's 128-entry page limit. The native
-        // directory iterator doesn't guarantee which name appears last.
+        // One more than the protocol's 128-entry page: like Electron, the
+        // folder still lists whole, without a pager.
         let entries = (0..<129).map {
             folder.appendingPathComponent("fixture-paging-\($0).txt")
         }
@@ -30,84 +30,34 @@ extension MacOSProbeInput {
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
 
-        func nextPageControl() throws -> (AXUIElement, AXUIElement)? {
-            // A full page exposes each file button and its nested accessibility nodes.
-            guard let window = focusedWindow(app, pid: pid),
+        func observation() throws -> (id: UInt32, window: AXUIElement, rows: Set<String>)? {
+            let ids = ownedWindowIDs(pid: pid)
+            let windows = elements(app, kAXWindowsAttribute)
+            guard ids.count == 1, let id = ids.first,
+                  windows.count == 1, let window = windows.first, owns(window, pid: pid),
+                  attribute(window, kAXRoleAttribute) as? String == kAXWindowRole,
                   (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
-                  ownedWindowIDs(pid: pid).count == 1,
-                  let element = try unique(in: window, pid: pid, role: kAXButtonRole,
-                                           label: "Next Page", nodeBudget: 1024),
-                  attribute(element, kAXEnabledAttribute) as? Bool == true else { return nil }
-            return (window, element)
-        }
-
-        func advance() async throws {
-            var nextActivation = clock.now
-            let next = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
-                                         failure: "the paginated fixture did not expose Next Page") {
-                if clock.now >= nextActivation, focusedWindow(app, pid: pid) == nil,
-                   let process = NSRunningApplication(processIdentifier: pid) {
-                    try DisplayState().requireInputSession()
-                    _ = process.activate()
-                    nextActivation = clock.now.advanced(by: .milliseconds(500))
-                }
-                return try nextPageControl()
-            }
-            try DisplayState().requireInputSession()
-            guard let current = try nextPageControl(), CFEqual(current.0, next.0),
-                  CFEqual(current.1, next.1) else {
-                throw ProbeError("the owned page control changed before input")
-            }
-            try press(current.1, until: deadline, name: "Next Page")
-        }
-
-        func capturePage(_ page: Int, filename: String) async throws {
-            func observation() throws -> (id: UInt32, window: AXUIElement, rows: Set<String>)? {
-                let ids = ownedWindowIDs(pid: pid)
-                let windows = elements(app, kAXWindowsAttribute)
-                guard ids.count == 1, let id = ids.first,
-                      windows.count == 1, let window = windows.first, owns(window, pid: pid),
-                      attribute(window, kAXRoleAttribute) as? String == kAXWindowRole,
-                      (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
-                      let listing = try unique(in: window, pid: pid, role: kAXGroupRole,
-                                               label: "Drop files into current folder", nodeBudget: 1024) else { return nil }
-                let next = try unique(in: window, pid: pid, role: kAXButtonRole,
-                                      label: "Next Page", nodeBudget: 1024)
-                guard (next != nil) == (page == 1) else { return nil }
-                var pending = [listing]
-                var visited: [AXUIElement] = []
-                var rows = Set<String>()
-                while let element = pending.popLast() {
-                    guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) }) else { continue }
-                    guard visited.count < 1024 else { throw ProbeError("the paginated tree exceeded its probe budget") }
-                    visited.append(element)
-                    if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole {
-                        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
-                            if let text = attribute(element, key) as? String, text.hasPrefix("fixture-paging-") {
-                                rows.insert(text)
-                            }
+                  let listing = try unique(in: window, pid: pid, role: kAXGroupRole,
+                                           label: "Drop files into current folder", nodeBudget: 1024),
+                  try unique(in: window, pid: pid, role: kAXButtonRole,
+                             label: "Next Page", nodeBudget: 1024) == nil else { return nil }
+            var pending = [listing]
+            var visited: [AXUIElement] = []
+            var rows = Set<String>()
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) }) else { continue }
+                guard visited.count < 1024 else { throw ProbeError("the listed tree exceeded its probe budget") }
+                visited.append(element)
+                if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole {
+                    for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+                        if let text = attribute(element, key) as? String, text.hasPrefix("fixture-paging-") {
+                            rows.insert(text)
                         }
                     }
-                    pending.append(contentsOf: elements(element, kAXChildrenAttribute))
                 }
-                // The first page has many rows. After an optional insertion, at most two remain on the last page.
-                guard page == 1 ? rows.count > 2 : (1...2).contains(rows.count) else { return nil }
-                return (id, window, rows)
+                pending.append(contentsOf: elements(element, kAXChildrenAttribute))
             }
-            let shown = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
-                                          failure: "the owned Cate window did not show the expected rows from page \(page)") {
-                try observation()
-            }
-            try await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent(filename),
-                until: min(deadline, clock.now.advanced(by: .seconds(5))), desktop: true,
-                expectedLabels: [], windowID: shown.id
-            )
-            guard let current = try observation(), current.id == shown.id,
-                  CFEqual(current.window, shown.window), current.rows == shown.rows else {
-                throw ProbeError("the owned pagination rows changed during capture")
-            }
-            trace("verified \(shown.rows.count) mounted fixture rows on page \(page) with \(filename)")
+            return rows.count > 2 ? (id, window, rows) : nil
         }
 
         do {
@@ -123,59 +73,38 @@ extension MacOSProbeInput {
                                      pid: pid, until: deadline)
         try await pressDesktopControl("fixture-pages", app: app, pid: pid, until: deadline)
         do {
-            try await advance()
-        } catch {
-            try? await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("directory-page-next-unavailable.png"),
-                until: clock.now.advanced(by: .seconds(3)), desktop: true, expectedLabels: []
+            let shown = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                          failure: "the owned Cate window did not list the folder without a pager") {
+                try observation()
+            }
+            try await MacOSWindowProbe.capture(
+                pid: pid, to: report.appendingPathComponent("directory-whole.png"),
+                until: min(deadline, clock.now.advanced(by: .seconds(5))), desktop: true,
+                expectedLabels: [], windowID: shown.id
             )
-            throw error
-        }
-        do {
-            try await capturePage(2, filename: "directory-page-two.png")
+            trace("listed a folder past one runtime page with \(shown.rows.count) mounted rows and no pager")
         } catch {
             try? await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("directory-page-two-unavailable.png"),
+                pid: pid, to: report.appendingPathComponent("directory-whole-unavailable.png"),
                 until: clock.now.advanced(by: .seconds(3)), desktop: true, expectedLabels: []
             )
             throw error
         }
 
-        let fresh = "CATEPAGINGFRESH"
-        try Data("Created while a later page was visible\n".utf8)
-            .write(to: folder.appendingPathComponent(fresh), options: .withoutOverwriting)
-        do {
-            try await capturePage(1, filename: "directory-page-restarted.png")
-        } catch {
-            try? await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("directory-page-restart-unavailable.png"),
-                until: clock.now.advanced(by: .seconds(3)), desktop: true, expectedLabels: []
-            )
-            throw error
-        }
-        do {
-            try await advance()
-            try await capturePage(2, filename: "directory-page-two-refreshed.png")
-        } catch {
-            try? await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("directory-page-two-refreshed-unavailable.png"),
-                until: clock.now.advanced(by: .seconds(3)), desktop: true, expectedLabels: []
-            )
-            throw error
-        }
-        trace("external creation returned the later directory page to a fresh first page")
-
-        // Leave only the external entry so its visibility is independent of
+        // Leave only an external entry so its visibility is independent of
         // native directory order and scroll clipping.
+        let fresh = "CATEPAGINGFRESH"
+        try Data("Created while the folder was listed\n".utf8)
+            .write(to: folder.appendingPathComponent(fresh), options: .withoutOverwriting)
         for entry in entries {
             try FileManager.default.removeItem(at: entry)
         }
         try await MacOSWindowProbe.capture(
-            pid: pid, to: report.appendingPathComponent("directory-page-fresh-entry.png"),
+            pid: pid, to: report.appendingPathComponent("directory-fresh-entry.png"),
             until: min(deadline, clock.now.advanced(by: .seconds(5))), desktop: true,
             expectedLabels: [fresh], matchWords: true, absentLabels: ["Next"]
         )
-        trace("the directory showed the external entry after the old pages disappeared")
+        trace("the directory showed the external entry after the old entries disappeared")
         // Capturing the owned window can succeed while Cate is inactive.
         try await pressDesktopControl(
             "Reveal Fixture Canvas", app: app, pid: pid,

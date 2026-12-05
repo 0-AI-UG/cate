@@ -1983,8 +1983,9 @@ import Vision
         _ = try await indexOutput(["add", "--", path], checkout: workspace, until: deadline)
         try Data(("CHANGEAFTER\n" + context).utf8).write(to: file)
 
-        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
-        try await chooseFromContextMenu("Review Changes", target: path, app: app, pid: pid, until: deadline)
+        // Electron's Files menu has no Review Changes: the Repository overlay selects the file.
+        try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl(path, app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Stage \(path)", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(path, app: app, pid: pid, until: deadline)
@@ -2012,7 +2013,7 @@ import Vision
         guard try await indexOutput(indexEntries, checkout: workspace, until: deadline) == originalEntries else {
             throw ProbeError("the context probe changed other fixture index entries")
         }
-        try MacOSWindowProbe.printJSON(["repositoryFileFocusedFromFiles": true, "repositoryFullFileContext": true])
+        try MacOSWindowProbe.printJSON(["repositoryFileFocused": true, "repositoryFullFileContext": true])
     }
 
     private static func verifyRepositoryCommit(pid: Int32, app: AXUIElement, workspace: URL,

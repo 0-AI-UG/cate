@@ -48,26 +48,8 @@ extension MacOSProbeInput {
             tracePDFOpenState("Files sidebar", app: app, pid: pid)
             throw error
         }
-        do {
-            let row = try await desktopControl("Open a copy of \(filename) in the default app",
-                                                role: kAXButtonRole, app: app, pid: pid, until: deadline)
-            let windows = ownedWindowIDs(pid: pid)
-            guard windows.count == 1, let windowID = windows.first, let bounds = screenBounds(row.element) else {
-                throw ProbeError("the listed PDF row was outside its owned window")
-            }
-            let restore = try placeBrowserPointer(app: app, pid: pid, window: row.window,
-                                                  windowID: windowID, page: bounds)
-            defer { restore() }
-            _ = try await postBrowserPointer(app: app, pid: pid, window: row.window, windowID: windowID,
-                                             page: bounds, click: true, wheel: false, physicalInput: true,
-                                             mouseButton: .right, deadline: deadline)
-            let preview = try await desktopControl("Preview PDF", role: kAXMenuItemRole, app: app,
-                                                    pid: pid, until: deadline)
-            guard CFEqual(preview.window, row.window) else {
-                throw ProbeError("the PDF preview menu changed its owned window")
-            }
-            try press(preview.element, until: deadline, name: "Preview PDF")
-        }
+        // Like Electron's editor, clicking a listed PDF opens its preview.
+        try await pressDesktopControl(filename, app: app, pid: pid, until: deadline)
         let surface: (window: AXUIElement, element: AXUIElement)
         do {
             surface = try await desktopControl("PDF document", role: kAXGroupRole, app: app, pid: pid,
@@ -234,8 +216,8 @@ extension MacOSProbeInput {
         }
         func returnToFiles() async throws {
             try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline)
-            let returned = try await desktopControl("Open a copy of \(filename) in the default app",
-                                                    role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            let returned = try await desktopControl(filename, role: kAXButtonRole, app: app, pid: pid,
+                                                    until: deadline)
             guard CFEqual(returned.window, surface.window),
                   try unique(in: returned.window, pid: pid, role: kAXGroupRole, label: "PDF document") == nil,
                   try Data(contentsOf: file) == fixture else {
