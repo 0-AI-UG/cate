@@ -188,7 +188,7 @@ async fn editor_result(
     loop {
         submit(session);
         let result = loop {
-            if let Some(result) = session.take_editor_result() {
+            if let Some(result) = session.take_editor_result(cate_desktop::FilesView::new(1)) {
                 break result;
             }
             session.step().await.unwrap();
@@ -558,6 +558,13 @@ fn admitted_observed_imports_bind_the_current_page_and_native_parent() {
         assert!(!inbox.join("stale").exists());
 
         let fresh = import(4, inbox_path, "fresh");
+        assert!(output::<rpc::CloseListing>(
+            owner
+                .call::<rpc::CloseListing>(&rpc::FileListingId {
+                    listing: page.listing,
+                })
+                .await
+        ));
         let next = output::<rpc::List>(owner.call::<rpc::List>(&list(2)).await);
         rejected(
             owner.call::<rpc::PrepareImport>(&fresh).await,
@@ -2340,7 +2347,7 @@ fn desktop_workspace_search_replaces_queries_and_routes_batches_over_a_live_conn
         let (stop, task) = start(&config).await;
         let mut client = LocalDocumentSession::new(ClientId::new("workspace-search").unwrap());
         assert_eq!(
-            client.start_workspace_search(search("obsolete")),
+            client.start_workspace_search(cate_desktop::FilesView::new(1), search("obsolete")),
             Err(WorkspaceSearchIssue::NotConnected)
         );
         client
@@ -2350,17 +2357,27 @@ fn desktop_workspace_search_replaces_queries_and_routes_batches_over_a_live_conn
         while client.core().state() != DocumentConnectionState::Live {
             client.step().await.unwrap();
         }
-        client.start_workspace_search(search("obsolete")).unwrap();
+        client
+            .start_workspace_search(cate_desktop::FilesView::new(1), search("obsolete"))
+            .unwrap();
         while client.step().await.unwrap() != DocumentTransportProgress::WorkspaceSearchReceived {}
-        let active = client.start_workspace_search(search("current-")).unwrap();
-        client.open_directory(FilePath::Utf8(".".into())).unwrap();
+        let active = client
+            .start_workspace_search(cate_desktop::FilesView::new(1), search("current-"))
+            .unwrap();
+        client
+            .open_directory(cate_desktop::FilesView::new(1), FilePath::Utf8(".".into()))
+            .unwrap();
         let mut directory_received = false;
         let mut search_completed = false;
         let mut found = Vec::new();
         while !directory_received || !search_completed {
             client.step().await.unwrap();
-            directory_received |= client.take_directory_page().is_some();
-            if let Some(update) = client.take_workspace_search_update() {
+            directory_received |= client
+                .take_directory_page(cate_desktop::FilesView::new(1))
+                .is_some();
+            if let Some(update) =
+                client.take_workspace_search_update(cate_desktop::FilesView::new(1))
+            {
                 assert_eq!(update.search, active);
                 let batch = update.result.unwrap();
                 found.extend(batch.matches);
@@ -2372,10 +2389,12 @@ fn desktop_workspace_search_replaces_queries_and_routes_batches_over_a_live_conn
             &item.path,
             FilePath::UnixBytes(path) if path.starts_with(b"current-")
         )));
-        let retiring = client.start_workspace_search(search("obsolete")).unwrap();
+        let retiring = client
+            .start_workspace_search(cate_desktop::FilesView::new(1), search("obsolete"))
+            .unwrap();
         client.disconnect();
         let update = client
-            .take_workspace_search_update()
+            .take_workspace_search_update(cate_desktop::FilesView::new(1))
             .expect("lost search update");
         assert_eq!(update.search, retiring);
         assert!(matches!(
@@ -12892,11 +12911,12 @@ fn admitted_directory_pages_are_retry_safe_bounded_and_owned_by_the_control_sess
         let handle = owner.read_file(&read).await;
         assert_eq!(download(&config, 1, handle.clone()).await.unwrap(), b"safe");
         assert!(owner.release(&handle).await);
+        // Listing 1 stayed live beside listing 2 until closed.
         assert_eq!(
             owner
                 .call::<rpc::CloseListing>(&FileListingId { listing: 1 })
                 .await,
-            Reply::Ok(serde_json::json!(false))
+            Reply::Ok(serde_json::json!(true))
         );
         assert_eq!(
             owner
@@ -13236,6 +13256,11 @@ fn directory_watch_invalidates_pagination_when_an_ancestor_becomes_a_file() {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("new"), b"new file").unwrap();
         assert_eq!(peer.call::<rpc::WatchListing>(&watch).await, changed);
+        // Native Files closes the changed listing before it refreshes.
+        assert_eq!(
+            peer.call::<rpc::CloseListing>(&watch).await,
+            Reply::Ok(serde_json::json!(true))
+        );
         let refreshed = page(peer.call::<rpc::List>(&refresh).await);
         assert!(refreshed.complete);
         assert_eq!(refreshed.entries.len(), 1);
@@ -14062,13 +14087,15 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
     async fn result(session: &mut LocalDocumentSession, command: &Command) -> EditorValue {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            if let Some(result) = session.take_editor_result() {
+            if let Some(result) = session.take_editor_result(cate_desktop::FilesView::new(1)) {
                 match result.outcome {
                     Ok(value) => return value,
                     Err(EditorFailure::Remote(error)) if text_owner_busy(&error) => {
                         assert!(Instant::now() < deadline, "text owner remained busy");
                         tokio::time::sleep(Duration::from_millis(5)).await;
-                        session.submit_editor(command.clone()).unwrap();
+                        session
+                            .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                            .unwrap();
                         continue;
                     }
                     Err(error) => panic!("editor command failed: {error:?}"),
@@ -14091,7 +14118,7 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
             path: FilePath::Utf8("code".into()),
         });
         assert_eq!(
-            session.submit_editor(open.clone()),
+            session.submit_editor(cate_desktop::FilesView::new(1), open.clone()),
             Err(EditorIssue::NotReady)
         );
         let endpoint = config.runtime.socket();
@@ -14099,7 +14126,9 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
         while session.core().state() != DocumentConnectionState::Live {
             session.step().await.unwrap();
         }
-        session.submit_editor(open.clone()).unwrap();
+        session
+            .submit_editor(cate_desktop::FilesView::new(1), open.clone())
+            .unwrap();
         let EditorValue::Head(opened) = result(&mut session, &open).await else {
             panic!("expected head")
         };
@@ -14115,16 +14144,23 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
                 insert: "🙂".into(),
             },
         });
-        session.submit_editor(edit.clone()).unwrap();
+        session
+            .submit_editor(cate_desktop::FilesView::new(1), edit.clone())
+            .unwrap();
         assert_eq!(
-            session.submit_editor(Command::Head(buffer.clone())),
+            session.submit_editor(
+                cate_desktop::FilesView::new(1),
+                Command::Head(buffer.clone())
+            ),
             Err(EditorIssue::Busy)
         );
         let EditorValue::Head(edited) = result(&mut session, &edit).await else {
             panic!("expected edit head")
         };
         let capture = Command::Capture(buffer.clone());
-        session.submit_editor(capture.clone()).unwrap();
+        session
+            .submit_editor(cate_desktop::FilesView::new(1), capture.clone())
+            .unwrap();
         session.read_file(FilePath::Utf8("note".into()), 7).unwrap();
         let EditorValue::Capture(capture) = result(&mut session, &capture).await else {
             panic!("expected capture")
@@ -14149,7 +14185,9 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
             expected: edited.version,
             baseline: edited.baseline,
         });
-        session.submit_editor(prepare.clone()).unwrap();
+        session
+            .submit_editor(cate_desktop::FilesView::new(1), prepare.clone())
+            .unwrap();
         let EditorValue::Prepared(prepared) = result(&mut session, &prepare).await else {
             panic!("expected prepared save")
         };
@@ -14158,9 +14196,13 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
             buffer: buffer.buffer,
             operation: 1,
         });
-        session.submit_editor(save.clone()).unwrap();
+        session
+            .submit_editor(cate_desktop::FilesView::new(1), save.clone())
+            .unwrap();
         session.disconnect();
-        let unsent = session.take_editor_result().unwrap();
+        let unsent = session
+            .take_editor_result(cate_desktop::FilesView::new(1))
+            .unwrap();
         assert!(matches!(
             unsent.command,
             Command::Save(text::Save { operation: 1, .. })
@@ -14171,15 +14213,19 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
             session.step().await.unwrap();
         }
         assert_eq!(fs::read_to_string(root.join("code")).unwrap(), "text界");
-        session.submit_editor(save.clone()).unwrap();
+        session
+            .submit_editor(cate_desktop::FilesView::new(1), save.clone())
+            .unwrap();
         let EditorValue::Saved(saved) = result(&mut session, &save).await else {
             panic!("expected saved receipt")
         };
         assert_eq!(saved.info.status, text::SaveStatus::Saved);
         assert_eq!(fs::read_to_string(root.join("code")).unwrap(), "text界🙂");
-        session.submit_editor(edit).unwrap();
+        session
+            .submit_editor(cate_desktop::FilesView::new(1), edit)
+            .unwrap();
         loop {
-            if let Some(reply) = session.take_editor_result() {
+            if let Some(reply) = session.take_editor_result(cate_desktop::FilesView::new(1)) {
                 assert!(
                     matches!(reply.outcome, Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Conflict)
                 );
@@ -14211,7 +14257,7 @@ fn desktop_text_watch_observes_peer_edits_conflict_metadata_and_close_without_ho
 
     async fn observed(session: &mut LocalDocumentSession) -> EditorWatchUpdate {
         loop {
-            if let Some(update) = session.take_editor_update() {
+            if let Some(update) = session.take_editor_update(cate_desktop::FilesView::new(1)) {
                 return update;
             }
             session.step().await.unwrap();
@@ -14254,7 +14300,11 @@ fn desktop_text_watch_observes_peer_edits_conflict_metadata_and_close_without_ho
             session.step().await.unwrap();
         }
         session
-            .watch_editor(buffer.buffer, Some(initial.clone()))
+            .watch_editor(
+                cate_desktop::FilesView::new(1),
+                buffer.buffer,
+                Some(initial.clone()),
+            )
             .unwrap();
         assert!(
             timeout(Duration::from_millis(35), observed(&mut session))
@@ -14298,7 +14348,10 @@ fn desktop_text_watch_observes_peer_edits_conflict_metadata_and_close_without_ho
         );
         let capture = editor_result(&mut session, |session| {
             session
-                .submit_editor(EditorCommand::Capture(buffer.clone()))
+                .submit_editor(
+                    cate_desktop::FilesView::new(1),
+                    EditorCommand::Capture(buffer.clone()),
+                )
                 .unwrap()
         })
         .await;
@@ -14335,7 +14388,7 @@ fn desktop_text_watch_observes_peer_edits_conflict_metadata_and_close_without_ho
             buffer: gone, reason: cate_client::EditorFailure::Remote(error),
         } if gone == buffer.buffer && error.code == RpcErrorCode::Gone)
         );
-        assert!(!session.stop_editor_watch());
+        assert!(!session.stop_editor_watch(cate_desktop::FilesView::new(1)));
         session.disconnect();
         stop.send(()).unwrap();
         task.await.unwrap();
@@ -14476,7 +14529,9 @@ fn admitted_desktop_catalog_discovers_and_captures_a_missing_draft_after_restart
 
     async fn editor(session: &mut LocalDocumentSession, command: EditorCommand) -> EditorValue {
         editor_result(session, |session| {
-            session.submit_editor(command.clone()).unwrap()
+            session
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap()
         })
         .await
         .outcome
@@ -14707,7 +14762,9 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
 
     async fn editor(session: &mut LocalDocumentSession, command: EditorCommand) -> EditorResult {
         editor_result(session, |session| {
-            session.submit_editor(command.clone()).unwrap()
+            session
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap()
         })
         .await
     }
@@ -14783,7 +14840,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
             RpcErrorCode::Conflict,
         );
         assert_eq!(
-            session.editor_history(buffer.buffer),
+            session.editor_history(cate_desktop::FilesView::new(1), buffer.buffer),
             EditorHistoryState {
                 can_undo: true,
                 can_redo: false,
@@ -14791,7 +14848,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         );
         let undone = editor_result(&mut session, |session| {
             session
-                .submit_editor_history(&peer_head, Direction::Undo)
+                .submit_editor_history(cate_desktop::FilesView::new(1), &peer_head, Direction::Undo)
                 .unwrap()
         })
         .await;
@@ -14809,7 +14866,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         };
         assert_eq!(capture.text, "apeerb");
         assert_eq!(
-            session.editor_history(buffer.buffer),
+            session.editor_history(cate_desktop::FilesView::new(1), buffer.buffer),
             EditorHistoryState {
                 can_undo: false,
                 can_redo: true,
@@ -14829,7 +14886,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         ));
         let redone = editor_result(&mut session, |session| {
             session
-                .submit_editor_history(&undone, Direction::Redo)
+                .submit_editor_history(cate_desktop::FilesView::new(1), &undone, Direction::Redo)
                 .unwrap()
         })
         .await;
@@ -14845,7 +14902,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         assert_eq!(capture.text, "a界peer🙂b");
         assert_eq!(fs::read_to_string(path).unwrap(), "ab");
         assert_eq!(
-            session.editor_history(buffer.buffer),
+            session.editor_history(cate_desktop::FilesView::new(1), buffer.buffer),
             EditorHistoryState {
                 can_undo: true,
                 can_redo: false,
@@ -14853,7 +14910,7 @@ fn desktop_text_inverse_preserves_peer_text_and_redoes_after_runtime_restart() {
         );
         connect(&mut session, &config, 87).await;
         assert_eq!(
-            session.editor_history(buffer.buffer),
+            session.editor_history(cate_desktop::FilesView::new(1), buffer.buffer),
             EditorHistoryState::default()
         );
         session.disconnect();
@@ -14874,7 +14931,9 @@ fn desktop_finds_utf8_draft_matches_and_atomically_replaces_after_peer_edit() {
         command: EditorCommand,
     ) -> Result<EditorValue, EditorFailure> {
         editor_result(session, |session| {
-            session.submit_editor(command.clone()).unwrap()
+            session
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap()
         })
         .await
         .outcome
@@ -15055,7 +15114,9 @@ fn desktop_three_way_merge_uses_recovered_base_and_retains_overlapping_edits() {
         command: EditorCommand,
     ) -> Result<EditorValue, EditorFailure> {
         editor_result(session, |session| {
-            session.submit_editor(command.clone()).unwrap()
+            session
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap()
         })
         .await
         .outcome
@@ -15187,9 +15248,11 @@ fn desktop_save_as_copy(destination: &str, create_parents: bool) {
     async fn editor(session: &mut LocalDocumentSession, command: EditorCommand) -> EditorValue {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            session.submit_editor(command.clone()).unwrap();
+            session
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap();
             let outcome = loop {
-                if let Some(result) = session.take_editor_result() {
+                if let Some(result) = session.take_editor_result(cate_desktop::FilesView::new(1)) {
                     break result.outcome;
                 }
                 session.step().await.unwrap();
@@ -15431,7 +15494,9 @@ fn desktop_confirmed_save_as_overwrite_requires_fresh_preview_and_respects_hard_
 
     async fn editor(session: &mut LocalDocumentSession, command: EditorCommand) -> EditorValue {
         editor_result(session, |session| {
-            session.submit_editor(command.clone()).unwrap()
+            session
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap()
         })
         .await
         .outcome

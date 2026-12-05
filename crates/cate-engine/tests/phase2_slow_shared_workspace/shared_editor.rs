@@ -198,9 +198,11 @@ async fn command(
 ) -> Result<EditorValue, EditorFailure> {
     timeout(WAIT, async {
         loop {
-            session.submit_editor(command.clone()).unwrap();
+            session
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap();
             let result = loop {
-                if let Some(result) = session.take_editor_result() {
+                if let Some(result) = session.take_editor_result(cate_desktop::FilesView::new(1)) {
                     break result.outcome;
                 }
                 session.step().await.unwrap();
@@ -274,7 +276,7 @@ async fn observed(
 ) -> text::Head {
     timeout(WAIT, async {
         loop {
-            match session.take_editor_update() {
+            match session.take_editor_update(cate_desktop::FilesView::new(1)) {
                 Some(EditorWatchUpdate::Head(head)) if check(&head) => return *head,
                 Some(EditorWatchUpdate::Ended { reason, .. }) => {
                     panic!("Editor watch ended: {reason:?}")
@@ -422,10 +424,18 @@ async fn both_editors_load_and_concurrently_merge_each_others_text() {
     assert_eq!(a.text, "base\n");
     assert_eq!(b.text, a.text);
     pair.a
-        .watch_editor(initial.buffer, Some(initial.clone()))
+        .watch_editor(
+            cate_desktop::FilesView::new(1),
+            initial.buffer,
+            Some(initial.clone()),
+        )
         .unwrap();
     pair.b
-        .watch_editor(initial.buffer, Some(initial.clone()))
+        .watch_editor(
+            cate_desktop::FilesView::new(1),
+            initial.buffer,
+            Some(initial.clone()),
+        )
         .unwrap();
 
     tokio::join!(
@@ -455,10 +465,18 @@ async fn both_editors_observe_the_merged_save_then_a_clean_reload_and_dirty_disk
     pair.create_editors(false).await;
     let head = pair.open_notes().await;
     pair.a
-        .watch_editor(head.buffer, Some(head.clone()))
+        .watch_editor(
+            cate_desktop::FilesView::new(1),
+            head.buffer,
+            Some(head.clone()),
+        )
         .unwrap();
     pair.b
-        .watch_editor(head.buffer, Some(head.clone()))
+        .watch_editor(
+            cate_desktop::FilesView::new(1),
+            head.buffer,
+            Some(head.clone()),
+        )
         .unwrap();
 
     let a_typed = edit(&mut pair.a, &head, "A").await;
@@ -553,7 +571,10 @@ async fn concurrent_typing_survives_an_actual_client_disconnect_and_reconnect() 
     pair.b.disconnect();
     assert_eq!(pair.b.core().state(), DocumentConnectionState::Disconnected);
     let (a_result, offline_result) = tokio::join!(edit(&mut pair.a, &b_typed, "a-online"), async {
-        pair.b.submit_editor(append(&b_typed, "b-offline"))
+        pair.b.submit_editor(
+            cate_desktop::FilesView::new(1),
+            append(&b_typed, "b-offline"),
+        )
     },);
     assert_eq!(
         capture(&mut pair.a, &a_result).await.text,

@@ -323,12 +323,15 @@ fn ending_the_last_remote_text_watch_releases_its_clean_buffer() {
             client.step().await.unwrap();
         }
         client
-            .submit_editor(EditorCommand::Open(text::Open {
-                path: FilePath::Utf8("remote.txt".into()),
-            }))
+            .submit_editor(
+                cate_desktop::FilesView::new(1),
+                EditorCommand::Open(text::Open {
+                    path: FilePath::Utf8("remote.txt".into()),
+                }),
+            )
             .unwrap();
         let opened = loop {
-            if let Some(result) = client.take_editor_result() {
+            if let Some(result) = client.take_editor_result(cate_desktop::FilesView::new(1)) {
                 let EditorValue::Head(head) = result.outcome.unwrap() else {
                     panic!("the admitted observer must open a text buffer");
                 };
@@ -336,9 +339,11 @@ fn ending_the_last_remote_text_watch_releases_its_clean_buffer() {
             }
             client.step().await.unwrap();
         };
-        client.watch_editor(opened.buffer, None).unwrap();
+        client
+            .watch_editor(cate_desktop::FilesView::new(1), opened.buffer, None)
+            .unwrap();
         loop {
-            if let Some(update) = client.take_editor_update() {
+            if let Some(update) = client.take_editor_update(cate_desktop::FilesView::new(1)) {
                 let EditorWatchUpdate::Head(head) = update else {
                     panic!("the admitted watch must show the live buffer");
                 };
@@ -349,7 +354,7 @@ fn ending_the_last_remote_text_watch_releases_its_clean_buffer() {
         }
         while client.step().await.unwrap() != DocumentTransportProgress::Sent {}
         assert!(!files.snapshot(opened.buffer).await.unwrap().dirty);
-        assert!(client.stop_editor_watch());
+        assert!(client.stop_editor_watch(cate_desktop::FilesView::new(1)));
         client.disconnect();
         let released = timeout(Duration::from_secs(3), async {
             loop {
@@ -668,9 +673,11 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
 
     async fn command(session: &mut LocalDocumentSession, command: EditorCommand) -> EditorValue {
         loop {
-            session.submit_editor(command.clone()).unwrap();
+            session
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap();
             let result = loop {
-                if let Some(result) = session.take_editor_result() {
+                if let Some(result) = session.take_editor_result(cate_desktop::FilesView::new(1)) {
                     break result;
                 }
                 session.step().await.unwrap();
@@ -690,7 +697,7 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
 
     async fn changed(session: &mut LocalDocumentSession) -> text::Head {
         loop {
-            if let Some(update) = session.take_editor_update() {
+            if let Some(update) = session.take_editor_update(cate_desktop::FilesView::new(1)) {
                 match update {
                     EditorWatchUpdate::Head(head) => return *head,
                     EditorWatchUpdate::Ended { buffer, reason } => {
@@ -750,7 +757,9 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
             panic!("missing second open head");
         };
         assert_eq!(joined, opened);
-        second.watch_editor(joined.buffer, Some(joined)).unwrap();
+        second
+            .watch_editor(cate_desktop::FilesView::new(1), joined.buffer, Some(joined))
+            .unwrap();
         let EditorValue::Head(draft) = command(
             &mut first,
             EditorCommand::Edit(text::Edit {
@@ -769,7 +778,11 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
         };
         assert_eq!(changed(&mut second).await, draft);
         first
-            .watch_editor(draft.buffer, Some(draft.clone()))
+            .watch_editor(
+                cate_desktop::FilesView::new(1),
+                draft.buffer,
+                Some(draft.clone()),
+            )
             .unwrap();
 
         // Keep the original directory and its inode alive during replacement.

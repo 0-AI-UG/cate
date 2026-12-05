@@ -176,7 +176,9 @@ async fn await_search_control_reply(client: &mut LocalReconnectSession) {
     .await
     .expect("the native runtime must acknowledge the search control request");
     assert!(
-        client.take_workspace_search_update().is_none(),
+        client
+            .take_workspace_search_update(cate_desktop::FilesView::new(1))
+            .is_none(),
         "admission and cancellation replies must not deliver result rows",
     );
 }
@@ -189,7 +191,9 @@ async fn finish_content_search(
         let mut rows = Vec::new();
         loop {
             client.step().await.unwrap();
-            if let Some(update) = client.take_workspace_search_update() {
+            if let Some(update) =
+                client.take_workspace_search_update(cate_desktop::FilesView::new(1))
+            {
                 assert_eq!(update.search, search);
                 let batch = update
                     .result
@@ -216,11 +220,17 @@ async fn two_worktree_search_owners_receive_only_their_rows_and_cancel_independe
     let mut first = workspace.connect("search-checkout-a", 1).await;
     let mut second = workspace.connect("search-checkout-b", 2).await;
     let search_a = first
-        .start_workspace_search(scoped_content_search("checkout-a", "needle"))
+        .start_workspace_search(
+            cate_desktop::FilesView::new(1),
+            scoped_content_search("checkout-a", "needle"),
+        )
         .unwrap();
     await_search_control_reply(&mut first).await;
     let search_b = second
-        .start_workspace_search(scoped_content_search("checkout-b", "other"))
+        .start_workspace_search(
+            cate_desktop::FilesView::new(1),
+            scoped_content_search("checkout-b", "other"),
+        )
         .unwrap();
     await_search_control_reply(&mut second).await;
 
@@ -234,11 +244,16 @@ async fn two_worktree_search_owners_receive_only_their_rows_and_cancel_independe
     await_search_control_reply(&mut first).await;
 
     let cleared = first
-        .start_workspace_search(scoped_content_search("checkout-a", "needle"))
+        .start_workspace_search(
+            cate_desktop::FilesView::new(1),
+            scoped_content_search("checkout-a", "needle"),
+        )
         .unwrap();
     await_search_control_reply(&mut first).await;
-    assert!(first.cancel_workspace_search());
-    let cancelled = first.take_workspace_search_update().unwrap();
+    assert!(first.cancel_workspace_search(cate_desktop::FilesView::new(1)));
+    let cancelled = first
+        .take_workspace_search_update(cate_desktop::FilesView::new(1))
+        .unwrap();
     assert_eq!(cancelled.search, cleared);
     assert!(matches!(
         cancelled.result,
@@ -264,12 +279,18 @@ async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
     let workspace = search_worktrees().await;
     let mut client = workspace.connect("two-search-scopes", 1).await;
     let first = client
-        .start_workspace_search(scoped_content_search("checkout-a", "needle"))
+        .start_workspace_search(
+            cate_desktop::FilesView::new(1),
+            scoped_content_search("checkout-a", "needle"),
+        )
         .unwrap();
     await_search_control_reply(&mut client).await;
 
     let second = client
-        .start_workspace_search(scoped_content_search("checkout-b", "other"))
+        .start_workspace_search(
+            cate_desktop::FilesView::new(1),
+            scoped_content_search("checkout-b", "other"),
+        )
         .unwrap();
     let mut first_rows = Vec::new();
     let mut second_rows = Vec::new();
@@ -278,7 +299,9 @@ async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
     let received = timeout(Duration::from_secs(3), async {
         while !(first_done && second_done) {
             client.step().await.unwrap();
-            if let Some(update) = client.take_workspace_search_update() {
+            if let Some(update) =
+                client.take_workspace_search_update(cate_desktop::FilesView::new(1))
+            {
                 let batch = update.result.expect("both searches must be admitted");
                 let (rows, done) = if update.search == first {
                     (&mut first_rows, &mut first_done)

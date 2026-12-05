@@ -986,10 +986,12 @@ async fn editor(
     client: &mut LocalReconnectSession,
     command: EditorCommand,
 ) -> Result<EditorValue, EditorFailure> {
-    client.submit_editor(command).unwrap();
+    client
+        .submit_editor(cate_desktop::FilesView::new(1), command)
+        .unwrap();
     timeout(WAIT, async {
         loop {
-            if let Some(result) = client.take_editor_result() {
+            if let Some(result) = client.take_editor_result(cate_desktop::FilesView::new(1)) {
                 return result.outcome;
             }
             client.step().await.unwrap();
@@ -1113,7 +1115,7 @@ async fn two_native_editor_views_receive_each_others_exact_buffer_revisions() {
     async fn observe(client: &mut LocalReconnectSession, expected: &text::Head) {
         timeout(WAIT, async {
             loop {
-                match client.take_editor_update() {
+                match client.take_editor_update(cate_desktop::FilesView::new(1)) {
                     Some(EditorWatchUpdate::Head(head)) if head.version == expected.version => {
                         assert_eq!(&*head, expected);
                         return;
@@ -1138,11 +1140,15 @@ async fn two_native_editor_views_receive_each_others_exact_buffer_revisions() {
     capture(&mut workspace.b, &second, "hello world").await;
     workspace
         .a
-        .watch_editor(first.buffer, Some(first.clone()))
+        .watch_editor(
+            cate_desktop::FilesView::new(1),
+            first.buffer,
+            Some(first.clone()),
+        )
         .unwrap();
     workspace
         .b
-        .watch_editor(second.buffer, Some(second))
+        .watch_editor(cate_desktop::FilesView::new(1), second.buffer, Some(second))
         .unwrap();
 
     let local = edit(&mut workspace.a, first, 5, 6, ", you").await;
@@ -1321,21 +1327,27 @@ fn prepare_save(head: &text::Head, baseline: text::DiskVersion) -> text::Prepare
 }
 
 async fn list_directory(client: &mut LocalReconnectSession, name: &str) -> Vec<String> {
-    let opened = client.open_directory(path(name)).unwrap();
+    let opened = client
+        .open_directory(cate_desktop::FilesView::new(1), path(name))
+        .unwrap();
     let result = timeout(WAIT, async {
         loop {
-            if let Some(page) = client.take_directory_page() {
+            if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                 assert_eq!(page.listing, opened);
                 assert!(page.page.complete);
                 return page.page.entries;
             }
-            assert!(client.take_directory_failure().is_none());
+            assert!(
+                client
+                    .take_directory_failure(cate_desktop::FilesView::new(1))
+                    .is_none()
+            );
             client.step().await.unwrap();
         }
     })
     .await
     .expect("expected one complete directory listing");
-    client.close_directory();
+    client.close_directory(cate_desktop::FilesView::new(1));
     result
         .into_iter()
         .map(|entry| match entry.name {
@@ -1456,11 +1468,15 @@ async fn two_clients_share_file_bytes_and_hashes_refuse_a_stale_baseline_and_obs
 }
 
 async fn run_search(client: &mut LocalReconnectSession, query: Search) -> Vec<SearchMatch> {
-    let id = client.start_workspace_search(query).unwrap();
+    let id = client
+        .start_workspace_search(cate_desktop::FilesView::new(1), query)
+        .unwrap();
     timeout(WAIT, async {
         let mut rows = Vec::new();
         loop {
-            if let Some(update) = client.take_workspace_search_update() {
+            if let Some(update) =
+                client.take_workspace_search_update(cate_desktop::FilesView::new(1))
+            {
                 assert_eq!(update.search, id);
                 let batch = update.result.unwrap();
                 rows.extend(batch.matches);

@@ -21,9 +21,11 @@ fn decode_text(encoded: &str) -> String {
 
 async fn command(client: &mut LocalDocumentSession, command: EditorCommand) -> EditorValue {
     loop {
-        client.submit_editor(command.clone()).unwrap();
+        client
+            .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+            .unwrap();
         let result = loop {
-            if let Some(result) = client.take_editor_result() {
+            if let Some(result) = client.take_editor_result(cate_desktop::FilesView::new(1)) {
                 break result;
             }
             client.step().await.unwrap();
@@ -159,7 +161,7 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
         mut expected: impl FnMut(&text::Head) -> bool,
     ) -> text::Head {
         loop {
-            match client.take_editor_update() {
+            match client.take_editor_update(cate_desktop::FilesView::new(1)) {
                 Some(EditorWatchUpdate::Head(head)) if expected(&head) => return *head,
                 Some(EditorWatchUpdate::Ended { buffer, reason }) => {
                     panic!("watch for {buffer:?} ended: {reason:?}")
@@ -248,9 +250,15 @@ fn two_native_editor_clients_share_save_clean_reload_and_conflict_resolution() {
         assert!(!opened.dirty);
         confirm(&mut second, &opened, "# Initial\n", None).await;
         first
-            .watch_editor(opened.buffer, Some(opened.clone()))
+            .watch_editor(
+                cate_desktop::FilesView::new(1),
+                opened.buffer,
+                Some(opened.clone()),
+            )
             .unwrap();
-        second.watch_editor(opened.buffer, Some(joined)).unwrap();
+        second
+            .watch_editor(cate_desktop::FilesView::new(1), opened.buffer, Some(joined))
+            .unwrap();
 
         let dirty = edit(&mut first, &opened, "# From the first client\n").await;
         assert_eq!(changed(&mut second, |head| head.dirty).await, dirty);

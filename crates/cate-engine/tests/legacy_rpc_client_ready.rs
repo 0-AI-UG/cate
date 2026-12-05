@@ -25,9 +25,9 @@ async fn a_first_connection_dispatches_a_file_read_submitted_before_ready() {
         let mut desktop = LocalDocumentSession::new(ClientId::new("cold-rpc-client").unwrap());
         let early = desktop.read_file(FilePath::Utf8("early.txt".into()), 128);
         let directory = FilePath::Utf8("observed".into());
-        let early_listing = desktop.open_directory(directory.clone());
+        let early_listing = desktop.open_directory(cate_desktop::FilesView::new(1), directory.clone());
         assert!(desktop.take_file_result().is_none());
-        assert!(desktop.take_directory_page().is_none());
+        assert!(desktop.take_directory_page(cate_desktop::FilesView::new(1)).is_none());
         desktop.connect(&config.runtime.socket(), ClientDeclaration {
             public_key: vec![93], name: "Private readiness fixture".into(), features: vec!["canvas".into()],
         }).await.unwrap();
@@ -37,7 +37,7 @@ async fn a_first_connection_dispatches_a_file_read_submitted_before_ready() {
         desktop.read_file(FilePath::Utf8("control.txt".into()), 128).unwrap();
         let listing = match &early_listing {
             Ok(id) => *id,
-            Err(_) => desktop.open_directory(directory).unwrap(),
+            Err(_) => desktop.open_directory(cate_desktop::FilesView::new(1), directory).unwrap(),
         };
         let mut returned = Vec::new();
         let mut page = None;
@@ -49,7 +49,7 @@ async fn a_first_connection_dispatches_a_file_read_submitted_before_ready() {
                 returned.push(content);
             }
             if page.is_none() {
-                page = desktop.take_directory_page();
+                page = desktop.take_directory_page(cate_desktop::FilesView::new(1));
             }
             if !found_control || page.is_none() {
                 desktop.step().await.unwrap();

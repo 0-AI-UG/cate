@@ -214,9 +214,11 @@ async fn apply_document(client: &mut LocalReconnectSession, operations: Vec<Oper
 async fn editor_command(client: &mut LocalReconnectSession, command: EditorCommand) -> EditorValue {
     timeout(Duration::from_secs(8), async {
         loop {
-            client.submit_editor(command.clone()).unwrap();
+            client
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap();
             let outcome = loop {
-                if let Some(result) = client.take_editor_result() {
+                if let Some(result) = client.take_editor_result(cate_desktop::FilesView::new(1)) {
                     break result.outcome;
                 }
                 client.step().await.unwrap();

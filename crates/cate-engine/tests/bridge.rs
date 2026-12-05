@@ -1193,9 +1193,11 @@ fn selected_machine_update(busy: bool) {
     }
 
     async fn edit(client: &mut LocalReconnectSession, command: EditorCommand) -> EditorValue {
-        client.submit_editor(command).unwrap();
+        client
+            .submit_editor(cate_desktop::FilesView::new(1), command)
+            .unwrap();
         loop {
-            if let Some(result) = client.take_editor_result() {
+            if let Some(result) = client.take_editor_result(cate_desktop::FilesView::new(1)) {
                 return result.outcome.unwrap();
             }
             assert_ne!(
