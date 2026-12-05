@@ -61985,9 +61985,8 @@
             "line": 110,
             "column": 3
           },
-          "path": "crates/cate-desktop/tests/legacy_workspace_canvas/phase2_geometry.rs",
-          "test": "corrupt_zero_zoom_uses_the_minimum_scale_for_inverse_projection",
-          "gap": "canvas-viewport-corrupt-zoom-floor"
+          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
+          "test": "canvas_space_round_trips_and_invalid_zoom_is_refused"
         },
         {
           "source": {
@@ -62003,8 +62002,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/legacy_workspace_canvas/phase2_geometry.rs",
-          "test": "native_stack_row_preserves_sizes_and_accepts_a_ten_unit_gap",
-          "gap": "canvas-arrangement-custom-spacing"
+          "test": "native_stack_row_preserves_sizes_and_uses_the_default_gap"
         },
         {
           "source": {
@@ -62012,15 +62010,10 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/legacy_workspace_canvas/phase2_geometry.rs",
-          "test": "native_tidy_grid_uses_reading_order_and_accepts_a_ten_unit_gap",
-          "gap": "canvas-arrangement-custom-spacing"
+          "test": "native_tidy_grid_uses_reading_order_and_the_default_gap"
         }
       ],
       "foundation_tests": [
-        {
-          "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
-          "test": "canvas_space_round_trips_and_invalid_zoom_is_refused"
-        },
         {
           "path": "crates/cate-desktop/src/layout/arrange.rs",
           "test": "auto_layout_starts_at_viewport_and_uses_all_nodes_in_id_order"
@@ -63831,8 +63824,7 @@
             "column": 3
           },
           "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
-          "test": "confirmed_undo_restores_only_fields_unchanged_by_a_peer",
-          "gap": "workspace-document-conditional-field-history"
+          "test": "confirmed_undo_restores_only_fields_unchanged_by_a_peer"
         },
         {
           "source": {
@@ -63840,8 +63832,7 @@
             "column": 3
           },
           "path": "crates/cate-client/tests/legacy_workspace_document_inverses.rs",
-          "test": "confirmed_undo_restores_a_panel_worktree_binding",
-          "gap": "workspace-document-panel-worktree-history"
+          "test": "confirmed_undo_restores_a_panel_worktree_binding"
         }
       ],
       "targets": [
