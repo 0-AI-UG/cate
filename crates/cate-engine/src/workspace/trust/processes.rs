@@ -997,7 +997,9 @@ fn authorize_caller<'a>(
 fn child_agent_session(provider: AgentProvider, payload: &serde_json::Value) -> Option<&str> {
     match provider {
         AgentProvider::ClaudeCode | AgentProvider::Codex
-            if payload["agent_id"].as_str().is_some_and(|id| !id.is_empty()) =>
+            if payload["agent_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty()) =>
         {
             payload["session_id"].as_str()
         }

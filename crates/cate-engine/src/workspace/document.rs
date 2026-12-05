@@ -58,9 +58,8 @@ pub(crate) type AgentPanelPlan =
     Box<dyn FnOnce(&Document, u64) -> Result<(PanelId, Operation), CommandError> + Send>;
 
 /// Plans one Browser tab edit against the current document.
-pub(crate) type BrowserEditPlan = Box<
-    dyn FnOnce(&Document) -> Result<(PanelId, BrowserTabOperation), CommandError> + Send,
->;
+pub(crate) type BrowserEditPlan =
+    Box<dyn FnOnce(&Document) -> Result<(PanelId, BrowserTabOperation), CommandError> + Send>;
 
 /// Owning modules supply read-only resource/panel-field checks. This check must
 /// not start/dispose resources: size/storage checks may still reject the batch.
