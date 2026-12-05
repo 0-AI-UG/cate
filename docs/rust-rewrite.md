@@ -4920,10 +4920,12 @@ floor.
   only. If a safe control path does not fit, ordinary askpass applies. The macOS
   picker shows confirmation and masked input; cancel withdraws the open and closes
   the scope, and later selections get a fresh scope.
-- The macOS Workspaces view opens an SSH picker with saved and manual targets,
-  binds the open to the displayed canonical folder, discards replies from a
-  canceled picker generation, and makes the trust decision in the initiating
-  window before showing content.
+- The macOS Open Workspace picker lists saved SSH machines and takes a typed
+  SSH command. Either opens the machine folder dialog over Welcome or the shown
+  workspace, which keeps running while the worker reaches the machine. The
+  dialog binds the open to the listed canonical folder, discards actions from
+  an earlier dialog generation, and the trust decision is made in the
+  initiating window before content shows.
 
 #### Workspace history and window scopes
 

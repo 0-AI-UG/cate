@@ -505,6 +505,8 @@ in Git history and the sibling checkout.
 - A restricted workspace cannot create Files panels (document edits need
   trust); its existing Files panels still open.
 - `cate editor open` does not reveal the line yet.
+- A folder with more entries than one listing page shows Next Page in the
+  Files tree; Electron reads the whole folder.
 - A non-live expanded folder misses external changes.
 - Option-drag copy, drag between workspaces, folder copy in Copy N Items
   and the Editor's tree-only Files options. Legacy Shift-arrow selection
@@ -617,12 +619,11 @@ in Git history and the sibling checkout.
   choices for a machine that sleeps (the runtime does not report its
   machine name or whether it is a server), shows no paired-device hint and
   does not list the running work before Stop Workspace.
-- SSH and Join from the picker leave the workspace for full-screen screens
-  instead of Electron's machine folder dialog and inline join form: the
-  worker runs both flows only between workspaces. Join still shows Copy
-  Device Key for Host because Direct invitations are bound to the guest's
-  device key; Electron's join path needs invitations a guest claims with its
-  own key.
+- Join pairs while opening: a valid code leaves the shown workspace first,
+  and a failed join returns to Welcome with the error in the picker's Join
+  field (Electron pairs before leaving). The picker lists saved SSH machines
+  but not SSH config hosts or WSL distributions. Join still offers Copy
+  Device Key for Host.
 - Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).
