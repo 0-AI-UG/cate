@@ -1283,22 +1283,11 @@ extension MacOSProbeInput {
         }
     }
 
-    /// Reads the canvas zoom from its edit field (opened and cancelled).
+    /// Waits for the canvas zoom card to show `percent`; menu zoom eases to
+    /// its target (legacy `animateZoomTo`).
     private static func waitZoom(_ percent: String, app: AXUIElement, pid: Int32,
                                  until deadline: ContinuousClock.Instant) async throws {
-        let fieldLabel = "Canvas zoom percent"
-        // Menu zoom eases to its target (legacy `animateZoomTo`), so read
-        // again until it settles.
-        var shown: String?
-        for _ in 0..<10 {
-            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-            let field = try await desktopControl(fieldLabel, role: kAXTextFieldRole, app: app, pid: pid,
-                                                 until: deadline)
-            shown = attribute(field.element, kAXValueAttribute) as? String
-            try await pressDesktopControl("Cancel Zoom", app: app, pid: pid, until: deadline)
-            if shown == percent { return }
-            try await Task.sleep(for: .milliseconds(300))
-        }
-        throw ProbeError("the canvas zoom showed \(shown ?? "nothing"), expected \(percent)")
+        _ = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: "\(percent)%")
     }
 }

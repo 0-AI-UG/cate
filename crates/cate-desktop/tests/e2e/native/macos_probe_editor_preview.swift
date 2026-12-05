@@ -160,30 +160,9 @@ extension MacOSProbeInput {
             }
         }
 
-        func zoom(to percent: String) async throws {
-            let fieldLabel = "Canvas zoom percent"
-            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-            let field = try await control(fieldLabel, role: kAXTextFieldRole)
-            guard let current = attribute(field, kAXValueAttribute) as? String else {
-                throw ProbeError("the Canvas zoom field did not expose its current value")
-            }
-            if current != percent {
-                try await replaceDesktopText(fieldLabel, role: kAXTextFieldRole, from: current, to: percent,
-                                             app: app, pid: pid, until: deadline)
-            }
-            try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline)
-            // Applied zoom eases to its target (`animate_zoom`), so read
-            // again until it settles.
-            var shown: String?
-            for _ in 0..<10 {
-                try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-                let actual = try await control(fieldLabel, role: kAXTextFieldRole)
-                shown = attribute(actual, kAXValueAttribute) as? String
-                try await pressDesktopControl("Cancel Zoom", app: app, pid: pid, until: deadline)
-                if shown == percent { return }
-                try await Task.sleep(for: .milliseconds(300))
-            }
-            throw ProbeError("the Canvas showed \(shown ?? "no") zoom, not the applied \(percent)%")
+        /// Zoom In (positive) or Zoom Out (negative) steps from 100%.
+        func zoom(steps: Int) async throws {
+            try await stepCanvasZoom(steps, app: app, pid: pid, until: deadline)
         }
 
         func sample(_ filename: String, track: CGRect, codeArea: CGRect,
@@ -270,10 +249,10 @@ extension MacOSProbeInput {
         }
 
         var reportSteps: [MarkdownScrollbarDrag] = []
-        for percent in [100, 65, 180] {
-            try await zoom(to: String(percent))
+        for (percent, steps) in [(100, 0), (64, -2), (195, 3)] {
+            try await zoom(steps: steps)
             let name = "markdown-\(container)-\(percent)"
-            if percent == 65 {
+            if percent == 64 {
                 let pane = try await control("Canvas Files", role: kAXGroupRole)
                 let previewButton = try await control("Close Preview", role: kAXButtonRole)
                 guard let bounds = screenBounds(pane), let chrome = screenBounds(previewButton),
