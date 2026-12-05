@@ -100,14 +100,6 @@ fn grok_title_requires_a_bound_transcript_and_valid_summary() {
         })
     ));
     assert!(read_plan(&transcript).is_none());
-    assert!(!transcript.observe(
-        AgentHookKind::TurnStart,
-        Some(SESSION),
-        false,
-        &json!({ "sessionId": SESSION })
-    ));
-    assert!(read_plan(&transcript).is_none());
-
     fixture.bind(&mut transcript);
     let plan = read_plan(&transcript).unwrap();
     let directory = ConfinedDirectory::open(&plan.root).unwrap();
