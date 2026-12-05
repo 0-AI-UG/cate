@@ -179,6 +179,28 @@ fn finding_a_release_requires_the_exact_version_after_an_optional_v() {
 }
 
 #[test]
+#[ignore = "gap: legacy-changelog-release-summary"]
+fn the_exact_changelog_release_supplies_its_summary_to_whats_new() {
+    let all = releases(CHANGELOG);
+    let exact = position(&all, "v1.2.0-beta.2").expect("the exact beta release");
+    let release = &all[exact];
+    let header_detail = release
+        .title
+        .split_once(" - ")
+        .map(|(_, detail)| detail.trim());
+    let mut rendered_text = header_detail.into_iter().chain(
+        release
+            .sections
+            .iter()
+            .flat_map(|(heading, items)| std::iter::once(*heading).chain(items.iter().copied())),
+    );
+    assert!(
+        rendered_text.any(|text| text == "A focused beta release."),
+        "the parser dropped the beta synopsis from the release passed to What's New: {release:?}"
+    );
+}
+
+#[test]
 fn the_release_notes_range_keeps_prerelease_and_patch_entries_in_changelog_order() {
     let source = format!("{CHANGELOG}\n## [1.0.0] - 2026-07-01\n\n### Added\n\n- Seen release.\n");
     let all = releases(&source);
