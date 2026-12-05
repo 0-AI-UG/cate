@@ -1065,6 +1065,7 @@ impl WorkspacesView {
         let theme = &cx.cate().app;
         let notice = self.input_error.as_ref().or(self.snapshot.notice.as_ref());
         let welcome = matches!(self.snapshot.screen, super::Screen::Welcome);
+        let update_dialog = welcome.then(|| self.update_ready_dialog(cx)).flatten();
         let palette = welcome
             .then(|| self.palette_overlay(self.palette_sections(), cx))
             .flatten();
@@ -1171,60 +1172,17 @@ impl WorkspacesView {
             .children(overlays)
             .children(whats_new)
             .children(palette)
+            .children(update_dialog)
             .into_any_element()
     }
 
     /// The welcome screen's picker: ways in, then open and recent workspaces.
     pub(super) fn welcome_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let update_action = self
-            .app_update
-            .as_ref()
-            .map(|update| *update.status.borrow())
-            .filter(|status| *status != app_updates::Status::Checking)
-            .map(|status| {
-                let (id, label) = match status {
-                    app_updates::Status::RestartBlocked => ("retry-app-update", "Retry Update"),
-                    app_updates::Status::Restaging => ("retry-app-update", "Restaging…"),
-                    _ if self.update_restart_requested => ("restart-to-update", "Restarting…"),
-                    _ => ("restart-to-update", "Restart to Update"),
-                };
-                bind_button_action(
-                    design::button(id, label).disabled(
-                        self.update_restart_requested
-                            || self.picker_open
-                            || status == app_updates::Status::Restaging,
-                    ),
-                    cx,
-                    move |view, _, cx| {
-                        if let Some(update) = &view.app_update
-                            && matches!(view.snapshot.screen, super::Screen::Welcome)
-                            && *update.status.borrow() == status
-                        {
-                            let action = match status {
-                                app_updates::Status::Ready => app_updates::Action::Restart,
-                                app_updates::Status::RestartBlocked => {
-                                    app_updates::Action::RetryStage
-                                }
-                                _ => return,
-                            };
-                            if update.actions.try_send(action).is_ok()
-                                && matches!(action, app_updates::Action::Restart)
-                            {
-                                view.update_restart_requested = true;
-                                cx.notify();
-                            }
-                        }
-                    },
-                )
-            });
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap_1()
-            .when_some(update_action, |body, action| {
-                body.child(div().pb_2().child(action))
-            })
             .child(self.workspace_picker(cx))
             .text_color(cx.cate().app.text_primary)
             .into_any_element()
@@ -1244,15 +1202,18 @@ impl WorkspacesView {
         })
     }
 
-    /// Restarts into the staged update. A workspace closes first, the way
-    /// the workspace list restarts; the restart follows once it shows.
+    /// Restarts into the staged update, or stages a blocked one again. A
+    /// workspace closes first, the way the workspace list restarts; the
+    /// restart follows once it shows.
     pub(super) fn restart_to_update(&mut self, cx: &mut Context<Self>) {
         if matches!(self.snapshot.screen, super::Screen::Welcome) {
             self.restart_after_back = false;
-            if let Some(update) = &self.app_update
-                && update.request_restart()
-            {
-                self.update_restart_requested = true;
+            if let Some(update) = &self.app_update {
+                if *update.status.borrow() == app_updates::Status::RestartBlocked {
+                    let _ = update.actions.try_send(app_updates::Action::RetryStage);
+                } else if update.request_restart() {
+                    self.update_restart_requested = true;
+                }
             }
             cx.notify();
         } else {

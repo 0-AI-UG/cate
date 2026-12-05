@@ -378,7 +378,7 @@ impl WorkspacesView {
     /// Cate › Check for Updates… (legacy `checkForUpdates`): a staged update
     /// shows its restart dialog again, otherwise the next check runs now. An
     /// installation without automatic updates says so.
-    fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.app_update {
             Some(update) => {
                 let mut outcome = update.next_check_outcome();

@@ -25,7 +25,7 @@ use cate_protocol::terminal_rpc::ForegroundProgram;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window,
-    component::{Selectable, Sizable},
+    component::{ActiveTheme, Disableable, Selectable, Sizable},
     div,
     prelude::*,
     px,
@@ -613,44 +613,15 @@ impl WorkspacesView {
         // Unread notes after an update tint the button (legacy `pending`).
         let unread = self.whats_new_launch() == super::whats_new::Launch::Pending;
         let whats_new = bind_button_action(
-            design::icon_button(
-                "whats-new",
-                Glyph::FileText,
-                if unread {
-                    "Updated: see what's new"
-                } else {
-                    "What's New"
-                },
-            )
-            .selected(self.whats_new_open)
-            .when(unread, |button| {
-                button.icon(design::icon(Glyph::FileText).text_color(cx.cate().app.accent))
-            }),
+            design::icon_button("whats-new", Glyph::FileText, "What's New")
+                .selected(self.whats_new_open)
+                .when(unread, |button| {
+                    button.icon(design::icon(Glyph::FileText).text_color(cx.cate().app.accent))
+                }),
             cx,
             |view, _, cx| view.toggle_whats_new(cx),
         );
-        let update_ready = self.app_update.as_ref().is_some_and(|update| {
-            matches!(
-                *update.status.borrow(),
-                app_updates::Status::Ready | app_updates::Status::RestartBlocked
-            )
-        });
-        let update = update_ready.then(|| {
-            bind_button_action(
-                design::primary_button("sidebar-update", "Update").xsmall(),
-                cx,
-                // Reopens the update-ready dialog (legacy update button).
-                |view, _, cx| {
-                    if view.app_update.as_ref().is_some_and(|update| {
-                        update.reopen_ready_dialog(&mut view.update_dialog_dismissed)
-                    }) {
-                        cx.notify();
-                    } else {
-                        view.request(Request::Back, cx);
-                    }
-                },
-            )
-        });
+        let update = self.update_button(unread, cx);
         let listed = &self.snapshot.history.listed;
         let mut workspaces: Vec<AnyElement> = Vec::new();
         let mut current_shown = false;
@@ -1267,3 +1238,59 @@ mod tests {
 #[cfg(test)]
 #[path = "phase2_desktop_app_sidebar.rs"]
 mod phase2_desktop_app;
+
+impl WorkspacesView {
+    /// The app update button of the sidebar footer (legacy `UpdateButton`):
+    /// what's new after an update, Check for updates, a staged update's
+    /// restart, or a failed one's retry. Only with automatic updates.
+    fn update_button(
+        &self,
+        updated: bool,
+        cx: &Context<Self>,
+    ) -> Option<gpui_kit::component::button::Button> {
+        let status = *self.app_update.as_ref()?.status.borrow();
+        let ready = matches!(
+            status,
+            app_updates::Status::Ready | app_updates::Status::Restarting
+        );
+        let busy = status == app_updates::Status::Restaging;
+        let failed = status == app_updates::Status::RestartBlocked;
+        let updated = updated && !busy && !ready;
+        let (glyph, label) = if updated {
+            (Glyph::Check, "Updated: see what’s new")
+        } else if busy {
+            (Glyph::RefreshCw, "Checking for updates")
+        } else if ready {
+            (Glyph::RotateCw, "Restart to update")
+        } else if failed {
+            (Glyph::CircleAlert, "Update failed. Click to retry.")
+        } else {
+            (Glyph::RefreshCw, "Check for updates")
+        };
+        let color = if ready || updated {
+            Some(cx.cate().app.accent)
+        } else if failed {
+            Some(cx.theme().danger)
+        } else {
+            None
+        };
+        Some(bind_button_action(
+            design::icon_button("sidebar-update", glyph, label)
+                .when_some(color, |button, color| {
+                    button.icon(design::icon(glyph).text_color(color))
+                })
+                .disabled(busy || self.update_restart_requested),
+            cx,
+            move |view, window, cx| {
+                if updated {
+                    view.toggle_whats_new(cx);
+                } else if failed {
+                    // Restaging runs from Welcome, like the restart.
+                    view.restart_to_update(cx);
+                } else {
+                    view.check_for_updates(window, cx);
+                }
+            },
+        ))
+    }
+}

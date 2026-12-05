@@ -93,13 +93,13 @@ struct MacOSUpdateWelcome {
             "Open Folder…", role: kAXButtonRole, app: app, pid: previous, until: deadline,
             activate: true, maximumWait: .seconds(15))
         let update = try await MacOSProbeInput.desktopControl(
-            "Restart to Update", role: kAXButtonRole, app: app, pid: previous, until: deadline,
+            "Restart now", role: kAXButtonRole, app: app, pid: previous, until: deadline,
             maximumWait: .seconds(25))
         guard owns(old, code: previousCode), CFEqual(welcome.window, update.window) else {
-            throw ProbeError("Restart to Update was not in the previous app's owned Welcome window")
+            throw ProbeError("the update dialog's Restart now was not in the previous app's owned Welcome window")
         }
         try DisplayState().requireInputSession()
-        try MacOSProbeInput.press(update.element, until: deadline, name: "Restart to Update")
+        try MacOSProbeInput.press(update.element, until: deadline, name: "Restart now")
 
         let readyDeadline = clock.now.advanced(by: .seconds(20))
         let replacement = try await MacOSProbeInput.waitFor(
