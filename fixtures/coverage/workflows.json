@@ -52083,16 +52083,16 @@
             "line": 5,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/terminal_paths.rs",
-          "test": "words_are_escaped_like_legacy_and_control_characters_refuse_the_line"
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
+          "test": "a_plain_path_and_an_apostrophe_take_the_exact_terminal_paste_route"
         },
         {
           "source": {
             "line": 21,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/terminal_paths.rs",
-          "test": "words_are_escaped_like_legacy_and_control_characters_refuse_the_line"
+          "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
+          "test": "a_plain_path_and_an_apostrophe_take_the_exact_terminal_paste_route"
         },
         {
           "source": {
@@ -52117,6 +52117,24 @@
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/terminal_drop/phase2_terminal_drop_format.rs",
           "test": "shell_metacharacters_and_spaces_keep_the_entire_path_in_one_quoted_word"
+        },
+        {
+          "source": {
+            "line": 9,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_files_rows.rs",
+          "test": "dropping_a_files_search_result_pastes_the_quoted_path_and_line",
+          "gap": "terminal-drop-files-search-line"
+        },
+        {
+          "source": {
+            "line": 17,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_files_rows.rs",
+          "test": "dropping_a_files_search_result_pastes_the_quoted_path_and_line",
+          "gap": "terminal-drop-files-search-line"
         }
       ],
       "targets": [

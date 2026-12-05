@@ -3630,6 +3630,9 @@ import Vision
         trace("Open on Canvas opened the row's file in a new Files panel")
         try await verifyFilesRowTerminalDrop(app: app, pid: pid, report: report, workspace: workspace,
                                              until: deadline)
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_SEARCH_TERMINAL_DROP"] == "1" {
+            return
+        }
         try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
         // Legacy "Open N Files on Canvas": a selection of files opens side by
         // side from the view centre, without the placement picker.

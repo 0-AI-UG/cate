@@ -12,6 +12,16 @@ fn encoded_drop(paths: &[&str], flags: u32) -> Vec<u8> {
 }
 
 #[test]
+fn a_plain_path_and_an_apostrophe_take_the_exact_terminal_paste_route() {
+    assert_eq!(encoded_drop(&["/repo/src/a.ts"], 0), b"/repo/src/a.ts");
+    assert_eq!(encoded_drop(&["/repo/it's.ts"], 0), b"'/repo/it'\\''s.ts'");
+    assert_eq!(
+        encoded_drop(&["/repo/it's.ts"], modes::BRACKETED_PASTE),
+        b"\x1b[200~'/repo/it'\\''s.ts'\x1b[201~"
+    );
+}
+
+#[test]
 fn a_preformatted_line_reference_survives_the_native_terminal_paste_codec() {
     assert_eq!(
         encoded_drop(&["/repo/src/a.ts:42"], 0),

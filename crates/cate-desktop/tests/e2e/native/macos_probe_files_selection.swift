@@ -206,6 +206,7 @@ extension MacOSProbeInput {
         let received = root.appendingPathComponent("files-terminal-drop")
         // Not the opened fixture-note.txt: its panel now takes that title too.
         let row = "fixture-copy.txt"
+        let searchDrop = ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_SEARCH_TERMINAL_DROP"] == "1"
         do {
             let _: Bool = try await waitFor(until: deadline, failure: "the fixture terminal shell did not start") {
                 FileManager.default.fileExists(atPath: root.appendingPathComponent("files-terminal-ready").path)
@@ -217,17 +218,39 @@ extension MacOSProbeInput {
             for _ in 0..<2 {
                 try await pressDesktopControl("Zoom Out", app: app, pid: pid, until: deadline)
             }
-            if (try? await desktopControl(row, role: kAXButtonRole, app: app, pid: pid, until: deadline,
-                                          maximumWait: .seconds(3))) == nil {
-                try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline,
-                                              activate: true)
+            let source: String
+            let expected: String
+            if searchDrop {
+                let name = "fixture search drop.txt"
+                let query = "catefindterminaldrop"
+                let folder = workspace.appendingPathComponent("fixture-folder", isDirectory: true)
+                try Data("first\nsecond\n\(query)\n".utf8).write(
+                    to: folder.appendingPathComponent(name),
+                    options: .withoutOverwriting)
+                try await pressDesktopControl("Contents", app: app, pid: pid, until: deadline)
+                let field = try await desktopControl("Search file contents", role: kAXTextFieldRole,
+                                                     app: app, pid: pid, until: deadline)
+                let current = attribute(field.element, kAXValueAttribute) as? String ?? ""
+                try await replaceDesktopText("Search file contents", role: kAXTextFieldRole, from: current, to: query,
+                                             app: app, pid: pid, until: deadline)
+                try await pressDesktopControl("Search", app: app, pid: pid, until: deadline)
+                source = "fixture-folder/\(name), line 3"
+                expected = "'\(folder.path)/\(name):3'"
+            } else {
+                if (try? await desktopControl(row, role: kAXButtonRole, app: app, pid: pid, until: deadline,
+                                              maximumWait: .seconds(3))) == nil {
+                    try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline,
+                                                  activate: true)
+                }
+                source = row
+                expected = "'\(workspace.path)/fixture-folder/\(row)'"
             }
             _ = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
                                          until: deadline, activate: true)
-            try await dragFilesRow(row, onto: "Focus terminal", nearBottom: true, app: app, pid: pid,
+            try await dragFilesRow(source, onto: "Focus terminal", nearBottom: true, app: app, pid: pid,
                                    until: deadline)
-            let expected = "'\(workspace.path)/fixture-folder/\(row)'"
-            let pasted: String = try await waitFor(until: deadline,
+            let pasteDeadline = searchDrop ? min(deadline, ContinuousClock().now.advanced(by: .seconds(5))) : deadline
+            let pasted: String = try await waitFor(until: pasteDeadline,
                                                    failure: "dropping a Files row on the terminal pasted nothing") {
                 try? String(contentsOf: received, encoding: .utf8)
             }
@@ -235,6 +258,10 @@ extension MacOSProbeInput {
                 throw ProbeError("the terminal received \(pasted.debugDescription), not \(expected.debugDescription)")
             }
             trace("a Files row dropped on the terminal pasted its shell-escaped path")
+            if searchDrop {
+                try JSONEncoder().encode(["searchResultLinePasted": true]).write(
+                    to: report.appendingPathComponent("files-terminal-search-drop.json"))
+            }
         } catch {
             try? await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("files-terminal-drop-failure.png"),
                 emitSummary: false, until: min(deadline, ContinuousClock().now.advanced(by: .seconds(3))),
