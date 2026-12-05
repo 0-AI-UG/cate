@@ -252,6 +252,8 @@ struct ReviewSession {
     epoch: Option<EpochId>,
     cursors: Vec<u64>,
     closed: Vec<SessionId>,
+    /// The recorded panel title of each `closed` source that has one.
+    closed_titles: Vec<(SessionId, String)>,
     /// The expanded file whose diff the one reply slot is loading.
     in_flight: Option<EditDiffRequest>,
 }
@@ -291,6 +293,7 @@ impl ReviewSession {
             };
             self.cursors.clear();
             self.closed.clear();
+            self.closed_titles.clear();
             self.in_flight = None;
             if let Some(client) = client.as_deref_mut() {
                 client.agent_review().cancel(panel);
@@ -351,6 +354,7 @@ impl ReviewSession {
                 self.screen.loading = false;
                 self.screen.error = Some("Workspace trust is required to review agent edits.");
                 self.closed.clear();
+                self.closed_titles.clear();
                 return;
             }
             _ => {}
@@ -573,6 +577,23 @@ impl ReviewSession {
                 }
             }
         }
+        let recorded = page
+            .records
+            .iter()
+            .chain(open.iter().map(|open| open.record.as_ref()))
+            .filter_map(|record| Some((&record.source, record.source_title.as_ref()?)));
+        let titles = recorded
+            .chain(self.closed_titles.iter().map(|(id, title)| (id, title)))
+            .fold(
+                Vec::new(),
+                |mut titles: Vec<(SessionId, String)>, (id, title)| {
+                    if closed.contains(id) && titles.iter().all(|(known, _)| known != id) {
+                        titles.push((id.clone(), title.clone()));
+                    }
+                    titles
+                },
+            );
+        self.closed_titles = titles;
         self.closed = closed;
         for (index, open) in open.iter().enumerate() {
             if let Some(latest) = page
@@ -644,7 +665,13 @@ impl ReviewSession {
             if sources[..live_count].iter().all(|source| source.id != *id) {
                 sources.push(ReviewSource {
                     id: id.clone(),
-                    label: source_label(document, id, true),
+                    label: closed_source_label(
+                        id,
+                        self.closed_titles
+                            .iter()
+                            .find(|(known, _)| known == id)
+                            .map(|(_, title)| title.as_str()),
+                    ),
                 });
             }
         }
@@ -661,6 +688,15 @@ fn source_label(document: &Document, id: &SessionId, closed: bool) -> String {
             .get(&id.panel)
             .filter(|panel| !panel.title.is_empty())
             .map_or_else(|| id.panel.as_str().into(), |panel| panel.title.clone());
+    }
+    closed_source_label(id, None)
+}
+
+/// A closed source keeps the panel title recorded with its edits; one without
+/// it falls back to the panel ID and its session.
+fn closed_source_label(id: &SessionId, title: Option<&str>) -> String {
+    if let Some(title) = title.filter(|title| !title.is_empty()) {
+        return format!("{title} (closed)");
     }
     let epoch = id.epoch.as_str().chars().take(8).collect::<String>();
     format!("{} (closed, {epoch}/{})", id.panel.as_str(), id.generation)
@@ -996,6 +1032,83 @@ mod tests {
         assert!(session.collapse_all());
         assert!(session.screen.open.is_empty() && !session.screen.loading);
         assert!(session.in_flight.is_none() && !session.collapse_all());
+    }
+
+    #[test]
+    fn a_closed_source_keeps_the_title_recorded_with_its_edits() {
+        let epoch = EpochId::new("review-titles").unwrap();
+        let source = |panel: &str| SessionId {
+            epoch: epoch.clone(),
+            panel: PanelId::new(panel).unwrap(),
+            generation: 1,
+        };
+        let record = |id, panel: &str, title: Option<&str>| RecordedEdit {
+            id,
+            source: source(panel),
+            provider: AgentProvider::Codex,
+            conversation: "fixture".into(),
+            turn: None,
+            pull_request: None,
+            source_title: title.map(str::to_owned),
+            matching_commit: None,
+            files: vec![EditFile {
+                changed: ChangedFile {
+                    path: FilePath::Utf8("fixture.txt".into()),
+                    previous_path: None,
+                    kind: ChangeKind::Added,
+                },
+                coverage: EditCoverage::Unavailable,
+            }],
+        };
+        let mut session = ReviewSession {
+            epoch: Some(epoch.clone()),
+            ..Default::default()
+        };
+        let page = |revision, records| EditHistoryPage {
+            cursor: EditHistoryCursor {
+                epoch: epoch.clone(),
+                revision,
+            },
+            records,
+            next: None,
+            truncated: false,
+            lines: Vec::new(),
+        };
+        session.install_page(page(
+            2,
+            vec![
+                record(2, "named", Some("Fix checkout races")),
+                record(1, "untitled", None),
+            ],
+        ));
+        fn title(session: &ReviewSession, id: &SessionId) -> Option<String> {
+            session
+                .closed_titles
+                .iter()
+                .find(|(known, _)| known == id)
+                .map(|(_, title)| title.clone())
+        }
+        assert_eq!(
+            closed_source_label(
+                &source("named"),
+                title(&session, &source("named")).as_deref()
+            ),
+            "Fix checkout races (closed)"
+        );
+        assert_eq!(
+            closed_source_label(
+                &source("untitled"),
+                title(&session, &source("untitled")).as_deref()
+            ),
+            "untitled (closed, review-t/1)"
+        );
+
+        // A later page without that source still remembers its title.
+        session.install_page(page(3, vec![record(3, "untitled", None)]));
+        assert_eq!(
+            title(&session, &source("named")).as_deref(),
+            Some("Fix checkout races")
+        );
     }
 
     #[test]
