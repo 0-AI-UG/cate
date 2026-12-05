@@ -326,16 +326,25 @@ mod caller {
     fn native_standalone_serve_is_listed_and_dispatches_without_a_caller() {
         let help = cate(&["help", "serve"]);
         assert!(help.status.success());
-        assert!(stdout(&help).contains("Usage: cate serve <root>"));
+        let help = stdout(&help);
+        assert!(help.contains("Usage: cate serve [OPTIONS] [PATH]"));
+        assert!(help.contains("--connect"));
         assert!(
             stdout(&cate(&["--help"]))
                 .lines()
                 .any(|line| line.trim_start().starts_with("serve "))
         );
         let fixture = Endpoint::new();
-        let result = cate(&["serve", fixture.0.to_str().unwrap()]);
-        assert_eq!(result.status.code(), Some(1));
-        assert!(stderr(&result).contains("workspace launch/sharing"));
+        let executable = fixture.0.join("cate");
+        fs::copy(env!("CARGO_BIN_EXE_cate"), &executable).unwrap();
+        let result = Command::new(executable)
+            .args(["serve", ".", "--connect"])
+            .env_clear()
+            .current_dir(&fixture.0)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(3), "{}", stderr(&result));
+        assert!(stderr(&result).contains("the Cate runtime is not installed next to this cate"));
         assert!(!stderr(&result).contains("CATE_SOCKET"));
     }
 
