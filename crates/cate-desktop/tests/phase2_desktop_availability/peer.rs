@@ -151,13 +151,14 @@ impl AvailabilityPeer {
             .unwrap(),
             runtime::LIFETIME_POLICY => {
                 self.read_attempts += 1;
-                if self.read_attempts == 1 {
+                // Keep the retry error observable until the signed probe has captured it.
+                if !self.root.join("release-lifetime-observation").exists() {
                     latency = Duration::from_millis(450);
                     Reply::Error(RpcError {
                         code: RpcErrorCode::DeadlineExceeded,
                         message: "runtime unreachable".into(),
                     })
-                } else if self.root.join("release-lifetime-observation").exists() {
+                } else {
                     let custom = runtime::LifetimeActivity {
                         agents: false,
                         commands: true,
@@ -170,8 +171,6 @@ impl AvailabilityPeer {
                         self.snapshot.revision += 1;
                     }
                     runtime::LifetimePolicy::reply(&self.snapshot).unwrap()
-                } else {
-                    return None;
                 }
             }
             runtime::SET_LIFETIME_ACTIVITY => {

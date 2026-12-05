@@ -91,8 +91,11 @@ struct AvailabilitySettingsProbe {
             .filter { control($0, role: kAXMenuItemRole, pid: pid) != nil }
         try await press("Finish running work", role: kAXMenuItemRole, pid: pid, until: deadline)
         try await press("Include terminal commands", role: kAXCheckBoxRole, pid: pid, until: deadline)
-        let saving = control(finish, pid: pid, enabled: false)
-        let disabled = saving.map { attribute($0, kAXEnabledAttribute) as? Bool == false } == true
+        let disabled: Bool = try await wait(until: deadline, "saving did not disable After closing") {
+            guard let saving = control(finish, pid: pid, enabled: false),
+                  attribute(saving, kAXEnabledAttribute) as? Bool == false else { return nil }
+            return true
+        }
         let commandsOff: Bool = try await wait(until: deadline, "Include terminal commands did not turn off") {
             control("Include terminal commands", role: kAXCheckBoxRole, pid: pid).flatMap {
                 (attribute($0, kAXValueAttribute) as? NSNumber)?.intValue == 0 ? true : nil
