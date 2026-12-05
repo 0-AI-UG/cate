@@ -45441,8 +45441,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_canvas_store_owner.rs",
-          "test": "canvas_projection_preserves_creation_order_with_reverse_sorted_identifiers",
-          "gap": "canvas-store-creation-order"
+          "test": "canvas_projection_preserves_creation_order_with_reverse_sorted_identifiers"
         },
         {
           "source": {
@@ -51290,8 +51289,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_desktop_panels_review.rs",
-          "test": "review_closed_source_uses_the_terminal_title_after_panel_removal",
-          "gap": "review-closed-source-titles"
+          "test": "review_closed_source_uses_the_terminal_title_after_panel_removal"
         },
         {
           "source": {
@@ -62246,8 +62244,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/phase4_canvas_contract.rs",
-          "test": "automatic_placement_uses_the_most_recent_document_node_with_reverse_sorted_identifiers",
-          "gap": "canvas-store-creation-order"
+          "test": "automatic_placement_uses_the_most_recent_document_node_with_reverse_sorted_identifiers"
         },
         {
           "source": {
