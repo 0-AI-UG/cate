@@ -571,7 +571,7 @@ extension MacOSProbeInput {
 
         let features = try desktopFeatures(workspace: workspace, probe: probe)
 
-        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline)
+        try await addFilesPanel(app: app, pid: pid, until: deadline)
         try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
         // Like legacy FilePreview, the image fits its panel with no toolbar.
         let viewer = try await desktopControl(name, role: kAXImageRole, app: app, pid: pid, until: deadline)
@@ -629,7 +629,7 @@ extension MacOSProbeInput {
 
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true, maximumWait: .seconds(12))
-        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline)
+        try await addFilesPanel(app: app, pid: pid, until: deadline)
         try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
         let preview = try await desktopControl("Close Preview", role: kAXButtonRole, app: app, pid: pid,
                                                until: deadline)

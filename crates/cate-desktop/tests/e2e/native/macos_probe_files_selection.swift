@@ -4,6 +4,25 @@ import Foundation
 
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
+    /// Presses the toolbar's Add Files Panel and takes the placement
+    /// picker's best spot when the Canvas offers one.
+    static func addFilesPanel(app: AXUIElement, pid: Int32, until deadline: ContinuousClock.Instant,
+                              activate: Bool = false, maximumWait: Duration = .seconds(6)) async throws {
+        let button = try await desktopControl("Add Files Panel", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: activate, maximumWait: maximumWait)
+        try press(button.element, until: deadline, name: "Add Files Panel")
+        let position = "Create new files at position 1"
+        let clock = ContinuousClock()
+        let offered = min(deadline, clock.now.advanced(by: .seconds(2)))
+        while clock.now < offered {
+            if let ghost = try unique(in: button.window, pid: pid, role: kAXButtonRole, label: position) {
+                try press(ghost, until: deadline, name: position)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     /// SavePathDialog.test.tsx:93, :124, :133, :158 and :182.
     static func verifySavePathDialog(pid: Int32, workspace: URL) async throws {
         let clock = ContinuousClock()
@@ -20,7 +39,7 @@ extension MacOSProbeInput {
         try FileManager.default.createDirectory(at: workspace.appendingPathComponent("src"),
                                                 withIntermediateDirectories: false)
 
-        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
+        try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("notes.md", app: app, pid: pid, until: deadline)
 
         func filename(_ value: String) async throws -> (window: AXUIElement, element: AXUIElement) {

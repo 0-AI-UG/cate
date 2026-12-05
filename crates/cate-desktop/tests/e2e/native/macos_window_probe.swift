@@ -220,8 +220,7 @@ struct MacOSWindowProbe {
                     let deadline = ContinuousClock().now.advanced(by: .seconds(12))
                     let app = AXUIElementCreateApplication(pid)
                     try MacOSProbeInput.boundMessaging(app)
-                    try await MacOSProbeInput.pressDesktopControl(
-                        "Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
+                    try await MacOSProbeInput.addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
                     try await MacOSProbeInput.verifyFileDrop(
                         pid: pid, report: report, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-canvas-drop" {

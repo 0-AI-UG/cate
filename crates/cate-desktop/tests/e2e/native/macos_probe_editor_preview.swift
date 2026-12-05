@@ -394,7 +394,7 @@ extension MacOSProbeInput {
         let deadline = ContinuousClock().now.advanced(by: .seconds(12))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
+        try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-preview.md", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Close Preview", role: kAXButtonRole, app: app,

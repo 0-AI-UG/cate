@@ -91,7 +91,7 @@ extension MacOSProbeInput {
         }
 
         do {
-            try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
+            try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         } catch {
             try? await MacOSWindowProbe.capture(
                 pid: pid, to: report.appendingPathComponent("files-control-unavailable.png"),
@@ -216,7 +216,7 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(20))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
+        try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl(folder.lastPathComponent, app: app, pid: pid, until: deadline)
         let badges = [(modified, "M", "Modified"), (added, "A", "Added"),
                       (untracked, "U", "Untracked"), (renamed, "R", "Renamed")]
@@ -275,7 +275,7 @@ extension MacOSProbeInput {
         let deadline = ContinuousClock().now.advanced(by: .seconds(keyboardAndRename ? 35 : 20))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
+        try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl(folder.lastPathComponent, app: app, pid: pid, until: deadline)
         let listing = try await desktopControl("Drop files into current folder", role: kAXGroupRole,
                                                app: app, pid: pid, until: deadline)

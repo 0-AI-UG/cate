@@ -91,9 +91,7 @@ extension MacOSProbeInput {
         }
 
         func openFile(_ app: AXUIElement, pid: Int32) async throws {
-            let files = try await desktopControl("Add Files Panel", role: kAXButtonRole, app: app, pid: pid,
-                                                 until: deadline, activate: true, maximumWait: .seconds(12))
-            try press(files.element, until: deadline, name: "Add Files Panel")
+            try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true, maximumWait: .seconds(12))
             try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
             try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
             _ = try await expectText(original, app: app, pid: pid)
@@ -234,7 +232,7 @@ extension MacOSProbeInput {
                 })
         }
 
-        try await pressButton("Add Files Panel")
+        try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         try await pressButton("fixture-folder")
         try await clickFilesRow(names[0], flags: [], app: app, pid: pid, until: deadline)
         let singleWidth = try await widths([texts[0]], name: "editor-first-font.png")[0]
@@ -300,7 +298,7 @@ extension MacOSProbeInput {
         let contents = "<!doctype html><p>private workspace fixture</p>\n"
         let file = workspace.appendingPathComponent("fixture-folder", isDirectory: true).appendingPathComponent(filename)
         try Data(contents.utf8).write(to: file, options: .withoutOverwriting)
-        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
+        try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(filename, app: app, pid: pid, until: deadline)
         let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,

@@ -28,7 +28,7 @@ import Foundation
             switch args[0] {
             case "edit":
                 try await press("Trust Folder", activate: true)
-                try await press("Add Files Panel")
+                try await MacOSProbeInput.addFilesPanel(app: app, pid: pid, until: deadline)
                 try await press("watch-draft.txt")
                 for _ in 0..<3 {
                     let field = try await MacOSProbeInput.desktopControl("File contents", role: kAXTextAreaRole,

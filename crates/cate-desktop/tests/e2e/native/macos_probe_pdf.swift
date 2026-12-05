@@ -43,7 +43,7 @@ extension MacOSProbeInput {
         }
 
         do {
-            try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
+            try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         } catch {
             tracePDFOpenState("Files sidebar", app: app, pid: pid)
             throw error
