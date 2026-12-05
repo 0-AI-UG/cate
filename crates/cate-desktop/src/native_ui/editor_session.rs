@@ -1445,6 +1445,14 @@ impl EditorSession {
             ) if matches!(error.code, RpcErrorCode::Conflict | RpcErrorCode::Gone) => {
                 self.fail("The worktree or file changed. Select it again in Repository.".into());
             }
+            (EditorCommand::PrepareSave(request), Err(EditorFailure::Remote(error)))
+                if error.code == RpcErrorCode::Conflict && request.destination.is_some() =>
+            {
+                // Save As onto a taken path (a folder, or a file another
+                // save reserves) writes nothing.
+                self.capture = self.head.is_some();
+                self.fail("Could not save to that location. Choose another name.".into());
+            }
             (
                 EditorCommand::PrepareSave(_) | EditorCommand::Save(_),
                 Err(EditorFailure::Remote(error)),
@@ -2798,6 +2806,32 @@ mod tests {
             assert_eq!(request.create_parents, create_parents);
             assert!(request.overwrite.is_none());
         }
+    }
+
+    #[test]
+    fn save_as_onto_a_taken_path_shows_an_error() {
+        let (mut editor, _) = conflict();
+        editor.head.as_mut().unwrap().external = None;
+        let source = editor.save_source().unwrap();
+        Arc::make_mut(&mut editor.snapshot).copy_source = Some(source.clone());
+        editor.act(EditorAction::SaveAs {
+            destination: FilePath::Utf8("notes".into()),
+            source,
+            create_parents: false,
+        });
+        let Some(command) = editor.take_save_as() else {
+            panic!("copy did not prepare");
+        };
+        // The runtime refuses a destination that exists, such as a folder.
+        editor.receive(EditorResult {
+            command,
+            outcome: Err(EditorFailure::Remote(RpcError {
+                code: RpcErrorCode::Conflict,
+                message: "file replacement changed".into(),
+            })),
+        });
+        assert!(editor.snapshot.error.is_some());
+        assert!(editor.snapshot.saved_as.is_none());
     }
 
     #[test]
