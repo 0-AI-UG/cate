@@ -34,6 +34,49 @@ use gpui_kit::{
 };
 
 pub(super) const MIN_WIDTH: f32 = 220.0;
+/// Legacy keep-awake flyout hover intent: open after a short rest, close
+/// after a short grace so the pointer can travel into the flyout.
+const FLYOUT_OPEN: std::time::Duration = std::time::Duration::from_millis(140);
+const FLYOUT_CLOSE: std::time::Duration = std::time::Duration::from_millis(180);
+
+/// The keep-awake durations flyout (legacy `KeepAwakeButton`): shown while
+/// the pointer rests on the button or the flyout.
+#[derive(Default)]
+pub(super) struct KeepAwakeFlyout {
+    open: bool,
+    trigger: bool,
+    menu: bool,
+    timer: Option<gpui_kit::Task<()>>,
+}
+
+impl KeepAwakeFlyout {
+    /// Records a hover change; returns the delay before it applies, if any.
+    fn hover(&mut self, menu: bool, hovered: bool) -> Option<std::time::Duration> {
+        if menu {
+            self.menu = hovered;
+        } else {
+            self.trigger = hovered;
+        }
+        match (self.open, self.trigger || self.menu) {
+            (false, true) => Some(FLYOUT_OPEN),
+            (true, false) => Some(FLYOUT_CLOSE),
+            _ => None,
+        }
+    }
+
+    /// Applies the hover after its delay; returns whether it changed.
+    fn settle(&mut self) -> bool {
+        let wanted = self.trigger || self.menu;
+        let changed = self.open != wanted;
+        self.open = wanted;
+        changed
+    }
+
+    /// A pick or a click closes the flyout at once.
+    fn close(&mut self) {
+        *self = Self::default();
+    }
+}
 /// The wordmark's glyphs in the header bar: legacy `CateLogo` is `h-7`
 /// (28 px) with 20 of its 224 viewBox units empty above the glyphs.
 const LOGO_HEIGHT: f32 = 28.0 * 204.0 / 224.0;
@@ -67,6 +110,38 @@ pub(super) struct TreeRow {
     pub kind: PanelKind,
     /// 0 for canvases and window-level panels, 1 for panels on a canvas.
     pub depth: u8,
+}
+
+/// A canvas row's collapse key (legacy `canvasKey`), scoped to its
+/// workspace so two workspaces never share a row's state.
+pub(super) fn canvas_collapse_key(workspace: &DesktopWorkspace, canvas: &PanelId) -> String {
+    format!("{}:canvas:{}", workspace_label(workspace), canvas.as_str())
+}
+
+/// `rows` without the panels of a collapsed canvas, each with its canvas
+/// disclosure: `Some(collapsed)` for a canvas row with panels on it.
+pub(super) fn disclosed_rows(
+    rows: Vec<TreeRow>,
+    collapsed: impl Fn(&PanelId) -> bool,
+) -> Vec<(TreeRow, Option<bool>)> {
+    let mut out: Vec<(TreeRow, Option<bool>)> = Vec::new();
+    let mut hiding = false;
+    for row in rows {
+        if row.depth == 0 {
+            hiding = row.kind == PanelKind::Canvas && collapsed(&row.panel);
+            out.push((row, None));
+            continue;
+        }
+        if let Some((parent, disclosure)) = out.iter_mut().rev().find(|(row, _)| row.depth == 0)
+            && parent.kind == PanelKind::Canvas
+        {
+            *disclosure = Some(hiding);
+        }
+        if !hiding {
+            out.push((row, None));
+        }
+    }
+    out
 }
 
 /// The program in the foreground of a terminal panel, if the runtime said.
@@ -468,8 +543,17 @@ impl WorkspacesView {
                 panel,
             )
         });
-        let row = |row: TreeRow| {
+        let collapsed_keys = self
+            .snapshot
+            .ui_state
+            .as_ref()
+            .map(|state| state.sidebar_tree_collapsed.as_slice())
+            .unwrap_or_default();
+        let collapsed =
+            |panel: &PanelId| collapsed_keys.contains(&canvas_collapse_key(folder, panel));
+        let row = |(row, disclosure): (TreeRow, Option<bool>)| {
             let folder = folder.clone();
+            let toggled = canvas_collapse_key(&folder, &row.panel);
             let panel = row.panel.clone();
             let menu_panel = row.panel.clone();
             // Legacy marked a terminal listening on a port with a faint dot.
@@ -487,7 +571,10 @@ impl WorkspacesView {
                 .h(ui_px(ROW_HEIGHT))
                 .mx(ui_px(6.0))
                 .my(ui_px(2.0))
-                .pl(ui_px(28.0 + 12.0 * f32::from(row.depth)))
+                .pl(ui_px(
+                    28.0 + 12.0 * f32::from(row.depth)
+                        - if disclosure.is_some() { 17.0 } else { 0.0 },
+                ))
                 .pr_2()
                 .flex()
                 .items_center()
@@ -506,6 +593,31 @@ impl WorkspacesView {
                         view.open_sidebar_menu(MenuTarget::Panel(menu_panel.clone()), event, cx)
                     }),
                 )
+                .children(disclosure.map(|collapsed| {
+                    div()
+                        .id("sidebar-canvas-disclosure")
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(if collapsed {
+                            "Expand canvas"
+                        } else {
+                            "Collapse canvas"
+                        })
+                        .aria_expanded(!collapsed)
+                        .flex_none()
+                        .size(ui_px(11.0))
+                        .child(
+                            design::icon(if collapsed {
+                                Glyph::ChevronRight
+                            } else {
+                                Glyph::ChevronDown
+                            })
+                            .size(ui_px(11.0)),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            view.toggle_tree_collapsed(&toggled, cx);
+                        }))
+                }))
                 .child(
                     design::icon(kind_glyph(row.kind))
                         .size(ui_px(11.0))
@@ -534,7 +646,10 @@ impl WorkspacesView {
                 })
                 .into_any_element()
         };
-        let mut rows: Vec<AnyElement> = tree.main.into_iter().map(&row).collect();
+        let mut rows: Vec<AnyElement> = disclosed_rows(tree.main, &collapsed)
+            .into_iter()
+            .map(&row)
+            .collect();
         if !tree.detached.is_empty() {
             rows.push(
                 div()
@@ -547,7 +662,11 @@ impl WorkspacesView {
                     .child("Other windows")
                     .into_any_element(),
             );
-            rows.extend(tree.detached.into_iter().map(&row));
+            rows.extend(
+                disclosed_rows(tree.detached, &collapsed)
+                    .into_iter()
+                    .map(&row),
+            );
         }
         rows
     }
@@ -1004,6 +1123,17 @@ impl WorkspacesView {
         cx.notify();
     }
 
+    /// Collapses or expands a sidebar tree row, persisted in the device's
+    /// shell state.
+    fn toggle_tree_collapsed(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(mut state) = self.snapshot.ui_state.clone() else {
+            return;
+        };
+        state.toggle_collapsed(key);
+        self.request(Request::SaveUiState(state), cx);
+        cx.notify();
+    }
+
     /// The keep-awake toggle (legacy toolbar `KeepAwakeButton`): filled
     /// while the runtime's machine is kept awake, with the time left.
     fn keep_awake_button(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
@@ -1016,18 +1146,99 @@ impl WorkspacesView {
         let on = state.filter(|(mode, _)| *mode != KeepAwake::Off);
         let theme = cx.cate().app.clone();
         let folder = folder.clone();
+        let open = self.keep_awake_flyout.open;
+        let flyout = open.then(|| {
+            let durations = [
+                ("30m", KeepAwake::Timed { seconds: 30 * 60 }),
+                ("1h", KeepAwake::Timed { seconds: 60 * 60 }),
+                ("5h", KeepAwake::Timed { seconds: 300 * 60 }),
+            ]
+            .map(|(label, mode)| (label, format!("Keep awake for {label}"), mode, None));
+            let items = durations
+                .into_iter()
+                .chain([(
+                    "∞",
+                    "Keep awake unlimited".to_owned(),
+                    KeepAwake::UntilStopped,
+                    None,
+                )])
+                .chain(on.map(|_| {
+                    (
+                        "",
+                        "Turn off".to_owned(),
+                        KeepAwake::Off,
+                        Some(Glyph::Power),
+                    )
+                }))
+                .map(|(label, tip, mode, glyph)| {
+                    let folder = folder.clone();
+                    use gpui_kit::component::button::ButtonVariants;
+                    let button = gpui_kit::component::button::Button::new(SharedString::from(
+                        format!("keep-awake-{tip}"),
+                    ))
+                    .ghost()
+                    .small()
+                    .accessibility_label(tip.clone())
+                    .tooltip(tip);
+                    let button = match glyph {
+                        Some(glyph) => button.icon(design::icon(glyph)),
+                        None => button.label(label),
+                    };
+                    bind_button_action(button, cx, move |view, _, cx| {
+                        view.keep_awake_flyout.close();
+                        view.request(
+                            Request::Power {
+                                folder: folder.clone(),
+                                intent: PowerIntent::SetKeepAwake(mode),
+                            },
+                            cx,
+                        )
+                    })
+                });
+            div()
+                .id("keep-awake-flyout")
+                .absolute()
+                .left(ui_px(-8.0))
+                .bottom(gpui_kit::relative(1.0))
+                .pb(ui_px(10.0))
+                .occlude()
+                .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
+                    view.hover_keep_awake(true, *hovered, window, cx)
+                }))
+                .child(
+                    div()
+                        .id("keep-awake-durations")
+                        .role(gpui_kit::Role::Menu)
+                        .aria_label("Keep awake duration")
+                        .flex()
+                        .flex_col_reverse()
+                        .items_center()
+                        .gap_1()
+                        .p_1()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .bg(theme.surface[0])
+                        .children(items),
+                )
+        });
         div()
+            .id("keep-awake-control")
             .relative()
             .flex_none()
+            .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
+                view.hover_keep_awake(false, *hovered, window, cx)
+            }))
             .child(bind_button_action(
                 design::icon_button(
                     "keep-awake",
                     Glyph::Coffee,
                     workspace_power::keep_awake_label(state, now),
                 )
-                .selected(on.is_some()),
+                .selected(on.is_some() || open),
                 cx,
                 move |view, _, cx| {
+                    view.keep_awake_flyout.close();
                     view.request(
                         Request::Power {
                             folder: folder.clone(),
@@ -1053,7 +1264,31 @@ impl WorkspacesView {
                     .whitespace_nowrap()
                     .child(workspace_power::remaining_label(end, now))
             }))
+            .children(flyout)
             .into_any_element()
+    }
+
+    fn hover_keep_awake(
+        &mut self,
+        menu: bool,
+        hovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(delay) = self.keep_awake_flyout.hover(menu, hovered) else {
+            self.keep_awake_flyout.timer = None;
+            return;
+        };
+        let timer = cx.background_executor().timer(delay);
+        self.keep_awake_flyout.timer = Some(cx.spawn_in(window, async move |view, cx| {
+            timer.await;
+            let _ = view.update(cx, |view, cx| {
+                view.keep_awake_flyout.timer = None;
+                if view.keep_awake_flyout.settle() {
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Re-renders the keep-awake countdown every 15 seconds (legacy) while a
@@ -1136,6 +1371,49 @@ impl WorkspacesView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_collapsed_canvas_hides_its_panels_and_keeps_its_disclosure() {
+        let row = |id: &str, kind, depth| TreeRow {
+            panel: PanelId::new(id).unwrap(),
+            title: id.into(),
+            kind,
+            depth,
+        };
+        let rows = || {
+            vec![
+                row("c1", PanelKind::Canvas, 0),
+                row("t1", PanelKind::Terminal, 1),
+                row("c2", PanelKind::Canvas, 0),
+                row("e1", PanelKind::Editor, 0),
+            ]
+        };
+        let shown = |rows: Vec<(TreeRow, Option<bool>)>| -> Vec<(String, Option<bool>)> {
+            rows.into_iter()
+                .map(|(row, disclosure)| (row.panel.as_str().to_owned(), disclosure))
+                .collect()
+        };
+        let c1 = PanelId::new("c1").unwrap();
+        assert_eq!(
+            shown(disclosed_rows(rows(), |_| false)),
+            [
+                ("c1".into(), Some(false)),
+                ("t1".into(), None),
+                ("c2".into(), None),
+                ("e1".into(), None)
+            ]
+        );
+        assert_eq!(
+            shown(disclosed_rows(rows(), |panel| *panel == c1)),
+            [
+                ("c1".into(), Some(true)),
+                ("c2".into(), None),
+                ("e1".into(), None)
+            ]
+        );
+        let workspace = DesktopWorkspace::Local("/w".into());
+        assert_eq!(canvas_collapse_key(&workspace, &c1), "/w:canvas:c1");
+    }
 
     #[test]
     fn the_resize_edge_keeps_the_legacy_bounds() {

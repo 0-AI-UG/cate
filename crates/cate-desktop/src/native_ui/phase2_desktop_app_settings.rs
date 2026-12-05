@@ -87,7 +87,6 @@ fn the_settings_registry_orders_device_pages_before_workspace_pages() {
 }
 
 #[test]
-#[ignore = "gap: settings-welcome-device-pages"]
 fn device_settings_are_still_available_after_leaving_a_workspace() {
     use super::super::palette::{Entry, ShellCommand, Views, sections, welcome_sections};
     use super::DesktopWorkspace;

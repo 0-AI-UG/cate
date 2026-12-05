@@ -226,6 +226,12 @@ impl SettingsPage {
         self.scope() == other.scope() && self.group() == other.group()
     }
 
+    /// Whether this page is saved on this device, so it shows without a
+    /// workspace (on Welcome).
+    pub(super) fn is_device(self) -> bool {
+        self.scope() == Scope::Device
+    }
+
     fn scope(self) -> Scope {
         match self {
             Self::Providers
@@ -378,12 +384,45 @@ impl WorkspacesView {
     /// Shows `page` in the settings overlay of the shown workspace (the
     /// `OpenSettingsPage` route other views dispatch).
     pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
-        if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen {
-            let folder = folder.clone();
-            self.palette = None;
-            self.whats_new_open = false;
-            self.show_settings(&folder, Some(page), cx);
+        let folder = match &self.snapshot.screen {
+            super::Screen::Workspace { folder, .. } => Some(folder.clone()),
+            super::Screen::Welcome if page.is_device() => None,
+            _ => return,
+        };
+        self.palette = None;
+        self.whats_new_open = false;
+        self.show_settings_in(folder.as_ref(), Some(page), cx);
+    }
+
+    /// `show_settings` for the shown workspace, or device settings on
+    /// Welcome when there is none.
+    pub(super) fn show_settings_in(
+        &mut self,
+        folder: Option<&DesktopWorkspace>,
+        target: Option<SettingsPage>,
+        cx: &mut Context<Self>,
+    ) {
+        match folder {
+            Some(folder) => self.show_settings(folder, target, cx),
+            None => self.show_device_settings(target, cx),
         }
+    }
+
+    /// Shows the device page `target` without a workspace, or closes the
+    /// overlay. Workspace pages are not shown here.
+    pub(super) fn show_device_settings(
+        &mut self,
+        target: Option<SettingsPage>,
+        cx: &mut Context<Self>,
+    ) {
+        if target.is_some_and(|page| !page.is_device()) {
+            return;
+        }
+        if target.is_none() {
+            self.settings_search = None;
+        }
+        self.settings_page = target;
+        cx.notify();
     }
 
     /// Shows `target` in the settings overlay, or closes it.
@@ -652,10 +691,37 @@ impl WorkspacesView {
             .into_any_element()
     }
 
+    /// The content of the device page `page` (for Browser, its device part);
+    /// `None` for workspace pages.
+    pub(super) fn device_settings_content(
+        &mut self,
+        page: SettingsPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        Some(match page {
+            SettingsPage::General => self.general_page(cx),
+            SettingsPage::Appearance => self.appearance_page(cx),
+            SettingsPage::Notifications => self.notifications_page(cx),
+            SettingsPage::Updates => self.updates_page(cx),
+            SettingsPage::Editor => Self::editor_page(&mut self.editor_settings_inputs, window, cx),
+            SettingsPage::Browser => self.browser_page(cx),
+            SettingsPage::Shortcuts => self.shortcuts_page(cx),
+            SettingsPage::Canvas => self.canvas_page(cx),
+            SettingsPage::Sidebar => Self::sidebar_page(&mut self.sidebar_settings_inputs, cx),
+            SettingsPage::Providers
+            | SettingsPage::Skills
+            | SettingsPage::SkillSources
+            | SettingsPage::Terminal
+            | SettingsPage::Passwords
+            | SettingsPage::Availability => return None,
+        })
+    }
+
     /// The settings overlay on `page`: grouped navigation beside the page.
     pub(super) fn settings_overlay(
         &self,
-        folder: &DesktopWorkspace,
+        folder: Option<&DesktopWorkspace>,
         page: SettingsPage,
         content: Option<AnyElement>,
         cx: &Context<Self>,
@@ -682,14 +748,18 @@ impl WorkspacesView {
                 )
             }));
         let mut matched = 0;
-        for (scope, title, glyph) in [
+        let workspace_section = folder.map(|folder| {
             (
                 Scope::Workspace,
                 self.snapshot.history.name(folder),
                 Glyph::FolderOpen,
-            ),
-            (Scope::Device, "Device".to_owned(), Glyph::Laptop),
-        ] {
+            )
+        });
+        for (scope, title, glyph) in workspace_section.into_iter().chain([(
+            Scope::Device,
+            "Device".to_owned(),
+            Glyph::Laptop,
+        )]) {
             navigation = navigation.child(
                 div()
                     .h(ui_px(28.0))
@@ -713,7 +783,7 @@ impl WorkspacesView {
                     }
                     NavRow::Page(entry) => entry,
                 };
-                let folder = folder.clone();
+                let folder = folder.cloned();
                 navigation = navigation.child(
                     div().ml_6().child(bind_button_action(
                         Button::new(SharedString::from(format!(
@@ -728,7 +798,7 @@ impl WorkspacesView {
                         .selected(entry == page)
                         .accessibility_label(entry.nav_label()),
                         cx,
-                        move |view, _, cx| view.show_settings(&folder, Some(entry), cx),
+                        move |view, _, cx| view.show_settings_in(folder.as_ref(), Some(entry), cx),
                     )),
                 );
             }
@@ -743,16 +813,16 @@ impl WorkspacesView {
                     .child("No settings match."),
             );
         }
-        let (scope_title, scope_description) = match page.scope() {
+        let (scope_title, scope_description) = match (page.scope(), folder) {
             // Legacy: the name, then where it lives in the description.
-            Scope::Workspace => (
+            (Scope::Workspace, Some(folder)) => (
                 format!("Workspace: {}", self.snapshot.history.name(folder)),
                 format!(
                     "{}. Saved with the workspace. Applies for everyone connected to it.",
                     workspace_label(folder)
                 ),
             ),
-            Scope::Device => (
+            _ => (
                 "This device".to_owned(),
                 "Saved on this computer. Applies to every workspace you open here.".to_owned(),
             ),
@@ -807,12 +877,12 @@ impl WorkspacesView {
                     }))),
             )
             .into_any_element();
-        let folder = folder.clone();
+        let folder = folder.cloned();
         self.overlay(
             "settings-overlay",
             "Settings".into(),
             page.close_label(),
-            move |view, cx| view.show_settings(&folder, None, cx),
+            move |view, cx| view.show_settings_in(folder.as_ref(), None, cx),
             Some(navigation.into_any_element()),
             body,
             cx,
@@ -823,13 +893,13 @@ impl WorkspacesView {
     /// highlighted while one of its pages shows; it opens its first page.
     fn settings_group_row(
         &self,
-        folder: &DesktopWorkspace,
+        folder: Option<&DesktopWorkspace>,
         first: SettingsPage,
         active: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = &cx.cate().app;
-        let folder = folder.clone();
+        let folder = folder.cloned();
         div()
             .id(SharedString::from(format!(
                 "settings-group-{:?}-{}",
@@ -856,9 +926,9 @@ impl WorkspacesView {
                         .hover(|row| row.bg(theme.hover).text_color(theme.text_primary))
                 }
             })
-            .on_click(
-                cx.listener(move |view, _, _, cx| view.show_settings(&folder, Some(first), cx)),
-            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.show_settings_in(folder.as_ref(), Some(first), cx)
+            }))
             .child(design::icon(first.group_glyph()).size(ui_px(15.0)))
             .child(first.group())
             .into_any_element()
@@ -884,17 +954,17 @@ impl WorkspacesView {
         }
         if self.whats_new_open {
             self.whats_new_open = false;
-        } else if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen
-            && shown_page(self.settings_page, self.open_pages()).is_some()
+        } else if let Some(folder) = match &self.snapshot.screen {
+            super::Screen::Workspace { folder, .. } => Some(Some(folder.clone())),
+            super::Screen::Welcome => Some(None),
+            _ => None,
+        } && shown_page(self.settings_page, self.open_pages()).is_some()
         {
             match &self.settings_search {
                 Some(search) if !search.read(cx).value().is_empty() => {
                     search.update(cx, |search, cx| search.set_value("", window, cx));
                 }
-                _ => {
-                    let folder = folder.clone();
-                    self.show_settings(&folder, None, cx);
-                }
+                _ => self.show_settings_in(folder.as_ref(), None, cx),
             }
         } else if !self.clear_sidebar_selection(cx) {
             return;
@@ -949,6 +1019,11 @@ impl WorkspacesView {
                     self.request(Request::RemotePicker, cx)
                 }
                 Entry::Command(ShellCommand::JoinWorkspace) => self.request(Request::ShowJoin, cx),
+                Entry::Command(ShellCommand::Settings(page))
+                    if matches!(self.snapshot.screen, super::Screen::Welcome) =>
+                {
+                    self.show_device_settings(Some(page), cx)
+                }
                 Entry::Workspace { workspace, .. } => self.request(
                     Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
                     cx,
@@ -1109,6 +1184,7 @@ impl WorkspacesView {
         &self,
         heading: Option<&'static str>,
         body: AnyElement,
+        settings: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = &cx.cate().app;
@@ -1159,6 +1235,13 @@ impl WorkspacesView {
                             view.toggle_palette(window, cx)
                         }),
                     )
+                    .on_action(cx.listener(|view, _: &palette::OpenSettings, _, cx| {
+                        let page = settings_shortcut_page(view.settings_page, view.open_pages());
+                        view.show_device_settings(Some(page), cx);
+                    }))
+                    .on_action(cx.listener(|view, action: &OpenSettingsPage, _, cx| {
+                        view.open_settings(action.0, cx)
+                    }))
             })
             .bg(theme.canvas)
             .text_color(theme.text_primary)
@@ -1210,6 +1293,7 @@ impl WorkspacesView {
                             .children(whats_new_link),
                     ),
             )
+            .children(settings)
             .children(whats_new)
             .children(palette)
             .into_any_element()

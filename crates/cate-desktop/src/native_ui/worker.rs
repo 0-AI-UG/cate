@@ -972,6 +972,9 @@ struct DriveState {
     presence_attachment: u64,
     browser_updates: Option<mpsc::Sender<BrowserUpdate>>,
     handoff: Option<(DesktopWorkspace, FileHandoff)>,
+    /// A folder Open requested while a workspace was shown: it opens once
+    /// that workspace has left.
+    next_open: Option<PathBuf>,
     /// The app theme's terminal colors for new shells.
     terminal_palette: Option<watch::Receiver<LaunchPalette>>,
 }
@@ -1207,6 +1210,11 @@ impl Owner {
                     break;
                 }
                 (folder, WorkspaceOpen::Folder(Some(proof)))
+            } else if let Some(folder) = drive_state.next_open.take() {
+                if *self.closing.borrow() {
+                    break;
+                }
+                (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
             } else {
                 let incoming = tokio::select! {
                     biased;
@@ -1413,6 +1421,17 @@ impl Owner {
                         continue;
                     }
                     Request::SavedWorkspace(workspace, action) => {
+                        // Legacy `closeWorkspaces`: closing the shown (failed)
+                        // workspace shows its nearest listed neighbour.
+                        let successor = (matches!(action, SavedWorkspaceAction::Close)
+                            && failed_open.as_ref() == Some(&workspace))
+                        .then(|| {
+                            super::sidebar_menu::next_after_close(
+                                &self.updates.borrow().history.listed,
+                                &workspace,
+                            )
+                        })
+                        .flatten();
                         let history = workspaces.history();
                         let result = match action {
                             SavedWorkspaceAction::Close => history.close(&workspace).await,
@@ -1427,8 +1446,13 @@ impl Owner {
                             (Ok(false), Ok(())) => Some("The saved workspace list changed.".into()),
                             (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
                         };
-                        self.show(Screen::Welcome, notice);
-                        continue;
+                        match successor {
+                            Some(next) if notice.is_none() => (next, WorkspaceOpen::Saved),
+                            _ => {
+                                self.show(Screen::Welcome, notice);
+                                continue;
+                            }
+                        }
                     }
                     _ => continue,
                 }
@@ -1504,6 +1528,7 @@ impl Owner {
                 },
                 Err(error) => {
                     drive_state.handoff = None;
+                    drive_state.next_open = None;
                     if let Some((folder, stopped)) = &stopped_workspace {
                         self.show(
                             Screen::RuntimeStopped {
@@ -1518,12 +1543,29 @@ impl Owner {
                         .get_ref()
                         .and_then(|cause| cause.downcast_ref::<OpenFailure>())
                     {
+                        // Legacy: an opened folder is listed before it
+                        // connects, so a refused nested folder keeps its row
+                        // (and its card) until it is closed.
+                        let list_notice = if matches!(
+                            failure.problem,
+                            cate_desktop::ConnectionProblem::Overlap { .. }
+                        ) {
+                            workspaces
+                                .history()
+                                .remember_refused(opened.clone())
+                                .await
+                                .and(self.refresh_history(workspaces).await)
+                                .err()
+                                .map(|error| format!("Reading workspace history: {error}"))
+                        } else {
+                            None
+                        };
                         self.show(
                             Screen::OpeningFailed {
                                 folder: opened.clone(),
                                 problem: Box::new(failure.problem.clone()),
                             },
-                            failure.notice.clone(),
+                            failure.notice.clone().or(list_notice),
                         );
                         failed_open = Some(opened);
                     } else if recovery_held_elsewhere(&error) {
@@ -1537,7 +1579,7 @@ impl Owner {
                     stopped_workspace
                 }
                 Ok(None) => {
-                    if drive_state.handoff.is_none() {
+                    if drive_state.handoff.is_none() && drive_state.next_open.is_none() {
                         self.show(Screen::Welcome, direct_history_notice);
                     }
                     None
@@ -1817,6 +1859,7 @@ impl Owner {
             presence_attachment,
             browser_updates,
             handoff,
+            next_open,
             terminal_palette,
         } = state;
         let folder = connection.location();
@@ -3283,6 +3326,21 @@ impl Owner {
                         &demand,
                     );
                     browser_pages.pdf_action(current, demand, action);
+                }
+                // Another folder opened while this one shows: this one
+                // leaves, then the folder opens in the window.
+                Some(Request::Open(path)) => {
+                    if DesktopWorkspace::Local(path.clone()) == folder {
+                        continue;
+                    }
+                    if let Some(client) = connection.client_mut() {
+                        if !files.leave_workspace(client).await {
+                            continue;
+                        }
+                        browser.close(client);
+                    }
+                    *next_open = Some(path);
+                    return Ok(None);
                 }
                 Some(Request::RetryConnection(requested)) if requested == folder => {
                     if let Some(client) = connection.client_mut()

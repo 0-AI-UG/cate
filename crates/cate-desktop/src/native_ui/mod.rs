@@ -470,6 +470,7 @@ struct WorkspacesView {
     snooze_wake: Option<(i64, Task<()>)>,
     /// Re-renders the keep-awake countdown while a timed request runs.
     keep_awake_wake: Option<Task<()>>,
+    keep_awake_flyout: sidebar::KeepAwakeFlyout,
     /// Terminals seen running a program in the shown workspace.
     ran_terminals: Vec<cate_model::PanelId>,
     /// The running agent threads whose conversations the worker watches.
@@ -782,6 +783,7 @@ impl WorkspacesView {
             snoozed_threads_open: false,
             snooze_wake: None,
             keep_awake_wake: None,
+            keep_awake_flyout: Default::default(),
             ran_terminals: Vec::new(),
             watched_threads: Vec::new(),
             usage_price_editor: None,
@@ -1904,6 +1906,10 @@ impl Render for WorkspacesView {
         self.watch_running_threads(cx);
         self.wake_snoozed_threads(cx);
         self.wake_keep_awake(cx);
+        let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
+            Some(page) => self.device_settings_content(page, window, cx),
+            None => None,
+        };
         let sidebar_translucent = sidebar_settings::sync_window_background(
             matches!(self.snapshot.screen, Screen::Workspace { .. }) && !self.sidebar_hidden,
             &mut self.sidebar_translucent,
@@ -2023,21 +2029,11 @@ impl Render for WorkspacesView {
                     shell::SettingsPage::Providers => {
                         Some(agent_settings::render(&self.snapshot.agents, folder, cx))
                     }
-                    shell::SettingsPage::Canvas => Some(self.canvas_page(cx)),
-                    shell::SettingsPage::General => Some(self.general_page(cx)),
-                    shell::SettingsPage::Appearance => Some(self.appearance_page(cx)),
-                    shell::SettingsPage::Notifications => Some(self.notifications_page(cx)),
-                    shell::SettingsPage::Updates => Some(self.updates_page(cx)),
-                    shell::SettingsPage::Editor => Some(Self::editor_page(
-                        &mut self.editor_settings_inputs,
-                        window,
-                        cx,
-                    )),
                     shell::SettingsPage::Browser => Some(
                         div()
                             .flex()
                             .flex_col()
-                            .child(self.browser_page(cx))
+                            .children(device_settings)
                             .child(workspace_settings::render_browser(
                                 workspace_settings,
                                 folder,
@@ -2047,10 +2043,14 @@ impl Render for WorkspacesView {
                             ))
                             .into_any_element(),
                     ),
-                    shell::SettingsPage::Shortcuts => Some(self.shortcuts_page(cx)),
-                    shell::SettingsPage::Sidebar => {
-                        Some(Self::sidebar_page(&mut self.sidebar_settings_inputs, cx))
-                    }
+                    shell::SettingsPage::Canvas
+                    | shell::SettingsPage::General
+                    | shell::SettingsPage::Appearance
+                    | shell::SettingsPage::Notifications
+                    | shell::SettingsPage::Updates
+                    | shell::SettingsPage::Editor
+                    | shell::SettingsPage::Shortcuts
+                    | shell::SettingsPage::Sidebar => device_settings,
                 },
             };
             agent_settings::watch(
@@ -2077,7 +2077,7 @@ impl Render for WorkspacesView {
                 );
             }
             let overlay = if let Some(page) = settings_page {
-                Some(self.settings_overlay(folder, page, settings_content, cx))
+                Some(self.settings_overlay(Some(folder), page, settings_content, cx))
             } else if let Some(panel) =
                 workspace_share::render(&mut self.share_inputs, share, folder, window, cx)
             {
@@ -2491,6 +2491,14 @@ impl Render for WorkspacesView {
             Screen::OpeningFailed { folder, problem } => {
                 let view = connection_problem::describe(problem);
                 let retry = folder.clone();
+                let closing = folder.clone();
+                // Legacy nested refusal remedies: open the running workspace,
+                // try again, or close this one.
+                let running = match problem.as_ref() {
+                    cate_desktop::ConnectionProblem::Overlap { active, .. } => Some(active.clone()),
+                    _ => None,
+                };
+                let nested = running.is_some();
                 let lines = std::iter::once(view.message.to_owned())
                     .chain(view.versions.into_iter().flatten())
                     .chain(view.detail)
@@ -2514,14 +2522,48 @@ impl Render for WorkspacesView {
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .gap_2()
+                                .children(running.map(|running| {
+                                    let name = running.file_name().map_or_else(
+                                        || running.display().to_string(),
+                                        |name| name.to_string_lossy().into_owned(),
+                                    );
+                                    bind_button_action(
+                                        Button::new("open-running-workspace")
+                                            .label(format!("Open {name}"))
+                                            .primary(),
+                                        cx,
+                                        move |view, _, cx| {
+                                            view.request(Request::Open(running.clone()), cx)
+                                        },
+                                    )
+                                }))
                                 .child(bind_button_action(
-                                    Button::new("retry-workspace-open").label("Retry").primary(),
+                                    Button::new("retry-workspace-open")
+                                        .label("Retry")
+                                        .when(!nested, |button| button.primary()),
                                     cx,
                                     move |view, _, cx| {
                                         view.request(Request::RetryOpen(retry.clone()), cx)
                                     },
                                 ))
+                                .when(nested, |actions| {
+                                    actions.child(bind_button_action(
+                                        Button::new("close-refused-workspace")
+                                            .label("Close Workspace"),
+                                        cx,
+                                        move |view, _, cx| {
+                                            view.request(
+                                                Request::SavedWorkspace(
+                                                    closing.clone(),
+                                                    worker::SavedWorkspaceAction::Close,
+                                                ),
+                                                cx,
+                                            )
+                                        },
+                                    ))
+                                })
                                 .child(self.back_button(cx)),
                         )
                         .into_any_element(),
@@ -2621,7 +2663,14 @@ impl Render for WorkspacesView {
             Screen::Workspace { .. } => unreachable!(),
             Screen::Unavailable => (Some("Desktop Setup"), div().into_any_element()),
         };
-        self.screen_frame(heading, body, cx)
+        // Device settings stay available on Welcome.
+        let settings = match (&self.snapshot.screen, self.settings_page) {
+            (Screen::Welcome, Some(page)) if page.is_device() => {
+                Some(self.settings_overlay(None, page, device_settings, cx))
+            }
+            _ => None,
+        };
+        self.screen_frame(heading, body, settings, cx)
     }
 }
 

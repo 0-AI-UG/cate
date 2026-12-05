@@ -53,6 +53,19 @@ const MAX_COLLAPSED: usize = 256;
 const MAX_COLLAPSED_KEY: usize = 256;
 
 impl DesktopUiState {
+    /// Collapses or expands the sidebar tree row `key` (legacy
+    /// `toggleCollapsed`); the oldest keys give way at the stored limit.
+    pub fn toggle_collapsed(&mut self, key: &str) {
+        let keys = &mut self.sidebar_tree_collapsed;
+        if let Some(index) = keys.iter().position(|shown| shown == key) {
+            keys.remove(index);
+        } else {
+            keys.push(key.to_owned());
+            let excess = keys.len().saturating_sub(MAX_COLLAPSED);
+            keys.drain(..excess);
+        }
+    }
+
     pub fn valid(&self) -> bool {
         self.sidebar_width
             .is_none_or(|width| width.is_finite() && (0.0..=4096.0).contains(&width))
@@ -124,6 +137,21 @@ mod tests {
     use super::*;
     use cate_test_support::TestRun;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn toggling_a_tree_row_adds_or_removes_its_key_within_the_limit() {
+        let mut state = DesktopUiState::default();
+        state.toggle_collapsed("w:canvas:a");
+        state.toggle_collapsed("w:canvas:b");
+        state.toggle_collapsed("w:canvas:a");
+        assert_eq!(state.sidebar_tree_collapsed, ["w:canvas:b"]);
+        for index in 0..MAX_COLLAPSED {
+            state.toggle_collapsed(&format!("w:canvas:{index}"));
+        }
+        assert_eq!(state.sidebar_tree_collapsed.len(), MAX_COLLAPSED);
+        assert_eq!(state.sidebar_tree_collapsed[0], "w:canvas:0");
+        assert!(state.valid());
+    }
 
     #[test]
     fn ui_state_persists_privately_and_preserves_corrupt_state() {

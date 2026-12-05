@@ -424,6 +424,19 @@ impl DeviceWorkspaceHistory {
             .await
     }
 
+    /// Lists a local folder whose open was refused because it overlaps a
+    /// running workspace (legacy: an opened folder is listed before it
+    /// connects), so its connection card stays until it is closed.
+    pub async fn remember_refused(&self, workspace: DesktopWorkspace) -> io::Result<bool> {
+        if !matches!(workspace, DesktopWorkspace::Local(_)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "only a local folder can be refused for overlap",
+            ));
+        }
+        self.remember_open(workspace).await
+    }
+
     pub(super) async fn remember_saved_open(
         &self,
         workspace: DesktopWorkspace,

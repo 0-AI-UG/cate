@@ -36,6 +36,10 @@ pub(super) enum PowerIntent {
     /// status, then turns a manual request off or keeps the machine awake
     /// until the runtime stops, whether or not the popover is open.
     ToggleKeepAwake,
+    /// The keep-awake flyout (legacy `KeepAwakeButton` durations): reads
+    /// the current status, then requests `mode`, with or without the
+    /// popover open.
+    SetKeepAwake(KeepAwake),
     Change(PowerChange),
     Lifetime(LifetimeIntent),
 }
@@ -51,6 +55,8 @@ pub(super) struct WorkspacePower {
     screen: PowerScreen,
     retry: Option<Instant>,
     toggle: KeepAwakeToggle,
+    /// The mode the flyout requested; `None` toggles (the shortcut).
+    target: Option<KeepAwake>,
 }
 
 /// Progress of a keep-awake toggle requested by the shortcut.
@@ -98,9 +104,13 @@ impl WorkspacePower {
                     client.cancel_power_observation();
                 }
             }
-            PowerIntent::ToggleKeepAwake => {
+            PowerIntent::ToggleKeepAwake | PowerIntent::SetKeepAwake(_) => {
                 if self.toggle == KeepAwakeToggle::Idle {
                     self.toggle = KeepAwakeToggle::Requested;
+                    self.target = match intent {
+                        PowerIntent::SetKeepAwake(mode) => Some(mode),
+                        _ => None,
+                    };
                 }
                 self.reconcile(client);
             }
@@ -161,7 +171,13 @@ impl WorkspacePower {
             }
             if self.toggle == KeepAwakeToggle::Requested {
                 // A known status changes at once; otherwise read it first.
-                match self.screen.snapshot.as_deref().map(toggled) {
+                let target = self.target;
+                match self
+                    .screen
+                    .snapshot
+                    .as_deref()
+                    .map(|snapshot| requested(snapshot, target))
+                {
                     Some(Some(change)) if client.change_power(&change) => {
                         self.toggle = KeepAwakeToggle::Changing;
                     }
@@ -213,7 +229,11 @@ impl WorkspacePower {
         }
         if self.toggle == KeepAwakeToggle::Requested
             && !self.screen.updating
-            && let Some(change) = self.screen.snapshot.as_deref().and_then(toggled)
+            && let Some(change) = self
+                .screen
+                .snapshot
+                .as_deref()
+                .and_then(|snapshot| requested(snapshot, self.target))
         {
             self.toggle = KeepAwakeToggle::Idle;
             if self.screen.accepts(&change) && client.change_power(&change) {
@@ -237,6 +257,26 @@ fn confirmed_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochI
         .core()
         .projection()
         .map(|p| &p.confirmed().epoch)
+}
+
+/// The change a keep-awake request makes: to `target`, or toggled. A
+/// request for the mode already running changes nothing, except a timed one,
+/// which restarts its timer.
+fn requested(snapshot: &PowerSnapshot, target: Option<KeepAwake>) -> Option<PowerChange> {
+    match target {
+        None => toggled(snapshot),
+        Some(mode)
+            if snapshot.supported
+                && (snapshot.mode != mode || matches!(mode, KeepAwake::Timed { .. })) =>
+        {
+            Some(PowerChange {
+                epoch: snapshot.epoch.clone(),
+                expected_revision: snapshot.revision,
+                mode,
+            })
+        }
+        Some(_) => None,
+    }
 }
 
 /// Legacy `toggleKeepAwake`: any manual request turns off, otherwise the
@@ -480,6 +520,32 @@ mod tests {
         }
         snapshot.supported = false;
         assert!(toggled(&snapshot).is_none());
+    }
+
+    #[test]
+    fn the_flyout_requests_its_duration_and_restarts_a_running_timer() {
+        let mut snapshot = PowerSnapshot {
+            epoch: EpochId::new("workspace-power-flyout").unwrap(),
+            revision: 4,
+            supported: true,
+            mode: KeepAwake::Off,
+            expires_at_ms: None,
+            automatic: true,
+        };
+        let half_hour = KeepAwake::Timed { seconds: 1_800 };
+        let change = requested(&snapshot, Some(half_hour)).unwrap();
+        assert_eq!((change.mode, change.expected_revision), (half_hour, 4));
+        assert!(requested(&snapshot, Some(KeepAwake::Off)).is_none());
+        snapshot.mode = half_hour;
+        assert_eq!(
+            requested(&snapshot, Some(half_hour)).unwrap().mode,
+            half_hour
+        );
+        snapshot.mode = KeepAwake::UntilStopped;
+        assert!(requested(&snapshot, Some(KeepAwake::UntilStopped)).is_none());
+        assert_eq!(requested(&snapshot, None).unwrap().mode, KeepAwake::Off);
+        snapshot.supported = false;
+        assert!(requested(&snapshot, Some(half_hour)).is_none());
     }
 
     #[tokio::test]

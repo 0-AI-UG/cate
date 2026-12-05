@@ -184,7 +184,6 @@ fn message(refusal: &Snapshot) -> String {
 }
 
 #[tokio::test]
-#[ignore = "gap: nested-workspace-inner-entry-and-switch"]
 async fn an_inner_workspace_explains_the_active_parent_and_stays_listed_when_switching_back() {
     let run = request_overlap(false).await;
     assert!(
@@ -209,7 +208,6 @@ async fn an_inner_workspace_explains_the_active_parent_and_stays_listed_when_swi
 }
 
 #[tokio::test]
-#[ignore = "gap: nested-workspace-enclosing-entry-and-close"]
 async fn an_enclosing_workspace_can_be_closed_without_removing_the_active_child() {
     let run = request_overlap(true).await;
     let expected = format!(

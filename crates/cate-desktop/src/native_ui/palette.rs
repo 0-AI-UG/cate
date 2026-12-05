@@ -632,11 +632,19 @@ pub(super) fn welcome_sections(
     listed: &[DesktopWorkspace],
     recent: &[DesktopWorkspace],
 ) -> Vec<(&'static str, Vec<Entry>)> {
-    let commands = [
+    // Ways in, then the device settings, which need no workspace.
+    let mut commands = vec![
         ShellCommand::OpenFolder,
         ShellCommand::OpenSshWorkspace,
         ShellCommand::JoinWorkspace,
+        ShellCommand::Settings(SettingsPage::Appearance),
     ];
+    commands.extend(
+        SettingsPage::ALL
+            .into_iter()
+            .filter(|page| page.is_device() && *page != SettingsPage::Appearance)
+            .map(ShellCommand::Settings),
+    );
     let workspaces: Vec<_> = listed
         .iter()
         .chain(
@@ -650,7 +658,10 @@ pub(super) fn welcome_sections(
         })
         .collect();
     [
-        ("Commands", commands.map(Entry::Command).to_vec()),
+        (
+            "Commands",
+            commands.into_iter().map(Entry::Command).collect(),
+        ),
         ("Workspaces", workspaces),
     ]
     .into_iter()
@@ -1136,7 +1147,15 @@ mod tests {
     #[test]
     fn the_welcome_palette_lists_ways_in_then_open_and_recent_workspaces() {
         let sections = welcome_sections(&[local("/w/a")], &[local("/w/a"), local("/w/b")]);
-        assert_eq!(sections[0].1.len(), 3);
+        assert_eq!(
+            sections[0].1[..4],
+            [
+                Entry::Command(ShellCommand::OpenFolder),
+                Entry::Command(ShellCommand::OpenSshWorkspace),
+                Entry::Command(ShellCommand::JoinWorkspace),
+                Entry::Command(ShellCommand::Settings(SettingsPage::Appearance)),
+            ]
+        );
         assert_eq!(
             sections[1].1,
             [
