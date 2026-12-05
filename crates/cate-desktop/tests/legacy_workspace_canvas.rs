@@ -282,8 +282,8 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
             rect: bounds,
         },
     };
-    // The source declaration measures the port including its 12-unit
-    // clearance from the panel boundary. These are its exact chosen rects.
+    // Supply the rectangles and sides chosen by the legacy planner.
+    // This checks the native projection of those explicit placements.
     for (side, target_x, obstacle, width) in [
         (Side::Left, 312.0, false, 800.0),
         (Side::Right, 188.0, true, 800.0),
@@ -338,7 +338,15 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
         };
         assert_eq!(projected.relation.to_side, Some(side));
         assert_eq!(projected.curve.start, point(112.0, 300.0));
-        assert_eq!(projected.curve.segments[1][2], point(300.0, 300.0));
+        let endpoint = projected.curve.segments[1][2];
+        let approach = projected.curve.segments[1][1];
+        assert_eq!(endpoint, point(300.0, 300.0));
+        assert_eq!(approach.y, endpoint.y);
+        match side {
+            Side::Left => assert!(approach.x < endpoint.x),
+            Side::Right => assert!(approach.x > endpoint.x),
+            _ => unreachable!("fixture has horizontal target ports"),
+        }
     }
 }
 
