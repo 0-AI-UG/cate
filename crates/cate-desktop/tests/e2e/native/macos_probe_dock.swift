@@ -901,10 +901,20 @@ extension MacOSProbeInput {
             }
             trace("closing the detached \(kind) asked about one panel; Cancel preserved its native window and document placement")
         }
-        guard let restore = try unique(in: detached, pid: pid, role: kAXButtonRole, label: "Move to Main Window") else {
-            throw ProbeError("the detached window did not mount Move to Main Window")
+        // Legacy returns a detached panel by dragging its tab back: release it
+        // after the main window's last tab so the stack order is restored.
+        _ = AXUIElementPerformAction(detached, kAXRaiseAction as CFString)
+        let _: Bool = try await waitFor(until: deadline, failure: "the detached window did not take focus for the return drag") {
+            focusedWindow(app, pid: pid).map { CFEqual($0, detached) } == true ? true : nil
         }
-        try press(restore, until: deadline, name: "Move to Main Window")
+        guard let returning = try dockTabs(in: detached).first, let grabbed = screenBounds(returning),
+              let last = try dockTabs(in: main).last, let lastBounds = screenBounds(last),
+              let mainFrame = screenBounds(main), mainFrame.contains(CGPoint(x: lastBounds.maxX + 24, y: lastBounds.midY)) else {
+            throw ProbeError("the return drag needs the detached tab and room after the main window's last tab")
+        }
+        try await dragDockLayout(app: app, window: detached, pid: pid,
+                                 from: CGPoint(x: grabbed.midX, y: grabbed.midY),
+                                 to: CGPoint(x: lastBounds.maxX + 24, y: lastBounds.midY), releaseWindow: main)
         let _: Bool = try await waitFor(until: deadline, failure: "returning the last panel did not restore the main dock and close its native detached window") {
             guard try recorded() == original, try dockTabs(in: main).count == 2 else { return nil }
             return Set(ownedWindowIDs(pid: pid)) == oldWindows ? true : nil

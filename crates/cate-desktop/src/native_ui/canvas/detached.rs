@@ -206,8 +206,8 @@ impl WorkspaceCanvas {
             .inset_0()
             .child(self.detached_drag_capture(cx));
         for frame in &frames.stacks {
-            let controls = self.return_to_main_control(frame.stack, frame.panels, cx);
-            root = root.child(self.render_stack(DockOwner::Detached, frame, &bodies, controls, cx));
+            root =
+                root.child(self.render_stack(DockOwner::Detached, frame, &bodies, Vec::new(), cx));
         }
         for handle in &frames.handles {
             root = root.child(self.render_divider(None, handle, false, cx));
@@ -243,63 +243,6 @@ impl WorkspaceCanvas {
         .absolute()
         .inset_0()
         .into_any_element()
-    }
-
-    fn return_to_main_control(
-        &self,
-        stack: &DockId,
-        panels: &[PanelId],
-        cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
-        let Some(panel) = self.active_tab(stack, panels).cloned() else {
-            return Vec::new();
-        };
-        if self.editable_epoch().is_none() {
-            return Vec::new();
-        }
-        vec![
-            div()
-                .id(format!("detached-return-{}", stack.as_str()))
-                .role(gpui_kit::Role::Button)
-                .aria_label("Move to Main Window")
-                .flex_none()
-                .px_1()
-                .rounded_md()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .cursor_pointer()
-                .hover(|button| button.opacity(0.7))
-                .child("⇱")
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.move_to_main_window(&panel, cx);
-                }))
-                .into_any_element(),
-        ]
-    }
-
-    fn move_to_main_window(&mut self, panel: &PanelId, cx: &mut Context<Self>) {
-        let Some(epoch) = self.editable_epoch().cloned() else {
-            return;
-        };
-        let target = match self.main_dock() {
-            Some(dock) => {
-                let (stack, panels) = first_stack(dock);
-                PlacementTarget::Tab {
-                    stack: stack.clone(),
-                    index: panels.len(),
-                }
-            }
-            None => match fresh_stack() {
-                Some(stack) => PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack,
-                },
-                None => return,
-            },
-        };
-        self.send_move(epoch, panel, target);
-        cx.notify();
     }
 
     /// Detaches a dragged panel into a new window at a screen point.
@@ -443,13 +386,6 @@ fn window_panel_count(document: &Document, id: &WindowId) -> usize {
         }
     }
     count
-}
-
-fn first_stack(dock: &cate_model::Dock) -> (&DockId, &[PanelId]) {
-    match dock {
-        cate_model::Dock::Stack { id, panels } => (id, panels),
-        cate_model::Dock::Split { children, .. } => first_stack(&children[0]),
-    }
 }
 
 /// `bounds` (relative to its display) moved inside that display and shrunk

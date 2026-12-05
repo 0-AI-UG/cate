@@ -188,9 +188,6 @@ impl WorkspaceCanvas {
             TabMenuItem::SplitRight => {
                 place().is_some_and(|place| self.stack_can_split(&place.stack, Axis::Horizontal))
             }
-            TabMenuItem::SplitDown => {
-                place().is_some_and(|place| self.stack_can_split(&place.stack, Axis::Vertical))
-            }
             _ => true,
         }
     }
@@ -258,8 +255,7 @@ impl WorkspaceCanvas {
                     .unwrap_or_default();
                 self.close_tabs(&selected, window, cx);
             }
-            TabMenuItem::SplitRight => self.split_tab(panel, Axis::Horizontal),
-            TabMenuItem::SplitDown => self.split_tab(panel, Axis::Vertical),
+            TabMenuItem::SplitRight => self.split_tab(panel),
             TabMenuItem::MoveIntoDock => self.move_into_dock(panel, cx),
             TabMenuItem::MoveToWindow => {
                 let Some(record) = self.document.panels.get(panel) else {
@@ -358,12 +354,12 @@ impl WorkspaceCanvas {
 
     /// The surface picker beside the tab's stack, in the tab's checkout,
     /// as legacy Split Right opens its placeholder.
-    fn split_tab(&mut self, panel: &PanelId, axis: Axis) {
+    fn split_tab(&mut self, panel: &PanelId) {
         if self.editable_epoch().is_none() {
             return;
         }
         if let Some(place) = self.tab_place(panel) {
-            self.split_with_surface(&place.stack, axis, panel);
+            self.split_with_surface(&place.stack, Axis::Horizontal, panel);
         }
     }
 
@@ -975,7 +971,7 @@ fn menu_groups(tab: TabContext) -> Vec<Vec<TabMenuItem>> {
     groups.push(close);
     let mut layout = Vec::new();
     if tab.placed {
-        layout.extend([SplitRight, SplitDown]);
+        layout.push(SplitRight);
     }
     if tab.on_canvas && tab.dock_beside_canvas {
         layout.push(MoveIntoDock);
@@ -1043,7 +1039,6 @@ pub(super) enum TabMenuItem {
     CloseAll,
     CloseSelection,
     SplitRight,
-    SplitDown,
     MoveIntoDock,
     MoveToWindow,
 }
@@ -1058,7 +1053,6 @@ impl TabMenuItem {
             Self::CloseRight => "Close to the Right",
             Self::CloseAll | Self::CloseSelection => "Close All",
             Self::SplitRight => "Split Right",
-            Self::SplitDown => "Split Down",
             Self::MoveIntoDock => "Move into Dock",
             Self::MoveToWindow => "Move into New Window",
         }
@@ -1074,7 +1068,6 @@ impl TabMenuItem {
             Self::CloseAll => "tab-menu-close-all",
             Self::CloseSelection => "tab-menu-close-selection",
             Self::SplitRight => "tab-menu-split-right",
-            Self::SplitDown => "tab-menu-split-down",
             Self::MoveIntoDock => "tab-menu-move-dock",
             Self::MoveToWindow => "tab-menu-move-window",
         }
@@ -1155,7 +1148,7 @@ mod tests {
                 vec![FitTerminal],
                 vec![Rename],
                 vec![Close, CloseOthers, CloseRight, CloseAll],
-                vec![SplitRight, SplitDown, MoveToWindow],
+                vec![SplitRight, MoveToWindow],
             ]
         );
         // On a canvas: no Close All, and Move into Dock while the window docks
@@ -1169,7 +1162,7 @@ mod tests {
             vec![
                 vec![Rename],
                 vec![Close, CloseOthers, CloseRight],
-                vec![SplitRight, SplitDown, MoveIntoDock, MoveToWindow],
+                vec![SplitRight, MoveIntoDock, MoveToWindow],
             ]
         );
         assert!(
@@ -1186,7 +1179,7 @@ mod tests {
             vec![
                 vec![Rename],
                 vec![Close, CloseOthers, CloseRight, CloseAll],
-                vec![SplitRight, SplitDown],
+                vec![SplitRight],
             ]
         );
         // Several selected nodes collapse every menu to one Close All.
