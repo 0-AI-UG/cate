@@ -63,7 +63,7 @@ async fn both_native_review_sessions_settle_without_a_git_repository() {
     stop_engine(runtime).await;
 }
 
-fn git(root: &Path, args: &[&str]) -> String {
+pub(super) fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("/usr/bin/git")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")

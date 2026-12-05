@@ -139,8 +139,25 @@ async fn settle_review(
 #[tokio::test]
 #[ignore = "gap: shared-review-filter-restored-after-undo"]
 async fn undoing_a_shared_review_close_restores_its_selected_source_to_both_clients() {
+    review_source_survives_close(ReviewRestore::LayoutUndo).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: shared-review-filter-lost-on-document-reopen"]
+async fn recreating_a_shared_review_from_its_record_restores_the_selected_source() {
+    review_source_survives_close(ReviewRestore::DocumentInverse).await;
+}
+
+enum ReviewRestore {
+    LayoutUndo,
+    DocumentInverse,
+}
+
+async fn review_source_survives_close(restore: ReviewRestore) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let paths = workspace(&fixture);
+    phase2_shared_review_access::git(paths.workspace(), &["init", "-b", "main"]);
+    fs::write(paths.workspace().join("a.txt"), b"one\n").unwrap();
     let runtime = start_engine(&fixture, &paths).await;
 
     let mut a = open(&paths, "review-close-a", 93, true).await;
@@ -174,7 +191,10 @@ async fn undoing_a_shared_review_close_restores_its_selected_source_to_both_clie
                 terminal.clone(),
                 PanelKind::Terminal,
                 "Keep me",
-                PlacementTarget::Tab { stack, index: 1 },
+                PlacementTarget::Tab {
+                    stack: stack.clone(),
+                    index: 1,
+                },
             ),
         ],
         discard: Default::default(),
@@ -197,25 +217,53 @@ async fn undoing_a_shared_review_close_restores_its_selected_source_to_both_clie
         review_a.screen().panel(&panel).unwrap().source.as_ref(),
         Some(&source)
     );
+    let before = a.session().core().projection().unwrap().confirmed().clone();
 
     a.submit(Batch {
         operations: vec![Operation::RemovePanel { id: panel.clone() }],
         discard: Default::default(),
     })
     .unwrap();
-    observe_sequence(&mut a, 2).await;
-    observe_sequence(&mut b, 2).await;
+    observe_sequence(&mut a, before.sequence + 1).await;
+    observe_sequence(&mut b, before.sequence + 1).await;
     review_a.reconcile(Some(&mut a), &[], true);
     review_b.reconcile(Some(&mut b), &[], true);
     assert!(review_a.screen().panel(&panel).is_none());
     assert!(review_b.screen().panel(&panel).is_none());
 
-    a.submit_layout_history(LayoutHistoryDirection::Undo)
-        .expect(
-            "closing Review must register a layout undo action before its source can be restored",
+    match restore {
+        ReviewRestore::LayoutUndo => {
+            a.submit_layout_history(LayoutHistoryDirection::Undo).expect(
+                "closing Review must register a layout undo action before its source can be restored",
+            );
+        }
+        ReviewRestore::DocumentInverse => {
+            // The legacy case also submits the inverse document change explicitly.
+            // Restore the exact record and dock position to test the filter independently.
+            a.submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel.clone(),
+                    panel: before.document.panels[&panel].clone(),
+                    target: PlacementTarget::Tab { stack, index: 0 },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        }
+    }
+    for client in [&mut a, &mut b] {
+        observe_sequence(client, before.sequence + 2).await;
+        assert_eq!(
+            client
+                .session()
+                .core()
+                .projection()
+                .unwrap()
+                .confirmed()
+                .document,
+            before.document
         );
-    observe_sequence(&mut a, 3).await;
-    observe_sequence(&mut b, 3).await;
+    }
     settle_review(&mut review_a, &mut a, &panel, has_source).await;
     settle_review(&mut review_b, &mut b, &panel, has_source).await;
     let after_a = review_a.screen().panel(&panel).unwrap().source.clone();
