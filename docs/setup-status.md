@@ -195,7 +195,10 @@ in Git history and the sibling checkout.
 ### Repository, Worktrees and Review
 
 - Git reads use pinned Gitoxide, and repository watches follow refs.
-- The Repository view shows Changes, Staged, Working Tree, history and
+- The Repository overlay (sidebar button, Command-Shift-G, palette) has
+  Source Control and Pull Requests tabs over the canvas. Pull Requests
+  holds the pull request checkout by URL.
+- Repository Source Control shows Changes, Staged, Working Tree, history and
   branch comparisons in a virtualized diff viewer, with Ignore Whitespace,
   Full File Context and image comparisons.
 - Stage, Unstage (per file, all files and paired renames) and confirmed
@@ -284,7 +287,7 @@ in Git history and the sibling checkout.
 - Several main windows, each with its own navigation and runtime
   connection; two windows can show one workspace. Detached windows,
   window frame restore and "Other windows" in the panel tree.
-- Sidebar: workspaces, views, panel tree grouped by worktree, agent
+- Sidebar: workspaces, panel tree grouped by worktree, agent
   threads, What's New and updates. Multi-select, reorder, rename, close,
   resize (220 to 400) and right-click menus. Background opacity and
   "Show skills" settings.
@@ -475,7 +478,10 @@ in Git history and the sibling checkout.
 - Review "Review with…". Installed Kiro acceptance for Review fragments.
 - The comparison Display menu has no Copy apply command; it needs a new
   runtime RPC.
-- More Git mutations in the Repository view, descriptor-bound Git
+- The Repository Pull Requests list (legacy `PullRequestsOverview`: GitHub
+  authored and review-requested pull requests, search, sort, filters and
+  sign-in). Only the checkout by URL exists.
+- More Git mutations in the Repository overlay, descriptor-bound Git
   metadata access, archive retention expiry, and a panel-close and draft
   policy for worktree removal.
 - The rest of the legacy worktree toolbar menu (canvas lens, git and PR

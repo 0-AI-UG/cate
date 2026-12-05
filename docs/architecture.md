@@ -940,6 +940,14 @@ An explicit archive verification checks one observed generation against the
 quarantined checkout, Git objects and retention ref. The check leaves the
 repository, archive and restoration state intact.
 
+Desktop shows Repository as an overlay over the canvas, like the legacy
+`pullRequests` overlay: header "Repository" and the Source Control and Pull
+Requests tabs. The sidebar's bottom-bar Repository button, Command-Shift-G and
+the palette open it; Option-Command-G opens it on Pull Requests. Opening a file
+from it closes it. The canvas is always the main area: there are no
+whole-window workspace screens and no sidebar view rows (Canvas, Files,
+Repository, Browser Library); do not add them back.
+
 Repository views show staged/working, commit and branch comparisons with lazy
 file diffs, split/word/wrap/whitespace/context controls and bounded image sides.
 Desktop lists the returned file summaries together and can keep several
