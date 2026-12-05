@@ -27843,6 +27843,15 @@
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
           "test": "generated_native_prompt_returns_execution_guidance_only_for_codex",
           "gap": "native-prompt-codex-execution-guidance-missing"
+        },
+        {
+          "source": {
+            "line": 61,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_sees_a_connection_drawn_toward_the_terminal",
+          "gap": "native-prompt-relation-context-missing"
         }
       ],
       "targets": [
@@ -42588,7 +42597,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
+          "test": "shell_lists_each_available_workspace_view_and_skills"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/app/sidebar/agentTitles.test.tsx",
@@ -44684,14 +44698,6 @@
         },
         {
           "source": {
-            "line": 247,
-            "column": 3
-          },
-          "path": "xtask/src/native_window.rs",
-          "test": "verify_relations"
-        },
-        {
-          "source": {
             "line": 138,
             "column": 3
           },
@@ -44722,6 +44728,76 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
           "test": "a_declared_connection_disappears_off_canvas_and_returns_with_the_drag_preview"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 3
+          },
+          "exclusion": "The redesign renders declared connections only and removes separate lines inferred from CLI activity. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 114,
+            "column": 3
+          },
+          "exclusion": "Terminal prompt-context mode no longer dims the Canvas connector. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 130,
+            "column": 3
+          },
+          "exclusion": "The Browser-to-Terminal connection no longer has a suggested findings label. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 247,
+            "column": 3
+          },
+          "exclusion": "The midpoint menu no longer creates a custom relationship. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 266,
+            "column": 3
+          },
+          "exclusion": "The redesign removed saved connection labels and their editing menu. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 164,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
+          "test": "mounting_a_workspace_with_relations_disabled_hides_its_connection_controls",
+          "gap": "canvas-disabled-workspace-relation-chips"
+        },
+        {
+          "source": {
+            "line": 175,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
+          "test": "mounted_relation_curves_share_one_neutral_stroke",
+          "gap": "canvas-relation-distinct-terminal-flow-colors"
+        },
+        {
+          "source": {
+            "line": 205,
+            "column": 3
+          },
+          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
+          "test": "a_mounted_connection_menu_receives_hits_above_the_browser_and_leaves_its_control_in_place",
+          "gap": "canvas-relation-native-browser-menu-layer"
+        },
+        {
+          "source": {
+            "line": 219,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
+          "test": "a_relation_waypoint_edit_is_undoable_without_losing_its_direction"
         }
       ],
       "targets": [
@@ -49039,6 +49115,10 @@
         {
           "path": "crates/cate-engine/tests/browser_data.rs",
           "test": "downloads_verify_bytes_and_survive_workspace_restart"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/browser_downloads.rs",
+          "test": "a_save_is_bound_to_the_displayed_record"
         }
       ]
     },
@@ -49177,6 +49257,14 @@
           },
           "path": "crates/cate-desktop/tests/phase3_browser_menu.rs",
           "test": "second_physical_click_closes_the_mounted_browser_menu_without_reopening"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/browser_session/runtime_test.rs",
+          "test": "browser_panel_star_history_tab_and_bookmarks_follow_the_runtime"
         }
       ],
       "targets": [
@@ -51194,6 +51282,14 @@
           "path": "xtask/tests/phase3_review_toolbar.rs",
           "test": "mounted_review_keeps_filters_in_the_toolbar_and_centers_the_agent_menu",
           "gap": "signed-review-provider-filter-missing"
+        },
+        {
+          "source": {
+            "line": 329,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/review.rs",
+          "test": "review_groups_join_records_of_one_pull_request_and_commit_in_history_order"
         }
       ],
       "targets": [
@@ -51370,7 +51466,12 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/review.rs",
+          "test": "current_review_groups_matching_commits_beside_uncommitted_edits"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/panels/surface/SurfaceView.test.tsx",
@@ -56949,6 +57050,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
           "test": "repository_switches_checkout_files_and_branch_head_without_mixing_remote_namespaces"
+        },
+        {
+          "source": {
+            "line": 23,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/repository.rs",
+          "test": "pull_requests_tab_asks_for_the_checkout_inventory"
         }
       ],
       "targets": [
@@ -57210,7 +57319,7 @@
             "column": 1
           },
           "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "a_worktree_pill_highlights_and_focuses_its_checkout_and_retires_hover_on_unmount",
+          "test": "a_worktree_pill_highlights_and_focuses_its_checkout_until_the_pointer_leaves",
           "gap": "canvas-worktree-pill-hover-focus"
         }
       ],
@@ -58268,7 +58377,24 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/shell.rs",
+          "test": "the_skills_page_shows_open_skill_sources"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/skill_catalog/tests.rs",
+          "test": "skill_catalog_replaces_queries_and_reads_every_page_of_the_current_one"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/skill_catalog/tests.rs",
+          "test": "skill_catalog_reconnecting_retires_the_current_result"
+        },
+        {
+          "path": "crates/cate-desktop/src/document_session/skill_catalog_requests.rs",
+          "test": "skill_catalog_requests_retire_on_deadline"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/skills/SkillsSettings.test.tsx",
@@ -59707,6 +59833,14 @@
           },
           "path": "crates/cate-desktop/tests/phase2_mobile_canvas_relations.rs",
           "test": "a_relation_between_separate_canvases_is_retained_without_a_drawn_curve"
+        },
+        {
+          "source": {
+            "line": 30,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/tests/phase2_mobile_canvas_relations.rs",
+          "test": "the_desktop_projection_draws_the_confirmed_relation_for_colocated_nodes"
         }
       ],
       "targets": [],
@@ -62661,7 +62795,7 @@
     {
       "id": "src/workspace/document/contract/apply.test.ts",
       "source_sha256": "ff3cc2a6fc67f97b86c7cc896847b6cf0e55935c0dfd5a3ad37f30f1db685f52",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-model",
       "suite": "integration",
       "scenarios": [
@@ -63023,6 +63157,14 @@
           },
           "path": "crates/cate-model/tests/legacy_workspace_document.rs",
           "test": "worktree_metadata_can_be_replaced_and_removed_atomically_with_its_binding"
+        },
+        {
+          "source": {
+            "line": 330,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "document_relations_have_one_id_per_pair_and_allow_geometry_updates"
         }
       ],
       "targets": [
@@ -63403,6 +63545,10 @@
         {
           "path": "crates/cate-model/tests/document.rs",
           "test": "invalid_split_resizes_roll_back_before_resource_guards"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "document_relations_allow_loops_and_reject_a_pair_connected_in_either_direction"
         }
       ]
     },
@@ -68282,6 +68428,44 @@
           },
           "path": "crates/cate-desktop/src/native_ui/relation_session/phase4_legacy_relation_edits.rs",
           "test": "desktop_relation_edits_refuse_canvas_and_surface_in_both_directions"
+        },
+        {
+          "source": {
+            "line": 31,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "connecting_the_same_pair_again_updates_its_connection_in_place"
+        },
+        {
+          "source": {
+            "line": 45,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "an_exact_relation_can_change_geometry_and_be_removed_without_touching_endpoints"
+        },
+        {
+          "source": {
+            "line": 56,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "a_relation_loop_is_accepted_and_a_reverse_duplicate_is_refused"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 3
+          },
+          "exclusion": "The redesign removed custom connection labels. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 88,
+            "column": 3
+          },
+          "exclusion": "The redesign removed the saved connection label library. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
         }
       ],
       "targets": [
@@ -68353,7 +68537,16 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "document_relations_have_one_id_per_pair_and_allow_geometry_updates"
+        },
+        {
+          "path": "crates/cate-model/tests/settings.rs",
+          "test": "relations_have_no_saved_label_library"
+        }
+      ]
     },
     {
       "id": "src/workspace/relations/contract/graph.test.ts",
@@ -68402,6 +68595,77 @@
           },
           "path": "crates/cate-desktop/src/native_ui/relation_session/phase4_legacy_relation_edits.rs",
           "test": "relation_roles_exclude_canvas_and_surface_panel_types"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_lists_only_directly_connected_panels",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 90,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_renders_the_exact_connected_panel_reference",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 176,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
+          "test": "generated_native_prompt_lists_only_directly_connected_panels",
+          "gap": "native-prompt-relation-context-missing"
+        },
+        {
+          "source": {
+            "line": 47,
+            "column": 3
+          },
+          "exclusion": "Connected panel references use the current runtime identifiers. The redesign removed the fixed eight-character presentation from relation instructions. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 77,
+            "column": 3
+          },
+          "exclusion": "The redesign removed custom connection wording from prompt context. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 111,
+            "column": 3
+          },
+          "exclusion": "The redesign allows loops across several panels. It rejects a second connection between a pair in either direction. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 138,
+            "column": 3
+          },
+          "exclusion": "The redesign removed typed, pair-specific suggestions and the meaning picker. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 157,
+            "column": 3
+          },
+          "exclusion": "The redesign does not recommend relationship meanings from source and target panel types. The Electron redesign and the Rust product use untyped panel connections (docs/architecture.md#97-relations)."
+        },
+        {
+          "source": {
+            "line": 120,
+            "column": 3
+          },
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "relation_validation_reports_a_gone_panel_separately_from_a_duplicate",
+          "gap": "relation-graph-missing-endpoint-diagnostic"
         }
       ],
       "targets": [
@@ -68507,6 +68771,16 @@
             "panel relation prompt context"
           ],
           "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
+          "test": "each_native_panel_pair_can_be_connected_and_reopened"
+        },
+        {
+          "path": "crates/cate-model/tests/document.rs",
+          "test": "document_relations_allow_loops_and_reject_a_pair_connected_in_either_direction"
         }
       ]
     },
