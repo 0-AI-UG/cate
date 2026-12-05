@@ -3,7 +3,10 @@
 use std::{env, process::Command};
 
 #[test]
-#[ignore = "gap: native-panel-title-mounted-activity-verification"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn mounted_terminal_tab_keeps_its_caption_and_clears_the_working_status() {
     let app = env::var_os("CATE_NATIVE_FIXTURE_AGENT_TITLE_APP")
         .expect("inject the signed agent-resume development bundle");

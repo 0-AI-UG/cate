@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+signed-native-tests = []
+
 [dependencies]
 cate-protocol.workspace = true
 serde.workspace = true

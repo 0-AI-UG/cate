@@ -31,7 +31,10 @@ fn dismiss_search_result(kind: &str, missing_action: &str) {
 }
 
 #[test]
-#[ignore = "gap: files-mounted-dismiss-match"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn dismissing_one_mounted_search_match_keeps_the_other_line_and_file() {
     dismiss_search_result("match", "the mounted search did not expose Dismiss match");
 }

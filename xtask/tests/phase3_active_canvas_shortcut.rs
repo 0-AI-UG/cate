@@ -17,7 +17,10 @@ fn returning_to_a_canvas_restores_its_remembered_zoom_and_terminal_position() {
 }
 
 #[test]
-#[ignore = "gap: native-unfitted-canvas-inherits-previous-zoom"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn the_empty_primary_canvas_starts_with_its_own_zoom_after_switching_tabs() {
     let result = signed_camera();
     assert_eq!(
