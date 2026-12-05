@@ -48,7 +48,6 @@ pub(super) enum SettingsPage {
     Skills,
     SkillSources,
     Terminal,
-    Passwords,
     Availability,
     General,
     Appearance,
@@ -77,12 +76,11 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 15] = [
+    pub(super) const ALL: [Self; 14] = [
         Self::Providers,
         Self::Skills,
         Self::SkillSources,
         Self::Terminal,
-        Self::Passwords,
         Self::Availability,
         Self::General,
         Self::Appearance,
@@ -101,7 +99,6 @@ impl SettingsPage {
             Self::Skills => "Skills",
             Self::SkillSources => "Skill Sources",
             Self::Terminal => "Terminal",
-            Self::Passwords => "Passwords",
             Self::Availability => "Availability",
             Self::General => "General",
             Self::Appearance => "Appearance",
@@ -131,7 +128,6 @@ impl SettingsPage {
             Self::Skills => &["skills", "catalog", "install"],
             Self::SkillSources => &["skill sources", "repositories", "git"],
             Self::Terminal => &["terminal", "scrollback", "history", "lines"],
-            Self::Passwords => &["passwords", "logins", "saved", "credentials", "browser"],
             Self::Availability => &["availability", "power", "runtime", "stop", "sleep", "awake"],
             Self::General => &["general", "quit", "warn", "confirm"],
             Self::Appearance => &["appearance", "theme", "dark", "light", "system", "colors"],
@@ -183,7 +179,6 @@ impl SettingsPage {
             Self::Skills => "Hide Skills",
             Self::SkillSources => "Hide Skill Sources",
             Self::Terminal => "Hide Terminal Settings",
-            Self::Passwords => "Hide Passwords",
             Self::Availability => "Hide Power",
             Self::General => "Hide General",
             Self::Appearance => "Hide Appearance",
@@ -201,9 +196,7 @@ impl SettingsPage {
     fn group_glyph(self) -> Glyph {
         match self {
             Self::Providers | Self::Skills | Self::SkillSources => Glyph::Sparkles,
-            Self::Terminal | Self::Passwords | Self::Editor | Self::Browser | Self::Shortcuts => {
-                Glyph::Wrench
-            }
+            Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
             Self::Availability => Glyph::Server,
             Self::General | Self::Appearance | Self::Notifications | Self::Updates => {
                 Glyph::Settings2
@@ -238,7 +231,6 @@ impl SettingsPage {
             | Self::Skills
             | Self::SkillSources
             | Self::Terminal
-            | Self::Passwords
             | Self::Availability => Scope::Workspace,
             _ => Scope::Device,
         }
@@ -247,9 +239,7 @@ impl SettingsPage {
     fn group(self) -> &'static str {
         match self {
             Self::Providers | Self::Skills | Self::SkillSources => "Agents",
-            Self::Terminal | Self::Passwords | Self::Editor | Self::Browser | Self::Shortcuts => {
-                "Tools"
-            }
+            Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
             Self::Availability => "Runtime",
             Self::General | Self::Appearance | Self::Notifications | Self::Updates => "General",
             Self::Canvas | Self::Sidebar => "Layout",
@@ -301,7 +291,6 @@ pub(super) struct OpenPages {
     pub terminal: bool,
     pub availability: bool,
     pub browser: bool,
-    pub passwords: bool,
 }
 
 impl OpenPages {
@@ -313,7 +302,6 @@ impl OpenPages {
             SettingsPage::Terminal => Some(self.terminal),
             SettingsPage::Availability => Some(self.availability),
             SettingsPage::Browser => Some(self.browser),
-            SettingsPage::Passwords => Some(self.passwords),
             _ => None,
         }
     }
@@ -366,7 +354,6 @@ impl WorkspacesView {
             super::Screen::Workspace {
                 power,
                 workspace_settings,
-                saved_passwords,
                 skills,
                 ..
             } => OpenPages {
@@ -375,7 +362,6 @@ impl WorkspacesView {
                 terminal: workspace_settings.viewing(SettingsViewer::Terminal),
                 availability: power.open,
                 browser: workspace_settings.viewing(SettingsViewer::Browser),
-                passwords: saved_passwords.open,
             },
             _ => OpenPages::default(),
         }
@@ -455,10 +441,6 @@ impl WorkspacesView {
                     SettingsPage::Browser => Request::WorkspaceSettings {
                         folder,
                         intent: WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
-                    },
-                    SettingsPage::Passwords => Request::SavedPasswords {
-                        folder,
-                        intent: super::saved_passwords::SavedPasswordsIntent::Toggle,
                     },
                     _ => continue,
                 },
@@ -713,7 +695,6 @@ impl WorkspacesView {
             | SettingsPage::Skills
             | SettingsPage::SkillSources
             | SettingsPage::Terminal
-            | SettingsPage::Passwords
             | SettingsPage::Availability => return None,
         })
     }
@@ -1550,7 +1531,6 @@ mod tests {
         terminal: false,
         availability: false,
         browser: false,
-        passwords: false,
     };
 
     #[test]
@@ -1620,16 +1600,6 @@ mod tests {
             page_toggles(NONE, Some(SettingsPage::Browser)),
             [SettingsPage::Browser]
         );
-        // Leaving Settings → Passwords closes it, dropping a shown password.
-        let passwords = OpenPages {
-            passwords: true,
-            ..NONE
-        };
-        assert_eq!(
-            page_toggles(passwords, Some(SettingsPage::Appearance)),
-            [SettingsPage::Passwords]
-        );
-        assert_eq!(page_toggles(passwords, None), [SettingsPage::Passwords]);
         assert!(page_toggles(NONE, None).is_empty());
     }
 
@@ -1646,7 +1616,6 @@ mod tests {
                 ("Skills", "Hide Skills"),
                 ("Skill Sources", "Hide Skill Sources"),
                 ("Terminal Settings", "Hide Terminal Settings"),
-                ("Passwords", "Hide Passwords"),
                 ("Power", "Hide Power"),
                 ("General", "Hide General"),
                 ("Appearance", "Hide Appearance"),

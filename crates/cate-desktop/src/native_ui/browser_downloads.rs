@@ -1,48 +1,39 @@
-use super::browser_library::BrowserLibrary;
+//! The workspace's Browser downloads behind the Browser toolbar popover. A
+//! record is a workspace copy; opening or revealing it first saves it on this
+//! client, then acts on that local file.
+
 use cate_desktop::{
     BrowserDownloadProgress, BrowserDownloadSaveError, BrowserDownloadTransferKind,
-    LocalReconnectSession,
+    DesktopWorkspace, LocalReconnectSession,
 };
 use cate_protocol::browser_data_rpc::BrowserDownload;
-use gpui_kit::{
-    Context, Div, Role,
-    base::Disableable,
-    component::{ActiveTheme, button::Button},
-    div,
-    prelude::*,
-};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AfterSave {
+    Open,
+    Reveal,
+}
 
 pub(super) enum DownloadAction {
-    Show,
-    Refresh,
     Save {
         record: Box<BrowserDownload>,
         destination: PathBuf,
+        then: AfterSave,
     },
     Cancel(u64),
-    Remove(Box<BrowserDownload>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ActiveSave {
     sequence: u64,
-    filename: String,
+    id: String,
     destination: PathBuf,
+    then: AfterSave,
     progress: Option<BrowserDownloadProgress>,
 }
 
 impl ActiveSave {
-    fn label(&self) -> String {
-        let Some(progress) = self.progress else {
-            return format!("Preparing to save {}…", self.filename);
-        };
-        format!(
-            "Saving {} · {} of {} bytes",
-            self.filename, progress.transferred_bytes, progress.total_bytes,
-        )
-    }
-
     fn reconcile_progress(&mut self, progress: Option<BrowserDownloadProgress>) {
         if let Some(progress) =
             progress.filter(|sample| sample.kind == BrowserDownloadTransferKind::Save)
@@ -52,47 +43,90 @@ impl ActiveSave {
     }
 }
 
+/// A finished save the view opens or reveals once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FinishedSave {
+    pub sequence: u64,
+    pub path: PathBuf,
+    pub then: AfterSave,
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct DownloadSnapshot {
-    records: Option<Vec<BrowserDownload>>,
-    list_error: Option<String>,
+    records: Vec<BrowserDownload>,
     active: Option<ActiveSave>,
-    removing: bool,
-    operation_status: Option<String>,
-    /// The local file the latest save on this client published. Open and
-    /// Reveal act on it alone, never on a shared record's row.
-    saved: Option<PathBuf>,
+    /// Local files this client saved, by record id.
+    saved: BTreeMap<String, PathBuf>,
+    finished: Option<FinishedSave>,
 }
 
 impl DownloadSnapshot {
+    pub fn records(&self) -> &[BrowserDownload] {
+        &self.records
+    }
+
+    pub fn saved(&self, record: &BrowserDownload) -> Option<&PathBuf> {
+        self.saved.get(&record.id)
+    }
+
+    pub fn finished(&self) -> Option<&FinishedSave> {
+        self.finished.as_ref()
+    }
+
     pub fn can_save(&self, record: &BrowserDownload) -> bool {
-        !self.busy()
-            && self
-                .records
-                .as_ref()
-                .is_some_and(|rows| rows.contains(record))
+        self.active.is_none() && self.records.contains(record)
     }
 
-    fn busy(&self) -> bool {
-        self.active.is_some() || self.removing
+    /// The running save of `record`: its sequence and transferred/total bytes.
+    pub fn saving(&self, record: &BrowserDownload) -> Option<(u64, Option<(u64, u64)>)> {
+        let active = self.active.as_ref().filter(|save| save.id == record.id)?;
+        Some((
+            active.sequence,
+            active
+                .progress
+                .map(|progress| (progress.transferred_bytes, progress.total_bytes)),
+        ))
     }
 
-    fn can_cancel(&self, sequence: u64) -> bool {
-        self.active
-            .as_ref()
-            .is_some_and(|save| save.sequence == sequence)
+    pub fn is_saving(&self) -> bool {
+        self.active.is_some()
     }
 
     fn finish_save(&mut self, result: Result<(), BrowserDownloadSaveError>) {
-        let finished = self.active.take();
-        self.saved = finished
-            .filter(|_| result.is_ok())
-            .map(|save| save.destination);
-        self.operation_status = Some(match result {
-            Ok(()) => "Download saved.".into(),
-            Err(BrowserDownloadSaveError::Cancelled) => "Download save cancelled.".into(),
-            Err(error) => error.to_string(),
-        });
+        let Some(save) = self.active.take() else {
+            return;
+        };
+        if result.is_ok() {
+            self.saved.insert(save.id, save.destination.clone());
+            self.finished = Some(FinishedSave {
+                sequence: save.sequence,
+                path: save.destination,
+                then: save.then,
+            });
+        }
+    }
+}
+
+/// Where a save starts: the local workspace folder, else the file system root.
+pub(super) fn download_directory(workspace: &DesktopWorkspace) -> PathBuf {
+    match workspace {
+        DesktopWorkspace::Local(path) => path.clone(),
+        DesktopWorkspace::Remote { .. } | DesktopWorkspace::Direct { .. } => PathBuf::from("/"),
+    }
+}
+
+/// Byte counts as the legacy popover writes them.
+pub(super) fn format_bytes(value: u64) -> String {
+    const KB: f64 = 1024.0;
+    let bytes = value as f64;
+    if value < 1024 {
+        format!("{value} B")
+    } else if bytes < KB * KB {
+        format!("{:.1} KB", bytes / KB)
+    } else if bytes < KB * KB * KB {
+        format!("{:.1} MB", bytes / (KB * KB))
+    } else {
+        format!("{:.1} GB", bytes / (KB * KB * KB))
     }
 }
 
@@ -101,7 +135,6 @@ mod runtime_test;
 
 #[derive(Default)]
 pub(super) struct DownloadSession {
-    shown: bool,
     watching: bool,
     next_save: u64,
     snapshot: Arc<DownloadSnapshot>,
@@ -116,102 +149,50 @@ impl DownloadSession {
         &self.snapshot
     }
 
-    pub fn hide(&mut self, client: &mut LocalReconnectSession) {
-        self.shown = false;
-        if self.watching {
-            client.stop_watching_browser_downloads();
-            self.watching = false;
-        }
-        if self.snapshot.records.is_some() || self.snapshot.list_error.is_some() {
-            let snapshot = Arc::make_mut(&mut self.snapshot);
-            snapshot.records = None;
-            snapshot.list_error = None;
-        }
-    }
-
     pub fn act(&mut self, client: &mut LocalReconnectSession, action: DownloadAction) {
         match action {
-            DownloadAction::Show => {
-                self.shown = true;
-            }
-            DownloadAction::Refresh if self.shown && self.watching && !self.snapshot.busy() => {
-                client.refresh_browser_downloads();
-            }
             DownloadAction::Save {
                 record,
                 destination,
-            } if self.shown => {
-                if self.snapshot.can_save(&record) {
-                    self.save(client, *record, destination);
-                } else if !self.snapshot.busy() {
-                    Arc::make_mut(&mut self.snapshot).operation_status =
-                        Some("The download changed before saving.".into());
+                then,
+            } if self.snapshot.can_save(&record) && destination.is_absolute() => {
+                let Some(sequence) = self.next_save.checked_add(1) else {
+                    return;
+                };
+                if client.save_browser_download_to(&record.id, destination.clone()) {
+                    self.next_save = sequence;
+                    Arc::make_mut(&mut self.snapshot).active = Some(ActiveSave {
+                        sequence,
+                        id: record.id,
+                        destination,
+                        then,
+                        progress: None,
+                    });
                 }
             }
-            DownloadAction::Remove(record) if self.shown && !self.snapshot.busy() => {
-                let present = self.snapshot.can_save(&record);
-                let snapshot = Arc::make_mut(&mut self.snapshot);
-                snapshot.removing = present && client.remove_browser_download(&record.id);
-                snapshot.operation_status = Some(if snapshot.removing {
-                    "Removing download…".into()
-                } else {
-                    "The workspace could not accept the download removal.".into()
-                });
-            }
             DownloadAction::Cancel(sequence)
-                if self.shown
-                    && self.snapshot.can_cancel(sequence)
-                    && !client.cancel_browser_download_transfer() =>
+                if self
+                    .snapshot
+                    .active
+                    .as_ref()
+                    .is_some_and(|save| save.sequence == sequence) =>
             {
-                Arc::make_mut(&mut self.snapshot).operation_status =
-                    Some("The save could no longer be cancelled.".into());
+                client.cancel_browser_download_transfer();
             }
             _ => {}
         }
     }
 
-    fn save(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        record: BrowserDownload,
-        destination: PathBuf,
-    ) {
-        let Some(sequence) = self.next_save.checked_add(1) else {
-            return;
-        };
-        let snapshot = Arc::make_mut(&mut self.snapshot);
-        if destination.is_absolute()
-            && client.save_browser_download_to(&record.id, destination.clone())
-        {
-            self.next_save = sequence;
-            snapshot.operation_status = None;
-            snapshot.saved = None;
-            snapshot.active = Some(ActiveSave {
-                sequence,
-                filename: record.filename,
-                destination,
-                progress: None,
-            });
-        } else {
-            snapshot.operation_status = Some("The download is no longer available to save.".into());
-        }
-    }
-
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession) {
-        if self.shown && !self.watching {
+        if !self.watching {
             self.watching = client.watch_browser_downloads();
         }
-        if self.watching {
-            let (records, error) = match client.session().browser_downloads() {
-                Some(Ok(records)) => (Some(records), None),
-                Some(Err(error)) => (None, Some(super::browser_session::error_label(error))),
-                None => (None, None),
-            };
-            if self.snapshot.records.as_deref() != records || self.snapshot.list_error != error {
-                let snapshot = Arc::make_mut(&mut self.snapshot);
-                snapshot.records = records.map(<[_]>::to_vec);
-                snapshot.list_error = error;
-            }
+        let records = match client.session().browser_downloads() {
+            Some(Ok(records)) => records,
+            _ => &[],
+        };
+        if self.snapshot.records != records {
+            Arc::make_mut(&mut self.snapshot).records = records.to_vec();
         }
         if let Some(result) = client.take_browser_download_save() {
             Arc::make_mut(&mut self.snapshot).finish_save(result);
@@ -223,134 +204,6 @@ impl DownloadSession {
                 Arc::make_mut(&mut self.snapshot).active = Some(updated);
             }
         }
-        if let Some(result) = client.take_browser_download_removal()
-            && self.snapshot.removing
-        {
-            let snapshot = Arc::make_mut(&mut self.snapshot);
-            snapshot.removing = false;
-            snapshot.operation_status = Some(match result {
-                Ok(()) => "Download removed.".into(),
-                Err(error) => super::browser_session::error_label(&error),
-            });
-        }
-    }
-}
-
-pub(super) fn controls(snapshot: &DownloadSnapshot, cx: &Context<BrowserLibrary>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(
-            Button::new("browser-downloads-refresh")
-                .label("Refresh Downloads")
-                .disabled(snapshot.busy())
-                .on_click(cx.listener(|view, _, _, _| view.download(DownloadAction::Refresh))),
-        )
-        .when_some(snapshot.active.as_ref(), |bar, active| {
-            let sequence = active.sequence;
-            bar.child(div().child(active.label())).child(
-                Button::new("browser-download-cancel")
-                    .label("Cancel Save")
-                    .on_click(cx.listener(move |view, _, _, _| {
-                        view.download(DownloadAction::Cancel(sequence));
-                    })),
-            )
-        })
-}
-
-pub(super) fn rows(
-    snapshot: &DownloadSnapshot,
-    choosing: bool,
-    cx: &Context<BrowserLibrary>,
-) -> Div {
-    div()
-        .when_some(snapshot.operation_status.as_ref(), |list, status| {
-            list.child(
-                div()
-                    .id("browser-download-operation-status")
-                    .role(Role::Label)
-                    .aria_value(status.clone())
-                    .px_4()
-                    .py_2()
-                    .child(status.clone()),
-            )
-        })
-        .when_some(snapshot.saved.clone(), |list, saved| {
-            let reveal = saved.clone();
-            list.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .px_4()
-                    .pb_2()
-                    .child(
-                        Button::new("browser-open-saved-download")
-                            .label("Open")
-                            .on_click(move |_, _, cx| cx.open_with_system(&saved)),
-                    )
-                    .child(
-                        Button::new("browser-reveal-saved-download")
-                            .label("Show in Finder")
-                            .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
-                    ),
-            )
-        })
-        .children(snapshot.records.iter().flatten().map(|record| {
-            let disabled = choosing || snapshot.busy();
-            let save_record = record.clone();
-            let remove_record = record.clone();
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_4()
-                .py_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_ellipsis_middle().child(record.filename.clone()))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_ellipsis_middle()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!("{} bytes · {}", record.length, record.url)),
-                        ),
-                )
-                .child(
-                    Button::new(format!("browser-save-download-{}", record.id))
-                        .label("Save Download")
-                        .disabled(disabled)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.pick_download(save_record.clone(), cx);
-                        })),
-                )
-                .child(
-                    Button::new(format!("browser-remove-download-{}", record.id))
-                        .label("Remove Download")
-                        .disabled(disabled)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.request_download_removal(remove_record.clone(), cx);
-                        })),
-                )
-        }))
-}
-
-pub(super) fn list_error(snapshot: &DownloadSnapshot) -> Option<&String> {
-    snapshot.list_error.as_ref()
-}
-
-pub(super) fn status(snapshot: &DownloadSnapshot) -> Option<&'static str> {
-    match snapshot.records.as_deref() {
-        None => Some("Loading downloads…"),
-        Some([]) => Some("No downloads"),
-        Some(_) => None,
     }
 }
 
@@ -358,9 +211,8 @@ pub(super) fn status(snapshot: &DownloadSnapshot) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_save_selection_is_bound_to_the_displayed_record() {
-        let record = BrowserDownload {
+    fn record() -> BrowserDownload {
+        BrowserDownload {
             id: "a".repeat(32),
             url: "https://example.test/file".into(),
             filename: "fixture.bin".into(),
@@ -368,39 +220,38 @@ mod tests {
             sha256: [1; 32],
             origin: None,
             completed_at: 1,
-        };
-        let mut snapshot = DownloadSnapshot {
-            records: Some(vec![record.clone()]),
-            ..Default::default()
-        };
-        assert!(snapshot.can_save(&record));
-        snapshot.records.as_mut().unwrap()[0].sha256 = [2; 32];
-        assert!(!snapshot.can_save(&record));
-        snapshot.records = Some(vec![record.clone()]);
-        snapshot.active = Some(ActiveSave {
-            sequence: 1,
-            filename: record.filename.clone(),
-            destination: PathBuf::from("/saved/fixture.bin"),
+        }
+    }
+
+    fn active(sequence: u64) -> ActiveSave {
+        ActiveSave {
+            sequence,
+            id: record().id,
+            destination: PathBuf::from(format!("/saved/{sequence}.bin")),
+            then: AfterSave::Open,
             progress: None,
-        });
-        assert!(!snapshot.can_save(&record));
-        snapshot.active = None;
-        snapshot.removing = true;
-        assert!(!snapshot.can_save(&record));
-        snapshot.removing = false;
-        snapshot.records = Some(vec![]);
-        assert!(!snapshot.can_save(&record));
+        }
     }
 
     #[test]
-    fn progress_tracks_only_the_native_save() {
-        let mut save = ActiveSave {
-            sequence: 1,
-            filename: "fixture.bin".into(),
-            destination: PathBuf::from("/saved/fixture.bin"),
-            progress: None,
+    fn a_save_is_bound_to_the_displayed_record() {
+        let record = record();
+        let mut snapshot = DownloadSnapshot {
+            records: vec![record.clone()],
+            ..Default::default()
         };
-        assert_eq!(save.label(), "Preparing to save fixture.bin…");
+        assert!(snapshot.can_save(&record));
+        snapshot.records[0].sha256 = [2; 32];
+        assert!(!snapshot.can_save(&record));
+        snapshot.records = vec![record.clone()];
+        snapshot.active = Some(active(1));
+        assert!(!snapshot.can_save(&record));
+        assert_eq!(snapshot.saving(&record), Some((1, None)));
+    }
+
+    #[test]
+    fn legacy_browser_download_shows_byte_progress_for_the_only_cancellable_save() {
+        let mut save = active(1);
         let progress = BrowserDownloadProgress {
             kind: BrowserDownloadTransferKind::Read,
             transferred_bytes: 2,
@@ -413,81 +264,43 @@ mod tests {
             ..progress
         }));
         save.reconcile_progress(None);
-        assert_eq!(save.label(), "Saving fixture.bin · 2 of 3 bytes");
-    }
-
-    #[test]
-    fn cancellation_is_bound_to_the_current_save() {
-        let mut snapshot = DownloadSnapshot {
-            active: Some(ActiveSave {
-                sequence: 2,
-                filename: "fixture.bin".into(),
-                destination: PathBuf::from("/saved/fixture.bin"),
-                progress: None,
-            }),
-            ..Default::default()
-        };
-        assert!(!snapshot.can_cancel(1));
-        assert!(snapshot.can_cancel(2));
-        snapshot.finish_save(Err(BrowserDownloadSaveError::Cancelled));
-        assert!(!snapshot.can_cancel(2));
         assert_eq!(
-            snapshot.operation_status.as_deref(),
-            Some("Download save cancelled.")
-        );
-    }
-
-    #[test]
-    fn legacy_browser_download_shows_byte_progress_for_the_only_cancellable_save() {
-        let mut snapshot = DownloadSnapshot {
-            active: Some(ActiveSave {
-                sequence: 17,
-                filename: "archive.zip".into(),
-                destination: PathBuf::from("/saved/archive.zip"),
-                progress: None,
-            }),
-            ..Default::default()
-        };
-        let active = snapshot.active.as_mut().unwrap();
-        active.reconcile_progress(Some(BrowserDownloadProgress {
-            kind: BrowserDownloadTransferKind::Save,
-            transferred_bytes: 512,
-            total_bytes: 1024,
-        }));
-        assert_eq!(active.label(), "Saving archive.zip · 512 of 1024 bytes");
-        assert!(snapshot.can_cancel(17));
-        assert!(!snapshot.can_cancel(18));
-
-        snapshot.finish_save(Err(BrowserDownloadSaveError::Cancelled));
-        assert!(!snapshot.can_cancel(17));
-        assert_eq!(
-            snapshot.operation_status.as_deref(),
-            Some("Download save cancelled.")
+            save.progress.map(|sample| sample.transferred_bytes),
+            Some(2)
         );
     }
 
     #[test]
     fn only_a_completed_local_save_offers_open_and_reveal() {
-        let active = |sequence| ActiveSave {
-            sequence,
-            filename: "fixture.bin".into(),
-            destination: PathBuf::from(format!("/saved/{sequence}.bin")),
-            progress: None,
-        };
+        let record = record();
         let mut snapshot = DownloadSnapshot {
             active: Some(active(1)),
             ..Default::default()
         };
-        assert!(snapshot.saved.is_none());
-        snapshot.finish_save(Ok(()));
-        assert_eq!(snapshot.saved, Some(PathBuf::from("/saved/1.bin")));
-        assert_eq!(
-            snapshot.operation_status.as_deref(),
-            Some("Download saved.")
-        );
+        snapshot.finish_save(Err(BrowserDownloadSaveError::Cancelled));
+        assert!(snapshot.saved(&record).is_none());
+        assert!(snapshot.finished().is_none());
 
         snapshot.active = Some(active(2));
-        snapshot.finish_save(Err(BrowserDownloadSaveError::Cancelled));
-        assert!(snapshot.saved.is_none());
+        snapshot.finish_save(Ok(()));
+        assert_eq!(
+            snapshot.saved(&record),
+            Some(&PathBuf::from("/saved/2.bin"))
+        );
+        assert_eq!(
+            snapshot.finished(),
+            Some(&FinishedSave {
+                sequence: 2,
+                path: PathBuf::from("/saved/2.bin"),
+                then: AfterSave::Open,
+            })
+        );
+    }
+
+    #[test]
+    fn sizes_read_as_the_legacy_popover() {
+        assert_eq!(format_bytes(3), "3 B");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MB");
     }
 }

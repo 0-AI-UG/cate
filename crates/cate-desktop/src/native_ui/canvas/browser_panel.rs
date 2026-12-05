@@ -1,16 +1,12 @@
 use super::{WorkspaceCanvas, panel_of_kind};
-use crate::native_ui::browser_library::{LibraryRow, Section};
 use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
-    bind_button_action,
-    browser_session::BrowserBookmarkTarget,
-    browser_tabs,
+    bind_button_action, browser_tabs,
     design::{ActiveCateTheme, Glyph, button, icon, metrics},
     editor::MarkdownWebLink,
     shell::{OpenSettingsPage, SettingsPage},
     worker::{
-        BrowserCanvasDemand, BrowserFrameImport, BrowserIntent, BrowserKeyboardFocus,
-        BrowserPageSource, Request,
+        BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserPageSource, Request,
     },
 };
 use cate_desktop::MacosPageFrameCopy;
@@ -53,8 +49,8 @@ fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u6
 }
 use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, Context,
-    DevicePixels, Entity, EntityId, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent,
-    Keystroke, MouseButton, MouseDownEvent, NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size,
+    DevicePixels, Entity, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke,
+    MouseButton, MouseDownEvent, NoAction, ObjectFit, Pixels, Point, ScrollEvent, Size,
     Subscription, Window,
     base::{Disableable, StyledExt},
     canvas,
@@ -72,6 +68,9 @@ use gpui_kit::{
 
 mod address_suggestions;
 use address_suggestions::AddressSuggestions;
+mod browser_data;
+pub(super) use browser_data::BrowserChrome;
+use browser_data::{BROWSER_HISTORY_URL, BROWSER_PASSWORDS_URL};
 
 pub(in crate::native_ui) const KEYBOARD_CONTEXT: &str = "CateBrowserKeyboard";
 
@@ -95,12 +94,15 @@ pub(super) struct AddressEdit {
     panel: PanelId,
     tab: u64,
     navigation: u64,
+    url: String,
     input: Entity<InputState>,
     suggestions: AddressSuggestions,
+    /// The History tab's search field while that tab shows.
+    history_search: Option<Entity<InputState>>,
 }
 
 #[derive(Default)]
-pub(super) struct BrowserAddresses(Vec<AddressEdit>);
+pub(in crate::native_ui) struct BrowserAddresses(Vec<AddressEdit>);
 
 impl BrowserAddresses {
     fn get(&self, window: AnyWindowHandle, panel: &PanelId) -> Option<&AddressEdit> {
@@ -613,11 +615,31 @@ impl WorkspaceCanvas {
             else {
                 continue;
             };
-            match self.browser_address.get_mut(handle, panel) {
-                Some(edit) if (edit.tab, edit.navigation) == (tab.id, tab.navigation) => {}
+            let history = tab.url == BROWSER_HISTORY_URL;
+            let search = (history
+                && self
+                    .browser_chrome
+                    .addresses
+                    .get(handle, panel)
+                    .is_none_or(|edit| edit.history_search.is_none()))
+            .then(|| self.new_history_search(window, cx));
+            match self.browser_chrome.addresses.get_mut(handle, panel) {
+                Some(edit) if (edit.tab, edit.navigation) == (tab.id, tab.navigation) => {
+                    if search.is_some() {
+                        edit.history_search = search;
+                    }
+                }
                 Some(edit) => {
                     edit.tab = tab.id;
                     edit.navigation = tab.navigation;
+                    edit.url.clone_from(&tab.url);
+                    if history {
+                        if search.is_some() {
+                            edit.history_search = search;
+                        }
+                    } else {
+                        edit.history_search = None;
+                    }
                     edit.suggestions.dismiss();
                     let text = address_text(&tab.url);
                     edit.input
@@ -625,17 +647,20 @@ impl WorkspaceCanvas {
                 }
                 None => {
                     let input = self.new_address_input(address_text(&tab.url), window, cx);
-                    self.browser_address.0.push(AddressEdit {
+                    self.browser_chrome.addresses.0.push(AddressEdit {
                         window: handle,
                         panel: panel.clone(),
                         tab: tab.id,
                         navigation: tab.navigation,
+                        url: tab.url.clone(),
                         input,
                         suggestions: AddressSuggestions::default(),
+                        history_search: search,
                     });
                 }
             }
         }
+        self.publish_browser_pages(cx);
     }
 
     fn new_address_input(
@@ -650,7 +675,7 @@ impl WorkspaceCanvas {
                 .default_value(text)
         });
         cx.subscribe(&input, |view, entity, event, cx| {
-            let Some(edit) = view.browser_address.by_input(&entity) else {
+            let Some(edit) = view.browser_chrome.addresses.by_input(&entity) else {
                 return;
             };
             match event {
@@ -1326,7 +1351,10 @@ impl WorkspaceCanvas {
         let Some(state) = self.browser_state(panel) else {
             return div().into_any_element();
         };
-        let address = self.browser_address.get(window.window_handle(), panel);
+        let address = self
+            .browser_chrome
+            .addresses
+            .get(window.window_handle(), panel);
         let suggestions = address
             .filter(|edit| {
                 window.is_window_active() && edit.input.read(cx).focus_handle(cx).is_focused(window)
@@ -1376,19 +1404,30 @@ impl WorkspaceCanvas {
                         .then(|| self.browser_reload_demand(panel, window))
                         .flatten()
                         .map(|demand| demand.generation),
-                    menu: self.browser_menu(panel, &state, window, cx),
-                    page: live
-                        .then(|| {
-                            let surface = self.browser_surface.in_window(panel, window)?;
-                            let target = self.browser_target(panel)?;
-                            Some(self.browser_page(target, surface, node, layout_delta, cx))
-                        })
-                        .flatten(),
+                    actions: self
+                        .browser_toolbar_actions(panel, &state, window, cx)
+                        .into_iter()
+                        .chain([self.browser_menu(panel, &state, window, cx)])
+                        .collect(),
+                    page: match address.map(|edit| edit.url.as_str()) {
+                        Some(BROWSER_HISTORY_URL) => {
+                            address.map(|edit| self.render_history_page(edit, cx))
+                        }
+                        Some(BROWSER_PASSWORDS_URL) => Some(self.render_passwords_page(cx)),
+                        _ => live
+                            .then(|| {
+                                let surface = self.browser_surface.in_window(panel, window)?;
+                                let target = self.browser_target(panel)?;
+                                Some(self.browser_page(target, surface, node, layout_delta, cx))
+                            })
+                            .flatten(),
+                    },
                 },
                 cx,
                 |view, panel, action, window, cx| view.browser_action(panel, action, window, cx),
             ))
             .children(suggestions)
+            .children(self.render_downloads_popover(panel, window, cx))
             .into_any_element()
     }
 
@@ -1404,7 +1443,7 @@ impl WorkspaceCanvas {
         let epoch = self.editable_epoch().cloned();
         let current = state.viewport;
         let can_open_tab = state.tabs.len() < MAX_BROWSER_TABS;
-        let bookmark = self.bookmark_target(&panel, state);
+        let bookmarks = Arc::clone(&self.browser_chrome.data.bookmarks);
         let detached_workspace = window
             .window_handle()
             .downcast::<super::detached::DetachedWindow>()
@@ -1441,48 +1480,64 @@ impl WorkspaceCanvas {
                         })
                 };
                 menu = menu.item(tab_item);
-                for (label, section) in [
-                    ("Browser Library", Section::Bookmarks),
-                    ("History", Section::History),
-                    ("Downloads", Section::Downloads),
+                let bookmarks = Arc::clone(&bookmarks);
+                let bookmark_owner = entity.clone();
+                let bookmark_panel = panel.clone();
+                menu = menu.submenu("Bookmarks", window, cx, move |mut submenu, _, _| {
+                    if bookmarks.is_empty() {
+                        return submenu.label("No bookmarks yet");
+                    }
+                    for bookmark in bookmarks.iter() {
+                        let label = if bookmark.title.is_empty() {
+                            bookmark.url.clone()
+                        } else {
+                            bookmark.title.clone()
+                        };
+                        let (owner, panel, url) = (
+                            bookmark_owner.clone(),
+                            bookmark_panel.clone(),
+                            bookmark.url.clone(),
+                        );
+                        submenu =
+                            submenu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                                let _ = owner.update(cx, |view, cx| {
+                                    view.navigate_displayed_tab(&panel, &url);
+                                    cx.notify();
+                                });
+                            }));
+                    }
+                    submenu
+                });
+                for (label, url) in [
+                    ("History", BROWSER_HISTORY_URL),
+                    ("Passwords and autofill", BROWSER_PASSWORDS_URL),
                 ] {
                     let entity = entity.clone();
                     let panel = panel.clone();
                     let epoch = epoch.clone();
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                        let _ = entity.update(cx, |view, _| {
-                            if epoch.is_some()
-                                && view.editable_epoch() == epoch.as_ref()
-                                && view.browser_state(&panel).is_some()
-                            {
-                                let _ = view.requests.try_send(Request::Browser {
-                                    folder: view.folder.clone(),
-                                    intent: BrowserIntent::OpenSection(section),
+                    menu = menu.item(
+                        PopupMenuItem::new(label)
+                            .disabled(epoch.is_none() || !can_open_tab)
+                            .on_click(move |_, _, cx| {
+                                let _ = entity.update(cx, |view, cx| {
+                                    if epoch.is_some()
+                                        && view.editable_epoch() == epoch.as_ref()
+                                        && view.browser_state(&panel).is_some_and(|state| {
+                                            state.tabs.len() < MAX_BROWSER_TABS
+                                        })
+                                    {
+                                        view.edit_browser(
+                                            panel.clone(),
+                                            BrowserTabOperation::Open {
+                                                url: Some(url.into()),
+                                            },
+                                        );
+                                        cx.notify();
+                                    }
                                 });
-                            }
-                        });
-                    }));
+                            }),
+                    );
                 }
-                let bookmark_owner = entity.clone();
-                let bookmark = bookmark.clone();
-                menu = menu.item(
-                    PopupMenuItem::new("Bookmark This Page")
-                        .disabled(bookmark.is_none())
-                        .on_click(move |_, window, cx| {
-                            let Some(target) = &bookmark else { return };
-                            let _ = bookmark_owner.update(cx, |view, _| {
-                                let current = view
-                                    .browser_state(&target.panel)
-                                    .and_then(|state| view.bookmark_target(&target.panel, &state));
-                                if window.is_window_active() && current.as_ref() == Some(target) {
-                                    let _ = view.requests.try_send(Request::Browser {
-                                        folder: view.folder.clone(),
-                                        intent: BrowserIntent::BookmarkPage(target.clone()),
-                                    });
-                                }
-                            });
-                        }),
-                );
                 let zoom_owner = entity.clone();
                 let zoom_panel = panel.clone();
                 let zoom_epoch = epoch.clone();
@@ -1576,22 +1631,6 @@ impl WorkspaceCanvas {
             .into_any_element()
     }
 
-    fn bookmark_target(
-        &self,
-        panel: &PanelId,
-        state: &BrowserPanelState,
-    ) -> Option<BrowserBookmarkTarget> {
-        let tab = browser_tabs::displayed_tab(state, self.browser_selection.get(panel).copied())?;
-        browser_tabs::web_url(&tab.url)?;
-        Some(BrowserBookmarkTarget {
-            epoch: self.editable_epoch()?.clone(),
-            panel: panel.clone(),
-            tab: tab.id,
-            navigation: tab.navigation,
-            url: tab.url.clone(),
-        })
-    }
-
     fn browser_state(&self, panel: &PanelId) -> Option<BrowserPanelState> {
         BrowserPanelState::from_panel(self.document.panels.get(panel)?).ok()
     }
@@ -1613,7 +1652,7 @@ impl WorkspaceCanvas {
 
     pub(super) fn reconcile_browser_address(&mut self) {
         let document = &self.document;
-        self.browser_address.0.retain(|edit| {
+        self.browser_chrome.addresses.0.retain(|edit| {
             document
                 .panels
                 .get(&edit.panel)
@@ -1656,7 +1695,11 @@ impl WorkspaceCanvas {
                 self.focus_browser_address(&panel, window, cx)
             }
             browser_tabs::BrowserTabsAction::Navigate => {
-                if let Some(edit) = self.browser_address.get(window.window_handle(), &panel) {
+                if let Some(edit) = self
+                    .browser_chrome
+                    .addresses
+                    .get(window.window_handle(), &panel)
+                {
                     let input = edit.input.clone();
                     self.submit_browser_address(&input, None, cx);
                 }
@@ -1726,7 +1769,11 @@ impl WorkspaceCanvas {
                 }
             }
             browser_tabs::BrowserTabsAction::MoveAddressSuggestion(down) => {
-                if let Some(edit) = self.browser_address.get_mut(window.window_handle(), &panel) {
+                if let Some(edit) = self
+                    .browser_chrome
+                    .addresses
+                    .get_mut(window.window_handle(), &panel)
+                {
                     edit.suggestions.step(down);
                 }
             }
@@ -1741,7 +1788,10 @@ impl WorkspaceCanvas {
                         .map(|tab| address_text(&tab.url))
                     })
                     .unwrap_or_default();
-                if let Some(edit) = self.browser_address.get_mut(window.window_handle(), &panel)
+                if let Some(edit) = self
+                    .browser_chrome
+                    .addresses
+                    .get_mut(window.window_handle(), &panel)
                     && !edit.suggestions.dismiss()
                 {
                     edit.input
@@ -1761,7 +1811,11 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(edit) = self.browser_address.get(window.window_handle(), panel) else {
+        let Some(edit) = self
+            .browser_chrome
+            .addresses
+            .get(window.window_handle(), panel)
+        else {
             return;
         };
         let input = edit.input.clone();
@@ -1779,7 +1833,7 @@ impl WorkspaceCanvas {
         suggestion: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(edit) = self.browser_address.by_input(input) else {
+        let Some(edit) = self.browser_chrome.addresses.by_input(input) else {
             return;
         };
         edit.suggestions.dismiss();
@@ -1810,37 +1864,6 @@ impl WorkspaceCanvas {
         self.open_browser_address(url, None, window, cx);
         cx.stop_propagation();
         cx.notify();
-    }
-
-    pub(in crate::native_ui) fn open_library_page(
-        &mut self,
-        page: LibraryRow,
-        owner: EntityId,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Result<bool, &'static str> {
-        let address = page
-            .web_address()
-            .ok_or("This entry does not have a supported web address.")?;
-        self.cancel_placement(cx);
-        self.open_browser_address(
-            Some(address),
-            Some(BrowserPageSource::Library(page)),
-            window,
-            cx,
-        );
-        if self.layout_send_failed {
-            return Err("The workspace could not queue opening the browser tab.");
-        }
-        if let Some(pending) = self.dock_state.placement.as_mut() {
-            pending.owner = Some(owner);
-        }
-        cx.notify();
-        Ok(self.has_owned_placement(owner))
-    }
-
-    pub(in crate::native_ui) fn browser_placement_send_failed(&self) -> bool {
-        self.layout_send_failed
     }
 
     pub(in crate::native_ui) fn open_markdown_web_link(

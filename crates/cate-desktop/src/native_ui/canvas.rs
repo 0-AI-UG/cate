@@ -154,7 +154,7 @@ pub(super) struct WorkspaceCanvas {
     browser_favicons: Entity<super::browser_favicons::BrowserFavicons>,
     browser_selection: BTreeMap<PanelId, u64>,
     browser_open_focus: BTreeMap<PanelId, (cate_model::EpochId, u64)>,
-    browser_address: browser_panel::BrowserAddresses,
+    browser_chrome: browser_panel::BrowserChrome,
     browser_surface: browser_panel::BrowserSurfaces,
     requests: mpsc::Sender<Request>,
     canvas_demand: watch::Sender<CanvasDemand>,
@@ -216,10 +216,6 @@ impl WorkspaceCanvas {
     /// Where the toolbar or the empty window's chooser painted last.
     pub(super) fn tour_toolbar(&self) -> super::onboarding::Anchor {
         self.dock_state.tour_toolbar.clone()
-    }
-
-    pub(super) fn browser_favicons(&self) -> Entity<super::browser_favicons::BrowserFavicons> {
-        self.browser_favicons.clone()
     }
 
     pub(super) fn set_presence_attachment(
@@ -284,7 +280,7 @@ impl WorkspaceCanvas {
             browser_favicons: cx.new(super::browser_favicons::BrowserFavicons::new),
             browser_selection: BTreeMap::new(),
             browser_open_focus: BTreeMap::new(),
-            browser_address: Default::default(),
+            browser_chrome: Default::default(),
             browser_surface: browser_panel::BrowserSurfaces::default(),
             requests: ports.requests,
             canvas_demand: ports.demand,
@@ -473,7 +469,7 @@ impl WorkspaceCanvas {
             self.terminal_link_hover = None;
             self.terminal_link = None;
             self.terminal_link_failed = false;
-            self.browser_address = Default::default();
+            self.browser_chrome.addresses = Default::default();
             self.dock_state.connection_menu = None;
             self.terminal_caption = None;
             self.node_drag = None;

@@ -1,19 +1,20 @@
-//! Settings → Passwords: the Browser logins the shown workspace's runtime
+//! The Browser's Passwords tab: the logins the shown workspace's runtime
 //! keeps. Rows show origins and usernames. Reveal asks first and fetches the
 //! one password only after the person confirms; hiding, another action or
-//! closing the page drops it. Saving and filling from pages are not here.
+//! closing the tab drops it. Saving and filling from pages are not here.
 
-use super::{WorkspacesView, bind_button_action, design, worker::Request};
+use super::{design, worker::Request};
 use cate_client::{BrowserDataFailure, SavedLogins, SavedPasswords};
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
 use cate_protocol::browser_password_rpc::SavedLogin;
 use gpui_kit::{
-    AnyElement, Context, IntoElement,
+    AnyElement, App, IntoElement, Role,
     base::Disableable,
     component::{Sizable, button::Button},
     div,
     prelude::*,
 };
+use tokio::sync::mpsc::Sender;
 
 const LOADING: &str = "Loading saved passwords…";
 const UNAVAILABLE: &str = "Saved passwords are unavailable: this runtime keeps no password store.";
@@ -22,7 +23,8 @@ const EMPTY: &str = "No saved passwords.";
 
 #[derive(Clone)]
 pub(super) enum SavedPasswordsIntent {
-    Toggle,
+    /// Whether a Passwords tab shows.
+    SetOpen(bool),
     Refresh,
     AskReveal(SavedLogin),
     ConfirmReveal,
@@ -71,8 +73,8 @@ impl SavedPasswordsOwner {
         mut client: Option<&mut LocalReconnectSession>,
         intent: SavedPasswordsIntent,
     ) {
-        if let SavedPasswordsIntent::Toggle = intent {
-            self.screen.open = !self.screen.open;
+        if let SavedPasswordsIntent::SetOpen(open) = intent {
+            self.screen.open = open;
         } else if self.screen.open
             && let Some(saved) = client
                 .as_deref_mut()
@@ -118,7 +120,7 @@ impl SavedPasswordsOwner {
 
 fn apply(saved: &mut SavedPasswords, intent: SavedPasswordsIntent) {
     match intent {
-        SavedPasswordsIntent::Toggle => {}
+        SavedPasswordsIntent::SetOpen(_) => {}
         SavedPasswordsIntent::Refresh => {
             saved.refresh();
         }
@@ -147,44 +149,46 @@ fn failure_text(failure: &BrowserDataFailure) -> &'static str {
     }
 }
 
-fn send(
-    view: &mut WorkspacesView,
-    folder: &DesktopWorkspace,
-    intent: SavedPasswordsIntent,
-    cx: &mut Context<WorkspacesView>,
-) {
-    view.request(
-        Request::SavedPasswords {
-            folder: folder.clone(),
-            intent,
-        },
-        cx,
-    );
-}
-
 fn action(
     id: impl Into<gpui_kit::ElementId>,
     label: &'static str,
     disabled: bool,
+    requests: &Sender<Request>,
     folder: &DesktopWorkspace,
     intent: SavedPasswordsIntent,
-    cx: &Context<WorkspacesView>,
 ) -> Button {
-    let folder = folder.clone();
-    bind_button_action(
-        Button::new(id).small().label(label).disabled(disabled),
-        cx,
-        move |view, _, cx| send(view, &folder, intent.clone(), cx),
-    )
+    let (requests, folder) = (requests.clone(), folder.clone());
+    Button::new(id)
+        .small()
+        .label(label)
+        .disabled(disabled)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let _ = requests.try_send(Request::SavedPasswords {
+                folder: folder.clone(),
+                intent: intent.clone(),
+            });
+        })
 }
 
-/// Settings → Passwords.
+/// The Passwords tab inside a Browser panel.
 pub(super) fn render(
     screen: &SavedPasswordsScreen,
+    requests: &Sender<Request>,
     folder: &DesktopWorkspace,
-    cx: &mut Context<WorkspacesView>,
+    cx: &App,
 ) -> AnyElement {
-    let page = div().flex().flex_col().gap_2();
+    let page = div()
+        .id("browser-passwords")
+        .role(Role::Group)
+        .aria_label("Passwords")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p_4()
+        .flex()
+        .flex_col()
+        .gap_2();
     let logins = match &screen.logins {
         SavedLogins::Loading => {
             return page
@@ -203,9 +207,9 @@ pub(super) fn render(
                     "saved-passwords-retry",
                     "Retry",
                     screen.busy,
+                    requests,
                     folder,
                     SavedPasswordsIntent::Refresh,
-                    cx,
                 ))
                 .into_any_element();
         }
@@ -233,17 +237,17 @@ pub(super) fn render(
                     ("saved-password-confirm", index),
                     "Show Password",
                     screen.busy,
+                    requests,
                     folder,
                     SavedPasswordsIntent::ConfirmReveal,
-                    cx,
                 ))
                 .child(action(
                     ("saved-password-cancel", index),
                     "Cancel",
                     false,
+                    requests,
                     folder,
                     SavedPasswordsIntent::CancelReveal,
-                    cx,
                 ))
         } else if let Some(password) = revealed {
             controls
@@ -252,27 +256,27 @@ pub(super) fn render(
                     ("saved-password-hide", index),
                     "Hide",
                     false,
+                    requests,
                     folder,
                     SavedPasswordsIntent::Hide,
-                    cx,
                 ))
         } else {
             controls.child(action(
                 ("saved-password-reveal", index),
                 "Reveal",
                 screen.busy,
+                requests,
                 folder,
                 SavedPasswordsIntent::AskReveal(login.clone()),
-                cx,
             ))
         };
         let controls = controls.child(action(
             ("saved-password-delete", index),
             "Delete",
             screen.busy,
+            requests,
             folder,
             SavedPasswordsIntent::Delete(login.clone()),
-            cx,
         ));
         design::setting_row(
             login.origin.clone(),

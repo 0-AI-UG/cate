@@ -12,8 +12,8 @@ use cate_model::{
     canvas::{PlacementContext, PlacementPlan, nudge_to_free, plan_placement},
 };
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, EntityId, KeyDownEvent, MouseButton, MouseMoveEvent, Role,
-    Window, component::ActiveTheme, div, prelude::*, px,
+    AnyElement, Context, CursorStyle, KeyDownEvent, MouseButton, MouseMoveEvent, Role, Window,
+    component::ActiveTheme, div, prelude::*, px,
 };
 use std::collections::BTreeMap;
 
@@ -28,7 +28,6 @@ pub(super) struct PendingPlacement {
     pub definition: &'static PanelDefinition,
     pub fields: BTreeMap<String, serde_json::Value>,
     pub submit: Submit,
-    pub owner: Option<EntityId>,
     canvas: CanvasId,
     candidates: Vec<Rect>,
     /// Free placement is armed, with the spot under the pointer.
@@ -117,7 +116,6 @@ impl WorkspaceCanvas {
             definition,
             fields,
             submit,
-            owner: None,
             canvas,
             candidates,
             free: None,
@@ -144,27 +142,6 @@ impl WorkspaceCanvas {
                 (self.origin, self.zoom) = camera;
             }
             cx.notify();
-        }
-    }
-
-    pub(in crate::native_ui) fn has_owned_placement(&self, owner: EntityId) -> bool {
-        self.dock_state.placement.as_ref().is_some_and(|pending| {
-            pending.owner == Some(owner) && self.canvas.as_ref() == Some(&pending.canvas)
-        })
-    }
-
-    pub(in crate::native_ui) fn cancel_owned_placement(
-        &mut self,
-        owner: EntityId,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .dock_state
-            .placement
-            .as_ref()
-            .is_some_and(|pending| pending.owner == Some(owner))
-        {
-            self.cancel_placement(cx);
         }
     }
 

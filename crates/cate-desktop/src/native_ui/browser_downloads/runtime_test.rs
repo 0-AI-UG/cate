@@ -1,5 +1,4 @@
-use super::super::browser_library::save_after_picker_navigation;
-use super::{DownloadAction, DownloadSession};
+use super::{AfterSave, DownloadAction, DownloadSession, FinishedSave};
 use cate_client::DocumentConnectionState;
 use cate_desktop::{BrowserDownloadTransferKind, LocalDocumentSession, LocalReconnectSession};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
@@ -58,7 +57,6 @@ async fn downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh
             client.step().await.unwrap();
         };
         let mut view = DownloadSession::default();
-        view.act(&mut client, DownloadAction::Show);
         view.reconcile(&mut client);
         while !view.snapshot().can_save(&record) {
             client.step().await.unwrap();
@@ -68,6 +66,7 @@ async fn downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh
         let save = || DownloadAction::Save {
             record: Box::new(record.clone()),
             destination: destination.clone(),
+            then: AfterSave::Open,
         };
         view.act(&mut client, save());
         let mut progress = client.subscribe_browser_download_progress();
@@ -89,21 +88,20 @@ async fn downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh
             }
         };
         view.reconcile(&mut client);
-        let active = view.snapshot().active.as_ref().unwrap();
-        assert_eq!(active.progress, Some(partial));
-        let sequence = active.sequence;
+        let (sequence, progress_bytes) = view.snapshot().saving(&record).unwrap();
+        assert_eq!(
+            progress_bytes,
+            Some((partial.transferred_bytes, partial.total_bytes))
+        );
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         assert!(!destination.exists());
-        view.hide(&mut client);
-        assert!(view.save_active());
-        view.act(&mut client, DownloadAction::Show);
         view.act(&mut client, DownloadAction::Cancel(sequence));
-        view.reconcile(&mut client);
-        assert!(!view.save_active());
-        assert_eq!(
-            view.snapshot().operation_status.as_deref(),
-            Some("Download save cancelled.")
-        );
+        while view.save_active() {
+            client.step().await.unwrap();
+            view.reconcile(&mut client);
+        }
+        assert!(view.snapshot().saved(&record).is_none());
+        assert!(view.snapshot().finished().is_none());
         assert!(progress.borrow().is_none());
         assert!(!destination.exists());
         assert_eq!(
@@ -131,33 +129,27 @@ async fn downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh
             client.step().await.unwrap();
             view.reconcile(&mut client);
         }
-        let stale_destination = folder.join("stale.bin");
-        let action = save_after_picker_navigation(
-            view.snapshot().clone(),
-            &record,
-            stale_destination.clone(),
-            destination.clone(),
-        );
-        view.act(&mut client, action);
+        view.act(&mut client, save());
         assert!(view.save_active());
         while view.save_active() {
             client.step().await.unwrap();
             view.reconcile(&mut client);
         }
+        let retried = sequence + 1;
         assert_eq!(
-            view.snapshot().operation_status.as_deref(),
-            Some("Download saved.")
+            view.snapshot().finished(),
+            Some(&FinishedSave {
+                sequence: retried,
+                path: destination.clone(),
+                then: AfterSave::Open,
+            })
         );
-        assert_eq!(
-            view.snapshot().saved.as_deref(),
-            Some(destination.as_path())
-        );
+        assert_eq!(view.snapshot().saved(&record), Some(&destination));
         assert_eq!(fs::read(&destination).unwrap(), bytes);
-        assert!(!stale_destination.exists());
-        assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
 
-        // The peer view sees the completed record. Its local Open and Reveal
-        // actions require a separately saved destination on that client.
+        // The peer view sees the completed record. Its local open and reveal
+        // require a separately saved destination on that client.
         let mut peer = LocalReconnectSession::new(
             LocalDocumentSession::new(ClientId::new("downloads-peer").unwrap()),
             paths.socket(),
@@ -171,46 +163,18 @@ async fn downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh
             peer.step().await.unwrap();
         }
         let mut peer_view = DownloadSession::default();
-        peer_view.act(&mut peer, DownloadAction::Show);
         peer_view.reconcile(&mut peer);
         while !peer_view.snapshot().can_save(&record) {
             peer.step().await.unwrap();
             peer_view.reconcile(&mut peer);
         }
         assert_eq!(
-            peer_view.snapshot().records.as_deref(),
-            Some(std::slice::from_ref(&record))
+            peer_view.snapshot().records(),
+            std::slice::from_ref(&record)
         );
-        assert!(peer_view.snapshot().saved.is_none());
-        assert!(peer_view.snapshot().active.is_none());
+        assert!(peer_view.snapshot().saved(&record).is_none());
+        assert!(!peer_view.save_active());
         peer.stop();
-
-        let mut stale = record.clone();
-        stale.filename.push_str(".stale");
-        view.act(&mut client, DownloadAction::Remove(Box::new(stale)));
-        assert!(!view.snapshot().removing);
-        assert!(view.snapshot().can_save(&record));
-        view.act(
-            &mut client,
-            DownloadAction::Remove(Box::new(record.clone())),
-        );
-        assert!(view.snapshot().removing);
-        while view.snapshot().removing {
-            client.step().await.unwrap();
-            view.reconcile(&mut client);
-        }
-        assert_eq!(
-            view.snapshot().operation_status.as_deref(),
-            Some("Download removed.")
-        );
-        assert!(!view.snapshot().can_save(&record));
-        assert_eq!(fs::read(&destination).unwrap(), bytes);
-        assert_eq!(
-            fs::read_dir(paths.directory().join("browser/downloads"))
-                .unwrap()
-                .count(),
-            0
-        );
 
         client.stop();
         kill_process(

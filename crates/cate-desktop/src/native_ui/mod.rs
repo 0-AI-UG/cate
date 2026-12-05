@@ -5,7 +5,6 @@ mod app_menu;
 mod app_updates;
 mod browser_downloads;
 mod browser_favicons;
-mod browser_library;
 mod browser_session;
 mod browser_tabs;
 mod browser_traversal;
@@ -75,8 +74,6 @@ mod phase2_desktop_folder_picker;
 #[cfg(feature = "e2e")]
 terminal_ime_probe_module!(entry);
 
-use browser_library::BrowserLibrary;
-use browser_session::BrowserScreen;
 use canvas::{CanvasPorts, CompositionReset, LinkResolver, WorkspaceCanvas};
 use cate_desktop::DesktopWorkspace;
 use design::ActiveCateTheme;
@@ -163,8 +160,7 @@ fn rendered_file_image(screen: &Screen) -> Option<&Arc<gpui_kit::RenderImage>> {
 
 use tokio::sync::{mpsc, watch};
 use worker::{
-    BrowserIntent, CanvasDemand, EditorDraft, FilesIntent, RepositoryIntent, Request, Screen,
-    Snapshot, Worker,
+    CanvasDemand, EditorDraft, FilesIntent, RepositoryIntent, Request, Screen, Snapshot, Worker,
 };
 use worker::{RuntimeStopControl, RuntimeUpdateControl};
 
@@ -825,7 +821,6 @@ impl WorkspacesView {
         view.sync_repository(cx);
         view.sync_files(cx);
         view.sync_mounted_files(cx);
-        view.sync_browser(cx);
         view.sync_notifications(cx);
         cx.spawn(async move |view, cx| {
             while updates.changed().await.is_ok() {
@@ -980,7 +975,6 @@ impl WorkspacesView {
         self.sync_repository(cx);
         self.sync_files(cx);
         self.sync_mounted_files(cx);
-        self.sync_browser(cx);
         self.input_error = None;
         cx.notify();
     }
@@ -1061,117 +1055,6 @@ impl WorkspacesView {
         }
         self.sync_notifications(cx);
         cx.notify();
-    }
-
-    fn sync_browser(&mut self, cx: &mut Context<Self>) {
-        if let Some((folder, library)) = &self.browser
-            && !matches!(&self.snapshot.screen,
-                Screen::Workspace {
-                    folder: current, document: Some(document), browser: BrowserScreen::Open(_), ..
-                } if folder == current && document.layout.is_some())
-            && self.browser_placement.take().is_some()
-            && let Some((_, canvas)) = self
-                .canvas
-                .as_ref()
-                .filter(|(current, _)| current == folder)
-        {
-            let identity = library.entity_id();
-            canvas.update(cx, |canvas, cx| canvas.cancel_owned_placement(identity, cx));
-        }
-        let Screen::Workspace {
-            folder,
-            document,
-            browser: BrowserScreen::Open(snapshot),
-            ..
-        } = &self.snapshot.screen
-        else {
-            self.browser = None;
-            return;
-        };
-        let can_open_page = document
-            .as_ref()
-            .is_some_and(|value| value.layout.is_some());
-        let favicons = self
-            .canvas
-            .as_ref()
-            .filter(|(current, _)| current == folder)
-            .map(|(_, canvas)| canvas.read(cx).browser_favicons());
-        if let Some((current, pane)) = &self.browser
-            && current == folder
-        {
-            pane.update(cx, |view, cx| {
-                view.set_favicons(favicons, cx);
-                view.update_snapshot(Arc::clone(snapshot), can_open_page, cx)
-            });
-            return;
-        }
-        self.canvas_demand.send_replace(CanvasDemand::default());
-        let requests = self.requests.clone();
-        let workspace = folder.clone();
-        let page_workspace = folder.clone();
-        let owner = cx.weak_entity();
-        let pane = cx.new(|cx| {
-            let identity = cx.entity_id();
-            let mut library = BrowserLibrary::new(
-                Arc::clone(snapshot),
-                can_open_page,
-                download_directory(folder),
-                move |action| {
-                    let _ = requests.try_send(Request::Browser {
-                        folder: workspace.clone(),
-                        intent: BrowserIntent::Action(action),
-                    });
-                },
-                move |page, window, cx| {
-                    owner
-                        .update(cx, |view, cx| {
-                            if view.update_restart_requested
-                                || !view.browser.as_ref().is_some_and(|(folder, library)| {
-                                    *folder == page_workspace && library.entity_id() == identity
-                                })
-                            {
-                                return Err("The Browser Library view is no longer current.");
-                            }
-                            let (_, canvas) = view
-                                .canvas
-                                .as_ref()
-                                .filter(|(folder, _)| *folder == page_workspace)
-                                .ok_or("The workspace canvas is unavailable.")?;
-                            let canvas = canvas.clone();
-                            if canvas.update(cx, |canvas, cx| {
-                                canvas.open_library_page(page, identity, window, cx)
-                            })? {
-                                view.browser_placement =
-                                    Some(cx.observe(&canvas, move |view, canvas, cx| {
-                                        if canvas.read(cx).has_owned_placement(identity) {
-                                            return;
-                                        }
-                                        canvas.update(cx, |canvas, cx| {
-                                            canvas.cancel_owned_placement(identity, cx)
-                                        });
-                                        view.browser_placement = None;
-                                        if let Some((_, library)) = &view.browser
-                                            && library.entity_id() == identity
-                                            && canvas.read(cx).browser_placement_send_failed()
-                                        {
-                                            library.update(
-                                                cx,
-                                                BrowserLibrary::report_placement_failure,
-                                            );
-                                        }
-                                        cx.notify();
-                                    }));
-                                cx.notify();
-                            }
-                            Ok(())
-                        })
-                        .unwrap_or(Err("The Browser Library view is no longer current."))
-                },
-            );
-            library.set_favicons(favicons, cx);
-            library
-        });
-        self.browser = Some((folder.clone(), pane));
     }
 
     fn sync_repository(&mut self, cx: &mut Context<Self>) {
@@ -1502,6 +1385,8 @@ impl WorkspacesView {
     ) {
         let Screen::Workspace {
             folder: shown,
+            browser,
+            saved_passwords,
             document: Some(document),
             ..
         } = &self.snapshot.screen
@@ -1510,6 +1395,7 @@ impl WorkspacesView {
         };
         if shown != folder {
             return;
+                    canvas.update_browser_data(browser, saved_passwords, cx);
         }
         let worktree = from_panel
             .and_then(|panel| document.document.panels.get(panel))
@@ -1567,6 +1453,7 @@ impl WorkspacesView {
                             .then(|| Arc::clone(document)),
                     );
                     canvas.update_review_display(review_display, cx);
+                    canvas.update_browser_data(browser, saved_passwords, cx);
                     canvas.update_agents(Arc::clone(&agents), cx);
                     canvas.update_agent_activity(agent_activity.clone(), cx);
                     canvas.set_presence_attachment(
@@ -1952,14 +1839,10 @@ impl Render for WorkspacesView {
             }
             _ => None,
         };
-        // Keep the Library session and selected row alive until the canvas has
-        // a placement. They still authorize the resulting edit.
-        let browser_placing = self.browser_placement.is_some();
         let canvas_visible = matches!(&self.snapshot.screen,
-            Screen::Workspace { document: Some(_), files, browser, .. }
-            if (self.files_mount.is_some()
-                || !matches!(files, FilesScreen::Browse(_) | FilesScreen::Editor(..) | FilesScreen::Image(_) | FilesScreen::Pdf(_)))
-                && (browser_placing || !matches!(browser, BrowserScreen::Open(_)))
+            Screen::Workspace { document: Some(_), files, .. }
+            if self.files_mount.is_some()
+                || !matches!(files, FilesScreen::Browse(_) | FilesScreen::Editor(..) | FilesScreen::Image(_) | FilesScreen::Pdf(_))
         );
         presence_chrome::observe_window(
             &self.presence,
@@ -1993,7 +1876,6 @@ impl Render for WorkspacesView {
             warnings,
             power,
             workspace_settings,
-            saved_passwords,
             skills,
             ..
         } = &self.snapshot.screen
@@ -2008,7 +1890,6 @@ impl Render for WorkspacesView {
                 terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
                 availability: power.open,
                 browser: workspace_settings.viewing(workspace_settings::SettingsViewer::Browser),
-                passwords: saved_passwords.open,
             };
             let settings_page = shell::shown_page(self.settings_page, open_pages);
             let settings_content = match settings_page {
@@ -2043,9 +1924,6 @@ impl Render for WorkspacesView {
                             cx,
                         ))
                     }
-                    shell::SettingsPage::Passwords => saved_passwords
-                        .open
-                        .then(|| saved_passwords::render(saved_passwords, folder, cx)),
                     shell::SettingsPage::Availability => power.open.then(|| {
                         div()
                             .flex()
@@ -2409,10 +2287,6 @@ impl Render for WorkspacesView {
                     self.pdf.as_ref().filter(|_| self.files_mount.is_none()),
                     |view, (_, _, pane)| view.child(pane.clone()),
                 )
-                .when_some(
-                    self.browser.as_ref().filter(|_| !browser_placing),
-                    |view, (_, pane)| view.child(pane.clone()),
-                )
                 .when(!toasts.is_empty(), |view| {
                     view.child(
                         div()
@@ -2761,13 +2635,6 @@ fn workspace_name(workspace: &DesktopWorkspace) -> String {
         .next()
         .filter(|name| !name.is_empty())
         .map_or(folder.clone(), str::to_owned)
-}
-
-fn download_directory(workspace: &DesktopWorkspace) -> PathBuf {
-    match workspace {
-        DesktopWorkspace::Local(path) => path.clone(),
-        DesktopWorkspace::Remote { .. } | DesktopWorkspace::Direct { .. } => PathBuf::from("/"),
-    }
 }
 
 fn path_label(path: &std::path::Path) -> String {

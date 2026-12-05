@@ -92,7 +92,8 @@ pub(super) struct BrowserTabsOptions<'a> {
     pub writable: bool,
     pub reload_generation: Option<u64>,
     pub traversal: PageHistoryState,
-    pub menu: AnyElement,
+    /// Toolbar buttons right of the address field, ending with the menu.
+    pub actions: Vec<AnyElement>,
     pub page: Option<AnyElement>,
 }
 
@@ -242,7 +243,7 @@ pub(super) fn render<T: 'static>(
         writable,
         reload_generation,
         traversal,
-        menu,
+        actions,
         page,
     } = options;
     let active = displayed_tab(state, selected);
@@ -561,7 +562,7 @@ pub(super) fn render<T: 'static>(
                             ))
                         })
                     })
-                    .child(menu),
+                    .children(actions),
             )
         })
         .child(page.unwrap_or_else(|| {

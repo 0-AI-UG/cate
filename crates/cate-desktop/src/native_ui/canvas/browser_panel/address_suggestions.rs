@@ -61,7 +61,7 @@ impl WorkspaceCanvas {
         let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };
-        let Some(edit) = self.browser_address.by_input(input) else {
+        let Some(edit) = self.browser_chrome.addresses.by_input(input) else {
             return;
         };
         edit.suggestions.dismiss();
@@ -88,7 +88,7 @@ impl WorkspaceCanvas {
             }
             let rows = receive.await.unwrap_or_default();
             let _ = view.update(cx, |view, cx| {
-                let Some(edit) = view.browser_address.by_input(&input) else {
+                let Some(edit) = view.browser_chrome.addresses.by_input(&input) else {
                     return;
                 };
                 edit.suggestions.rows = (!rows.is_empty()).then(|| Rc::new(rows));
@@ -150,7 +150,7 @@ impl WorkspaceCanvas {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if window.is_window_active()
-                                && let Some(edit) = view.browser_address.by_input(&input)
+                                && let Some(edit) = view.browser_chrome.addresses.by_input(&input)
                                 && let Some(url) = edit.suggestions.row_url(&rows, index)
                             {
                                 let url = url.to_owned();

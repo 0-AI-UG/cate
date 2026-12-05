@@ -5,7 +5,6 @@
 
 use super::{
     WorkspacesView, agent_threads, app_updates, bind_button_action,
-    browser_session::BrowserScreen,
     design::{
         self, ActiveCateTheme, Glyph,
         metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, WINDOW_CONTROLS_INSET},
@@ -14,7 +13,7 @@ use super::{
     repository_session::RepositoryScreen,
     shell::{SettingsPage, drag_window, shown_page},
     sidebar_menu::MenuTarget,
-    worker::{BrowserIntent, FilesIntent, RepositoryIntent, Request, SavedWorkspaceAction, Screen},
+    worker::{FilesIntent, RepositoryIntent, Request, SavedWorkspaceAction, Screen},
     workspace_label,
     workspace_power::{self, PowerIntent},
     workspace_share::ShareIntent,
@@ -308,10 +307,7 @@ impl WorkspacesView {
     /// Closes the workspace view covering the canvas, if any.
     pub(super) fn show_canvas(&mut self, folder: &DesktopWorkspace, cx: &mut Context<Self>) {
         let Screen::Workspace {
-            repository,
-            files,
-            browser,
-            ..
+            repository, files, ..
         } = &self.snapshot.screen
         else {
             return;
@@ -321,11 +317,6 @@ impl WorkspacesView {
             Request::Repository {
                 folder,
                 intent: RepositoryIntent::Close,
-            }
-        } else if matches!(browser, BrowserScreen::Open(_)) {
-            Request::Browser {
-                folder,
-                intent: BrowserIntent::Close,
             }
         } else if self.files_mount.is_none()
             && matches!(

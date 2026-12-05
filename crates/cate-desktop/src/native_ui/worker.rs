@@ -13,8 +13,8 @@ use super::workspace_settings::{
 use super::workspace_share::{ShareIntent, ShareScreen, WorkspaceShare};
 use super::workspace_usage::{UsageIntent, UsageScreen, WorkspaceUsage};
 use super::{
-    browser_library::{BrowserLibraryAction, LibraryRow, Section},
-    browser_session::{AddressSuggestion, BrowserBookmarkTarget, BrowserScreen, BrowserSession},
+    browser_downloads::DownloadAction,
+    browser_session::{AddressSuggestion, BrowserBookmarkTarget, BrowserData, BrowserSession},
     canvas::CanvasDocument,
     editor::{EditorAction, EditorDraftInput, MarkdownWebLink},
     file_drop::DEFAULT_DROP_PARENT,
@@ -568,20 +568,20 @@ pub(super) struct CanvasFilesMount {
 }
 
 pub(super) enum BrowserIntent {
-    Open,
-    OpenSection(Section),
     SuggestAddress {
         epoch: cate_model::EpochId,
         query: String,
         reply: tokio::sync::oneshot::Sender<Vec<AddressSuggestion>>,
     },
-    BookmarkPage(BrowserBookmarkTarget),
-    Close,
-    Action(BrowserLibraryAction),
+    /// The star: bookmark the displayed page or remove its bookmark.
+    ToggleBookmark(BrowserBookmarkTarget),
+    /// A shown History tab's search; `None` once none shows.
+    ShowHistory(Option<String>),
+    ChangeHistory(cate_client::HistoryChange),
+    Download(DownloadAction),
 }
 
 pub(super) enum BrowserPageSource {
-    Library(LibraryRow),
     Markdown { editor: u64, link: MarkdownWebLink },
     Traversal(super::browser_traversal::Direction),
 }
@@ -718,7 +718,7 @@ pub(super) enum Screen {
         review: Arc<ReviewScreens>,
         repository: RepositoryScreen,
         files: FilesScreen,
-        browser: BrowserScreen,
+        browser: Arc<BrowserData>,
         power: Arc<PowerScreen>,
         workspace_settings: Arc<WorkspaceSettingsScreen>,
         saved_passwords: Arc<SavedPasswordsScreen>,
@@ -1898,7 +1898,7 @@ impl Owner {
         let mut published_files = FilesScreen::default();
         let mut browser = BrowserSession::default();
         let mut opened_browser_tabs = browser_tabs::BrowserOpenFocus::default();
-        let mut published_browser = BrowserScreen::default();
+        let mut published_browser = Arc::<BrowserData>::default();
         let mut browser_pages = browser_page::BrowserPages::default();
         let mut power = WorkspacePower::default();
         let mut published_power = Arc::new(PowerScreen::default());
@@ -1945,9 +1945,7 @@ impl Owner {
                     None => pending_file_mount = Some(pending),
                     Some(false) => {}
                     Some(true) => {
-                        if !matches!(browser.screen(), BrowserScreen::Open(_))
-                            && (canvas_files.is_some()
-                                || matches!(files.screen(), FilesScreen::Closed))
+                        if (canvas_files.is_some() || matches!(files.screen(), FilesScreen::Closed))
                             && let Ok(checkout) = super::terminal_file_link::canvas_file_source(
                                 client,
                                 &pending.panel,
@@ -2148,8 +2146,7 @@ impl Owner {
                             | FilesScreen::Editor(..)
                             | FilesScreen::Image(_)
                             | FilesScreen::Pdf(_)
-                    )
-                    || matches!(browser.screen(), BrowserScreen::Open(_)))
+                    ))
             {
                 worktree_terminal = None;
             }
@@ -2234,9 +2231,7 @@ impl Owner {
                         .err()
                         .map(|error| format!("Could not open the local copy. {error}"));
                 }
-                if let Some(result) = browser.reconcile(client) {
-                    notice = Some(result);
-                }
+                browser.reconcile(client);
                 if let Some(result) = client.take_terminal_action_result() {
                     if let Some(probe) = &mut terminal_startup_probe {
                         probe.receive(&result);
@@ -2334,7 +2329,7 @@ impl Owner {
                 probe.observe(connection.client(), &wanted, terminals.panes());
             }
             let file_screen = files.screen();
-            let browser_screen = browser.screen();
+            let browser_screen = Arc::clone(browser.data());
             opened_browser_tabs.reconcile(
                 connection
                     .client()
@@ -2398,7 +2393,7 @@ impl Owner {
                 || !Arc::ptr_eq(&published_terminals, terminals.panes())
                 || &published_repository != repository.screen()
                 || published_files != file_screen
-                || published_browser != browser_screen
+                || !Arc::ptr_eq(&published_browser, &browser_screen)
                 || published_power.as_ref() != power.screen()
                 || published_workspace_settings.as_ref() != workspace_settings.screen()
                 || published_saved_passwords.as_ref() != saved_passwords.screen()
@@ -2667,7 +2662,6 @@ impl Owner {
                             }
                             continue;
                         }
-                        browser.close(client);
                     }
                     return Ok(None);
                 }
@@ -3171,12 +3165,7 @@ impl Owner {
                         }),
                         _ => None,
                     };
-                    // The Library handles its own rejected opens to keep its view visible.
-                    let library_open = matches!(&source, Some(BrowserPageSource::Library(_)));
                     let result = match source {
-                        Some(BrowserPageSource::Library(page)) => browser
-                            .open_page(client, epoch.clone(), page, *operation)
-                            .map(Some),
                         Some(BrowserPageSource::Markdown { editor, link }) => {
                             open_markdown_in_browser(
                                 &mut files,
@@ -3241,7 +3230,7 @@ impl Owner {
                         });
                     }
                     notice = match result {
-                        Ok(Some(edit)) if !library_open => {
+                        Ok(Some(edit)) => {
                             layout_edits.track(Ok(edit), "The Browser panel could not change.")
                         }
                         Ok(_) => None,
@@ -3336,7 +3325,6 @@ impl Owner {
                         if !files.leave_workspace(client).await {
                             continue;
                         }
-                        browser.close(client);
                     }
                     *next_open = Some(path);
                     return Ok(None);
@@ -3388,7 +3376,6 @@ impl Owner {
                             if !files.leave_workspace(client).await {
                                 continue;
                             }
-                            browser.close(client);
                         }
                         return Ok(None);
                     }
@@ -3642,7 +3629,6 @@ impl Owner {
                                             if !files.leave_workspace(client).await {
                                                 continue;
                                             }
-                                            browser.close(client);
                                             *handoff = Some((destination, target.proof));
                                             return Ok(None);
                                         }
@@ -3695,7 +3681,6 @@ impl Owner {
                         .client_mut()
                         .filter(|client| admitted_epoch(client) == Some(&epoch))
                         && matches_canvas_editor(client, &panel, path.as_ref())
-                        && !matches!(browser.screen(), BrowserScreen::Open(_))
                         && (canvas_files.is_some() || matches!(files.screen(), FilesScreen::Closed))
                         && !canvas_files
                             .as_ref()
@@ -3726,7 +3711,6 @@ impl Owner {
                         && files.close(client)
                     {
                         canvas_files = None;
-                        browser.close(client);
                         repository.close();
                         files.open(client);
                     }
@@ -3757,7 +3741,6 @@ impl Owner {
                     if let Some(client) = connection.client_mut() {
                         match intent {
                             FilesIntent::Open => {
-                                browser.close(client);
                                 repository.close();
                                 files.open(client);
                             }
@@ -3774,7 +3757,6 @@ impl Owner {
                                     && files.close(client)
                                 {
                                     canvas_files = None;
-                                    browser.close(client);
                                     repository.open_focused(path);
                                 }
                             }
@@ -3862,7 +3844,6 @@ impl Owner {
                                 let targets_current_canvas = page.is_none()
                                     && matches!(&parent, FilePath::Utf8(path) if path == DEFAULT_DROP_PARENT)
                                     && matches!(files.screen(), FilesScreen::Closed)
-                                    && !matches!(browser.screen(), BrowserScreen::Open(_))
                                     && canvas
                                         .as_ref()
                                         .zip(published_document.as_ref())
@@ -3926,19 +3907,6 @@ impl Owner {
                 }) if folder == requested => {
                     if let Some(client) = connection.client_mut() {
                         match intent {
-                            BrowserIntent::Open | BrowserIntent::OpenSection(_)
-                                if files.close(client) =>
-                            {
-                                canvas_files = None;
-                                repository.close();
-                                let section = if let BrowserIntent::OpenSection(section) = intent {
-                                    section
-                                } else {
-                                    Section::Bookmarks
-                                };
-                                browser.open(client, section);
-                            }
-                            BrowserIntent::Close => browser.close(client),
                             BrowserIntent::SuggestAddress {
                                 epoch,
                                 query,
@@ -3946,11 +3914,16 @@ impl Owner {
                             } => {
                                 browser.suggest_address(client, epoch, query, reply);
                             }
-                            BrowserIntent::BookmarkPage(target) => {
-                                notice = browser.bookmark_page(client, target).err();
+                            BrowserIntent::ToggleBookmark(target) => {
+                                browser.toggle_bookmark(client, target);
                             }
-                            BrowserIntent::Action(action) => browser.act(client, action),
-                            _ => {}
+                            BrowserIntent::ShowHistory(query) => {
+                                browser.show_history(client, query)
+                            }
+                            BrowserIntent::ChangeHistory(change) => {
+                                browser.change_history(client, change);
+                            }
+                            BrowserIntent::Download(action) => browser.download(client, action),
                         }
                     }
                 }
