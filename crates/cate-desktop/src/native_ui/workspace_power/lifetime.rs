@@ -1,27 +1,92 @@
-use super::{
-    LifetimeIntent, PowerIntent, RETRY_DELAY, Request, WorkspacesView, bind_button_action,
-};
+use super::{PowerIntent, RETRY_DELAY, Request, WorkspacesView};
+use crate::native_ui::design;
 use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
 use cate_protocol::{
     RpcErrorCode,
-    runtime_rpc::{LifetimeActivityChange, LifetimeChange, LifetimeSnapshot},
+    runtime_rpc::{LifetimeActivity, LifetimeActivityChange, LifetimeChange, LifetimeSnapshot},
 };
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement, IntoElement, Role,
+    AnyElement, Context, IntoElement,
     base::Disableable,
-    component::{ActiveTheme, button::Button},
+    component::{
+        Sizable,
+        button::Button,
+        menu::{DropdownMenu, PopupMenuItem},
+        switch::Switch,
+    },
     div,
     prelude::*,
 };
 use std::sync::Arc;
 use tokio::time::Instant;
 
-const READ_ERROR: &str = "Could not read workspace lifetime settings. Retrying…";
+const READ_ERROR: &str = "Could not read the workspace's settings. Retrying…";
+
+/// What happens when the person closes the workspace or Cate (Electron
+/// `CloseChoice` over `keepRunningWhile`): stop it, finish what's running
+/// (agents, and commands unless left out), or always stay available. Every
+/// choice but always keeps `clients`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::native_ui) enum CloseChoice {
+    Stop,
+    Finish { commands: bool },
+    Always,
+}
+
+impl CloseChoice {
+    /// The choice `snapshot` is, or `None` for any other (custom) policy.
+    fn of(snapshot: &LifetimeSnapshot) -> Option<Self> {
+        let LifetimeActivity {
+            agents,
+            commands,
+            clients,
+        } = snapshot.activity;
+        match (snapshot.always_available, agents, commands, clients) {
+            (true, ..) => Some(Self::Always),
+            (false, true, commands, true) => Some(Self::Finish { commands }),
+            (false, false, false, true) => Some(Self::Stop),
+            _ => None,
+        }
+    }
+
+    /// The policy this choice sets from `snapshot`. Always keeps the
+    /// activity as it is: being always available overrides it.
+    fn target(self, snapshot: &LifetimeSnapshot) -> Target {
+        let activity = |agents, commands| LifetimeActivity {
+            agents,
+            commands,
+            clients: true,
+        };
+        match self {
+            Self::Stop => Target {
+                always: false,
+                activity: activity(false, false),
+            },
+            Self::Finish { commands } => Target {
+                always: false,
+                activity: activity(true, commands),
+            },
+            Self::Always => Target {
+                always: true,
+                activity: snapshot.activity,
+            },
+        }
+    }
+}
+
+/// The policy a choice is moving to; the runtime takes it in up to two
+/// changes, activity first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Target {
+    always: bool,
+    activity: LifetimeActivity,
+}
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct LifetimeScreen {
     snapshot: Option<Arc<LifetimeSnapshot>>,
+    target: Option<Target>,
     updating: bool,
     error: Option<&'static str>,
     retry: Option<Instant>,
@@ -32,8 +97,13 @@ impl LifetimeScreen {
         self.retry
     }
 
+    pub(super) fn error(&self) -> Option<&'static str> {
+        self.error
+    }
+
     pub(super) fn reset_observation(&mut self, client: Option<&mut LocalReconnectSession>) {
         self.snapshot = None;
+        self.target = None;
         self.error = None;
         self.retry = None;
         if let Some(client) = client {
@@ -41,30 +111,39 @@ impl LifetimeScreen {
         }
     }
 
-    pub(super) fn change(&mut self, client: &mut LocalReconnectSession, intent: LifetimeIntent) {
-        let Some(snapshot) = self.snapshot.as_ref().filter(|_| !self.updating) else {
+    pub(super) fn choose(&mut self, client: &mut LocalReconnectSession, choice: CloseChoice) {
+        let Some(snapshot) = self.snapshot.as_deref().filter(|_| !self.updating) else {
             return;
         };
-        let sent = match &intent {
-            LifetimeIntent::Availability(change)
-                if change.epoch == snapshot.epoch
-                    && change.expected_revision == snapshot.revision
-                    && change.always_available != snapshot.always_available =>
-            {
-                client.change_lifetime_availability(change)
-            }
-            LifetimeIntent::Activity(change)
-                if change.epoch == snapshot.epoch
-                    && change.expected_revision == snapshot.revision
-                    && change.activity != snapshot.activity =>
-            {
-                client.change_lifetime_activity(change)
-            }
-            _ => false,
+        self.target = Some(choice.target(snapshot));
+        self.send_next(client);
+    }
+
+    /// Sends the next change toward the target, or clears a reached one.
+    fn send_next(&mut self, client: &mut LocalReconnectSession) {
+        let (Some(snapshot), Some(target)) = (self.snapshot.as_deref(), self.target) else {
+            return;
+        };
+        let sent = if snapshot.activity != target.activity {
+            client.change_lifetime_activity(&LifetimeActivityChange {
+                epoch: snapshot.epoch.clone(),
+                expected_revision: snapshot.revision,
+                activity: target.activity,
+            })
+        } else if snapshot.always_available != target.always {
+            client.change_lifetime_availability(&LifetimeChange {
+                epoch: snapshot.epoch.clone(),
+                expected_revision: snapshot.revision,
+                always_available: target.always,
+            })
+        } else {
+            false
         };
         if sent {
             self.updating = true;
             self.error = None;
+        } else {
+            self.target = None;
         }
     }
 
@@ -73,8 +152,9 @@ impl LifetimeScreen {
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
             self.snapshot = None;
+            self.target = None;
             if std::mem::take(&mut self.updating) && open {
-                self.error = Some("The connection closed before confirming the lifetime setting.");
+                self.error = Some("The connection closed before the setting was saved.");
             }
             self.retry = None;
             return;
@@ -96,17 +176,22 @@ impl LifetimeScreen {
                         if self.error == Some(READ_ERROR) {
                             self.error = None;
                         }
+                        if updating {
+                            self.send_next(client);
+                        }
                     }
                     Err(error) if updating => {
                         self.snapshot = None;
+                        self.target = None;
                         self.error = Some(if error.code == RpcErrorCode::Conflict {
-                            "Lifetime settings changed. Review the current settings and try again."
+                            "The setting changed elsewhere. Pick again."
                         } else {
-                            "The runtime did not confirm the lifetime setting."
+                            "Could not change the setting."
                         });
                     }
                     _ => {
                         self.snapshot = None;
+                        self.target = None;
                         self.error = Some(READ_ERROR);
                         self.retry = Some(Instant::now() + RETRY_DELAY);
                     }
@@ -120,105 +205,206 @@ impl LifetimeScreen {
     }
 }
 
+/// Electron's descriptions, worded for a machine that sleeps: the runtime
+/// does not report its machine's name or whether it is a server.
+fn description(choice: Option<CloseChoice>) -> &'static str {
+    match choice {
+        Some(CloseChoice::Stop) => {
+            "Closing the workspace or quitting Cate stops it, after asking when something is still running. It keeps running while another device uses it."
+        }
+        Some(CloseChoice::Finish { commands: true }) => {
+            "Agents and commands keep going until they are done. Its computer stays awake until then, then sleeps as usual."
+        }
+        Some(CloseChoice::Finish { commands: false }) => {
+            "Agents keep going until they are done. Its computer stays awake until then, then sleeps as usual."
+        }
+        Some(CloseChoice::Always) => {
+            "Keeps running and keeps its computer awake, so collaborators and your other devices can connect at any time. Uses more battery."
+        }
+        None => {
+            "Set by hand in this workspace's settings.json. Picking another option replaces it."
+        }
+    }
+}
+
+fn label(choice: Option<CloseChoice>) -> &'static str {
+    match choice {
+        Some(CloseChoice::Stop) => "Stop it",
+        Some(CloseChoice::Finish { .. }) => "Finish running work",
+        Some(CloseChoice::Always) => "Keep available",
+        None => "Custom",
+    }
+}
+
+/// The After closing row and, for Finish, Include terminal commands, once
+/// the policy is known.
 pub(super) fn render(
     screen: &LifetimeScreen,
     folder: &cate_desktop::DesktopWorkspace,
     cx: &Context<WorkspacesView>,
-) -> AnyElement {
-    let theme = cx.theme();
-    let status = match screen.snapshot.as_deref() {
-        _ if screen.updating => "Saving workspace lifetime setting…",
-        Some(snapshot) if snapshot.always_available => {
-            "Workspace stays available between sessions."
-        }
-        Some(_) => "Workspace can stop when idle.",
-        None => "Waiting for workspace lifetime settings…",
-    };
-    let section = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .pt_2()
-        .border_t_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .id("workspace-lifetime-status")
-                .role(Role::Label)
-                .aria_value(status)
-                .child(status),
-        )
-        .when_some(screen.error, |section, error| {
-            section.child(div().text_color(theme.danger).child(error))
-        });
-    let Some(snapshot) = screen.snapshot.as_deref() else {
-        return section.into_any_element();
-    };
-
-    let button = |id: &'static str, label: &'static str, intent: LifetimeIntent| {
-        let folder = folder.to_owned();
-        bind_button_action(
-            Button::new(id).label(label).disabled(screen.updating),
-            cx,
-            move |view, _, cx| {
+) -> Option<AnyElement> {
+    let snapshot = screen.snapshot.as_deref()?;
+    let current = CloseChoice::of(snapshot);
+    let choose = {
+        let entity = cx.entity().downgrade();
+        let folder = folder.clone();
+        move |choice: CloseChoice, cx: &mut gpui_kit::App| {
+            let _ = entity.update(cx, |view, cx| {
                 view.request(
                     Request::Power {
                         folder: folder.clone(),
-                        intent: PowerIntent::Lifetime(intent.clone()),
+                        intent: PowerIntent::Lifetime(choice),
                     },
                     cx,
                 );
+            });
+        }
+    };
+    let pick = choose.clone();
+    let dropdown = Button::new("availability-after-closing")
+        .outline()
+        .small()
+        .label(label(current))
+        .accessibility_label(format!("After closing: {}", label(current)))
+        .disabled(screen.updating)
+        .icon(design::icon(design::Glyph::ChevronDown))
+        .dropdown_menu(move |mut menu, _, _| {
+            let options = [
+                CloseChoice::Stop,
+                // Choosing Finish again keeps the commands setting.
+                match current {
+                    Some(finish @ CloseChoice::Finish { .. }) => finish,
+                    _ => CloseChoice::Finish { commands: true },
+                },
+                CloseChoice::Always,
+            ];
+            for choice in options {
+                let pick = pick.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(label(Some(choice)))
+                        .checked(Some(choice) == current)
+                        .on_click(move |_, _, cx| pick(choice, cx)),
+                );
+            }
+            if current.is_none() {
+                menu = menu.item(PopupMenuItem::new(label(None)).checked(true));
+            }
+            menu
+        });
+    let page = div()
+        .flex()
+        .flex_col()
+        .child(design::setting_row(
+            "After closing",
+            Some(description(current).into()),
+            dropdown,
+            cx,
+        ))
+        .when_some(
+            match current {
+                Some(CloseChoice::Finish { commands }) => Some(commands),
+                _ => None,
             },
-        )
-    };
-    let change_activity = |activity| {
-        LifetimeIntent::Activity(LifetimeActivityChange {
-            epoch: snapshot.epoch.clone(),
-            expected_revision: snapshot.revision,
-            activity,
-        })
-    };
-    let mut commands = snapshot.activity;
-    commands.commands = !commands.commands;
-    let mut clients = snapshot.activity;
-    clients.clients = !clients.clients;
-    section
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(button(
-                    "keep-workspace-available",
-                    if snapshot.always_available {
-                        "Allow Workspace to Stop When Idle"
-                    } else {
-                        "Keep Workspace Available"
-                    },
-                    LifetimeIntent::Availability(LifetimeChange {
-                        epoch: snapshot.epoch.clone(),
-                        expected_revision: snapshot.revision,
-                        always_available: !snapshot.always_available,
-                    }),
+            |page, commands| {
+                page.child(design::setting_row(
+                    "Include terminal commands",
+                    Some(
+                        "Builds, dev servers and scripts keep it running too and its computer awake."
+                            .into(),
+                    ),
+                    Switch::new("availability-include-commands")
+                        .checked(commands)
+                        .disabled(screen.updating)
+                        .accessibility_label("Include terminal commands")
+                        .on_click(move |_, _, cx| {
+                            choose(
+                                CloseChoice::Finish {
+                                    commands: !commands,
+                                },
+                                cx,
+                            )
+                        }),
+                    cx,
                 ))
-                .child(button(
-                    "command-retention",
-                    if commands.commands {
-                        "Enable Command Retention"
-                    } else {
-                        "Disable Command Retention"
-                    },
-                    change_activity(commands),
-                ))
-                .child(button(
-                    "attentive-keep-awake",
-                    if clients.clients {
-                        "Enable Attentive Keep-Awake"
-                    } else {
-                        "Disable Attentive Keep-Awake"
-                    },
-                    change_activity(clients),
-                )),
-        )
-        .into_any_element()
+            },
+        );
+    Some(page.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::EpochId;
+
+    fn snapshot(
+        always_available: bool,
+        agents: bool,
+        commands: bool,
+        clients: bool,
+    ) -> LifetimeSnapshot {
+        LifetimeSnapshot {
+            epoch: EpochId::new("availability-choice").unwrap(),
+            revision: 1,
+            always_available,
+            activity: LifetimeActivity {
+                agents,
+                commands,
+                clients,
+            },
+        }
+    }
+
+    #[test]
+    fn close_choices_read_the_policy_as_electron_names_it() {
+        assert_eq!(
+            CloseChoice::of(&snapshot(false, false, false, true)),
+            Some(CloseChoice::Stop)
+        );
+        assert_eq!(
+            CloseChoice::of(&snapshot(false, true, true, true)),
+            Some(CloseChoice::Finish { commands: true })
+        );
+        assert_eq!(
+            CloseChoice::of(&snapshot(false, true, false, true)),
+            Some(CloseChoice::Finish { commands: false })
+        );
+        assert_eq!(
+            CloseChoice::of(&snapshot(true, false, true, false)),
+            Some(CloseChoice::Always)
+        );
+        for custom in [
+            snapshot(false, false, true, false),
+            snapshot(false, false, true, true),
+            snapshot(false, true, true, false),
+            snapshot(false, false, false, false),
+        ] {
+            assert_eq!(CloseChoice::of(&custom), None, "{:?}", custom.activity);
+        }
+    }
+
+    #[test]
+    fn each_choice_sets_its_triggers_and_always_keeps_the_activity() {
+        let current = snapshot(false, false, true, false);
+        for choice in [
+            CloseChoice::Stop,
+            CloseChoice::Finish { commands: true },
+            CloseChoice::Finish { commands: false },
+        ] {
+            let target = choice.target(&current);
+            let reached = snapshot(
+                target.always,
+                target.activity.agents,
+                target.activity.commands,
+                target.activity.clients,
+            );
+            assert_eq!(CloseChoice::of(&reached), Some(choice));
+        }
+        assert_eq!(
+            CloseChoice::Always.target(&current),
+            Target {
+                always: true,
+                activity: current.activity
+            }
+        );
+    }
 }

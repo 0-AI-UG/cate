@@ -17,6 +17,7 @@ use tokio::{net::UnixStream, time::Instant};
 pub(super) enum Change {
     Activity {
         revision: u64,
+        agents: bool,
         commands: bool,
         clients: bool,
     },
@@ -166,6 +167,7 @@ impl AvailabilityPeer {
                 assert_eq!(request.expected_revision, self.snapshot.revision);
                 self.changes.push(Change::Activity {
                     revision: request.expected_revision,
+                    agents: request.activity.agents,
                     commands: request.activity.commands,
                     clients: request.activity.clients,
                 });

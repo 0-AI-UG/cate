@@ -160,7 +160,6 @@ fn rendered_file_image(screen: &Screen) -> Option<&Arc<gpui_kit::RenderImage>> {
 }
 
 use tokio::sync::{mpsc, watch};
-use worker::RuntimeStopControl;
 use worker::{
     CanvasDemand, EditorDraft, FilesIntent, RepositoryIntent, Request, Screen, Snapshot, Worker,
 };
@@ -1685,81 +1684,6 @@ fn finish_folder_pick(
     }
 }
 
-fn runtime_stop_controls(
-    folder: &DesktopWorkspace,
-    control: &RuntimeStopControl,
-    cx: &Context<WorkspacesView>,
-) -> AnyElement {
-    let mut row = div()
-        .flex_none()
-        .flex()
-        .gap_2()
-        .items_center()
-        .px_4()
-        .py_2();
-    match *control {
-        RuntimeStopControl::Ready => {
-            let folder = folder.to_owned();
-            row = row.child(bind_button_action(
-                Button::new("workspace-stop-runtime").label("Stop Workspace Runtime"),
-                cx,
-                move |view, _, cx| view.request(Request::AskRuntimeStop(folder.clone()), cx),
-            ));
-        }
-        RuntimeStopControl::Confirm {
-            request,
-            clients,
-            busy,
-        } => {
-            let clients = if clients == 1 {
-                "1 connected client".into()
-            } else {
-                format!("{clients} connected clients")
-            };
-            let summary = if busy {
-                format!("{clients}. Stopping will end running work.")
-            } else {
-                format!("{clients}. Stopping will disconnect this workspace.")
-            };
-            row = row
-                .child(
-                    div()
-                        .id("workspace-runtime-stop-summary")
-                        .role(Role::Label)
-                        .aria_value(summary.clone())
-                        .min_w_0()
-                        .flex_1()
-                        .text_sm()
-                        .child(summary),
-                )
-                .children(
-                    [
-                        ("Confirm Runtime Stop", true),
-                        ("Cancel Runtime Stop", false),
-                    ]
-                    .map(|(label, approved)| {
-                        let folder = folder.to_owned();
-                        bind_button_action(
-                            Button::new(label).label(label),
-                            cx,
-                            move |view, _, cx| {
-                                view.request(
-                                    Request::AnswerRuntimeStop {
-                                        folder: folder.clone(),
-                                        request,
-                                        approved,
-                                    },
-                                    cx,
-                                );
-                            },
-                        )
-                    }),
-                );
-        }
-    }
-    row.into_any_element()
-}
-
 impl Render for WorkspacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.presence_activation.is_none() {
@@ -1871,14 +1795,7 @@ impl Render for WorkspacesView {
                         ))
                     }
                     shell::SettingsPage::Availability => power.open.then(|| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(workspace_power::render(power, folder, cx))
-                            .when_some(runtime_stop.as_deref(), |page, control| {
-                                page.child(runtime_stop_controls(folder, control, cx))
-                            })
-                            .into_any_element()
+                        workspace_power::render(power, folder, runtime_stop.as_deref(), cx)
                     }),
                     shell::SettingsPage::Providers => {
                         Some(agent_settings::render(&self.snapshot.agents, folder, cx))

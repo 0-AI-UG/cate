@@ -263,7 +263,9 @@ Workspace policy controls whether runtime work keeps running: active agent turns
 non-agent terminal commands, attentive clients and an explicit always-available
 setting. Idle agent prompts are not active turns. Connected clients retain their
 runtime. Machine keep-awake follows workspace policy, including always-available,
-and explicit requests.
+and explicit requests. Clients offer the policy as one question, After closing:
+stop it, finish running work (agents, and commands unless left out) or keep
+available; any other combination shows as custom.
 No client plus no retaining work leads to a bounded grace period, then shutdown.
 
 A deliberate stop confirms the affected work, flushes state, terminates process

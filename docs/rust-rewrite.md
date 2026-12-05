@@ -4983,12 +4983,16 @@ floor.
   not move its revision. Triggers: running one-shot terminal commands; admitted
   clients reporting active attention with an interaction in the last ten minutes
   (expiry observed without a new report; away or disconnect removes it at once);
-  and Always Available for the current epoch. Desktop publishes attention from
-  window activation. `runtime.setLifetimeActivity` durably selects the command and
-  attentive-client triggers (both on by default and when absent). Disabling
-  commands lets idle shutdown proceed with a command running; explicit stop and
-  update still check busy work. Disabling attention stops power requests while
-  connected clients still retain the runtime.
+  running agent turns; and Always Available for the current epoch. Desktop
+  publishes attention from window activation. `runtime.setLifetimeActivity`
+  durably selects the agent, command and attentive-client triggers (all on by
+  default and when absent). Disabling agents or commands lets idle shutdown
+  proceed with that work running; explicit stop and update still check busy
+  work. Disabling attention stops power requests while connected clients still
+  retain the runtime. The desktop Availability page offers these as Electron's
+  After closing choice: Stop it (clients), Finish running work (agents, clients
+  and commands unless Include terminal commands is off) and Keep available
+  (Always Available); any other combination shows as Custom.
 - Shells contribute command activity while the kernel reports a foreground PTY
   process group distinct from the shell's. The process owner samples during its
   reap loop and again before freezing idle shutdown. An idle shell permits

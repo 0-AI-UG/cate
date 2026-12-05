@@ -162,6 +162,7 @@ async fn run_ui() -> Value {
         [
             Change::Activity {
                 revision: 3,
+                agents: true,
                 commands: false,
                 clients: true
             },
@@ -169,8 +170,14 @@ async fn run_ui() -> Value {
                 revision: 4,
                 available: true
             },
-            Change::Available {
+            Change::Activity {
                 revision: 5,
+                agents: false,
+                commands: false,
+                clients: true
+            },
+            Change::Available {
+                revision: 6,
                 available: false
             },
         ],

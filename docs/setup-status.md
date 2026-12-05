@@ -55,10 +55,10 @@ in Git history and the sibling checkout.
   per connection. Incompatible engines are repaired when idle or after
   confirmation, locally and on machines. Startup verifies the engine
   selected in device state.
-- Lifetime and power: `always available` suppresses idle shutdown. Manual
-  keep-awake holds a macOS `caffeinate` assertion. Automatic keep-awake
-  covers one-shot commands, attentive clients, Always Available and
-  running agent turns.
+- Lifetime and power: `always available` suppresses idle shutdown. The
+  agents, commands and clients triggers each hold the runtime and the
+  automatic keep-awake while set. Manual keep-awake holds a macOS
+  `caffeinate` assertion.
 - Foreground repository, search and skill work waits for the serialized
   trust worker (16 queued slots). Retained warnings reach admitted clients
   through a notification poll. Presence supports 64 connections.
@@ -314,7 +314,10 @@ in Git history and the sibling checkout.
   "Show skills" settings.
 - Settings pages: Appearance, Canvas, Editor, Terminal, Browser,
   Agents, Skills (skill sources), Shortcuts (20 custom shortcuts), Sidebar
-  and Updates. Skills (Option-Command-S) is its own overlay. Device
+  and Updates. Skills (Option-Command-S) is its own overlay. Availability
+  (Power) has Electron's After closing choice (Stop it, Finish running work,
+  Keep available, or Custom for any other trigger list), Include terminal
+  commands for Finish, and Stop Workspace… with its confirmation. Device
   UI scale applies to text, chrome, terminal, Files, palette and toolbar.
   Workspace settings are a generic service over the full legacy catalog.
 - Help > Show Tutorial, Check for Updates, What's New and Warn before quit
@@ -593,10 +596,14 @@ in Git history and the sibling checkout.
 - Sidebar skills are not listed, so "Show skills" changes nothing.
 - In-workspace Retry only redials; a local runtime that exited without a
   stop record needs closing and reopening the workspace.
-- Availability still shows the Rust lifetime buttons and keep-awake
-  requests: Electron's After closing choice needs an agents trigger the
-  lifetime protocol lacks. Updates rows, the picker's in-place SSH and Join
-  flows and removing Copy Device Key for Host are not done.
+- Availability: closing a workspace or quitting does not leave on purpose
+  (`runtime.leave` / `runtime.whenLeft`), and the default policy is still
+  Finish running work instead of Electron's Stop it. The page words its
+  choices for a machine that sleeps (the runtime does not report its
+  machine name or whether it is a server), shows no paired-device hint and
+  does not list the running work before Stop Workspace.
+- Updates rows, the picker's in-place SSH and Join flows and removing Copy
+  Device Key for Host are not done.
 - Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).

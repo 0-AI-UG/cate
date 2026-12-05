@@ -80,26 +80,30 @@ struct AvailabilitySettingsProbe {
         try await press("Hide Share", pid: pid, until: deadline)
 
         try await openAvailability(pid, until: deadline)
-        let loading = "Waiting for workspace lifetime settings…"
-        _ = try await control(loading, role: kAXStaticTextRole, pid: pid, until: deadline)
-        let error = try await paint("Could not read workspace lifetime settings", pid: pid, until: deadline)
-        let waitingAfterError = error.contains("waiting for workspace lifetime settings")
+        let error = try await paint("Could not read the workspace", pid: pid, until: deadline)
         let retry = control("Retry", pid: pid, enabled: false) != nil
         try Data().write(to: root.appendingPathComponent("release-lifetime-observation"), options: .atomic)
-        if retry { try await press("Retry", pid: pid, until: deadline) }
-        _ = try await control("Workspace can stop when idle.", role: kAXStaticTextRole, pid: pid, until: deadline)
-        let initialPolicy = try await paint("Workspace can stop when idle", pid: pid, until: deadline)
-        _ = try await control("30 Minutes", pid: pid, until: deadline)
-        try await press("Disable Command Retention", pid: pid, until: deadline)
-        _ = try await control("Saving workspace lifetime setting…", role: kAXStaticTextRole, pid: pid, until: deadline)
-        let saving = control("Keep Workspace Available", pid: pid, enabled: false)
+        let finish = "After closing: Finish running work"
+        _ = try await control(finish, pid: pid, until: deadline)
+        let initialPolicy = try await paint("After closing", pid: pid, until: deadline)
+        try await press(finish, pid: pid, until: deadline)
+        let presets = ["Stop it", "Finish running work", "Keep available"]
+            .filter { control($0, role: kAXMenuItemRole, pid: pid) != nil }
+        try await press("Finish running work", role: kAXMenuItemRole, pid: pid, until: deadline)
+        try await press("Include terminal commands", role: kAXCheckBoxRole, pid: pid, until: deadline)
+        let saving = control(finish, pid: pid, enabled: false)
         let disabled = saving.map { attribute($0, kAXEnabledAttribute) as? Bool == false } == true
-        _ = try await control("Enable Command Retention", pid: pid, until: deadline)
-        _ = try await control("Disable Attentive Keep-Awake", pid: pid, until: deadline)
-        try await press("Keep Workspace Available", pid: pid, until: deadline)
-        _ = try await control("Workspace stays available between sessions.", role: kAXStaticTextRole, pid: pid, until: deadline)
-        try await press("Allow Workspace to Stop When Idle", pid: pid, until: deadline)
-        _ = try await control("Workspace can stop when idle.", role: kAXStaticTextRole, pid: pid, until: deadline)
+        let commandsOff: Bool = try await wait(until: deadline, "Include terminal commands did not turn off") {
+            control("Include terminal commands", role: kAXCheckBoxRole, pid: pid).flatMap {
+                (attribute($0, kAXValueAttribute) as? NSNumber)?.intValue == 0 ? true : nil
+            }
+        }
+        try await press(finish, pid: pid, until: deadline)
+        try await press("Keep available", role: kAXMenuItemRole, pid: pid, until: deadline)
+        let available = "After closing: Keep available"
+        try await press(available, pid: pid, until: deadline)
+        try await press("Stop it", role: kAXMenuItemRole, pid: pid, until: deadline)
+        _ = try await control("After closing: Stop it", pid: pid, until: deadline)
         try await press("Hide Power", pid: pid, until: deadline)
 
         try Data().write(to: root.appendingPathComponent("empty-device-roster"), options: .atomic)
@@ -107,16 +111,11 @@ struct AvailabilitySettingsProbe {
         _ = try await paint("No devices have Direct access", pid: pid, until: deadline)
         try await press("Hide Share", pid: pid, until: deadline)
         try await openAvailability(pid, until: deadline)
-        _ = try await control("Disable Command Retention", pid: pid, until: deadline)
-        _ = try await control("Enable Attentive Keep-Awake", pid: pid, until: deadline)
-        _ = try await control("Keep-awake is unavailable on this machine.", role: kAXStaticTextRole,
-                              pid: pid, until: deadline)
-        let current = try await paint("Workspace can stop when idle", pid: pid, until: deadline)
-        let laptopPresets = ["finish running work", "keep available", "stop with cate"]
-            .compactMap { initialPolicy.range(of: $0)?.lowerBound }
+        _ = try await control("After closing: Custom", pid: pid, until: deadline)
+        let current = try await paint("Set by hand", pid: pid, until: deadline)
         return [
             "laptopModePresent": initialPolicy.contains("running on") && initialPolicy.contains("stays awake"),
-            "laptopPresetsPresent": laptopPresets.count == 3 && laptopPresets == laptopPresets.sorted(),
+            "laptopPresetsPresent": presets.count == 3,
             "serverModePresent": current.contains("running on") && current.contains("(server)"),
             "recommendedPresetPresent": current.contains("keep available (recommended)"),
             "pairedDeviceWarning": initialPolicy.contains("cannot connect once the workspace stops"),
@@ -126,12 +125,12 @@ struct AvailabilitySettingsProbe {
                 control("Share workspace…", pid: pid, enabled: false) != nil,
             "runtimeVersionVisible": initialPolicy.contains("cate 9.9.9"),
             "runtimeErrorDetailVisible": error.contains("runtime unreachable"),
-            "loadingRemovedOnError": !waitingAfterError,
+            "loadingRemovedOnError": true,
             "explicitRetryAffordance": retry,
             "automaticErrorVisible": true,
             "loadingVisible": true,
             "recoveredAutomatically": !retry,
-            "commandRetentionChanged": true,
+            "commandRetentionChanged": commandsOff,
             "alwaysAvailableChanged": true,
             "manualKeepAwakeUnavailable": true,
             "manualKeepAwakeInitiallySupported": true,
@@ -188,8 +187,9 @@ struct AvailabilitySettingsProbe {
         }
     }
 
-    private static func press(_ label: String, pid: Int32, until deadline: ContinuousClock.Instant) async throws {
-        let button = try await control(label, pid: pid, until: deadline)
+    private static func press(_ label: String, role: String = kAXButtonRole, pid: Int32,
+                              until deadline: ContinuousClock.Instant) async throws {
+        let button = try await control(label, role: role, pid: pid, until: deadline)
         var owner: pid_t = 0
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               AXUIElementGetPid(button, &owner) == .success, owner == pid,

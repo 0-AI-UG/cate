@@ -1,14 +1,20 @@
-use super::{WorkspacesView, bind_button_action, worker::Request};
+use super::{
+    WorkspacesView, bind_button_action, design,
+    worker::{Request, RuntimeStopControl},
+};
 use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
 use cate_protocol::{
     RpcErrorCode,
-    runtime_rpc::{KeepAwake, LifetimeActivityChange, LifetimeChange, PowerChange, PowerSnapshot},
+    runtime_rpc::{KeepAwake, PowerChange, PowerSnapshot},
 };
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, Role,
     base::Disableable,
-    component::{ActiveTheme, button::Button},
+    component::{
+        ActiveTheme,
+        button::{Button, ButtonVariants},
+    },
     div,
     prelude::*,
 };
@@ -16,7 +22,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 mod lifetime;
-use lifetime::LifetimeScreen;
+use lifetime::{CloseChoice, LifetimeScreen};
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const READ_ERROR: &str = "Could not read workspace power status. Retrying…";
@@ -40,14 +46,8 @@ pub(super) enum PowerIntent {
     /// the current status, then requests `mode`, with or without the
     /// popover open.
     SetKeepAwake(KeepAwake),
-    Change(PowerChange),
-    Lifetime(LifetimeIntent),
-}
-
-#[derive(Clone)]
-pub(super) enum LifetimeIntent {
-    Availability(LifetimeChange),
-    Activity(LifetimeActivityChange),
+    /// An After closing choice.
+    Lifetime(CloseChoice),
 }
 
 #[derive(Default)]
@@ -114,21 +114,11 @@ impl WorkspacePower {
                 }
                 self.reconcile(client);
             }
-            PowerIntent::Change(change) => {
-                if self.screen.accepts(&change)
-                    && let Some(client) = client
-                    && client.change_power(&change)
-                {
-                    self.screen.updating = true;
-                    self.screen.error = None;
-                    self.retry = None;
-                }
-            }
-            PowerIntent::Lifetime(intent) => {
+            PowerIntent::Lifetime(choice) => {
                 if self.screen.open
                     && let Some(client) = client
                 {
-                    self.screen.lifetime.change(client, intent);
+                    self.screen.lifetime.choose(client, choice);
                 }
             }
         }
@@ -316,107 +306,129 @@ impl PowerScreen {
     }
 }
 
+/// The Availability page (Electron `AvailabilitySettings`): After closing,
+/// Include terminal commands for Finish, and Stop Workspace… with its
+/// confirmation.
 pub(super) fn render(
     screen: &PowerScreen,
     folder: &cate_desktop::DesktopWorkspace,
+    runtime_stop: Option<&RuntimeStopControl>,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
-    let status = match screen.snapshot.as_ref() {
-        _ if screen.updating => "Changing keep-awake setting…".into(),
-        None => "Waiting for workspace power status…".into(),
-        Some(snapshot) if !snapshot.supported => {
-            "Keep-awake is unavailable on this machine.".into()
-        }
-        Some(snapshot) => manual_status(snapshot.mode),
-    };
-    let automatic = screen.snapshot.as_ref().and_then(|snapshot| {
-        snapshot.supported.then_some(if snapshot.automatic {
-            "Automatic keep-awake is active."
-        } else {
-            "Automatic keep-awake is idle."
-        })
-    });
     let theme = cx.theme();
-    let mut panel = div()
-        .flex_none()
+    let error = screen.lifetime.error().or(screen.error);
+    div()
         .flex()
         .flex_col()
-        .gap_1()
         .px_4()
         .py_2()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_sm()
+        .children(lifetime::render(&screen.lifetime, folder, cx))
+        .when_some(runtime_stop, |page, control| {
+            page.child(stop_row(folder, control, cx))
+        })
+        .when_some(error, |page, error| {
+            page.child(div().py_2().text_sm().text_color(theme.danger).child(error))
+        })
+        .into_any_element()
+}
+
+/// The Running row's Stop Workspace…, then Electron's `RunningWorkConfirm`.
+fn stop_row(
+    folder: &cate_desktop::DesktopWorkspace,
+    control: &RuntimeStopControl,
+    cx: &Context<WorkspacesView>,
+) -> AnyElement {
+    let folder = folder.to_owned();
+    let confirming = matches!(control, RuntimeStopControl::Confirm { .. });
+    let stop = {
+        let folder = folder.clone();
+        bind_button_action(
+            Button::new("workspace-stop-runtime")
+                .label("Stop Workspace…")
+                .disabled(confirming),
+            cx,
+            move |view, _, cx| view.request(Request::AskRuntimeStop(folder.clone()), cx),
+        )
+    };
+    let row = design::setting_row("Running", None, stop, cx);
+    let RuntimeStopControl::Confirm {
+        request,
+        clients,
+        busy,
+    } = *control
+    else {
+        return row.into_any_element();
+    };
+    let theme = cx.theme();
+    let others = clients.saturating_sub(1);
+    let work = match (busy, others) {
+        (false, 0) => "Nothing is running.".to_owned(),
+        (true, 0) => "Running work ends.".to_owned(),
+        (false, 1) => "1 other device disconnects.".to_owned(),
+        (true, 1) => "Running work ends and 1 other device disconnects.".to_owned(),
+        (false, others) => format!("{others} other devices disconnect."),
+        (true, others) => format!("Running work ends and {others} other devices disconnect."),
+    };
+    let answer = |label: &'static str, approved: bool| {
+        let folder = folder.clone();
+        let button = Button::new(label).label(label);
+        bind_button_action(
+            if approved {
+                button.danger()
+            } else {
+                button.ghost()
+            },
+            cx,
+            move |view, _, cx| {
+                view.request(
+                    Request::AnswerRuntimeStop {
+                        folder: folder.clone(),
+                        request,
+                        approved,
+                    },
+                    cx,
+                );
+            },
+        )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(row)
         .child(
             div()
-                .id("workspace-manual-power-status")
-                .role(Role::Label)
-                .aria_value(status.clone())
-                .child(status),
+                .id("workspace-runtime-stop-confirm")
+                .role(Role::Group)
+                .aria_label("Stop workspace")
+                .my_2()
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .text_sm()
+                .child(
+                    "Stopping ends everything below for everyone in this workspace. Opening the workspace on its machine, or over SSH or WSL, starts it again; paired devices cannot.",
+                )
+                .child(
+                    div()
+                        .id("workspace-runtime-stop-summary")
+                        .role(Role::Label)
+                        .aria_value(work.clone())
+                        .text_color(theme.muted_foreground)
+                        .child(work),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(answer("Cancel", false))
+                        .child(answer("Stop workspace", true)),
+                ),
         )
-        .when_some(automatic, |panel, automatic| {
-            panel.child(
-                div()
-                    .id("workspace-automatic-power-status")
-                    .role(Role::Label)
-                    .aria_value(automatic)
-                    .child(automatic),
-            )
-        })
-        .when_some(screen.error, |panel, error| {
-            panel.child(div().text_color(theme.danger).child(error))
-        });
-    if let Some(snapshot) = screen
-        .snapshot
-        .as_ref()
-        .filter(|snapshot| snapshot.supported)
-    {
-        let buttons = [
-            (
-                "power-30-min",
-                "30 Minutes",
-                KeepAwake::Timed { seconds: 1_800 },
-            ),
-            (
-                "power-one-hour",
-                "1 Hour",
-                KeepAwake::Timed { seconds: 3_600 },
-            ),
-            (
-                "power-until-stopped",
-                "Until Runtime Stops",
-                KeepAwake::UntilStopped,
-            ),
-            ("power-off", "Turn Off", KeepAwake::Off),
-        ]
-        .into_iter()
-        .map(|(id, label, mode)| {
-            let folder = folder.to_owned();
-            let change = PowerChange {
-                epoch: snapshot.epoch.clone(),
-                expected_revision: snapshot.revision,
-                mode,
-            };
-            bind_button_action(
-                Button::new(id)
-                    .label(label)
-                    .disabled(!screen.accepts(&change)),
-                cx,
-                move |view, _, cx| {
-                    view.request(
-                        Request::Power {
-                            folder: folder.clone(),
-                            intent: PowerIntent::Change(change.clone()),
-                        },
-                        cx,
-                    );
-                },
-            )
-        });
-        panel = panel.child(div().flex().flex_wrap().gap_2().children(buttons));
-    }
-    panel
-        .child(lifetime::render(&screen.lifetime, folder, cx))
         .into_any_element()
 }
 
@@ -441,22 +453,6 @@ pub(super) fn keep_awake_label(state: Option<(KeepAwake, Option<u64>)>, now_ms: 
         Some((KeepAwake::UntilStopped, _)) => "Keep awake: unlimited".into(),
         Some((KeepAwake::Timed { .. }, end)) => {
             format!("Keep awake: {} remaining", remaining_label(end, now_ms))
-        }
-    }
-}
-
-fn manual_status(mode: KeepAwake) -> String {
-    match mode {
-        KeepAwake::Off => "Manual keep-awake is off.".into(),
-        KeepAwake::UntilStopped => "Keeping the machine awake until the runtime stops.".into(),
-        KeepAwake::Timed { seconds } if seconds.is_multiple_of(60) => {
-            format!(
-                "Timed keep-awake is active ({0} min request).",
-                seconds / 60
-            )
-        }
-        KeepAwake::Timed { seconds } => {
-            format!("Timed keep-awake is active ({seconds} sec request).")
         }
     }
 }
