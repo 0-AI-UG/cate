@@ -8,7 +8,7 @@ mod theme;
 
 pub(super) use controls::{
     Tone, backdrop, button, card, dialog_border, icon, icon_button, inline_notice, kbd, logo,
-    nav_item, primary_button, section_label, setting_row,
+    primary_button, section_label, setting_row,
 };
 pub(super) use icons::{Assets, Glyph};
 pub(super) use theme::{

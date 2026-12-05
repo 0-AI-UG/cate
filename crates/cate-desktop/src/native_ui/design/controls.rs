@@ -6,14 +6,14 @@ use super::ui_px;
 use super::{
     Glyph,
     icons::LOGO,
-    metrics::{RADIUS_LG, ROW_HEIGHT, TEXT_MD, TEXT_XS},
+    metrics::{RADIUS_LG, TEXT_MD, TEXT_XS},
     theme::ActiveCateTheme,
 };
 use gpui_kit::{
     App, Div, ElementId, Hsla, IntoElement, ParentElement, Role, SharedString, Stateful, Styled,
     Svg,
     component::{
-        Icon, Selectable, Sizable,
+        Icon, Sizable,
         button::{Button, ButtonVariants},
     },
     div,
@@ -95,25 +95,6 @@ pub(in crate::native_ui) fn kbd(key: impl Into<SharedString>, cx: &App) -> Div {
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .text_color(theme.text_primary)
         .child(key.into())
-}
-
-/// A full-width navigation row (sidebar and settings navigation).
-pub(in crate::native_ui) fn nav_item(
-    id: impl Into<ElementId>,
-    glyph: Glyph,
-    label: impl Into<SharedString>,
-    selected: bool,
-) -> Button {
-    Button::new(id)
-        .ghost()
-        .small()
-        .w_full()
-        .h(ui_px(ROW_HEIGHT))
-        .icon(icon(glyph))
-        .label(label)
-        // Content is centered; the spacer keeps icon and label at the start.
-        .child(div().flex_1())
-        .selected(selected)
 }
 
 /// A small muted heading above a group of rows.
