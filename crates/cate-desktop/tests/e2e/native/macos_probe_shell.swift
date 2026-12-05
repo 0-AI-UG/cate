@@ -578,9 +578,8 @@ extension MacOSProbeInput {
 
         try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
-        let viewer = try await desktopControl("Fit Image", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Actual Size", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Fit Image", app: app, pid: pid, until: deadline)
+        // Like legacy FilePreview, the image fits its panel with no toolbar.
+        let viewer = try await desktopControl(name, role: kAXImageRole, app: app, pid: pid, until: deadline)
         let viewerLabels = try labels(in: viewer.window)
         let annotate = canvasLabels.union(viewerLabels).filter {
             $0.contains("annotate screenshot") || $0 == "screenshot drawing tools"
@@ -817,30 +816,53 @@ extension MacOSProbeInput {
             throw ProbeError("the password-import witness needs its private synthetic CSV and profile folder")
         }
 
-        let deadline = ContinuousClock().now.advanced(by: .seconds(25))
+        let deadline = ContinuousClock().now.advanced(by: .seconds(32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
-        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Tools settings", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Passwords", app: app, pid: pid, until: deadline)
-        let page = try await desktopControl("Hide Passwords", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        // Like Electron, saved passwords open in a Browser tab from the Browser menu.
+        try await pressMenu("File", "New Browser", app: app, pid: pid, until: deadline)
+        let placement = "Create new browser at position 1"
+        if let target = try? await desktopControl(placement, role: kAXButtonRole, app: app, pid: pid,
+                                                  until: deadline, maximumWait: .seconds(3)) {
+            try press(target.element, until: deadline, name: placement)
+        }
+        let trigger = try await desktopControl("Browser menu", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline, maximumWait: .seconds(10))
+        guard let windowID = ownedWindowIDs(pid: pid).first, ownedWindowIDs(pid: pid) == [windowID],
+              let triggerBounds = screenBounds(trigger.element), !triggerBounds.isEmpty else {
+            throw ProbeError("the password-import witness requires one owned window with a Browser menu")
+        }
+        do {
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: trigger.window,
+                                                  windowID: windowID, page: triggerBounds)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: trigger.window,
+                                             windowID: windowID, page: triggerBounds, click: true, wheel: false,
+                                             physicalInput: true, deadline: deadline)
+        }
+        let item = try await desktopControl("Passwords and autofill", role: kAXMenuItemRole, app: app,
+                                            pid: pid, until: deadline)
+        try press(item.element, until: deadline, name: "Passwords and autofill")
+        let page = try await desktopControl("Passwords", role: kAXGroupRole, app: app, pid: pid, until: deadline,
+                                            maximumWait: .seconds(10))
+        _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid, until: deadline,
+                                     expectedValue: "chrome://password-manager/passwords")
         let vault = try passwordFixtureCommand("inspect", workspace: workspace, authority: "http://127.0.0.1:39101")
         guard vault.count == 0, vault.exactOrigin, vault.otherOriginEmpty else {
             throw ProbeError("the private runtime did not serve an empty synthetic password fixture")
         }
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chrome-import-settings.png"),
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("chrome-import-passwords.png"),
                                            emitSummary: false, until: deadline, desktop: true, expectedLabels: [])
 
-        var pending = [page.window]
+        var pending = [page.element]
         var visited = Set<AXUIElement>()
         var imports = Set<String>()
         while let element = pending.popLast() {
             guard owns(element, pid: pid), visited.insert(element).inserted else { continue }
             guard visited.count < 4096 else {
-                throw ProbeError("the private Passwords settings tree exceeded its read budget")
+                throw ProbeError("the private Passwords page tree exceeded its read budget")
             }
             let role = attribute(element, kAXRoleAttribute) as? String
             if (role == kAXButtonRole || role == kAXMenuItemRole),
