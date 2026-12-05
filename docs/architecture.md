@@ -1039,9 +1039,14 @@ project manifests and per-worktree mirrors. Provider definitions declare target
 paths and bundle layout. Publish atomically and preserve user-edited copies.
 Bundled skills install through the same trusted, permission-gated path as other
 sources. Cate writes project-local agent files, never user-global agent settings.
-Desktop catalog mutations identify the selected skill and provider. They use a
-separate request owner from search and preview. Hiding the catalog preserves a
-pending mutation, and removal carries the engine-confirmed installation target.
+Desktop's catalog is the legacy Skills dialog content: search as you type, a
+refresh icon, and per skill Install (Agents once installed) with an "Install
+for" agent checklist, Update installed copies and Open on GitHub. It reads
+every catalog page; there is no paging, preview, origin label or separate
+management panel. Desktop catalog mutations identify the selected skill and
+provider. They use a separate request owner from search. Hiding the catalog
+preserves a pending mutation, and removal carries the engine-confirmed
+installation target.
 The catalog reads provider installations from confined project ownership
 records. Selected-entry reads distinguish verified absence from an unavailable
 or ambiguous inventory, and the desktop refreshes that result after a mutation.
@@ -1527,9 +1532,14 @@ refuses the change.
 Review lists file summaries immediately and fetches bounded diff pages for
 expanded files. Clients own expansion, grouping presentation and pagination.
 Source selection includes open terminal panels with no matching edits and a
-history of closed sources. Reviewers start through the ordinary agent launcher
-and report in their terminal conversation. There is no separate Review API,
-review-comment store or completion protocol. General Git comparisons remain in
+history of closed sources. Desktop's Review panel follows the legacy
+AgentChangesView: a scope chip (pick a source terminal, its title, clear), the
+summary or search, and an options menu with the display toggles and Collapse
+all files. Failures show inline with Retry; diff and history pages use the
+Pagination control. Sources show terminal titles, closed ones their recorded
+title, never panel, epoch or generation IDs. Reviewers start through the
+ordinary agent launcher and report in their terminal conversation. There is no
+separate Review API, review-comment store or completion protocol. General Git comparisons remain in
 the repository interface.
 
 ## 12. Client

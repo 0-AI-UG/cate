@@ -213,6 +213,9 @@ in Git history and the sibling checkout.
 - Review shows authenticated agent edits from all seven providers per
   terminal source, grouped by conversation, commit and PR, with live
   updates, search and saved display options.
+- Review and the Skills catalog match Electron: a Review scope chip, options
+  menu with Collapse all files, inline Retry and Pagination pagers; Skills
+  search as you type with per-skill Install for, Update and GitHub actions.
 
 ### Agents and providers
 
