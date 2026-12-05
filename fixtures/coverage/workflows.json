@@ -9113,8 +9113,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
-          "test": "a_removed_workspace_folder_gets_a_folder_specific_connection_notice",
-          "gap": "legacy-workspace-missing-folder-notice"
+          "test": "a_removed_workspace_folder_gets_a_folder_specific_connection_notice"
         },
         {
           "source": {
@@ -9171,8 +9170,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
-          "test": "a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connection_card",
-          "gap": "nested-workspace-refusal-has-no-dedicated-parent-or-retry-card"
+          "test": "a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connection_card"
         },
         {
           "source": {
@@ -11490,8 +11488,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/workspace_history/phase2_workspace_list.rs",
-          "test": "live_history_load_keeps_valid_external_rows_and_ignores_only_the_malformed_entry",
-          "gap": "workspace-list-malformed-row-isolation"
+          "test": "live_history_load_keeps_valid_external_rows_and_ignores_only_the_malformed_entry"
         },
         {
           "source": {
@@ -25076,8 +25073,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_store.rs",
-          "test": "authenticated_edit_store_preserves_its_source_title_after_panel_removal",
-          "gap": "review-closed-source-titles"
+          "test": "authenticated_edit_store_preserves_its_source_title_after_panel_removal"
         },
         {
           "source": {
@@ -25136,8 +25132,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_cursor.rs",
-          "test": "cursor_suppresses_write_but_retains_a_different_successful_patch_tool",
-          "gap": "cursor-generic-patch-not-captured"
+          "test": "cursor_suppresses_write_but_retains_a_different_successful_patch_tool"
         },
         {
           "source": {
@@ -40497,7 +40492,7 @@
     {
       "id": "src/shells/desktop/ui/app/chrome/WhatsNew.test.ts",
       "source_sha256": "534498b6276f179f6778ba17b69ada5ac6503f3b54aa1a1e6c43917384c36eb2",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop What’s New presentation",
       "suite": "native desktop",
       "scenarios": [
@@ -40515,8 +40510,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
-          "test": "an_existing_profile_without_a_seen_version_has_unread_notes",
-          "gap": "legacy-whats-new-existing-profile"
+          "test": "an_existing_profile_without_a_seen_version_has_unread_notes"
         },
         {
           "source": {
@@ -40532,8 +40526,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
-          "test": "an_active_replayed_tour_defers_the_unread_notes",
-          "gap": "legacy-whats-new-replayed-tour"
+          "test": "an_active_replayed_tour_defers_the_unread_notes"
         }
       ],
       "targets": [
@@ -40641,8 +40634,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
-          "test": "a_changelog_release_preserves_nested_headings_and_withdrawal_notes",
-          "gap": "legacy-changelog-release-metadata"
+          "test": "a_changelog_release_preserves_nested_headings_and_withdrawal_notes"
         },
         {
           "source": {
@@ -42891,8 +42883,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
-          "test": "a_removed_workspace_folder_gets_a_folder_specific_connection_notice",
-          "gap": "legacy-workspace-missing-folder-notice"
+          "test": "a_removed_workspace_folder_gets_a_folder_specific_connection_notice"
         },
         {
           "source": {
@@ -42932,8 +42923,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_connection.rs",
-          "test": "a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connection_card",
-          "gap": "nested-workspace-refusal-has-no-dedicated-parent-or-retry-card"
+          "test": "a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connection_card"
         },
         {
           "source": {
@@ -55875,8 +55865,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
-          "test": "device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scopes",
-          "gap": "workspace-sidebar-collapse-external-state"
+          "test": "device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scopes"
         },
         {
           "source": {
@@ -55884,8 +55873,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
-          "test": "native_device_state_keeps_canvas_and_skill_collapse_keys_scoped_by_workspace",
-          "gap": "native-sidebar-canvas-skills-collapse-keys"
+          "test": "native_device_state_keeps_canvas_and_skill_collapse_keys_scoped_by_workspace"
         },
         {
           "source": {
@@ -55893,8 +55881,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/phase2_desktop_workspace_collapse.rs",
-          "test": "device_state_preserves_collapsed_and_cleared_skills_disclosures_after_reopen",
-          "gap": "native-sidebar-skills-collapse-restart"
+          "test": "device_state_preserves_collapsed_and_cleared_skills_disclosures_after_reopen"
         },
         {
           "source": {
