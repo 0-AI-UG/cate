@@ -104,7 +104,7 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
     scheduleRef.current = schedule
     const observer = new ResizeObserver(schedule)
     observer.observe(box)
-    // Output and buffer switches can add or remove the scrollbar gutter.
+    // The first render measures the cell.
     const render = xterm.current?.terminal.onRender(schedule)
     schedule()
     return () => {
