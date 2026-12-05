@@ -1818,7 +1818,6 @@ impl Render for WorkspacesView {
                     | shell::SettingsPage::General
                     | shell::SettingsPage::Appearance
                     | shell::SettingsPage::Notifications
-                    | shell::SettingsPage::Updates
                     | shell::SettingsPage::Editor
                     | shell::SettingsPage::Shortcuts
                     | shell::SettingsPage::Sidebar => device_settings,

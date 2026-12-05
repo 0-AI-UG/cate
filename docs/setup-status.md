@@ -312,9 +312,9 @@ in Git history and the sibling checkout.
   open the workspace picker over the workspace. Multi-select, reorder, rename, close,
   resize (220 to 400) and right-click menus. Background opacity and
   "Show skills" settings.
-- Settings pages: Appearance, Canvas, Editor, Terminal, Browser,
-  Agents, Skills (skill sources), Shortcuts (20 custom shortcuts), Sidebar
-  and Updates. Skills (Option-Command-S) is its own overlay. Availability
+- Settings pages: General, Appearance, Notifications, Canvas, Editor,
+  Terminal, Browser, Agents, Skills (skill sources), Availability,
+  Shortcuts (20 custom shortcuts) and Sidebar. Skills (Option-Command-S) is its own overlay. Availability
   (Power) has Electron's After closing choice (Stop it, Finish running work,
   Keep available, or Custom for any other trigger list), Include terminal
   commands for Finish, and Stop Workspace… with its confirmation. Device
@@ -591,8 +591,9 @@ in Git history and the sibling checkout.
 - Adoption of the evaluated GPUI and GPUI Kit source changes after real
   window and AppDriver verification and a complete dependency and asset
   inventory.
-- An unresponsive-window prompt, beta updates, GPU rasterization and
-  automatic local relaunch.
+- An unresponsive-window prompt and automatic local relaunch. Electron's
+  Updates page (Receive beta builds, Disable GPU rasterization) has no Rust
+  implementation, so Settings has no Updates page.
 - Sidebar skills are not listed, so "Show skills" changes nothing.
 - In-workspace Retry only redials; a local runtime that exited without a
   stop record needs closing and reopening the workspace.
@@ -602,8 +603,8 @@ in Git history and the sibling checkout.
   choices for a machine that sleeps (the runtime does not report its
   machine name or whether it is a server), shows no paired-device hint and
   does not list the running work before Stop Workspace.
-- Updates rows, the picker's in-place SSH and Join flows and removing Copy
-  Device Key for Host are not done.
+- The picker's in-place SSH and Join flows and removing Copy Device Key
+  for Host are not done.
 - Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).

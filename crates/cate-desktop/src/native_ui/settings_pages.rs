@@ -1,6 +1,6 @@
 //! Device settings pages the App Shell hosts (legacy `AppearancePage`,
 //! `CanvasPage`, `NotificationsPage`, `BrowserPage`, `ShortcutsPage` and the
-//! desktop `GeneralPage`/`UpdatesPage`). Each renders the body of one page of
+//! desktop `GeneralPage`). Each renders the body of one page of
 //! the settings overlay; `shell` owns the overlay and its navigation.
 
 use super::{
@@ -688,57 +688,6 @@ impl WorkspacesView {
         edit(&mut preferences);
         self.request(Request::SaveShortcuts(preferences), cx);
         cx.notify();
-    }
-
-    /// The Updates page: this copy's version and whether it updates itself.
-    pub(super) fn updates_page(&self, cx: &Context<Self>) -> AnyElement {
-        use super::app_updates::Status;
-        let status = self
-            .app_update
-            .as_ref()
-            .map(|update| *update.status.borrow());
-        let description = match status {
-            None => "This copy of Cate does not update itself.",
-            Some(Status::Checking) => {
-                "Cate checks for updates every 30 minutes and installs them when it restarts."
-            }
-            Some(Status::Ready) => "An update is ready. Restart Cate to finish installing it.",
-            Some(Status::RestartBlocked) => {
-                "The downloaded update could not be verified. Cate will try again."
-            }
-            Some(Status::Restaging) => "Preparing the update again…",
-            Some(Status::Restarting) => "Restarting into the update…",
-        };
-        let whats_new = bind_button_action(
-            design::button("updates-whats-new", "What's New"),
-            cx,
-            |view, _, cx| view.toggle_whats_new(cx),
-        );
-        div()
-            .child(design::setting_row(
-                "Version",
-                Some(format!("Cate {}", env!("CARGO_PKG_VERSION")).into()),
-                whats_new,
-                cx,
-            ))
-            .child(
-                design::setting_row(
-                    "Automatic updates",
-                    Some(description.into()),
-                    div().when(status == Some(Status::Ready), |row| {
-                        row.child(bind_button_action(
-                            design::primary_button("updates-restart", "Restart to Update"),
-                            cx,
-                            |view, _, cx| view.restart_to_update(cx),
-                        ))
-                    }),
-                    cx,
-                )
-                .id("updates-automatic")
-                .role(Role::Group)
-                .aria_label("Automatic updates"),
-            )
-            .into_any_element()
     }
 }
 

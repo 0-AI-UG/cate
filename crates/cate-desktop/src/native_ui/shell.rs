@@ -51,7 +51,6 @@ pub(super) enum SettingsPage {
     General,
     Appearance,
     Notifications,
-    Updates,
     Editor,
     Browser,
     Shortcuts,
@@ -75,7 +74,7 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 13] = [
+    pub(super) const ALL: [Self; 12] = [
         Self::Providers,
         Self::Skills,
         Self::Terminal,
@@ -83,7 +82,6 @@ impl SettingsPage {
         Self::General,
         Self::Appearance,
         Self::Notifications,
-        Self::Updates,
         Self::Editor,
         Self::Browser,
         Self::Shortcuts,
@@ -100,7 +98,6 @@ impl SettingsPage {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
-            Self::Updates => "Updates",
             Self::Editor => "Editor",
             Self::Browser => "Browser",
             Self::Shortcuts => "Shortcuts",
@@ -128,7 +125,6 @@ impl SettingsPage {
             Self::General => &["general", "quit", "warn", "confirm"],
             Self::Appearance => &["appearance", "theme", "dark", "light", "system", "colors"],
             Self::Notifications => &["notifications", "alerts", "unfocused"],
-            Self::Updates => &["updates", "version", "restart", "release"],
             Self::Editor => &["editor", "font", "size", "family", "monospace"],
             Self::Browser => &[
                 "browser",
@@ -178,7 +174,6 @@ impl SettingsPage {
             Self::General => "Hide General",
             Self::Appearance => "Hide Appearance",
             Self::Notifications => "Hide Notifications",
-            Self::Updates => "Hide Updates",
             Self::Editor => "Hide Editor Settings",
             Self::Browser => "Hide Browser Settings",
             Self::Shortcuts => "Hide Shortcuts",
@@ -193,9 +188,7 @@ impl SettingsPage {
             Self::Providers | Self::Skills => Glyph::Sparkles,
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
             Self::Availability => Glyph::Server,
-            Self::General | Self::Appearance | Self::Notifications | Self::Updates => {
-                Glyph::Settings2
-            }
+            Self::General | Self::Appearance | Self::Notifications => Glyph::Settings2,
             Self::Canvas | Self::Sidebar => Glyph::LayoutDashboard,
         }
     }
@@ -234,7 +227,7 @@ impl SettingsPage {
             Self::Providers | Self::Skills => "Agents",
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
             Self::Availability => "Runtime",
-            Self::General | Self::Appearance | Self::Notifications | Self::Updates => "General",
+            Self::General | Self::Appearance | Self::Notifications => "General",
             Self::Canvas | Self::Sidebar => "Layout",
         }
     }
@@ -615,7 +608,6 @@ impl WorkspacesView {
             SettingsPage::General => self.general_page(cx),
             SettingsPage::Appearance => self.appearance_page(cx),
             SettingsPage::Notifications => self.notifications_page(cx),
-            SettingsPage::Updates => self.updates_page(cx),
             SettingsPage::Editor => Self::editor_page(&mut self.editor_settings_inputs, window, cx),
             SettingsPage::Browser => self.browser_page(cx),
             SettingsPage::Shortcuts => self.shortcuts_page(cx),
@@ -1509,7 +1501,6 @@ mod tests {
                 ("General", "Hide General"),
                 ("Appearance", "Hide Appearance"),
                 ("Notifications", "Hide Notifications"),
-                ("Updates", "Hide Updates"),
                 ("Editor Settings", "Hide Editor Settings"),
                 ("Browser Settings", "Hide Browser Settings"),
                 ("Shortcuts", "Hide Shortcuts"),

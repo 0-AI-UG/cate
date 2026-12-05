@@ -216,12 +216,11 @@ extension MacOSProbeInput {
         try await waitLabel("Quit Cate shortcut ⌘Q", present: true, app: app, pid: pid, until: deadline)
         try await waitLabel("Command Palette shortcut ⌘K", present: true, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Device General settings", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Updates", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Updates", present: true, app: app, pid: pid, until: deadline)
-        try await waitLabel("Automatic updates", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Notifications", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Notifications", present: true, app: app, pid: pid, until: deadline)
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Updates", present: false, app: app, pid: pid, until: deadline)
-        step("Settings navigation, Editor, Browser, Shortcuts and Updates")
+        try await waitLabel("Hide Notifications", present: false, app: app, pid: pid, until: deadline)
+        step("Settings navigation, Editor, Browser, Shortcuts and Notifications")
 
         // Settings › General: Warn before quit, then Command-Q asks first.
         try await pressMenu(names[1], "Settings…", app: app, pid: pid, until: deadline)
