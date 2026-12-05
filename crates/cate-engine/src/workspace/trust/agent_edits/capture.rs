@@ -34,7 +34,8 @@ pub(in crate::workspace::trust) fn reports_edit(payload: &Value) -> bool {
             Some("Edit" | "MultiEdit" | "Write" | "apply_patch" | "fileChange")
         ) | (Some("PostToolUse" | "postToolUse"), Some("str_replace"))
             | (Some("afterFileEdit"), _)
-    ) || (payload["type"] == "tool_execution_end" && payload["edit"].is_object())
+    ) || (payload["hook_event_name"] == "postToolUse" && payload["tool_input"]["patch"].is_string())
+        || (payload["type"] == "tool_execution_end" && payload["edit"].is_object())
         || grok::reports_edit(payload)
         || opencode_edit_part(payload).is_some()
 }
@@ -237,19 +238,39 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
 
 /// Cursor's afterFileEdit is its authoritative edit report; its generic
 /// postToolUse Write carries only the new contents of the same edit. The
-/// event names no operation, so each delivery is its own record.
+/// event names no operation, so each delivery is its own record. Other
+/// generic tools count when their input is a patch (legacy `edits.ts`).
 fn cursor<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
-    if payload["hook_event_name"] != "afterFileEdit" {
+    let cwd = Path::new(payload["workspace_roots"][0].as_str()?);
+    if !inside(root, cwd) {
         return None;
+    }
+    match payload["hook_event_name"].as_str()? {
+        "afterFileEdit" => {}
+        "postToolUse" if payload["tool_name"] != "Write" => {
+            let tool = payload["tool_use_id"]
+                .as_str()
+                .filter(|id| super::valid_id(id))?;
+            let failed = payload["tool_output"]
+                .as_str()
+                .and_then(|output| serde_json::from_str::<Value>(output).ok())
+                .is_some_and(|output| output["success"] == false);
+            if failed {
+                return None;
+            }
+            let files = patch(root, cwd, payload["tool_input"]["patch"].as_str()?)?;
+            return (!files.is_empty()).then_some(Report {
+                tool: Some(tool),
+                cwd,
+                files,
+            });
+        }
+        _ => return None,
     }
     let tool = match &payload["tool_use_id"] {
         Value::Null => None,
         id => Some(id.as_str().filter(|id| super::valid_id(id))?),
     };
-    let cwd = Path::new(payload["workspace_roots"][0].as_str()?);
-    if !inside(root, cwd) {
-        return None;
-    }
     let path = relative(root, cwd, payload["file_path"].as_str()?)?;
     let file = replacements(
         path,
@@ -1112,6 +1133,19 @@ mod tests {
             "tool_input": {"file_path": "/work/project/target.txt", "content": "after\n"},
         });
         assert!(capture(AgentProvider::Cursor, root, &write).is_none());
+        // A different generic tool's successful patch is its own edit.
+        let mut generic = json!({
+            "hook_event_name": "postToolUse", "tool_name": "apply_patch", "tool_use_id": "patch",
+            "conversation_id": "cursor-session", "workspace_roots": ["/work/project"],
+            "tool_input": {"patch": "*** Begin Patch\n*** Add File: other.txt\n+added\n*** End Patch\n"},
+            "tool_output": "{\"success\":true}",
+        });
+        assert!(reports_edit(&generic));
+        let report = capture(AgentProvider::Cursor, root, &generic).unwrap();
+        assert_eq!(report.tool, Some("patch"));
+        assert_eq!(report.files.len(), 1);
+        generic["tool_output"] = json!("{\"success\":false}");
+        assert!(capture(AgentProvider::Cursor, root, &generic).is_none());
         payload["workspace_roots"] = json!(["/work/elsewhere"]);
         assert!(capture(AgentProvider::Cursor, root, &payload).is_none());
         payload["workspace_roots"] = json!(["/work/project"]);
