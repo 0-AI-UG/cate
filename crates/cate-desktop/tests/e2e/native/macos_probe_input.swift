@@ -445,9 +445,12 @@ import Vision
         }
         try postKey(46, character: 0x6d, app: app, window: window, pid: pid)
         try postKey(36, app: app, window: window, pid: pid)
+        let receipt = report.appendingPathComponent("codex-input-received")
+        let _: Bool = try await waitFor(until: deadline, failure: "the toast-selected terminal did not receive the keys") {
+            FileManager.default.fileExists(atPath: receipt.path) ? true : nil
+        }
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("notification-focus.png"),
-                                           until: deadline, desktop: true,
-                                           expectedLabels: ["CATEAGENTLIVEINPUT"], matchWords: true)
+                                           desktop: true, expectedLabels: [])
     }
 
     /// Rests the pointer on a control so its hover affordance opens.

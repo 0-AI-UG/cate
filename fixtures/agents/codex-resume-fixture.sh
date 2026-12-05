@@ -84,6 +84,7 @@ fi
 if [ -n "${CATE_PROVIDER_EXPECT_LIVE_INPUT-}" ]; then
     IFS= read -r input
     test "$input" = "$CATE_PROVIDER_EXPECT_LIVE_INPUT" || exit 72
+    : > "$CATE_PROVIDER_LIVE_SIGNALS/codex-input-received"
     printf 'CATEAGENTLIVEINPUT\n'
 fi
 while [ ! -f "$fixture/exit" ]; do
