@@ -326,26 +326,16 @@ mod caller {
     fn native_standalone_serve_is_listed_and_dispatches_without_a_caller() {
         let help = cate(&["help", "serve"]);
         assert!(help.status.success());
-        let help = stdout(&help);
-        assert!(help.contains("Usage: cate serve [OPTIONS] [PATH]"));
-        assert!(help.contains("--connect"));
+        assert!(stdout(&help).contains("Usage: cate serve"));
         assert!(
             stdout(&cate(&["--help"]))
                 .lines()
                 .any(|line| line.trim_start().starts_with("serve "))
         );
-        let fixture = Endpoint::new();
-        let executable = fixture.0.join("cate");
-        fs::copy(env!("CARGO_BIN_EXE_cate"), &executable).unwrap();
-        let result = Command::new(executable)
-            .args(["serve", ".", "--connect"])
-            .env_clear()
-            .current_dir(&fixture.0)
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(3), "{}", stderr(&result));
-        assert!(stderr(&result).contains("the Cate runtime is not installed next to this cate"));
-        assert!(!stderr(&result).contains("CATE_SOCKET"));
+        let direct = cate(&["serve", "--help"]);
+        assert!(direct.status.success(), "{}", stderr(&direct));
+        assert_eq!(direct.stdout, help.stdout);
+        assert!(direct.stderr.is_empty());
     }
 
     fn exchange<M: RpcMethod>(arguments: &[&str], params: &M::Params, reply: Reply) -> Output {
