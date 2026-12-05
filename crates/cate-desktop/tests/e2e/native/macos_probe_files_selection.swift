@@ -23,6 +23,84 @@ extension MacOSProbeInput {
         }
     }
 
+    /// The Canvas Files panels of the window with their Files sidebar
+    /// toggles, in Accessibility order.
+    static func filesPanels(in window: AXUIElement, pid: Int32) throws
+        -> [(panel: AXUIElement, toggle: AXUIElement)] {
+        var pending = [window]
+        var visited = 0
+        var panels: [(panel: AXUIElement, toggle: AXUIElement)] = []
+        while let element = pending.popLast() {
+            visited += 1
+            guard visited < 4096 else { throw ProbeError("the Files panel Accessibility tree was too large") }
+            guard owns(element, pid: pid) else { continue }
+            if attribute(element, kAXRoleAttribute) as? String == kAXGroupRole, hasLabel(element, "Canvas Files") {
+                if let toggle = try unique(in: element, pid: pid, role: kAXButtonRole, label: "Files sidebar") {
+                    panels.append((element, toggle))
+                }
+                continue
+            }
+            pending.append(contentsOf: (attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed())
+        }
+        return panels
+    }
+
+    /// Whether a Files panel shows its file tree.
+    static func showsFilesTree(_ panel: AXUIElement, pid: Int32) throws -> Bool {
+        try unique(in: panel, pid: pid, role: kAXGroupRole, label: "Drop files into current folder") != nil
+    }
+
+    /// Whether a Files panel shows an opened file.
+    static func showsFile(_ panel: AXUIElement, pid: Int32) throws -> Bool {
+        try unique(in: panel, pid: pid, role: kAXTextAreaRole, label: "File contents") != nil
+    }
+
+    /// Brings a Files tree on screen, where the removed whole-window Files
+    /// came back: a panel that shows its tree already, else the first Files
+    /// panel's Files sidebar toggle (a panel that does not hold the Files
+    /// view takes it first), else a new panel from Add Files Panel.
+    static func showFilesTree(app: AXUIElement, pid: Int32, until deadline: ContinuousClock.Instant,
+                              activate: Bool = false) async throws {
+        let toolbar = try await desktopControl("Add Files Panel", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline, activate: activate)
+        if try filesPanels(in: toolbar.window, pid: pid).isEmpty {
+            try await addFilesPanel(app: app, pid: pid, until: deadline)
+        }
+        let clock = ContinuousClock()
+        for _ in 0..<4 {
+            let settled = min(deadline, clock.now.advanced(by: .seconds(2)))
+            var toggle: AXUIElement?
+            while clock.now < settled {
+                guard let window = focusedWindow(app, pid: pid) else {
+                    try await Task.sleep(for: .milliseconds(50))
+                    continue
+                }
+                let panels = try filesPanels(in: window, pid: pid)
+                if try panels.contains(where: { try showsFilesTree($0.panel, pid: pid) }) { return }
+                toggle = panels.first?.toggle
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard let toggle else { break }
+            try press(toggle, until: deadline, name: "Files sidebar")
+        }
+        throw ProbeError("no Canvas Files panel showed its file tree")
+    }
+
+    /// Presses the Files sidebar toggle of the first Files panel that shows
+    /// neither its tree nor a file, which makes it take the Files view; a
+    /// canvas where every Files panel shows its content is left alone.
+    static func mountIdleFilesPanel(app: AXUIElement, pid: Int32,
+                                    until deadline: ContinuousClock.Instant) async throws {
+        let toolbar = try await desktopControl("Add Files Panel", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline)
+        let idle = try filesPanels(in: toolbar.window, pid: pid).first {
+            try !showsFilesTree($0.panel, pid: pid) && !showsFile($0.panel, pid: pid)
+        }
+        if let panel = idle {
+            try press(panel.toggle, until: deadline, name: "Files sidebar")
+        }
+    }
+
     /// SavePathDialog.test.tsx:93, :124, :133, :158 and :182.
     static func verifySavePathDialog(pid: Int32, workspace: URL) async throws {
         let clock = ContinuousClock()

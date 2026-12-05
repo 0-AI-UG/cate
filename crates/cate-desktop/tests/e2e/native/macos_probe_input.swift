@@ -277,7 +277,7 @@ import Vision
         let searchFile = workspace.appendingPathComponent("restricted-name-fixture.txt")
         let searchFileText = "Read from the restricted workspace fixture\n"
         try Data(searchFileText.utf8).write(to: searchFile, options: .withoutOverwriting)
-        try await press("Show Files")
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         try await replaceDesktopText("Filter files", role: kAXTextFieldRole, from: "", to: "restricted-name-fixture",
             app: app, pid: pid, until: deadline)
         try await press(searchFile.lastPathComponent)
@@ -1960,7 +1960,7 @@ import Vision
         _ = try await indexOutput(["add", "--", path], checkout: workspace, until: deadline)
         try Data(("CHANGEAFTER\n" + context).utf8).write(to: file)
 
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         try await chooseFromContextMenu("Review Changes", target: path, app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Stage \(path)", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
@@ -2829,11 +2829,11 @@ import Vision
         }
 
         func reopenEditor() async throws {
-            try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
+            try await showFilesTree(app: app, pid: pid, until: deadline)
             try await pressDesktopControl("fixture-note.txt", app: app, pid: pid, until: deadline)
         }
 
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         // Like legacy NavigationSidebar, the explorer filters names as you type.
         try await replaceDesktopText("Filter files", role: kAXTextFieldRole, from: "", to: "fixture-folder",
                                      app: app, pid: pid, until: deadline)
@@ -3263,7 +3263,7 @@ import Vision
         }
         try await verifyEditorText(edited)
         trace("cancelled a Replace, rejected a changed destination, and overwrote only after fresh confirmation")
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
+        try await showFilesTree(app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-preview.md", app: app, pid: pid, until: deadline)
         let markdown = "# CATEPREVIEWTITLE\n\n- CATEPREVIEWITEM\n"
         try await verifyEditorText(markdown)
@@ -3301,7 +3301,7 @@ import Vision
         _ = try await desktopControl("Preview", role: kAXButtonRole, app: app, pid: pid, until: deadline)
 
         _ = try await desktopControl("Save As", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
+        try await showFilesTree(app: app, pid: pid, until: deadline)
         try await verifyStandaloneImages(png: rasterFile, jpeg: jpegFile, webp: webpFile,
                                          pid: pid, report: report, until: deadline)
         let mergeName = "fixture-merge.txt"
@@ -3354,7 +3354,7 @@ import Vision
 
         // A saved draft no longer offers Save.
         try await waitEditorShortcut("Save", available: false, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         // Collapse the browsed folder so the next check expands it again.
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline, activate: true)
         let _: Bool = try await waitFor(until: deadline, failure: "the browsed folder did not collapse") {
@@ -3395,7 +3395,7 @@ import Vision
                                         failure: "Open in Integrated Terminal did not add a terminal panel") {
             try panelRows() == panelsBefore + 1 ? true : nil
         }
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         trace("Open in Integrated Terminal added one terminal panel")
         // Legacy "Open on Canvas": the row's file opens in a new Files panel.
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline, activate: true)
@@ -3422,7 +3422,7 @@ import Vision
         if ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_SEARCH_TERMINAL_DROP"] == "1" {
             return
         }
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         // Legacy "Open N Files on Canvas": a selection of files opens side by
         // side from the view centre, without the placement picker.
         let sideBySide = ["canvas-side-a.txt", "canvas-side-b.txt"]
@@ -3436,11 +3436,11 @@ import Vision
             try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline, activate: true)
         }
         // A plain click opens the first file, which drops the tree and its
-        // earlier selection; Browse Files brings a fresh tree back.
+        // earlier selection; the Files sidebar toggle brings a fresh tree back.
         try await clickFilesRow(sideBySide[0], flags: [], app: app, pid: pid, until: deadline)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                      until: deadline, maximumWait: .seconds(10))
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         for name in sideBySide {
             try await clickFilesRow(name, flags: .maskCommand, app: app, pid: pid, until: deadline)
         }
@@ -3459,7 +3459,7 @@ import Vision
                                           until: min(deadline, clock.now.advanced(by: .seconds(6))),
                                           desktop: true, expectedLabels: [])
         trace("Open 2 Files on Canvas opened both selected files")
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
     }
 
     static func verifyEditorCloseChoices(pid: Int32, workspace: URL) async throws {
@@ -3474,7 +3474,7 @@ import Vision
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
         func openEditor() async throws -> AXUIElement {
-            try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+            try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
             try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
             let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                                   until: deadline, expectedValue: original)
@@ -3581,7 +3581,7 @@ import Vision
         }
 
         try Data(conflictBase.utf8).write(to: conflictFile, options: .withoutOverwriting)
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(conflictName, app: app, pid: pid, until: deadline)
         try await resolveDiskConflict(action: "Reload", base: conflictBase, draft: reloadDraft,
@@ -3605,7 +3605,7 @@ import Vision
         let _: Bool = try await waitFor(until: deadline, failure: "Save did not publish the exact retained draft") {
             try Data(contentsOf: conflictFile) == Data(keepDraft.utf8) ? true : nil
         }
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
+        try await showFilesTree(app: app, pid: pid, until: deadline)
         try await pressDesktopControl(conflictName, app: app, pid: pid, until: deadline)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                      until: deadline, expectedValue: keepDraft)
@@ -3665,7 +3665,7 @@ import Vision
         }
 
         try Data(sharedBase.utf8).write(to: sharedFile, options: .withoutOverwriting)
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline, activate: true)
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl(sharedName, app: app, pid: pid, until: deadline, activate: true)
         try await holdLocalDraft(from: sharedBase, peerEdit: firstShared)
         try await pressDesktopControl("Use Shared Draft", app: app, pid: pid, until: deadline, activate: true)
@@ -3714,7 +3714,7 @@ import Vision
         let files = FileManager.default
         try files.createDirectory(at: parent, withIntermediateDirectories: false)
         try Data(base.utf8).write(to: file, options: .withoutOverwriting)
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
+        try await showFilesTree(app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-watched", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(filename, app: app, pid: pid, until: deadline)
         try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: base, to: draft,

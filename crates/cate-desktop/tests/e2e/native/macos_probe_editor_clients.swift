@@ -246,7 +246,8 @@ extension MacOSProbeInput {
         for _ in 0..<3 { try await pressButton("Zoom Out") }
         _ = try await editor(texts[1])
         trace("the second Canvas editor opened with the expected source bytes")
-        try await pressButton("Files sidebar")
+        // The first opened panel shows its file once it takes the Files view.
+        try await mountIdleFilesPanel(app: app, pid: pid, until: deadline)
         let first = try await editor(texts[0])
         trace("opening the first Canvas editor loaded its expected source bytes")
         do {
