@@ -534,9 +534,12 @@ extension MacOSProbeInput {
         let bottom = "PREVIEW END"
         let body = String(repeating: "Scrollable preview content.\n\n", count: 64)
         let markdown = "# \(top)\n\n~~~js\n\(code)~~~\n\n\(body)# \(bottom)\n"
-        let region = CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
+        let region = CGRect(x: 0, y: 0, width: 1, height: 1)
+        // Like Electron's editor, the preview takes the source's place: Source edits, Preview shows.
+        try await pressDesktopControl("Source", app: app, pid: pid, until: deadline)
         try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: draft, to: markdown,
                                      app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Preview", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("markdown-scroll-start.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(6))),
                                           desktop: true, expectedLabels: [top], textRegion: region, absentLabels: [bottom])
@@ -560,19 +563,15 @@ extension MacOSProbeInput {
         trace("Copy code preserved the exact fenced code bytes in the native clipboard")
 
         try DisplayState().requireInputSession()
-        let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                              until: deadline, expectedValue: markdown)
         let windows = ownedWindowIDs(pid: pid)
-        guard windows.count == 1,
-              CFEqual(editor.window, copy.window), let area = screenBounds(editor.window),
-              let editorArea = screenBounds(editor.element), editorArea.midX < area.midX,
+        guard windows.count == 1, let area = screenBounds(copy.window),
               let buttonArea = screenBounds(copy.element),
-              area.contains(CGPoint(x: buttonArea.midX, y: buttonArea.midY)), buttonArea.midX > area.midX else {
+              area.contains(CGPoint(x: buttonArea.midX, y: buttonArea.midY)) else {
             throw ProbeError("the Copy code control was outside the owned preview")
         }
         // Aim at the preview body below the fenced code block. A discrete wheel uses GPUI's
         // line-scroll path without beginning a trackpad gesture or applying overscroll physics.
-        let location = CGPoint(x: area.midX + area.width / 4, y: editorArea.minY + editorArea.height * 0.7)
+        let location = CGPoint(x: buttonArea.midX, y: area.minY + area.height * 0.7)
         guard area.contains(location), location.y > buttonArea.maxY else {
             throw ProbeError("the owned preview did not expose a safe wheel target below the code block")
         }
@@ -609,7 +608,7 @@ extension MacOSProbeInput {
                 guard clock.now < deadline,
                       let window = focusedWindow(app, pid: pid), CFEqual(window, copy.window),
                       ownedWindowIDs(pid: pid) == windows, screenBounds(window) == area,
-                      screenBounds(editor.element) == editorArea, ownedWheelTarget(),
+                      ownedWheelTarget(),
                       let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
                                           wheel1: -24, wheel2: 0, wheel3: 0) else {
                     throw ProbeError("could not send a scroll event to the owned preview")
@@ -623,8 +622,10 @@ extension MacOSProbeInput {
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("markdown-scroll-end.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(6))),
                                           desktop: true, expectedLabels: [bottom], textRegion: region, absentLabels: [top])
+        try await pressDesktopControl("Source", app: app, pid: pid, until: deadline)
         try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: markdown, to: draft,
                                      app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Preview", app: app, pid: pid, until: deadline)
         trace("native wheel input scrolled the Markdown preview to its end")
     }
 
@@ -728,7 +729,7 @@ extension MacOSProbeInput {
         let closed = report.appendingPathComponent("standalone-closed.png")
         try await MacOSWindowProbe.capture(pid: pid, to: closed, emitSummary: false,
                                           until: deadline, desktop: true, expectedLabels: [])
-        guard try rasterDimensions(at: closed, raster: .original, rightHalfOnly: false) == nil else {
+        guard try rasterDimensions(at: closed, raster: .original) == nil else {
             throw ProbeError("the closed image preview still displayed its pixels")
         }
     }
@@ -749,13 +750,13 @@ extension MacOSProbeInput {
                 // The deadline ran out mid-capture; report the last measurement.
                 break
             }
-            if let size = try rasterDimensions(at: path, raster: raster, rightHalfOnly: filename == nil),
+            if let size = try rasterDimensions(at: path, raster: raster),
                let scale = captureScale(at: path, pid: pid),
                dimensions(size, scale) {
                 trace("the preview rendered \(name) at \(size.width) × \(size.height) pixels")
                 return
             }
-            if let size = try? rasterDimensions(at: path, raster: raster, rightHalfOnly: filename == nil) {
+            if let size = try? rasterDimensions(at: path, raster: raster) {
                 lastMeasure = "\(size.width) × \(size.height) pixels at \(captureScale(at: path, pid: pid).map { "\($0)" } ?? "no") px/pt"
             }
             try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(150))))
@@ -772,7 +773,7 @@ extension MacOSProbeInput {
         return Double(image.width) / Double(bounds.width)
     }
 
-    private static func rasterDimensions(at path: URL, raster: MarkdownRaster, rightHalfOnly: Bool)
+    private static func rasterDimensions(at path: URL, raster: MarkdownRaster)
         throws -> (width: Int, height: Int)? {
         guard let source = CGImageSourceCreateWithURL(path as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
@@ -795,7 +796,7 @@ extension MacOSProbeInput {
         var top = image.height
         var bottom = 0
         for y in stride(from: 0, to: image.height, by: 4) {
-            for x in stride(from: rightHalfOnly ? image.width / 2 : 0, to: image.width, by: 4) {
+            for x in stride(from: 0, to: image.width, by: 4) {
                 let offset = (y * image.width + x) * 4
                 if abs(Int(bytes[offset]) - rgb.red) <= 12,
                    abs(Int(bytes[offset + 1]) - rgb.green) <= 12,

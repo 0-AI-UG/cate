@@ -1184,7 +1184,7 @@ impl Render for EditorPane {
                     .when(supports_preview, |bar| {
                         let button = Button::new("editor-preview").ghost().small().label(
                             if self.snapshot.preview_visible {
-                                "Close Preview"
+                                "Source"
                             } else {
                                 "Preview"
                             },
@@ -1248,26 +1248,18 @@ impl Render for EditorPane {
                         view.use_history(EditorHistoryDirection::Redo);
                         cx.stop_propagation();
                     }))
+                    // Like legacy's editor, the preview takes the source's place.
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .child(body),
-                    )
-                    .when_some(preview, |area, preview| {
-                        area.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .overflow_hidden()
-                                .border_l_1()
-                                .border_color(border)
-                                .child(preview),
-                        )
-                    }),
+                            .map(|area| match preview {
+                                Some(preview) => area.child(preview),
+                                None => area.child(body),
+                            }),
+                    ),
             )
             .when_some(self.save_as_path.clone(), |pane, path| {
                 pane.child(self.save_as_dialog(&path, cx))

@@ -3289,8 +3289,11 @@ import Vision
         try await showFilesTree(app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-preview.md", app: app, pid: pid, until: deadline)
         let markdown = "# CATEPREVIEWTITLE\n\n- CATEPREVIEWITEM\n"
+        // Like Electron's editor, the Markdown preview takes the source's place.
+        try await pressDesktopControl("Source", app: app, pid: pid, until: deadline)
         try await verifyEditorText(markdown)
-        _ = try await desktopControl("Close Preview", role: kAXButtonRole, app: app,
+        try await pressDesktopControl("Preview", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Source", role: kAXButtonRole, app: app,
                                      pid: pid, until: deadline)
         let rasterName = "fixture-preview.png"
         let rasterFile = workspace.appendingPathComponent("fixture-folder", isDirectory: true)
@@ -3302,15 +3305,17 @@ import Vision
         let webpName = "fixture-preview.WeBp"
         let webpFile = rasterFile.deletingLastPathComponent().appendingPathComponent(webpName)
         try writeMarkdownWebPFixture(to: webpFile)
-        let previewRegion = CGRect(x: 0.5, y: 0.0, width: 0.5, height: 1.0)
+        let previewRegion = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("markdown.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["CATEPREVIEWTITLE"],
                                           textRegion: previewRegion)
         let markdownDraft = "# CATEPREVIEWUPDATED\n\n- CATEPREVIEWITEM\n\n![Local raster](\(rasterName))\n\n![JPEG](\(jpegName))\n\n![WebP](\(webpName))\n"
+        try await pressDesktopControl("Source", app: app, pid: pid, until: deadline)
         try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: markdown,
                                      to: markdownDraft,
                                      app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Preview", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("markdown-updated.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["CATEPREVIEWUPDATED"],
@@ -3319,8 +3324,8 @@ import Vision
                                        until: min(deadline, clock.now.advanced(by: .seconds(8))))
         try await verifyMarkdownRasterRefresh(file: rasterFile, pid: pid, report: report, until: deadline)
         try await verifyMarkdownCopyAndScroll(draft: markdownDraft, pid: pid, report: report, until: deadline)
+        try await pressDesktopControl("Source", app: app, pid: pid, until: deadline)
         try await verifyEditorText(markdownDraft)
-        try await pressDesktopControl("Close Preview", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Preview", role: kAXButtonRole, app: app, pid: pid, until: deadline)
 
         _ = try await desktopControl("Save As", role: kAXButtonRole, app: app, pid: pid, until: deadline)

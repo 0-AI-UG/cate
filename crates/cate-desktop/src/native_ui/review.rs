@@ -243,17 +243,7 @@ pub(super) fn render(
             )
         })
         .when_some(empty, |pane, empty| pane.child(empty))
-        .children(groups)
-        .when(page.is_some_and(|page| page.truncated), |pane| {
-            pane.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Older edits have expired."),
-            )
-        });
+        .children(groups);
     let history = page.filter(|page| screen.history_page > 0 || page.next.is_some());
     div()
         .id(format!("review-panel-{}", panel.as_str()))

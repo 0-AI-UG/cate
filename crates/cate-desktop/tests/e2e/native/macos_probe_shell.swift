@@ -631,7 +631,7 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true, maximumWait: .seconds(12))
         try await addFilesPanel(app: app, pid: pid, until: deadline)
         try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
-        let preview = try await desktopControl("Close Preview", role: kAXButtonRole, app: app, pid: pid,
+        let preview = try await desktopControl("Source", role: kAXButtonRole, app: app, pid: pid,
                                                until: deadline)
         let code = try await desktopControl("Markdown code block", role: kAXGroupRole, app: app, pid: pid,
                                             until: deadline)
