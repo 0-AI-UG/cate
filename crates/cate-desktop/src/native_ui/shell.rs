@@ -5,7 +5,7 @@
 use super::{
     WorkspacesView, app_updates, bind_button_action,
     design::{
-        self, ActiveCateTheme, Glyph, Tone,
+        self, ActiveCateTheme, Glyph,
         metrics::{
             DIALOG_TOP, HEADER_HEIGHT, RADIUS_DIALOG, RADIUS_LG, TEXT_LG, TEXT_MD, TEXT_TITLE,
             TEXT_XL, TEXT_XS,
@@ -1158,7 +1158,7 @@ impl WorkspacesView {
                                 )
                             })
                             .children(notice.map(|notice| {
-                                design::inline_notice("workspace-notice", Tone::Info, notice.clone(), cx)
+                                design::inline_notice("workspace-notice", notice.clone(), cx)
                                     .w_full()
                                     .mx_0()
                             }))

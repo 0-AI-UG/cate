@@ -162,32 +162,14 @@ pub(in crate::native_ui) fn setting_row(
         .child(div().flex_none().child(control))
 }
 
-/// How an inline notice reads.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::native_ui) enum Tone {
-    Info,
-    Warning,
-    Danger,
-}
-
 /// A tinted notice bar (legacy `InlineNotice`), exposed as a label.
 pub(in crate::native_ui) fn inline_notice(
     id: impl Into<ElementId>,
-    tone: Tone,
     message: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = &cx.cate().app;
     let message = message.into();
-    let color = match tone {
-        Tone::Info => theme.text_secondary,
-        Tone::Warning => theme.activity_orange,
-        Tone::Danger => theme.git_deleted,
-    };
-    let tint = match tone {
-        Tone::Info => theme.hover,
-        Tone::Warning | Tone::Danger => color.opacity(0.14),
-    };
     div()
         .id(id)
         .role(Role::Label)
@@ -201,8 +183,8 @@ pub(in crate::native_ui) fn inline_notice(
         .px_3()
         .py_2()
         .rounded(ui_px(super::metrics::RADIUS))
-        .bg(tint)
+        .bg(theme.hover)
         .text_size(ui_px(TEXT_MD))
-        .text_color(color)
+        .text_color(theme.text_secondary)
         .child(div().flex_1().min_w_0().child(message))
 }

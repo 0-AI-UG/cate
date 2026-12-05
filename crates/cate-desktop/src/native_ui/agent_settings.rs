@@ -7,7 +7,7 @@ use super::{
     WorkspacesView,
     agent_spawn::{AgentSpawnScreen, SetupRun, agent_logo},
     bind_button_action,
-    design::{self, ActiveCateTheme, Tone, metrics},
+    design::{self, ActiveCateTheme, metrics},
     worker::Request,
 };
 use crate::native_ui::design::ui_px;
@@ -403,7 +403,6 @@ pub(super) fn render(
         .when(screen.agents.as_ref().is_some_and(Vec::is_empty), |page| {
             page.child(design::inline_notice(
                 "agent-settings-none",
-                Tone::Info,
                 "No agent CLI was found on this workspace's terminal PATH.",
                 cx,
             ))
