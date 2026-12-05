@@ -970,8 +970,8 @@ An expanded raster comparison requests the two exact Git sides through
 the connection's bounded bulk file lane. Tree and index sides come from
 their Git blobs. A working side uses a confined file capture. Desktop
 decodes these bytes with the existing bounded image decoder.
-Opening a working file from Repository hands the selected runtime-relative
-path to the workspace Files session. The action binds the displayed
+Opening a working file from Repository opens the selected runtime-relative
+path in a canvas Files panel. The action binds the displayed
 inventory row to the current repository connection. Opening a file in a
 linked checkout inside the workspace requires the runtime to verify the
 selected registration and resolve an unaliased file under that checkout.
@@ -1537,6 +1537,15 @@ recoverable draft across view retirement and while another Editor shows the
 file. Removing or retargeting the last Editor of a file with unsaved edits
 requires explicit discard, which retires that draft; without it the runtime
 refuses the change.
+
+Files exists only as Editor panels, like the legacy EditorView: the file
+tree and search are the panel's own sidebar, shown by the Files and Search
+toggles in its header, and images and PDFs preview inside the panel. Find in
+Files opens search in a Files panel. Opening a file from Repository, a
+terminal link or another workspace's handoff opens it in a Files panel, bound
+to the worktree of a linked checkout. There is no whole-window Files view.
+Desktop holds one Files session per workspace connection; the panel the
+person reaches for (a click or a header toggle) takes it.
 
 Review lists file summaries immediately and fetches bounded diff pages for
 expanded files. Clients own expansion, grouping presentation and pagination.

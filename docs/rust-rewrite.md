@@ -4174,7 +4174,7 @@ GitHub credentials:
 ### Opening files from Review
 
 - In the primary checkout, a Working Tree or Changes row can open its file in
-  the Files session before loading a diff, after revalidating the row and the
+  a canvas Files panel before loading a diff, after revalidating the row and the
   trusted connection. Changes uses the current destination of a rename.
 - `files.text.openWorktree` opens linked text files inside the workspace: the
   runtime verifies the registration, reads the same unaliased file under the

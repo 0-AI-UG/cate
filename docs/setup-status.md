@@ -192,6 +192,10 @@ in Git history and the sibling checkout.
 - Non-UTF-8 files open read-only. Undo and Redo use shared history.
 - Find and Replace support Match Case, Whole Word and regex. Control-G goes
   to a line. Closing an unsaved Editor asks Save, Don't Save or Cancel.
+- Files lives only in canvas Files panels. The header's Files and Search
+  toggles show the tree and search; Find in Files (Shift-Command-F) opens
+  search in a Files panel. Repository's Open File and workspace handoffs
+  open the file in a Files panel.
 - Files: watched paged listings, an expandable tree, multi-selection,
   New File, New Folder, Rename, drag Move, permanent Delete and Copy Path.
   Linked and adopted worktree files open through their own owners.
@@ -490,6 +494,12 @@ in Git history and the sibling checkout.
 - Collaborative editing, including replica sync, client offline drafts,
   selective undo and multi-window editing. Two Editor views of one file
   are not supported.
+- One Files session per workspace: only the Files panel last reached for
+  shows its tree or file; the others show their header until reached. The
+  client core keeps one directory listing, workspace search and editor
+  watch per connection.
+- A restricted workspace cannot create Files panels (document edits need
+  trust); its existing Files panels still open.
 - `cate editor open` does not reveal the line yet.
 - A non-live expanded folder misses external changes.
 - Option-drag copy, drag between workspaces, folder copy in Copy N Items
