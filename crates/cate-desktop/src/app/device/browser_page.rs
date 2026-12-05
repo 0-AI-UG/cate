@@ -231,6 +231,73 @@ impl DesktopBrowserPageSource {
             }))
     }
 
+    /// Moves, presses or releases the primary pointer at a viewport point.
+    pub async fn pointer(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        x: u16,
+        y: u16,
+        pointer: cate_protocol::browser_host::PagePointer,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(
+                &self.profile,
+                launch,
+                demand,
+                PageInput::Pointer { x, y, pointer },
+            )
+            .await
+    }
+
+    /// Answers the page's pending alert, confirm or prompt.
+    pub async fn answer_dialog(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        accept: bool,
+        text: Option<String>,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(
+                &self.profile,
+                launch,
+                demand,
+                PageInput::Dialog { accept, text },
+            )
+            .await
+    }
+
+    /// Gives the page's pending file chooser these files (none dismisses it).
+    pub async fn answer_files(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> io::Result<PageScrollOutcome> {
+        self.browsers
+            .page_input(&self.profile, launch, demand, PageInput::Files(files))
+            .await
+    }
+
+    /// The pending dialog or file chooser and the console messages, as
+    /// JSON; `clear` makes the host forget the messages after the reply.
+    pub async fn controls(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        clear: bool,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        Ok(self
+            .browsers
+            .page_query(&self.profile, launch, demand, PageQuery::Controls(clear))
+            .await?
+            .and_then(|answer| match answer {
+                PageAnswer::Json(json) => Ok(json),
+                PageAnswer::Rgba { .. } => Err(PageScrollOutcome::Unavailable),
+            }))
+    }
+
     /// The viewport as the page last painted it: width, height and RGBA.
     pub async fn capture(
         &self,

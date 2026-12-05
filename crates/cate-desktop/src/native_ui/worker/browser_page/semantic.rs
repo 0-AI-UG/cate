@@ -1,14 +1,15 @@
 //! `cate browser snapshot|find|click <id>|fill|attr|wait|select-text|
-//! screenshot`: page operations that read the page through the host's script
-//! evaluation (automation.js) or capture, then act with real host input.
+//! screenshot|hover|check|select|drag|upload|dialog|console|network`: page
+//! operations that read the page through the host's script evaluation
+//! (automation.js), capture or page controls, then act with real host input.
 use super::driven::chunks;
 use cate_desktop::{DesktopBrowserPageSource, FrameDemand, PageLaunch, PageScrollOutcome};
 use cate_protocol::{
     browser_data_rpc::{
-        MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, PageAction, PageImageFormat,
-        PageOperationResult, PageResult,
+        MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, PageAction, PageConsoleLevel,
+        PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget,
     },
-    browser_host::PageKey,
+    browser_host::{PageKey, PagePointer},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -120,12 +121,116 @@ impl Page<'_> {
         }
     }
 
+    async fn pointer(
+        &self,
+        at: (u16, u16),
+        pointer: PagePointer,
+    ) -> io::Result<Result<(), PageScrollOutcome>> {
+        Ok(
+            match self
+                .source
+                .pointer(self.launch, self.frame, at.0, at.1, pointer)
+                .await?
+            {
+                PageScrollOutcome::Applied => Ok(()),
+                outcome => Err(outcome),
+            },
+        )
+    }
+
+    async fn controls(&self, clear: bool) -> io::Result<Result<Controls, PageScrollOutcome>> {
+        Ok(
+            match self.source.controls(self.launch, self.frame, clear).await? {
+                Ok(json) => Ok(controls(&json)?),
+                Err(outcome) => Err(outcome),
+            },
+        )
+    }
+
+    /// The target's center in viewport pixels, waiting for it to appear,
+    /// enable and uncover; or why it has none.
+    async fn center(
+        &self,
+        target: &PageTarget,
+        width: u16,
+        height: u16,
+    ) -> io::Result<Result<Result<(u16, u16), String>, PageScrollOutcome>> {
+        if let PageTarget::Point { at } = target {
+            return Ok(Ok(inside(at, width, height)));
+        }
+        let reply = match self
+            .until("locate", json!({ "target": target }), ACTION_WAIT, false)
+            .await?
+        {
+            Ok(reply) => reply,
+            Err(outcome) => return Ok(Err(outcome)),
+        };
+        let (Some(x), Some(y), Some(inner)) = (reply.x, reply.y, reply.width) else {
+            return Ok(Ok(Err(reply.message)));
+        };
+        // Page zoom scales CSS pixels; host input uses the viewport's.
+        let scale = f64::from(width) / inner.max(1.0);
+        let (x, y) = ((x * scale).round(), (y * scale).round());
+        if !(0.0..f64::from(width)).contains(&x) || !(0.0..f64::from(height)).contains(&y) {
+            return Ok(Ok(Err(
+                "the element's center is outside the viewport".into()
+            )));
+        }
+        Ok(Ok(Ok((x as u16, y as u16))))
+    }
+
     async fn key(&self, key: PageKey) -> io::Result<Result<(), PageScrollOutcome>> {
         Ok(match self.source.key(self.launch, self.frame, key).await? {
             PageScrollOutcome::Applied => Ok(()),
             outcome => Err(outcome),
         })
     }
+}
+
+/// The host's `PAGE_CONTROL` reply.
+#[derive(Deserialize)]
+struct Controls {
+    control: Option<Control>,
+    #[serde(default)]
+    console: Vec<ConsoleEntry>,
+}
+
+#[derive(Deserialize)]
+struct Control {
+    kind: String,
+    #[serde(default)]
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct ConsoleEntry {
+    level: String,
+    text: String,
+}
+
+fn controls(json: &str) -> io::Result<Controls> {
+    serde_json::from_str(json).map_err(|_| invalid("browser page controls"))
+}
+
+/// The newest `limit` console lines at `level`, oldest first.
+fn console_text(entries: &[ConsoleEntry], level: PageConsoleLevel, limit: u16) -> String {
+    let shown: Vec<_> = entries
+        .iter()
+        .filter(|entry| match level {
+            PageConsoleLevel::All => true,
+            PageConsoleLevel::Error => entry.level == "error",
+            PageConsoleLevel::Warning => matches!(entry.level.as_str(), "error" | "warning"),
+        })
+        .collect();
+    let start = shown.len().saturating_sub(usize::from(limit));
+    if shown.is_empty() {
+        return "No console messages.".into();
+    }
+    shown[start..]
+        .iter()
+        .map(|entry| format!("[{}] {}", entry.level, entry.text))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn failed(message: impl Into<String>) -> PageOperationResult {
@@ -272,9 +377,150 @@ pub(super) async fn run(
                 None => failed("the screenshot could not be encoded within the size bound"),
             }
         }
+        PageAction::Hover { target } => match reply!(page.center(&target, width, height).await) {
+            Ok(at) => {
+                reply!(page.pointer(at, PagePointer::Move).await);
+                PageOperationResult::Done { result: None }
+            }
+            Err(message) => failed(message),
+        },
+        PageAction::Drag { from, to } => {
+            let (from, to) = match (inside(&from, width, height), inside(&to, width, height)) {
+                (Ok(from), Ok(to)) => (from, to),
+                (Err(message), _) | (_, Err(message)) => return Ok(Ok(failed(message))),
+            };
+            reply!(page.pointer(from, PagePointer::Move).await);
+            reply!(page.pointer(from, PagePointer::Down).await);
+            // Intermediate moves let pages see a drag rather than a jump.
+            for step in 1..=DRAG_STEPS {
+                let along = |a: u16, b: u16| {
+                    (f64::from(a)
+                        + (f64::from(b) - f64::from(a)) * f64::from(step) / f64::from(DRAG_STEPS))
+                    .round() as u16
+                };
+                let at = (along(from.0, to.0), along(from.1, to.1));
+                reply!(page.pointer(at, PagePointer::Move).await);
+            }
+            reply!(page.pointer(to, PagePointer::Up).await);
+            PageOperationResult::Done { result: None }
+        }
+        PageAction::Check { target, checked } => {
+            let wanted = if checked { "checked" } else { "unchecked" };
+            let state = reply!(
+                page.until(
+                    "toggleState",
+                    json!({ "target": target }),
+                    ACTION_WAIT,
+                    false
+                )
+                .await
+            );
+            if !state.ok {
+                return Ok(Ok(failed(state.message)));
+            }
+            if state.text.as_deref() != Some(wanted) {
+                let at = match reply!(page.center(&target, width, height).await) {
+                    Ok(at) => at,
+                    Err(message) => return Ok(Ok(failed(message))),
+                };
+                match source.click(launch, frame, at.0, at.1).await? {
+                    PageScrollOutcome::Applied => {}
+                    outcome => return Ok(Err(outcome)),
+                }
+                let deadline = Instant::now() + VERIFY_WAIT;
+                loop {
+                    let state = reply!(page.call("toggleState", json!({ "target": target })).await);
+                    if state.text.as_deref() == Some(wanted) {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        return Ok(Ok(failed(format!(
+                            "the click did not make it {wanted}; the page may have refused it"
+                        ))));
+                    }
+                    tokio::time::sleep(POLL).await;
+                }
+            }
+            PageOperationResult::Done { result: None }
+        }
+        PageAction::Select { target, values } => answered(reply!(
+            page.until(
+                "selectOption",
+                json!({ "target": target, "values": values }),
+                ACTION_WAIT,
+                false
+            )
+            .await
+        )),
+        PageAction::Network {
+            failed: only_failed,
+            filter,
+            limit,
+            clear,
+        } => answered(reply!(
+            page.call(
+                "network",
+                json!({ "failed": only_failed, "filter": filter, "limit": limit, "clear": clear }),
+            )
+            .await
+        )),
+        PageAction::Console {
+            level,
+            limit,
+            clear,
+        } => {
+            let controls = reply!(page.controls(clear).await);
+            PageOperationResult::Done {
+                result: Some(PageResult::Text {
+                    text: console_text(&controls.console, level, limit),
+                }),
+            }
+        }
+        PageAction::Dialog { accept, text } => {
+            let controls = reply!(page.controls(false).await);
+            match controls.control {
+                Some(control)
+                    if matches!(control.kind.as_str(), "alert" | "confirm" | "prompt") =>
+                {
+                    match source.answer_dialog(launch, frame, accept, text).await? {
+                        PageScrollOutcome::Applied => PageOperationResult::Done {
+                            result: Some(PageResult::Text {
+                                text: format!(
+                                    "{} the {} {:?}",
+                                    if accept { "Accepted" } else { "Dismissed" },
+                                    control.kind,
+                                    control.message
+                                ),
+                            }),
+                        },
+                        PageScrollOutcome::Stale => failed("the dialog closed first"),
+                        outcome => return Ok(Err(outcome)),
+                    }
+                }
+                _ => failed("no alert, confirm or prompt is open on the page"),
+            }
+        }
+        PageAction::Upload { .. } => {
+            failed("this desktop cannot hand workspace files to a page yet")
+        }
         _ => return Ok(Err(PageScrollOutcome::Unavailable)),
     };
     Ok(Ok(result))
+}
+
+/// Pointer moves between press and release of `cate browser drag`.
+const DRAG_STEPS: u16 = 8;
+/// How long a toggled control may take to report its new state.
+const VERIFY_WAIT: Duration = Duration::from_secs(1);
+
+fn inside(at: &PagePoint, width: u16, height: u16) -> Result<(u16, u16), String> {
+    if at.x < width && at.y < height {
+        Ok((at.x, at.y))
+    } else {
+        Err(format!(
+            "That point is outside the viewport ({width}x{height}). Act on the element by id, or scroll first."
+        ))
+    }
 }
 
 /// PNG when it fits the result bound, otherwise JPEG at lower quality and
@@ -334,6 +580,46 @@ mod tests {
             }
         );
         assert!(parse("null").is_err());
+    }
+
+    #[test]
+    fn console_reads_filter_by_level_and_keep_the_newest() {
+        let entries = controls(
+            r#"{"control":null,"console":[{"level":"log","text":"a"},{"level":"warning","text":"b"},{"level":"error","text":"c"}]}"#,
+        )
+        .unwrap()
+        .console;
+        assert_eq!(
+            console_text(&entries, PageConsoleLevel::All, 2),
+            "[warning] b\n[error] c"
+        );
+        assert_eq!(
+            console_text(&entries, PageConsoleLevel::Error, 100),
+            "[error] c"
+        );
+        assert_eq!(
+            console_text(&entries, PageConsoleLevel::Warning, 100),
+            "[warning] b\n[error] c"
+        );
+        assert_eq!(
+            console_text(&[], PageConsoleLevel::All, 5),
+            "No console messages."
+        );
+        let pending = controls(
+            r#"{"control":{"kind":"confirm","message":"Go?","default":null},"console":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(pending.control.unwrap().kind, "confirm");
+    }
+
+    #[test]
+    fn points_outside_the_viewport_are_refused_with_a_recovery() {
+        assert_eq!(inside(&PagePoint { x: 3, y: 4 }, 10, 10), Ok((3, 4)));
+        assert!(
+            inside(&PagePoint { x: 10, y: 4 }, 10, 10)
+                .unwrap_err()
+                .starts_with("That point is outside the viewport")
+        );
     }
 
     #[test]

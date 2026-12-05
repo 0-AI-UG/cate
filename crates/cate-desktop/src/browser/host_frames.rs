@@ -293,6 +293,118 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         .await
     }
 
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn pointer_page(
+        &mut self,
+        navigation: u64,
+        x: u16,
+        y: u16,
+        pointer: cate_protocol::browser_host::PagePointer,
+    ) -> io::Result<PageScrollOutcome> {
+        let mut record = vec![cate_protocol::browser_host::POINTER_PAGE];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.extend_from_slice(&x.to_be_bytes());
+        record.extend_from_slice(&y.to_be_bytes());
+        record.push(pointer as u8);
+        self.page_input(&record).await
+    }
+
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn answer_page_dialog(
+        &mut self,
+        navigation: u64,
+        accept: bool,
+        text: Option<&str>,
+    ) -> io::Result<PageScrollOutcome> {
+        if text.is_some_and(|text| text.len() > MAX_PAGE_SCRIPT_BYTES) {
+            return Err(invalid("invalid browser dialog answer"));
+        }
+        let mut record = vec![cate_protocol::browser_host::ANSWER_PAGE_DIALOG];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.push(u8::from(accept));
+        match text {
+            Some(text) => {
+                record.extend_from_slice(&(text.len() as u32).to_be_bytes());
+                record.extend_from_slice(text.as_bytes());
+            }
+            None => record.extend_from_slice(&u32::MAX.to_be_bytes()),
+        }
+        self.page_action(&record, "browser dialog deadline").await
+    }
+
+    /// Hands chosen files to the page's pending file chooser as bytes.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn answer_page_files(
+        &mut self,
+        navigation: u64,
+        files: &[(String, Vec<u8>)],
+    ) -> io::Result<PageScrollOutcome> {
+        use cate_protocol::browser_host::{
+            ANSWER_PAGE_FILES, MAX_PAGE_FILE_NAME_BYTES, MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES,
+        };
+        let total: usize = files.iter().map(|(_, bytes)| bytes.len()).sum();
+        if files.len() > MAX_PAGE_FILES
+            || total > MAX_PAGE_FILES_BYTES
+            || files
+                .iter()
+                .any(|(name, _)| !(1..=MAX_PAGE_FILE_NAME_BYTES).contains(&name.len()))
+        {
+            return Err(invalid("invalid browser file chooser answer"));
+        }
+        let mut record = vec![ANSWER_PAGE_FILES];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.push(files.len() as u8);
+        for (name, bytes) in files {
+            record.extend_from_slice(&(name.len() as u16).to_be_bytes());
+            record.extend_from_slice(name.as_bytes());
+            record.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            record.extend_from_slice(bytes);
+        }
+        self.page_action(&record, "browser file chooser deadline")
+            .await
+    }
+
+    /// The pending dialog or file chooser and new console messages, as JSON.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn page_controls(
+        &mut self,
+        navigation: u64,
+        clear: bool,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        if self.pending.is_some() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
+        let mut record = [cate_protocol::browser_host::PAGE_CONTROL; 10];
+        record[1..9].copy_from_slice(&navigation.to_be_bytes());
+        record[9] = u8::from(clear);
+        self.exchange(
+            DEADLINE,
+            "browser page controls deadline",
+            async |input, output| {
+                input.write_all(&record).await?;
+                input.flush().await?;
+                match status(output.read_u8().await?)? {
+                    ProbeFrameStatus::Ok => {
+                        let length = output.read_u32().await? as usize;
+                        if length > MAX_PAGE_SCRIPT_RESULT_BYTES {
+                            return Err(invalid("oversized browser page controls"));
+                        }
+                        let mut json = vec![0; length];
+                        output.read_exact(&mut json).await?;
+                        String::from_utf8(json)
+                            .map(Ok)
+                            .map_err(|_| invalid("browser page controls are not UTF-8"))
+                    }
+                    ProbeFrameStatus::Busy => Ok(Err(PageScrollOutcome::Busy)),
+                    ProbeFrameStatus::Unavailable => Ok(Err(PageScrollOutcome::Unavailable)),
+                    ProbeFrameStatus::Stale => Ok(Err(PageScrollOutcome::Stale)),
+                    _ => Err(invalid("unexpected browser page controls status")),
+                }
+            },
+        )
+        .await
+    }
+
     /// The viewport as the page last painted it: width, height and RGBA.
     #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
     pub(crate) async fn capture_page(

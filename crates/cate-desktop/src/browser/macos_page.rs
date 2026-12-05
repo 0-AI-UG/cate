@@ -327,6 +327,19 @@ pub(crate) enum PageInput {
     /// Page zoom in thousandths. The slot keeps it across navigations.
     Zoom(u16),
     Traverse(PageHistoryDirection),
+    /// Move, press or release the primary pointer.
+    Pointer {
+        x: u16,
+        y: u16,
+        pointer: cate_protocol::browser_host::PagePointer,
+    },
+    /// Answer the page's pending alert, confirm or prompt.
+    Dialog {
+        accept: bool,
+        text: Option<String>,
+    },
+    /// Give the pending file chooser these files (none dismisses it).
+    Files(Vec<(String, Vec<u8>)>),
 }
 
 /// A page read that returns data. Hosts without page controls report
@@ -336,6 +349,9 @@ pub(crate) enum PageQuery {
     Script(String),
     /// The viewport as RGBA.
     Capture,
+    /// The pending dialog or file chooser and the console messages, as
+    /// JSON; with `true` the host forgets the messages after the reply.
+    Controls(bool),
 }
 
 pub(crate) enum PageAnswer {
@@ -876,6 +892,17 @@ impl BrowserHost {
             PageInput::Traverse(direction) if renderer.supports_page_slots() => {
                 control.traverse_page(navigation, direction).await
             }
+            PageInput::Pointer { x, y, pointer } if renderer.supports_page_controls() => {
+                control.pointer_page(navigation, x, y, pointer).await
+            }
+            PageInput::Dialog { accept, text } if renderer.supports_page_controls() => {
+                control
+                    .answer_page_dialog(navigation, accept, text.as_deref())
+                    .await
+            }
+            PageInput::Files(files) if renderer.supports_page_controls() => {
+                control.answer_page_files(navigation, &files).await
+            }
             _ => Ok(PageScrollOutcome::Unavailable),
         }
     }
@@ -909,6 +936,10 @@ impl BrowserHost {
                         pixels,
                     })
             }
+            PageQuery::Controls(clear) => control
+                .page_controls(navigation, clear)
+                .await?
+                .map(PageAnswer::Json),
         })
     }
 

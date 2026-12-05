@@ -9,6 +9,7 @@ const A =
     const ids = new WeakMap();
     const elements = new Map();
     const observations = [];
+    let networkSince = 0;
     let nextId = 1;
     let nextObservation = 1;
     const MAX_NODES = 6000;
@@ -256,6 +257,10 @@ const A =
         .filter(Boolean)
         .join(" and ");
     const resolve = (target) => {
+      if (target.kind === "point") {
+        const element = document.elementFromPoint(target.at.x, target.at.y);
+        return element ? { element } : { message: "no element is at " + target.at.x + "," + target.at.y };
+      }
       if (target.kind === "element") {
         const element = byId(target.id);
         return element
@@ -404,6 +409,77 @@ const A =
           unchecked: !checked,
         }[state];
         return reached ? ok({}) : fail("element " + idOf(element) + " is not " + state);
+      },
+      // "checked" or "unchecked" for a checkbox, radio or switch.
+      toggleState({ target }) {
+        const { element, message, retry } = resolve(target);
+        if (!element) return fail(message, retry);
+        const control = element.tagName === "LABEL" && element.control ? element.control : element;
+        const native = control.tagName === "INPUT" && ["checkbox", "radio"].includes(control.type);
+        const role = control.getAttribute("role");
+        if (!native && !["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].includes(role)) {
+          return fail("element " + idOf(control) + " is not a checkbox or radio");
+        }
+        const checked = native ? control.checked : control.getAttribute("aria-checked") === "true";
+        return ok({ text: checked ? "checked" : "unchecked" });
+      },
+      selectOption({ target, values }) {
+        const { element, message, retry } = resolve(target);
+        if (!element) return fail(message, retry);
+        const select = element.tagName === "LABEL" && element.control ? element.control : element;
+        if (select.tagName !== "SELECT") {
+          return fail("element " + idOf(select) + " is not a select; click one of its options by id");
+        }
+        if (select.disabled) return fail("element " + idOf(select) + " is disabled", true);
+        if (values.length > 1 && !select.multiple) return fail("element " + idOf(select) + " takes one option");
+        const options = Array.from(select.options).filter((option) => !option.disabled);
+        const chosen = [];
+        for (const wanted of values) {
+          const byValue = options.filter((option) => option.value === wanted);
+          const byLabel = options.filter((option) => clean(option.label || option.text) === wanted.trim());
+          const found = byValue.length === 1 ? byValue : byLabel;
+          if (!found.length) {
+            return fail("No enabled option has the label or value " + quote(wanted) +
+              ". A snapshot lists a select's options under it.");
+          }
+          if (found.length > 1) {
+            return fail("Several options have the label " + quote(wanted) + ". Pass the option's value.");
+          }
+          chosen.push(found[0]);
+        }
+        for (const option of select.options) option.selected = chosen.includes(option);
+        select.dispatchEvent(new Event("input", { bubbles: true }));
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        return ok({});
+      },
+      // "input" when the target is (or labels) a file input, else "opener".
+      fileTarget({ target }) {
+        if (target == null) {
+          const inputs = Array.from(document.querySelectorAll("input[type=file]")).filter((input) => !input.disabled);
+          if (inputs.length !== 1) {
+            return fail(inputs.length
+              ? inputs.length + " file inputs are on the page; give the one to use"
+              : "the page has no file input; give the button that opens the file chooser");
+          }
+          return ok({ text: "input", x: null, id: idOf(inputs[0]) });
+        }
+        const { element, message, retry } = resolve(target);
+        if (!element) return fail(message, retry);
+        const control = element.tagName === "LABEL" && element.control ? element.control : element;
+        const input = control.tagName === "INPUT" && control.type === "file";
+        return ok({ text: input ? "input" : "opener", id: idOf(control) });
+      },
+      network({ failed, filter, limit, clear }) {
+        const entries = performance.getEntriesByType("navigation")
+          .concat(performance.getEntriesByType("resource"))
+          .filter((entry) => entry.startTime >= networkSince)
+          .filter((entry) => !filter || entry.name.includes(filter))
+          .filter((entry) => !failed || entry.responseStatus >= 400);
+        if (clear) networkSince = performance.now();
+        const lines = entries.slice(-limit).map((entry) =>
+          (entry.responseStatus ? entry.responseStatus : "-") + " " + (entry.initiatorType || "navigation") +
+          " " + entry.name + " " + Math.round(entry.duration) + "ms");
+        return ok({ text: lines.length ? lines.join("\n") : "No requests recorded." });
       },
       selectText({ target, text, prefix, suffix }) {
         const { element, message } = resolve(target);

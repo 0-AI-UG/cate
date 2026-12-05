@@ -17,6 +17,16 @@ available in Git history and the sibling checkout.
   socket or unknown token exits 3 (6ffd184b). `cate-desktop` accepts
   repeated `--workspace`, and `cargo xtask perf --resources --desktop` adds
   the four-workspace idle workload (5a840149, queued as signed probe 55).
+- Lane D round 4 (2026-12-05, protocol compatibility 239). `cate browser
+  hover|check|select|drag|upload|dialog|console|network|viewport`, the
+  `browser tab list|new|select|close tN` group, `--panel` and snapshot spill
+  to a file (917f566f). The runtime grants workspace files for uploads
+  (`browserData.prepareFileUpload`). The host holds page dialogs, file
+  choosers and console messages and moves the pointer (opcodes 33 to 36,
+  a63515dc, aa4ff5ee, 3d7e3935; compiled in the Servo host build, not yet
+  staged). Desktop hover, drag, check, select, dialog, console and network
+  run through them. Pending: upload bytes in the desktop, the native file
+  picker, human-facing dialogs, saved-password fill, and signed acceptance.
 - Lane D round 3 (2026-12-05, protocol compatibility 237). `cate browser
   snapshot [ID] [--observation-id] [--screenshot]`, `find`, `click ID|[X,Y]|
   --role/--name [--exact]`, `fill`, `attr`, `wait`, `select-text` and

@@ -5449,6 +5449,15 @@ requesting origins, cancellation and explicit capabilities. Implement WebAuthn
 provider integration with the password and passkey security requirements,
 including platform entitlements.
 
+The sandboxed page host never reads the person's files. When a page opens a
+file chooser, the host holds it and the desktop shows the native picker,
+reads the chosen files (bounded size) and passes their bytes to the host
+through the broker. The host stores them in its own folder and gives the
+chooser those paths. `cate browser upload` takes workspace files the runtime
+grants through `browserData.prepareFileUpload` and answers the chooser the
+same way. Page dialogs (alert, confirm, prompt) wait in the host until the
+desktop or `cate browser dialog` answers them.
+
 Start browser infrastructure only when needed. Separate display scheduling from
 page lifetime: automation, unsaved input, media and active transfers can keep a
 page alive while offscreen. Bound retained resources and recover from renderer
