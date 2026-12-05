@@ -1645,7 +1645,7 @@ async fn workspace_trust_revocation_and_grant_propagate_between_clients_and_gate
 
 #[tokio::test]
 async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ownership() {
-    use cate_model::{Relation, RelationId, RelationKind};
+    use cate_model::{Relation, RelationId};
 
     let mut workspace = Workspace::start_with_panel_owners(false, true).await;
     fs::write(workspace.root.join("related.txt"), "editable text").unwrap();
@@ -1703,8 +1703,6 @@ async fn native_relation_mutations_preserve_editable_text_and_read_only_image_ow
                 relation: Relation {
                     from: terminal.clone(),
                     to: editor,
-                    kind: RelationKind::Use,
-                    label: None,
                     from_side: None,
                     to_side: None,
                     waypoint: None,

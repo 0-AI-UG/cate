@@ -9,7 +9,7 @@ use cate_engine::{
 };
 use cate_model::{
     Axis, Batch, CanvasId, ClientId, Dock, DockId, Document, NodeId, Operation, Panel, PanelId,
-    PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, RelationKind, WindowId,
+    PanelKind, Placement, PlacementTarget, Rect, Relation, RelationId, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, DocumentCommandError, DocumentMutation, OperationKey,
@@ -690,8 +690,6 @@ async fn a_peer_observes_relation_creation_then_the_other_peers_label_kind_and_r
     let context = Relation {
         from: panel_id("terminal"),
         to: panel_id("editor"),
-        kind: RelationKind::Context,
-        label: None,
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -705,11 +703,7 @@ async fn a_peer_observes_relation_creation_then_the_other_peers_label_kind_and_r
     )
     .await;
     assert_eq!(confirmed(&pair.b).document.relations[&id], context);
-    let updated = Relation {
-        kind: RelationKind::Use,
-        label: Some("spec".into()),
-        ..context.clone()
-    };
+    let updated = Relation { ..context.clone() };
     pair.change(
         Peer::B,
         vec![Operation::CompareRelation {
@@ -868,8 +862,6 @@ fn linked_terminal_operations(
             relation: Relation {
                 from: source,
                 to: id,
-                kind: RelationKind::Use,
-                label: None,
                 from_side: None,
                 to_side: None,
                 waypoint: None,

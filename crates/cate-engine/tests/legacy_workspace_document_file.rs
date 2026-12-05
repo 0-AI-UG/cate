@@ -121,7 +121,7 @@ async fn runtime_missing_panel_edit_returns_a_distinct_structured_error() {
 
 #[tokio::test]
 async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repeat_the_guard() {
-    use cate_model::{Relation, RelationId, RelationKind};
+    use cate_model::{Relation, RelationId};
     use cate_protocol::DocumentCommandError;
     use std::sync::Mutex;
 
@@ -192,8 +192,6 @@ async fn dependent_relation_batch_is_validated_once_and_duplicate_does_not_repea
     let relation = Relation {
         from: source,
         to: destination.clone(),
-        kind: RelationKind::Use,
-        label: None,
         from_side: None,
         to_side: None,
         waypoint: None,

@@ -1143,8 +1143,6 @@ fn executable_persists_resized_mini_docks_and_closes_a_detached_window_with_all_
                     relation: cate_model::Relation {
                         from: id("a"),
                         to: id("b"),
-                        kind: cate_model::RelationKind::Context,
-                        label: None,
                         from_side: None,
                         to_side: None,
                         waypoint: None,

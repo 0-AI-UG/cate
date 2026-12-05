@@ -1,5 +1,5 @@
 use super::*;
-use cate_model::{Relation, RelationId, RelationKind};
+use cate_model::{Relation, RelationId};
 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex relation PTY"]
@@ -45,13 +45,13 @@ async fn generated_native_prompt_delivers_the_related_panel_once() {
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
-async fn generated_native_prompt_renders_the_exact_compact_labeled_browser_route() {
-    let (first, _, _) = codex_relation_replies(CodexRoute::Compact).await;
+async fn generated_native_prompt_renders_the_exact_connected_panel_reference() {
+    let (first, _, _) = codex_relation_replies(CodexRoute::Reference).await;
     assert_eq!(
         first.as_deref(),
         Some(concat!(
-            "<cate-connected-panels>\nRouting context:\n",
-            "1. Browser 8ba53edf — Write frontend summary in here. Use it through Cate browser automation; don't open another browser.\n",
+            "<cate-connected-panels>\n",
+            "- \"Browser\" (browser, panel 8ba53edf-browser)\n",
             "</cate-connected-panels>"
         ))
     );
@@ -59,42 +59,12 @@ async fn generated_native_prompt_renders_the_exact_compact_labeled_browser_route
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-relation-context-missing"]
-async fn generated_native_prompt_sends_context_without_crossing_the_next_terminal() {
-    let (first, _, _) = codex_relation_replies(CodexRoute::TerminalBoundary).await;
-    let text = first.expect("generated hook omitted the route through Browser to Frontend Agent");
+async fn generated_native_prompt_lists_only_directly_connected_panels() {
+    let (first, _, _) = codex_relation_replies(CodexRoute::DirectOnly).await;
+    let text = first.expect("generated hook omitted the directly connected Browser");
     assert!(text.contains("App Browser"));
-    assert!(text.contains("Frontend Agent"));
-    assert!(text.contains("Send relevant context by running cate agent send --panel frontend"));
-    assert!(!text.contains("terminal When ready"));
+    assert!(!text.contains("Frontend Agent"));
     assert!(!text.contains("App.tsx"));
-}
-
-#[tokio::test]
-#[ignore = "gap: native-prompt-relation-context-missing"]
-async fn generated_native_prompt_shortens_browser_and_terminal_references() {
-    let (first, _, _) = codex_relation_replies(CodexRoute::ShortReferences).await;
-    let text =
-        first.expect("the prompt hook returned no context for the Browser-to-Terminal route");
-    assert!(text.contains("browser 22222222"));
-    assert!(text.contains("cate agent send --panel 33333333"));
-    for id in [
-        "11111111-source-panel-full-id",
-        "22222222-browser-panel-full-id",
-        "33333333-agent-panel-full-id",
-    ] {
-        assert!(!text.contains(id), "prompt leaked full panel ID {id}");
-    }
-}
-
-#[tokio::test]
-#[ignore = "gap: native-prompt-relation-context-missing"]
-async fn generated_native_prompt_includes_the_custom_connection_wording() {
-    let (first, _, _) = codex_relation_replies(CodexRoute::CustomWording).await;
-    let text = first.expect("the prompt hook returned no context for the custom Use relation");
-    assert!(text.contains(
-        "Browser browser — summarizes findings from. Use it through Cate browser automation"
-    ));
-    assert!(!text.contains("Agent agent"));
 }
 
 #[tokio::test]
@@ -129,10 +99,16 @@ async fn generated_native_prompt_preserves_always_on_context_through_two_turns()
 }
 
 #[tokio::test]
-async fn generated_native_prompt_keeps_receiver_unset_without_an_outgoing_relation() {
-    let (first, second, mode) = codex_relation_replies(CodexRoute::IncomingOnly).await;
+#[ignore = "gap: native-prompt-relation-context-missing"]
+async fn generated_native_prompt_sees_a_connection_drawn_toward_the_terminal() {
+    let (first, _, mode) = codex_relation_replies(CodexRoute::Incoming).await;
     assert_eq!(mode, None);
-    assert_eq!((first, second), (None, None));
+    assert!(
+        first
+            .as_deref()
+            .is_some_and(|text| text.contains("Checkout investigation Browser")),
+        "a connection is symmetric, so the terminal sees its Browser: {first:?}"
+    );
 }
 
 #[tokio::test]
@@ -158,11 +134,9 @@ enum CodexRoute {
     Once,
     ContextMode(&'static str),
     WorkspaceDisabled,
-    IncomingOnly,
-    Compact,
-    ShortReferences,
-    CustomWording,
-    TerminalBoundary,
+    Incoming,
+    Reference,
+    DirectOnly,
 }
 
 async fn codex_relation_replies(
@@ -204,23 +178,18 @@ async fn codex_relation_replies(
         }).await.unwrap();
         drop(trust);
 
-        let (source, browser, title, browser_label) = match route {
-            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled | CodexRoute::IncomingOnly => ("relation-agent", "relation-browser", "Checkout investigation Browser", None),
-            CodexRoute::Compact => ("3d1f44ac-source", "8ba53edf-browser", "Browser", Some("Write frontend summary in here")),
-            CodexRoute::ShortReferences => (
-                "11111111-source-panel-full-id", "22222222-browser-panel-full-id", "browser", None,
-            ),
-            CodexRoute::CustomWording => ("agent", "browser", "Browser", Some("summarizes findings from")),
-            CodexRoute::TerminalBoundary => ("backend", "browser", "App Browser", None),
+        let (source, browser, title) = match route {
+            CodexRoute::Once | CodexRoute::ContextMode(_) | CodexRoute::WorkspaceDisabled | CodexRoute::Incoming => ("relation-agent", "relation-browser", "Checkout investigation Browser"),
+            CodexRoute::Reference => ("3d1f44ac-source", "8ba53edf-browser", "Browser"),
+            CodexRoute::DirectOnly => ("backend", "browser", "App Browser"),
         };
         let terminal_id = PanelId::new(source).unwrap();
         let browser_id = PanelId::new(browser).unwrap();
         let document = runtime.document_handle().clone();
         add_terminal(&document, &terminal_id, 1).await;
         let current = document.snapshot().await.unwrap();
-        let relation = |from: &PanelId, to: &PanelId, kind, label: Option<&str>| Relation {
-            from: from.clone(), to: to.clone(), kind, label: label.map(str::to_owned),
-            from_side: None, to_side: None, waypoint: None,
+        let relation = |from: &PanelId, to: &PanelId| Relation {
+            from: from.clone(), to: to.clone(), from_side: None, to_side: None, waypoint: None,
         };
         let place = |id: &PanelId, title: &str, kind, index, fields| Operation::CreatePanel {
             id: id.clone(), panel: Panel { kind, title: title.into(), fields, canvas: None, worktree: None },
@@ -234,12 +203,12 @@ async fn codex_relation_replies(
             operations.push(Operation::ReplacePanel { id: terminal_id.clone(), panel: receiver });
             discard.insert(terminal_id.clone());
         }
-        let mut edges = if matches!(route, CodexRoute::IncomingOnly) {
-            vec![(RelationId::new("browser-informs-agent").unwrap(), relation(&browser_id, &terminal_id, RelationKind::Context, None))]
+        let mut edges = if matches!(route, CodexRoute::Incoming) {
+            vec![(RelationId::new("browser-agent").unwrap(), relation(&browser_id, &terminal_id))]
         } else {
-            vec![(RelationId::new("agent-uses-browser").unwrap(), relation(&terminal_id, &browser_id, RelationKind::Use, browser_label))]
+            vec![(RelationId::new("agent-browser").unwrap(), relation(&terminal_id, &browser_id))]
         };
-        if matches!(route, CodexRoute::TerminalBoundary) {
+        if matches!(route, CodexRoute::DirectOnly) {
             let frontend = PanelId::new("frontend").unwrap();
             let editor = PanelId::new("editor").unwrap();
             operations.extend([
@@ -249,17 +218,9 @@ async fn codex_relation_replies(
                 ])),
             ]);
             edges.extend([
-                (RelationId::new("browser-informs-frontend").unwrap(), relation(&browser_id, &frontend, RelationKind::Context, None)),
-                (RelationId::new("frontend-uses-editor").unwrap(), relation(&frontend, &editor, RelationKind::Context, None)),
+                (RelationId::new("browser-frontend").unwrap(), relation(&browser_id, &frontend)),
+                (RelationId::new("frontend-editor").unwrap(), relation(&frontend, &editor)),
             ]);
-        }
-        if matches!(route, CodexRoute::ShortReferences) {
-            let target = PanelId::new("33333333-agent-panel-full-id").unwrap();
-            operations.push(place(&target, "Agent", PanelKind::Terminal, 2, BTreeMap::new()));
-            edges.push((
-                RelationId::new("browser-triggers-agent").unwrap(),
-                relation(&browser_id, &target, RelationKind::Trigger, None),
-            ));
         }
         operations.extend(edges.iter().map(|(id, relation)| Operation::AddRelation { id: id.clone(), relation: relation.clone() }));
         let edit = document.apply(DocumentMutation {
@@ -416,8 +377,6 @@ async fn attach_browser_to_agent(
     let relation = Relation {
         from: terminal.clone(),
         to: browser.clone(),
-        kind: RelationKind::Use,
-        label: None,
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -698,8 +657,6 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
             let relation = Relation {
                 from: terminal.clone(),
                 to: editor.clone(),
-                kind: RelationKind::Use,
-                label: None,
                 from_side: None,
                 to_side: None,
                 waypoint: None,
@@ -840,8 +797,6 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
     let edge = Relation {
         from: browser_panel.clone(),
         to: editor.clone(),
-        kind: RelationKind::Context,
-        label: None,
         from_side: None,
         to_side: None,
         waypoint: None,

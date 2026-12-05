@@ -3,7 +3,7 @@
 use cate_engine::EngineConfig;
 use cate_model::{
     Batch, CanvasId, ClientId, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, Rect, Relation, RelationId, RelationKind, Side, WindowId,
+    PlacementTarget, Rect, Relation, RelationId, Side, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod, VersionInfo,
@@ -119,48 +119,13 @@ async fn seed_native_desktop_canvas_fixture() {
         });
     }
     let flows = [
-        (
-            "sender",
-            "browser",
-            RelationKind::Use,
-            "Shared first",
-            Side::Right,
-            Side::Left,
-        ),
-        (
-            "browser",
-            "receiver",
-            RelationKind::Context,
-            "Shared handoff",
-            Side::Right,
-            Side::Left,
-        ),
-        (
-            "receiver",
-            "editor",
-            RelationKind::Context,
-            "Receiver starts",
-            Side::Bottom,
-            Side::Top,
-        ),
-        (
-            "alternate",
-            "browser",
-            RelationKind::Use,
-            "Alternate starts",
-            Side::Top,
-            Side::Bottom,
-        ),
+        ("sender", "browser", Side::Right, Side::Left),
+        ("browser", "receiver", Side::Right, Side::Left),
+        ("receiver", "editor", Side::Bottom, Side::Top),
+        ("alternate", "browser", Side::Top, Side::Bottom),
     ];
-    let context = [(
-        "sender",
-        "receiver",
-        RelationKind::Trigger,
-        "Shared first",
-        Side::Right,
-        Side::Left,
-    )];
-    for &(from, to, kind, label, from_side, to_side) in if context_witness.is_some() {
+    let context = [("sender", "receiver", Side::Right, Side::Left)];
+    for &(from, to, from_side, to_side) in if context_witness.is_some() {
         context.as_slice()
     } else {
         flows.as_slice()
@@ -170,8 +135,6 @@ async fn seed_native_desktop_canvas_fixture() {
             relation: Relation {
                 from: PanelId::new(from).unwrap(),
                 to: PanelId::new(to).unwrap(),
-                kind,
-                label: Some(label.into()),
                 from_side: Some(from_side),
                 to_side: Some(to_side),
                 waypoint: None,

@@ -1,8 +1,8 @@
 use cate_client::{DocumentProjection, LayoutHistoryDirection};
 use cate_model::{
     Axis, Batch, CanvasId, ClientId, DockId, Document, EpochId, NodeId, Operation, Panel, PanelId,
-    PanelKind, PlacementTarget, Point, Rect, Relation, RelationId, RelationKind, WindowId,
-    Worktree, WorktreeId, WorktreeStatus,
+    PanelKind, PlacementTarget, Point, Rect, Relation, RelationId, WindowId, Worktree, WorktreeId,
+    WorktreeStatus,
 };
 use cate_protocol::{DocumentEvent, DocumentSnapshot, OperationKey};
 use serde_json::json;
@@ -56,15 +56,17 @@ fn geometry(node: &str, x: f64, y: f64) -> Operation {
     }
 }
 
-fn relation(label: &str) -> Relation {
+/// Relations carry no label; each named version bends to its own waypoint.
+fn relation(name: &str) -> Relation {
     Relation {
         from: panel_id("tab"),
         to: panel_id("x"),
-        kind: RelationKind::Use,
-        label: Some(label.into()),
         from_side: None,
         to_side: None,
-        waypoint: Some(Point { x: 1.0, y: 1.0 }),
+        waypoint: Some(Point {
+            x: name.bytes().map(f64::from).sum(),
+            y: 1.0,
+        }),
     }
 }
 

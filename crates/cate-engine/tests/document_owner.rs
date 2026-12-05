@@ -503,9 +503,7 @@ fn worktree_binding_reservation_is_durable_and_excludes_new_bindings() {
 #[test]
 #[ignore = "fixture producer for the production desktop canvas smoke test"]
 fn seed_native_desktop_canvas_fixture() {
-    use cate_model::{
-        Axis, CanvasId, NodeId, Rect, Relation, RelationId, RelationKind, TextActorId, TextEdit,
-    };
+    use cate_model::{Axis, CanvasId, NodeId, Rect, Relation, RelationId, TextActorId, TextEdit};
     use cate_protocol::{
         ClientDeclaration, Message, Reply, RpcMethod, VersionInfo,
         document_rpc::{Apply, DocumentRpcResult},
@@ -872,8 +870,6 @@ fn seed_native_desktop_canvas_fixture() {
                         replacement: Some(Box::new(Relation {
                             from: terminal,
                             to: docs,
-                            kind: RelationKind::Use,
-                            label: None,
                             from_side: None,
                             to_side: None,
                             waypoint: None,
@@ -1806,7 +1802,7 @@ fn quarantined_document_warning_is_retained_for_late_subscribers() {
 
 #[test]
 fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
-    use cate_model::{Relation, RelationId, RelationKind};
+    use cate_model::{Relation, RelationId};
 
     run(async {
         let (_fixture, workspace, data) = fixture();
@@ -1816,8 +1812,6 @@ fn cyclic_stored_relations_are_quarantined_intact_and_warn_after_restart() {
         let relation = |from: &PanelId, to: &PanelId| Relation {
             from: from.clone(),
             to: to.clone(),
-            kind: RelationKind::Context,
-            label: None,
             from_side: None,
             to_side: None,
             waypoint: None,

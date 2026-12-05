@@ -1340,7 +1340,7 @@ fn a_retired_own_counter_with_an_uncertain_edit_stops_for_recovery() {
 
 #[test]
 fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
-    use cate_model::{Relation, RelationId, RelationKind};
+    use cate_model::{Relation, RelationId};
     let mut base = snapshot("first");
     base.document.apply_batch(&create("a"), |_| Ok(())).unwrap();
     let mut second = create("b");
@@ -1354,8 +1354,6 @@ fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
     let original = Relation {
         from: PanelId::new("a").unwrap(),
         to: PanelId::new("b").unwrap(),
-        kind: RelationKind::Context,
-        label: None,
         from_side: None,
         to_side: None,
         waypoint: None,
@@ -1368,28 +1366,26 @@ fn undo_restores_a_relation_changed_by_choosing_its_pair_again() {
     base.document.apply_batch(&second, |_| Ok(())).unwrap();
     let mut client = DocumentProjection::new(ClientId::new("me").unwrap(), base).unwrap();
 
+    // The same pair from its other end, with sides: one connection, updated.
     let reselected = Relation {
-        kind: RelationKind::Verify,
-        label: Some(" checks ".into()),
-        ..original.clone()
+        from: original.to.clone(),
+        to: original.from.clone(),
+        from_side: Some(cate_model::Side::Left),
+        to_side: Some(cate_model::Side::Right),
+        waypoint: None,
     };
     client
         .submit(batch(Operation::CompareRelation {
             id: RelationId::new("reselected").unwrap(),
             expected: None,
-            replacement: Some(Box::new(reselected)),
+            replacement: Some(Box::new(reselected.clone())),
         }))
         .unwrap();
     let edit = client.next_request().unwrap().unwrap();
     client.apply_event(applied(&edit, 1)).unwrap();
-    let changed = Relation {
-        kind: RelationKind::Verify,
-        label: Some("checks".into()),
-        ..original.clone()
-    };
     assert_eq!(
         client.confirmed().document.relations,
-        BTreeMap::from([(existing.clone(), changed)])
+        BTreeMap::from([(existing.clone(), reselected)])
     );
 
     client

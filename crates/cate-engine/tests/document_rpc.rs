@@ -541,7 +541,7 @@ async fn await_layout_sequence(session: &mut LocalDocumentSession, sequence: u64
 #[test]
 fn desktop_stateless_window_close_undo_restores_canvas_children_and_relations() {
     use cate_client::LayoutHistoryDirection as Direction;
-    use cate_model::{CanvasId, Document, NodeId, Rect, Relation, RelationId, RelationKind};
+    use cate_model::{CanvasId, Document, NodeId, Rect, Relation, RelationId};
 
     fn confirmed(session: &LocalDocumentSession) -> &Document {
         &session.core().projection().unwrap().confirmed().document
@@ -563,8 +563,6 @@ fn desktop_stateless_window_close_undo_restores_canvas_children_and_relations() 
         let relation = Relation {
             from: inside.clone(),
             to: outside.clone(),
-            kind: RelationKind::Context,
-            label: None,
             from_side: None,
             to_side: None,
             waypoint: None,
@@ -669,7 +667,7 @@ fn desktop_stateless_window_close_undo_restores_canvas_children_and_relations() 
 #[test]
 fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
     use cate_client::LayoutHistoryDirection as Direction;
-    use cate_model::{Document, Relation, RelationId, RelationKind};
+    use cate_model::{Document, Point, Relation, RelationId, Side};
 
     fn confirmed(session: &LocalDocumentSession) -> &Document {
         &session.core().projection().unwrap().confirmed().document
@@ -714,8 +712,6 @@ fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
         let relation = Relation {
             from: from.clone(),
             to,
-            kind: RelationKind::Context,
-            label: Some("local".into()),
             from_side: None,
             to_side: None,
             waypoint: None,
@@ -745,7 +741,7 @@ fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
         a.submit_layout_history(Direction::Undo).unwrap();
         a.disconnect();
         let peer_relation = Relation {
-            label: Some("peer".into()),
+            waypoint: Some(Point { x: 1.0, y: 1.0 }),
             ..relation
         };
         b.submit(batch(vec![
@@ -774,8 +770,8 @@ fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
             }])
         };
         let edited = Relation {
-            kind: RelationKind::Trigger,
-            label: Some("edited".into()),
+            from_side: Some(Side::Right),
+            waypoint: Some(Point { x: 2.0, y: 2.0 }),
             ..peer_relation.clone()
         };
         a.submit(compare(&peer_relation, Some(&edited))).unwrap();
@@ -804,7 +800,7 @@ fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
         a.disconnect();
         await_layout_sequence(&mut b, 11).await;
         let remote = Relation {
-            label: Some("more recent".into()),
+            waypoint: Some(Point { x: 3.0, y: 3.0 }),
             ..peer_relation.clone()
         };
         b.submit(compare(&peer_relation, Some(&remote))).unwrap();
