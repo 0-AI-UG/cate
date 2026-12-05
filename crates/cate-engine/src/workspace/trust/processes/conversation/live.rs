@@ -11,6 +11,8 @@ const HEARTBEAT: Duration = Duration::from_secs(25);
 
 type Steps = (Arc<Vec<cate_model::AgentStep>>, String);
 const FILE_CHECK: Duration = Duration::from_millis(400);
+/// Legacy `END_MS`: how long a turn's end waits for its reply to show.
+const TURN_END_GRACE: Duration = Duration::from_millis(1500);
 
 /// Concurrent conversation polls one connection may hold: the chat pane
 /// plus the sidebar's thread activity watches.
@@ -95,6 +97,11 @@ impl ConversationFeeds {
 pub(crate) struct ConversationFeed {
     revision: u64,
     current: Option<Observation>,
+    /// When the observed turn ended without its reply in the transcript.
+    ending: Option<Instant>,
+    /// The last message and when this feed first saw it, the reply time of
+    /// a transcript record without a timestamp.
+    last_seen: Option<(rpc::ConversationMessage, jiff::Timestamp)>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -203,6 +210,35 @@ impl Observation {
 }
 
 impl ConversationFeed {
+    /// Legacy `read`: a turn that ended before its reply reached the
+    /// transcript still runs, for at most `TURN_END_GRACE`, so the reply and
+    /// the ready state arrive together.
+    fn hold_turn_end(&mut self, next: &mut Observation) {
+        let ended = self.current.as_ref().is_some_and(|current| {
+            current.plan == next.plan && current.state == AgentStatus::Running
+        }) && next.state == AgentStatus::Idle;
+        let last = next
+            .content
+            .file
+            .as_ref()
+            .and_then(|file| file.page.messages.last());
+        if self.last_seen.as_ref().map(|(message, _)| message) != last {
+            self.last_seen = last.map(|message| (message.clone(), jiff::Timestamp::now()));
+        }
+        let seen = self.last_seen.as_ref().map(|(_, at)| *at);
+        if ended && !replied(next, seen) {
+            let ending = *self.ending.get_or_insert_with(Instant::now);
+            if ending.elapsed() < TURN_END_GRACE {
+                next.state = AgentStatus::Running;
+                if let Some(file) = &mut next.content.file {
+                    Arc::make_mut(&mut file.page).state = AgentStatus::Running;
+                }
+                return;
+            }
+        }
+        self.ending = None;
+    }
+
     async fn poll(
         &mut self,
         handle: &TrustHandle,
@@ -215,7 +251,7 @@ impl ConversationFeed {
         let mut changes = handle.agent_changes();
         loop {
             changes.borrow_and_update();
-            let next = match handle
+            let mut next = match handle
                 .observe_conversation(request.terminal.clone(), self.current.as_ref())
                 .await
             {
@@ -229,6 +265,7 @@ impl ConversationFeed {
                 }
                 Err(cause) => return Err(cause),
             };
+            self.hold_turn_end(&mut next);
             let same_target = self
                 .current
                 .as_ref()
@@ -370,6 +407,31 @@ impl TrustHandle {
             steps,
             steps_since,
         })
+    }
+}
+
+/// Legacy `replied`: the transcript ends in an assistant message and the
+/// agent took no step after it. A record without a timestamp counts from
+/// when the feed first saw it (`seen`).
+fn replied(observation: &Observation, seen: Option<jiff::Timestamp>) -> bool {
+    let Some(last) = observation
+        .content
+        .file
+        .as_ref()
+        .and_then(|file| file.page.messages.last())
+    else {
+        return false;
+    };
+    if last.role != rpc::ConversationRole::Assistant {
+        return false;
+    }
+    let time = |text: &str| text.parse::<jiff::Timestamp>().ok();
+    match (
+        last.timestamp.as_deref().and_then(time).or(seen),
+        observation.steps.last().and_then(|step| time(&step.at)),
+    ) {
+        (Some(reply), Some(step)) => step <= reply,
+        _ => true,
     }
 }
 
