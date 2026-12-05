@@ -305,9 +305,16 @@ in Git history and the sibling checkout.
 - The legacy shell: theme tokens, sidebar, toasts, settings overlay and
   Welcome. No header bar: Show Sidebar sits beside the window controls, and
   a workspace that cannot be used shows Electron's ConnectionBlocker card
-  (Retry, Restore Engine, Update and Stop Work…) over its main area. All 19 legacy themes load,
+  (Try again, Close Workspace, Update and Stop Work…) over its main area. All 19 legacy themes load,
   with System light and dark mapping. Custom themes import from a theme
-  JSON and are stored as `customThemes`.
+  JSON and are stored as `customThemes`; an imported theme's card has
+  Remove theme with a second-click confirmation.
+- Before a workspace shows, the window has Electron's opening surface: the
+  Cate logo, and after a 400 ms grace an Opening workspace card. One card
+  shows the trust question ("Don't open" / "Trust and open"; declining is
+  not remembered), a runtime update, why the open failed (Try again, Close
+  Workspace, Open {name} for an enclosing workspace) or Workspace stopped
+  (Open Workspace).
 - Menu bar in legacy order, command palette (Command-K) listing menu,
   canvas and panel commands, recent files and file search.
 - Several main windows, each with its own navigation and runtime
@@ -316,7 +323,9 @@ in Git history and the sibling checkout.
 - Sidebar: workspaces, panel tree grouped by worktree, agent threads as
   Electron's cards (workspace, Working or Needs you, hover Snooze and Settle)
   with projects between attention and work, collaborator avatars on the shown
-  workspace's row, What's New and updates. The plus button and Command-O
+  workspace's row, What's New and Electron's update icon button (Check for
+  updates, Restart to update, Update failed. Click to retry.). Restart to
+  update opens the update dialog. The plus button and Command-O
   open the workspace picker over the workspace. Multi-select, reorder, rename, close,
   resize (220 to 400) and right-click menus. Background opacity and
   "Show skills" settings.
@@ -329,9 +338,11 @@ in Git history and the sibling checkout.
   UI scale applies to text, chrome, terminal, Files, palette and toolbar.
   Workspace settings are a generic service over the full legacy catalog.
 - Help > Show Tutorial, Check for Updates, What's New and Warn before quit
-  work. Opening failures show legacy wording with Retry and Back. Join and
-  Share pair devices over Direct, and the Workspaces view opens SSH
-  folders.
+  work. Join pairs devices over Direct and the Workspaces view opens SSH
+  folders. File > Share Workspace… opens Electron's Share dialog: Host
+  computer only or Nearby only access, Create Invite with its warning, the
+  pairing code with Copy, a 2:00 countdown and New code, and Devices with
+  access with a confirmed Remove. Narrowing access asks first.
 - `cate-desktop` accepts repeated `--workspace`.
 
 ### Mobile
@@ -628,6 +639,13 @@ in Git history and the sibling checkout.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).
 - The native picker exposes no cancel action.
+- Share: Anywhere access (Cate Connect relay) says it is not available
+  yet. The dialog has no QR code, and devices are listed by key because
+  the runtime reports no device names or last-seen times.
+- The update dialog has no version text and no Install on next quit; the
+  desktop updater has no install-on-quit path.
+- Theme cards have no Export theme. The opening logo does not bounce and
+  the trust card does not focus "Don't open" first.
 - Development watch, restart and graphical launch on other platforms.
 - Remaining differences are recorded only in
   [app shell parity](../reports/rewrite-round/app-shell-parity.md).

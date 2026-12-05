@@ -3858,10 +3858,12 @@ Managed Direct bind rules:
 - Turning managed Direct Off shuts down the listener, withdraws pending
   invitations, and drains peer control and resource tasks. The local workspace
   epoch, admitted local sessions, durable grants and host TLS key survive.
-- Share reads the policy snapshot alongside the pairing snapshot. An owner can
-  enter the listen address and turn Direct access on or off. The view shows the
-  bound endpoint or unavailable status, and the worker binds replies to its
-  current workspace connection.
+- Share reads the policy snapshot alongside the pairing snapshot. Like
+  Electron's ShareDialog, an owner picks Host computer only (Direct Off) or
+  Nearby only (Direct On). The desktop chooses the Nearby listener: the
+  private IPv4 address that routes outward and an ephemeral port, or
+  `CATE_DESKTOP_SAME_NETWORK_BIND` in tests. Anywhere is not implemented and
+  says so. The worker binds replies to its current workspace connection.
 
 Unix interface discovery uses the existing `nix 0.29.0` pin with the `net`
 feature. Its socket bindings enable `memoffset 0.9.1`, with the existing
@@ -4966,7 +4968,8 @@ floor.
   membership that cannot revive old prompts. A pending-open scope belongs to the
   initiating window. The first trust prompt is admitted after the initial document
   and is bound to the open, connection attempt and trust snapshot; closing,
-  switching, superseding or exiting withdraws it. Start for a stopped workspace
+  switching, superseding or exiting withdraws it. As in Electron, declining
+  is not remembered: it withdraws the open. Start for a stopped workspace
   uses the same flow, bound to window, membership and displayed epoch.
 
 #### Runtime lifetime, settings and power
@@ -5720,13 +5723,15 @@ update scheduling and presentation:
   the injected desktop data root, with `channel`, `manifestUrl`, `signatureUrl`
   (HTTPS) and `feedKey` (pinned release public key). Verified records are kept
   per installed product version.
-- When staging finishes, Welcome offers Restart to Update. The app quits the
+- When staging finishes, the sidebar's update button reads Restart to update
+  and opens the update dialog; Restart now quits the
   window, drains the workspace worker, releases its bundle lease and activates
   the exact staged feed through the readiness and rollback transaction.
-- If the staged pair fails the restart recheck, Welcome offers Retry Update.
+- If the staged pair fails the restart recheck, the update button reads
+  Update failed. Click to retry.
   The updater repairs the stage from the retained signed receipt while the app
   stays open; an occupied unverified stage is preserved. A successful retry
-  restores Restart to Update for that receipt.
+  restores Restart to update for that receipt.
 - After a rollback, discovery uses a new record slot keyed by the failed
   candidate's code hash and keeps the original records. A fresh pair is
   published only after checking the signed transition applies to the installed
