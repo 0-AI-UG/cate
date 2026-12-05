@@ -4,6 +4,9 @@ use cate_model::{Relation, RelationId, RelationKind};
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex relation PTY"]
 async fn report_prompts_with_a_related_panel() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(8), async {
         let settings: Value = serde_json::from_slice(&fs::read(".codex/hooks.json").unwrap()).unwrap();
         for (index, turn) in [(1, "first-relation-turn"), (2, "second-relation-turn")] {
@@ -174,7 +177,7 @@ async fn codex_relation_replies(
         let executable = fixture.root().join(AgentProvider::Codex.definition().executable);
         fs::write(
             &executable,
-            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_prompts_with_a_related_panel --nocapture\n",
+            b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_prompts_with_a_related_panel --nocapture\n",
         ).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"));
@@ -323,6 +326,9 @@ async fn codex_relation_replies(
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude relation PTY"]
 async fn report_typed_or_sent_claude_prompts() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let cwd = std::env::current_dir().unwrap();
         let hook_settings = Path::new(".claude/settings.local.json");
@@ -470,7 +476,7 @@ async fn connected_prompt_context(
         let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"));
         let executable = fixture.root().join(provider.definition().executable);
         fs::write(&executable,
-            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_typed_or_sent_claude_prompts --nocapture\n"
+            b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_typed_or_sent_claude_prompts --nocapture\n"
         ).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
@@ -639,7 +645,7 @@ async fn a_native_prompt_flushes_connected_editors_and_stops_on_a_conflict() {
         let executable = fixture.root().join("claude");
         fs::write(
             &executable,
-            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_typed_or_sent_claude_prompts --nocapture\n",
+            b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_typed_or_sent_claude_prompts --nocapture\n",
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();

@@ -56,6 +56,9 @@ fn edit_hooks(provider: AgentProvider, cwd: &Path, file: &str, session: &str) ->
 #[tokio::test]
 #[ignore = "spawned only inside a disposable edit source PTY"]
 async fn publish_provider_edit_from_its_own_terminal() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     let provider: AgentProvider =
         serde_json::from_str(&std::env::var("CATE_FIXTURE_EDIT_PROVIDER").unwrap()).unwrap();
     let cwd = std::env::current_dir().unwrap();
@@ -130,7 +133,7 @@ async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
         }
         let executable = fixture.root().join(provider.definition().executable);
         fs::write(&executable,
-            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact review_sources::publish_provider_edit_from_its_own_terminal --nocapture\n"
+            b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact review_sources::publish_provider_edit_from_its_own_terminal --nocapture\n"
         ).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         profiles.insert(
@@ -271,6 +274,9 @@ async fn filtering_native_review_preserves_two_different_provider_sources() {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude edit bridge PTY"]
 async fn publish_edit_through_generated_claude_stdin_bridge() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     let cwd = std::env::current_dir().unwrap();
     let settings =
         serde_json::from_slice(&fs::read(".claude/settings.local.json").unwrap()).unwrap();
@@ -324,7 +330,7 @@ async fn generated_claude_stdin_edit_bridge_retains_review_and_names_the_convers
         let executable = root.join("claude");
         fs::write(
             &executable,
-            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact review_sources::publish_edit_through_generated_claude_stdin_bridge --nocapture\n",
+            b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact review_sources::publish_edit_through_generated_claude_stdin_bridge --nocapture\n",
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();

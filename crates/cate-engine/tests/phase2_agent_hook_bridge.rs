@@ -51,6 +51,12 @@ const ATTACHED_PROMPT: &str = "Read the attached workspace note";
 const ATTACHED_FILE: &str = "fixture-note.txt";
 const ATTACHED_CONTENT: &str = "A disposable attachment fixture.\n";
 
+/// Only the launcher owns the private PTY environment and working directory.
+fn hook_fixture_child_requested() -> bool {
+    std::env::var_os("CATE_TEST_PTY_CHILD").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && std::env::args_os().any(|arg| arg == "--exact")
+}
+
 struct Peer {
     read: FrameReader<ReadHalf<UnixStream>>,
     write: FrameWriter<WriteHalf<UnixStream>>,
@@ -293,6 +299,9 @@ async fn attached_submit(settings: &Value, home: &Path) {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex fixture PTY"]
 async fn permission_bridge_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let home = PathBuf::from(std::env::var_os("CODEX_HOME").unwrap());
         let settings: Value =
@@ -391,7 +400,7 @@ if test "${1-}" = app-server; then
     exit 0
 fi
 stty -icanon -isig -echo -icrnl min 1 time 0 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
 "#,
         )
         .unwrap();
@@ -603,6 +612,9 @@ async fn refreshing_native_agent_activity_reports_when_context_was_delivered() {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Grok or Claude fixture PTY"]
 async fn cross_provider_hook_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let own = std::env::var("CATE_AGENT_PROVIDER").unwrap();
         let claude = ".claude/settings.local.json";
@@ -657,7 +669,7 @@ async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() 
                 let executable = root.join(provider.definition().executable);
                 fs::write(
                     &executable,
-                    b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact cross_provider_hook_child --nocapture\n",
+                    b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact cross_provider_hook_child --nocapture\n",
                 )
                 .unwrap();
                 fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();

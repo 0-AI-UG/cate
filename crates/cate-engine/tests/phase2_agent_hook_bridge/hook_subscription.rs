@@ -3,6 +3,9 @@ use super::*;
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex subscription PTY"]
 async fn report_two_turns_from_generated_hooks() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let settings: Value =
             serde_json::from_slice(&fs::read(".codex/hooks.json").unwrap()).unwrap();
@@ -42,7 +45,7 @@ async fn cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installe
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         let executable = fixture.root().join("codex");
-        fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact hook_subscription::report_two_turns_from_generated_hooks --nocapture\n").unwrap();
+        fs::write(&executable, b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact hook_subscription::report_two_turns_from_generated_hooks --nocapture\n").unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("pinned CLI fixture")).canonicalize().unwrap();
         let bridge = fixture.root().join("fixture hook bridge");

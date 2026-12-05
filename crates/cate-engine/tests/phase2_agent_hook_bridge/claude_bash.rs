@@ -6,6 +6,9 @@ const TEXT: &str = "Read the private Bash bridge transcript";
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude Bash bridge PTY"]
 async fn report_through_native_bash() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(8), async {
         let settings: Value =
             serde_json::from_slice(&fs::read(".claude/settings.local.json").unwrap()).unwrap();
@@ -71,7 +74,7 @@ async fn generated_claude_hook_quotes_the_native_bridge_and_reads_bash_stdin() {
         });
         fs::write(&transcript, format!("{first}\n")).unwrap();
         let executable = root.join("claude");
-        fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact claude_bash::report_through_native_bash --nocapture\n").unwrap();
+        fs::write(&executable, b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact claude_bash::report_through_native_bash --nocapture\n").unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let bridge = bridge_directory.join("cate");
         let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("pinned CLI fixture")).canonicalize().unwrap();
