@@ -453,11 +453,6 @@ pub(super) enum Request {
     RefreshAgents {
         folder: DesktopWorkspace,
     },
-    /// Stop the running turn of the agent in a terminal.
-    InterruptAgent {
-        folder: DesktopWorkspace,
-        target: cate_protocol::external_api::TerminalResource,
-    },
     /// Save whether Cate installs its hooks for one agent CLI.
     AgentHookMode {
         folder: DesktopWorkspace,
@@ -2682,14 +2677,6 @@ impl Owner {
                 Some(Request::RefreshAgents { folder: requested }) if requested == folder => {
                     if let Some(client) = connection.client_mut() {
                         agent_spawn.refresh(client);
-                    }
-                }
-                Some(Request::InterruptAgent {
-                    folder: requested,
-                    target,
-                }) if requested == folder => {
-                    if let Some(client) = connection.client_mut() {
-                        notice = agent_spawn.interrupt(client, target).err();
                     }
                 }
                 Some(Request::AgentHookMode {

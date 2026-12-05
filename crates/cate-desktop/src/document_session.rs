@@ -14,7 +14,6 @@ mod direct_access_requests;
 mod file_import;
 mod file_snapshot;
 mod historical_usage_requests;
-mod live_usage_requests;
 mod path_watch;
 mod power_requests;
 mod skill_catalog_mutations;
@@ -75,7 +74,6 @@ use direct_access_requests::DirectAccessRequests;
 pub use direct_access_requests::{DirectAccessCommand, DirectAccessResponse};
 use file_snapshot::{FileDownload, FileSink};
 use historical_usage_requests::HistoricalUsageRequests;
-use live_usage_requests::LiveUsageRequests;
 use path_watch::PathWatch;
 use power_requests::{LifetimeRequests, PowerRequests, WorkspaceSettingsRequests};
 use skill_catalog_mutations::SkillCatalogMutations;
@@ -384,7 +382,6 @@ pub struct LocalDocumentSession {
     direct_access_requests: DirectAccessRequests,
     agent_notifications: AgentNotificationRequests,
     workspace_warnings: WorkspaceWarningRequests,
-    live_usage_requests: LiveUsageRequests,
     agent_launch_requests: AgentLaunchRequests,
     historical_usage_requests: HistoricalUsageRequests,
     agent_review: cate_client::AgentReviewConnection,
@@ -557,7 +554,6 @@ impl LocalDocumentSession {
             direct_access_requests: DirectAccessRequests::default(),
             agent_notifications: AgentNotificationRequests::default(),
             workspace_warnings: WorkspaceWarningRequests::default(),
-            live_usage_requests: LiveUsageRequests::default(),
             agent_launch_requests: AgentLaunchRequests::default(),
             historical_usage_requests: HistoricalUsageRequests::default(),
             agent_review: cate_client::AgentReviewConnection::default(),
@@ -723,17 +719,6 @@ impl LocalDocumentSession {
         self.workspace_warning_connection()?;
         self.workspace_warnings.take_snapshot()
     }
-    pub(crate) fn request_live_usage(
-        &mut self,
-        target: &cate_protocol::external_api::TerminalResource,
-    ) -> bool {
-        self.agent_notification_connection()
-            .is_some_and(|(_, epoch)| target.session.epoch == epoch)
-            && self.live_usage_requests.queue(target)
-    }
-    pub(crate) fn cancel_live_usage(&mut self) {
-        self.live_usage_requests.cancel();
-    }
     pub(crate) fn request_agent_providers(&mut self) -> bool {
         self.agent_notification_connection().is_some()
             && self.agent_launch_requests.refresh_providers()
@@ -797,23 +782,6 @@ impl LocalDocumentSession {
             })
             && self.agent_launch_requests.hooks(change)
     }
-    pub(crate) fn request_agent_interrupt(
-        &mut self,
-        target: cate_protocol::external_api::TerminalResource,
-    ) -> bool {
-        self.agent_notification_connection()
-            .is_some_and(|(_, epoch)| target.session.epoch == epoch)
-            && self.agent_launch_requests.interrupt(target)
-    }
-    pub(crate) fn take_agent_interrupt(
-        &mut self,
-    ) -> Option<(
-        cate_protocol::external_api::TerminalResource,
-        Result<(), cate_protocol::RpcErrorCode>,
-    )> {
-        self.agent_notification_connection()?;
-        self.agent_launch_requests.take_interrupt()
-    }
     pub(crate) fn request_agent_hook_trust(
         &mut self,
         target: cate_protocol::external_api::TerminalResource,
@@ -846,13 +814,6 @@ impl LocalDocumentSession {
     )> {
         self.agent_notification_connection()?;
         self.agent_launch_requests.take_launch()
-    }
-    pub(crate) fn take_live_usage_reply(
-        &mut self,
-    ) -> Option<Result<cate_protocol::agent_rpc::LiveUsageSnapshot, cate_protocol::RpcErrorCode>>
-    {
-        self.agent_notification_connection()?;
-        self.live_usage_requests.take_result()
     }
     pub(crate) fn request_historical_usage(
         &mut self,
@@ -901,15 +862,6 @@ impl LocalDocumentSession {
             return Err(TerminalConnectionIssue::NotReady);
         }
         self.sessions.continue_shell(request)
-    }
-    pub fn resume_terminal_agent(
-        &mut self,
-        request: cate_protocol::terminal_rpc::ResumeAgentRequest,
-    ) -> Result<SessionActionId, TerminalConnectionIssue> {
-        if self.core.state() != cate_client::DocumentConnectionState::Live {
-            return Err(TerminalConnectionIssue::NotReady);
-        }
-        self.sessions.resume_agent(request)
     }
     pub fn launch_terminal_shell(
         &mut self,
@@ -2366,7 +2318,6 @@ impl LocalDocumentSession {
                 RequestOwner::AgentReview => self.agent_review.expire(origin.id),
                 RequestOwner::AgentConversation => self.agent_conversation.expire(origin.id),
                 RequestOwner::AgentThreadActivity => self.agent_thread_watches.expire(origin.id),
-                RequestOwner::LiveUsage => self.live_usage_requests.expire(origin.id),
                 RequestOwner::HistoricalUsage => self.historical_usage_requests.expire(origin.id),
                 RequestOwner::AgentPrompt => self.agent_prompt.expire(origin.id),
                 RequestOwner::AgentLaunch => self.agent_launch_requests.expire(origin.id),
@@ -2592,7 +2543,6 @@ impl LocalDocumentSession {
         self.direct_access_requests = DirectAccessRequests::default();
         self.agent_notifications = AgentNotificationRequests::default();
         self.workspace_warnings = WorkspaceWarningRequests::default();
-        self.live_usage_requests = LiveUsageRequests::default();
         self.agent_launch_requests = AgentLaunchRequests::default();
         self.historical_usage_requests = HistoricalUsageRequests::default();
         self.agent_review = cate_client::AgentReviewConnection::default();
@@ -2742,7 +2692,6 @@ impl LocalDocumentSession {
         }
         if self.agent_notification_connection().is_none() {
             self.agent_notifications.watch(None);
-            self.live_usage_requests.cancel();
             self.agent_launch_requests.cancel();
             self.historical_usage_requests.cancel();
         }
@@ -2870,9 +2819,6 @@ impl LocalDocumentSession {
                 .take_request(Instant::now().into_std(), true)
             {
                 self.queue_control(RequestOwner::WorkspaceWarnings, message)?;
-            }
-            while let Some(message) = self.live_usage_requests.take_request() {
-                self.queue_control(RequestOwner::LiveUsage, message)?;
             }
             while let Some(message) = self.historical_usage_requests.take_request() {
                 self.queue_control(RequestOwner::HistoricalUsage, message)?;
@@ -3341,10 +3287,6 @@ impl LocalDocumentSession {
                     }
                     RequestOwner::WorkspaceWarnings=>{
                         self.workspace_warnings.receive(origin.id, reply, Instant::now().into_std());
-                        Ok(DocumentTransportProgress::Received)
-                    }
-                    RequestOwner::LiveUsage => {
-                        self.live_usage_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::HistoricalUsage => {

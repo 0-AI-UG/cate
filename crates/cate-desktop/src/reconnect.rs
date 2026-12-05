@@ -488,16 +488,6 @@ impl LocalReconnectSession {
         self.workspace_warning_connection()?;
         self.session.take_workspace_warnings()
     }
-    pub fn request_live_usage(
-        &mut self,
-        target: &cate_protocol::external_api::TerminalResource,
-    ) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_live_usage(target)
-    }
-    pub fn cancel_live_usage(&mut self) {
-        self.session.cancel_live_usage();
-    }
     pub fn request_agent_providers(&mut self) -> bool {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_agent_providers()
@@ -560,24 +550,6 @@ impl LocalReconnectSession {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_agent_hooks(change)
     }
-    pub fn request_agent_interrupt(
-        &mut self,
-        target: cate_protocol::external_api::TerminalResource,
-    ) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_agent_interrupt(target)
-    }
-    pub fn take_agent_interrupt(
-        &mut self,
-    ) -> Option<(
-        cate_protocol::external_api::TerminalResource,
-        Result<(), cate_protocol::RpcErrorCode>,
-    )> {
-        if !matches!(self.state(), ReconnectState::Live { .. }) {
-            return None;
-        }
-        self.session.take_agent_interrupt()
-    }
     /// Ask whether Codex trusts Cate's hooks for one agent terminal.
     pub fn request_agent_hook_trust(
         &mut self,
@@ -616,15 +588,6 @@ impl LocalReconnectSession {
             return None;
         }
         self.session.take_agent_launch()
-    }
-    pub fn take_live_usage_reply(
-        &mut self,
-    ) -> Option<Result<cate_protocol::agent_rpc::LiveUsageSnapshot, cate_protocol::RpcErrorCode>>
-    {
-        if !matches!(self.state(), ReconnectState::Live { .. }) {
-            return None;
-        }
-        self.session.take_live_usage_reply()
     }
     pub fn request_historical_usage(
         &mut self,
@@ -735,12 +698,6 @@ impl LocalReconnectSession {
         request: cate_protocol::terminal_rpc::ContinueShellRequest,
     ) -> Result<cate_client::SessionActionId, cate_client::TerminalConnectionIssue> {
         self.session.continue_terminal_shell(request)
-    }
-    pub fn resume_terminal_agent(
-        &mut self,
-        request: cate_protocol::terminal_rpc::ResumeAgentRequest,
-    ) -> Result<cate_client::SessionActionId, cate_client::TerminalConnectionIssue> {
-        self.session.resume_terminal_agent(request)
     }
     pub fn copy_terminal_text(
         &mut self,

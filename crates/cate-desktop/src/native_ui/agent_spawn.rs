@@ -80,8 +80,6 @@ pub(super) struct AgentSpawnScreen {
     /// The workspace's saved hook modes; providers without an entry use Auto.
     pub hooks: Option<HookPolicySnapshot>,
     pub hooks_changing: bool,
-    /// The terminal whose agent turn is being stopped.
-    pub stopping: Option<cate_protocol::external_api::TerminalResource>,
     /// Each agent CLI's installation and sign-in, once the runtime probed them.
     pub setups: Option<Vec<AgentSetup>>,
     /// How Codex answers permission checks in this workspace, read while
@@ -196,19 +194,6 @@ impl AgentSpawn {
         client.request_agent_providers();
         client.request_agent_hooks(None);
         client.request_agent_setups();
-    }
-
-    /// Stop the agent's running turn in a terminal.
-    pub fn interrupt(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        target: cate_protocol::external_api::TerminalResource,
-    ) -> Result<(), String> {
-        if self.screen.stopping.is_some() || !client.request_agent_interrupt(target.clone()) {
-            return Err("The agent could not be stopped. Try again.".into());
-        }
-        self.screen.stopping = Some(target);
-        Ok(())
     }
 
     /// Save one provider's hook mode against the policy on screen.
@@ -330,7 +315,6 @@ impl AgentSpawn {
             self.epoch = epoch.clone();
             self.screen.hooks = None;
             self.screen.hooks_changing = false;
-            self.screen.stopping = None;
             self.retry_providers = None;
             self.retry_setups = None;
             self.retry_lines = None;
@@ -390,14 +374,6 @@ impl AgentSpawn {
         self.reconcile_hook_trust(client, &silent, now);
         self.reconcile_setup(client, terminals);
         let mut notice = None;
-        if let Some((target, result)) = client.take_agent_interrupt() {
-            if self.screen.stopping.as_ref() == Some(&target) {
-                self.screen.stopping = None;
-            }
-            if result.is_err() {
-                notice = Some("The agent could not be stopped.".into());
-            }
-        }
         match client.take_agent_hooks() {
             Some(Ok(hooks)) => {
                 self.screen.hooks = Some(hooks);

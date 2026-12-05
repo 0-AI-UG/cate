@@ -5,8 +5,7 @@ use cate_model::AgentProvider;
 use cate_protocol::{
     Message, Reply, RpcErrorCode, RpcMethod,
     agent_rpc::{
-        AgentHookTrust, HookModeChange, HookPolicy, HookPolicySnapshot, HookTrust, Interrupt,
-        SetHookMode,
+        AgentHookTrust, HookModeChange, HookPolicy, HookPolicySnapshot, HookTrust, SetHookMode,
     },
     external_api::TerminalResource,
     terminal_rpc::{
@@ -28,8 +27,6 @@ pub(super) struct AgentLaunchRequests {
     /// A policy read or change; a change answers with the new policy.
     hooks: Option<u64>,
     hooks_result: Option<Result<HookPolicySnapshot, RpcErrorCode>>,
-    interrupt: Option<(u64, TerminalResource)>,
-    interrupt_result: Option<(TerminalResource, Result<(), RpcErrorCode>)>,
     /// The install and sign-in probe of every agent CLI.
     setups: Option<u64>,
     setups_result: Option<Result<Vec<AgentSetup>, RpcErrorCode>>,
@@ -148,28 +145,6 @@ impl AgentLaunchRequests {
         true
     }
 
-    /// Stop the agent's running turn; one stop at a time.
-    pub(super) fn interrupt(&mut self, target: TerminalResource) -> bool {
-        if self.interrupt.is_some() || !target.valid() {
-            return false;
-        }
-        let Some(id) = self.allocate() else {
-            return false;
-        };
-        let Ok(message) = Interrupt::request(id, &target) else {
-            return false;
-        };
-        self.interrupt = Some((id, target));
-        self.queued.push((id, message));
-        true
-    }
-
-    pub(super) fn take_interrupt(
-        &mut self,
-    ) -> Option<(TerminalResource, Result<(), RpcErrorCode>)> {
-        self.interrupt_result.take()
-    }
-
     /// Ask whether Codex trusts Cate's hooks for an agent terminal; one
     /// read at a time.
     pub(super) fn hook_trust(&mut self, target: TerminalResource) -> bool {
@@ -227,7 +202,6 @@ impl AgentLaunchRequests {
             self.providers.take(),
             self.launch.take().map(|(id, _)| id),
             self.hooks.take(),
-            self.interrupt.take().map(|(id, _)| id),
             self.setups.take(),
             self.limits.take(),
             self.hook_trust.take().map(|(id, _)| id),
@@ -244,7 +218,6 @@ impl AgentLaunchRequests {
         self.provider_result = None;
         self.launch_result = None;
         self.hooks_result = None;
-        self.interrupt_result = None;
         self.setups_result = None;
         self.limits_result = None;
         self.hook_trust_result = None;
@@ -263,17 +236,6 @@ impl AgentLaunchRequests {
 
     pub(super) fn receive(&mut self, id: u64, reply: Reply) {
         if self
-            .interrupt
-            .as_ref()
-            .is_some_and(|(pending, _)| *pending == id)
-        {
-            let (_, target) = self.interrupt.take().expect("pending interrupt");
-            let result = match reply {
-                Reply::Ok(_) => Ok(()),
-                Reply::Error(error) => Err(error.code),
-            };
-            self.interrupt_result = Some((target, result));
-        } else if self
             .hook_trust
             .as_ref()
             .is_some_and(|(pending, _)| *pending == id)
@@ -669,20 +631,6 @@ mod tests {
             lane.receive(id, LaunchAgent::reply(&started).unwrap());
             assert!(lane.take_launch() == Some((sign_in, Ok(started))));
         }
-    }
-
-    #[test]
-    fn interrupt_admits_one_stop_and_reports_its_terminal() {
-        let target = TerminalResource {
-            session: request(1).terminal.session,
-            terminal: 3,
-        };
-        let mut lane = AgentLaunchRequests::default();
-        assert!(lane.interrupt(target.clone()));
-        assert!(!lane.interrupt(target.clone()));
-        let id = sent_id(lane.take_request());
-        lane.receive(id, Interrupt::reply(&()).unwrap());
-        assert!(lane.take_interrupt() == Some((target, Ok(()))));
     }
 
     #[test]

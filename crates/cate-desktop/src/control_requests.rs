@@ -32,7 +32,6 @@ pub(crate) enum RequestOwner {
     AgentReview,
     AgentConversation,
     AgentThreadActivity,
-    LiveUsage,
     HistoricalUsage,
     AgentPrompt,
     AgentLaunch,
