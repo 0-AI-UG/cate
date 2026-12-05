@@ -4,7 +4,10 @@ use crate::native_ui::{
     design::{ActiveCateTheme, metrics},
     worker::{BrowserIntent, Request},
 };
-use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Task, div, prelude::*, px};
+use gpui_kit::{
+    AnyElement, Context, Entity, IntoElement, MouseButton, Role, Task,
+    component::input::InputState, div, prelude::*, px,
+};
 use std::{rc::Rc, time::Duration};
 use tokio::sync::oneshot;
 
@@ -50,14 +53,19 @@ impl AddressSuggestions {
 }
 
 impl WorkspaceCanvas {
-    pub(super) fn schedule_address_suggestions(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = &mut self.browser_address else {
+    pub(super) fn schedule_address_suggestions(
+        &mut self,
+        input: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        let Some(edit) = self.browser_address.by_input(input) else {
             return;
         };
         edit.suggestions.dismiss();
-        edit.invalid = false;
         let query = edit.input.read(cx).value().trim().to_owned();
-        let epoch = edit.epoch.clone();
         let input = edit.input.clone();
         let folder = self.folder.clone();
         let requests = self.requests.clone();
@@ -80,11 +88,7 @@ impl WorkspaceCanvas {
             }
             let rows = receive.await.unwrap_or_default();
             let _ = view.update(cx, |view, cx| {
-                let Some(edit) = view
-                    .browser_address
-                    .as_mut()
-                    .filter(|edit| edit.input == input)
-                else {
+                let Some(edit) = view.browser_address.by_input(&input) else {
                     return;
                 };
                 edit.suggestions.rows = (!rows.is_empty()).then(|| Rc::new(rows));
@@ -101,6 +105,7 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let rows = edit.suggestions.rows.as_ref()?;
+        let input = edit.input.clone();
         let palette = &cx.cate().app;
         let hover = palette.hover;
         Some(
@@ -125,6 +130,7 @@ impl WorkspaceCanvas {
                     } else {
                         format!("{} · {}", row.title, row.url)
                     };
+                    let input = input.clone();
                     div()
                         .id(("browser-address-suggestion", index))
                         .role(Role::Button)
@@ -144,12 +150,11 @@ impl WorkspaceCanvas {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if window.is_window_active()
-                                && let Some(edit) = view.browser_address.as_ref()
+                                && let Some(edit) = view.browser_address.by_input(&input)
                                 && let Some(url) = edit.suggestions.row_url(&rows, index)
                             {
-                                let panel = edit.panel.clone();
                                 let url = url.to_owned();
-                                view.submit_browser_address(&panel, Some(&url), cx);
+                                view.submit_browser_address(&input, Some(&url), cx);
                             }
                             cx.stop_propagation();
                         }))

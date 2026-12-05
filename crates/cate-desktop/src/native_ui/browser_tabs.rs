@@ -1,5 +1,5 @@
 use super::{
-    StatefulButton, bind_button_action,
+    bind_button_action,
     browser_favicons::{BrowserFavicons, thumbnail},
     browser_traversal::Direction,
     design::{ActiveCateTheme, Glyph, icon, icon_button, metrics},
@@ -88,7 +88,7 @@ pub(super) enum BrowserTabsAction {
 pub(super) struct BrowserTabsOptions<'a> {
     pub selected: Option<u64>,
     pub favicons: Option<(&'a BrowserFavicons, u64)>,
-    pub address_input: Option<(&'a Entity<InputState>, bool)>,
+    pub address_input: Option<&'a Entity<InputState>>,
     pub writable: bool,
     pub reload_generation: Option<u64>,
     pub traversal: PageHistoryState,
@@ -344,7 +344,6 @@ pub(super) fn render<T: 'static>(
         })
     };
     let border = palette.border_subtle;
-    let muted = palette.text_muted;
     let has_pinned = state.tabs.iter().any(|tab| tab.pinned);
     let has_regular = state.tabs.iter().any(|tab| !tab.pinned);
     let shortcut_panel = panel.clone();
@@ -522,35 +521,7 @@ pub(super) fn render<T: 'static>(
                         BrowserTabsAction::Traverse(Direction::Forward),
                     ))
                     .child(reload_button)
-                    .when(address_input.is_none(), |row| {
-                        let address_button = Button::new("browser-edit-address")
-                            .ghost()
-                            .flex_1()
-                            .min_w_0()
-                            .tooltip("Edit Address")
-                            .accessibility_label("Edit Address")
-                            .disabled(!writable)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(ui_px(metrics::TEXT_MD))
-                                    .when(address.is_empty(), |text| {
-                                        text.text_color(muted).child("Enter a URL")
-                                    })
-                                    .when(!address.is_empty(), |text| {
-                                        text.text_center().child(address.to_owned())
-                                    }),
-                            );
-                        row.child(bind(
-                            StatefulButton(address_button)
-                                .aria_value(address.to_owned())
-                                .0,
-                            BrowserTabsAction::Address,
-                        ))
-                    })
-                    .when_some(address_input, |row, (input, invalid)| {
+                    .when_some(address_input, |row, input| {
                         row.child(
                             div()
                                 .id("browser-address-editor")
@@ -578,34 +549,18 @@ pub(super) fn render<T: 'static>(
                                     Input::new(input)
                                         .small()
                                         .id("browser-address-input")
-                                        .aria_label("Web address"),
-                                )
-                                .when(invalid, |input| {
-                                    input.child("Enter a web address, such as example.com.")
-                                }),
+                                        .aria_label("Web address")
+                                        .disabled(!writable),
+                                ),
                         )
                         .when(address.is_empty(), |row| {
                             row.child(bind(
-                                icon_button("browser-go", Glyph::ChevronRight, "Go"),
+                                icon_button("browser-go", Glyph::ChevronRight, "Open address")
+                                    .disabled(!writable),
                                 BrowserTabsAction::Navigate,
                             ))
                         })
                     })
-                    .child(bind(
-                        Button::new("browser-pin-tab")
-                            .label(if tab.pinned { "Unpin" } else { "Pin" })
-                            .disabled(!writable),
-                        BrowserTabsAction::Edit(BrowserTabOperation::SetPinned {
-                            tab: tab.id,
-                            pinned: !tab.pinned,
-                        }),
-                    ))
-                    .child(bind(
-                        Button::new("browser-close-tab")
-                            .label("Close Tab")
-                            .disabled(!writable),
-                        BrowserTabsAction::Edit(BrowserTabOperation::Close { tab: tab.id }),
-                    ))
                     .child(menu),
             )
         })
@@ -647,13 +602,7 @@ pub(super) fn render<T: 'static>(
                     )
                     .into_any_element();
             }
-            div()
-                .px_2()
-                .py_1()
-                .text_sm()
-                .text_color(muted)
-                .child("Live page rendering is unavailable.")
-                .into_any_element()
+            div().flex_1().min_h_0().into_any_element()
         }))
         .into_any_element()
 }

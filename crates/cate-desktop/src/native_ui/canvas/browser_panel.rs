@@ -88,22 +88,44 @@ fn browser_keyboard_bindings() -> [KeyBinding; 2] {
     ]
 }
 
+/// The address field of one Browser panel in one window. It always shows the
+/// displayed tab's address until the person types.
 pub(super) struct AddressEdit {
+    window: AnyWindowHandle,
     panel: PanelId,
-    epoch: EpochId,
     tab: u64,
     navigation: u64,
     input: Entity<InputState>,
-    invalid: bool,
     suggestions: AddressSuggestions,
 }
 
-pub(super) struct ViewportEdit {
-    panel: PanelId,
-    epoch: EpochId,
-    expected: BrowserViewport,
-    input: Entity<InputState>,
-    invalid: bool,
+#[derive(Default)]
+pub(super) struct BrowserAddresses(Vec<AddressEdit>);
+
+impl BrowserAddresses {
+    fn get(&self, window: AnyWindowHandle, panel: &PanelId) -> Option<&AddressEdit> {
+        self.0
+            .iter()
+            .find(|edit| edit.window == window && &edit.panel == panel)
+    }
+
+    fn get_mut(&mut self, window: AnyWindowHandle, panel: &PanelId) -> Option<&mut AddressEdit> {
+        self.0
+            .iter_mut()
+            .find(|edit| edit.window == window && &edit.panel == panel)
+    }
+
+    fn by_input(&mut self, input: &Entity<InputState>) -> Option<&mut AddressEdit> {
+        self.0.iter_mut().find(|edit| &edit.input == input)
+    }
+}
+
+fn address_text(url: &str) -> String {
+    if url == BROWSER_NEW_TAB_URL {
+        String::new()
+    } else {
+        url.to_owned()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -550,9 +572,10 @@ impl WorkspaceCanvas {
     pub(super) fn prepare_browser_surfaces<'a>(
         &mut self,
         panels: impl IntoIterator<Item = &'a PanelId>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.prepare_browser_addresses(window, cx);
         let window = window.window_handle();
         let targets: BTreeMap<_, _> = panels
             .into_iter()
@@ -575,6 +598,78 @@ impl WorkspaceCanvas {
             surface.visual.borrow_mut().select(Some(target));
         }
         self.publish_browser_demands();
+    }
+
+    /// Every Browser panel keeps an address field in each window that draws it.
+    fn prepare_browser_addresses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = window.window_handle();
+        let document = Arc::clone(&self.document);
+        for (panel, entry) in &document.panels {
+            let Ok(state) = BrowserPanelState::from_panel(entry) else {
+                continue;
+            };
+            let Some(tab) =
+                browser_tabs::displayed_tab(&state, self.browser_selection.get(panel).copied())
+            else {
+                continue;
+            };
+            match self.browser_address.get_mut(handle, panel) {
+                Some(edit) if (edit.tab, edit.navigation) == (tab.id, tab.navigation) => {}
+                Some(edit) => {
+                    edit.tab = tab.id;
+                    edit.navigation = tab.navigation;
+                    edit.suggestions.dismiss();
+                    let text = address_text(&tab.url);
+                    edit.input
+                        .update(cx, |input, cx| input.set_value(text, window, cx));
+                }
+                None => {
+                    let input = self.new_address_input(address_text(&tab.url), window, cx);
+                    self.browser_address.0.push(AddressEdit {
+                        window: handle,
+                        panel: panel.clone(),
+                        tab: tab.id,
+                        navigation: tab.navigation,
+                        input,
+                        suggestions: AddressSuggestions::default(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn new_address_input(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Enter a URL")
+                .default_value(text)
+        });
+        cx.subscribe(&input, |view, entity, event, cx| {
+            let Some(edit) = view.browser_address.by_input(&entity) else {
+                return;
+            };
+            match event {
+                InputEvent::PressEnter { .. } => {
+                    let suggestion = edit.suggestions.selected_url().map(str::to_owned);
+                    view.submit_browser_address(&entity, suggestion.as_deref(), cx);
+                }
+                InputEvent::Focus | InputEvent::Change => {
+                    view.schedule_address_suggestions(&entity, cx)
+                }
+                InputEvent::Blur => {
+                    if edit.suggestions.dismiss() {
+                        cx.notify();
+                    }
+                }
+            }
+        })
+        .detach();
+        input
     }
 
     pub(super) fn browser_demands(&self) -> BTreeMap<PanelId, BrowserCanvasDemand> {
@@ -1080,16 +1175,7 @@ impl WorkspaceCanvas {
                                     }
                                 },
                             );
-                            status
-                                .child(
-                                    div()
-                                        .mt_1()
-                                        .max_w(px(448.0))
-                                        .text_size(px(metrics::TEXT_XS))
-                                        .text_color(palette.text_muted)
-                                        .child("Live page rendering is unavailable."),
-                                )
-                                .child(div().mt_3().child(retry))
+                            status.child(div().mt_3().child(retry))
                         }),
                 )
             })
@@ -1240,10 +1326,7 @@ impl WorkspaceCanvas {
         let Some(state) = self.browser_state(panel) else {
             return div().into_any_element();
         };
-        let address = self
-            .browser_address
-            .as_ref()
-            .filter(|edit| &edit.panel == panel);
+        let address = self.browser_address.get(window.window_handle(), panel);
         let suggestions = address
             .filter(|edit| {
                 window.is_window_active() && edit.input.read(cx).focus_handle(cx).is_focused(window)
@@ -1263,7 +1346,7 @@ impl WorkspaceCanvas {
                     favicons: self
                         .presence_attachment
                         .map(|attachment| (self.browser_favicons.read(cx), attachment)),
-                    address_input: address.map(|edit| (&edit.input, edit.invalid)),
+                    address_input: address.map(|edit| &edit.input),
                     writable: self.editable_epoch().is_some(),
                     traversal: self
                         .live_browser_history(panel, window)
@@ -1305,7 +1388,6 @@ impl WorkspaceCanvas {
                 cx,
                 |view, panel, action, window, cx| view.browser_action(panel, action, window, cx),
             ))
-            .children(self.browser_viewport_editor(panel, cx))
             .children(suggestions)
             .into_any_element()
     }
@@ -1334,7 +1416,7 @@ impl WorkspaceCanvas {
             .tooltip("Browser menu")
             .accessibility_label("Browser menu")
             .disabled(epoch.is_none())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, window, cx| {
                 let tab_item = {
                     let entity = entity.clone();
                     let panel = panel.clone();
@@ -1411,34 +1493,41 @@ impl WorkspaceCanvas {
                     }))
                     .separator()
                     .label("Viewport");
-                for (label, preset) in [
-                    ("Fit panel", Some(BrowserViewport::Compact)),
-                    ("Mobile", Some(BrowserViewport::Mobile)),
-                    ("Desktop", Some(BrowserViewport::Desktop)),
-                    ("Custom…", None),
+                let custom = match current.dimensions() {
+                    Some((width, height)) => BrowserViewport::Custom { width, height },
+                    None => BrowserViewport::Custom {
+                        width: 1280,
+                        height: 800,
+                    },
+                };
+                for (label, viewport) in [
+                    ("Fit panel", BrowserViewport::Compact),
+                    ("Desktop", BrowserViewport::Desktop),
+                    ("Mobile", BrowserViewport::Mobile),
+                    ("Custom", custom),
                 ] {
                     let entity = entity.clone();
                     let panel = panel.clone();
                     let epoch = epoch.clone();
-                    let checked = match preset {
-                        Some(viewport) => viewport == current,
-                        None => matches!(current, BrowserViewport::Custom { .. }),
+                    let checked = match viewport {
+                        BrowserViewport::Custom { .. } => {
+                            matches!(current, BrowserViewport::Custom { .. })
+                        }
+                        preset => preset == current,
                     };
                     menu = menu.item(
                         PopupMenuItem::new(label)
                             .checked(checked)
                             .disabled(epoch.is_none())
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |_, _, cx| {
                                 let _ = entity.update(cx, |view, cx| {
-                                    if epoch.is_none()
-                                        || view.editable_epoch() != epoch.as_ref()
-                                        || view
+                                    if epoch.is_some()
+                                        && view.editable_epoch() == epoch.as_ref()
+                                        && view
                                             .browser_state(&panel)
-                                            .is_none_or(|state| state.viewport != current)
+                                            .is_some_and(|state| state.viewport == current)
+                                        && viewport != current
                                     {
-                                        return;
-                                    }
-                                    if let Some(viewport) = preset {
                                         view.edit_browser(
                                             panel.clone(),
                                             BrowserTabOperation::SetViewport {
@@ -1447,12 +1536,32 @@ impl WorkspaceCanvas {
                                             },
                                         );
                                         cx.notify();
-                                    } else {
-                                        view.edit_browser_viewport(panel.clone(), window, cx);
                                     }
                                 });
                             }),
                     );
+                }
+                if let Some((width, height)) = current.dimensions() {
+                    let size = BrowserSizeForm {
+                        owner: entity.clone(),
+                        panel: panel.clone(),
+                        epoch: epoch.clone(),
+                        width: cx
+                            .new(|cx| InputState::new(window, cx).default_value(width.to_string())),
+                        height: cx.new(|cx| {
+                            InputState::new(window, cx).default_value(height.to_string())
+                        }),
+                    };
+                    for input in [&size.width, &size.height] {
+                        let size = size.clone();
+                        cx.subscribe(input, move |_, _, event: &InputEvent, cx| {
+                            if matches!(event, InputEvent::PressEnter { .. }) {
+                                size.apply(cx);
+                            }
+                        })
+                        .detach();
+                    }
+                    menu = menu.item(PopupMenuItem::element(move |_, cx| size.render(cx)));
                 }
                 let settings: Box<dyn gpui_kit::Action> = match &detached_workspace {
                     Some(folder) => Box::new(OpenDetachedBrowserSettings(folder.clone())),
@@ -1483,150 +1592,6 @@ impl WorkspaceCanvas {
         })
     }
 
-    fn browser_viewport_editor(&self, panel: &PanelId, cx: &Context<Self>) -> Option<AnyElement> {
-        let edit = self
-            .browser_viewport
-            .as_ref()
-            .filter(|edit| &edit.panel == panel)?;
-        let row = div()
-            .flex_none()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .border_t_1()
-            .border_color(cx.theme().border);
-        let target = panel.clone();
-        let cancel = panel.clone();
-        let field = div()
-            .id("browser-viewport-editor")
-            .flex_1()
-            .min_w_0()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-            .child(
-                Input::new(&edit.input)
-                    .id("browser-viewport-input")
-                    .aria_label("Viewport width and height"),
-            );
-        let apply = bind_button_action(
-            Button::new("browser-apply-viewport").small().label("Apply"),
-            cx,
-            move |view, _, cx| view.submit_browser_viewport(&target, cx),
-        );
-        let cancel = bind_button_action(
-            Button::new("browser-cancel-viewport")
-                .small()
-                .label("Cancel"),
-            cx,
-            move |view, _, cx| {
-                if view
-                    .browser_viewport
-                    .as_ref()
-                    .is_some_and(|edit| edit.panel == cancel)
-                {
-                    view.browser_viewport = None;
-                    cx.notify();
-                }
-                cx.stop_propagation();
-            },
-        );
-        Some(
-            div()
-                .child(row.child(field).child(apply).child(cancel))
-                .when(edit.invalid, |form| {
-                    form.child(div().px_2().text_sm().child(format!(
-                        "Enter a width and height from 1 to {MAX_BROWSER_VIEWPORT_SIDE}, such as 800 × 600."
-                    )))
-                })
-                .into_any_element(),
-        )
-    }
-
-    pub(super) fn reconcile_browser_viewport(&mut self) {
-        if self.browser_viewport.as_ref().is_some_and(|edit| {
-            self.editable_epoch() != Some(&edit.epoch)
-                || self.browser_state(&edit.panel).map(|state| state.viewport)
-                    != Some(edit.expected)
-        }) {
-            self.browser_viewport = None;
-        }
-    }
-
-    fn edit_browser_viewport(
-        &mut self,
-        panel: PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(epoch) = self.editable_epoch().cloned() else {
-            return;
-        };
-        let Some(state) = self.browser_state(&panel) else {
-            return;
-        };
-        let initial = state
-            .viewport
-            .dimensions()
-            .map(|(width, height)| format!("{width} × {height}"));
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("800 × 600")
-                .default_value(initial.unwrap_or_default())
-        });
-        cx.subscribe(&input, |view, entity, event, cx| {
-            if let Some(edit) = view
-                .browser_viewport
-                .as_ref()
-                .filter(|edit| edit.input == entity)
-                && matches!(event, InputEvent::PressEnter { .. })
-            {
-                let panel = edit.panel.clone();
-                view.submit_browser_viewport(&panel, cx);
-            }
-        })
-        .detach();
-        input.update(cx, |input, cx| input.focus(window, cx));
-        self.browser_address = None;
-        self.terminal_focus = None;
-        self.browser_viewport = Some(ViewportEdit {
-            panel,
-            epoch,
-            expected: state.viewport,
-            input,
-            invalid: false,
-        });
-        cx.notify();
-    }
-
-    fn submit_browser_viewport(&mut self, panel: &PanelId, cx: &mut Context<Self>) {
-        cx.stop_propagation();
-        self.reconcile_browser_viewport();
-        let Some(edit) = self
-            .browser_viewport
-            .as_mut()
-            .filter(|edit| &edit.panel == panel)
-        else {
-            return;
-        };
-        let Some(viewport) = custom_viewport(&edit.input.read(cx).value()) else {
-            edit.invalid = true;
-            cx.notify();
-            return;
-        };
-        let expected = edit.expected;
-        self.edit_browser(
-            panel.clone(),
-            BrowserTabOperation::SetViewport { expected, viewport },
-        );
-        if !self.layout_send_failed {
-            self.browser_viewport = None;
-        }
-        cx.notify();
-    }
-
     fn browser_state(&self, panel: &PanelId) -> Option<BrowserPanelState> {
         BrowserPanelState::from_panel(self.document.panels.get(panel)?).ok()
     }
@@ -1647,18 +1612,13 @@ impl WorkspaceCanvas {
     }
 
     pub(super) fn reconcile_browser_address(&mut self) {
-        if self.browser_address.as_ref().is_some_and(|edit| {
-            self.editable_epoch() != Some(&edit.epoch)
-                || !self.browser_state(&edit.panel).is_some_and(|state| {
-                    browser_tabs::displayed_tab(
-                        &state,
-                        self.browser_selection.get(&edit.panel).copied(),
-                    )
-                    .is_some_and(|tab| (tab.id, tab.navigation) == (edit.tab, edit.navigation))
-                })
-        }) {
-            self.browser_address = None;
-        }
+        let document = &self.document;
+        self.browser_address.0.retain(|edit| {
+            document
+                .panels
+                .get(&edit.panel)
+                .is_some_and(|panel| panel.kind == PanelKind::Browser)
+        });
     }
 
     fn browser_action(
@@ -1693,10 +1653,13 @@ impl WorkspaceCanvas {
                 self.edit_browser(panel, operation);
             }
             browser_tabs::BrowserTabsAction::Address => {
-                self.edit_browser_address(panel, window, cx)
+                self.focus_browser_address(&panel, window, cx)
             }
             browser_tabs::BrowserTabsAction::Navigate => {
-                self.submit_browser_address(&panel, None, cx)
+                if let Some(edit) = self.browser_address.get(window.window_handle(), &panel) {
+                    let input = edit.input.clone();
+                    self.submit_browser_address(&input, None, cx);
+                }
             }
             browser_tabs::BrowserTabsAction::Reload(generation)
             | browser_tabs::BrowserTabsAction::ForceReload(generation) => {
@@ -1763,22 +1726,27 @@ impl WorkspaceCanvas {
                 }
             }
             browser_tabs::BrowserTabsAction::MoveAddressSuggestion(down) => {
-                if let Some(edit) = self
-                    .browser_address
-                    .as_mut()
-                    .filter(|edit| edit.panel == panel)
-                {
+                if let Some(edit) = self.browser_address.get_mut(window.window_handle(), &panel) {
                     edit.suggestions.step(down);
                 }
             }
             browser_tabs::BrowserTabsAction::CancelAddress => {
-                if let Some(edit) = self
-                    .browser_address
-                    .as_mut()
-                    .filter(|edit| edit.panel == panel)
+                let current = self
+                    .browser_state(&panel)
+                    .and_then(|state| {
+                        browser_tabs::displayed_tab(
+                            &state,
+                            self.browser_selection.get(&panel).copied(),
+                        )
+                        .map(|tab| address_text(&tab.url))
+                    })
+                    .unwrap_or_default();
+                if let Some(edit) = self.browser_address.get_mut(window.window_handle(), &panel)
                     && !edit.suggestions.dismiss()
                 {
-                    self.browser_address = None;
+                    edit.input
+                        .update(cx, |input, cx| input.set_value(current, window, cx));
+                    window.blur(cx);
                 }
             }
         }
@@ -1787,99 +1755,31 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    fn edit_browser_address(
+    fn focus_browser_address(
         &mut self,
-        panel: PanelId,
+        panel: &PanelId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reconcile_browser_address();
-        if let Some(edit) = self
-            .browser_address
-            .as_ref()
-            .filter(|edit| edit.panel == panel)
-        {
-            edit.input.update(cx, |input, cx| {
-                input.focus(window, cx);
-                input.select_all(window, cx);
-            });
-            self.schedule_address_suggestions(cx);
-            return;
-        }
-        let Some(epoch) = self.editable_epoch().cloned() else {
+        let Some(edit) = self.browser_address.get(window.window_handle(), panel) else {
             return;
         };
-        let Some(state) = self.browser_state(&panel) else {
-            return;
-        };
-        let Some(tab) =
-            browser_tabs::displayed_tab(&state, self.browser_selection.get(&panel).copied())
-        else {
-            return;
-        };
-        let initial = if tab.url == BROWSER_NEW_TAB_URL {
-            String::new()
-        } else {
-            tab.url.clone()
-        };
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Enter a URL")
-                .default_value(initial)
-        });
-        cx.subscribe(&input, |view, entity, event, cx| {
-            let Some(edit) = view
-                .browser_address
-                .as_mut()
-                .filter(|edit| edit.input == entity)
-            else {
-                return;
-            };
-            match event {
-                InputEvent::PressEnter { .. } => {
-                    let panel = edit.panel.clone();
-                    let suggestion = edit.suggestions.selected_url().map(str::to_owned);
-                    view.submit_browser_address(&panel, suggestion.as_deref(), cx);
-                }
-                InputEvent::Focus | InputEvent::Change => view.schedule_address_suggestions(cx),
-                InputEvent::Blur => {
-                    if edit.suggestions.dismiss() {
-                        cx.notify();
-                    }
-                }
-            }
-        })
-        .detach();
+        let input = edit.input.clone();
         input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
-        self.browser_viewport = None;
         self.terminal_focus = None;
-        self.browser_address = Some(AddressEdit {
-            panel,
-            epoch,
-            tab: tab.id,
-            navigation: tab.navigation,
-            input,
-            invalid: false,
-            suggestions: AddressSuggestions::default(),
-        });
-        self.schedule_address_suggestions(cx);
+        self.schedule_address_suggestions(&input, cx);
     }
 
     fn submit_browser_address(
         &mut self,
-        panel: &PanelId,
+        input: &Entity<InputState>,
         suggestion: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        self.reconcile_browser_address();
-        let Some(edit) = self
-            .browser_address
-            .as_mut()
-            .filter(|edit| &edit.panel == panel)
-        else {
+        let Some(edit) = self.browser_address.by_input(input) else {
             return;
         };
         edit.suggestions.dismiss();
@@ -1888,7 +1788,6 @@ impl WorkspaceCanvas {
             None => browser_tabs::typed_address(&edit.input.read(cx).value()),
         };
         let Some(url) = url else {
-            edit.invalid = true;
             cx.notify();
             return;
         };
@@ -1897,10 +1796,8 @@ impl WorkspaceCanvas {
             expected_navigation: edit.navigation,
             url: url.into(),
         };
-        self.edit_browser(panel.clone(), operation);
-        if !self.layout_send_failed {
-            self.browser_address = None;
-        }
+        let panel = edit.panel.clone();
+        self.edit_browser(panel, operation);
         cx.notify();
     }
 
@@ -2062,8 +1959,80 @@ impl WorkspaceCanvas {
     }
 }
 
-fn custom_viewport(input: &str) -> Option<BrowserViewport> {
-    let (width, height) = input.split_once(['x', 'X', '×'])?;
+/// The Browser menu's Width and Height fields for a sized viewport.
+#[derive(Clone)]
+struct BrowserSizeForm {
+    owner: gpui_kit::WeakEntity<WorkspaceCanvas>,
+    panel: PanelId,
+    epoch: Option<EpochId>,
+    width: Entity<InputState>,
+    height: Entity<InputState>,
+}
+
+impl BrowserSizeForm {
+    fn apply(&self, cx: &mut App) {
+        let Some(viewport) =
+            custom_viewport(&self.width.read(cx).value(), &self.height.read(cx).value())
+        else {
+            return;
+        };
+        let _ = self.owner.update(cx, |view, cx| {
+            let Some(expected) = view.browser_state(&self.panel).map(|state| state.viewport) else {
+                return;
+            };
+            if self.epoch.is_some()
+                && view.editable_epoch() == self.epoch.as_ref()
+                && expected.dimensions().is_some()
+                && expected != viewport
+            {
+                view.edit_browser(
+                    self.panel.clone(),
+                    BrowserTabOperation::SetViewport { expected, viewport },
+                );
+                cx.notify();
+            }
+        });
+    }
+
+    fn render(&self, cx: &App) -> AnyElement {
+        let field = |label: &'static str, id: &'static str, input: &Entity<InputState>| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(label)
+                .child(Input::new(input).small().id(id).aria_label(label))
+        };
+        let form = self.clone();
+        div()
+            .id("browser-viewport-size")
+            .w_full()
+            .flex()
+            .items_end()
+            .gap_1p5()
+            .py_1()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(field("Width", "browser-viewport-width", &self.width))
+            .child(field("Height", "browser-viewport-height", &self.height))
+            .child(
+                Button::new("browser-apply-viewport")
+                    .small()
+                    .label("Apply")
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        form.apply(cx);
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+fn custom_viewport(width: &str, height: &str) -> Option<BrowserViewport> {
     let viewport = BrowserViewport::Custom {
         width: width.trim().parse().ok()?,
         height: height.trim().parse().ok()?,
@@ -2405,17 +2374,15 @@ mod browser_tests {
 
     #[test]
     fn custom_browser_viewport_accepts_bounded_integer_pairs() {
-        for input in ["800 × 600", "800x600", "800 X 600"] {
-            assert_eq!(
-                custom_viewport(input),
-                Some(BrowserViewport::Custom {
-                    width: 800,
-                    height: 600
-                })
-            );
-        }
-        for input in ["800", "0 × 600", "800 x 4097", "2.5 x 600", "800x600x1"] {
-            assert_eq!(custom_viewport(input), None);
+        assert_eq!(
+            custom_viewport(" 800 ", "600"),
+            Some(BrowserViewport::Custom {
+                width: 800,
+                height: 600
+            })
+        );
+        for (width, height) in [("", "600"), ("0", "600"), ("800", "4097"), ("2.5", "600")] {
+            assert_eq!(custom_viewport(width, height), None);
         }
     }
 

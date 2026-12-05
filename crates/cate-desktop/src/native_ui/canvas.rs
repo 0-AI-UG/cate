@@ -157,8 +157,7 @@ pub(super) struct WorkspaceCanvas {
     browser_favicons: Entity<super::browser_favicons::BrowserFavicons>,
     browser_selection: BTreeMap<PanelId, u64>,
     browser_open_focus: BTreeMap<PanelId, (cate_model::EpochId, u64)>,
-    browser_address: Option<browser_panel::AddressEdit>,
-    browser_viewport: Option<browser_panel::ViewportEdit>,
+    browser_address: browser_panel::BrowserAddresses,
     browser_surface: browser_panel::BrowserSurfaces,
     requests: mpsc::Sender<Request>,
     canvas_demand: watch::Sender<CanvasDemand>,
@@ -289,8 +288,7 @@ impl WorkspaceCanvas {
             browser_favicons: cx.new(super::browser_favicons::BrowserFavicons::new),
             browser_selection: BTreeMap::new(),
             browser_open_focus: BTreeMap::new(),
-            browser_address: None,
-            browser_viewport: None,
+            browser_address: Default::default(),
             browser_surface: browser_panel::BrowserSurfaces::default(),
             requests: ports.requests,
             canvas_demand: ports.demand,
@@ -372,7 +370,6 @@ impl WorkspaceCanvas {
         }
         self.browser_traversal = Arc::clone(&document.browser_traversal);
         self.reconcile_browser_address();
-        self.reconcile_browser_viewport();
         if reveal_changed {
             self.terminal_reveal = document.reveal_terminal.clone().map(|panel| (panel, false));
         }
@@ -481,8 +478,7 @@ impl WorkspaceCanvas {
             self.terminal_link_hover = None;
             self.terminal_link = None;
             self.terminal_link_failed = false;
-            self.browser_address = None;
-            self.browser_viewport = None;
+            self.browser_address = Default::default();
             self.relation_editor = None;
             self.terminal_caption = None;
             self.node_drag = None;
