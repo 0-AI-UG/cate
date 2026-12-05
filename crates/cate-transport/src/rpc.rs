@@ -12,7 +12,7 @@ use tokio::{
     time::timeout,
 };
 
-const MAX_IN_FLIGHT: usize = 16;
+const MAX_IN_FLIGHT: usize = 32;
 const RESPONSE_QUEUE: usize = 4;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 

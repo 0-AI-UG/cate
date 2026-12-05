@@ -544,17 +544,19 @@ fn in_flight_work_is_bounded_and_overload_never_calls_another_handler() {
     run(async {
         let (mut reader, mut writer, task, service) =
             session(Admission::WorkspaceClient, false, 4096).await;
-        for id in 1..=17 {
+        const IN_FLIGHT: usize = 32;
+        let overload = IN_FLIGHT as u64 + 1;
+        for id in 1..=overload {
             request(&mut writer, id, "slow").await;
         }
         let (id, reply) = response(&mut reader).await;
-        assert_eq!(id, 17);
+        assert_eq!(id, overload);
         assert_eq!(code(&reply), Some(RpcErrorCode::ResourceExhausted));
-        observed(&service.calls, 16).await;
+        observed(&service.calls, IN_FLIGHT).await;
         drop(reader);
         drop(writer);
         task.await.unwrap().unwrap();
-        observed(&service.dropped, 16).await;
+        observed(&service.dropped, IN_FLIGHT).await;
     });
 }
 
