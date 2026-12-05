@@ -197,6 +197,15 @@ pub enum ApiArguments {
     BrowserWait,
     BrowserSelectText,
     BrowserScreenshot,
+    BrowserHover,
+    BrowserCheck,
+    BrowserSelect,
+    BrowserDrag,
+    BrowserUpload,
+    BrowserDialog,
+    BrowserConsole,
+    BrowserNetwork,
+    BrowserViewport,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct ApiCommand {
@@ -456,6 +465,15 @@ pub const COMMANDS: &[ApiCommand] = &[
     BROWSER_WAIT,
     BROWSER_SELECT_TEXT,
     BROWSER_SCREENSHOT,
+    BROWSER_HOVER,
+    BROWSER_CHECK,
+    BROWSER_SELECT,
+    BROWSER_DRAG,
+    BROWSER_UPLOAD,
+    BROWSER_DIALOG,
+    BROWSER_CONSOLE,
+    BROWSER_NETWORK,
+    BROWSER_VIEWPORT,
 ];
 pub const BROWSER_TABS_LIST: ApiCommand = ApiCommand {
     method: BrowserTabs::SPEC,
@@ -602,4 +620,49 @@ pub const BROWSER_SCREENSHOT: ApiCommand = browser_read(
     ["browser", "screenshot"],
     "Save an image of the active tab's viewport and print its path",
     ApiArguments::BrowserScreenshot,
+);
+pub const BROWSER_HOVER: ApiCommand = browser_drive(
+    ["browser", "hover"],
+    "Move the mouse over an element (or [X,Y])",
+    ApiArguments::BrowserHover,
+);
+pub const BROWSER_CHECK: ApiCommand = browser_drive(
+    ["browser", "check"],
+    "Check a checkbox or radio (--no-checked unchecks)",
+    ApiArguments::BrowserCheck,
+);
+pub const BROWSER_SELECT: ApiCommand = browser_drive(
+    ["browser", "select"],
+    "Choose an option of a select by label or value",
+    ApiArguments::BrowserSelect,
+);
+pub const BROWSER_DRAG: ApiCommand = browser_drive(
+    ["browser", "drag"],
+    "Drag with the mouse from one point to another",
+    ApiArguments::BrowserDrag,
+);
+pub const BROWSER_UPLOAD: ApiCommand = browser_drive(
+    ["browser", "upload"],
+    "Choose workspace files for a file input or drop area",
+    ApiArguments::BrowserUpload,
+);
+pub const BROWSER_DIALOG: ApiCommand = browser_drive(
+    ["browser", "dialog"],
+    "Answer the alert, confirm or prompt the page waits on",
+    ApiArguments::BrowserDialog,
+);
+pub const BROWSER_CONSOLE: ApiCommand = browser_read(
+    ["browser", "console"],
+    "Print the page's console messages and uncaught errors",
+    ApiArguments::BrowserConsole,
+);
+pub const BROWSER_NETWORK: ApiCommand = browser_read(
+    ["browser", "network"],
+    "Print the page's network requests",
+    ApiArguments::BrowserNetwork,
+);
+pub const BROWSER_VIEWPORT: ApiCommand = browser_edit(
+    ["browser", "viewport"],
+    "Set the page's viewport size (compact follows the panel)",
+    ApiArguments::BrowserViewport,
 );

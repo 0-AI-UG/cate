@@ -22,6 +22,7 @@ mod downloads;
 mod history;
 mod page_drivers;
 mod page_operations;
+mod uploads;
 pub(crate) use page_drivers::{LeasedPageTitle, PageTitleAccess};
 pub(crate) use page_operations::PageOperationRouter;
 
@@ -90,7 +91,8 @@ impl BrowserData {
             polling: Mutex::new(()),
             history_polling: Mutex::new(()),
             download_polling: Mutex::new(()),
-            downloads: downloads::DownloadSession::new(bulk),
+            downloads: downloads::DownloadSession::new(bulk.clone()),
+            uploads: uploads::UploadSession::new(bulk),
         }
     }
 
@@ -189,6 +191,7 @@ pub(crate) struct BrowserDataService {
     history_polling: Mutex<()>,
     download_polling: Mutex<()>,
     downloads: downloads::DownloadSession,
+    uploads: uploads::UploadSession,
 }
 impl BrowserDataService {
     pub(crate) async fn call(&self, request: RpcRequest) -> Reply {
@@ -247,6 +250,9 @@ impl BrowserDataService {
                     return failure(RpcErrorCode::Conflict, "another download poll is pending");
                 };
                 return downloads::poll(&self.data, poll.after).await;
+            }
+            rpc::Call::PrepareFileUpload(request) => {
+                return self.uploads.prepare(&self.data, request).await;
             }
             rpc::Call::OpenDownload(target) => {
                 return self.downloads.open(&self.data, &target.id).await;

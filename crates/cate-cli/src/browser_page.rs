@@ -1,9 +1,10 @@
-//! `cate browser click|snapshot|find|fill|attr|wait|select-text|screenshot`:
+//! `cate browser click|snapshot|find|fill|attr|wait|select-text|screenshot|
+//! hover|check|select|drag|upload|dialog|console|network|viewport`:
 //! arguments, the page actions they send and how their results print.
 use cate_protocol::{
     browser_data_rpc::{
-        MAX_PAGE_WAIT_MS, PageAction, PageElementState, PageImageFormat, PageLocator, PagePoint,
-        PageResult, PageTarget, PageWait,
+        MAX_PAGE_LOG_ENTRIES, MAX_PAGE_WAIT_MS, PageAction, PageConsoleLevel, PageElementState,
+        PageImageFormat, PageLocator, PagePoint, PageResult, PageTarget, PageWait,
     },
     external_api::{self as api, ApiArguments},
 };
@@ -21,7 +22,39 @@ const OBSERVATION: &str = "observation-id";
 const SCREENSHOT: &str = "screenshot";
 const PREFIX: &str = "prefix";
 const SUFFIX: &str = "suffix";
+const NO_CHECKED: &str = "no-checked";
+const DROP: &str = "drop";
+const TEXT_ANSWER: &str = "text";
+const LEVEL: &str = "level";
+const LIMIT: &str = "limit";
+const CLEAR: &str = "clear";
+const FAILED: &str = "failed";
+const FILTER: &str = "filter";
+const WIDTH: &str = "width";
+const HEIGHT: &str = "height";
 const DEFAULT_WAIT_MS: u32 = 5000;
+const DEFAULT_LOG_LIMIT: u16 = 100;
+/// Longer text goes to a file and the output keeps its head (legacy
+/// `SPILL_CHARS` and `SPILL_HEAD_CHARS`).
+const SPILL_BYTES: usize = 12_000;
+const SPILL_HEAD_BYTES: usize = 6_000;
+
+fn log_args(command: Command) -> Command {
+    command
+        .arg(
+            Arg::new(LIMIT)
+                .long(LIMIT)
+                .value_name("N")
+                .value_parser(clap::value_parser!(u16).range(1..=i64::from(MAX_PAGE_LOG_ENTRIES)))
+                .help("How many of the newest to print (default 100)"),
+        )
+        .arg(
+            Arg::new(CLEAR)
+                .long(CLEAR)
+                .action(ArgAction::SetTrue)
+                .help("Forget them after printing"),
+        )
+}
 
 fn locator_args(command: Command) -> Command {
     command
@@ -49,6 +82,7 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
     let command = command.arg(
         Arg::new(api::TARGET_ARG)
             .long(api::TARGET_ARG)
+            .visible_alias("panel")
             .value_name("ID_OR_PREFIX")
             .help("Browser panel ID or unique prefix"),
     );
@@ -147,8 +181,175 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
                     .value_name("TEXT")
                     .help("Text directly after the selection"),
             ),
+        ApiArguments::BrowserHover => locator_args(command).arg(
+            Arg::new(VALUES)
+                .num_args(1..=2)
+                .value_name("ID_OR_POINT")
+                .help("Element id, [X,Y], or X Y; or use --role/--name"),
+        ),
+        ApiArguments::BrowserCheck => locator_args(command)
+            .arg(
+                Arg::new(VALUES)
+                    .num_args(1)
+                    .value_name("ID_OR_POINT")
+                    .help("Element id or [X,Y]; or use --role/--name"),
+            )
+            .arg(
+                Arg::new(NO_CHECKED)
+                    .long(NO_CHECKED)
+                    .action(ArgAction::SetTrue)
+                    .help("Uncheck instead"),
+            ),
+        ApiArguments::BrowserSelect => locator_args(command).arg(
+            Arg::new(VALUES)
+                .num_args(1..)
+                .required(true)
+                .value_name("VALUE")
+                .help("Element id, then option labels or values (or a JSON array); with --role/--name only the options"),
+        ),
+        ApiArguments::BrowserDrag => command.arg(
+            Arg::new(VALUES)
+                .num_args(2)
+                .required(true)
+                .value_name("FROM TO")
+                .help("Where to press and where to release, each [X,Y]"),
+        ),
+        ApiArguments::BrowserUpload => locator_args(command)
+            .arg(
+                Arg::new(VALUES)
+                    .num_args(1..)
+                    .required(true)
+                    .value_name("FILE")
+                    .help("Optionally the file input, its label or opener (id, [X,Y] or chooser), then workspace files"),
+            )
+            .arg(
+                Arg::new(DROP)
+                    .long(DROP)
+                    .action(ArgAction::SetTrue)
+                    .help("Drop the files on the element instead"),
+            ),
+        ApiArguments::BrowserDialog => command
+            .arg(
+                Arg::new(VALUES)
+                    .required(true)
+                    .value_name("ACTION")
+                    .value_parser(["accept", "dismiss"])
+                    .help("accept (OK) or dismiss (Cancel)"),
+            )
+            .arg(
+                Arg::new(TEXT_ANSWER)
+                    .long(TEXT_ANSWER)
+                    .value_name("TEXT")
+                    .help("The answer to a prompt (default: its default text)"),
+            ),
+        ApiArguments::BrowserConsole => log_args(command).arg(
+            Arg::new(LEVEL)
+                .long(LEVEL)
+                .value_parser(["all", "error", "warning"])
+                .help("Only errors, or errors and warnings (default all)"),
+        ),
+        ApiArguments::BrowserNetwork => log_args(command)
+            .arg(
+                Arg::new(FAILED)
+                    .long(FAILED)
+                    .action(ArgAction::SetTrue)
+                    .help("Only failed requests and error statuses (4xx, 5xx)"),
+            )
+            .arg(
+                Arg::new(FILTER)
+                    .long(FILTER)
+                    .value_name("TEXT")
+                    .help("Only URLs containing this text"),
+            ),
+        ApiArguments::BrowserViewport => command
+            .arg(
+                Arg::new(VALUES)
+                    .required(true)
+                    .value_name("PRESET")
+                    .value_parser(["compact", "mobile", "desktop", "custom"])
+                    .help("compact follows the panel size; custom takes --width and --height"),
+            )
+            .arg(
+                Arg::new(WIDTH)
+                    .long(WIDTH)
+                    .value_parser(clap::value_parser!(u16).range(1..))
+                    .help("Viewport width in CSS pixels"),
+            )
+            .arg(
+                Arg::new(HEIGHT)
+                    .long(HEIGHT)
+                    .value_parser(clap::value_parser!(u16).range(1..))
+                    .help("Viewport height in CSS pixels"),
+            ),
         _ => command,
     }
+}
+
+/// `cate browser viewport`: the document edit it sends.
+pub fn viewport(args: &ArgMatches) -> Result<api::BrowserEditAction, String> {
+    use cate_model::BrowserViewport;
+    let size = (
+        args.get_one::<u16>(WIDTH).copied(),
+        args.get_one::<u16>(HEIGHT).copied(),
+    );
+    let viewport = match (args.get_one::<String>(VALUES).map(String::as_str), size) {
+        (Some("custom"), (Some(width), Some(height))) => BrowserViewport::Custom { width, height },
+        (Some("custom"), _) => return Err("custom takes --width and --height".into()),
+        (_, (Some(_), _) | (_, Some(_))) => {
+            return Err("--width and --height go with custom".into());
+        }
+        (Some("mobile"), _) => BrowserViewport::Mobile,
+        (Some("desktop"), _) => BrowserViewport::Desktop,
+        _ => BrowserViewport::Compact,
+    };
+    Ok(api::BrowserEditAction::SetViewport { viewport })
+}
+
+/// An element id, `[X,Y]` point, or `None` for anything else.
+fn target_word(value: &str) -> Option<PageTarget> {
+    point(value)
+        .map(|at| PageTarget::Point { at })
+        .or_else(|| element(value).ok().map(|id| PageTarget::Element { id }))
+}
+
+/// A target from one optional positional word or the locator options.
+fn optional_target(args: &ArgMatches, values: &[String]) -> Result<PageTarget, String> {
+    match (values, locator(args)) {
+        ([], Some(locator)) => Ok(PageTarget::Locator { locator }),
+        ([value], None) => {
+            target_word(value).ok_or_else(|| format!("{value} is not an element id or [X,Y]"))
+        }
+        ([x, y], None) => Ok(PageTarget::Point {
+            at: PagePoint {
+                x: x.parse().map_err(|_| format!("invalid viewport X {x}"))?,
+                y: y.parse().map_err(|_| format!("invalid viewport Y {y}"))?,
+            },
+        }),
+        _ => Err("give an element id, [X,Y], or --role/--name".into()),
+    }
+}
+
+/// Option values: each word, or the items of one JSON array word.
+fn option_values(values: &[String]) -> Result<Vec<String>, String> {
+    match values {
+        [array] if array.starts_with('[') => serde_json::from_str::<Vec<String>>(array)
+            .map_err(|_| format!("invalid JSON array of values: {array}")),
+        _ => Ok(values.to_vec()),
+    }
+}
+
+fn workspace_file(value: &str) -> Result<String, String> {
+    let path = std::path::Path::new(value);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| error.to_string())?
+            .join(path)
+    };
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| format!("{value} is not a UTF-8 path"))
 }
 
 fn locator(args: &ArgMatches) -> Option<PageLocator> {
@@ -280,16 +481,125 @@ pub fn actions(args: &ArgMatches, arguments: ApiArguments) -> Result<Vec<PageAct
                 suffix: args.get_one::<String>(SUFFIX).cloned(),
             }
         }
+        ApiArguments::BrowserHover => PageAction::Hover {
+            target: optional_target(args, &values)?,
+        },
+        ApiArguments::BrowserCheck => PageAction::Check {
+            target: optional_target(args, &values)?,
+            checked: !args.get_flag(NO_CHECKED),
+        },
+        ApiArguments::BrowserSelect => {
+            let (target, options) = match (values.split_first(), locator(args)) {
+                (Some(_), Some(locator)) => (PageTarget::Locator { locator }, &values[..]),
+                (Some((first, rest)), None) if !rest.is_empty() => (
+                    target_word(first)
+                        .ok_or_else(|| format!("{first} is not an element id or [X,Y]"))?,
+                    rest,
+                ),
+                _ => return Err("give an element id or --role/--name, then the options".into()),
+            };
+            PageAction::Select {
+                target,
+                values: option_values(options)?,
+            }
+        }
+        ApiArguments::BrowserDrag => {
+            let [from, to] = values.as_slice() else {
+                return Err("give FROM and TO as [X,Y]".into());
+            };
+            let at = |value: &String| point(value).ok_or_else(|| format!("{value} is not [X,Y]"));
+            PageAction::Drag {
+                from: at(from)?,
+                to: at(to)?,
+            }
+        }
+        ApiArguments::BrowserUpload => {
+            let (target, files) = match (values.split_first(), locator(args)) {
+                (Some(_), Some(locator)) => (Some(PageTarget::Locator { locator }), &values[..]),
+                (Some((first, rest)), None) if !rest.is_empty() && first == "chooser" => {
+                    (None, rest)
+                }
+                (Some((first, rest)), None) if !rest.is_empty() && target_word(first).is_some() => {
+                    (target_word(first), rest)
+                }
+                _ => (None, &values[..]),
+            };
+            let drop = args.get_flag(DROP);
+            if drop && target.is_none() {
+                return Err("--drop needs the element (or [X,Y]) to drop on".into());
+            }
+            PageAction::Upload {
+                target,
+                files: files
+                    .iter()
+                    .map(|file| workspace_file(file))
+                    .collect::<Result<_, _>>()?,
+                drop,
+            }
+        }
+        ApiArguments::BrowserDialog => PageAction::Dialog {
+            accept: args.get_one::<String>(VALUES).map(String::as_str) == Some("accept"),
+            text: args.get_one::<String>(TEXT_ANSWER).cloned(),
+        },
+        ApiArguments::BrowserConsole => PageAction::Console {
+            level: match args.get_one::<String>(LEVEL).map(String::as_str) {
+                Some("error") => PageConsoleLevel::Error,
+                Some("warning") => PageConsoleLevel::Warning,
+                _ => PageConsoleLevel::All,
+            },
+            limit: log_limit(args),
+            clear: args.get_flag(CLEAR),
+        },
+        ApiArguments::BrowserNetwork => PageAction::Network {
+            failed: args.get_flag(FAILED),
+            filter: args.get_one::<String>(FILTER).cloned(),
+            limit: log_limit(args),
+            clear: args.get_flag(CLEAR),
+        },
         _ => PageAction::Screenshot,
     };
     Ok(vec![action])
+}
+
+fn log_limit(args: &ArgMatches) -> u16 {
+    args.get_one::<u16>(LIMIT)
+        .copied()
+        .unwrap_or(DEFAULT_LOG_LIMIT)
+}
+
+/// Text longer than the spill bound: its head up to a line end, then where
+/// the full text was saved.
+fn spill(text: &str) -> Result<String, String> {
+    if text.len() <= SPILL_BYTES {
+        return Ok(text.to_owned());
+    }
+    let mut end = SPILL_HEAD_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = match text[..end].rfind('\n') {
+        Some(cut) if cut > 0 => &text[..cut],
+        _ => &text[..end],
+    };
+    let directory = std::env::temp_dir().join("cate-browser");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let path = directory.join(format!("page-{}-{stamp}.txt", std::process::id()));
+    std::fs::write(&path, text).map_err(|error| error.to_string())?;
+    let more = text.split('\n').count() - head.split('\n').count();
+    Ok(format!(
+        "{head}\n... {more} more lines. Search it (rg, grep) for what you need instead of printing it all. The full text is in {}",
+        path.display()
+    ))
 }
 
 /// Prints a returned text, or saves a returned image and prints its path.
 pub fn print_result(panel: &str, tab: u64, result: &PageResult) -> Result<(), String> {
     match result {
         PageResult::Text { text } => {
-            println!("{}", text.trim_end());
+            println!("{}", spill(text)?.trim_end());
             Ok(())
         }
         PageResult::Image {
@@ -328,5 +638,39 @@ mod tests {
         assert_eq!(point("[1,2,3]"), None);
         assert!(element("0").is_err());
         assert_eq!(element("42"), Ok(42));
+    }
+
+    #[test]
+    fn option_values_accept_words_or_one_json_array() {
+        let words = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            option_values(&words(&["de", "fr"])),
+            Ok(words(&["de", "fr"]))
+        );
+        assert_eq!(
+            option_values(&words(&[r#"["a b","c"]"#])),
+            Ok(words(&["a b", "c"]))
+        );
+        assert!(option_values(&words(&["[oops"])).is_err());
+        assert_eq!(
+            target_word("[3,4]"),
+            Some(PageTarget::Point {
+                at: PagePoint { x: 3, y: 4 }
+            })
+        );
+        assert_eq!(target_word("a.pdf"), None);
+    }
+
+    #[test]
+    fn short_text_prints_whole_and_long_text_spills_its_tail_to_a_file() {
+        assert_eq!(spill("short").unwrap(), "short");
+        let long: String = (0..2000)
+            .map(|row| format!("- link \"Article {row}\" [id={row}]\n"))
+            .collect();
+        let printed = spill(&long).unwrap();
+        assert!(printed.len() < 7000);
+        let path = printed.rsplit_once("The full text is in ").unwrap().1;
+        assert_eq!(std::fs::read_to_string(path).unwrap(), long);
+        std::fs::remove_file(path).unwrap();
     }
 }

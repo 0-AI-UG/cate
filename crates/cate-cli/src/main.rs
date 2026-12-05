@@ -722,7 +722,16 @@ fn commands() -> Command {
             | api::ApiArguments::BrowserAttribute
             | api::ApiArguments::BrowserWait
             | api::ApiArguments::BrowserSelectText
-            | api::ApiArguments::BrowserScreenshot) => {
+            | api::ApiArguments::BrowserScreenshot
+            | api::ApiArguments::BrowserHover
+            | api::ApiArguments::BrowserCheck
+            | api::ApiArguments::BrowserSelect
+            | api::ApiArguments::BrowserDrag
+            | api::ApiArguments::BrowserUpload
+            | api::ApiArguments::BrowserDialog
+            | api::ApiArguments::BrowserConsole
+            | api::ApiArguments::BrowserNetwork
+            | api::ApiArguments::BrowserViewport) => {
                 command = browser_page::arguments(command, arguments);
             }
             api::ApiArguments::AgentPrompts
@@ -850,13 +859,14 @@ fn commands() -> Command {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
+                        .visible_alias("panel")
                         .value_name("ID_OR_PREFIX")
                         .help("Browser panel ID or unique prefix"),
                 );
                 let tab = Arg::new(BROWSER_TAB_ARG)
                     .long(BROWSER_TAB_ARG)
                     .value_name("TAB")
-                    .value_parser(clap::value_parser!(u64).range(1..));
+                    .value_parser(browser_tab_handle);
                 let url = Arg::new(BROWSER_URL_ARG)
                     .value_name("URL")
                     .help("URL or bare host (example.com, localhost:3000)");
@@ -882,6 +892,7 @@ fn commands() -> Command {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
+                        .visible_alias("panel")
                         .value_name("ID_OR_PREFIX")
                         .help("Browser panel ID or unique prefix"),
                 );
@@ -935,6 +946,7 @@ fn commands() -> Command {
                 command = command.arg(
                     Arg::new(api::TARGET_ARG)
                         .long(api::TARGET_ARG)
+                        .visible_alias("panel")
                         .value_name("ID_OR_PREFIX")
                         .help("Browser panel ID or unique prefix"),
                 );
@@ -1153,8 +1165,42 @@ fn commands() -> Command {
     help_width(root)
 }
 
+/// Legacy `cate browser tab list|new|select|close [tN]` as the flat
+/// `tabs`, `new-tab`, `select-tab` and `close-tab` commands.
+fn grouped_browser_tab_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let word = |argv: &[std::ffi::OsString], index: usize| {
+        argv.get(index)
+            .and_then(|word| word.to_str())
+            .map(str::to_owned)
+    };
+    if word(&argv, 1).as_deref() != Some("browser") || word(&argv, 2).as_deref() != Some("tab") {
+        return argv;
+    }
+    let flat = match word(&argv, 3).as_deref() {
+        Some("list") => "tabs",
+        Some("new") => "new-tab",
+        Some("select") => "select-tab",
+        Some("close") => "close-tab",
+        _ => return argv,
+    };
+    argv.splice(2..4, [std::ffi::OsString::from(flat)]);
+    argv
+}
+
+/// A tab as `tab list` prints it (`t2`) or its bare number.
+fn browser_tab_handle(value: &str) -> Result<u64, String> {
+    value
+        .strip_prefix('t')
+        .unwrap_or(value)
+        .parse::<u64>()
+        .ok()
+        .filter(|tab| *tab != 0)
+        .ok_or_else(|| format!("{value} is not a tab handle like t2"))
+}
+
 fn main() -> ExitCode {
-    let args = commands().get_matches();
+    let args =
+        commands().get_matches_from(grouped_browser_tab_arguments(std::env::args_os().collect()));
     let (name, matches) = args.subcommand().expect("required command");
     if name == AGENT_HOOK_COMMAND {
         return match relay_agent_hook() {
@@ -1203,7 +1249,15 @@ fn main() -> ExitCode {
         | api::ApiArguments::BrowserAttribute
         | api::ApiArguments::BrowserWait
         | api::ApiArguments::BrowserSelectText
-        | api::ApiArguments::BrowserScreenshot) => {
+        | api::ApiArguments::BrowserScreenshot
+        | api::ApiArguments::BrowserHover
+        | api::ApiArguments::BrowserCheck
+        | api::ApiArguments::BrowserSelect
+        | api::ApiArguments::BrowserDrag
+        | api::ApiArguments::BrowserUpload
+        | api::ApiArguments::BrowserDialog
+        | api::ApiArguments::BrowserConsole
+        | api::ApiArguments::BrowserNetwork) => {
             let actions = match browser_page::actions(args, arguments) {
                 Ok(actions) => actions,
                 Err(problem) => {
@@ -1229,6 +1283,23 @@ fn main() -> ExitCode {
                 1 => Input::BrowserDrive(requests.remove(0)),
                 _ => Input::BrowserDrives(requests),
             }
+        }
+        api::ApiArguments::BrowserViewport => {
+            let request = match browser_page::viewport(args) {
+                Ok(action) => api::BrowserEditRequest {
+                    target: args.get_one::<String>(api::TARGET_ARG).cloned(),
+                    action,
+                },
+                Err(problem) => {
+                    eprintln!("cate: {problem}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if !request.valid() {
+                eprintln!("cate: invalid target selector or viewport size");
+                return ExitCode::FAILURE;
+            }
+            Input::BrowserEdit(request)
         }
         api::ApiArguments::AgentList => Input::AgentList,
         api::ApiArguments::AgentTypes => Input::AgentTypes,

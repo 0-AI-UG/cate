@@ -126,6 +126,10 @@ pub enum BrowserEditAction {
     CloseTab {
         tab: Option<u64>,
     },
+    /// Lay pages out at the panel's size (compact) or a fixed viewport.
+    SetViewport {
+        viewport: cate_model::BrowserViewport,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +144,7 @@ impl BrowserEditRequest {
                 BrowserEditAction::Goto { url, .. } => valid_web_address(url),
                 BrowserEditAction::OpenTab { url } => url.as_deref().is_none_or(valid_web_address),
                 BrowserEditAction::SelectTab { .. } | BrowserEditAction::CloseTab { .. } => true,
+                BrowserEditAction::SetViewport { viewport } => viewport.valid(),
             }
     }
     pub fn panel_request(&self) -> PanelRequest {
@@ -231,6 +236,7 @@ impl BrowserEditReply {
                             BrowserEditAction::CloseTab { tab: wanted } => {
                                 wanted.is_none_or(|wanted| wanted == *tab) && changed.is_none()
                             }
+                            BrowserEditAction::SetViewport { .. } => *active_tab == *tab,
                         }
                 }
                 BrowserEditOutcome::Refused { panel, .. } => {

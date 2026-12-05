@@ -30,6 +30,39 @@ crate::rpc::methods! {
     NextPageOperation, NEXT_PAGE_OPERATION, "browserData.nextPageOperation", DrivenPages => Option<PageOperation>, Workspace, 30000;
     ReportPageOperation, REPORT_PAGE_OPERATION, "browserData.reportPageOperation", PageOperationReport => (), Workspace, 5000;
     ReportPageResult, REPORT_PAGE_RESULT, "browserData.reportPageResult", PageResultReport => (), Workspace, 5000;
+    PrepareFileUpload, PREPARE_FILE_UPLOAD, "browserData.prepareFileUpload", FileUploadPath => FileUpload, Workspace, 5000;
+}
+
+/// The largest file `cate browser upload` hands to a page.
+pub const MAX_UPLOAD_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// Files one `cate browser upload` may choose.
+pub const MAX_UPLOAD_FILES: usize = 16;
+const MAX_UPLOAD_PATH_BYTES: usize = 4096;
+
+/// A workspace file a page driver asks for to fill a page's file input:
+/// relative to the workspace root, or absolute inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileUploadPath {
+    pub path: String,
+}
+impl FileUploadPath {
+    pub fn valid(&self) -> bool {
+        valid_upload_path(&self.path)
+    }
+}
+
+fn valid_upload_path(path: &str) -> bool {
+    (1..=MAX_UPLOAD_PATH_BYTES).contains(&path.len()) && !path.chars().any(char::is_control)
+}
+
+/// The file's name and size, and a grant to read its bytes once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileUpload {
+    pub name: String,
+    pub size: u64,
+    pub handle: BulkHandle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,7 +463,67 @@ pub enum PageAction {
     },
     /// An image of the viewport.
     Screenshot,
+    /// Move the pointer over an element.
+    Hover {
+        target: PageTarget,
+    },
+    /// Check or uncheck a checkbox or radio button.
+    Check {
+        target: PageTarget,
+        checked: bool,
+    },
+    /// Choose options of a select by label or value (several for a
+    /// multiple select).
+    Select {
+        target: PageTarget,
+        values: Vec<String>,
+    },
+    /// Press at `from`, move and release at `to`.
+    Drag {
+        from: PagePoint,
+        to: PagePoint,
+    },
+    /// Choose workspace files for a file input, the control that opens the
+    /// file chooser, or the chooser an earlier action opened (no target).
+    /// With `drop`, drop them on the target instead.
+    Upload {
+        target: Option<PageTarget>,
+        files: Vec<String>,
+        drop: bool,
+    },
+    /// Answer the alert, confirm or prompt the page waits on.
+    Dialog {
+        accept: bool,
+        text: Option<String>,
+    },
+    /// The page's newest console messages.
+    Console {
+        level: PageConsoleLevel,
+        limit: u16,
+        clear: bool,
+    },
+    /// The page's newest network requests.
+    Network {
+        failed: bool,
+        filter: Option<String>,
+        limit: u16,
+        clear: bool,
+    },
 }
+
+/// Which console messages `cate browser console` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageConsoleLevel {
+    All,
+    Error,
+    Warning,
+}
+
+/// The most log entries one console or network read returns.
+pub const MAX_PAGE_LOG_ENTRIES: u16 = 500;
+/// Options one `cate browser select` may choose.
+pub const MAX_PAGE_SELECT_VALUES: usize = 64;
 
 /// Role and accessible name as a snapshot prints them. The role matches in
 /// any case; the name matches as contained text in any case, or the whole
@@ -464,8 +557,16 @@ impl PageLocator {
     deny_unknown_fields
 )]
 pub enum PageTarget {
-    Element { id: u32 },
-    Locator { locator: PageLocator },
+    Element {
+        id: u32,
+    },
+    Locator {
+        locator: PageLocator,
+    },
+    /// The element at a viewport point.
+    Point {
+        at: PagePoint,
+    },
 }
 
 impl PageTarget {
@@ -473,6 +574,7 @@ impl PageTarget {
         match self {
             Self::Element { id } => *id != 0,
             Self::Locator { locator } => locator.valid(),
+            Self::Point { .. } => true,
         }
     }
 }
@@ -541,7 +643,36 @@ impl PageAction {
             | Self::Reload
             | Self::Click { .. }
             | Self::Press { .. }
-            | Self::Screenshot => true,
+            | Self::Screenshot
+            | Self::Drag { .. } => true,
+            Self::Hover { target } | Self::Check { target, .. } => target.valid(),
+            Self::Select { target, values } => {
+                target.valid()
+                    && (1..=MAX_PAGE_SELECT_VALUES).contains(&values.len())
+                    && values
+                        .iter()
+                        .all(|value| bounded_text(value, MAX_PAGE_LOCATOR_BYTES))
+            }
+            Self::Upload {
+                target,
+                files,
+                drop,
+            } => {
+                target.as_ref().is_none_or(PageTarget::valid)
+                    && (target.is_some() || !drop)
+                    && (1..=MAX_UPLOAD_FILES).contains(&files.len())
+                    && files.iter().all(|file| valid_upload_path(file))
+            }
+            Self::Dialog { text, .. } => text
+                .as_deref()
+                .is_none_or(|text| text.len() <= MAX_PAGE_TYPE_BYTES && !text.contains('\0')),
+            Self::Console { limit, .. } => (1..=MAX_PAGE_LOG_ENTRIES).contains(limit),
+            Self::Network { filter, limit, .. } => {
+                (1..=MAX_PAGE_LOG_ENTRIES).contains(limit)
+                    && filter
+                        .as_deref()
+                        .is_none_or(|filter| bounded_text(filter, MAX_PAGE_LOCATOR_BYTES))
+            }
             Self::Snapshot { element, baseline } => {
                 *element != Some(0)
                     && baseline

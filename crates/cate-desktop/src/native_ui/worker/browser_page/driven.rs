@@ -237,7 +237,15 @@ async fn run(
         | PageAction::Attribute { .. }
         | PageAction::Wait { .. }
         | PageAction::SelectText { .. }
-        | PageAction::Screenshot => Ok(PageScrollOutcome::Busy),
+        | PageAction::Screenshot
+        | PageAction::Hover { .. }
+        | PageAction::Check { .. }
+        | PageAction::Select { .. }
+        | PageAction::Drag { .. }
+        | PageAction::Upload { .. }
+        | PageAction::Dialog { .. }
+        | PageAction::Console { .. }
+        | PageAction::Network { .. } => Ok(PageScrollOutcome::Busy),
     }
 }
 

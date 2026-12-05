@@ -1,5 +1,6 @@
 //! `cate browser` page commands (navigation, input, snapshot, find, fill,
-//! attr, wait, select-text and screenshot): the runtime resolves the Browser panel's active tab and routes the
+//! attr, wait, select-text, screenshot, hover, check, select, drag, upload,
+//! dialog, console and network): the runtime resolves the Browser panel's active tab and routes the
 //! operation to the client that renders it (see
 //! `browser_data_rpc::page_operations`). The reply reports the driving
 //! client's result; it never claims a page effect the host did not accept.
@@ -31,6 +32,14 @@ impl CallerService {
             PageAction::Wait { .. } => api::BROWSER_WAIT,
             PageAction::SelectText { .. } => api::BROWSER_SELECT_TEXT,
             PageAction::Screenshot => api::BROWSER_SCREENSHOT,
+            PageAction::Hover { .. } => api::BROWSER_HOVER,
+            PageAction::Check { .. } => api::BROWSER_CHECK,
+            PageAction::Select { .. } => api::BROWSER_SELECT,
+            PageAction::Drag { .. } => api::BROWSER_DRAG,
+            PageAction::Upload { .. } => api::BROWSER_UPLOAD,
+            PageAction::Dialog { .. } => api::BROWSER_DIALOG,
+            PageAction::Console { .. } => api::BROWSER_CONSOLE,
+            PageAction::Network { .. } => api::BROWSER_NETWORK,
         };
         let state = match self.trust.caller_target(&self.token, command).await {
             Ok(state) => state,

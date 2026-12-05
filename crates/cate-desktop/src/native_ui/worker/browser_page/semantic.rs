@@ -33,6 +33,14 @@ pub(super) fn is_semantic(action: &PageAction) -> bool {
             | PageAction::Wait { .. }
             | PageAction::SelectText { .. }
             | PageAction::Screenshot
+            | PageAction::Hover { .. }
+            | PageAction::Check { .. }
+            | PageAction::Select { .. }
+            | PageAction::Drag { .. }
+            | PageAction::Upload { .. }
+            | PageAction::Dialog { .. }
+            | PageAction::Console { .. }
+            | PageAction::Network { .. }
     )
 }
 

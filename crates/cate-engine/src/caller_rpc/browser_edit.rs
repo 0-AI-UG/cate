@@ -1,4 +1,4 @@
-//! `cate browser goto`, `new-tab`, `select-tab` and `close-tab`: a terminal
+//! `cate browser goto`, `new-tab`, `select-tab`, `close-tab` and `viewport`: a terminal
 //! edits the logical tabs of a Browser panel. The runtime records the edit in
 //! the workspace document under a reserved author. Loading the page is the
 //! driving client's work, so the reply reports navigation intent only.
@@ -21,6 +21,7 @@ impl CallerService {
             api::BrowserEditAction::OpenTab { .. } => api::BROWSER_OPEN_TAB,
             api::BrowserEditAction::SelectTab { .. } => api::BROWSER_SELECT_TAB,
             api::BrowserEditAction::CloseTab { .. } => api::BROWSER_CLOSE_TAB,
+            api::BrowserEditAction::SetViewport { .. } => api::BROWSER_VIEWPORT,
         };
         let state = match self.trust.caller_target(&self.token, command).await {
             Ok(state) => state,
@@ -115,6 +116,7 @@ impl CallerService {
             BrowserTabOperation::Navigate { tab, .. }
             | BrowserTabOperation::Select { tab }
             | BrowserTabOperation::Close { tab } => tab,
+            BrowserTabOperation::SetViewport { .. } => stored.active_tab,
             _ => return error(RpcErrorCode::Internal),
         };
         encode(
@@ -165,6 +167,10 @@ fn plan(
         },
         api::BrowserEditAction::CloseTab { tab } => BrowserTabOperation::Close {
             tab: existing(tab.unwrap_or(state.active_tab))?.id,
+        },
+        api::BrowserEditAction::SetViewport { viewport } => BrowserTabOperation::SetViewport {
+            expected: state.viewport,
+            viewport: *viewport,
         },
     })
 }
