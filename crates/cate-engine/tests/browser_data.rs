@@ -736,7 +736,6 @@ async fn download_transfer(
 }
 
 #[tokio::test]
-#[ignore = "gap: browser-upload-file-transfer"]
 async fn browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths() {
     timeout(Duration::from_secs(12), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
@@ -752,60 +751,51 @@ async fn browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths(
         let mut peer = Peer::connect(&config, Some(1)).await;
         assert!(peer.bookmarks().await.is_empty());
 
-        let mut replies = Vec::new();
-        for path in [
-            "report.pdf",
-            denied_path.to_str().unwrap(),
-            "folder",
-            "absent.pdf",
+        let upload = output::<rpc::PrepareFileUpload>(
+            peer.call::<rpc::PrepareFileUpload>(&rpc::FileUploadPath {
+                path: "report.pdf".into(),
+            })
+            .await,
+        );
+        assert_eq!(upload.name, "report.pdf");
+        assert_eq!(upload.size, bytes.len() as u64);
+
+        for (path, code) in [
+            (denied_path.to_str().unwrap(), RpcErrorCode::Unauthorized),
+            ("folder", RpcErrorCode::InvalidRequest),
+            ("absent.pdf", RpcErrorCode::Gone),
+            ("", RpcErrorCode::InvalidRequest),
         ] {
-            replies.push(
-                peer.call_browser_data(
-                    "browserData.prepareFileUpload",
-                    serde_json::json!({"path": path}),
-                )
-                .await,
-            );
+            let reply = peer
+                .call::<rpc::PrepareFileUpload>(&rpc::FileUploadPath { path: path.into() })
+                .await;
+            let Reply::Error(error) = reply else {
+                panic!("Browser upload returned a grant for invalid path {path:?}");
+            };
+            assert_eq!(error.code, code, "{path:?}");
+            assert!(!error.message.contains(fixture.root().to_str().unwrap()));
+            if !path.is_empty() {
+                assert!(!error.message.contains(path), "{error:?}");
+            }
         }
-        let [authorized, denied, directory, absent]: [Reply; 4] = replies.try_into().unwrap();
-        if let Reply::Ok(metadata) = &authorized {
-            assert_eq!(metadata["name"], "report.pdf");
-            assert_eq!(metadata["size"], bytes.len());
-            let handle: cate_protocol::BulkHandle =
-                serde_json::from_value(metadata["handle"].clone()).unwrap();
-            let received = download_transfer(&config, 1, &handle)
-                .await
-                .receive(
-                    Vec::new(),
-                    handle.descriptor,
-                    cate_transport::BulkTransferLimits {
-                        max_bytes: bytes.len() as u64,
-                        idle_timeout: Duration::from_secs(3),
-                    },
-                    std::future::pending(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(received.as_slice(), bytes);
-        }
+
+        let received = download_transfer(&config, 1, &upload.handle)
+            .await
+            .receive(
+                Vec::new(),
+                upload.handle.descriptor,
+                cate_transport::BulkTransferLimits {
+                    max_bytes: bytes.len() as u64,
+                    idle_timeout: Duration::from_secs(3),
+                },
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(received.as_slice(), bytes);
         drop(peer);
         stop.send(()).unwrap();
         task.await.unwrap();
-        assert!(
-            matches!(authorized, Reply::Ok(_)),
-            "authorized Browser upload should return metadata and a byte grant: {authorized:?}"
-        );
-        for (reply, code) in [
-            (denied, RpcErrorCode::Unauthorized),
-            (directory, RpcErrorCode::InvalidRequest),
-            (absent, RpcErrorCode::Gone),
-        ] {
-            let Reply::Error(error) = reply else {
-                panic!("Browser upload returned a grant for a denied or non-file path");
-            };
-            assert_eq!(error.code, code);
-            assert!(!error.message.contains(fixture.root().to_str().unwrap()));
-        }
     })
     .await
     .expect("native Browser upload fixture deadline");
