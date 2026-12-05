@@ -60,10 +60,7 @@ pub(super) fn shell_key_bindings() -> [KeyBinding; 3] {
 /// A shell command the palette can run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ShellCommand {
-    ShowCanvas,
-    BrowseFiles,
     OpenRepository,
-    OpenBrowserLibrary,
     ShareWorkspace,
     OpenUsage,
     /// Legacy `openSettings`: the Settings overlay.
@@ -149,10 +146,7 @@ impl AppCommand {
 impl ShellCommand {
     fn title(self) -> String {
         match self {
-            Self::ShowCanvas => "Show Canvas".into(),
-            Self::BrowseFiles => "Browse Files".into(),
             Self::OpenRepository => "Repository / Source Control Changes".into(),
-            Self::OpenBrowserLibrary => "Browser Library".into(),
             Self::ShareWorkspace => "Share Workspace…".into(),
             Self::OpenUsage => "Usage".into(),
             Self::Settings => "Settings…".into(),
@@ -197,10 +191,7 @@ impl ShellCommand {
 
     fn glyph(self) -> Glyph {
         match self {
-            Self::ShowCanvas => Glyph::LayoutDashboard,
-            Self::BrowseFiles => Glyph::Files,
             Self::OpenRepository => Glyph::GitPullRequest,
-            Self::OpenBrowserLibrary => Glyph::Library,
             Self::ShareWorkspace => Glyph::Share,
             Self::OpenUsage => Glyph::ChartNoAxes,
             Self::Settings => Glyph::Settings,
@@ -236,7 +227,6 @@ impl ShellCommand {
             Self::OpenPullRequests => &["git", "pr", "github"],
             Self::ReconnectWorkspace => &["connection", "reload"],
             Self::ToggleKeepAwake => &["power", "sleep", "caffeinate"],
-            Self::BrowseFiles => &["explorer", "files"],
             Self::OpenUsage => &["cost", "tokens"],
             Self::OpenFolder => &["workspace", "project"],
             Self::JoinWorkspace => &["share", "invite", "pair"],
@@ -245,12 +235,11 @@ impl ShellCommand {
     }
 }
 
-/// Which workspace views exist right now (the sidebar's rows).
+/// Which workspace views exist right now.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Views {
     pub files: bool,
     pub repository: bool,
-    pub browser_library: bool,
 }
 
 /// One palette row and what confirming it does.
@@ -468,9 +457,8 @@ fn panel_command(
 fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
     use cate_model::interaction::CanvasAction::*;
     match command {
-        ShellCommand::BrowseFiles | ShellCommand::FindInFiles => views.files,
+        ShellCommand::FindInFiles => views.files,
         ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => views.repository,
-        ShellCommand::OpenBrowserLibrary => views.browser_library,
         ShellCommand::JoinWorkspace => false,
         // Arrow navigation and panning stay keyboard-only (legacy
         // `palette: false`).
@@ -505,17 +493,14 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::Canvas(CanvasCommand::NewFilesPanel),
         ShellCommand::Canvas(CanvasCommand::NewTerminal),
         ShellCommand::Canvas(CanvasCommand::NewBrowser),
-        ShellCommand::ShowCanvas,
     ];
     for menu in super::app_menu::menus() {
         walk(&menu.items, &mut candidates);
     }
     candidates.extend([
-        ShellCommand::BrowseFiles,
         ShellCommand::FindInFiles,
         ShellCommand::OpenRepository,
         ShellCommand::OpenPullRequests,
-        ShellCommand::OpenBrowserLibrary,
         ShellCommand::ShareWorkspace,
         ShellCommand::OpenUsage,
         ShellCommand::ReconnectWorkspace,
@@ -1093,7 +1078,6 @@ mod tests {
             Views {
                 files: true,
                 repository: false,
-                browser_library: true,
             },
             &current,
             &listed,
@@ -1102,7 +1086,6 @@ mod tests {
         let labels: Vec<_> = sections.iter().map(|(label, _)| *label).collect();
         assert_eq!(labels, ["Commands", "Workspaces"]);
         let commands = &sections[0].1;
-        assert!(commands.contains(&Entry::Command(ShellCommand::BrowseFiles)));
         assert!(commands.contains(&Entry::Command(ShellCommand::FindInFiles)));
         // File > New, in legacy creation order.
         assert_eq!(
@@ -1323,7 +1306,6 @@ mod tests {
         let views = Views {
             files: true,
             repository: true,
-            browser_library: true,
         };
         let commands = |document: &Document| -> Vec<ShellCommand> {
             sections(views, &local("/w/a"), &[], Some(document))[0]

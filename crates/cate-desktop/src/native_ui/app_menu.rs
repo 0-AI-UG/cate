@@ -294,8 +294,6 @@ pub(super) fn menus() -> Vec<Menu> {
                 MenuItem::action("Command Palette", palette::ToggleCommandPalette),
                 MenuItem::separator(),
                 MenuItem::action("Toggle Sidebar", palette::ToggleSidebar),
-                command("Show Canvas", ShellCommand::ShowCanvas),
-                command("Browse Files", ShellCommand::BrowseFiles),
                 MenuItem::separator(),
             ]
             .into_iter()

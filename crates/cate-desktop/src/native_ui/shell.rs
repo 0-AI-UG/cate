@@ -4,7 +4,6 @@
 
 use super::{
     WorkspacesView, app_updates, bind_button_action,
-    browser_session::BrowserScreen,
     design::{
         self, ActiveCateTheme, Glyph, Tone,
         metrics::{
@@ -14,10 +13,11 @@ use super::{
     },
     files_session::FilesScreen,
     palette,
+    repository::RepositoryTab,
     repository_session::RepositoryScreen,
     skill_catalog::SkillCatalogIntent,
     skill_sources::SkillSourcesIntent,
-    worker::{BrowserIntent, FilesIntent, RepositoryIntent, Request, SavedWorkspaceAction},
+    worker::{FilesIntent, Request, SavedWorkspaceAction},
     workspace_label,
     workspace_power::PowerIntent,
     workspace_settings::{SettingsViewer, WorkspaceSettingsIntent},
@@ -984,9 +984,8 @@ impl WorkspacesView {
         self.settings_search = Some(search);
     }
 
-    /// Runs a confirmed command palette entry.
-    /// Shows the Files view: back to the tree from an open file (legacy
-    /// "Browse Files"), else opened (a canvas Files panel gives it back).
+    /// Shows the Files view: back to the tree from an open file, else opened
+    /// (a canvas Files panel gives it back).
     fn files_view_intent(&self) -> FilesIntent {
         let super::Screen::Workspace { files, .. } = &self.snapshot.screen else {
             return FilesIntent::Open;
@@ -1033,25 +1032,12 @@ impl WorkspacesView {
         let share_open = share.open;
         match entry {
             Entry::Command(command) => match command {
-                ShellCommand::ShowCanvas => self.show_canvas(&folder, cx),
-                ShellCommand::BrowseFiles => {
-                    let intent = self.files_view_intent();
-                    self.request(Request::Files { folder, intent }, cx)
+                ShellCommand::OpenRepository => {
+                    self.open_repository(&folder, RepositoryTab::SourceControl, cx)
                 }
-                ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => self.request(
-                    Request::Repository {
-                        folder,
-                        intent: RepositoryIntent::Open,
-                    },
-                    cx,
-                ),
-                ShellCommand::OpenBrowserLibrary => self.request(
-                    Request::Browser {
-                        folder,
-                        intent: BrowserIntent::Open,
-                    },
-                    cx,
-                ),
+                ShellCommand::OpenPullRequests => {
+                    self.open_repository(&folder, RepositoryTab::PullRequests, cx)
+                }
                 ShellCommand::ShareWorkspace if !share_open => self.request(
                     Request::Share {
                         folder,
@@ -1151,7 +1137,6 @@ impl WorkspacesView {
             document,
             repository,
             files,
-            browser,
             ..
         } = &self.snapshot.screen
         else {
@@ -1162,7 +1147,6 @@ impl WorkspacesView {
             palette::Views {
                 files: self.files_mount.is_none() && files_available,
                 repository: !matches!(repository, RepositoryScreen::Unavailable),
-                browser_library: !matches!(browser, BrowserScreen::Unavailable),
             },
             folder,
             &self.snapshot.history.listed,

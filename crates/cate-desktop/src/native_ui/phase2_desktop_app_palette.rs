@@ -464,21 +464,18 @@ fn shell_lists_each_available_workspace_view_and_skills() {
     use super::{ShellCommand, welcome_sections};
 
     let workspace = workspace();
-    for bits in 0..8 {
+    for bits in 0..4 {
         let views = Views {
             files: bits & 1 != 0,
             repository: bits & 2 != 0,
-            browser_library: bits & 4 != 0,
         };
         let groups = sections(views, &workspace, &[], None);
         let (heading, commands) = &groups[0];
         assert_eq!(*heading, "Commands");
-        assert!(commands.contains(&Entry::Command(ShellCommand::ShowCanvas)));
         for (command, available) in [
-            (ShellCommand::BrowseFiles, views.files),
             (ShellCommand::FindInFiles, views.files),
             (ShellCommand::OpenRepository, views.repository),
-            (ShellCommand::OpenBrowserLibrary, views.browser_library),
+            (ShellCommand::OpenPullRequests, views.repository),
         ] {
             assert_eq!(
                 commands.contains(&Entry::Command(command)),
@@ -497,11 +494,9 @@ fn shell_lists_each_available_workspace_view_and_skills() {
             .all(|entry| !matches!(
                 entry,
                 Entry::Command(
-                    ShellCommand::ShowCanvas
-                        | ShellCommand::BrowseFiles
-                        | ShellCommand::FindInFiles
+                    ShellCommand::FindInFiles
                         | ShellCommand::OpenRepository
-                        | ShellCommand::OpenBrowserLibrary
+                        | ShellCommand::OpenPullRequests
                         | ShellCommand::Skills
                 )
             ))

@@ -98,7 +98,7 @@ use gpui_kit::{
     px, size,
 };
 use image_viewer::ImageViewer;
-use repository::RepositoryPane;
+use repository::{RepositoryPane, RepositoryTab};
 use repository_session::RepositoryScreen;
 use skill_catalog::SkillCatalogInput;
 use skill_sources::SkillSourceInputs;
@@ -434,12 +434,12 @@ struct WorkspacesView {
     terminal_ime_reset: CompositionReset,
     terminal_links: LinkResolver,
     repository: Option<(DesktopWorkspace, Entity<RepositoryPane>)>,
+    /// The tab the next Repository overlay opens on.
+    repository_tab: RepositoryTab,
     files: Option<(DesktopWorkspace, Entity<FilesPane>)>,
     files_mount: Option<worker::CanvasFilesMount>,
     image: Option<(DesktopWorkspace, Entity<ImageViewer>)>,
     pdf: Option<(DesktopWorkspace, u64, Entity<pdf_viewer::PdfViewer>)>,
-    browser: Option<(DesktopWorkspace, Entity<BrowserLibrary>)>,
-    browser_placement: Option<Subscription>,
     skill_catalog_input: Option<SkillCatalogInput>,
     skill_source_inputs: Option<SkillSourceInputs>,
     notifications: notifications::Notifications,
@@ -758,12 +758,11 @@ impl WorkspacesView {
             terminal_ime_reset: CompositionReset::default(),
             terminal_links: LinkResolver::default(),
             repository: None,
+            repository_tab: RepositoryTab::default(),
             files: None,
             files_mount: None,
             image: None,
             pdf: None,
-            browser: None,
-            browser_placement: None,
             skill_catalog_input: None,
             skill_source_inputs: None,
             notifications: notifications::Notifications::default(),
@@ -1195,8 +1194,9 @@ impl WorkspacesView {
         }
         let requests = self.requests.clone();
         let workspace = folder.clone();
+        let tab = std::mem::take(&mut self.repository_tab);
         let pane = cx.new(|_| {
-            RepositoryPane::new(Arc::clone(snapshot), move |action| {
+            RepositoryPane::new(Arc::clone(snapshot), tab, move |action| {
                 let _ = requests.try_send(Request::Repository {
                     folder: workspace.clone(),
                     intent: RepositoryIntent::Action(action),
@@ -1204,6 +1204,29 @@ impl WorkspacesView {
             })
         });
         self.repository = Some((folder.clone(), pane));
+    }
+
+    /// Opens the Repository overlay on `tab`, or shows `tab` in it.
+    pub(super) fn open_repository(
+        &mut self,
+        folder: &DesktopWorkspace,
+        tab: RepositoryTab,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((current, pane)) = &self.repository
+            && current == folder
+        {
+            pane.update(cx, |pane, cx| pane.select_tab(tab, cx));
+            return;
+        }
+        self.repository_tab = tab;
+        self.request(
+            Request::Repository {
+                folder: folder.clone(),
+                intent: RepositoryIntent::Open,
+            },
+            cx,
+        );
     }
 
     fn sync_files(&mut self, cx: &mut Context<Self>) {

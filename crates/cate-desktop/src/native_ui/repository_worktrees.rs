@@ -676,6 +676,62 @@ impl WorktreeView {
             .child(list)
     }
 
+    /// The Repository overlay's Pull Requests view: the pull request
+    /// checkout (Open Pull Request, then its form) and its status.
+    pub(super) fn pull_requests(
+        &self,
+        pull_request_url: Option<&Entity<InputState>>,
+        cx: &Context<RepositoryPane>,
+    ) -> Div {
+        let present = self
+            .inventory
+            .as_ref()
+            .is_some_and(|inventory| inventory.repository_present);
+        div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
+                    .when(
+                        self.captured_head.is_none() && self.pull_request.is_none(),
+                        |bar| {
+                            bar.child(bind_button_action(
+                                Button::new("repository-open-pull-request")
+                                    .label("Open Pull Request")
+                                    .disabled(self.busy || self.confirming_checkout() || !present),
+                                cx,
+                                |view, _, cx| {
+                                    (view.on_action)(RepositoryAction::PreparePullRequestCheckout);
+                                    cx.stop_propagation();
+                                },
+                            ))
+                        },
+                    )
+                    .when_some(self.status.as_ref(), |bar, status| {
+                        bar.child(
+                            div()
+                                .id("repository-worktree-status")
+                                .role(Role::Label)
+                                .aria_value(status.clone())
+                                .min_w_0()
+                                .text_sm()
+                                .child(status.clone()),
+                        )
+                    }),
+            )
+            .when_some(self.pull_request.as_ref(), |pane, form| {
+                pane.child(self.pull_request_form(form, pull_request_url, cx))
+            })
+    }
+
     fn pull_request_form(
         &self,
         form: &PullRequestForm,

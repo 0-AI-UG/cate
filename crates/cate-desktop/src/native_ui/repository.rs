@@ -486,9 +486,18 @@ pub(super) enum RepositoryAction {
     Retry,
 }
 
+/// The Repository overlay's views (legacy `RepositoryTab`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum RepositoryTab {
+    #[default]
+    SourceControl,
+    PullRequests,
+}
+
 pub(super) struct RepositoryPane {
     snapshot: Arc<RepositorySnapshot>,
     on_action: Box<dyn Fn(RepositoryAction)>,
+    tab: RepositoryTab,
     diff_views: BTreeMap<FilePath, [Option<RepositoryDiffView>; 2]>,
     diff_scroll: ScrollHandle,
     diff_mode: DiffMode,
@@ -538,13 +547,20 @@ impl DiffContext {
 }
 
 impl RepositoryPane {
+    /// The pane on `tab`. Pull Requests holds the pull request checkout,
+    /// which the worktree inventory backs, so it asks for that inventory.
     pub fn new(
         snapshot: Arc<RepositorySnapshot>,
+        tab: RepositoryTab,
         on_action: impl Fn(RepositoryAction) + 'static,
     ) -> Self {
+        if tab == RepositoryTab::PullRequests {
+            on_action(RepositoryAction::Worktrees);
+        }
         Self {
             snapshot,
             on_action: Box::new(on_action),
+            tab,
             diff_views: BTreeMap::new(),
             diff_scroll: ScrollHandle::new(),
             diff_mode: DiffMode::Split,
@@ -556,6 +572,62 @@ impl RepositoryPane {
             commit_input: None,
             branch_input: None,
         }
+    }
+
+    /// Shows `tab`, asking for what it lists.
+    pub fn select_tab(&mut self, tab: RepositoryTab, cx: &mut Context<Self>) {
+        if self.tab == tab {
+            return;
+        }
+        self.tab = tab;
+        (self.on_action)(match tab {
+            RepositoryTab::SourceControl => RepositoryAction::CompareCombined,
+            RepositoryTab::PullRequests => RepositoryAction::Worktrees,
+        });
+        cx.notify();
+    }
+
+    /// The view tabs (legacy "Repository views"): Source Control shows the
+    /// changes, Pull Requests the pull request checkout.
+    fn tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let tab = |id: &'static str, label: &'static str, glyph: Glyph, target: RepositoryTab| {
+            bind_button_action(
+                Button::new(id)
+                    .ghost()
+                    .icon(design::icon(glyph))
+                    .label(label)
+                    .selected(self.tab == target),
+                cx,
+                move |view: &mut Self, _, cx| {
+                    cx.stop_propagation();
+                    view.select_tab(target, cx);
+                },
+            )
+        };
+        div()
+            .id("repository-views")
+            .role(Role::Group)
+            .aria_label("Repository views")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .pb_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(tab(
+                "repository-tab-changes",
+                "Source Control",
+                Glyph::GitBranch,
+                RepositoryTab::SourceControl,
+            ))
+            .child(tab(
+                "repository-tab-pull-requests",
+                "Pull Requests",
+                Glyph::GitPullRequest,
+                RepositoryTab::PullRequests,
+            ))
     }
 
     pub fn update_snapshot(&mut self, snapshot: Arc<RepositorySnapshot>, cx: &mut Context<Self>) {
@@ -2533,6 +2605,27 @@ impl Render for RepositoryPane {
             .as_ref()
             .or(self.snapshot.refresh_error.as_ref())
             .cloned();
+        let tabs = self.tabs(cx);
+        if self.tab == RepositoryTab::PullRequests {
+            let worktrees = match &self.snapshot.sources {
+                Some(RepositorySources::Worktrees(worktrees)) => Some(worktrees),
+                _ => None,
+            };
+            return div()
+                .size_full()
+                .min_h_0()
+                .bg(background)
+                .text_color(foreground)
+                .flex()
+                .flex_col()
+                .child(tabs)
+                .children(
+                    worktrees.map(|worktrees| {
+                        worktrees.pull_requests(self.pull_request_url.as_ref(), cx)
+                    }),
+                )
+                .into_any_element();
+        }
         let body = if let Some(RepositorySources::Worktrees(worktrees)) = &self.snapshot.sources {
             worktrees
                 .render(
@@ -2551,6 +2644,7 @@ impl Render for RepositoryPane {
             .text_color(foreground)
             .flex()
             .flex_col()
+            .child(tabs)
             .child(toolbar)
             .when_some(self.commit_form(cx), |pane, form| pane.child(form))
             .when_some(self.branch_form(cx), |pane, form| pane.child(form))
@@ -2582,6 +2676,7 @@ impl Render for RepositoryPane {
                 )
             })
             .child(body)
+            .into_any_element()
     }
 }
 
@@ -2672,6 +2767,22 @@ fn diff_message(message: &str, muted: Hsla) -> AnyElement {
 mod tests {
     use super::*;
     use cate_protocol::repository_rpc::DiffSide;
+
+    #[test]
+    fn pull_requests_tab_asks_for_the_checkout_inventory() {
+        use std::{cell::RefCell, rc::Rc};
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        for tab in [RepositoryTab::SourceControl, RepositoryTab::PullRequests] {
+            let received = Rc::clone(&actions);
+            let pane = RepositoryPane::new(Arc::default(), tab, move |action| {
+                received
+                    .borrow_mut()
+                    .push(matches!(action, RepositoryAction::Worktrees));
+            });
+            assert_eq!(pane.tab, tab);
+        }
+        assert_eq!(*actions.borrow(), [true]);
+    }
 
     #[test]
     fn changed_file_badges_leave_plain_working_edits_to_the_name() {
@@ -2820,12 +2931,16 @@ mod tests {
         };
         let actions = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&actions);
-        let mut pane = RepositoryPane::new(Arc::new(snapshot.clone()), move |action| {
-            let RepositoryAction::ApplyIndexEdit(plan) = action else {
-                panic!("unexpected repository action");
-            };
-            received.borrow_mut().push(plan);
-        });
+        let mut pane = RepositoryPane::new(
+            Arc::new(snapshot.clone()),
+            RepositoryTab::default(),
+            move |action| {
+                let RepositoryAction::ApplyIndexEdit(plan) = action else {
+                    panic!("unexpected repository action");
+                };
+                received.borrow_mut().push(plan);
+            },
+        );
         pane.apply_index_edit(&plan);
         assert!(Arc::ptr_eq(&actions.borrow_mut().pop().unwrap(), &plan));
         Arc::make_mut(&mut pane.snapshot).ignore_whitespace = true;
