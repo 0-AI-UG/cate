@@ -14,7 +14,7 @@ await_text() {
 
 {
     run_browser goto "$origin" --tab 1
-    await_text "Browser upload controls"
+    wait_for_browser_navigation "Browser upload controls"
     case "$variant" in
         multi)
             printf 'one' > first.txt

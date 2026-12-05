@@ -7,6 +7,8 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 const ORIGIN: &str = include_str!(
     "../../../fixtures/browser-surface/launch/phase4_browser_upload_actions_origin.py"
 );
+const WAIT_FOR_NAVIGATION: &str =
+    include_str!("../../../fixtures/browser-surface/launch/phase4_wait_for_browser_navigation.sh");
 const CALLER: &str =
     include_str!("../../../fixtures/browser-surface/launch/phase4_browser_upload_actions.sh");
 
@@ -38,7 +40,7 @@ async fn mounted_upload(variant: &str, expected: &[Value]) {
     fs::write(
         &caller,
         format!(
-            "#!/bin/sh\ncli='{}'\norigin='http://127.0.0.1:{port}/'\nvariant='{variant}'\n{CALLER}",
+            "#!/bin/sh\ncli='{}'\norigin='http://127.0.0.1:{port}/'\nvariant='{variant}'\n{WAIT_FOR_NAVIGATION}\n{CALLER}",
             cli.replace('\'', "'\\''")
         ),
     )

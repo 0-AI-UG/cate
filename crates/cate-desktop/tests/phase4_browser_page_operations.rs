@@ -5,6 +5,8 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 const ORIGIN: &str =
     include_str!("../../../fixtures/browser-surface/launch/phase4_page_operation_origin.py");
+const WAIT_FOR_NAVIGATION: &str =
+    include_str!("../../../fixtures/browser-surface/launch/phase4_wait_for_browser_navigation.sh");
 const CALLER: &str =
     include_str!("../../../fixtures/browser-surface/launch/phase4_page_operation_cli.sh");
 
@@ -29,7 +31,7 @@ async fn run_mounted_page_operations(mode: &str) {
     fs::write(
         &caller,
         format!(
-            "#!/bin/sh\ncli='{}'\norigin='http://127.0.0.1:{port}/controls'\nmode={mode}\n{CALLER}",
+            "#!/bin/sh\ncli='{}'\norigin='http://127.0.0.1:{port}/controls'\nmode={mode}\n{WAIT_FOR_NAVIGATION}\n{CALLER}",
             cli.replace('\'', "'\\''"),
         ),
     )

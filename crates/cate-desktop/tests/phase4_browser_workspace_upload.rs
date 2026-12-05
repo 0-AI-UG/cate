@@ -7,6 +7,8 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 const PRIVATE_ORIGIN: &str =
     include_str!("../../../fixtures/browser-surface/launch/phase4_workspace_upload_origin.py");
 const FILE_NAME: &str = "browser-upload-fixture.txt";
+const WAIT_FOR_NAVIGATION: &str =
+    include_str!("../../../fixtures/browser-surface/launch/phase4_wait_for_browser_navigation.sh");
 const CALLER: &str = r#"
 set -eu
 if [ "${1:-}" != browser ] || [ "${2:-}" != snapshot ]; then
@@ -21,7 +23,7 @@ run_browser() {
 {
     /bin/cp "$root/$file" "$file"
     run_browser goto "$origin" --tab 1
-    run_browser wait --text "Submit attachment" --timeout 8000
+    wait_for_browser_navigation "Submit attachment"
     run_browser upload --name Attachment --exact "./$file"
     run_browser wait --text "$file" --timeout 8000
     run_browser click --role button --name "Submit attachment" --exact
@@ -64,7 +66,7 @@ async fn mounted_browser_upload_sends_the_exact_workspace_file() {
     fs::write(
         &caller,
         format!(
-            "#!/bin/sh\ncli='{}'\norigin='http://127.0.0.1:{port}/upload'\n{CALLER}",
+            "#!/bin/sh\ncli='{}'\norigin='http://127.0.0.1:{port}/upload'\n{WAIT_FOR_NAVIGATION}\n{CALLER}",
             cli.replace('\'', "'\\''")
         ),
     )
