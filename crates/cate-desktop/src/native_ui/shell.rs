@@ -17,7 +17,7 @@ use super::{
     repository_session::RepositoryScreen,
     skill_catalog::SkillCatalogIntent,
     skill_sources::SkillSourcesIntent,
-    worker::{FilesIntent, Request, SavedWorkspaceAction},
+    worker::{Request, SavedWorkspaceAction},
     workspace_label,
     workspace_power::PowerIntent,
     workspace_settings::{SettingsViewer, WorkspaceSettingsIntent},
@@ -899,25 +899,6 @@ impl WorkspacesView {
         self.settings_search = Some(search);
     }
 
-    /// Shows the Files view: back to the tree from an open file, else opened
-    /// (a canvas Files panel gives it back).
-    fn files_view_intent(&self) -> FilesIntent {
-        let super::Screen::Workspace { files, .. } = &self.snapshot.screen else {
-            return FilesIntent::Open;
-        };
-        let file_open = matches!(
-            files,
-            super::files_session::FilesScreen::Editor(..)
-                | super::files_session::FilesScreen::Image(_)
-                | super::files_session::FilesScreen::Pdf(_)
-        );
-        if self.files_mount.is_none() && file_open {
-            FilesIntent::Browse
-        } else {
-            FilesIntent::Open
-        }
-    }
-
     pub(super) fn run_palette_entry(
         &mut self,
         entry: palette::Entry,
@@ -1010,16 +991,14 @@ impl WorkspacesView {
                 ShellCommand::App(_) | ShellCommand::Panel { .. } => {
                     window.dispatch_action(palette::command_action(command), cx)
                 }
-                ShellCommand::FindInFiles => match &self.files {
-                    Some((current, pane)) if *current == folder && self.files_mount.is_none() => {
-                        pane.update(cx, |pane, cx| pane.focus_search(cx));
+                ShellCommand::FindInFiles => {
+                    self.show_canvas(&folder, cx);
+                    if let Some((current, canvas)) = &self.canvas
+                        && *current == folder
+                    {
+                        canvas.update(cx, |canvas, cx| canvas.find_in_files(window, cx));
                     }
-                    _ => {
-                        self.find_in_files = self.files_mount.is_none();
-                        let intent = self.files_view_intent();
-                        self.request(Request::Files { folder, intent }, cx);
-                    }
-                },
+                }
             },
             Entry::NewTerminal { worktree, .. } => {
                 self.show_canvas(&folder, cx);
@@ -1060,7 +1039,7 @@ impl WorkspacesView {
         let files_available = !matches!(files, FilesScreen::Unavailable);
         let mut sections = palette::sections(
             palette::Views {
-                files: self.files_mount.is_none() && files_available,
+                files: files_available,
                 repository: !matches!(repository, RepositoryScreen::Unavailable),
             },
             folder,

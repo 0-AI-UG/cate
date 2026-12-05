@@ -161,6 +161,8 @@ pub(super) struct WorkspaceCanvas {
     terminal_open_focus: Option<PanelId>,
     /// A Files panel the user just opened, given the Files tree once it lands.
     files_open_browse: Option<PanelId>,
+    /// Find in Files or the Search toggle waits for the panel's tree to mount.
+    files_search_pending: bool,
     terminal_find: Option<TerminalFindInput>,
     terminal_pointers: BTreeMap<PanelId, Pointer>,
     terminal_selection: Option<Selection>,
@@ -278,6 +280,7 @@ impl WorkspaceCanvas {
             terminal_reveal: document.reveal_terminal.clone().map(|panel| (panel, false)),
             terminal_open_focus: None,
             files_open_browse: None,
+            files_search_pending: false,
             terminal_find: None,
             terminal_pointers: BTreeMap::new(),
             terminal_selection: None,

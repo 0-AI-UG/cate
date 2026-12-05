@@ -917,6 +917,10 @@ impl FilesPane {
         cx.notify();
     }
 
+    pub fn view(&self) -> FilesView {
+        self.view
+    }
+
     /// Switches between the explorer and Search, as the panel's sidebar
     /// toggles do; the shown search ends with the view.
     pub fn set_view(&mut self, view: FilesView, cx: &mut Context<Self>) {
