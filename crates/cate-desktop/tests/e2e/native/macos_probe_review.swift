@@ -533,20 +533,15 @@ extension MacOSProbeInput {
         try await pickMenuItem(source, from: "Select source terminal", app: app, pid: pid, until: deadline)
     }
 
-    /// Closes the Review panel through the panel chrome around its toolbar.
+    /// Closes the Review panel from its own tab.
     private static func closeReviewPanel(app: AXUIElement, pid: Int32,
                                          until deadline: ContinuousClock.Instant) async throws {
-        let toolbar = try await desktopControl("Review actions", role: kAXToolbarRole, app: app, pid: pid,
-                                               until: deadline, activate: true)
-        var node = ownedElement(toolbar.element, kAXParentAttribute, pid: pid)
-        while let current = node, !CFEqual(current, toolbar.window) {
-            if let close = try unique(in: current, pid: pid, role: kAXButtonRole, label: "Close panel") {
-                try press(close, until: deadline, name: "Close panel")
-                return
-            }
-            node = ownedElement(current, kAXParentAttribute, pid: pid)
+        let tab = try await desktopControl("Review", role: kAXRadioButtonRole, app: app, pid: pid,
+                                           until: deadline, activate: true)
+        guard let close = try unique(in: tab.element, pid: pid, role: kAXButtonRole, label: "Close panel") else {
+            throw ProbeError("the Review tab exposed no Close panel control")
         }
-        throw ProbeError("the Review panel exposed no Close panel control")
+        try press(close, until: deadline, name: "Close Review panel")
     }
 
     /// Buttons labelled `label` in the focused window, in tree order.
