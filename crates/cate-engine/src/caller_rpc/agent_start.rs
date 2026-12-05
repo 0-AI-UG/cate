@@ -326,7 +326,7 @@ fn resolve_canvas(document: &Document, selector: &str) -> Result<CanvasId, Comma
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{Batch, CanvasNode, Dock, Placement};
+    use cate_model::{Batch, Dock, Placement};
 
     fn terminal(title: &str) -> Panel {
         Panel {
@@ -459,14 +459,13 @@ mod tests {
         else {
             panic!("agent panel is not on the canvas");
         };
+        let placed_node = &next.canvases[&canvas].nodes[&node];
+        assert_eq!(placed_node.rect, rect(2564.0, 100.0));
         assert_eq!(
-            next.canvases[&canvas].nodes[&node],
-            CanvasNode {
-                rect: rect(2564.0, 100.0),
-                dock: Dock::Stack {
-                    id: DockId::new("agent-7-stack").unwrap(),
-                    panels: vec![id],
-                },
+            placed_node.dock,
+            Dock::Stack {
+                id: DockId::new("agent-7-stack").unwrap(),
+                panels: vec![id],
             }
         );
         assert!(
