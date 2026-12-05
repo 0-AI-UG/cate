@@ -62,20 +62,40 @@ extension MacOSProbeInput {
         }
 
         func capturePage(_ page: Int, filename: String) async throws {
-            let label = "Page \(page)"
-            func observation() throws -> (id: UInt32, window: AXUIElement, label: AXUIElement)? {
+            func observation() throws -> (id: UInt32, window: AXUIElement, rows: Set<String>)? {
                 let ids = ownedWindowIDs(pid: pid)
                 let windows = elements(app, kAXWindowsAttribute)
                 guard ids.count == 1, let id = ids.first,
                       windows.count == 1, let window = windows.first, owns(window, pid: pid),
                       attribute(window, kAXRoleAttribute) as? String == kAXWindowRole,
                       (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
-                      let element = try unique(in: window, pid: pid, role: kAXStaticTextRole,
-                                               label: label, nodeBudget: 1024) else { return nil }
-                return (id, window, element)
+                      let listing = try unique(in: window, pid: pid, role: kAXGroupRole,
+                                               label: "Drop files into current folder", nodeBudget: 1024) else { return nil }
+                let next = try unique(in: window, pid: pid, role: kAXButtonRole,
+                                      label: "Next Page", nodeBudget: 1024)
+                guard (next != nil) == (page == 1) else { return nil }
+                var pending = [listing]
+                var visited: [AXUIElement] = []
+                var rows = Set<String>()
+                while let element = pending.popLast() {
+                    guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) }) else { continue }
+                    guard visited.count < 1024 else { throw ProbeError("the paginated tree exceeded its probe budget") }
+                    visited.append(element)
+                    if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole {
+                        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+                            if let text = attribute(element, key) as? String, text.hasPrefix("fixture-paging-") {
+                                rows.insert(text)
+                            }
+                        }
+                    }
+                    pending.append(contentsOf: elements(element, kAXChildrenAttribute))
+                }
+                // The first page has many rows. After an optional insertion, at most two remain on the last page.
+                guard page == 1 ? rows.count > 2 : (1...2).contains(rows.count) else { return nil }
+                return (id, window, rows)
             }
             let shown = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
-                                          failure: "the owned Cate window did not expose \(label)") {
+                                          failure: "the owned Cate window did not show the expected rows from page \(page)") {
                 try observation()
             }
             try await MacOSWindowProbe.capture(
@@ -84,10 +104,10 @@ extension MacOSProbeInput {
                 expectedLabels: [], windowID: shown.id
             )
             guard let current = try observation(), current.id == shown.id,
-                  CFEqual(current.window, shown.window), CFEqual(current.label, shown.label) else {
-                throw ProbeError("the owned pagination label changed during capture")
+                  CFEqual(current.window, shown.window), current.rows == shown.rows else {
+                throw ProbeError("the owned pagination rows changed during capture")
             }
-            trace("verified exact Accessibility label \(label) with \(filename)")
+            trace("verified \(shown.rows.count) mounted fixture rows on page \(page) with \(filename)")
         }
 
         do {
@@ -158,7 +178,7 @@ extension MacOSProbeInput {
         trace("the directory showed the external entry after the old pages disappeared")
         // Capturing the owned window can succeed while Cate is inactive.
         try await pressDesktopControl(
-            "Reveal Canvas", app: app, pid: pid,
+            "Reveal Fixture Canvas", app: app, pid: pid,
             until: clock.now.advanced(by: .seconds(6)), activate: true
         )
     }
@@ -373,7 +393,7 @@ extension MacOSProbeInput {
                 throw ProbeError("a 5000-file tree left too many rows mounted during keyboard reveal or rename")
             }
             trace("keyboard reveal and the offscreen rename kept a bounded Files viewport")
-            try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Reveal Fixture Canvas", app: app, pid: pid, until: deadline)
             return
         }
 

@@ -407,7 +407,9 @@ extension MacOSProbeInput {
         try await pressDesktopControl("Close Preview", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Preview", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         trace("verified the saved Markdown preview appeared by default and closed locally")
-        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
+        // The capture and preview check can finish as the owned window loses focus.
+        try await pressDesktopControl("Reveal Fixture Canvas", app: app, pid: pid,
+                                      until: ContinuousClock().now.advanced(by: .seconds(6)), activate: true)
     }
 }
 
