@@ -6,8 +6,8 @@ use gpui_kit::{Context, KeyDownEvent, Keystroke, Window};
 impl WorkspaceCanvas {
     fn can_use_layout_history(&self, direction: LayoutHistoryDirection) -> bool {
         self.layout
-                .as_ref()
-                .is_some_and(|layout| layout.allows(direction))
+            .as_ref()
+            .is_some_and(|layout| layout.allows(direction))
     }
 
     pub(super) fn use_layout_history(

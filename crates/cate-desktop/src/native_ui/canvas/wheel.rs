@@ -173,7 +173,7 @@ impl WorkspaceCanvas {
         viewport
             .projected_node_rects(canvas, |_| None)
             .filter_map(|(id, _, layout)| {
-                let rect = self.node_scene_rect(id, viewport, layout, width, height)?;
+                let rect = super::scene_rect(viewport, layout, width, height)?;
                 (at.x >= rect.x
                     && at.x <= rect.x + rect.width
                     && at.y >= rect.y

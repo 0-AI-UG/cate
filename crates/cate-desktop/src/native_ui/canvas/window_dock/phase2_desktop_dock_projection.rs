@@ -1,7 +1,7 @@
-use super::{
-    CanvasViewport, Dock, DockId, NodeId, PanelId, Rect, node_scene_rect, window_stack_frames,
-};
-use cate_model::{Axis, Point, canvas::dock_frames};
+use super::{Dock, DockId, NodeId, PanelId, Rect, window_stack_frames};
+use crate::native_ui::canvas::scene_rect;
+use cate_desktop::CanvasViewport;
+use cate_model::{Axis, Point};
 
 #[test]
 #[ignore = "gap: workspace-document-detached-canvas-dock-target"]
@@ -148,57 +148,6 @@ fn split_dock() -> Dock {
 }
 
 #[test]
-fn maximizing_a_split_canvas_node_keeps_both_leaves_and_restores_its_original_frame() {
-    let active = NodeId::new("active").unwrap();
-    let other = NodeId::new("other").unwrap();
-    let panel_a = PanelId::new("terminal-a").unwrap();
-    let panel_b = PanelId::new("terminal-b").unwrap();
-    let dock = split_dock();
-    let original = dock.clone();
-    let width = 1400.0;
-    let height = 850.0;
-    let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 0.65, width, height).unwrap();
-    let bounds = Rect {
-        x: 1000.0,
-        y: 100.0,
-        width: 640.0,
-        height: 400.0,
-    };
-    let other_bounds = Rect { x: 300.0, ..bounds };
-    let initial = node_scene_rect(None, &active, viewport, bounds, width, height).unwrap();
-    let other_initial =
-        node_scene_rect(None, &other, viewport, other_bounds, width, height).unwrap();
-    assert!(initial.width < width);
-
-    let max = node_scene_rect(Some(&active), &active, viewport, bounds, width, height).unwrap();
-    assert_eq!(
-        max,
-        Rect {
-            x: 0.0,
-            y: 0.0,
-            width,
-            height
-        }
-    );
-    assert!(
-        node_scene_rect(Some(&active), &other, viewport, other_bounds, width, height).is_none()
-    );
-    let maximized_leaves = dock_frames(&dock, max).stacks;
-    assert_eq!(maximized_leaves.len(), 2);
-    assert_eq!(maximized_leaves[0].panels, [panel_a]);
-    assert_eq!(maximized_leaves[1].panels, [panel_b]);
-    assert_eq!(dock, original);
-
-    let restored = node_scene_rect(None, &active, viewport, bounds, width, height).unwrap();
-    assert_eq!(restored, initial);
-    assert_eq!(
-        node_scene_rect(None, &other, viewport, other_bounds, width, height),
-        Some(other_initial)
-    );
-    assert_eq!(dock_frames(&dock, restored).stacks.len(), 2);
-}
-
-#[test]
 fn main_dock_maximize_and_restore_only_change_the_requesting_clients_frames() {
     let dock = split_dock();
     let original = dock.clone();
@@ -279,7 +228,7 @@ fn one_hundred_editors_and_a_terminal_keep_exact_visible_docks_through_120_zoom_
         let projected: BTreeMap<_, _> = viewport
             .projected_node_rects(&canvas, |_| None)
             .map(|(id, node, rect)| {
-                let frame = node_scene_rect(None, id, viewport, rect, width, height)
+                let frame = scene_rect(viewport, rect, width, height)
                     .expect("an on-screen node must retain a frame");
                 let dock = window_stack_frames(&node.dock, frame, None, None);
                 assert_eq!(dock.stacks.len(), 1);
@@ -425,7 +374,7 @@ fn the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap(
         viewport
             .projected_node_rects(&canvas, |_| None)
             .filter_map(|(id, _, rect)| {
-                node_scene_rect(None, id, viewport, rect, width, 200.0).map(|_| id.as_str())
+                scene_rect(viewport, rect, width, 200.0).map(|_| id.as_str())
             })
             .collect::<Vec<_>>()
     };

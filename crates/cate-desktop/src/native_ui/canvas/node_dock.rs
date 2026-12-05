@@ -549,26 +549,10 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Maximize or restore, and Move into Dock, for a node's tab bar.
+    /// Move into Dock, the relation grip and Lock for a node's tab bar.
     fn node_controls(&self, node: &NodeId, dock: &Dock, cx: &Context<Self>) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
-        let maximized = self.dock_state.maximized_node.as_ref() == Some(node);
-        let mut controls = vec![
-            control_button(
-                format!("canvas-node-maximize-{}", node.as_str()),
-                if maximized { "Restore" } else { "Maximize" },
-                if maximized { "⤡" } else { "⤢" },
-                muted,
-            )
-            .on_click({
-                let node = node.clone();
-                cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.toggle_node_maximized(&node, cx);
-                })
-            })
-            .into_any_element(),
-        ];
+        let mut controls = Vec::new();
         let mut shown = Vec::new();
         self.active_panels(dock, &mut shown);
         if let Some(panel) = shown.first().map(|panel| (*panel).clone())

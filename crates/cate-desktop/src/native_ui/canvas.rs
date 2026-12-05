@@ -1488,10 +1488,11 @@ impl WorkspaceCanvas {
                     demanded_review.push(panel.clone());
                 }
             }
-            for (id, node, _) in projected.iter().copied().filter(|(id, _, rect)| {
-                self.node_scene_rect(id, viewport, *rect, width, height)
-                    .is_some()
-            }) {
+            for (id, node, _) in projected
+                .iter()
+                .copied()
+                .filter(|(_, _, rect)| scene_rect(viewport, *rect, width, height).is_some())
+            {
                 let selected = self.selection.contains(id);
                 for panel in self.shown_panels_of_kind(&node.dock, PanelKind::Browser) {
                     if self.browser_target(panel).is_some() {
@@ -1530,10 +1531,7 @@ impl WorkspaceCanvas {
                 .mounted_node_rects(canvas, preview, |id, _| {
                     kept.contains(id) || lingering.contains(id)
                 })
-                .filter(|(id, _, rect)| {
-                    self.node_scene_rect(id, viewport, *rect, width, height)
-                        .is_none()
-                })
+                .filter(|(_, _, rect)| scene_rect(viewport, *rect, width, height).is_none())
                 .map(|(_, node, _)| node)
                 .collect();
             for node in &offscreen {
@@ -1545,7 +1543,7 @@ impl WorkspaceCanvas {
             }
             self.prepare_browser_surfaces(demanded_browsers.iter(), window, cx);
             scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
-                let rect = self.node_scene_rect(id, viewport, layout_rect, width, height)?;
+                let rect = scene_rect(viewport, layout_rect, width, height)?;
                 let emphasis =
                     node_dock::NodeEmphasis::of(self.selection.contains(id), self.selection.len());
                 let mut titles = Vec::new();

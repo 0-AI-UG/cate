@@ -568,10 +568,7 @@ impl WorkspaceCanvas {
         screen: Rect,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        if self.editable_epoch().is_none()
-            || self.dock_state.maximized_node.is_some()
-            || self.node_locked(id)
-        {
+        if self.editable_epoch().is_none() || self.node_locked(id) {
             return Vec::new();
         }
         use ResizeEdge::*;

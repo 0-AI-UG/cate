@@ -5,10 +5,8 @@
 use super::{
     WorkspaceCanvas,
     node_dock::{DockOwner, NodeBodies, WINDOW_TAB_BAR, placeholder},
-    scene_rect,
 };
 use crate::native_ui::WORKSPACE_HEADER;
-use cate_desktop::CanvasViewport;
 use cate_model::{
     CanvasId, Dock, DockId, Document, NodeId, PanelId, PanelKind, Rect, WindowId,
     canvas::{DockFrames, dock_frames_with},
@@ -105,7 +103,6 @@ pub(super) struct DockState {
     pub canvas_area: RefCell<Option<AnyElement>>,
     pub canvas_visible: bool,
     pub maximized: Option<DockId>,
-    pub maximized_node: Option<NodeId>,
     pub shown_canvas: Option<CanvasId>,
     pub spring: Option<(DockId, PanelId, Task<()>)>,
     /// The tab whose title is being renamed in place.
@@ -175,26 +172,6 @@ fn size_of(bounds: Bounds<Pixels>) -> (f64, f64) {
         f64::from(bounds.size.width.as_f32()),
         f64::from(bounds.size.height.as_f32()),
     )
-}
-
-fn node_scene_rect(
-    maximized: Option<&NodeId>,
-    id: &NodeId,
-    viewport: CanvasViewport,
-    layout: Rect,
-    width: f64,
-    height: f64,
-) -> Option<Rect> {
-    match maximized {
-        Some(maximized) if maximized == id => Some(Rect {
-            x: 0.0,
-            y: 0.0,
-            width,
-            height,
-        }),
-        Some(_) => None,
-        None => scene_rect(viewport, layout, width, height),
-    }
 }
 
 fn window_stack_frames<'a>(
@@ -343,39 +320,13 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    pub(super) fn toggle_node_maximized(&mut self, node: &NodeId, cx: &mut Context<Self>) {
-        let maximized = &mut self.dock_state.maximized_node;
-        *maximized = (maximized.as_ref() != Some(node)).then(|| node.clone());
-        cx.notify();
-    }
-
     fn toggle_stack_maximized(&mut self, stack: &DockId, cx: &mut Context<Self>) {
         let maximized = &mut self.dock_state.maximized;
         *maximized = (maximized.as_ref() != Some(stack)).then(|| stack.clone());
         cx.notify();
     }
 
-    /// A node's drawn rectangle: the whole scene while it is maximized, and
-    /// nothing for the other nodes then.
-    pub(super) fn node_scene_rect(
-        &self,
-        id: &NodeId,
-        viewport: CanvasViewport,
-        layout: Rect,
-        width: f64,
-        height: f64,
-    ) -> Option<Rect> {
-        node_scene_rect(
-            self.dock_state.maximized_node.as_ref(),
-            id,
-            viewport,
-            layout,
-            width,
-            height,
-        )
-    }
-
-    /// Forgets maximized stacks and nodes that no longer exist.
+    /// Forgets a maximized stack that no longer exists.
     fn reconcile_maximized(&mut self) {
         if let Some(stack) = &self.dock_state.maximized
             && self
@@ -383,13 +334,6 @@ impl WorkspaceCanvas {
                 .is_none_or(|dock| find_stack(dock, stack).is_none())
         {
             self.dock_state.maximized = None;
-        }
-        if let Some(node) = &self.dock_state.maximized_node
-            && self
-                .canvas()
-                .is_none_or(|canvas| !canvas.nodes.contains_key(node))
-        {
-            self.dock_state.maximized_node = None;
         }
     }
 

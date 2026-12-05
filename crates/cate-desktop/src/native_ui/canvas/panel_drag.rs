@@ -251,7 +251,7 @@ impl WorkspaceCanvas {
         };
         let (width, height) = self.scene_dimensions(window);
         for (id, state, layout) in viewport.projected_node_rects(canvas, |_| None) {
-            let Some(rect) = self.node_scene_rect(id, viewport, layout, width, height) else {
+            let Some(rect) = super::scene_rect(viewport, layout, width, height) else {
                 continue;
             };
             let origin = Point {
