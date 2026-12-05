@@ -75,6 +75,16 @@ pub(super) async fn open_after_trust(
         })
         .await
         .unwrap();
+    // Legacy "Don't open": a declined workspace does not open.
+    if !trust {
+        let declined = snapshots
+            .wait_for(|state| !matches!(state.screen, Screen::Trust { .. } | Screen::Opening))
+            .await
+            .unwrap();
+        assert!(matches!(declined.screen, Screen::Welcome));
+        assert!(!declined.history.listed.contains(&workspace));
+        return request;
+    }
     let ready = snapshots
         .wait_for(|state| {
             matches!(
@@ -97,14 +107,7 @@ pub(super) async fn open_after_trust(
         unreachable!();
     };
     assert_eq!(folder, &workspace);
-    assert_eq!(
-        *status,
-        if trust {
-            TRUSTED_STATUS
-        } else {
-            "Restricted workspace"
-        }
-    );
+    assert_eq!(*status, TRUSTED_STATUS);
     assert!(connection_problem.is_none());
     assert!(ready.history.listed.contains(&workspace));
     request
@@ -167,11 +170,6 @@ async fn each_workspace_opens_only_after_the_matching_trust_question_is_answered
                 .await
                 .unwrap();
             let retired = open_after_trust(&requests, &mut snapshots, first, None, false).await;
-            requests.send(Request::Back).await.unwrap();
-            snapshots
-                .wait_for(|state| matches!(state.screen, Screen::Welcome))
-                .await
-                .unwrap();
             open_after_trust(&requests, &mut snapshots, second, Some(retired), true).await;
             requests.send(Request::Back).await.unwrap();
             snapshots

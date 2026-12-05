@@ -447,6 +447,16 @@ pub(super) fn read_ssh_release_catalog(
     Ok(catalog)
 }
 
+/// `CATE_DESKTOP_SAME_NETWORK_BIND`: the address and port a development or
+/// test run binds for Nearby only instead of this machine's local network
+/// address.
+pub(super) fn same_network_bind() -> Option<std::net::SocketAddr> {
+    env::var("CATE_DESKTOP_SAME_NETWORK_BIND")
+        .ok()?
+        .parse()
+        .ok()
+}
+
 pub(super) fn optional_path(key: &str) -> io::Result<Option<PathBuf>> {
     let Some(path) = env::var_os(key).map(PathBuf::from) else {
         return Ok(None);

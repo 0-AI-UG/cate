@@ -55,7 +55,7 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                 requests
                     .send(Request::AnswerTrust {
                         request,
-                        trusted: false,
+                        trusted: true,
                     })
                     .await
                     .unwrap();

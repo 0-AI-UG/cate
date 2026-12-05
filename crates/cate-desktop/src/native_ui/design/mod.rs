@@ -43,8 +43,6 @@ pub(super) mod metrics {
     pub const TEXT_TITLE: f32 = 13.5;
     /// Welcome tagline.
     pub const TEXT_LG: f32 = 15.0;
-    /// Sidebar workspace header.
-    pub const TEXT_XL: f32 = 18.0;
     /// Terminal and code text.
     pub const TEXT_MONO: f32 = 12.0;
     /// Header bars beside the window controls (`.app-header-bar`).

@@ -153,7 +153,7 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
                 *request
             };
             eprintln!("received trust prompt");
-            requests.send(Request::AnswerTrust { request, trusted: false }).await.unwrap();
+            requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
             {
                 let state = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace { folder, document: Some(_), .. } if *folder == location)).await.unwrap();
                 assert_eq!(state.history.listed, std::slice::from_ref(&location));

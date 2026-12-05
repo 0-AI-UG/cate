@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_ui::workspace_share::Access;
 use cate_desktop::{DeviceIdentity, join_direct_workspace, parse_direct_invitation};
 use cate_protocol::{Message, Reply, RpcMethod, pairing::format_direct_device_key, runtime_rpc};
 use cate_test_support::TestRun;
@@ -62,7 +63,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             requests
                 .send(Request::AnswerTrust {
                     request,
-                    trusted: false,
+                    trusted: true,
                 })
                 .await
                 .unwrap();
@@ -84,33 +85,28 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             let policy = off.network.as_ref().unwrap();
             assert_eq!(policy.mode, runtime_rpc::DirectNetworkMode::Off);
             assert!(policy.bound.is_none());
-            send(ShareIntent::ChangeNetwork {
+            assert_eq!(off.current(), Some(Access::HostOnly));
+            // Anywhere has no native backend: choosing it fails visibly.
+            send(ShareIntent::Choose {
                 scope: off.scope.clone(),
-                bind: Some(direct_address.to_string()),
+                access: Access::Anywhere,
+                bind: None,
             }).await.unwrap();
-            let shown = wait_share(&mut snapshots, |share| {
-                share.open
-                    && share
-                        .access
-                        .as_ref()
-                        .is_some_and(|access| access.can_manage)
-            })
-            .await;
+            wait_share(&mut snapshots, |share| share.error.is_some()).await;
+            // With access off, Create Invite turns on Nearby only first.
+            send(ShareIntent::CreateInvite {
+                scope: off.scope.clone(),
+                bind: Some(direct_address),
+            }).await.unwrap();
+            let shown = wait_share(&mut snapshots, |share| share.code.is_some()).await;
             let network = shown.network.as_ref().unwrap();
             assert_eq!(network.bound, Some(direct_address));
             assert_eq!(network.mode, runtime_rpc::DirectNetworkMode::Direct { bind: direct_address });
-            assert!(shown.access.as_ref().unwrap().approved_devices.is_empty());
+            assert_eq!(shown.current(), Some(Access::Nearby));
+            assert!(shown.error.is_none());
             let scope = shown.scope.clone();
-            let (copy, received) = tokio::sync::oneshot::channel();
-            send(ShareIntent::Issue {
-                scope: scope.clone(),
-                advertised: String::new(),
-                copy,
-            })
-            .await
-            .unwrap();
-            let code = received.await.unwrap();
-            let invitation = parse_direct_invitation(&code.code).unwrap();
+            let first = shown.code.clone().unwrap();
+            let invitation = parse_direct_invitation(first.code.as_str()).unwrap();
             let address = invitation.direct;
             let host_key = invitation.runtime_key;
             let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -160,16 +156,22 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                 panic!("the Direct workspace must refuse a fixture identity absent from the Share roster");
             };
             assert_ne!(refusal.kind(), io::ErrorKind::TimedOut, "the fixture should actively refuse the unpaired identity");
-            let (copy, received) = tokio::sync::oneshot::channel();
-            send(ShareIntent::Issue {
+            // New code: the used code goes and the next one is confirmed again.
+            send(ShareIntent::NewCode { scope: scope.clone() }).await.unwrap();
+            wait_share(&mut snapshots, |share| share.code.is_none()).await;
+            send(ShareIntent::CreateInvite {
                 scope: scope.clone(),
-                advertised: String::new(),
-                copy,
+                bind: None,
             })
             .await
             .unwrap();
-            let replacement = received.await.unwrap();
-            assert_ne!(replacement.id, code.id);
+            let replacement = wait_share(&mut snapshots, |share| {
+                share.code.as_ref().is_some_and(|code| code.id != first.id)
+            })
+            .await
+            .code
+            .clone()
+            .unwrap();
             wait_share(&mut snapshots, |share| {
                 share
                     .access
@@ -177,16 +179,13 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                     .is_some_and(|status| status.pending_invitation_id == Some(replacement.id))
             })
             .await;
-            send(ShareIntent::CancelInvitation {
-                scope: scope.clone(),
-                id: replacement.id,
-            })
-            .await
-            .unwrap();
+            // New code ends a pending code too.
+            send(ShareIntent::NewCode { scope: scope.clone() }).await.unwrap();
             wait_share(&mut snapshots, |share| {
-                share.access.as_ref().is_some_and(|status| {
-                    status.pending_invitation_id.is_none() && status.approved_devices.contains(&key)
-                })
+                share.code.is_none()
+                    && share.access.as_ref().is_some_and(|status| {
+                        status.pending_invitation_id.is_none() && status.approved_devices.contains(&key)
+                    })
             })
             .await;
             output
@@ -202,17 +201,17 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                     reply: Reply::Ok(_)
                 }))
             ));
-            send(ShareIntent::AskRevoke {
+            send(ShareIntent::AskRemove {
                 scope: scope.clone(),
                 key: key.clone(),
             })
             .await
             .unwrap();
             wait_share(&mut snapshots, |share| {
-                share.confirming.as_ref() == Some(&key)
+                share.removing.as_ref() == Some(&key)
             })
             .await;
-            send(ShareIntent::ConfirmRevoke {
+            send(ShareIntent::ConfirmRemove {
                 scope: scope.clone(),
                 key: key.clone(),
                 confirmed: false,
@@ -220,24 +219,24 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             .await
             .unwrap();
             wait_share(&mut snapshots, |share| {
-                share.confirming.is_none()
+                share.removing.is_none()
                     && share
                         .access
                         .as_ref()
                         .is_some_and(|status| status.approved_devices.contains(&key))
             })
             .await;
-            send(ShareIntent::AskRevoke {
+            send(ShareIntent::AskRemove {
                 scope: scope.clone(),
                 key: key.clone(),
             })
             .await
             .unwrap();
             wait_share(&mut snapshots, |share| {
-                share.confirming.as_ref() == Some(&key)
+                share.removing.as_ref() == Some(&key)
             })
             .await;
-            send(ShareIntent::ConfirmRevoke {
+            send(ShareIntent::ConfirmRemove {
                 scope: scope.clone(),
                 key: key.clone(),
                 confirmed: true,
@@ -262,22 +261,29 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             wait_share(&mut snapshots, |share| !share.open).await;
             send(ShareIntent::Toggle).await.unwrap();
             let reopened = wait_share(&mut snapshots, |share| share.open && share.access.is_some()).await;
-            let (copy, obsolete) = tokio::sync::oneshot::channel();
-            send(ShareIntent::Issue {
-                scope,
-                advertised: String::new(),
-                copy,
-            })
-            .await
-            .unwrap();
-            assert!(obsolete.await.is_err());
-            send(ShareIntent::ChangeNetwork {
-                scope: reopened.scope.clone(),
-                bind: None,
-            }).await.unwrap();
-            wait_share(&mut snapshots, |share| {
+            // The closed dialog's scope creates nothing.
+            send(ShareIntent::CreateInvite { scope, bind: None }).await.unwrap();
+            // Narrower access asks first; Cancel keeps it.
+            for confirmed in [false, true] {
+                send(ShareIntent::Choose {
+                    scope: reopened.scope.clone(),
+                    access: Access::HostOnly,
+                    bind: None,
+                }).await.unwrap();
+                wait_share(&mut snapshots, |share| share.narrowing == Some(Access::HostOnly)).await;
+                send(ShareIntent::ConfirmNarrowing {
+                    scope: reopened.scope.clone(),
+                    confirmed,
+                }).await.unwrap();
+                let answered = wait_share(&mut snapshots, |share| share.narrowing.is_none()).await;
+                if !confirmed {
+                    assert_eq!(answered.current(), Some(Access::Nearby));
+                }
+            }
+            let closed = wait_share(&mut snapshots, |share| {
                 share.network.as_ref().is_some_and(|network| network.mode == runtime_rpc::DirectNetworkMode::Off && network.bound.is_none())
             }).await;
+            assert!(closed.code.is_none());
             snapshots.wait_for(|snapshot| matches!(
                 &snapshot.screen,
                 Screen::Workspace { runtime_stop: Some(stop), .. } if **stop == RuntimeStopControl::Ready

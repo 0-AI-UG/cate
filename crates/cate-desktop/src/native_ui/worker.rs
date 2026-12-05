@@ -1715,7 +1715,12 @@ impl Owner {
                         if displayed.as_ref().is_some_and(|(id, _)| *id == request)
                             && let Some((_, prompt)) = displayed.take()
                         {
-                            opening.answer_trust(prompt, trusted)?;
+                            // Legacy "Don't open": declining is not
+                            // remembered; the workspace just does not open.
+                            if !trusted {
+                                return Ok(None);
+                            }
+                            opening.answer_trust(prompt, true)?;
                         }
                     }
                     Some(Request::AnswerRuntimeUpdate { folder: requested, request, approved })

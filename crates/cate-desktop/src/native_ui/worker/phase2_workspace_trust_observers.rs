@@ -279,16 +279,23 @@ async fn native_trust_observers_receive_one_appearance_and_one_retirement_per_qu
             assert_eq!(a.notifications, expected);
             assert_eq!(b.notifications, expected);
             window.requests.send(Request::AnswerTrust { request: exact.1, trusted }).await.unwrap();
-            let ready = |screen: &Screen| matches!(screen, Screen::Workspace {
-                folder: shown, status, document: Some(_), ..
-            } if shown == &folder && *status == if trusted { TRUSTED_STATUS } else { "Restricted workspace" });
+            let welcome = |screen: &Screen| matches!(screen, Screen::Welcome);
+            // Legacy "Don't open": a declined workspace does not open.
+            let ready = |screen: &Screen| if trusted {
+                matches!(screen, Screen::Workspace {
+                    folder: shown, status, document: Some(_), ..
+                } if shown == &folder && *status == TRUSTED_STATUS)
+            } else {
+                welcome(screen)
+            };
             tokio::join!(a.until(ready), b.until(ready));
             expected.push(None);
             assert_eq!(a.notifications, expected);
             assert_eq!(b.notifications, expected);
-            window.requests.send(Request::Back).await.unwrap();
-            let welcome = |screen: &Screen| matches!(screen, Screen::Welcome);
-            tokio::join!(a.until(welcome), b.until(welcome));
+            if trusted {
+                window.requests.send(Request::Back).await.unwrap();
+                tokio::join!(a.until(welcome), b.until(welcome));
+            }
         }
     }).await;
 }

@@ -65,6 +65,7 @@ mod terminal_settings;
 mod whats_new;
 mod window_geometry;
 mod worker;
+mod workspace_opening;
 mod workspace_picker;
 mod workspace_power;
 mod workspace_settings;
@@ -86,11 +87,7 @@ use gpui_kit::{
     Interactivity, IntoElement, PathPromptOptions, QuitMode, Render, Role,
     StatefulInteractiveElement, Subscription, Task, TitlebarOptions, Window, WindowBounds,
     WindowOptions,
-    component::{
-        Sizable,
-        button::{Button, ButtonVariants},
-        input::InputState,
-    },
+    component::{Sizable, button::Button, input::InputState},
     div,
     prelude::*,
     px, size,
@@ -481,8 +478,7 @@ struct WorkspacesView {
     sidebar_focus: gpui_kit::FocusHandle,
     sidebar_anchor: Option<DesktopWorkspace>,
     workspace_rename: Option<sidebar_selection::WorkspaceRename>,
-    share_inputs: Option<workspace_share::ShareInputs>,
-    share_copy_task: Option<Task<()>>,
+    share_local: Option<workspace_share::ShareLocal>,
     app_update: Option<app_updates::Controls>,
     update_restart_requested: bool,
     /// "Later" on the update-ready dialog, for this session.
@@ -741,8 +737,7 @@ impl WorkspacesView {
             sidebar_focus: cx.focus_handle(),
             sidebar_anchor: None,
             workspace_rename: None,
-            share_inputs: None,
-            share_copy_task: None,
+            share_local: None,
             app_update,
             update_restart_requested: false,
             update_dialog_dismissed: false,
@@ -841,17 +836,8 @@ impl WorkspacesView {
             self.acknowledged_threads.clear();
             self.watched_threads.clear();
             self.ran_terminals.clear();
-            self.share_inputs = None;
+            self.share_local = None;
             self.workspace_settings_inputs = Default::default();
-        }
-        if !matches!(
-            (&self.snapshot.screen, &snapshot.screen),
-            (
-                Screen::Workspace { folder: previous, share: prior, .. },
-                Screen::Workspace { folder, share, .. }
-            ) if previous == folder && share.open && prior.scope == share.scope
-        ) {
-            self.share_copy_task = None;
         }
         let kept = rendered_file_images(&snapshot.screen);
         for image in rendered_file_images(&self.snapshot.screen) {
@@ -1232,19 +1218,6 @@ impl WorkspacesView {
         if self.update_restart_requested {
             return;
         }
-        if matches!(
-            &request,
-            Request::Open(_)
-                | Request::SavedWorkspace(..)
-                | Request::StartRuntime(..)
-                | Request::Back
-                | Request::Share {
-                    intent: workspace_share::ShareIntent::Toggle,
-                    ..
-                }
-        ) {
-            self.share_copy_task = None;
-        }
         self.input_error = self
             .requests
             .try_send(request)
@@ -1333,11 +1306,6 @@ impl WorkspacesView {
         }
         self.join_prefill = Some(code);
         cx.notify();
-    }
-
-    fn back_button(&self, cx: &Context<Self>) -> Button {
-        design::button("back-to-workspaces", "Back to Workspaces")
-            .on_click(cx.listener(|view, _, _, cx| view.request(Request::Back, cx)))
     }
 }
 
@@ -1545,12 +1513,13 @@ impl Render for WorkspacesView {
                     cx,
                 ))
             } else if let Some(panel) =
-                workspace_share::render(&mut self.share_inputs, share, folder, window, cx)
+                workspace_share::render(&mut self.share_local, share, folder, cx)
             {
+                let title = format!("Share \"{}\"", self.snapshot.history.name(folder));
                 let folder = folder.clone();
                 Some(self.overlay(
                     "share-overlay",
-                    "Share Workspace".into(),
+                    title.into(),
                     "Hide Share",
                     move |view, cx| {
                         view.request(
@@ -1841,209 +1810,13 @@ impl Render for WorkspacesView {
                 .children(tour)
                 .into_any_element();
         }
-        let (heading, body) = match &self.snapshot.screen {
-            Screen::Starting => (
-                None,
-                div().child("Loading workspace history…").into_any_element(),
-            ),
-            Screen::Welcome => (None, self.welcome_picker(cx)),
-            Screen::Opening => (
-                Some("Opening Workspace"),
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap_3()
-                    .child("Connecting to the workspace runtime…")
-                    .child(self.back_button(cx))
-                    .into_any_element(),
-            ),
-            Screen::OpeningRuntimeUpdate { folder, control } => (
-                None,
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap_3()
-                    .child(self.runtime_update_card(folder, control, cx))
-                    .child(self.back_button(cx))
-                    .into_any_element(),
-            ),
-            Screen::OpeningFailed { folder, problem } => {
-                let view = connection_problem::describe(problem);
-                let retry = folder.clone();
-                let closing = folder.clone();
-                // Legacy nested refusal remedies: open the running workspace,
-                // try again, or close this one.
-                let running = match problem.as_ref() {
-                    cate_desktop::ConnectionProblem::Overlap { active, .. } => Some(active.clone()),
-                    _ => None,
-                };
-                let nested = running.is_some();
-                let lines = std::iter::once(view.message.to_owned())
-                    .chain(view.versions.into_iter().flatten())
-                    .chain(view.detail)
-                    .enumerate()
-                    .map(|(index, line)| {
-                        div()
-                            .id(("connection-problem-line", index))
-                            .role(Role::Label)
-                            .aria_label(line.clone())
-                            .child(line)
-                    });
-                (
-                    Some(view.title),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_3()
-                        .child(workspace_label(folder))
-                        .children(lines)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .children(running.map(|running| {
-                                    let name = running.file_name().map_or_else(
-                                        || running.display().to_string(),
-                                        |name| name.to_string_lossy().into_owned(),
-                                    );
-                                    bind_button_action(
-                                        Button::new("open-running-workspace")
-                                            .label(format!("Open {name}"))
-                                            .primary(),
-                                        cx,
-                                        move |view, _, cx| {
-                                            view.request(Request::Open(running.clone()), cx)
-                                        },
-                                    )
-                                }))
-                                .child(bind_button_action(
-                                    Button::new("retry-workspace-open")
-                                        .label("Retry")
-                                        .when(!nested, |button| button.primary()),
-                                    cx,
-                                    move |view, _, cx| {
-                                        view.request(Request::RetryOpen(retry.clone()), cx)
-                                    },
-                                ))
-                                .when(nested, |actions| {
-                                    actions.child(bind_button_action(
-                                        Button::new("close-refused-workspace")
-                                            .label("Close Workspace"),
-                                        cx,
-                                        move |view, _, cx| {
-                                            view.request(
-                                                Request::SavedWorkspace(
-                                                    closing.clone(),
-                                                    worker::SavedWorkspaceAction::Close,
-                                                ),
-                                                cx,
-                                            )
-                                        },
-                                    ))
-                                })
-                                .child(self.back_button(cx)),
-                        )
-                        .into_any_element(),
-                )
-            }
-            Screen::RuntimeStopped { folder, stopped } => {
-                let displayed_folder = folder.clone();
-                let direct = matches!(folder, DesktopWorkspace::Direct { .. });
-                let stopped = stopped.clone();
-                (
-                    Some("Workspace Runtime Stopped"),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_3()
-                        .child(workspace_label(folder))
-                        .when(direct, |body| {
-                            body.child("Start this runtime from its host.")
-                        })
-                        .when(!direct, |body| {
-                            body.child(bind_button_action(
-                                Button::new("start-workspace-runtime")
-                                    .label("Start Workspace Runtime")
-                                    .primary(),
-                                cx,
-                                move |view, _, cx| {
-                                    view.request(
-                                        Request::StartRuntime(
-                                            displayed_folder.clone(),
-                                            stopped.clone(),
-                                        ),
-                                        cx,
-                                    )
-                                },
-                            ))
-                        })
-                        .child(self.back_button(cx))
-                        .into_any_element(),
-                )
-            }
-            Screen::Trust { request, folder } => {
-                let request = *request;
-                (
-                    Some("Trust This Folder?"),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_3()
-                        // Name the folder being trusted for assistive technology.
-                        .child({
-                            let label = workspace_label(folder);
-                            div()
-                                .id("trust-folder-path")
-                                .role(Role::Label)
-                                .aria_label(label.clone())
-                                .child(label)
-                        })
-                        .child("Trust to enable terminals, agents, and other workspace operations.")
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(
-                                    Button::new("keep-restricted")
-                                        .label("Keep Restricted")
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.request(
-                                                Request::AnswerTrust {
-                                                    request,
-                                                    trusted: false,
-                                                },
-                                                cx,
-                                            )
-                                        })),
-                                )
-                                .child(
-                                    Button::new("trust-folder")
-                                        .primary()
-                                        .label("Trust Folder")
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.request(
-                                                Request::AnswerTrust {
-                                                    request,
-                                                    trusted: true,
-                                                },
-                                                cx,
-                                            )
-                                        })),
-                                ),
-                        )
-                        .child(div().child(self.back_button(cx)))
-                        .into_any_element(),
-                )
-            }
-            Screen::Workspace { .. } => unreachable!(),
+        if let Some(surface) = self.opening_surface(cx) {
+            return self.opening_frame(surface, machine_folder.into_iter().chain(ssh_prompt), cx);
+        }
+        let body = match &self.snapshot.screen {
+            Screen::Welcome => self.welcome_picker(cx),
             // The worker's notice says why the desktop could not start.
-            Screen::Unavailable => (None, div().into_any_element()),
+            _ => div().into_any_element(),
         };
         // Device settings stay available on Welcome.
         let settings = match (&self.snapshot.screen, self.settings_page) {
@@ -2053,7 +1826,6 @@ impl Render for WorkspacesView {
             _ => None,
         };
         self.screen_frame(
-            heading,
             body,
             settings.into_iter().chain(machine_folder).chain(ssh_prompt),
             cx,

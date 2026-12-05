@@ -517,7 +517,7 @@ async fn corrupt_workspace_history_keeps_welcome_and_fresh_local_open_available(
                 unreachable!()
             };
             requests
-                .send(Request::AnswerTrust { request, trusted: false })
+                .send(Request::AnswerTrust { request, trusted: true })
                 .await
                 .unwrap();
             {

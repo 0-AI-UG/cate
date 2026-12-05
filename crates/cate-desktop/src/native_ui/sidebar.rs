@@ -25,7 +25,7 @@ use cate_protocol::terminal_rpc::ForegroundProgram;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window,
-    component::{ActiveTheme, Disableable, Selectable, Sizable},
+    component::{ActiveTheme, Disableable, Selectable},
     div,
     prelude::*,
     px,

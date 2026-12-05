@@ -8,7 +8,7 @@ use super::{
         self, ActiveCateTheme, Glyph,
         metrics::{
             DIALOG_TOP, HEADER_HEIGHT, RADIUS_DIALOG, RADIUS_LG, TEXT_LG, TEXT_MD, TEXT_TITLE,
-            TEXT_XL, TEXT_XS,
+            TEXT_XS,
         },
     },
     palette,
@@ -28,7 +28,7 @@ use cate_desktop::DesktopWorkspace;
 use gpui_kit::{
     AnyElement, Context, Div, IntoElement, MouseButton, MouseDownEvent, ParentElement, Role,
     SharedString, Styled, Window,
-    base::{Disableable, StyledExt},
+    base::StyledExt,
     component::{
         Selectable, Sizable,
         button::{Button, ButtonVariants},
@@ -1057,7 +1057,6 @@ impl WorkspacesView {
     /// logo above one centered column (legacy welcome page).
     pub(super) fn screen_frame(
         &self,
-        heading: Option<&'static str>,
         body: AnyElement,
         overlays: impl IntoIterator<Item = AnyElement>,
         cx: &Context<Self>,
@@ -1150,16 +1149,6 @@ impl WorkspacesView {
                                         "An infinite canvas for your terminals, editors and browsers.",
                                     ),
                             )
-                            .when_some(heading, |column, heading| {
-                                column.child(
-                                    div()
-                                        .w_full()
-                                        .pt_4()
-                                        .text_size(ui_px(TEXT_XL))
-                                        .font_semibold()
-                                        .child(heading),
-                                )
-                            })
                             .children(notice.map(|notice| {
                                 design::inline_notice("workspace-notice", notice.clone(), cx)
                                     .w_full()
@@ -1173,6 +1162,30 @@ impl WorkspacesView {
             .children(whats_new)
             .children(palette)
             .children(update_dialog)
+            .into_any_element()
+    }
+
+    /// The window while a workspace opens: its opening surface under the
+    /// title strip, with the dialogs asked over it.
+    pub(super) fn opening_frame(
+        &self,
+        surface: AnyElement,
+        overlays: impl IntoIterator<Item = AnyElement>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = &cx.cate().app;
+        div()
+            .id("workspace-window")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.canvas)
+            .text_color(theme.text_primary)
+            .text_size(ui_px(TEXT_MD))
+            .child(self.title_strip(cx))
+            .child(surface)
+            .children(overlays)
             .into_any_element()
     }
 

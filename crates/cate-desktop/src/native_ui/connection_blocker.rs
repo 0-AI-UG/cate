@@ -2,7 +2,8 @@
 //! `ConnectionBlocker`, `StatusCard`, `RuntimeMismatchCard`): a connection
 //! that stopped retrying, a workspace engine that could not start, a runtime
 //! update waiting for consent, or access the runtime refused. It covers the
-//! main area only; the sidebar and other workspaces stay usable.
+//! main area only; the sidebar and other workspaces stay usable. The opening
+//! surface (`workspace_opening`) shows the same cards before a workspace shows.
 
 use super::{
     WorkspacesView, bind_button_action, connection_problem,
@@ -11,7 +12,10 @@ use super::{
         metrics::{TEXT_MD, TEXT_XS},
         ui_px,
     },
-    worker::{BLOCKED_STATUS, Request, RuntimeUpdateControl, STOPPED_STATUS, Screen},
+    sidebar_menu,
+    worker::{
+        BLOCKED_STATUS, Request, RuntimeUpdateControl, STOPPED_STATUS, SavedWorkspaceAction, Screen,
+    },
 };
 use cate_desktop::DesktopWorkspace;
 use gpui_kit::{
@@ -20,14 +24,14 @@ use gpui_kit::{
 };
 
 /// What the card says and offers.
-struct Status {
-    title: SharedString,
-    message: Option<String>,
+pub(super) struct Status {
+    pub title: SharedString,
+    pub message: Option<String>,
     /// Shown under the message (an incompatible runtime's versions).
-    lines: Vec<String>,
-    details: Option<String>,
-    icon: Glyph,
-    actions: Vec<AnyElement>,
+    pub lines: Vec<String>,
+    pub details: Option<String>,
+    pub icon: Glyph,
+    pub actions: Vec<AnyElement>,
 }
 
 impl WorkspacesView {
@@ -54,40 +58,40 @@ impl WorkspacesView {
                 details: view.detail,
                 icon: Glyph::CircleAlert,
                 actions: vec![
-                    bind_button_action(
-                        design::primary_button("workspace-retry-connection", "Retry"),
-                        cx,
-                        move |view, _, cx| {
-                            view.request(Request::RetryConnection(folder.clone()), cx)
-                        },
-                    )
-                    .into_any_element(),
+                    self.status_action("workspace-retry-connection", "Try again", 0, cx, {
+                        let folder = folder.clone();
+                        move |view, cx| view.request(Request::RetryConnection(folder.clone()), cx)
+                    }),
+                    self.close_workspace_action(&folder, 1, cx),
                 ],
             }
         } else if let Some(prompt) = engine_recovery.clone() {
-            let folder = folder.clone();
-            let label = format!("Restore Engine {}", prompt.previous().product);
+            // Legacy has no engine rollback; this is its "Could not start"
+            // state, whose Try again restores the engine that started.
+            let restoring = folder.clone();
             Status {
-                title: "Workspace engine could not start".into(),
-                message: Some("The updated workspace engine could not start.".into()),
+                title: "Could not start".into(),
+                message: Some("The runtime did not start.".into()),
                 lines: Vec::new(),
                 details: None,
                 icon: Glyph::CircleAlert,
                 actions: vec![
-                    bind_button_action(
-                        design::primary_button("workspace-restore-engine", label),
+                    self.status_action(
+                        "workspace-restore-engine",
+                        "Try again",
+                        0,
                         cx,
-                        move |view, _, cx| {
+                        move |view, cx| {
                             view.request(
                                 Request::RecoverEngine {
-                                    folder: folder.clone(),
+                                    folder: restoring.clone(),
                                     prompt: prompt.clone(),
                                 },
                                 cx,
                             )
                         },
-                    )
-                    .into_any_element(),
+                    ),
+                    self.close_workspace_action(folder, 1, cx),
                 ],
             }
         } else if let Some(control) = runtime_update.as_deref() {
@@ -121,16 +125,7 @@ impl WorkspacesView {
 
     /// The card for a runtime update waiting for consent, over a shown
     /// workspace or while one opens.
-    pub(super) fn runtime_update_card(
-        &self,
-        folder: &DesktopWorkspace,
-        control: &RuntimeUpdateControl,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        self.status_card(self.runtime_update_status(folder, control, cx), cx)
-    }
-
-    fn runtime_update_status(
+    pub(super) fn runtime_update_status(
         &self,
         folder: &DesktopWorkspace,
         control: &RuntimeUpdateControl,
@@ -173,7 +168,60 @@ impl WorkspacesView {
         }
     }
 
-    fn status_card(&self, status: Status, cx: &Context<Self>) -> AnyElement {
+    /// One of the card's actions: the first is the main one (legacy
+    /// `StatusCard` actions).
+    pub(super) fn status_action(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        index: usize,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let button = if index == 0 {
+            design::primary_button(id, label)
+        } else {
+            design::button(id, label)
+        };
+        bind_button_action(button, cx, move |view, _, cx| run(view, cx)).into_any_element()
+    }
+
+    /// Close Workspace (legacy `closeWorkspace`): a listed workspace leaves
+    /// the list, and a shown one gives way to its nearest neighbour; one
+    /// never listed just stops opening.
+    pub(super) fn close_workspace_action(
+        &self,
+        folder: &DesktopWorkspace,
+        index: usize,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let folder = folder.clone();
+        self.status_action(
+            "close-workspace",
+            "Close Workspace",
+            index,
+            cx,
+            move |view, cx| {
+                let listed = &view.snapshot.history.listed;
+                if !listed.contains(&folder) {
+                    view.request(Request::Back, cx);
+                    return;
+                }
+                if matches!(view.snapshot.screen, Screen::Workspace { .. }) {
+                    match sidebar_menu::next_after_close(listed, &folder) {
+                        Some(next) => view.switch_workspace(next, cx),
+                        None => view.request(Request::Back, cx),
+                    }
+                }
+                view.request(
+                    Request::SavedWorkspace(folder.clone(), SavedWorkspaceAction::Close),
+                    cx,
+                );
+            },
+        )
+    }
+
+    pub(super) fn status_card(&self, status: Status, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let details_open = self.blocker_details_open;
         div()
