@@ -303,7 +303,13 @@ extension MacOSProbeInput {
         let _: Bool = try await waitFor(until: deadline, failure: "Find in Files did not focus the Files search") {
             attribute(search, kAXValueAttribute) as? String == "q" ? true : nil
         }
-        try await pressMenu("View", "Show Canvas", app: app, pid: pid, until: deadline)
+        // A sidebar panel row shows the canvas again (legacy `revealPanel`).
+        guard let reveal = try matching(role: kAXButtonRole, app: app, pid: pid, label: {
+            $0.hasPrefix("Reveal ")
+        }).first else {
+            throw ProbeError("the sidebar listed no panel to show the canvas again")
+        }
+        try press(reveal, until: deadline, name: "Reveal panel")
         _ = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         step("Edit > Find in Files")
 
@@ -530,7 +536,6 @@ extension MacOSProbeInput {
 
         _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true, maximumWait: .seconds(12))
-        try await pressMenu("View", "Show Canvas", app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Reset Zoom", app: app, pid: pid, until: deadline)
         try await waitZoom("100", app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Zoom In", app: app, pid: pid, until: deadline)
