@@ -47,7 +47,6 @@ This is how to set up, build, test, run and release the Rust rewrite.
 | `cargo xtask test-native --desktop-runtime-lifecycle <app>` | Cancel a busy Stop, confirm it, and explicitly Start the signed fixture runtime under a fresh epoch |
 | `cargo xtask test-native --desktop-repository <app>` | Verify repository diffs, linked worktree adoption, and managed archive verification and restoration in signed Cate |
 | `cargo xtask test-native --desktop-repository-history <app>` | Verify the primary checkout's commit and root diffs and a distinct commit in an adopted checkout in signed Cate |
-| `cargo xtask test-native --desktop-worktree-integration <app>` | Verify merge confirmation, fast-forward update, and linked-checkout conflict isolation in signed Cate |
 | `cargo xtask test-native --desktop-review <app>` | Add Review through the canvas, verify live edits and commit grouping preserve the selected diff, and inspect a closed source's captured rename |
 | `cargo xtask test-native --desktop-relations <app>` | Create a directed canvas relation between two fixture panels, change its kind and label, reject a duplicate, undo and redo removal, toggle the minimap with Shift-Command-M, and create a terminal from the empty-canvas right-click menu |
 | `cargo xtask test-native --desktop-files <app>` | Verify recovered drafts after restart, file browsing, entry creation and rename, editor actions, and live updates in Markdown and standalone image previews |

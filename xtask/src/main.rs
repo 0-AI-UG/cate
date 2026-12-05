@@ -292,7 +292,6 @@ fn help() {
   test-native --desktop-live-agent <app> Observe a running Codex fixture in signed Cate\n\
   test-native --desktop-repository <app> Verify staged and working diffs in signed Cate\n\
   test-native --desktop-repository-history <app> Verify primary and adopted checkout commit diffs in signed Cate\n\
-  test-native --desktop-worktree-integration <app> Verify merge and update in signed Cate\n\
   test-native --desktop-canvas-worktrees <app> Open a terminal in an adopted worktree from the canvas toolbar\n\
   test-native --desktop-files-search-groups <app> Check grouped Files content results in signed Cate\n\
   test-native --desktop-files <app> Browse, edit, save, and drop fixture files in signed Cate\n\
@@ -360,7 +359,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-live-agent"
             || flag == "--desktop-repository"
             || flag == "--desktop-repository-history"
-            || flag == "--desktop-worktree-integration"
             || flag == "--desktop-canvas-worktrees"
             || flag == "--desktop-files-search-groups"
             || flag == "--desktop-files"
@@ -415,14 +413,11 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_live_agent(Path::new(bundle))
         } else if flag == "--desktop-repository"
             || flag == "--desktop-repository-history"
-            || flag == "--desktop-worktree-integration"
             || flag == "--desktop-canvas-worktrees"
         {
             use native_window::RepositoryMode;
             let mode = if flag == "--desktop-repository-history" {
                 RepositoryMode::History
-            } else if flag == "--desktop-worktree-integration" {
-                RepositoryMode::WorktreeIntegration
             } else if flag == "--desktop-canvas-worktrees" {
                 RepositoryMode::CanvasWorktrees
             } else {

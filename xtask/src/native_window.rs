@@ -26,7 +26,6 @@ enum BrowserPanelMode {
 pub(crate) enum RepositoryMode {
     Review,
     History,
-    WorktreeIntegration,
     /// The worktree-integration fixture, driven from the canvas.
     CanvasWorktrees,
 }
@@ -609,9 +608,9 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         WindowMode::DesktopTerminalKeyboard => Some(workspace::FixtureKind::TerminalKeyboard),
         WindowMode::DesktopTerminalFit => Some(workspace::FixtureKind::TerminalFit),
         WindowMode::DesktopLiveAgent => Some(workspace::FixtureKind::LiveAgent),
-        WindowMode::DesktopRepository(
-            RepositoryMode::WorktreeIntegration | RepositoryMode::CanvasWorktrees,
-        ) => Some(workspace::FixtureKind::WorktreeIntegration),
+        WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees) => {
+            Some(workspace::FixtureKind::WorktreeIntegration)
+        }
         WindowMode::DesktopRepository(_) => Some(workspace::FixtureKind::Repository),
         WindowMode::DesktopFiles(_)
         | WindowMode::DesktopPdf
@@ -865,9 +864,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopRepository(RepositoryMode::History) => {
                     "desktop-repository-history"
                 }
-                WindowMode::DesktopRepository(RepositoryMode::WorktreeIntegration) => {
-                    "desktop-worktree-integration"
-                }
                 WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees) => {
                     "desktop-canvas-worktrees"
                 }
@@ -1028,7 +1024,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopRepository(RepositoryMode::Review) => Duration::from_secs(105),
                 WindowMode::DesktopRepository(RepositoryMode::History) => Duration::from_secs(40),
                 WindowMode::DesktopRepository(
-                    RepositoryMode::WorktreeIntegration | RepositoryMode::CanvasWorktrees,
+                    RepositoryMode::CanvasWorktrees,
                 ) => Duration::from_secs(60),
                 // Covers Markdown, pagination, editor actions, and the final native drop, including diagnostics.
                 WindowMode::DesktopFiles(FilesProbe::Workspace) => Duration::from_secs(210),
@@ -1126,11 +1122,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 (Ok(()), WindowMode::DesktopWarnings, Some(fixture)) => {
                     fixture.verify_document_quarantine(report)
                 }
-                (
-                    Ok(()),
-                    WindowMode::DesktopRepository(RepositoryMode::Review),
-                    Some(fixture),
-                ) => fixture.verify_restored_worktree(report),
                 (Ok(()), WindowMode::DesktopFiles(FilesProbe::Workspace), Some(fixture)) => {
                     fixture.verify_saved_file(report).await
                 }

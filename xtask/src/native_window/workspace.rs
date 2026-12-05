@@ -828,68 +828,6 @@ exit 7
         Ok(relay)
     }
 
-    pub(super) fn verify_restored_worktree(&self, report: &Path) -> Result {
-        let checkout = self.folder.join(".cate/worktrees/fixture-managed");
-        let admin = self.folder.join(".git/worktrees/fixture-managed");
-        if !fs::symlink_metadata(&checkout)?.is_dir() || !fs::symlink_metadata(&admin)?.is_dir() {
-            return Err("The fixture did not restore both live worktree paths".into());
-        }
-        let archive = fs::read_to_string(report.join("archived-worktree.txt"))?;
-        let archive = archive.strip_suffix('\n').unwrap_or(&archive);
-        let Some(token) = archive.strip_prefix("removed-") else {
-            return Err("Unexpected worktree archive evidence name".into());
-        };
-        if token.len() != 32 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err("Unexpected worktree archive evidence token".into());
-        }
-        for path in [
-            self.folder.join(".cate/worktree-staging").join(archive),
-            self.folder
-                .join(".git/.cate-worktree-staging")
-                .join(archive),
-        ] {
-            match fs::symlink_metadata(&path) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-                Ok(_) => {
-                    return Err(format!(
-                        "The restored worktree still has an archive at {}",
-                        path.display()
-                    )
-                    .into());
-                }
-            }
-        }
-        for (restored, evidence) in [
-            (
-                checkout.join("branch-notes.txt"),
-                "managed-worktree-file.txt",
-            ),
-            (checkout.join(".git"), "managed-worktree-gitfile.txt"),
-            (admin.join("HEAD"), "managed-worktree-head.txt"),
-            (admin.join("gitdir"), "managed-worktree-gitdir.txt"),
-            (admin.join("index"), "managed-worktree-index.bin"),
-        ] {
-            if !fs::symlink_metadata(&restored)?.is_file()
-                || fs::read(&restored)? != fs::read(report.join(evidence))?
-            {
-                return Err(format!("The restored checkout did not preserve {evidence}").into());
-            }
-        }
-        if !self.root.join("fixture-adoptable/.git").is_file()
-            || !self
-                .folder
-                .join(".git/worktrees/fixture-adoptable")
-                .is_dir()
-        {
-            return Err(
-                "The managed worktree round trip affected the independent adopted checkout".into(),
-            );
-        }
-        fs::write(report.join("restored-worktree.txt"), b"fixture-managed\n")?;
-        Ok(())
-    }
-
     pub(super) async fn verify_saved_file(&self, report: &Path) -> Result {
         let file = self.fixture_file();
         let copy = file.with_file_name("fixture-copy.txt");

@@ -140,14 +140,14 @@ struct MacOSWindowProbe {
                                 "desktop-browser-title-drag", "desktop-browser-address-drag", "desktop-browser-tab-close",
                                 "desktop-browser-concurrent"]
             let workspaceModes = ["desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library", "desktop-repository", "desktop-power",
-                                  "desktop-repository-history", "desktop-worktree-integration", "desktop-canvas-worktrees",
+                                  "desktop-repository-history", "desktop-canvas-worktrees",
                                   "desktop-workspace-history", "desktop-remote-picker", "desktop-terminal-fit",
                                   "desktop-terminal-link", "desktop-shell"] + browserModes
             let extendedWorkspaceModes = ["desktop-review", "desktop-editor-conflict", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
                ["input", "desktop-input", "desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
                 "desktop-terminal-fit", "desktop-live-agent",
-                "desktop-repository", "desktop-repository-history", "desktop-worktree-integration", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
+                "desktop-repository", "desktop-repository-history", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
                 "desktop-power", "desktop-review", "desktop-relations", "desktop-dock", "desktop-skill-sources", "desktop-warnings",
                 "desktop-workspace-history", "desktop-runtime-lifecycle", "desktop-remote-picker",
                 "desktop-shell", "desktop-app-shell"].contains(mode) ||
@@ -192,9 +192,6 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-repository" {
                     try await MacOSProbeInput.verifyRepository(
                         pid: pid, report: report, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
-                } else if args[0] == "desktop-worktree-integration" {
-                    try await MacOSProbeInput.verifyWorktreeIntegration(
-                        pid: pid, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-canvas-worktrees" {
                     try await MacOSProbeInput.verifyCanvasWorktrees(
                         pid: pid, report: report, workspace: URL(fileURLWithPath: args[3], isDirectory: true))

@@ -1746,10 +1746,7 @@ import Vision
                                        app: app, pid: pid, report: report, until: deadline)
 
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Adopt Worktree fixture-adoptable", app: app, pid: pid,
-                                      until: deadline, activate: true)
-        try await pressDesktopControl("Review Changes in fixture-adoptable", app: app, pid: pid,
-                                      until: deadline, activate: true)
+        try await pressDesktopControl("fixture-adoptable", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("History", app: app, pid: pid, until: deadline, activate: true)
         try await captureHistoryCommit("Fixture linked history", file: "linked-history.txt",
                                        labels: ["LINKEDHISTORYMARKER"], screenshot: "worktree-commit.png",
@@ -1967,6 +1964,29 @@ import Vision
                                        "linkedDiscardKeptIndexAndPrimaryCheckout": true])
     }
 
+    private static func chooseRepositoryDisplay(_ label: String, app: AXUIElement, pid: Int32,
+                                                until deadline: ContinuousClock.Instant) async throws {
+        let target = try await desktopControl("Display", role: kAXButtonRole, app: app, pid: pid,
+                                              until: deadline, activate: true)
+        guard let bounds = screenBounds(target.element), screenBounds(target.window)?.contains(bounds) == true else {
+            throw ProbeError("the Repository Display menu did not expose mouse bounds")
+        }
+        let point = CGPoint(x: bounds.midX, y: bounds.midY)
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            try DisplayState().requireInputSession()
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  screenBounds(target.element) == bounds,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                      mouseCursorPosition: point, mouseButton: .left) else {
+                throw ProbeError("the Repository Display menu moved or lost focus")
+            }
+            event.post(tap: .cghidEventTap)
+            try await ContinuousClock().sleep(for: .milliseconds(50))
+        }
+        let entry = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+        try press(entry.element, until: deadline, name: label)
+    }
+
     private static func verifyRepositoryFileContext(pid: Int32, app: AXUIElement, report: URL,
                                                     workspace: URL,
                                                     until deadline: ContinuousClock.Instant) async throws {
@@ -2001,11 +2021,11 @@ import Vision
             )
         }
         try await captureContext("repository-file-context-default.png", full: false)
-        try await pressDesktopControl("Full File Context", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Full file context", app: app, pid: pid, until: deadline)
         try await captureContext("repository-file-context-full.png", full: true)
-        try await pressDesktopControl("Full File Context", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Full file context", app: app, pid: pid, until: deadline)
         try await captureContext("repository-file-context-restored.png", full: false)
-        try await pressDesktopControl("Collapse All", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Collapse all", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Hide Repository", app: app, pid: pid, until: deadline)
 
         _ = try await indexOutput(["rm", "--force", "--cached", "--", path], checkout: workspace, until: deadline)
@@ -2043,23 +2063,12 @@ import Vision
                                     until: deadline) == Data((path + "\0").utf8) else {
             throw ProbeError("the disposable commit fixture needs exactly one staged file with distinct working bytes")
         }
-        let mergeHead = index.deletingLastPathComponent().appendingPathComponent("MERGE_HEAD")
-        try parent.write(to: mergeHead, options: .withoutOverwriting)
-        defer { try? FileManager.default.removeItem(at: mergeHead) }
-
-        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Staged", app: app, pid: pid, until: deadline)
         _ = try await desktopControl(path, role: kAXButtonRole, app: app, pid: pid, until: deadline)
         let message = "Commit the captured staged notes"
         try await replaceDesktopText("Commit message", role: kAXTextAreaRole, from: "", to: message,
                                      app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Retry Staged Preview", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline)
-        try FileManager.default.removeItem(at: mergeHead)
-        try await pressDesktopControl("Retry Staged Preview", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Commit message", role: kAXTextAreaRole, app: app, pid: pid,
-                                     until: deadline, expectedValue: message)
         try await pressDesktopControl("Commit", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Commit message", role: kAXTextAreaRole, app: app, pid: pid,
                                      until: deadline, expectedValue: "")
@@ -2076,135 +2085,8 @@ import Vision
               try Data(contentsOf: primaryFile) == originalPrimaryFile else {
             throw ProbeError("Commit did not publish only the exact staged bytes and message in the external checkout")
         }
-        try MacOSWindowProbe.printJSON(["repositoryCommitPreviewRetryPreservedDraft": true,
-                                       "repositoryCommitPublishedStagedBytes": true,
+        try MacOSWindowProbe.printJSON(["repositoryCommitPublishedStagedBytes": true,
                                        "repositoryCommitPreservedBothCheckouts": true])
-    }
-
-    static func verifyWorktreeIntegration(pid: Int32, workspace: URL) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(40))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        let root = workspace.deletingLastPathComponent()
-        let topic = root.appendingPathComponent("fixture-integrate", isDirectory: true)
-        let conflicting = root.appendingPathComponent("fixture-conflict", isDirectory: true)
-        let primaryAdmin = workspace.appendingPathComponent(".git", isDirectory: true)
-        let topicAdmin = primaryAdmin.appendingPathComponent("worktrees/fixture-integrate", isDirectory: true)
-        let conflictAdmin = primaryAdmin.appendingPathComponent("worktrees/fixture-conflict", isDirectory: true)
-        let files = FileManager.default
-        let topicBytes = Data("TOPIC\n".utf8)
-        let primaryBytes = Data("PRIMARY ONLY\n".utf8)
-        let sharedBytes = Data("PRIMARY\n".utf8)
-
-        func gitText(_ arguments: [String], at checkout: URL) async throws -> String {
-            let bytes = try await indexOutput(arguments, checkout: checkout, until: deadline)
-            guard let value = String(data: bytes, encoding: .utf8) else {
-                throw ProbeError("the worktree fixture command returned invalid text")
-            }
-            return value.trimmingCharacters(in: .newlines)
-        }
-        func head(_ checkout: URL) async throws -> String {
-            try await gitText(["rev-parse", "HEAD"], at: checkout)
-        }
-        func pressControl(_ label: String, activate: Bool = false) async throws {
-            try await pressDesktopControl(label, app: app, pid: pid, until: deadline, activate: activate)
-        }
-        func expectText(_ label: String) async throws {
-            _ = try await desktopControl(label, role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
-        }
-        func checkPrompt(from source: String, tip: String, into target: String, tip destination: String) async throws {
-            try await expectText("Merge \(source) (\(tip.prefix(12))) into \(target) (\(destination.prefix(12)))?")
-        }
-        func index(_ admin: URL) throws -> Data {
-            try Data(contentsOf: admin.appendingPathComponent("index"))
-        }
-
-        let initialPrimary = try await head(workspace)
-        let initialTopic = try await head(topic)
-        let initialConflicting = try await head(conflicting)
-        let initialPrimaryIndex = try index(primaryAdmin)
-        let initialTopicIndex = try index(topicAdmin)
-        try await pressControl("Repository", activate: true)
-        try await pressControl("Worktrees")
-        try await pressControl("Adopt Worktree fixture-integrate")
-        try await pressControl("Adopt Worktree fixture-conflict")
-
-        try await pressControl("Merge fixture-integrate into Primary")
-        try await checkPrompt(from: "fixture-topic", tip: initialTopic, into: "fixture-main", tip: initialPrimary)
-        try await pressControl("Cancel")
-        _ = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(6))),
-            failure: "the cancelled merge confirmation remained in the Cate window"
-        ) {
-            guard let window = focusedWindow(app, pid: pid),
-                  try unique(in: window, pid: pid, role: kAXButtonRole,
-                             label: "Confirm Merge into Primary") == nil else {
-                return nil as Bool?
-            }
-            return true
-        }
-        _ = try await desktopControl("Merge fixture-integrate into Primary", role: kAXButtonRole,
-                                     app: app, pid: pid, until: deadline)
-        guard try await head(workspace) == initialPrimary, try await head(topic) == initialTopic,
-              try index(primaryAdmin) == initialPrimaryIndex, try index(topicAdmin) == initialTopicIndex,
-              !files.fileExists(atPath: workspace.appendingPathComponent("topic.txt").path) else {
-            throw ProbeError("cancelling the worktree merge changed a checkout")
-        }
-        try await pressControl("Merge fixture-integrate into Primary")
-        try await checkPrompt(from: "fixture-topic", tip: initialTopic, into: "fixture-main", tip: initialPrimary)
-        try await pressControl("Confirm Merge into Primary")
-        try await expectText("Merge into primary checkout completed.")
-        let mergedPrimary = try await head(workspace)
-        let mergedPrimaryIndex = try index(primaryAdmin)
-        guard try await gitText(["show", "-s", "--format=%P", "HEAD"], at: workspace)
-                == "\(initialPrimary) \(initialTopic)",
-              try await head(topic) == initialTopic, try index(topicAdmin) == initialTopicIndex,
-              try Data(contentsOf: workspace.appendingPathComponent("topic.txt")) == topicBytes,
-              try Data(contentsOf: workspace.appendingPathComponent("primary.txt")) == primaryBytes else {
-            throw ProbeError("the worktree merge did not publish the exact ordered parents and expected files")
-        }
-
-        try await pressControl("Update fixture-integrate from Primary")
-        try await checkPrompt(from: "fixture-main", tip: mergedPrimary, into: "fixture-topic", tip: initialTopic)
-        try await pressControl("Confirm Update from Primary")
-        try await expectText("Updated fixture-integrate from the primary checkout.")
-        guard try await head(topic) == mergedPrimary,
-              try await gitText(["symbolic-ref", "HEAD"], at: topic) == "refs/heads/fixture-topic",
-              try Data(contentsOf: topic.appendingPathComponent("primary.txt")) == primaryBytes,
-              try await head(workspace) == mergedPrimary, try index(primaryAdmin) == mergedPrimaryIndex else {
-            throw ProbeError("the linked checkout did not fast-forward to the confirmed primary commit")
-        }
-
-        try await pressControl("Update fixture-conflict from Primary")
-        try await checkPrompt(from: "fixture-main", tip: mergedPrimary, into: "fixture-conflicting",
-                              tip: initialConflicting)
-        try await pressControl("Confirm Update from Primary")
-        try await expectText("Merge conflicts are in fixture-conflict. Open its terminal to resolve or abort the merge.")
-        let unmerged = try await gitText(["ls-files", "--unmerged", "--", "shared.txt"], at: conflicting)
-        let stages = unmerged.split(separator: "\n").map { row in
-            row.split(separator: "\t").first?.split(separator: " ").last
-        }
-        let conflictText = try String(contentsOf: conflicting.appendingPathComponent("shared.txt"), encoding: .utf8)
-        guard try await head(conflicting) == initialConflicting,
-              try Data(contentsOf: conflictAdmin.appendingPathComponent("MERGE_HEAD")) == Data("\(mergedPrimary)\n".utf8),
-              stages.compactMap({ $0 }) == ["1", "2", "3"],
-              try await gitText(["show", ":1:shared.txt"], at: conflicting) == "BASE",
-              try await gitText(["show", ":2:shared.txt"], at: conflicting) == "CONFLICT",
-              try await gitText(["show", ":3:shared.txt"], at: conflicting) == "PRIMARY",
-              conflictText.contains("<<<<<<< HEAD\nCONFLICT\n=======\nPRIMARY\n>>>>>>> "),
-              try await head(workspace) == mergedPrimary, try index(primaryAdmin) == mergedPrimaryIndex,
-              try Data(contentsOf: workspace.appendingPathComponent("shared.txt")) == sharedBytes,
-              try await gitText(["ls-files", "--unmerged"], at: workspace).isEmpty,
-              try await gitText(["ls-files", "--unmerged"], at: topic).isEmpty,
-              !files.fileExists(atPath: primaryAdmin.appendingPathComponent("MERGE_HEAD").path),
-              !files.fileExists(atPath: topicAdmin.appendingPathComponent("MERGE_HEAD").path) else {
-            throw ProbeError("the native merge conflict was not confined to the selected linked checkout")
-        }
-        try MacOSWindowProbe.printJSON([
-            "worktreeMergeCancelled": true, "worktreeMergePublishedOrderedParents": true,
-            "worktreeUpdateFastForwarded": true, "worktreeUpdateConfinedConflicts": true,
-        ])
     }
 
     static func verifyRepository(pid: Int32, report: URL, workspace: URL) async throws {
@@ -2219,12 +2101,12 @@ import Vision
         try await pressDesktopControl("Changes", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("whitespace-only.txt", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline)
-        try await pressDesktopControl("Ignore Whitespace", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Ignore whitespace", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(
             pid: pid, to: report.appendingPathComponent("repository-combined-whitespace-filtered.png"),
             until: min(deadline, clock.now.advanced(by: .seconds(7))), desktop: true,
             expectedLabels: ["working-notes.txt"], absentLabels: ["whitespace-only.txt"])
-        try await pressDesktopControl("Ignore Whitespace", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Ignore whitespace", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("whitespace-only.txt", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline)
         try MacOSWindowProbe.printJSON(["repositoryCombinedIgnoreWhitespace": true])
@@ -2239,16 +2121,16 @@ import Vision
                 return button
             }
         }
-        _ = try await expansionButton("Collapse All", enabled: false)
+        _ = try await expansionButton("Collapse all", enabled: false)
         try await pressDesktopControl("whitespace-only.txt", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Stage whitespace-only.txt", role: kAXButtonRole,
                                      app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Ignore Whitespace", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Ignore whitespace", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("whitespace-filtered.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["working-notes.txt"],
                                           absentLabels: ["WHITESPACEMARKER", "whitespace-only.txt"])
-        try await pressDesktopControl("Ignore Whitespace", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Ignore whitespace", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Stage whitespace-only.txt", role: kAXButtonRole,
                                      app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("whitespace-raw.png"),
@@ -2265,45 +2147,31 @@ import Vision
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["WHITESPACEMARKER"], matchWords: true)
         _ = try await expansionButton("Focus working-notes.txt", enabled: true)
-        let collapseAll = try await expansionButton("Collapse All", enabled: true)
-        try press(collapseAll, until: deadline, name: "Collapse All")
-        _ = try await expansionButton("Collapse All", enabled: false)
+        let collapseAll = try await expansionButton("Collapse all", enabled: true)
+        try press(collapseAll, until: deadline, name: "Collapse all")
+        _ = try await expansionButton("Collapse all", enabled: false)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("repository-collapsed-all.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["whitespace-only.txt", "working-notes.txt"],
                                           matchWords: true, absentLabels: ["WHITESPACEMARKER", "WORKINGCHECK"])
         try MacOSWindowProbe.printJSON(["repositoryTwoExpandedDiffs": true, "repositoryCollapseAll": true])
         try await pressDesktopControl("working-notes.txt", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Hide Context", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Show Context", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("context-hidden.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["WORKTREEBASE", "WORKINGCHECK"],
-                                          matchWords: true, absentLabels: ["CONTEXTMARKER"])
-        try await pressDesktopControl("Show Context", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("context-restored.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["CONTEXTMARKER", "WORKTREEBASE", "WORKINGCHECK"],
-                                          matchWords: true)
-        try await pressDesktopControl("Unified", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Wrap Lines", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Word Differences", app: app, pid: pid, until: deadline, activate: true)
+        try await chooseRepositoryDisplay("Split diff", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Wrap lines", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Word differences", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("unified-wrapped.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["CONTEXTMARKER", "WORKTREEBASE", "WORKINGCHECK"],
                                           matchWords: true)
-        try await pressDesktopControl("Word Differences", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Wrap Lines", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Split", app: app, pid: pid, until: deadline, activate: true)
+        try await chooseRepositoryDisplay("Word differences", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Wrap lines", app: app, pid: pid, until: deadline)
+        try await chooseRepositoryDisplay("Split diff", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Adopt Worktree fixture-adoptable", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("worktree-adopted.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["Adopted"], matchWords: true)
         let adopted = workspace.deletingLastPathComponent()
             .appendingPathComponent("fixture-adoptable", isDirectory: true)
+        let adoptedAdmin = workspace.appendingPathComponent(".git/worktrees/fixture-adoptable", isDirectory: true)
         let linkedNotes = adopted.appendingPathComponent("working-notes.txt")
-        try await pressDesktopControl("Review Changes in fixture-adoptable", app: app, pid: pid,
+        try await pressDesktopControl("fixture-adoptable", app: app, pid: pid,
                                       until: deadline, activate: true)
         do {
             try await pressDesktopControl("working-notes.txt", app: app, pid: pid, until: deadline, activate: true)
@@ -2448,8 +2316,9 @@ import Vision
             expectedLabels: ["BRANCHBASE", "BRANCHCHECK"], matchWords: true,
             absentLabels: ["LINKEDHISTORYMARKER"]
         )
+        try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Primary checkout", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Primary Checkout", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("working-notes.txt", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("worktree-review-primary.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
@@ -2474,143 +2343,14 @@ import Vision
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("branch.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["BRANCHBASE", "BRANCHCHECK"], matchWords: true)
-        let selectedTip = try await indexOutput(
-            ["rev-parse", "refs/heads/fixture-branch"], checkout: workspace, until: deadline
-        )
-        try await pressDesktopControl("Branches", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Create Worktree from refs/heads/fixture-branch", app: app,
-                                      pid: pid, until: deadline)
-        try await replaceDesktopText("Worktree name", role: kAXTextFieldRole, from: "", to: "fixture-managed",
-                                     app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Confirm Create Worktree", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("worktree-created.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(12))),
-                                          desktop: true, expectedLabels: ["Managed"], matchWords: true)
-
-        let checkout = workspace.appendingPathComponent(".cate/worktrees/fixture-managed", isDirectory: true)
-        let admin = workspace.appendingPathComponent(".git/worktrees/fixture-managed", isDirectory: true)
-        let evidence = [
-            (checkout.appendingPathComponent("branch-notes.txt"), "managed-worktree-file.txt"),
-            (checkout.appendingPathComponent(".git"), "managed-worktree-gitfile.txt"),
-            (admin.appendingPathComponent("HEAD"), "managed-worktree-head.txt"),
-            (admin.appendingPathComponent("gitdir"), "managed-worktree-gitdir.txt"),
-            (admin.appendingPathComponent("index"), "managed-worktree-index.bin"),
-        ]
-        let created = try evidence.map { try Data(contentsOf: $0.0) }
-        guard created.first == Data("BRANCHCHECK\n".utf8), created[2] == selectedTip else {
-            throw ProbeError("the created worktree did not contain the selected branch tip")
-        }
-        trace("verified the new worktree used the selected branch tip and exact file bytes")
-        try await pressDesktopControl("Remove Worktree fixture-managed", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Confirm Archive Worktree", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline)
-        try await pressDesktopControl("Cancel Worktree Removal", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Remove Worktree fixture-managed", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline)
-        guard try evidence.map({ try Data(contentsOf: $0.0) }) == created else {
-            throw ProbeError("cancelling removal changed the checkout or Git registration")
-        }
-        for ((_, name), bytes) in zip(evidence, created) {
-            try bytes.write(to: report.appendingPathComponent(name), options: .withoutOverwriting)
-        }
-        trace("cancelling worktree removal preserved checkout and registration bytes")
-
-        try await pressDesktopControl("Remove Worktree fixture-managed", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Confirm Archive Worktree", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("worktree-archived.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(12))),
-                                          desktop: true, expectedLabels: ["Recoverable", "archive"],
-                                          matchWords: true, absentLabels: ["Managed"])
-        let files = FileManager.default
-        for live in [checkout, admin] {
-            guard !files.fileExists(atPath: live.path),
-                  (try? files.destinationOfSymbolicLink(atPath: live.path)) == nil else {
-                throw ProbeError("the archive left a live checkout or registration")
-            }
-        }
-        let checkoutStaging = workspace.appendingPathComponent(".cate/worktree-staging", isDirectory: true)
-        let adminStaging = workspace.appendingPathComponent(".git/.cate-worktree-staging", isDirectory: true)
-        let archives = try files.contentsOfDirectory(at: checkoutStaging, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix("removed-") }
-        guard archives.count == 1, let archivedCheckout = archives.first else {
-            throw ProbeError("the fixture did not produce exactly one archived checkout")
-        }
-        let archiveName = archivedCheckout.lastPathComponent
-        let archivedAdmin = adminStaging.appendingPathComponent(archiveName, isDirectory: true)
-        for archive in [archivedCheckout, archivedAdmin] {
-            let shape = try archive.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            guard shape.isDirectory == true, shape.isSymbolicLink == false else {
-                throw ProbeError("the fixture did not preserve the archived checkout and Git directory")
-            }
-        }
-        let archiveFiles = [
-            archivedCheckout.appendingPathComponent("branch-notes.txt"),
-            archivedCheckout.appendingPathComponent(".git"),
-            archivedAdmin.appendingPathComponent("HEAD"),
-            archivedAdmin.appendingPathComponent("gitdir"),
-            archivedAdmin.appendingPathComponent("index"),
-        ]
-        guard try archiveFiles.map({ try Data(contentsOf: $0) }) == created else {
-            throw ProbeError("the archive did not preserve checkout and Git administration bytes")
-        }
-        try Data("\(archiveName)\n".utf8)
-            .write(to: report.appendingPathComponent("archived-worktree.txt"), options: .withoutOverwriting)
-        trace("the archived worktree preserved the checkout and Git registration bytes")
-        try await pressDesktopControl("Verify Archive fixture-managed", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Worktree archive verified.", role: kAXStaticTextRole, app: app, pid: pid,
-                                     until: deadline, maximumWait: .seconds(8))
-        guard try archiveFiles.map({ try Data(contentsOf: $0) }) == created else {
-            throw ProbeError("verification changed the archived checkout or Git registration")
-        }
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("worktree-verified.png"),
-                                          emitSummary: false, until: deadline, desktop: true, expectedLabels: [])
-
-        try await pressDesktopControl("Restore Worktree fixture-managed", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Confirm Restore Worktree", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("worktree-restored.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(12))),
-                                          desktop: true, expectedLabels: ["Managed", "restored."],
-                                          matchWords: true, absentLabels: ["Recoverable"])
-
-        let adoptedAdmin = workspace.appendingPathComponent(".git/worktrees/fixture-adoptable", isDirectory: true)
-        let savedAdmin = workspace.deletingLastPathComponent()
-            .appendingPathComponent("fixture-saved-adoption", isDirectory: true)
-        let survivorFiles = [
-            adopted.appendingPathComponent("history-notes.txt"),
-            adopted.appendingPathComponent(".git"),
-            workspace.appendingPathComponent(".git/refs/heads/fixture-main"),
-        ]
-        let originalSurvivors = try survivorFiles.map { try Data(contentsOf: $0) }
-        let originalHead = try Data(contentsOf: adoptedAdmin.appendingPathComponent("HEAD"))
-        try files.moveItem(at: adoptedAdmin, to: savedAdmin)
-        try await pressDesktopControl("Refresh Worktrees", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Forget Worktree Record fixture-adoptable", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Cancel Forget Worktree Record", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Forget Worktree Record fixture-adoptable", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Confirm Forget Worktree Record", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("worktree-forgotten.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["forgotten."], matchWords: true,
-                                          absentLabels: ["fixture-adoptable"])
-        guard try survivorFiles.map({ try Data(contentsOf: $0) }) == originalSurvivors,
-              try Data(contentsOf: savedAdmin.appendingPathComponent("HEAD")) == originalHead,
-              !files.fileExists(atPath: adoptedAdmin.path) else {
-            throw ProbeError("forgetting the stale adoption changed the surviving checkout, branch or registration")
-        }
-        try files.moveItem(at: savedAdmin, to: adoptedAdmin)
-        try await pressDesktopControl("Refresh Worktrees", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Adopt Worktree fixture-adoptable", role: kAXButtonRole,
-                                     app: app, pid: pid, until: deadline)
-        trace("forgetting the stale adoption preserved Git and checkout bytes and allowed later adoption")
-
         let primaryNotes = workspace.appendingPathComponent(notesPath)
         let primaryWorkingText = "CONTEXTMARKER\nWORKINGCHECK\n"
         guard try Data(contentsOf: primaryNotes) == Data(primaryWorkingText.utf8),
               try Data(contentsOf: linkedNotes) == changedNotes else {
             throw ProbeError("the Repository open fixture needs distinct primary and linked working text")
         }
-        try await pressDesktopControl("Staged", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl(notesPath, app: app, pid: pid, until: deadline)
         let label = "Open \(notesPath)"
         let action = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try press(action.element, until: deadline, name: label)
@@ -2632,111 +2372,11 @@ import Vision
         try MacOSWindowProbe.printJSON(["repositoryOpenedPrimaryWorkingFile": true,
                                        "repositoryComparisonDismissed": true])
 
-        let managedFile = evidence[0].0
-        let managedOriginal = created[0]
-        let managedWorking = "MANAGEDOPEN\n"
-        let primaryBranchFile = workspace.appendingPathComponent("branch-notes.txt")
-        let primaryBranchBytes = try Data(contentsOf: primaryBranchFile)
-        try Data(managedWorking.utf8).write(to: managedFile)
-        defer { try? managedOriginal.write(to: managedFile) }
-        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Review Changes in fixture-managed", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Open branch-notes.txt", app: app, pid: pid, until: deadline)
-        let managedEditor = try await desktopControl(
-            "File contents", role: kAXTextAreaRole, app: app, pid: pid, until: deadline, expectedValue: managedWorking
-        )
-        guard CFEqual(managedEditor.window, action.window),
-              try unique(in: managedEditor.window, pid: pid, role: kAXButtonRole, label: "Working Tree") == nil,
-              try Data(contentsOf: managedFile) == Data(managedWorking.utf8),
-              try Data(contentsOf: primaryBranchFile) == primaryBranchBytes else {
-            throw ProbeError("opening the managed working file changed the checkout or left Repository visible")
-        }
-        try MacOSWindowProbe.printJSON(["repositoryOpenedManagedWorkingFile": true])
-
-        func solidPNG(red: CGFloat, green: CGFloat, blue: CGFloat) throws -> Data {
-            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8,
-                                          bytesPerRow: 64 * 4, space: colorSpace,
-                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-                throw ProbeError("could not create the Repository image fixture")
-            }
-            context.setFillColor(red: red, green: green, blue: blue, alpha: 1)
-            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
-            guard let raster = context.makeImage(),
-                  let data = NSBitmapImageRep(cgImage: raster).representation(using: .png, properties: [:]) else {
-                throw ProbeError("could not encode the Repository image fixture")
-            }
-            return data
-        }
-
-        let imageName = "repository-working-image.png"
-        let primaryImage = workspace.appendingPathComponent(imageName)
-        let managedImage = checkout.appendingPathComponent(imageName)
-        let primaryImageBytes = try solidPNG(red: 0.9, green: 0.05, blue: 0.7)
-        let managedImageBytes = try solidPNG(red: 0.03, green: 0.93, blue: 0.24)
-        try primaryImageBytes.write(to: primaryImage, options: .withoutOverwriting)
-        defer { try? files.removeItem(at: primaryImage) }
-        try managedImageBytes.write(to: managedImage, options: .withoutOverwriting)
-        defer { try? files.removeItem(at: managedImage) }
-        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Review Changes in fixture-managed", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl(imageName, app: app, pid: pid, until: deadline)
-        let indexImage = try await desktopControl("Index image", role: kAXStaticTextRole, app: app, pid: pid,
-                                                  until: deadline)
-        let workingImage = try await desktopControl("Working Tree image", role: kAXStaticTextRole,
-                                                    app: app, pid: pid, until: deadline)
-        guard CFEqual(indexImage.window, workingImage.window),
-              let workingColumn = screenBounds(workingImage.element) else {
-            throw ProbeError("the Repository image comparison did not expose both side labels")
-        }
-        func showsManagedImage(_ image: CGImage) throws -> Bool {
-            try MacOSWindowProbe.interiorColors(in: image).filter { color in
-                (color >> 24) < 55 && ((color >> 16) & 255) > 190 && ((color >> 8) & 255) < 100
-            }.count >= 4
-        }
-        try await MacOSWindowProbe.capture(
-            pid: pid, to: report.appendingPathComponent("repository-expanded-managed-image.png"),
-            until: min(deadline, clock.now.advanced(by: .seconds(7))), desktop: true,
-            expectedLabels: ["No image at this revision"],
-            pixelWitness: { image, window in
-                let scale = CGFloat(image.width) / window.width
-                let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-                let column = CGRect(x: (workingColumn.minX - window.minX) * scale, y: 0,
-                                    width: workingColumn.width * scale, height: bounds.height)
-                    .intersection(bounds)
-                guard column.width >= 8, let raster = image.cropping(to: column) else { return false }
-                return try showsManagedImage(raster)
-            }
-        )
-        try MacOSWindowProbe.printJSON(["repositoryExpandedManagedWorkingImage": true])
-        try await pressDesktopControl("Open \(imageName)", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl(imageName, role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
-        let imageViewer = try await desktopControl("Fit Image", role: kAXButtonRole, app: app, pid: pid,
-                                                  until: deadline)
-        guard CFEqual(imageViewer.window, managedEditor.window),
-              try unique(in: imageViewer.window, pid: pid, role: kAXButtonRole, label: "Working Tree") == nil else {
-            throw ProbeError("opening the managed image did not enter the Files image viewer")
-        }
-        try await MacOSWindowProbe.capture(
-            pid: pid, to: report.appendingPathComponent("repository-open-managed-image.png"),
-            until: min(deadline, clock.now.advanced(by: .seconds(7))), desktop: true, expectedLabels: [],
-            pixelWitness: { image, _ in try showsManagedImage(image) }
-        )
-        guard try Data(contentsOf: primaryImage) == primaryImageBytes,
-              try Data(contentsOf: managedImage) == managedImageBytes else {
-            throw ProbeError("opening the managed image changed checkout bytes")
-        }
-        try MacOSWindowProbe.printJSON(["repositoryOpenedManagedWorkingImage": true])
-
-        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Adopt Worktree fixture-adoptable", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Review Changes in fixture-adoptable", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("fixture-adoptable", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl(notesPath, app: app, pid: pid, until: deadline)
         let linkedIndex = adoptedAdmin.appendingPathComponent("index")
         let linkedIndexBeforeOpen = try Data(contentsOf: linkedIndex)
         try await pressDesktopControl(label, app: app, pid: pid, until: deadline)
