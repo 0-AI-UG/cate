@@ -43,6 +43,9 @@ struct Scenario {
     browsers: usize,
     busy_terminals: bool,
     large_file: bool,
+    /// Empty workspaces opened in the same launch besides the seeded one,
+    /// each with its own runtime.
+    extra_workspaces: usize,
 }
 
 const fn scenario(
@@ -59,8 +62,12 @@ const fn scenario(
         browsers,
         busy_terminals: false,
         large_file: false,
+        extra_workspaces: 0,
     }
 }
+
+/// An extra workspace: its Canvas and nothing else.
+const EMPTY: Scenario = scenario("empty", 0, 0, 0);
 
 const SCENARIOS: &[Scenario] = &[
     Scenario {
@@ -68,6 +75,11 @@ const SCENARIOS: &[Scenario] = &[
         ..scenario("welcome-idle", 0, 0, 0)
     },
     scenario("one-empty-workspace-idle", 0, 0, 0),
+    // Legacy: four empty workspaces, the first selected.
+    Scenario {
+        extra_workspaces: 3,
+        ..scenario("four-workspaces-idle", 0, 0, 0)
+    },
     scenario("mixed-24", 8, 10, 6),
     scenario("mixed-48", 8, 28, 12),
     Scenario {
@@ -81,7 +93,6 @@ const SCENARIOS: &[Scenario] = &[
 ];
 
 const PENDING: &[&str] = &[
-    "four-workspaces-idle: the native desktop opens one workspace per launch here; runtime-only four-workspace numbers come from the runtime scenarios",
     "long-conversation: needs a provider transcript fixture in the isolated home",
     "frame times: no native presented-frame counter outside the signed probes",
 ];
@@ -177,18 +188,15 @@ pub(crate) fn run() -> Result {
     Ok(())
 }
 
-/// Stops the desktop (closing its control pipe) and the runtime on drop.
+/// Stops the desktop (closing its control pipe) and the runtimes on drop.
 struct Running {
     desktop: Option<Child>,
-    engine: Option<Child>,
+    engines: Vec<Child>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        for child in [self.desktop.as_mut(), self.engine.as_mut()]
-            .into_iter()
-            .flatten()
-        {
+        for child in self.desktop.iter_mut().chain(self.engines.iter_mut()) {
             drop(child.stdin.take());
         }
         if let Some(desktop) = self.desktop.as_mut() {
@@ -199,10 +207,7 @@ impl Drop for Running {
                 thread::sleep(Duration::from_millis(100));
             }
         }
-        for child in [self.desktop.as_mut(), self.engine.as_mut()]
-            .into_iter()
-            .flatten()
-        {
+        for child in self.desktop.iter_mut().chain(self.engines.iter_mut()) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -226,12 +231,27 @@ fn measure(
     let workspace = WorkspacePaths::new(&project, &DataPaths::new(directory)?)?;
     let mut running = Running {
         desktop: None,
-        engine: None,
+        engines: Vec::new(),
     };
+    // The workspaces the desktop opens, the selected (seeded) one last.
+    let mut opened = Vec::new();
+    for index in 1..=scenario.extra_workspaces {
+        let project = directory.join(format!("project-{index}"));
+        private_directory(&project)?;
+        let extra = WorkspacePaths::new(&project, &DataPaths::new(directory)?)?;
+        seed(&extra, &EMPTY, page.url())?;
+        trust(&extra)?;
+        opened.push(extra);
+    }
+    opened.reverse();
     if !scenario.welcome {
         populate(&project, scenario)?;
         seed(&workspace, scenario, page.url())?;
-        let mut command = local_runtime_command(&workspace, engine, Duration::from_secs(3600))?;
+        opened.push(workspace.clone());
+    }
+    for (index, workspace) in opened.iter().enumerate() {
+        let selected = index + 1 == opened.len();
+        let mut command = local_runtime_command(workspace, engine, Duration::from_secs(3600))?;
         command
             .env_clear()
             .env("HOME", &home)
@@ -240,28 +260,23 @@ fn measure(
             .args(["--shell", "/bin/zsh", "--shell-home"])
             .arg(&home);
         fs::write(home.join(".zshrc"), "")?;
-        if scenario.busy_terminals {
+        if scenario.busy_terminals && selected {
             command.args(["--shell-arg=-c", &format!("--shell-arg={BUSY_SHELL}")]);
         }
+        let log = directory.join(format!("engine-{index}.err"));
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(fs::File::create(directory.join("engine.err"))?)
+            .stderr(fs::File::create(&log)?)
             .spawn()?;
         let stdout = child.stdout.take().expect("piped runtime output");
-        running.engine = Some(child);
+        running.engines.push(child);
         if let Err(error) = wait_ready(stdout) {
-            let diagnostics = fs::read_to_string(directory.join("engine.err"))?;
+            let diagnostics = fs::read_to_string(&log)?;
             return Err(format!("{}: {error}: {}", scenario.name, diagnostics.trim()).into());
         }
     }
-    running.desktop = Some(launch(
-        bundle,
-        directory,
-        &home,
-        &workspace,
-        scenario.welcome,
-    )?);
+    running.desktop = Some(launch(bundle, directory, &home, &workspace, &opened)?);
     if !scenario.welcome {
         let desktop = running.desktop.as_mut().expect("launched desktop");
         if let Err(error) = native_desktop::ready(desktop) {
@@ -288,7 +303,7 @@ fn measure(
     }
     let mut roots = Vec::new();
     roots.extend(running.desktop.as_ref().map(Child::id));
-    roots.extend(running.engine.as_ref().map(Child::id));
+    roots.extend(running.engines.iter().map(Child::id));
     // The browser broker is an XPC service: launchd, not the desktop, is its parent.
     roots.extend(processes_under(&bundle.path)?);
     roots.sort_unstable();
@@ -314,6 +329,7 @@ fn measure(
     let hosts = roles.get("browser-host").map_or(0, |role| role.0);
     Ok(serde_json::json!({
         "scenario": scenario.name,
+        "workspaces": opened.len(),
         "panels": {
             "terminals": scenario.terminals,
             "editors": scenario.editors,
@@ -451,12 +467,25 @@ fn seed(workspace: &WorkspacePaths, scenario: &Scenario, page: &str) -> Result {
     Ok(())
 }
 
+/// Marks a seeded workspace trusted, as the person's earlier decision.
+fn trust(workspace: &WorkspacePaths) -> Result {
+    let mut store = JsonStore::<serde_json::Value>::new(
+        &workspace.directory().join("trust.json"),
+        4096,
+        |_| true,
+    )?;
+    store.load()?;
+    store.save(&serde_json::json!({"format": 1, "trusted": true}))?;
+    Ok(())
+}
+
+/// `cate-desktop` opening `opened` in order (the last one shows), or Welcome.
 fn launch(
     bundle: &native_desktop::Bundle,
     directory: &Path,
     home: &Path,
     workspace: &WorkspacePaths,
-    welcome: bool,
+    opened: &[WorkspacePaths],
 ) -> Result<Child> {
     let mut command = Command::new(&bundle.executable);
     command
@@ -473,12 +502,13 @@ fn launch(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(fs::File::create(directory.join("desktop.err"))?);
-    if !welcome {
+    if !opened.is_empty() {
         command
             .env("CATE_DESKTOP_DEV_CONTROL", "1")
-            .env("CATE_DESKTOP_DEV_TRUST", "1")
-            .arg("--workspace")
-            .arg(workspace.workspace());
+            .env("CATE_DESKTOP_DEV_TRUST", "1");
+        for workspace in opened {
+            command.arg("--workspace").arg(workspace.workspace());
+        }
     }
     Ok(command.spawn()?)
 }
@@ -686,6 +716,32 @@ mod tests {
                 .filter(|panel| panel.kind == PanelKind::Browser)
                 .count(),
             12
+        );
+        fs::remove_dir_all(&fixture).unwrap();
+    }
+
+    #[test]
+    fn extra_workspaces_are_seeded_empty_and_trusted() {
+        let four = SCENARIOS
+            .iter()
+            .find(|scenario| scenario.name == "four-workspaces-idle")
+            .unwrap();
+        assert_eq!(four.extra_workspaces, 3);
+        let fixture = std::env::temp_dir().join(format!("cate-pd-trust-{}", std::process::id()));
+        let project = fixture.join("project-1");
+        private_directory(&project).unwrap();
+        let workspace = WorkspacePaths::new(&project, &DataPaths::new(&fixture).unwrap()).unwrap();
+        seed(&workspace, &EMPTY, "http://127.0.0.1:9/").unwrap();
+        trust(&workspace).unwrap();
+        let read = |name: &str| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(workspace.directory().join(name)).unwrap()).unwrap()
+        };
+        let document: Document =
+            serde_json::from_value(read("document.json")["document"].clone()).unwrap();
+        assert_eq!(document.panels.len(), 1);
+        assert_eq!(
+            read("trust.json"),
+            serde_json::json!({"format": 1, "trusted": true})
         );
         fs::remove_dir_all(&fixture).unwrap();
     }

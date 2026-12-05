@@ -6,6 +6,17 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Lane F round 3 (2026-12-05, protocol compatibility 238). `cate terminal
+  read [--panel ID] [--lines N] [--json]` reads the terminal's active buffer
+  and `cate editor open PATH[:LINE[:COLUMN]]` opens a workspace file in a
+  Files panel (3280668e); revealing the line is still pending. CLI policy
+  refusals carry the legacy Settings text. `cate serve [PATH] [--connect]
+  [--json]` reaches or starts the runtime through the `cate-engine` beside
+  it but does not share yet, because native invitations need a guest device
+  key. `cate panel create editor --file` opens the file, and an unreachable
+  socket or unknown token exits 3 (6ffd184b). `cate-desktop` accepts
+  repeated `--workspace`, and `cargo xtask perf --resources --desktop` adds
+  the four-workspace idle workload (queued as signed probe 55).
 - Lane D round 3 (2026-12-05, protocol compatibility 237). `cate browser
   snapshot [ID] [--observation-id] [--screenshot]`, `find`, `click ID|[X,Y]|
   --role/--name [--exact]`, `fill`, `attr`, `wait`, `select-text` and

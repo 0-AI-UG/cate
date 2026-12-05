@@ -173,8 +173,8 @@ const WORKSPACE_HEADER: f32 = 60.0;
 pub(super) fn run() -> io::Result<()> {
     let executable = std::env::current_exe()?;
     let app_lease = cate_foundation::managed_app_launch(&executable)?;
-    let workspace = requested_workspace()?;
-    let dev_workspace = dev_process::requested(workspace.as_deref())?;
+    let workspaces = requested_workspaces(std::env::args_os().skip(1))?;
+    let dev_workspace = dev_process::requested(workspaces.last().map(PathBuf::as_path))?;
     let dev_view = dev_process::requested_view(dev_workspace.is_some())?;
     let Worker {
         window: first_window,
@@ -212,10 +212,13 @@ pub(super) fn run() -> io::Result<()> {
             requests.clone(),
         )
     });
-    if let Some(workspace) = workspace {
-        // If initialization has already failed, the worker's snapshot carries
-        // the setup error for the window.
-        let _ = requests.try_send(Request::Open(workspace));
+    if !workspaces.is_empty() {
+        // Opened in order, like several folders opened with the app: the
+        // last one shows. If initialization has already failed, the worker's
+        // snapshot carries the setup error for the window.
+        for workspace in workspaces {
+            let _ = requests.try_send(Request::Open(workspace));
+        }
     } else if dev_startup.is_none() {
         let _ = requests.try_send(Request::OpenLastWorkspace);
     }
@@ -2751,22 +2754,65 @@ fn open_main_window(
 const FIRST_WINDOW_STATE_POLLS: usize = 40;
 const FIRST_WINDOW_STATE_POLL: Duration = Duration::from_millis(25);
 
-fn requested_workspace() -> io::Result<Option<PathBuf>> {
-    let mut arguments = std::env::args_os().skip(1);
-    let Some(flag) = arguments.next() else {
-        return Ok(None);
-    };
-    let folder = arguments.next().map(PathBuf::from);
-    if flag == "--workspace"
-        && arguments.next().is_none()
-        && let Some(folder) = folder
-        && folder.is_absolute()
-        && !folder.components().any(|part| part == Component::ParentDir)
-    {
-        return Ok(Some(folder));
+/// The most workspaces one launch opens (the performance workloads open four).
+const MAX_REQUESTED_WORKSPACES: usize = 8;
+
+/// The workspaces named by repeated `--workspace <absolute directory>`
+/// arguments, in order.
+fn requested_workspaces(
+    mut arguments: impl Iterator<Item = std::ffi::OsString>,
+) -> io::Result<Vec<PathBuf>> {
+    let mut workspaces = Vec::new();
+    while let Some(flag) = arguments.next() {
+        let folder = arguments.next().map(PathBuf::from);
+        match folder {
+            Some(folder)
+                if flag == "--workspace"
+                    && folder.is_absolute()
+                    && !folder.components().any(|part| part == Component::ParentDir)
+                    && !workspaces.contains(&folder)
+                    && workspaces.len() < MAX_REQUESTED_WORKSPACES =>
+            {
+                workspaces.push(folder)
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Usage: cate-desktop [--workspace <absolute directory>]...",
+                ));
+            }
+        }
     }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "Usage: cate-desktop [--workspace <absolute directory>]",
-    ))
+    Ok(workspaces)
+}
+
+#[cfg(test)]
+mod requested_workspaces_tests {
+    use super::requested_workspaces;
+    use std::{ffi::OsString, path::PathBuf};
+
+    fn parse(arguments: &[&str]) -> Option<Vec<PathBuf>> {
+        requested_workspaces(arguments.iter().map(OsString::from)).ok()
+    }
+
+    #[test]
+    fn repeated_workspace_flags_open_each_absolute_folder_in_order() {
+        assert_eq!(parse(&[]), Some(vec![]));
+        assert_eq!(
+            parse(&["--workspace", "/w/a", "--workspace", "/w/b"]),
+            Some(vec![PathBuf::from("/w/a"), PathBuf::from("/w/b")])
+        );
+        for invalid in [
+            &["--workspace"][..],
+            &["--workspace", "relative"],
+            &["--workspace", "/w/../a"],
+            &["--other", "/w/a"],
+            &["--workspace", "/w/a", "--workspace", "/w/a"],
+        ] {
+            assert_eq!(parse(invalid), None, "{invalid:?}");
+        }
+        let nine: Vec<String> = (0..9).map(|i| format!("/w/{i}")).collect();
+        let arguments: Vec<&str> = nine.iter().flat_map(|w| ["--workspace", w]).collect();
+        assert_eq!(parse(&arguments), None);
+    }
 }
