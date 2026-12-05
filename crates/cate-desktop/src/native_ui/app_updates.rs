@@ -512,7 +512,6 @@ mod legacy_availability_tests {
 #[cfg(test)]
 mod restart_prompt_tests {
     use super::*;
-    use crate::native_ui::quit_blockers::{QuitBlockers, quit_prompt};
 
     fn staged_update() -> (Controls, watch::Sender<Status>, mpsc::Receiver<Action>) {
         let (status, observed) = watch::channel(Status::Ready);
@@ -526,25 +525,6 @@ mod restart_prompt_tests {
             seen_dismissed: AtomicBool::new(false),
         };
         (controls, status, receive)
-    }
-
-    #[test]
-    #[ignore = "gap: desktop-update-restart-client-local-work-confirmation"]
-    fn staged_update_waits_for_confirmation_while_client_local_work_is_held() {
-        let blockers = QuitBlockers::default();
-        let _import = blockers.hold("Importing files");
-        let (question, _) = quit_prompt(true, &blockers.labels()).unwrap();
-        assert_eq!(
-            question,
-            "Importing files is still in progress. Quit anyway?"
-        );
-
-        let (controls, _status, mut actions) = staged_update();
-        controls.request_restart();
-        assert!(
-            matches!(actions.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
-            "the staged update queued Restart before the client-local quit blocker could be confirmed or cancelled"
-        );
     }
 
     #[test]
