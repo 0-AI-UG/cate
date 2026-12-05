@@ -7,8 +7,7 @@ use crate::native_ui::{
 use cate_model::PanelId;
 use cate_protocol::terminal_rpc::{MAX_TERMINAL_QUERY_BYTES, SessionId, TerminalSearchDirection};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, IntoElement, KeyDownEvent, MouseButton, Role,
-    Window,
+    AnyElement, App, Context, Entity, Focusable, IntoElement, KeyDownEvent, MouseButton, Window,
     base::Disableable,
     component::{
         ActiveTheme, Sizable,
@@ -188,12 +187,6 @@ impl WorkspaceCanvas {
             .filter(|open| &open.session.panel == panel)?;
         let query = open.query.read(cx).value();
         let ready = search_ready(pane, query.as_ref());
-        let status = if query.len() > MAX_TERMINAL_QUERY_BYTES {
-            Some("Search text is too long")
-        } else {
-            self.current_terminal_find(panel, pane, cx)
-                .map(|find| find.state.status(pane.frame.as_deref()))
-        };
         // One row under the panel's caption, as in the legacy terminal:
         // the query, then previous / next / close as small glyph buttons.
         let glyph = |id: &'static str, glyph: &'static str, label: &'static str, tip| {
@@ -238,18 +231,6 @@ impl WorkspaceCanvas {
                             .readonly(search_pending(pane) || pane.scrolling),
                     ),
                 )
-                .when_some(status, |row, status| {
-                    row.child(
-                        div()
-                            .id("terminal-find-status")
-                            .role(Role::Label)
-                            .aria_value(status)
-                            .flex_none()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(status),
-                    )
-                })
                 .child(navigation(
                     "terminal-find-previous",
                     "↑",

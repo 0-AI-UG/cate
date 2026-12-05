@@ -187,24 +187,6 @@ impl TerminalFindState {
             _ => None,
         }
     }
-
-    pub fn status(&self, frame: Option<&Frame>) -> &'static str {
-        match self {
-            Self::Pending => "Searching terminal…",
-            Self::Found { source, .. } | Self::Empty(source)
-                if frame.is_some_and(|frame| !same_revision(source, &frame.cursor)) =>
-            {
-                "Terminal output changed. Search again."
-            }
-            Self::Found { .. } if frame.is_none_or(|frame| self.highlight(frame).is_none()) => {
-                "Loading match…"
-            }
-            Self::Found { wrapped: true, .. } => "Match found (wrapped)",
-            Self::Found { .. } => "Match found",
-            Self::Empty(_) => "No matches",
-            Self::Failed(message) => message,
-        }
-    }
 }
 
 fn same_revision(previous: &Cursor, current: &Cursor) -> bool {

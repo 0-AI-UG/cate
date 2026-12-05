@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, Role, Window,
     base::Disableable,
     component::{
-        ActiveTheme, Sizable,
+        Sizable,
         button::{Button, ButtonVariants},
     },
     div, img,
@@ -37,17 +37,7 @@ impl WorkspaceCanvas {
                 }
             }));
         let Some(agents) = self.agents.agents.as_ref() else {
-            if !editable {
-                return row.into_any_element();
-            }
-            return row
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Checking agents"),
-                )
-                .into_any_element();
+            return row.into_any_element();
         };
         row.children(agents.iter().map(|&provider| {
             let name = format!("New {}", provider.definition().display_name);

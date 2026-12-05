@@ -16,8 +16,6 @@ pub(super) struct PendingLink {
     _task: Task<()>,
 }
 
-pub(super) const LINK_FAILURE: &str = "Could not resolve the terminal link.";
-
 pub(super) fn current_target(
     terminals: &TerminalPanes,
     panel: &PanelId,
@@ -61,7 +59,6 @@ impl WorkspaceCanvas {
             return;
         };
         self.terminal_link = None;
-        self.terminal_link_failed = false;
         let request = TerminalLinkRequest {
             epoch: target.session.epoch.clone(),
             terminal: target.terminal,
@@ -97,10 +94,9 @@ impl WorkspaceCanvas {
                     return;
                 }
                 view.terminal_link = None;
-                let opened = resolved.is_some_and(|(path, worktree)| {
-                    view.open_file_panel(path, worktree, line, window, cx)
-                });
-                view.terminal_link_failed = !opened;
+                if let Some((path, worktree)) = resolved {
+                    view.open_file_panel(path, worktree, line, window, cx);
+                }
                 cx.notify();
             });
         });
@@ -209,7 +205,6 @@ impl WorkspaceCanvas {
             return;
         };
         self.terminal_link = None;
-        self.terminal_link_failed = false;
         let attempt = Rc::new(());
         let captured = attempt.clone();
         let resolver = self.terminal_link_resolver.clone();
@@ -233,7 +228,7 @@ impl WorkspaceCanvas {
                     Ok(LinkDestination::SystemBrowser) => {
                         view.open_web_link(url, external, window, cx)
                     }
-                    Err(_) => view.terminal_link_failed = true,
+                    Err(_) => {}
                 }
                 cx.notify();
             });

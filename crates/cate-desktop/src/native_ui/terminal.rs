@@ -556,13 +556,8 @@ mod tests {
         assert_eq!(match_columns(selection, 0, &frame), Some(2..4));
         assert_eq!(match_columns(selection, 1, &frame), Some(0..3));
         assert_eq!(match_columns(selection, 2, &frame), None);
-        assert_eq!(state.status(Some(&frame)), "Match found (wrapped)");
         frame.cursor.revision += 1;
         assert!(state.highlight(&frame).is_none());
-        assert_eq!(
-            state.status(Some(&frame)),
-            "Terminal output changed. Search again."
-        );
     }
 
     #[test]

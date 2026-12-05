@@ -11,16 +11,14 @@ use crate::native_ui::{
 };
 use cate_model::{CanvasId, Document, EpochId, PanelId, Placement};
 use cate_protocol::terminal_rpc::SessionId;
-use gpui_kit::{
-    AnyElement, Context, IntoElement, Role, Task, Window, component::ActiveTheme, div, prelude::*,
-};
+use gpui_kit::{Context, Task};
 use tokio::sync::oneshot;
 
-/// A caption save in flight, or the reason the last one failed.
+/// A caption save in flight. A save the runtime does not confirm leaves
+/// the tab's title as it was.
 pub(super) struct TerminalCaptionEdit {
     target: TerminalCaptionTarget,
-    pending: Option<Task<()>>,
-    error: Option<&'static str>,
+    _pending: Task<()>,
 }
 
 /// The caption target of the terminal `session` while it sits on `canvas`
@@ -66,15 +64,7 @@ impl WorkspaceCanvas {
         ) else {
             return false;
         };
-        if self
-            .terminal_caption
-            .as_ref()
-            .is_some_and(|edit| edit.pending.is_some())
-        {
-            if let Some(edit) = &mut self.terminal_caption {
-                edit.error = Some("A terminal caption is already being saved.");
-            }
-            cx.notify();
+        if self.terminal_caption.is_some() {
             return true;
         }
         let (reply, pending) = oneshot::channel();
@@ -87,43 +77,26 @@ impl WorkspaceCanvas {
             reply,
         });
         if sent.is_err() {
-            self.terminal_caption = Some(TerminalCaptionEdit {
-                target,
-                pending: None,
-                error: Some("The workspace is busy. Try again."),
-            });
-            cx.notify();
             return true;
         }
         let session = target.session.clone();
         let task = cx.spawn(async move |view, cx| {
-            let result = pending
-                .await
-                .unwrap_or(Err("The workspace closed before confirming the caption."));
-            let _ =
-                view.update(cx, |view, cx| {
-                    if view.terminal_caption.as_ref().is_some_and(|edit| {
-                        edit.target.session == session && edit.pending.is_some()
-                    }) {
-                        match result {
-                            Ok(()) => view.terminal_caption = None,
-                            Err(error) => {
-                                if let Some(edit) = &mut view.terminal_caption {
-                                    edit.pending = None;
-                                    edit.error = Some(error);
-                                }
-                            }
-                        }
-                        cx.notify();
-                    }
-                });
+            let _ = pending.await;
+            let _ = view.update(cx, |view, cx| {
+                if view
+                    .terminal_caption
+                    .as_ref()
+                    .is_some_and(|edit| edit.target.session == session)
+                {
+                    view.terminal_caption = None;
+                    cx.notify();
+                }
+            });
         });
         self.terminal_caption = Some(TerminalCaptionEdit {
             target,
-            pending: Some(task),
-            error: None,
+            _pending: task,
         });
-        cx.notify();
         true
     }
 
@@ -143,46 +116,6 @@ impl WorkspaceCanvas {
         }) {
             self.terminal_caption = None;
         }
-    }
-
-    /// Escape dismisses a failed caption's notice.
-    pub(super) fn close_terminal_caption(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self
-            .terminal_caption
-            .as_ref()
-            .is_none_or(|edit| edit.pending.is_some())
-        {
-            return false;
-        }
-        self.terminal_caption = None;
-        cx.notify();
-        true
-    }
-
-    /// The notice of a caption the runtime did not confirm.
-    pub(super) fn render_terminal_caption(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let error = self.terminal_caption.as_ref()?.error?;
-        Some(
-            div()
-                .id("canvas-terminal-caption-error")
-                .role(Role::Label)
-                .aria_label("Terminal not renamed")
-                .absolute()
-                .bottom_2()
-                .right_2()
-                .p_2()
-                .rounded_md()
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().background)
-                .text_sm()
-                .child(format!("Terminal not renamed. {error}"))
-                .into_any_element(),
-        )
     }
 }
 

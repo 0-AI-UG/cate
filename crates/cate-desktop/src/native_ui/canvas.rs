@@ -94,7 +94,7 @@ use terminal_find::TerminalFindInput;
 pub(super) use terminal_ime::CompositionReset;
 pub(super) use terminal_links::LinkResolver;
 use terminal_links::{LinkHover, LinkPress};
-use terminal_navigation::{LINK_FAILURE, PendingLink};
+use terminal_navigation::PendingLink;
 use terminal_selection::Selection;
 pub(super) use worktree_tint::terminal_choices;
 
@@ -169,7 +169,6 @@ pub(super) struct WorkspaceCanvas {
     terminal_link_press: Option<LinkPress>,
     terminal_link_hover: Option<LinkHover>,
     terminal_link: Option<PendingLink>,
-    terminal_link_failed: bool,
     /// The last drawn surface of each terminal, for its tab menu's fit.
     terminal_surfaces: RefCell<BTreeMap<PanelId, Rc<TerminalSurface>>>,
     tab_menu: Option<tab_menu::TabMenu>,
@@ -287,7 +286,6 @@ impl WorkspaceCanvas {
             terminal_link_press: None,
             terminal_link_hover: None,
             terminal_link: None,
-            terminal_link_failed: false,
             terminal_surfaces: RefCell::default(),
             tab_menu: None,
             canvas: None,
@@ -449,7 +447,6 @@ impl WorkspaceCanvas {
             self.terminal_link_press = None;
             self.terminal_link_hover = None;
             self.terminal_link = None;
-            self.terminal_link_failed = false;
             self.browser_chrome.addresses = Default::default();
             self.dock_state.connection_menu = None;
             self.terminal_caption = None;
@@ -665,8 +662,7 @@ impl WorkspaceCanvas {
         }
         if event.keystroke.key == "escape"
             && self.terminal_focus.is_none()
-            && (self.close_terminal_caption(window, cx)
-                || self.close_connection_menu(cx)
+            && (self.close_connection_menu(cx)
                 || self.close_relation_drop(cx)
                 || self.close_arrangement_menu(cx))
         {
@@ -1674,18 +1670,6 @@ impl WorkspaceCanvas {
         scene = scene.children(self.render_arrangement_menu(cx));
         scene = scene.children(self.render_relation_drop(cx));
         scene = scene.children(self.render_node_menu(cx));
-        scene = scene.children(self.render_terminal_caption(cx));
-        scene = scene.when(self.terminal_link_failed, |view| {
-            view.child(
-                div()
-                    .absolute()
-                    .bottom_2()
-                    .right_2()
-                    .p_2()
-                    .bg(background)
-                    .child(LINK_FAILURE),
-            )
-        });
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active
             .then(|| {
