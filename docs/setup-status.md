@@ -498,15 +498,16 @@ in Git history and the sibling checkout.
 - Collaborative editing, including replica sync, client offline drafts,
   selective undo and multi-window editing. Two Editor views of one file
   are not supported.
-- One Files session per workspace: only the Files panel last reached for
-  shows its tree or file; the others show their header until reached. The
-  client core keeps one directory listing, workspace search and editor
-  watch per connection.
+- Each Files panel owns its tree, search and open file; up to eight Files
+  panels per workspace are live at once, and PDF preview shows in one panel
+  per workspace.
 - A restricted workspace cannot create Files panels (document edits need
   trust); its existing Files panels still open.
 - `cate editor open` does not reveal the line yet.
 - A folder with more entries than one listing page shows Next Page in the
-  Files tree; Electron reads the whole folder.
+  Files tree; Electron reads the whole folder. The runtime accepts entry
+  actions only on a listing's latest page, so a pagerless tree needs the
+  runtime to keep every observed page of a listing within a memory bound.
 - A non-live expanded folder misses external changes.
 - Option-drag copy, drag between workspaces, folder copy in Copy N Items
   and the Editor's tree-only Files options. Legacy Shift-arrow selection

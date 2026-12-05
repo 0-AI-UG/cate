@@ -574,8 +574,9 @@ reads do not delay readiness.
 
 ### Paginated runtime directories
 
-`files.list` and `files.closeListing` give each connection one directory cursor
-and one cached page. A request names a positive listing ID, a runtime-encoded
+`files.list` and `files.closeListing` give each connection up to
+`MAX_FILE_VIEWS` (8) directory cursors, one per Files view, each with one cached
+page. A request names a positive listing ID, a runtime-encoded
 relative path (`.` for root) and `after` (null or the previous page number). A
 page holds at most 128 entries and 32 KiB of names, with one lookahead entry; the
 directory is not capped or pre-scanned. Native order is kept. Types are file,
@@ -590,15 +591,17 @@ reconcile (not an atomic snapshot). Symlink entries may be shown even when
 their targets cannot be opened.
 
 - Page numbers increase; only the latest exact request and page are retryable.
-- A newer listing retires the old cursor once its first page succeeds. Failed
-  starts consume no ID and keep the prior cursor.
+- Listings are keyed by ID and live side by side; opening one never retires
+  another. A start beyond the bound is refused as resource exhausted. Failed
+  starts consume no ID and leave other cursors alone.
 - Completion closes iteration but keeps the final page for retries.
-- Close retires cursor and cache and fences queued work for that ID and all older
-  IDs, even if no cursor opened yet. This is one checked high-water mark, not a
-  tombstone set. Closing an older ID cannot affect a newer listing. The boolean
-  reply reports whether close matched the cache, not whether the ID is reusable.
-- Disconnect retires the session. No expiry task: one cursor per session under
-  the 64-session limit. Cursors sit outside the bulk budget.
+- Close retires that cursor and cache and fences queued work for that ID, even
+  if no cursor opened yet. The last 16 closed IDs are fenced exactly and older
+  ones fall below a floor, so a session holds bounded fence state. Closing one
+  ID cannot affect another listing. The boolean reply reports whether close
+  matched the cache, not whether the ID is reusable.
+- Disconnect retires the session. No expiry task: at most eight cursors per
+  session under the 64-session limit. Cursors sit outside the bulk budget.
 
 Listing work uses the capture permits. Iteration and cache publication happen in
 the same worker, so cancellation cannot skip a page on retry. Jobs hold runtime
@@ -607,8 +610,9 @@ serialization is bounded against the control frame.
 
 #### Directory client
 
-`DirectoryConnection` keeps one current page, one active cursor and one latest
-navigation intent. Callers consume and request pages explicitly; no hidden
+`DirectoryConnection` is one view's listing: one current page, one active
+cursor and one latest navigation intent. Views on a connection draw listing IDs
+from one `DirectoryListingIds` source, so their IDs never collide. Callers consume and request pages explicitly; no hidden
 whole-directory allocation or prefetch. Pages must match the listing ID and next
 page number, carry bounded unique names and a valid completion marker. Views get
 their runtime path and attachment generation, so names can be joined and opened
@@ -2978,6 +2982,17 @@ Buffer catalog:
 
 These file-service operations serialize with the text owner where they touch
 open buffers.
+
+Each canvas Files panel is its own Files view with its own listing, workspace
+search, editor watch and path watch. A connection holds at most
+`MAX_FILE_VIEWS` (8) of each: listings and searches are keyed by ID and fenced
+per ID on close, and listing, text and path watches each take one of eight
+pending slots, refusing more as a conflict. The control connection allows 32
+requests in flight, so the long polls of eight views leave room for ordinary
+requests. Desktop's document session keeps one lane per view and never reuses a
+view on a connection; a closed view's lane closes its listing and search,
+cancels its watches and retires once all settle. Leaving a workspace gives
+editors that are opening or confirming an action two seconds to finish.
 
 - `files.watchListing` watches a connection-owned listing. Native
   nonrecursive hints are shared by directory identity and coalesced; bounded

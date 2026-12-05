@@ -1547,8 +1547,10 @@ toggles in its header, and images and PDFs preview inside the panel. Find in
 Files opens search in a Files panel. Opening a file from Repository, a
 terminal link or another workspace's handoff opens it in a Files panel, bound
 to the worktree of a linked checkout. There is no whole-window Files view.
-Desktop holds one Files session per workspace connection; the panel the
-person reaches for (a click or a header toggle) takes it.
+Each Files panel owns its session: tree, search, open file and preview, so
+several Files panels on one workspace browse, search and edit independently.
+A workspace connection carries at most eight live Files panels; PDF preview
+stays one per workspace.
 
 Review lists file summaries immediately and fetches bounded diff pages for
 expanded files. Clients own expansion, grouping presentation and pagination.
