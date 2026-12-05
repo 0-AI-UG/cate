@@ -294,15 +294,22 @@ fn native_wallpaper_scrim_projection_keeps_transparent_and_opaque_theme_tokens_d
     let mut kit = KitTheme::default();
     let mut value = graphite_json();
     value["id"] = json!("fixture-wallpaper-scrim");
-    for color in ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 1)"] {
-        value["app"] = json!({"canvas-backdrop-scrim": color});
+    let unchanged = CateTheme::parse(&value.to_string()).unwrap();
+    for (color, opacity) in [
+        ("rgba(255, 255, 255, 1)", 1.0),
+        ("rgba(10, 20, 30, 0.5)", 0.5),
+        ("rgba(255, 255, 255, 0)", 0.0),
+    ] {
+        value["app"]["canvas-backdrop-scrim"] = json!(color);
         let theme = CateTheme::parse(&value.to_string()).unwrap();
         let expected = parse_color(color).unwrap();
+        assert_eq!(theme.app.canvas, unchanged.app.canvas);
+        assert_eq!(theme.app.grid_dot, unchanged.app.grid_dot);
         assert_eq!(theme.app.scrim, expected);
         project(&theme, &mut kit);
         assert_eq!(kit.colors.overlay, expected);
+        assert_eq!(kit.colors.overlay.to_rgb().a, opacity);
     }
-    assert_eq!(kit.colors.overlay.to_rgb().a, 1.0);
 }
 
 #[test]
