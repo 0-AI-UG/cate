@@ -113,6 +113,8 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
     }
     case 'opencode':
       env.OPENCODE_DISABLE_AUTOUPDATE = '1'
+      // The fixture declares its model locally. A public catalog fetch can block startup.
+      env.OPENCODE_DISABLE_MODELS_FETCH = '1'
       env.XDG_CONFIG_HOME = path.join(directory, 'config')
       env.XDG_DATA_HOME = path.join(directory, 'data')
       env.XDG_STATE_HOME = path.join(directory, 'state')
