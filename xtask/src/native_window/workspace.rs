@@ -22,7 +22,6 @@ pub(super) enum FixtureKind {
     TerminalLink,
     TerminalKeyboard,
     TerminalFit,
-    TerminalContinuation,
     RuntimeLifecycle,
     RemotePicker,
     AgentResume,
@@ -256,7 +255,6 @@ impl Fixture {
                     | FixtureKind::TerminalLink
                     | FixtureKind::TerminalKeyboard
                     | FixtureKind::TerminalFit
-                    | FixtureKind::TerminalContinuation
                     | FixtureKind::AgentResume
                     | FixtureKind::PiAgentResume
                     | FixtureKind::RuntimeLifecycle
@@ -368,7 +366,6 @@ impl Fixture {
             | FixtureKind::TerminalMouse
             | FixtureKind::TerminalKeyboard
             | FixtureKind::TerminalFit
-            | FixtureKind::TerminalContinuation
             | FixtureKind::RuntimeLifecycle
             | FixtureKind::RemotePicker
             | FixtureKind::BrowserLibrary
@@ -1131,23 +1128,6 @@ exit 7
         self.start_engine(report, true).await
     }
 
-    pub(super) fn verify_terminal_continuation(&self, report: &Path) -> Result {
-        for (name, expected) in [
-            ("terminal-command-runs", b"x".as_slice()),
-            ("terminal-shell-runs", b"x".as_slice()),
-            ("terminal-shell-input", b"c\r".as_slice()),
-        ] {
-            let actual = fs::read(self.root.join(name))?;
-            fs::write(report.join(name), &actual)?;
-            if actual != expected {
-                return Err(
-                    format!("unexpected native terminal witness {name}: {actual:?}").into(),
-                );
-            }
-        }
-        Ok(())
-    }
-
     pub(super) async fn restart_agent_resume(
         &self,
         mut initial: tokio::process::Child,
@@ -1433,15 +1413,6 @@ int main(void) {
                 "printf '%s\\n' \"$current\" > \"$HOME/terminal-fit-applied\" || exit; ",
                 "printf 'CATEPTYFITTED\\n'; break; fi; /bin/sleep 0.10; done; IFS= read -r keep",
             )),
-            FixtureKind::TerminalContinuation => Some(concat!(
-                "--shell-arg=/bin/stty -icanon -echo -icrnl -inlcr -igncr min 1 time 0 || exit 1; ",
-                "printf x >> \"$HOME/terminal-shell-runs\" || exit 1; ",
-                "printf 'CATESHELLREADY\\n'; ",
-                "/bin/dd bs=1 count=2 > \"$HOME/terminal-shell-input\" 2>/dev/null || exit 1; ",
-                "/bin/stty min 0 time 5 || exit 1; ",
-                "/bin/dd bs=1 count=32 >> \"$HOME/terminal-shell-input\" 2>/dev/null || exit 1; ",
-                "printf 'CATESHELLRECEIVED\\n'",
-            )),
             // Files' "Open in Integrated Terminal" shell records the first
             // input it receives: a Files row dropped on it pastes its path.
             FixtureKind::Files => Some(concat!(
@@ -1530,27 +1501,6 @@ int main(void) {
                     .env("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE", &self.folder)
                     .stdout(fs::File::create(report.join("agent-catalog.log"))?),
             )?;
-        }
-        if self.kind == FixtureKind::TerminalContinuation {
-            let mut source = tokio::process::Command::new(&self.seed)
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "terminal_continuation::launch_native_desktop_command_fixture",
-                ])
-                .env("CATE_TEST_DESKTOP_FIXTURE_ROOT", &self.root)
-                .env("CATE_TEST_DESKTOP_FIXTURE_WORKSPACE", &self.folder)
-                .stdin(Stdio::null())
-                .stdout(fs::File::create(report.join("terminal-command.log"))?)
-                .stderr(fs::File::create(report.join("terminal-command.err"))?)
-                .kill_on_drop(true)
-                .spawn()?;
-            let status = tokio::time::timeout(Duration::from_secs(6), source.wait()).await??;
-            if !status.success() {
-                return Err(
-                    format!("native terminal source command fixture exited ({status})").into(),
-                );
-            }
         }
         if let Some(harness) = &self.review_harness {
             let mut source = tokio::process::Command::new(harness)

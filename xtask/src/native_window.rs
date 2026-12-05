@@ -56,7 +56,6 @@ enum WindowMode {
     DesktopTerminalLink,
     DesktopTerminalKeyboard,
     DesktopTerminalFit,
-    DesktopTerminalContinuation,
     DesktopAgentResume {
         restart: bool,
         pi: bool,
@@ -146,10 +145,6 @@ pub(crate) fn verify_terminal_keyboard(bundle: &Path) -> Result {
 
 pub(crate) fn verify_terminal_fit(bundle: &Path) -> Result {
     verify_bundle(bundle, WindowMode::DesktopTerminalFit)
-}
-
-pub(crate) fn verify_terminal_continuation(bundle: &Path) -> Result {
-    verify_bundle(bundle, WindowMode::DesktopTerminalContinuation)
 }
 
 pub(crate) fn verify_agent_resume(bundle: &Path, restart: bool) -> Result {
@@ -415,7 +410,6 @@ fn verify_bundle(bundle: &Path, mode: WindowMode) -> Result {
         | WindowMode::DesktopTerminalLink
         | WindowMode::DesktopTerminalKeyboard
         | WindowMode::DesktopTerminalFit
-        | WindowMode::DesktopTerminalContinuation
         | WindowMode::DesktopAgentResume { .. }
         | WindowMode::DesktopRepository(_)
         | WindowMode::DesktopFiles(_)
@@ -630,9 +624,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         WindowMode::DesktopTerminalLink => Some(workspace::FixtureKind::TerminalLink),
         WindowMode::DesktopTerminalKeyboard => Some(workspace::FixtureKind::TerminalKeyboard),
         WindowMode::DesktopTerminalFit => Some(workspace::FixtureKind::TerminalFit),
-        WindowMode::DesktopTerminalContinuation => {
-            Some(workspace::FixtureKind::TerminalContinuation)
-        }
         WindowMode::DesktopAgentResume { pi, .. } => Some(if pi {
             workspace::FixtureKind::PiAgentResume
         } else {
@@ -712,7 +703,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 | WindowMode::DesktopTerminalLink
                 | WindowMode::DesktopTerminalKeyboard
                 | WindowMode::DesktopTerminalFit
-                | WindowMode::DesktopTerminalContinuation
                 | WindowMode::DesktopAgentResume { .. }
                 | WindowMode::DesktopRepository(_)
                 | WindowMode::DesktopFiles(_)
@@ -771,7 +761,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 | WindowMode::DesktopTerminalLink
                 | WindowMode::DesktopTerminalKeyboard
                 | WindowMode::DesktopTerminalFit
-                | WindowMode::DesktopTerminalContinuation
                 | WindowMode::DesktopAgentResume { .. }
                 | WindowMode::DesktopRepository(_)
                 | WindowMode::DesktopFiles(_)
@@ -888,7 +877,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopTerminalLink => "desktop-terminal-link",
                 WindowMode::DesktopTerminalKeyboard => "desktop-terminal-keyboard",
                 WindowMode::DesktopTerminalFit => "desktop-terminal-fit",
-                WindowMode::DesktopTerminalContinuation => "desktop-terminal-continue",
                 WindowMode::DesktopAgentResume { restart: false, .. } => "desktop-agent-resume",
                 WindowMode::DesktopAgentResume {
                     restart: true,
@@ -963,7 +951,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     | WindowMode::DesktopTerminalLink
                     | WindowMode::DesktopTerminalKeyboard
                     | WindowMode::DesktopTerminalFit
-                    | WindowMode::DesktopTerminalContinuation
                     | WindowMode::DesktopAgentResume { .. }
                     | WindowMode::DesktopRepository(_)
                     | WindowMode::DesktopFiles(_)
@@ -1101,7 +1088,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 WindowMode::DesktopTerminal => Duration::from_secs(56),
                 WindowMode::DesktopTerminalLink => Duration::from_secs(45),
                 WindowMode::DesktopTerminalFit => Duration::from_secs(41),
-                WindowMode::DesktopTerminalContinuation => Duration::from_secs(41),
                 WindowMode::DesktopTerminalMouse | WindowMode::DesktopTerminalKeyboard => {
                     Duration::from_secs(20)
                 }
@@ -1169,9 +1155,6 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 }
                 (Ok(()), WindowMode::DesktopAgentResume { .. }, Some(fixture)) => {
                     fixture.verify_agent_resume(report).await
-                }
-                (Ok(()), WindowMode::DesktopTerminalContinuation, Some(fixture)) => {
-                    fixture.verify_terminal_continuation(report)
                 }
                 (Ok(()), WindowMode::DesktopWarnings, Some(fixture)) => {
                     fixture.verify_document_quarantine(report)

@@ -14,8 +14,8 @@ use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{AgentProvider, AgentStatus, PanelId, PanelKind, Placement};
 use cate_protocol::terminal_rpc::SessionId;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, IntoElement, Window, component::Sizable, div,
-    img, prelude::*, pulsating_between, px,
+    Animation, AnimationExt, AnyElement, Context, IntoElement, Role, Window, component::Sizable,
+    div, img, prelude::*, pulsating_between, px,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -260,7 +260,8 @@ impl WorkspaceCanvas {
 }
 
 /// A tab title in its agent's state: the attention color while the agent
-/// waits for the user, a pulse while it works.
+/// waits for the user, a pulse while it works. Assistive technology reads
+/// the state as the title's status.
 pub(super) fn agent_title(
     title: gpui_kit::Div,
     panel: &PanelId,
@@ -268,6 +269,18 @@ pub(super) fn agent_title(
     cx: &Context<WorkspaceCanvas>,
 ) -> AnyElement {
     let theme = &cx.cate().app;
+    let status = if attention {
+        Some("Awaiting input")
+    } else if busy {
+        Some("Working")
+    } else {
+        None
+    };
+    let title = title
+        .id(format!("agent-title-{}", panel.as_str()))
+        .when_some(status, |title, status| {
+            title.role(Role::Status).aria_label(status)
+        });
     let title = title.when(attention, |title| {
         title.text_color(theme.activity_orange.blend(theme.text_primary.opacity(0.2)))
     });

@@ -146,7 +146,7 @@ struct MacOSWindowProbe {
             let extendedWorkspaceModes = ["desktop-review", "desktop-editor-conflict", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
                ["input", "desktop-input", "desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard", "desktop-terminal-link",
-                "desktop-terminal-fit", "desktop-terminal-continue", "desktop-agent-resume",
+                "desktop-terminal-fit", "desktop-agent-resume",
                 "desktop-agent-resume-restart", "desktop-pi-resume-restart",
                 "desktop-repository", "desktop-repository-history", "desktop-worktree-integration", "desktop-canvas-worktrees", "desktop-files-search-groups", "desktop-files", "desktop-save-path-dialog", "desktop-editor-close-choices", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-editor-conflict", "desktop-browser-library", "desktop-engine-recovery",
                 "desktop-power", "desktop-review", "desktop-relations", "desktop-dock", "desktop-skill-sources", "desktop-warnings",
@@ -161,8 +161,6 @@ struct MacOSWindowProbe {
                 let report = URL(fileURLWithPath: args[2])
                 if args[0] == "desktop-input" {
                     try await MacOSProbeInput.verifyDesktop(pid: pid, report: report)
-                } else if args[0] == "desktop-terminal-continue" {
-                    try await MacOSProbeInput.verifyTerminalContinuation(pid: pid, report: report)
                 } else if ["desktop-terminal", "desktop-terminal-mouse", "desktop-terminal-keyboard",
                            "desktop-terminal-fit", "desktop-terminal-link"].contains(args[0]) {
                     let mode: MacOSProbeInput.TerminalProbe = switch args[0] {

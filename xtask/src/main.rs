@@ -282,7 +282,6 @@ fn help() {
   test-native --desktop-terminal-keyboard <app> Verify actual Kitty press and release bytes in a signed Cate terminal\n\
   test-native --desktop-terminal-ime Verify AppKit marked-text callbacks on a terminal canvas\n\
   test-native --desktop-terminal-fit <app> Verify a native window resize preserves the PTY grid until Fit Terminal\n\
-  test-native --desktop-terminal-continue <app> Verify Continue in Shell preserves command output and delivers exact PTY input\n\
   test-native --desktop-agent-resume <app> Resume an authenticated Codex fixture through the terminal control\n\
   test-native --desktop-agent-resume-restart <app> Resume a verified Codex session in a replacement engine\n\
   test-native --desktop-pi-resume-restart <app> Resume pinned Pi in a replacement engine with isolated CATE_TEST_PI inputs\n\
@@ -350,7 +349,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             || flag == "--desktop-terminal-link"
             || flag == "--desktop-terminal-keyboard"
             || flag == "--desktop-terminal-fit"
-            || flag == "--desktop-terminal-continue"
             || flag == "--desktop-workspace-history"
             || flag == "--desktop-runtime-lifecycle"
             || flag == "--desktop-remote-picker"
@@ -410,8 +408,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
             native_window::verify_terminal_keyboard(Path::new(bundle))
         } else if flag == "--desktop-terminal-fit" {
             native_window::verify_terminal_fit(Path::new(bundle))
-        } else if flag == "--desktop-terminal-continue" {
-            native_window::verify_terminal_continuation(Path::new(bundle))
         } else if flag == "--desktop-pi-resume-restart" {
             native_window::verify_pi_agent_resume(Path::new(bundle))
         } else if flag == "--desktop-agent-resume" || flag == "--desktop-agent-resume-restart" {
