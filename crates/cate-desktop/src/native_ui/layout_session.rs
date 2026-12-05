@@ -343,9 +343,6 @@ fn related_panel_batch(
     if !on_canvas || document.relations.contains_key(&id) {
         return Err("The relation source left this canvas.");
     }
-    let relation = relation
-        .normalized()
-        .map_err(|_| "A custom relation label cannot be blank.")?;
     Ok(Batch {
         operations: vec![
             create,

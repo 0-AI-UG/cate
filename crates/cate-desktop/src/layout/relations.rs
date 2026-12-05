@@ -278,7 +278,7 @@ fn halfway(a: Point, b: Point) -> Point {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{CanvasNode, DockId, RelationKind};
+    use cate_model::{CanvasNode, DockId};
 
     fn node(id: &str, x: f64, panels: &[&str]) -> (NodeId, CanvasNode) {
         let dock = Dock::Stack {
@@ -304,8 +304,6 @@ mod tests {
         Relation {
             from: PanelId::new("a").unwrap(),
             to: PanelId::new(to).unwrap(),
-            kind: RelationKind::Context,
-            label: None,
             from_side: None,
             to_side: None,
             waypoint: None,

@@ -432,7 +432,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.gesture_active() || self.relation_editor.is_some() {
+        if self.gesture_active() {
             return;
         }
         let Some(epoch) = self.editable_epoch().cloned() else {

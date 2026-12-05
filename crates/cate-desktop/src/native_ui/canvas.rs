@@ -1,5 +1,4 @@
 use super::{
-    bind_button_action,
     design::ActiveCateTheme,
     layout_session::LayoutControls,
     presence_chrome,
@@ -62,7 +61,6 @@ mod panel_creation;
 mod panel_drag;
 mod placement_picker;
 mod relation_drop;
-mod relation_editor;
 mod relations;
 mod reveal;
 mod review_panel;
@@ -121,7 +119,6 @@ pub(super) struct WorkspaceCanvas {
     document: Arc<Document>,
     layout: Option<LayoutControls>,
     layout_send_failed: bool,
-    relation_editor: Option<relation_editor::RelationEditor>,
     terminal_caption: Option<terminal_caption::TerminalCaptionEdit>,
     node_drag: Option<node_drag::NodeDrag>,
     panel_drag: Option<panel_drag::PanelDrag>,
@@ -261,7 +258,6 @@ impl WorkspaceCanvas {
             document: Arc::clone(&document.document),
             layout: document.layout.clone(),
             layout_send_failed: false,
-            relation_editor: None,
             terminal_caption: None,
             node_drag: None,
             panel_drag: None,
@@ -373,7 +369,6 @@ impl WorkspaceCanvas {
         if reveal_changed {
             self.terminal_reveal = document.reveal_terminal.clone().map(|panel| (panel, false));
         }
-        self.reconcile_relation_source();
         self.reconcile_node_drag();
         self.reconcile_panel_drag();
         self.reconcile_split_drag();
@@ -479,7 +474,7 @@ impl WorkspaceCanvas {
             self.terminal_link = None;
             self.terminal_link_failed = false;
             self.browser_address = Default::default();
-            self.relation_editor = None;
+            self.dock_state.connection_menu = None;
             self.terminal_caption = None;
             self.node_drag = None;
             self.selection.clear();
@@ -694,7 +689,7 @@ impl WorkspaceCanvas {
         if event.keystroke.key == "escape"
             && self.terminal_focus.is_none()
             && (self.close_terminal_caption(window, cx)
-                || self.close_relation_editor(window, cx)
+                || self.close_connection_menu(cx)
                 || self.close_relation_drop(cx)
                 || self.close_arrangement_menu(cx))
         {
@@ -1675,8 +1670,8 @@ impl WorkspaceCanvas {
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .on_drop({
                             let node = id.clone();
-                            cx.listener(move |view, grip: &node_menu::RelationGrip, window, cx| {
-                                view.drop_relation_grip(grip, &node, window, cx);
+                            cx.listener(move |view, grip: &node_menu::RelationGrip, _, cx| {
+                                view.drop_relation_grip(grip, &node, cx);
                             })
                         })
                         .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
@@ -1743,7 +1738,7 @@ impl WorkspaceCanvas {
         scene = scene.children(self.render_tool_layer(window, cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
-        scene = scene.children(self.render_relation_editor(cx));
+        scene = scene.children(self.render_connection_menu(cx));
         scene = scene.children(self.render_arrangement_menu(cx));
         scene = scene.children(self.render_relation_drop(cx));
         scene = scene.children(self.render_node_menu(cx));

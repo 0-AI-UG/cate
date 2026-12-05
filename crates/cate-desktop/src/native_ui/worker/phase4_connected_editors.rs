@@ -1,6 +1,6 @@
 use super::*;
 use crate::native_ui::editor::EditorSnapshot;
-use cate_model::{Relation, RelationId, RelationKind};
+use cate_model::{Relation, RelationId};
 use tokio::time::{interval, timeout};
 
 const ORIGINAL: &str = "Original text";
@@ -160,8 +160,7 @@ async fn connected_editor(opened: Option<&str>) {
 
             let id = RelationId::new("agent-context").unwrap();
             let relation = Relation {
-                from: terminal, to: panel.clone(), kind: RelationKind::Context,
-                label: None, from_side: None, to_side: None, waypoint: None,
+                from: terminal, to: panel.clone(), from_side: None, to_side: None, waypoint: None,
             };
             let (reply, result) = tokio::sync::oneshot::channel();
             requests.send(Request::Relation {

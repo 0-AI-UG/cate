@@ -170,7 +170,7 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if self.gesture_active() || self.relation_editor.is_some() {
+        if self.gesture_active() {
             return;
         }
         // A press takes the camera from a running glide or inertia.
@@ -229,7 +229,7 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         let at = self.scene_point(event.position);
-        if self.gesture_active() || self.relation_editor.is_some() {
+        if self.gesture_active() {
             if event.button == MouseButton::Right {
                 self.open_canvas_menu(at, window, cx);
             }

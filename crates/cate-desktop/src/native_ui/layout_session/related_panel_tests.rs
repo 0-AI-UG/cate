@@ -2,7 +2,7 @@
 //! relation are one batch.
 
 use super::*;
-use cate_model::{DockId, Panel, PanelId, RelationKind, WindowId};
+use cate_model::{DockId, Panel, PanelId, WindowId};
 
 fn panel(kind: PanelKind, canvas: Option<&CanvasId>) -> Panel {
     Panel {
@@ -67,8 +67,6 @@ fn relation(from: &str, to: &str) -> (RelationId, Relation) {
         Relation {
             from: PanelId::new(from).unwrap(),
             to: PanelId::new(to).unwrap(),
-            kind: RelationKind::Context,
-            label: None,
             from_side: Some(Side::Right),
             to_side: Some(Side::Left),
             waypoint: None,

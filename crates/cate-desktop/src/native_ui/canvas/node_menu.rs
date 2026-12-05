@@ -3,10 +3,11 @@
 //! to the front; Move to Front/Back). Neither reaches the document. A split
 //! node's grab strip has legacy's menu: Move into Dock, Lock or Unlock,
 //! Connect to…, Move to Front, Move to Back and Close. A node's relation
-//! grip (legacy PanelRelationHandle) starts a relation from its panel: a
-//! click asks for the destination, a drag onto another node picks it.
+//! grip (legacy PanelRelationHandle) connects its panel: a click lists the
+//! panels it can connect to, a drag onto another node connects that node's
+//! panel.
 
-use super::{WorkspaceCanvas, relation_editor::RelationEditor};
+use super::WorkspaceCanvas;
 use crate::native_ui::design::{ActiveCateTheme, metrics::ROW_HEIGHT};
 use cate_model::{NodeId, PanelId};
 use gpui_kit::{
@@ -109,34 +110,11 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    /// Starts a relation from `panel` on `node`: the editor asks for its
-    /// destination (legacy "Connect to…").
-    fn connect_from(
-        &mut self,
-        node: &NodeId,
-        panel: PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(epoch) = self.editable_epoch().cloned() else {
-            return;
-        };
-        self.arrangement_open = false;
-        self.relation_editor = Some(RelationEditor::Pick {
-            epoch,
-            from: Some((node.clone(), panel)),
-        });
-        self.terminal_focus = None;
-        self.focus.focus(window, cx);
-        cx.notify();
-    }
-
     /// A grip dropped on `node` relates its panel to the node's shown panel.
     pub(super) fn drop_relation_grip(
         &mut self,
         grip: &RelationGrip,
         node: &NodeId,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // The canvas behind does not also take the drop.
@@ -147,8 +125,8 @@ impl WorkspaceCanvas {
         let Some(target) = self.node_menu_panel(node) else {
             return;
         };
-        self.connect_from(&grip.node, grip.panel.clone(), window, cx);
-        self.pick_relation_endpoint(node, &target, window, cx);
+        self.connect_panels(grip.panel.clone(), target);
+        cx.notify();
     }
 
     /// The grip in a node's tab bar, while the layout is editable.
@@ -176,10 +154,17 @@ impl WorkspaceCanvas {
                 .hover(|button| button.opacity(0.7))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_drag(grip, |grip, _, _, cx| cx.new(|_| grip.clone()))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    cx.stop_propagation();
-                    view.connect_from(&click.node, click.panel.clone(), window, cx);
-                }))
+                .on_click(
+                    cx.listener(move |view, event: &gpui_kit::ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        view.open_connection_targets(
+                            &click.node,
+                            click.panel.clone(),
+                            event.position(),
+                            cx,
+                        );
+                    }),
+                )
                 .child(
                     Icon::default()
                         .path("icons/spline.svg")
@@ -240,6 +225,7 @@ impl WorkspaceCanvas {
         &mut self,
         node: &NodeId,
         item: NodeMenuItem,
+        at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -252,7 +238,7 @@ impl WorkspaceCanvas {
             NodeMenuItem::Lock => self.toggle_node_lock(node, cx),
             NodeMenuItem::Connect => {
                 if let Some(panel) = self.node_menu_panel(node) {
-                    self.connect_from(node, panel, window, cx);
+                    self.open_connection_targets(node, panel, at, cx);
                 }
             }
             NodeMenuItem::Front => self.dock_state.node_order.raise(node),
@@ -281,6 +267,7 @@ impl WorkspaceCanvas {
     pub(super) fn render_node_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.dock_state.node_menu.as_ref()?;
         let node = menu.node.clone();
+        let at = menu.at;
         let groups = self.node_menu_groups(&node);
         let locked = self.node_locked(&node);
         let theme = &cx.cate().app;
@@ -332,7 +319,7 @@ impl WorkspaceCanvas {
                         .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
                             view.dock_state.node_menu = None;
-                            view.run_node_menu_item(&node, item, window, cx);
+                            view.run_node_menu_item(&node, item, at, window, cx);
                         })),
                 );
             }

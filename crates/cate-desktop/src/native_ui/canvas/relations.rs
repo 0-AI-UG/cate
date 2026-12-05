@@ -1,21 +1,40 @@
-use super::{WorkspaceCanvas, bind_button_action};
+//! Canvas connections. A relation connects two panels (no kind, no label):
+//! the canvas draws a neutral curve with a midpoint control whose menu
+//! removes the connection (legacy PanelRelationSelector). A node's grip
+//! click or "Connect to…" lists the panels it can connect to.
+
+use super::{WorkspaceCanvas, tab_menu::collect_panels};
+use crate::native_ui::{
+    design::{ActiveCateTheme, metrics::ROW_HEIGHT},
+    relation_session::RelationChange,
+    worker::Request,
+};
 use cate_desktop::{CanvasRelation, ConnectionCurve};
-use cate_model::{Point, RelationKind};
+use cate_model::{EpochId, NodeId, PanelId, Point, Relation, RelationId};
 use gpui_kit::{
-    AnyElement, Bounds, Context, Hsla, IntoElement, PathBuilder, Pixels, Window, canvas,
-    component::{ActiveTheme, button::Button},
-    div, point,
+    AnyElement, Bounds, Context, CursorStyle, Hsla, IntoElement, MouseButton, PathBuilder, Pixels,
+    Role, Window, anchored, canvas,
+    component::{ActiveTheme, Icon},
+    deferred, div, point,
     prelude::*,
     px,
 };
+use tokio::sync::oneshot;
 
-pub(super) fn kind_label(kind: RelationKind) -> &'static str {
-    match kind {
-        RelationKind::Use => "Use",
-        RelationKind::Context => "Context",
-        RelationKind::Verify => "Verify",
-        RelationKind::Trigger => "Trigger",
-    }
+/// An open connection menu: the panels a panel can connect to, or the
+/// options of one connection.
+pub(super) enum ConnectionMenu {
+    Targets {
+        epoch: EpochId,
+        node: NodeId,
+        panel: PanelId,
+        at: gpui_kit::Point<Pixels>,
+    },
+    Options {
+        epoch: EpochId,
+        id: RelationId,
+        at: gpui_kit::Point<Pixels>,
+    },
 }
 
 pub(super) fn render<'a>(
@@ -26,59 +45,50 @@ pub(super) fn render<'a>(
     cx: &Context<WorkspaceCanvas>,
 ) -> (Option<AnyElement>, Vec<AnyElement>) {
     let mut curves = Vec::new();
-    let mut labels = Vec::new();
-    for CanvasRelation {
-        id,
-        relation,
-        curve,
-    } in relations
-    {
+    let mut controls = Vec::new();
+    let theme = &cx.cate().app;
+    let (muted, surface, border) = (theme.text_muted, theme.surface[1], theme.border_subtle);
+    for CanvasRelation { id, curve, .. } in relations {
         let Point { x, y } = curve.midpoint;
-        if (0.0..width).contains(&x) && (0.0..height).contains(&y) {
-            let label = relation
-                .label
-                .as_deref()
-                .filter(|label| !label.trim().is_empty())
-                .unwrap_or(kind_label(relation.kind));
-            let content = if editable {
-                let id = id.clone();
-                bind_button_action(
-                    Button::new(format!("edit-canvas-relation-{}", id.as_str()))
-                        .label(label.to_owned())
-                        .max_w(px(180.0)),
-                    cx,
-                    move |view, window, cx| {
-                        cx.stop_propagation();
-                        view.edit_relation(&id, window, cx);
-                    },
-                )
-                .into_any_element()
-            } else {
-                div()
-                    .px_1()
-                    .rounded_sm()
-                    .bg(cx.theme().background)
-                    .text_color(cx.theme().foreground)
-                    .text_xs()
-                    .truncate()
-                    .child(label.to_owned())
-                    .into_any_element()
-            };
-            labels.push(
+        if editable && (0.0..width).contains(&x) && (0.0..height).contains(&y) {
+            let id = id.clone();
+            controls.push(
                 div()
                     .id(format!("canvas-relation-{}", id.as_str()))
+                    .role(Role::Button)
+                    .aria_label("Connection options")
                     .absolute()
-                    .left(px(x as f32 + 5.0))
-                    .top(px(y as f32 + 4.0))
-                    .max_w(px(180.0))
-                    .child(content)
+                    .left(px(x as f32 - 9.0))
+                    .top(px(y as f32 - 9.0))
+                    .size(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(border)
+                    .bg(surface)
+                    .cursor(CursorStyle::PointingHand)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(
+                        cx.listener(move |view, event: &gpui_kit::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            view.open_connection_options(&id, event.position(), cx);
+                        }),
+                    )
+                    .child(
+                        Icon::default()
+                            .path("icons/link-2.svg")
+                            .size(px(12.0))
+                            .text_color(muted),
+                    )
                     .into_any_element(),
             );
         }
         curves.push(curve);
     }
     if curves.is_empty() {
-        return (None, labels);
+        return (None, controls);
     }
     let color = cx.theme().muted_foreground;
     let layer = canvas(
@@ -94,7 +104,248 @@ pub(super) fn render<'a>(
     .absolute()
     .inset_0()
     .into_any_element();
-    (Some(layer), labels)
+    (Some(layer), controls)
+}
+
+impl WorkspaceCanvas {
+    /// Lists the panels `panel` on `node` can connect to (legacy
+    /// "Connect to…" and the grip's click).
+    pub(super) fn open_connection_targets(
+        &mut self,
+        node: &NodeId,
+        panel: PanelId,
+        at: gpui_kit::Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        self.arrangement_open = false;
+        self.dock_state.connection_menu = Some(ConnectionMenu::Targets {
+            epoch,
+            node: node.clone(),
+            panel,
+            at,
+        });
+        cx.notify();
+    }
+
+    fn open_connection_options(
+        &mut self,
+        id: &RelationId,
+        at: gpui_kit::Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        self.dock_state.connection_menu = Some(ConnectionMenu::Options {
+            epoch,
+            id: id.clone(),
+            at,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_connection_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.dock_state.connection_menu.take().is_none() {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// The panels on this canvas's other nodes that `source` can connect
+    /// to: they take part in relations and are not connected to it yet.
+    fn connection_targets(&self, node: &NodeId, source: &PanelId) -> Vec<(PanelId, String)> {
+        let Some(canvas) = self.canvas() else {
+            return Vec::new();
+        };
+        let mut targets = Vec::new();
+        for (other, entry) in &canvas.nodes {
+            if other == node {
+                continue;
+            }
+            let mut panels = Vec::new();
+            collect_panels(&entry.dock, &mut panels);
+            for panel in panels {
+                let Some(record) = self.document.panels.get(&panel) else {
+                    continue;
+                };
+                if record.kind.takes_part_in_relations()
+                    && self.document.relation_between(source, &panel).is_none()
+                {
+                    let title = if record.title.is_empty() {
+                        panel.as_str().to_owned()
+                    } else {
+                        record.title.clone()
+                    };
+                    targets.push((panel, title));
+                }
+            }
+        }
+        targets
+    }
+
+    /// Connects `from` to `to`. A pair shares one connection, so a pair
+    /// already connected either way is updated instead.
+    pub(super) fn connect_panels(&mut self, from: PanelId, to: PanelId) {
+        let Some(id) = new_relation_id() else {
+            return;
+        };
+        let relation = Relation {
+            from,
+            to,
+            from_side: None,
+            to_side: None,
+            waypoint: None,
+        };
+        self.send_relation_change(id, None, Some(relation));
+    }
+
+    fn remove_connection(&mut self, id: &RelationId) {
+        if let Some(relation) = self.document.relations.get(id).cloned() {
+            self.send_relation_change(id.clone(), Some(relation), None);
+        }
+    }
+
+    /// Queues the change; the confirmed document shows its outcome.
+    fn send_relation_change(
+        &mut self,
+        id: RelationId,
+        expected: Option<Relation>,
+        replacement: Option<Relation>,
+    ) {
+        let (Some(epoch), Some(canvas)) = (self.editable_epoch().cloned(), self.canvas.clone())
+        else {
+            return;
+        };
+        let (reply, _) = oneshot::channel();
+        let request = Request::Relation {
+            folder: self.folder.clone(),
+            change: Box::new(RelationChange {
+                epoch,
+                canvas,
+                id,
+                expected,
+                replacement,
+            }),
+            reply,
+        };
+        self.layout_send_failed = self.requests.try_send(request).is_err();
+    }
+
+    pub(super) fn render_connection_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.dock_state.connection_menu.as_ref()?;
+        let (epoch, at) = match menu {
+            ConnectionMenu::Targets { epoch, at, .. }
+            | ConnectionMenu::Options { epoch, at, .. } => (epoch, *at),
+        };
+        if Some(epoch) != self.editable_epoch() {
+            return None;
+        }
+        let items: Vec<(String, bool, ConnectionPick)> = match menu {
+            ConnectionMenu::Targets { node, panel, .. } => {
+                let targets = self.connection_targets(node, panel);
+                if targets.is_empty() {
+                    vec![(
+                        "No panels available to connect".to_owned(),
+                        false,
+                        ConnectionPick::None,
+                    )]
+                } else {
+                    targets
+                        .into_iter()
+                        .map(|(target, title)| {
+                            (title, true, ConnectionPick::Connect(panel.clone(), target))
+                        })
+                        .collect()
+                }
+            }
+            ConnectionMenu::Options { id, .. } => vec![(
+                "Remove connection".to_owned(),
+                true,
+                ConnectionPick::Remove(id.clone()),
+            )],
+        };
+        let theme = &cx.cate().app;
+        let (text, disabled, hover) = (theme.text_primary, theme.text_muted, theme.hover);
+        let (border, surface) = (theme.border_subtle, theme.surface[1]);
+        let mut list = div()
+            .id("canvas-connection-menu")
+            .role(Role::Menu)
+            .aria_label("Connection Menu")
+            .min_w(px(200.0))
+            .occlude()
+            .flex()
+            .flex_col()
+            .p_1()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(border)
+            .bg(surface)
+            .shadow_lg()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+                view.close_connection_menu(cx);
+            }));
+        for (index, (label, enabled, pick)) in items.into_iter().enumerate() {
+            let mut row = div()
+                .id(("canvas-connection-menu-item", index))
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
+                .h(px(ROW_HEIGHT))
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded_md()
+                .text_xs()
+                .text_color(if enabled { text } else { disabled })
+                .truncate()
+                .child(label);
+            if enabled {
+                row = row
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(hover))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        view.dock_state.connection_menu = None;
+                        match &pick {
+                            ConnectionPick::Connect(from, to) => {
+                                view.connect_panels(from.clone(), to.clone())
+                            }
+                            ConnectionPick::Remove(id) => view.remove_connection(id),
+                            ConnectionPick::None => {}
+                        }
+                        cx.notify();
+                    }));
+            }
+            list = list.child(row);
+        }
+        Some(
+            deferred(
+                anchored()
+                    .position(at)
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(list),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+}
+
+enum ConnectionPick {
+    Connect(PanelId, PanelId),
+    Remove(RelationId),
+    None,
+}
+
+fn new_relation_id() -> Option<RelationId> {
+    let mut nonce = [0u8; 16];
+    cate_foundation::fill_random(&mut nonce).ok()?;
+    RelationId::new(format!("relation-{:032x}", u128::from_le_bytes(nonce))).ok()
 }
 
 fn paint_curves(
@@ -103,6 +354,7 @@ fn paint_curves(
     color: Hsla,
     window: &mut Window,
 ) {
+    // A neutral curve: the endpoint order is only geometry, so no arrowhead.
     let screen = |at: Point| bounds.origin + point(px(at.x as f32), px(at.y as f32));
     let mut path = PathBuilder::stroke(px(1.5));
     for curve in curves {
@@ -110,105 +362,8 @@ fn paint_curves(
         for [a, b, end] in curve.segments {
             path.cubic_bezier_to(screen(end), screen(a), screen(b));
         }
-        let [_, control, tip] = curve.segments[1];
-        let dx = control.x - tip.x;
-        let dy = control.y - tip.y;
-        let length = dx.hypot(dy);
-        if length > 0.0 {
-            let (x, y) = (dx / length, dy / length);
-            path.move_to(screen(Point {
-                x: tip.x + 8.0 * x - 4.0 * y,
-                y: tip.y + 8.0 * y + 4.0 * x,
-            }));
-            path.line_to(screen(tip));
-            path.line_to(screen(Point {
-                x: tip.x + 8.0 * x + 4.0 * y,
-                y: tip.y + 8.0 * y - 4.0 * x,
-            }));
-        }
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cate_desktop::CanvasViewport;
-    use cate_model::{
-        Canvas, CanvasNode, Dock, DockId, Document, NodeId, Panel, PanelId, PanelKind, Rect,
-        Relation, RelationId,
-    };
-
-    #[test]
-    #[ignore = "gap: canvas-browser-relation-findings-label"]
-    fn a_browser_to_terminal_context_relation_labels_its_findings() {
-        let browser = PanelId::new("source-browser").unwrap();
-        let terminal = PanelId::new("destination-terminal").unwrap();
-        let panel = |kind, title: &str| Panel {
-            kind,
-            title: title.into(),
-            canvas: None,
-            worktree: None,
-            fields: Default::default(),
-        };
-        let mut document = Document::default();
-        document
-            .panels
-            .insert(browser.clone(), panel(PanelKind::Browser, "Browser"));
-        document
-            .panels
-            .insert(terminal.clone(), panel(PanelKind::Terminal, "Agent"));
-        let relation = Relation {
-            from: browser.clone(),
-            to: terminal.clone(),
-            kind: RelationKind::Context,
-            label: None,
-            from_side: None,
-            to_side: None,
-            waypoint: None,
-        };
-        let id = RelationId::new("page-findings").unwrap();
-        document.relations.insert(id.clone(), relation);
-        let node = |name, panel, x| {
-            (
-                NodeId::new(name).unwrap(),
-                CanvasNode {
-                    creation: 0,
-                    rect: Rect {
-                        x,
-                        y: 0.0,
-                        width: 400.0,
-                        height: 300.0,
-                    },
-                    dock: Dock::Stack {
-                        id: DockId::new(name).unwrap(),
-                        panels: vec![panel],
-                    },
-                },
-            )
-        };
-        let canvas = Canvas {
-            nodes: [
-                node("browser", browser.clone(), 0.0),
-                node("agent", terminal.clone(), 500.0),
-            ]
-            .into_iter()
-            .collect(),
-        };
-        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1000.0, 500.0).unwrap();
-        let relations: Vec<_> = viewport.visible_relations(&canvas, &document).collect();
-        let [projected] = relations.as_slice() else {
-            panic!("expected exactly one projected Browser-to-Terminal relation");
-        };
-        assert_eq!(projected.id, &id);
-        assert_eq!(projected.relation.from, browser);
-        assert_eq!(projected.relation.to, terminal);
-        let label = kind_label(projected.relation.kind);
-        assert!(
-            label.contains("Send findings to"),
-            "the Browser-to-Terminal context chip has the generic label {label:?}"
-        );
     }
 }

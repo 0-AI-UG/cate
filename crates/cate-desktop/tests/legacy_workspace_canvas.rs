@@ -4,7 +4,7 @@ mod phase2_geometry;
 use cate_desktop::{CanvasViewport, ConnectionCurve, MountLinger, ResizeEdge};
 use cate_model::{
     Canvas, CanvasNode, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect, Relation,
-    RelationId, RelationKind, Side,
+    RelationId, Side,
 };
 
 fn point(x: f64, y: f64) -> Point {
@@ -54,8 +54,6 @@ fn projected_connection(
         Relation {
             from: PanelId::new("a").unwrap(),
             to: PanelId::new("b").unwrap(),
-            kind: RelationKind::Context,
-            label: None,
             from_side,
             to_side,
             waypoint,
@@ -342,8 +340,6 @@ fn native_connection_uses_the_declared_port_after_explicit_panel_placement() {
             relation: Relation {
                 from: source.clone(),
                 to: target.clone(),
-                kind: RelationKind::Use,
-                label: None,
                 from_side: Some(Side::Right),
                 to_side: Some(side),
                 waypoint: None,

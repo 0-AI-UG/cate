@@ -4,7 +4,7 @@ use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{
     Batch, CanvasId, ClientId, DockId, NodeId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, Rect, Relation, RelationId, RelationKind, WindowId,
+    PlacementTarget, Rect, Relation, RelationId, WindowId,
 };
 use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
@@ -149,8 +149,6 @@ async fn desktop_relation_edits_refuse_canvas_and_surface_in_both_directions() {
         let relation = |from: &PanelId, to: &PanelId| Relation {
             from: from.clone(),
             to: to.clone(),
-            kind: RelationKind::Context,
-            label: None,
             from_side: None,
             to_side: None,
             waypoint: None,

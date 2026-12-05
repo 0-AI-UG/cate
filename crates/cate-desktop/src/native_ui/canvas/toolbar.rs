@@ -260,7 +260,6 @@ impl WorkspaceCanvas {
             }
         };
         let editable = self.editable_epoch().is_some();
-        let connecting = self.relation_editor.is_some();
         let tool = self.dock_state.tool;
         let select = bind_button_action(
             tool_button(
@@ -283,22 +282,6 @@ impl WorkspaceCanvas {
             .selected(tool == CanvasTool::Hand),
             cx,
             |view, _, cx| view.set_tool(CanvasTool::Hand, cx),
-        );
-        let connect = bind_button_action(
-            tool_button(
-                "canvas-connect-panels",
-                "icons/network.svg",
-                "Connect panels",
-                "Connect Panels",
-            )
-            .selected(connecting)
-            .disabled(
-                !editable
-                    || connecting
-                    || self.canvas().is_none_or(|canvas| canvas.nodes.len() < 2),
-            ),
-            cx,
-            |view, window, cx| view.start_connecting(window, cx),
         );
         let editor = self.spawn_button(
             SpawnKind::Files,
@@ -342,7 +325,6 @@ impl WorkspaceCanvas {
             .into_iter()
             .chain(worktrees)
             .chain([
-                connect.into_any_element(),
                 divider().into_any_element(),
                 editor,
                 terminal,
@@ -731,17 +713,6 @@ impl WorkspaceCanvas {
             window,
             cx,
         );
-    }
-
-    fn start_connecting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(epoch) = self.editable_epoch().cloned() {
-            self.arrangement_open = false;
-            self.relation_editor =
-                Some(super::relation_editor::RelationEditor::Pick { epoch, from: None });
-            self.terminal_focus = None;
-            self.focus.focus(window, cx);
-            cx.notify();
-        }
     }
 
     fn add_files_panel(&mut self, window: &Window, cx: &mut Context<Self>) {

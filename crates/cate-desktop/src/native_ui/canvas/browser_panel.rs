@@ -1262,7 +1262,7 @@ impl WorkspaceCanvas {
         generation: u64,
         window: &Window,
     ) -> Option<BrowserCanvasDemand> {
-        if self.arrangement_open || self.relation_editor.is_some() || self.node_drag.is_some() {
+        if self.arrangement_open || self.node_drag.is_some() {
             return None;
         }
         let surface = self.browser_surface.in_window(panel, window)?;

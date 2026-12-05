@@ -264,7 +264,7 @@ impl WorkspaceCanvas {
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
         let (tab_bar, border) = (theme.tab_bar, theme.border);
-        let editable = self.editable_epoch().is_some() && self.relation_editor.is_none();
+        let editable = self.editable_epoch().is_some();
         let single_panel = matches!(&node.dock, Dock::Stack { panels, .. } if panels.len() == 1);
         let frames = self.node_frames(node, rect.width, rect.height);
         let mut out = Vec::new();
@@ -749,11 +749,17 @@ impl WorkspaceCanvas {
             .children(self.agent_tab_mark(panel, cx))
             .child(match (self.render_tab_rename(panel, cx), owner.node()) {
                 (Some(rename), _) => rename,
-                (None, Some(node)) => div()
+                // The tab sets the legacy compact size; the title only truncates.
+                (None, Some(_)) => div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .child(self.render_panel_title(node, panel, &title, cx))
+                    .truncate()
+                    .child(if title.is_empty() {
+                        panel.as_str().to_owned()
+                    } else {
+                        title.into_owned()
+                    })
                     .into_any_element(),
                 (None, None) => div()
                     .flex_1()
@@ -905,7 +911,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.gesture_active() || self.relation_editor.is_some() {
+        if self.gesture_active() {
             return;
         }
         let Some(epoch) = self.editable_epoch().cloned() else {

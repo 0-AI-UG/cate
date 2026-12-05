@@ -14,7 +14,7 @@ use crate::native_ui::{design::ActiveCateTheme, worker::Request};
 use cate_desktop::{CanvasViewport, facing_side, placement_at_connection_end};
 use cate_model::{
     CanvasId, DockId, EpochId, NodeId, Operation, PanelDefinition, PanelId, PanelKind,
-    PlacementTarget, Point, Rect, Relation, RelationId, RelationKind, SURFACE_DEFINITION, Side,
+    PlacementTarget, Point, Rect, Relation, RelationId, SURFACE_DEFINITION, Side,
 };
 use gpui_kit::{AnyElement, Context, KeyDownEvent, MouseButton, Role, Window, div, prelude::*, px};
 
@@ -141,8 +141,6 @@ impl WorkspaceCanvas {
         let relation = Relation {
             from: drop.source,
             to: panel.clone(),
-            kind: RelationKind::Context,
-            label: None,
             from_side: Some(drop.from_side),
             to_side: Some(to_side),
             waypoint: None,

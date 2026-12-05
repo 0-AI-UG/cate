@@ -34,7 +34,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.relation_editor.is_some() || self.gesture_active() || self.canvas().is_none() {
+        if self.gesture_active() || self.canvas().is_none() {
             return;
         }
         self.arrangement_open = true;
@@ -93,7 +93,7 @@ impl WorkspaceCanvas {
     }
 
     pub(super) fn render_arrangement_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.arrangement_open || self.relation_editor.is_some() {
+        if !self.arrangement_open {
             return None;
         }
         let at = self
@@ -240,7 +240,6 @@ impl WorkspaceCanvas {
         self.editable_epoch().is_some()
             && self.arrangement_open
             && self.node_drag.is_none()
-            && self.relation_editor.is_none()
             && self.canvas().is_some_and(|canvas| !canvas.nodes.is_empty())
             && (action == AutoLayout || self.selection.len() >= 2)
     }

@@ -1,8 +1,6 @@
 use super::*;
 use cate_desktop::CanvasViewport;
-use cate_model::{
-    Canvas, CanvasNode, Dock, Document, Point, Relation, RelationId, RelationKind, Side,
-};
+use cate_model::{Canvas, CanvasNode, Dock, Document, Point, Relation, RelationId, Side};
 
 fn endpoint(x: f64) -> Rect {
     Rect {
@@ -45,8 +43,6 @@ fn a_declared_connection_disappears_off_canvas_and_returns_with_the_drag_preview
     let relation = Relation {
         from: source,
         to: target,
-        kind: RelationKind::Use,
-        label: Some("Investigates with".into()),
         from_side: Some(Side::Right),
         to_side: Some(Side::Left),
         waypoint: None,
@@ -125,7 +121,7 @@ async fn published_document(
 }
 
 #[tokio::test]
-async fn a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direction() {
+async fn a_relation_waypoint_edit_is_undoable_without_losing_its_direction() {
     let scenario = async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let project = fixture.root().join("work");
@@ -231,8 +227,6 @@ async fn a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direct
             let relation = Relation {
                 from: source,
                 to: target,
-                kind: RelationKind::Use,
-                label: Some("Reports to".into()),
                 from_side: Some(Side::Right),
                 to_side: Some(Side::Left),
                 waypoint: None,
@@ -307,7 +301,7 @@ async fn a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direct
                 .unwrap();
             published_document(
                 &mut snapshots,
-                "one Undo restores the original labelled direction",
+                "one Undo restores the original direction",
                 |document| document.relations.get(&id) == Some(&relation),
             )
             .await;

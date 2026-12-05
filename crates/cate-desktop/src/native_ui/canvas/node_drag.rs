@@ -188,10 +188,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.gesture_active()
-            || self.relation_editor.is_some()
-            || (edge.is_none() && event.modifiers.shift)
-        {
+        if self.gesture_active() || (edge.is_none() && event.modifiers.shift) {
             return;
         }
         // A node locked on this client only takes the selection.
@@ -572,7 +569,6 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         if self.editable_epoch().is_none()
-            || self.relation_editor.is_some()
             || self.dock_state.maximized_node.is_some()
             || self.node_locked(id)
         {

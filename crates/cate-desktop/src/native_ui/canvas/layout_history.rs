@@ -5,9 +5,7 @@ use gpui_kit::{Context, KeyDownEvent, Keystroke, Window};
 
 impl WorkspaceCanvas {
     fn can_use_layout_history(&self, direction: LayoutHistoryDirection) -> bool {
-        !self.relation_editor_holds_history()
-            && self
-                .layout
+        self.layout
                 .as_ref()
                 .is_some_and(|layout| layout.allows(direction))
     }
@@ -40,10 +38,7 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.focus.is_focused(window)
-            || self.terminal_focus.is_some()
-            || self.relation_editor_holds_history()
-        {
+        if !self.focus.is_focused(window) || self.terminal_focus.is_some() {
             return false;
         }
         let Some(direction) = history_direction(&event.keystroke) else {

@@ -82,6 +82,8 @@ pub(super) struct DockState {
     pub placement: Option<super::placement_picker::PendingPlacement>,
     /// The panel picker of a relation grip dropped on empty canvas.
     pub relation_drop: Option<super::relation_drop::RelationDrop>,
+    /// The open connection targets or connection options menu.
+    pub connection_menu: Option<super::relations::ConnectionMenu>,
     /// A dragged new-panel button does not also click.
     pub suppress_spawn_click: bool,
     pub minimap_corner: super::tools::MinimapCorner,
@@ -562,7 +564,7 @@ impl Render for WorkspaceCanvas {
             window,
             clip: (0.0, 0.0),
         };
-        let editable = self.editable_epoch().is_some() && self.relation_editor.is_none();
+        let editable = self.editable_epoch().is_some();
         if let Some(frames) = self.window_frames(window) {
             let splits = matches!(dock, Dock::Split { .. });
             for frame in &frames.stacks {

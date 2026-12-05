@@ -1,7 +1,7 @@
 use cate_desktop::CanvasViewport;
 use cate_model::{
     Canvas, CanvasId, CanvasNode, Dock, DockId, Document, NodeId, Panel, PanelId, PanelKind, Point,
-    Rect, Relation, RelationId, RelationKind, Side, WindowId,
+    Rect, Relation, RelationId, Side, WindowId,
 };
 
 fn node(panel: &str, x: f64, y: f64) -> CanvasNode {
@@ -76,8 +76,6 @@ fn document() -> (Document, CanvasId, RelationId) {
         Relation {
             from: PanelId::new("a").unwrap(),
             to: PanelId::new("b").unwrap(),
-            kind: RelationKind::Use,
-            label: Some(" feeds ".into()),
             from_side: Some(Side::Right),
             to_side: None,
             waypoint: None,
@@ -92,13 +90,12 @@ fn viewport() -> CanvasViewport {
 }
 
 #[test]
-fn the_desktop_projection_draws_the_confirmed_labeled_relation_for_colocated_nodes() {
+fn the_desktop_projection_draws_the_confirmed_relation_for_colocated_nodes() {
     let (document, canvas, id) = document();
     let mut drawn = viewport().visible_relations(&document.canvases[&canvas], &document);
     let relation = drawn.next().expect("co-located relation should be visible");
     assert_eq!(relation.id, &id);
     assert_eq!(relation.relation, &document.relations[&id]);
-    assert_eq!(relation.relation.label.as_deref(), Some(" feeds "));
     assert_eq!(relation.curve.start, Point { x: 412.0, y: 150.0 });
     assert_eq!(relation.curve.midpoint, Point { x: 552.5, y: 400.0 });
     assert_eq!(
@@ -147,7 +144,6 @@ fn a_relation_between_separate_canvases_is_retained_without_a_drawn_curve() {
     document.validate().unwrap();
     assert_eq!(document.relations.len(), 1);
     let relation = &document.relations[&id];
-    assert_eq!(relation.label.as_deref(), Some(" feeds "));
     assert_eq!(relation.from, PanelId::new("a").unwrap());
     assert_eq!(relation.to, PanelId::new("b").unwrap());
     for canvas in document.canvases.values() {

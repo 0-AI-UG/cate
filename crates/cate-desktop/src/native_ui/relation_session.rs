@@ -96,7 +96,8 @@ impl RelationWrites {
             if !endpoints.is_some_and(|(from, to)| from != to) {
                 return Err("Choose two panels on different nodes in this canvas.");
             }
-            // Choosing a connected pair again edits that relation in place.
+            // A pair shares one connection: connecting it again from either
+            // end updates that relation in place.
             if let Some(relation) = &change.replacement
                 && let Some((id, existing)) =
                     document.relation_between(&relation.from, &relation.to)
@@ -104,11 +105,6 @@ impl RelationWrites {
                 change.id = id.clone();
                 change.expected = Some(existing.clone());
             }
-        }
-        if let Some(relation) = &mut change.replacement {
-            *relation = relation
-                .normalized()
-                .map_err(|_| "A custom relation label cannot be blank.")?;
         }
         let edit = client
             .submit(Batch {
