@@ -320,16 +320,32 @@ fn removing_a_managed_checkout_with_a_broken_gitfile_preserves_its_files() {
     run(async {
         let mut fixture = RepositoryFixture::start().await;
         let (request, checkout) = fixture.create("broken-gitfile").await;
+        git(&checkout, &["switch", "-c", "broken-gitfile"]);
         let keep = checkout.join("keep.txt");
         fs::write(&keep, b"unrelated local bytes").unwrap();
         fs::remove_file(checkout.join(".git")).unwrap();
         let reply = fixture.peer.call::<repo::RemoveWorktree>(&request).await;
         assert_eq!(fs::read(keep).unwrap(), b"unrelated local bytes");
+        git(
+            fixture.root(),
+            &["rev-parse", "--verify", "refs/heads/broken-gitfile"],
+        );
         let after = fixture.snapshot().await;
+        output::<repo::Worktrees>(fixture.peer.call::<repo::Worktrees>(&()).await);
+        let after_inventory = fixture.snapshot().await;
         fixture.stop().await;
+        assert!(matches!(&reply, Reply::Ok(_)), "cleanup failed: {reply:?}");
         assert!(
             after.document.worktrees.is_empty(),
             "the broken managed checkout still owns its record after removal: {reply:?}"
+        );
+        assert!(
+            after_inventory
+                .document
+                .worktrees
+                .iter()
+                .all(|(_, worktree)| Path::new(&worktree.path) != checkout),
+            "inventory restored the broken checkout's retired record"
         );
     });
 }
@@ -340,6 +356,7 @@ fn removing_a_checkout_that_git_already_removed_retires_its_record() {
     run(async {
         let mut fixture = RepositoryFixture::start().await;
         let (request, checkout) = fixture.create("already-removed").await;
+        git(&checkout, &["switch", "-c", "already-removed"]);
         git(
             fixture.root(),
             &["worktree", "unlock", checkout.to_str().unwrap()],
@@ -356,8 +373,13 @@ fn removing_a_checkout_that_git_already_removed_retires_its_record() {
                 .exists()
         );
         let reply = fixture.peer.call::<repo::RemoveWorktree>(&request).await;
+        git(
+            fixture.root(),
+            &["rev-parse", "--verify", "refs/heads/already-removed"],
+        );
         let after = fixture.snapshot().await;
         fixture.stop().await;
+        assert!(matches!(&reply, Reply::Ok(_)), "cleanup failed: {reply:?}");
         assert!(
             after.document.worktrees.is_empty(),
             "engine kept ownership after Git removed the checkout and registration: {reply:?}"
@@ -381,6 +403,7 @@ fn missing_managed_checkout_can_be_removed_without_repository_metadata() {
         fs::rename(saved, administration).unwrap();
         assert!(parked.is_dir());
         fixture.stop().await;
+        assert!(matches!(&reply, Reply::Ok(_)), "cleanup failed: {reply:?}");
         assert!(
             after.document.worktrees.is_empty(),
             "missing checkout record survived when Git administration was unavailable: {reply:?}"
