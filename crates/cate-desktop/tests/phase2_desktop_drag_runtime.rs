@@ -162,7 +162,7 @@ async fn middle_button_canvas_pan_survives_two_held_idle_intervals() {
 #[ignore = "gap: terminal-canvas-owned-gesture-selection"]
 async fn mounted_canvas_pan_over_a_zoomed_terminal_does_not_select_text() {
     let row = run("terminal-gesture").await;
-    assert_eq!(row["zoom"], 2, "{row}");
+    assert_eq!(row["zoom"], 1.953125, "{row}");
     assert_eq!(row["selectionControl"], true, "{row}");
     assert_eq!(row["rawFirstDelta"], 10, "{row}");
     assert_eq!(row["panDidNotSelect"], true, "{row}");

@@ -386,26 +386,30 @@ private struct CanvasDragRuntimeProbe {
         let original: CGRect = try await wait(.seconds(8), "the live Terminal surface") {
             self.button(terminal).flatMap(self.frame)
         }
-        guard let zoom = button("Set Canvas Zoom"), let window = focusedWindow(),
+        guard let reset = button("Reset Zoom"), let window = focusedWindow(),
               let priorPointer = CGEvent(source: nil)?.location else {
             throw DragRuntimeError("the private window did not expose its zoom control or pointer")
         }
-        try press(zoom)
-        let field: AXUIElement = try await wait(.seconds(4), "the Canvas zoom text field") {
-            self.control("Canvas zoom percent", role: kAXTextFieldRole)
+        guard (attribute(reset, kAXValueAttribute) as? String) == "100%" else {
+            throw DragRuntimeError("the fixture did not start at 100% Canvas zoom")
         }
-        guard (attribute(field, kAXValueAttribute) as? String) == "100",
-              AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, "200" as CFString) == .success else {
-            throw DragRuntimeError("the fixture could not edit its initial 100% Canvas zoom")
+        // Three Zoom In steps of x1.25 each.
+        var zoom = 1.0
+        for _ in 0..<3 {
+            guard let zoomIn = button("Zoom In") else {
+                throw DragRuntimeError("the Canvas zoom card did not expose Zoom In")
+            }
+            try press(zoomIn)
+            zoom *= 1.25
+            let shown = "\(Int((zoom * 100).rounded()))%"
+            let _: Bool = try await wait(.seconds(4), "the Canvas zoom settling at \(shown)") {
+                self.button("Reset Zoom").flatMap { self.attribute($0, kAXValueAttribute) as? String } == shown
+                    ? true : nil
+            }
         }
-        let apply: AXUIElement = try await wait(.seconds(4), "the exact requested 200% zoom") {
-            guard (self.attribute(field, kAXValueAttribute) as? String) == "200" else { return nil }
-            return self.button("Apply Zoom")
-        }
-        try press(apply)
-        let body: CGRect = try await wait(.seconds(5), "the doubled native Terminal geometry") {
+        let body: CGRect = try await wait(.seconds(5), "the zoomed native Terminal geometry") {
             guard let bounds = self.button(terminal).flatMap(self.frame),
-                  abs(bounds.width - 2 * original.width) <= 1 else { return nil }
+                  abs(bounds.width - zoom * original.width) <= 1 else { return nil }
             return bounds
         }
         guard let visible = frame(window)?.intersection(body), visible.width > 145,
@@ -506,7 +510,7 @@ private struct CanvasDragRuntimeProbe {
               try Data(contentsOf: durable) == before else {
             throw DragRuntimeError("releasing the Canvas pan selected Terminal text or changed the document")
         }
-        return ["zoom": 2, "selectionControl": true, "rawFirstDelta": 10,
+        return ["zoom": zoom, "selectionControl": true, "rawFirstDelta": 10,
                 "panDidNotSelect": true, "documentUnchanged": true]
     }
 
@@ -545,15 +549,13 @@ private struct CanvasDragRuntimeProbe {
             }
         }
 
-        guard let zoom = button("Set Canvas Zoom") else {
-            throw DragRuntimeError("the competing Canvas input could not be opened")
-        }
-        try press(zoom)
-        let field: AXUIElement = try await wait(.seconds(4), "the competing Canvas zoom input") {
-            self.control("Canvas zoom percent", role: kAXTextFieldRole)
+        // Command-F moves keyboard ownership to the Terminal's search field.
+        try key(3, flags: .maskCommand)
+        let field: AXUIElement = try await wait(.seconds(4), "the competing Terminal search input") {
+            self.control("Terminal search text", role: kAXTextFieldRole)
         }
         guard let initial = attribute(field, kAXValueAttribute) as? String else {
-            throw DragRuntimeError("the Canvas zoom input had no text value")
+            throw DragRuntimeError("the Terminal search input had no text value")
         }
         try await clock.sleep(for: .milliseconds(100))
         try key(25, flags: [], character: 57)
