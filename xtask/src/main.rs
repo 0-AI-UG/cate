@@ -296,7 +296,7 @@ fn help() {
   test-native --desktop-canvas-worktrees <app> Open a terminal in an adopted worktree from the canvas toolbar\n\
   test-native --desktop-files-search-groups <app> Check grouped Files content results in signed Cate\n\
   test-native --desktop-files <app> Browse, edit, save, and drop fixture files in signed Cate\n\
-  test-native --desktop-pdf <app> Verify native PDF pixels, wheel scrolling, and Browse Files in Cate\n\
+  test-native --desktop-pdf <app> Verify native PDF pixels, wheel scrolling, and the Files sidebar toggle in Cate\n\
   test-native --desktop-file-drop <app> Verify a native file drop onto a directory row in signed Cate\n\
   test-native --desktop-canvas-drop <app> Verify a native file drop opening a Files panel on the canvas\n\
   test-native --desktop-editor-conflict <app> Verify Reload and Keep mine against real disk conflicts in signed Cate\n\
