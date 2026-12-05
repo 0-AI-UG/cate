@@ -15,16 +15,15 @@ import {
 import { Tooltip, useShortcutLabel } from '../../../kernel/interaction'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
-import { PanelChromeProvider, type PanelChromeApi } from '../../host/panelChrome'
 import { PanelPlacementContext } from '../../host/PanelHost'
 import { PanelVisibilityContext } from '../../host/PanelSessionBoundary'
 import { activeTabOf, keepsMounted, moveIntoDock, panelDefinition } from '@client/host'
 import { registerDropZone } from '../drag/registry'
 import { useDragStore } from '../drag/store'
 import { useDragOp } from '../drag/useDragOp'
-import { panelChromeOverlays } from './decorations'
+import { tabBarStatuses } from './decorations'
 import { DockTabBar } from './DockTabBar'
-import { NewTabButton, newTabItems } from './NewTabMenu'
+import { NewTabButton } from './NewTabMenu'
 import { canSplitLayout, canSplitPane, layoutMinimum } from './sizing'
 import { useDockTabActions } from './useDockTabActions'
 
@@ -116,14 +115,10 @@ export function DockTabStack({
     return () => observer.disconnect()
   }, [canSplit])
 
-  // The worktree chip stands down while the view claims the corner.
-  const [cornerClaimed, setCornerClaimed] = useState(false)
-  const chromeApi = useMemo<PanelChromeApi>(() => ({ setCornerClaimed }), [])
   const placementLimits = useMemo(() => ({ onCanvas }), [onCanvas])
 
   const actions = useDockTabActions({ workspaceId, dock, stack, activePanelId, canSplit })
   const { handleDragStart } = useDragOp()
-  const menuItems = useMemo(() => newTabItems({ onCanvas }), [onCanvas])
   const onEmptyContextMenu = useCallback((e: React.MouseEvent) => { void actions.handleTabBarContextMenu(e) }, [actions])
 
   const springLoadTimer = useRef<number | null>(null)
@@ -145,7 +140,6 @@ export function DockTabStack({
   // A floating tab bar (a canvas) lets the view show behind it.
   const floating = !compact && !!activeRecord && !!panelDefinition(activeRecord.type)?.chrome?.floatingTabBar
   const flush = !!activeRecord && !!panelDefinition(activeRecord.type)?.chrome?.flushTabBar
-  const worktreeChip = !!activeRecord && !!panelDefinition(activeRecord.type)?.chrome?.worktreeChip
   const buttonSize = compact ? 'w-[22px] h-[22px]' : 'w-6 h-6'
 
   return (
@@ -153,7 +147,7 @@ export function DockTabStack({
       ref={stackRef}
       // Lets a canvas node learn which pane of its split mini dock was pressed.
       data-dock-stack-id={stack.id}
-      className="flex flex-col h-full min-h-0 relative"
+      className={`flex flex-col h-full min-h-0 relative ${compact ? 'dock-compact' : ''}`}
       // A press anywhere in the stack focuses its shown tab, so a new panel
       // lands here. Capture, so a canvas inside can refine it on bubble.
       onPointerDownCapture={() => {
@@ -161,13 +155,15 @@ export function DockTabStack({
       }}
     >
       <div
-        className={`dock-tab-bar flex items-center overflow-hidden ${
+        className={`dock-tab-bar flex shrink-0 items-center overflow-hidden ${
           floating
             ? `dock-tab-bar-floating absolute top-0 left-0 right-0 z-20 ${showTabPlaceholder ? 'drop-active' : ''}`
             : compact || flush ? '' : 'border-b border-subtle'
         } ${compact ? 'min-h-[26px] px-0.5' : 'app-header-bar'}`}
         style={{
           ...(!compact && !floating ? { backgroundColor: 'var(--node-chrome-bg, var(--surface-1))' } : null),
+          // Side gap equals the top gap above a 24px tab in the 36px bar.
+          ...(!compact ? { paddingInline: 6 } : null),
           ...(onTabBarMouseDown ? { cursor: 'grab' } : null),
           ...(leadingInset ? { paddingLeft: leadingInset } : null),
         }}
@@ -205,13 +201,19 @@ export function DockTabStack({
           showTabPlaceholder={showTabPlaceholder}
           selfTabDrag={selfTabDrag}
           onTabBarMouseDown={onTabBarMouseDown}
-          newTabControl={newTabControl ?? <NewTabButton canvasAttached={onCanvas} compact={compact} items={menuItems} onPick={actions.addTabOfType} />}
+          newTabControl={newTabControl ?? <NewTabButton compact={compact} onNewTab={() => actions.addTabOfType('surface')} />}
         />
+
+        {activeRecord && tabBarStatuses().length > 0 && (
+          <div data-tab-bar-status className="flex min-w-0 max-w-[50%] shrink-0 items-center self-center gap-0.5 pl-1" onMouseDown={(e) => e.stopPropagation()}>
+            {tabBarStatuses().map((Status, i) => <Status key={i} workspaceId={workspaceId} record={activeRecord} compact={!!compact} />)}
+          </div>
+        )}
 
         {activePanelId && (
           <Tooltip label={splitAllowed ? 'Split right' : 'Not enough space to split'}>
             <button
-              className={`flex items-center justify-center self-center rounded-[10px] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
+              className={`flex items-center justify-center self-center rounded-[var(--node-tab-radius,6px)] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
               aria-label="Split Right"
               disabled={!splitAllowed}
               style={!splitAllowed ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
@@ -228,7 +230,7 @@ export function DockTabStack({
               type="button"
               aria-label={restorable ? 'Restore' : 'Maximize'}
               aria-pressed={restorable}
-              className={`flex items-center justify-center self-center rounded-[10px] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
+              className={`flex items-center justify-center self-center rounded-[var(--node-tab-radius,6px)] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={toggleMaximized}
             >
@@ -242,7 +244,7 @@ export function DockTabStack({
             <button
               type="button"
               aria-label="Move into Dock"
-              className={`flex items-center justify-center self-center rounded-[10px] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
+              className={`flex items-center justify-center self-center rounded-[var(--node-tab-radius,6px)] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={() => moveIntoDock(workspaceId, activePanelId)}
             >
@@ -258,7 +260,7 @@ export function DockTabStack({
         )}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-hidden relative" data-worktree-room>
+      <div className="flex-1 min-h-0 overflow-hidden relative bg-surface-0" data-worktree-room>
         {activePanelId ? (
           stack.panels.map((panelId) => {
             const isActive = panelId === activePanelId
@@ -274,21 +276,13 @@ export function DockTabStack({
                 aria-hidden={isActive ? undefined : true}
               >
                 <PanelVisibilityContext.Provider value={isActive}>
-                  <PanelChromeProvider api={chromeApi} enabled={isActive}>
-                    <PanelPlacementContext.Provider value={placementLimits}>{renderPanel(panelId)}</PanelPlacementContext.Provider>
-                  </PanelChromeProvider>
+                  <PanelPlacementContext.Provider value={placementLimits}>{renderPanel(panelId)}</PanelPlacementContext.Provider>
                 </PanelVisibilityContext.Provider>
               </div>
             )
           })
         ) : (
           <div className="flex items-center justify-center h-full text-muted text-sm">No panel</div>
-        )}
-        {activeRecord && worktreeChip && !cornerClaimed && panelChromeOverlays().length > 0 && (
-          // Clears the terminal's 6px scrollbar lane.
-          <div data-browser-surface-overlay={activeRecord.id} className="absolute top-1.5 right-3 z-10 flex items-center gap-1">
-            {panelChromeOverlays().map((Overlay, i) => <Overlay key={i} workspaceId={workspaceId} record={activeRecord} />)}
-          </div>
         )}
       </div>
     </div>

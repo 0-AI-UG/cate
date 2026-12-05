@@ -65,7 +65,6 @@ function liveAgents(agents: AgentsCore): PanelAgentState[] {
 function live(agents: AgentsCore, panelId: string): PanelAgentState {
   const state = agents.panels.state(panelId)
   if (state && state.status !== 'notRunning') return state
-  // A terminal with no agent in it (a relation can hand off to a shell).
   if ([...agents.terminals.panelIds()].includes(panelId)) {
     throw new RpcError('gone', 'no-agent-in-terminal: no agent runs there; use cate terminal read, type and press on it')
   }

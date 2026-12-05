@@ -122,6 +122,63 @@ function openLocal(rt: FakeRuntime, extra: Partial<ShellTransports> = {}, backof
 }
 
 describe('WorkspaceConnection', () => {
+  it('observes only an existing runtime and activates it on explicit open', async () => {
+    const rt = fakeRuntime()
+    const attachLocal = vi.fn(transportsFor(rt).dialLocal)
+    const dialLocal = vi.fn(transportsFor(rt).dialLocal)
+    const connections = registry = new WorkspaceConnections({
+      capabilities: RUNTIME_CAPABILITIES, identity, transports: transportsFor(rt, { dialLocal, attachLocal }), version: '9.0.0',
+      backoff: { initialMs: 60_000 },
+    })
+    const target = { kind: 'local', root: '/w' } as const
+    const trusted = async (connection: ReturnType<typeof connections.open>) => (await connection.runtime.workspace.getTrust()).trusted
+    rt.down = true
+    await connections.observe('ws1', target, trusted)
+    expect(connections.get('ws1')).toBeUndefined()
+    expect(dialLocal).not.toHaveBeenCalled()
+
+    rt.down = false
+    await connections.observe('ws1', target, async () => false)
+    expect(connections.get('ws1')).toBeUndefined()
+    await connections.observe('ws1', target, trusted)
+    const observed = connections.get('ws1')!
+    expect(observed.observing).toBe(true)
+    expect(observed.startsRuntime).toBe(false)
+
+    rt.dropAll()
+    await vi.waitFor(() => expect(observed.state.kind).toBe('offline'))
+    observed.retryNow()
+    await expect(observed.runtime.workspace.info()).resolves.toMatchObject({ runtimeId: 'r1' })
+    expect(attachLocal).toHaveBeenCalledTimes(4)
+    expect(dialLocal).not.toHaveBeenCalled()
+
+    rt.dropAll()
+    await vi.waitFor(() => expect(observed.state.kind).toBe('offline'))
+    expect(connections.open('ws1', target)).toBe(observed)
+    await expect(observed.runtime.workspace.info()).resolves.toMatchObject({ runtimeId: 'r1' })
+    expect(observed.observing).toBe(false)
+    expect(dialLocal).toHaveBeenCalledOnce()
+  })
+
+  it('lets an explicit open supersede an observation waiting for trust', async () => {
+    const rt = fakeRuntime()
+    const transports = transportsFor(rt)
+    const connections = registry = new WorkspaceConnections({
+      capabilities: RUNTIME_CAPABILITIES, identity, transports: { ...transports, attachLocal: transports.dialLocal }, version: '9.0.0',
+    })
+    const target = { kind: 'local', root: '/w' } as const
+    let finishTrust!: (trusted: boolean) => void
+    const accept = vi.fn(() => new Promise<boolean>((resolve) => { finishTrust = resolve }))
+    const observation = connections.observe('ws1', target, accept)
+    await vi.waitFor(() => expect(accept).toHaveBeenCalledOnce())
+    expect(connections.get('ws1')).toBeUndefined()
+    const opened = connections.open('ws1', target)
+    finishTrust(true)
+    await observation
+    expect(connections.getSnapshot()).toEqual([opened])
+    expect(opened.observing).toBe(false)
+  })
+
   it('reaches a machine through its bridge, framed like the local socket', async () => {
     const rt = fakeRuntime()
     const local = transportsFor(rt)
@@ -168,6 +225,7 @@ describe('WorkspaceConnection', () => {
     const connection = openLocal(rt)
     expect(runtimeFor('ws1')).toBe(connection.runtime)
     await expect(connection.runtime.workspace.info()).resolves.toEqual({ runtimeId: 'r1', root: '/w', name: 'w' })
+    await vi.waitFor(() => expect(connection.workspaceRoot).toBe('/w'))
     expect(connection.state).toMatchObject({ kind: 'connected', runtimeVersion: '9.0.0' })
     expect(connection.clientHas('canvas')).toBe(true)
     expect(connection.clientHas('camera')).toBe(false)

@@ -12,12 +12,13 @@ import {
 } from '@kernel/rpc/contract'
 import { RpcClient, createCapabilityProxy, createRuntimeProxy, type RpcClientState } from '@kernel/rpc/client'
 import { framePortOver } from '@kernel/rpc/contract'
-import { nestedRefusalRoot } from '@runtime/daemon/contract'
+import { nestedRefusalOf } from '@runtime/daemon/contract'
 import { FRAME_MODE, isUnpairedRefusal } from '@runtime/transports/contract'
 import type { ClientIdentity } from './identity'
 import { SessionSubscriptions, type SessionHandle } from './session'
 import type { ConnectionKind, ConnectionTarget, ShellTransports } from './transports'
 import { tunnelDuplex } from './tunnel'
+import { cachedWorkspaceRoot, readWorkspaceRoot } from './workspaceRoot'
 
 export type ConnectionState =
   | { kind: 'connecting' }
@@ -31,9 +32,10 @@ export type ConnectionState =
    *  `retryNow` (which starts it again where the transport can). */
   | { kind: 'stopped' }
   /** The runtime refused this client: an unknown or revoked device
-   *  (`unpaired`), its folder overlapping the open workspace `nestedIn`, or
-   *  another reason in `message`. */
-  | { kind: 'refused'; message: string; nestedIn?: string; unpaired?: boolean }
+   *  (`unpaired`), its folder overlapping a workspace running on the same
+   *  machine (`overlaps`: that one's root, and whether this folder lies
+   *  inside it), or another reason in `message`. */
+  | { kind: 'refused'; message: string; overlaps?: { root: string; inside: boolean }; unpaired?: boolean }
   | { kind: 'closed' }
 
 export interface Backoff {
@@ -44,10 +46,18 @@ export interface Backoff {
 
 export const DEFAULT_BACKOFF: Backoff = { initialMs: 250, maxMs: 30_000, factor: 2 }
 
+/** How often a workspace refused for overlapping a running one tries again:
+ *  it opens by itself once that one has stopped. */
+export const OVERLAP_RETRY_MS = 20_000
+
+const waitingForOverlap = (state: ConnectionState) => state.kind === 'refused' && !!state.overlaps
+
 export interface WorkspaceConnectionOptions {
   workspaceId: string
   target: ConnectionTarget
   transports: ShellTransports
+  /** Background observation may attach to a running runtime only. */
+  observeOnly?: boolean
   identity: ClientIdentity
   /** App version, sent in `hello` for diagnostics and updates. */
   version: string
@@ -83,6 +93,7 @@ export class WorkspaceConnection {
   private lastSeen: number | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private closed = false
+  private observeOnly: boolean
   /** The runtime said it is stopping on purpose. */
   private stopAnnounced = false
 
@@ -91,6 +102,7 @@ export class WorkspaceConnection {
     this._target = opts.target
     this.kind = opts.target.kind
     this.transports = opts.transports
+    this.observeOnly = opts.observeOnly ?? false
     this.identity = opts.identity
     this.backoff = { ...DEFAULT_BACKOFF, ...opts.backoff }
     this.now = opts.now ?? Date.now
@@ -107,7 +119,10 @@ export class WorkspaceConnection {
     })
     this.runtime = createRuntimeProxy(this.rpc, opts.capabilities)
     this.rpc.onStateChange((state) => this.onRpcState(state))
-    this.rpc.onReady(() => this.watchLifecycle())
+    this.rpc.onReady(() => {
+      this.watchLifecycle()
+      if (!this.workspaceRoot) void readWorkspaceRoot(this.runtime).then(() => this.notify(), () => {})
+    })
     this.sessions = new SessionSubscriptions(this.runtime.session, opts.sessionLingerMs)
   }
 
@@ -121,7 +136,9 @@ export class WorkspaceConnection {
   /** Dialing starts the runtime when nothing answers (on this machine, or
    *  through a machine's bridge); a paired runtime is started only on its
    *  own machine. */
-  get startsRuntime(): boolean { return this.kind !== 'network' }
+  get startsRuntime(): boolean { return !this.observeOnly && this.kind !== 'network' }
+  get observing(): boolean { return this.observeOnly }
+  get workspaceRoot(): string { return cachedWorkspaceRoot(this.runtime) }
   get state(): ConnectionState { return this._state }
 
   getState = (): ConnectionState => this._state
@@ -151,6 +168,14 @@ export class WorkspaceConnection {
     if (this.started || this.closed) return
     this.started = true
     this.dial()
+  }
+
+  /** A user opened a workspace this client was only observing. */
+  activate(): void {
+    if (!this.observeOnly) return
+    this.observeOnly = false
+    if (this._state.kind === 'offline' || this._state.kind === 'stopped' || this._state.kind === 'refused') this.retryNow()
+    else this.setState({ ...this._state })
   }
 
   /** Skips the backoff wait, and retries after a refusal. */
@@ -200,6 +225,23 @@ export class WorkspaceConnection {
     return this.sessions.acquire<S>(panelId)
   }
 
+  /** Closes, telling the runtime first that this device leaves on purpose
+   *  (it closes the workspace or quits), so a runtime nobody else uses stops
+   *  at once instead of after the grace period for dropped connections
+   *  (7.4). A runtime that does not answer in time is just closed. */
+  async leave(timeoutMs = 1500): Promise<void> {
+    if (this.closed) return
+    if (this._state.kind === 'connected') {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        this.runtime.runtime.leave().catch(() => {}),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs) }),
+      ])
+      clearTimeout(timer)
+    }
+    this.close()
+  }
+
   close(): void {
     if (this.closed) return
     this.closed = true
@@ -214,7 +256,9 @@ export class WorkspaceConnection {
     if (this.closed || this.dialing) return
     this.clearRetry()
     this.dialing = true
-    if (this._state.kind !== 'offline' && this._state.kind !== 'connecting') this.setState({ kind: 'connecting' })
+    // Waiting for an overlapping workspace to stop redials quietly.
+    if (this._state.kind !== 'offline' && this._state.kind !== 'connecting' && !waitingForOverlap(this._state)) this.setState({ kind: 'connecting' })
+    const observing = this.observeOnly
     this.openPipe().then(
       (duplex) => {
         this.dialing = false
@@ -229,6 +273,7 @@ export class WorkspaceConnection {
       (err: unknown) => {
         this.dialing = false
         if (this.closed) return
+        if (observing && !this.observeOnly) { this.dial(); return }
         this.scheduleRetry(err instanceof Error ? err.message : String(err))
       },
     )
@@ -236,6 +281,13 @@ export class WorkspaceConnection {
 
   private openPipe(): Promise<ByteDuplex> {
     const target = this.target
+    if (this.observeOnly) {
+      // A machine's bridge starts a runtime that is not running: only reach
+      // one there that is known to run (`WorkspaceConnections.reach`).
+      if (target.kind === 'machine' && this.transports.dialMachine) return this.transports.dialMachine(target.machine, target.root)
+      if (target.kind !== 'local' || !this.transports.attachLocal) return Promise.reject(new Error('This connection cannot observe a local runtime'))
+      return this.transports.attachLocal(target.root)
+    }
     if (target.kind === 'local') return this.transports.dialLocal(target.root)
     if (target.kind === 'machine') {
       if (!this.transports.dialMachine) return Promise.reject(new Error('This client cannot run commands on other machines'))
@@ -259,13 +311,20 @@ export class WorkspaceConnection {
         return
       case 'refused': {
         const error = this.rpc.remote?.error
-        const nestedIn = nestedRefusalRoot(error?.data)
+        const overlaps = nestedRefusalOf(error?.data)
         this.setState({
           kind: 'refused',
           message: error?.message ?? 'Runtime refused the connection',
-          ...(nestedIn ? { nestedIn } : {}),
+          ...(overlaps ? { overlaps } : {}),
           ...(isUnpairedRefusal(error?.data) ? { unpaired: true } : {}),
         })
+        // It opens by itself once the overlapping workspace has stopped.
+        if (overlaps && !this.observeOnly && !this.retryTimer) {
+          this.retryTimer = setTimeout(() => {
+            this.retryTimer = null
+            this.dial()
+          }, OVERLAP_RETRY_MS)
+        }
         return
       }
       case 'disconnected':
@@ -311,6 +370,10 @@ export class WorkspaceConnection {
 
   private setState(state: ConnectionState): void {
     this._state = state
+    this.notify()
+  }
+
+  private notify(): void {
     for (const listener of [...this.listeners]) {
       try { listener() } catch { /* isolate listeners */ }
     }

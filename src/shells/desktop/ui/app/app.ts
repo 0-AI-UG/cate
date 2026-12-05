@@ -4,11 +4,14 @@
 
 import type { MachineSetup } from '@runtime/daemon/contract'
 import type { RuntimeUpdates, ShellTransports, WorkspaceConnections } from '@client/connections'
-import type { WorkspaceList } from '@client/workspaces'
+import type { BackgroundRuntimes, WorkspaceList } from '@client/workspaces'
 
 export interface ClientApp {
   workspaces: WorkspaceList
   connections: WorkspaceConnections
+  /** Workspaces running on this machine that the sidebar does not show;
+   *  absent where the client sees no runtimes of its own machine. */
+  background?: BackgroundRuntimes
   /** Bringing runtimes of another version in line with this client. */
   runtimeUpdates: RuntimeUpdates
   /** This client's release version. */

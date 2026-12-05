@@ -16,6 +16,7 @@ import { RepositoryUiProvider } from '../../workspace/repository'
 import { FileViewsContext } from '../../workspace/files'
 import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
 import { fileViewsHost } from './fileActions'
+import { useUIStore } from '../state/uiStore'
 
 /** Opens a Git comparison in the shell's repository overlay. */
 export type ReviewOpener = (request: ReviewRequest & { workspaceId: string }) => Promise<unknown>
@@ -33,7 +34,7 @@ const selectPanels = (doc: { panels: Record<string, PanelRecord> }) => Object.va
 function worktreeLaunchTypes(): WorktreeLaunchType[] {
   return creatableDefinitions()
     .filter((d) => d.creation?.inWorktree)
-    .map((d) => ({ type: d.type, label: d.label, icon: isIconName(d.icon) ? d.icon : 'grid', switches: !!d.switchesWorktree }))
+    .map((d) => ({ type: d.type, label: d.label, icon: isIconName(d.icon) ? d.icon : 'grid', onPullRequest: !!d.creation?.onPullRequest }))
 }
 
 export function RepositoryHost({ workspaceId, children }: { workspaceId: string; children: ReactNode }) {
@@ -68,7 +69,6 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
       if (!doc) return false
       return (await confirmClose(workspaceId, panelsBoundTo(doc, worktreeId).map((p) => p.id))) !== null
     },
-    switchesWorktree: (panel) => panelDefinition(panel.type)?.switchesWorktree === true,
     async switchPanelWorktree(panelId, picked) {
       const record = documentStoreFor(workspaceId)?.getSnapshot().panels[panelId]
       const runtime = tryRuntimeFor(workspaceId)
@@ -80,10 +80,13 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
       })
     },
     async openReview(request) {
-      await reviewOpener?.({ workspaceId, ...request })
+      const panelId = await reviewOpener?.({ workspaceId, ...request })
+      const ui = useUIStore.getState()
+      if (panelId && ui.overlay?.view === 'pullRequests') ui.closeOverlay()
     },
     focusWorktree: (worktreeId) => useCanvasUi.getState().setFocusedWorktree(worktreeId),
     setHoveredWorktree: (worktreeId) => useCanvasUi.getState().setHoveredWorktree(worktreeId),
+    previewPanelWorktree: (panelId, worktreeId) => useCanvasUi.getState().setPreviewWorktree(worktreeId ? { panelId, worktreeId } : null),
   }), [workspaceId, root, worktrees, panels, focusedWorktreeId])
 
   return <RepositoryUiProvider host={host}>{children}</RepositoryUiProvider>

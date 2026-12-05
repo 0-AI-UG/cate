@@ -20,3 +20,5 @@ export { joinWorkspace, joinErrorMessage, parsePairingInput, type JoinDeps, type
 export { nameJoinedWorkspaces, placeholderName } from './naming'
 export { createTrustStore, trustStore, type TrustApi, type TrustPrompt, type TrustStore } from './trust'
 export { openTrusted, subscribeWorkspacePhase, workspacePhase, workspacePhaseOf, type WorkspacePhase } from './opening'
+export { closeWarning, stoppingWorkspaces, stoppingWarning, workSummary, type StoppingWorkspace } from './leaving'
+export { BackgroundRuntimes, stopOverlapping, stopRunningAt, type BackgroundWorkspace, type ConfirmStop } from './background'

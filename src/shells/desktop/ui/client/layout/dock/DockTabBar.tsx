@@ -1,5 +1,7 @@
 // The row of tab pills of a stack: icon, title (or the rename input), status
-// marks and the close button, then the new-tab button and a spacer.
+// marks, the tab accessories (the worktree switch, shown on every tab) and the
+// close button, then
+// the new-tab button and a spacer.
 
 import React from 'react'
 import { X } from 'lucide-react'
@@ -11,6 +13,7 @@ import { isMiddleClick } from '../drag/dom'
 import { useDragStore } from '../drag/store'
 import { useTabSourceVisibility } from '../drag/selectors'
 import { PanelTitle, usePanelTitles } from '../../host'
+import { tabAccessories } from './decorations'
 
 /** A tab pill; hidden while it is the dragged tab. */
 export const TabPill = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> & {
@@ -84,13 +87,12 @@ export function DockTabBar(props: DockTabBarProps) {
     <div
       key="__tab-placeholder__"
       aria-hidden
-      className={`flex flex-shrink-0 items-center justify-center whitespace-nowrap select-none rounded-[10px] ${compact ? 'h-[22px] px-2 text-[11px]' : 'h-6 px-3 text-[12px]'}`}
+      className={`flex flex-shrink-0 items-center justify-center whitespace-nowrap select-none rounded-[var(--node-tab-radius,6px)] ${compact ? 'h-[22px] px-2 text-[11px]' : 'h-6 px-3 text-[12px]'}`}
       style={{
         minWidth: 100,
         color: 'var(--focus-blue, #3b82f6)',
         backgroundColor: 'color-mix(in srgb, var(--focus-blue, #3b82f6) 18%, transparent)',
         border: '1px dashed color-mix(in srgb, var(--focus-blue, #3b82f6) 70%, transparent)',
-        borderRadius: 10,
       }}
     >
       + new tab
@@ -113,16 +115,17 @@ export function DockTabBar(props: DockTabBarProps) {
         const type = record?.type ?? ''
         const definition = panelDefinition(type)
         const title = record ? titles.label(record) : ''
+        const tint = record ? titles.tint(record) : undefined
         const pill = (
           <TabPill
             key={panelId}
             panelId={panelId}
             className={`
               group relative flex items-center gap-1.5 whitespace-nowrap
-              cursor-grab select-none min-w-0 shrink rounded-[var(--node-tab-radius,10px)] transition-colors
-              ${compact ? 'h-[22px] max-w-[160px] pl-2 text-[11px]' : 'h-6 max-w-[200px] pl-2.5 text-[12px]'}
+              cursor-grab select-none min-w-0 shrink rounded-[var(--node-tab-radius,6px)] transition-colors
+              ${compact ? 'h-[22px] max-w-[240px] pl-2 text-[11px]' : 'h-6 max-w-[300px] pl-2.5 text-[12px]'}
               ${onClosePanel ? 'pr-1' : compact ? 'pr-2' : 'pr-2.5'}
-              ${isActive ? 'bg-surface-2 text-primary' : 'text-muted hover:text-secondary hover:bg-hover dock-tab-inactive'}
+              ${isActive ? `${tint ? '' : 'bg-surface-2 '}text-primary` : `text-muted hover:text-secondary ${tint ? '' : 'bg-[color-mix(in_srgb,var(--surface-2)_45%,transparent)] hover:bg-surface-2 '}dock-tab-inactive`}
             `}
             onClick={() => onTabClick(panelId)}
             onMouseDown={(e) => {
@@ -151,7 +154,12 @@ export function DockTabBar(props: DockTabBarProps) {
                 springLoadTimer.current = null
               }
             }}
-            baseStyle={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            baseStyle={{
+              WebkitAppRegion: 'no-drag',
+              ...(tint ? {
+                backgroundColor: `color-mix(in srgb, ${tint} ${isActive ? 18 : 9}%, ${isActive ? 'var(--surface-2)' : 'transparent'})`,
+              } : null),
+            } as React.CSSProperties}
             title={title}
           >
             {record && <PanelTitle {...titles.props(record)} iconSize={compact ? 11 : 13} iconClassName={isActive ? definition?.tint ?? 'text-secondary' : 'text-muted'}>
@@ -173,6 +181,11 @@ export function DockTabBar(props: DockTabBarProps) {
               />
             ) : undefined}
             </PanelTitle>}
+            {record && tabAccessories().length > 0 && (
+              <span className={`flex min-w-0 shrink items-center transition-opacity ${isActive ? '' : 'opacity-60 group-hover:opacity-100 focus-within:opacity-100'}`}>
+                {tabAccessories().map((Accessory, i) => <Accessory key={i} workspaceId={workspaceId} record={record} compact={!!compact} />)}
+              </span>
+            )}
             {onClosePanel && (
               <Tooltip label="Close panel" action={isActive ? 'closePanel' : undefined}>
                 <span

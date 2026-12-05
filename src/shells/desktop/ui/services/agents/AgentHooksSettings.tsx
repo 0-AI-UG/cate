@@ -1,7 +1,8 @@
 // Workspace activity integration shared by the unified Agents settings.
 // Native approval policy is inspected, never changed here.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRuntime } from '../../kernel/rpc'
+import { DropdownSelect } from '../../kernel/interaction'
 import { useWorkspaceSetting, workspaceSettingsFor, setWorkspaceSetting } from '../../kernel/settings'
 import {
   AGENTS, AGENT_DEFS, AGENT_APPROVAL_DETECTION, agentHookInUse, agentHooksEnabled, resolveAgentHookMode,
@@ -19,6 +20,7 @@ export interface AgentHookRow {
   agent: AgentDef
   folderPresent: boolean
   injected: boolean
+  hookTrust?: AgentHookAgentState['hookTrust']
   approvalDetection: AgentApprovalDetection
 }
 export interface AgentHookController {
@@ -33,13 +35,15 @@ export interface AgentHookController {
 }
 function agentHookRows(live: readonly AgentHookAgentState[]): AgentHookRow[] {
   const byId = new Map(live.map((state) => [state.agentId, state]))
-  return AGENTS.map((agent) => ({ agent, folderPresent: byId.get(agent.id)?.folderPresent ?? false, injected: byId.get(agent.id)?.injected ?? false, approvalDetection: byId.get(agent.id)?.approvalDetection ?? AGENT_APPROVAL_DETECTION[agent.id] }))
+  return AGENTS.map((agent) => ({ agent, folderPresent: byId.get(agent.id)?.folderPresent ?? false, injected: byId.get(agent.id)?.injected ?? false, hookTrust: byId.get(agent.id)?.hookTrust, approvalDetection: byId.get(agent.id)?.approvalDetection ?? AGENT_APPROVAL_DETECTION[agent.id] }))
 }
 function agentHookStatus(row: AgentHookRow, config: AgentHookConfig): string {
   const mode = resolveAgentHookMode(config, row.agent.id)
   const inUse = agentHookInUse(row.agent.id, { folderPresent: row.folderPresent })
   if (mode === 'off') return 'Off for new terminals'
   if (!agentHooksEnabled(mode, inUse)) return 'Not configured in this workspace'
+  if (row.injected && row.hookTrust === 'approval-required') return 'Hooks need approval'
+  if (row.injected && row.hookTrust === 'unknown') return 'Hooks installed; trust could not be checked'
   return row.injected ? 'Hooks installed' : 'Will install when a terminal opens'
 }
 function withHookMode(config: AgentHookConfig, agentId: AgentId, mode: AgentHookMode): AgentHookConfig {
@@ -103,24 +107,49 @@ export function useAgentHookSettings(workspaceId: string | null | undefined): Ag
 }
 
 /** A compact control in an existing agent row; identity belongs to its parent. */
+/** One row of an expanded agent's settings: label, value, action, on the
+ *  grid every row of the block shares. */
+export function AgentSetupRow({ label, children, action }: { label: string; children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[88px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2">
+      <span className="text-[11px] text-muted">{label}</span>
+      <span className="min-w-0 truncate text-xs text-primary">{children}</span>
+      {action ?? <span />}
+    </div>
+  )
+}
+
+/** The look of every action in an expanded agent's rows. */
+export const agentSetupActionClass = 'inline-flex h-[26px] items-center gap-1.5 rounded-md border border-subtle bg-surface-1 px-2.5 text-xs text-secondary hover:bg-hover hover:text-primary disabled:opacity-40 disabled:pointer-events-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus-blue'
+
 export function AgentHookControl({ agentId, name, controller, onChanged }: { agentId: AgentId; name: string; controller: AgentHookController; onChanged?(): void }) {
   const row = controller.states[agentId] ?? { agent: AGENT_DEFS[agentId], folderPresent: false, injected: false, approvalDetection: AGENT_APPROVAL_DETECTION[agentId] }
   const mode = resolveAgentHookMode(controller.config, agentId)
   const status = controller.loading ? 'Checking agent activity' : agentHookStatus(row, controller.config)
-  const installed = mode !== 'off' && row.injected && !controller.loading
+  const installed = mode !== 'off' && row.injected && !controller.loading && (!row.hookTrust || row.hookTrust === 'trusted')
+  const needsApproval = mode !== 'off' && row.injected && row.hookTrust === 'approval-required' && !controller.loading
   return (
-    <div data-agent-hook-id={agentId} className="space-y-3 text-xs text-muted">
-      <label className="flex items-center justify-between gap-3">
-        <span className="mr-auto text-[13px] font-medium text-primary">Cate integration</span>
-        <span aria-label={`${name} integration status`} title={status} className="inline-flex">
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: installed ? 'var(--git-added)' : 'currentColor' }} />
-          <span className="sr-only">{status}</span>
+    <div data-agent-hook-id={agentId}>
+      <AgentSetupRow
+        label="Integration"
+        action={
+          <DropdownSelect label={`${name} integration`} title="Cate hooks for new terminals" value={mode} disabled={!controller.available || controller.loading}
+            onChange={(value) => { void controller.setMode(agentId, value as AgentHookMode).then(onChanged) }}
+            options={MODE_OPTIONS} className={agentSetupActionClass} />
+        }
+      >
+        <span aria-label={`${name} integration status`} title={status} className="inline-flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: needsApproval ? 'var(--activity-orange)' : installed ? 'var(--git-added)' : 'currentColor', opacity: needsApproval || installed ? 1 : 0.4 }} />
+          <span className="truncate">{status}</span>
         </span>
-        <select aria-label={`${name} integration`} title="Cate hooks for new terminals" value={mode} disabled={!controller.available || controller.loading} onChange={(event) => { void controller.setMode(agentId, event.target.value as AgentHookMode).then(onChanged) }} className="rounded border border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] text-secondary disabled:opacity-40">
-          {MODE_OPTIONS.map((option) => <option key={option.value} value={option.value} title={option.description}>{option.label}</option>)}
-        </select>
-      </label>
-      {row.approvalDetection.source === 'config' && !controller.loading && <span className="flex justify-between text-[11px]" title={row.approvalDetection.detail}><span>Approvals: </span><span>{APPROVAL_LABELS[row.approvalDetection.mode]}</span></span>}
+      </AgentSetupRow>
+      {needsApproval && <p role="status" className="px-3 pb-2 pl-[112px] text-[11px] text-muted">In the Codex terminal, open <code>/hooks</code> and review and trust Cate’s hooks. Then send a message to enable status tracking.</p>}
+      {row.hookTrust === 'unknown' && mode !== 'off' && <p className="px-3 pb-2 pl-[112px] text-[11px] text-muted">Open <code>/hooks</code> in Codex to check whether Cate’s hooks need approval.</p>}
+      {row.approvalDetection.source === 'config' && !controller.loading && (
+        <div title={row.approvalDetection.detail}>
+          <AgentSetupRow label="Approvals">{APPROVAL_LABELS[row.approvalDetection.mode]}</AgentSetupRow>
+        </div>
+      )}
     </div>
   )
 }

@@ -16,7 +16,7 @@ function sample(): WorkspaceDocument {
     { kind: 'addPanel', record: { id: 'w', type: 'browser', title: 'w', fields: {} }, at: { to: 'window', windowId: 'w1', stackId: 'sw' } },
     { kind: 'addPanel', record: { id: 'cv2', type: 'canvas', title: 'cv2', canvasId: 'c2', fields: {} }, at: { to: 'stack', dock: { windowId: 'w1' }, stackId: 'sw' } },
     { kind: 'addPanel', record: { id: 'y', type: 'review', title: 'y', fields: {} }, at: { to: 'canvas', canvasId: 'c2', nodeId: 'n2', stackId: 'sn2', rect: R } },
-    { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'x', kind: 'use' } },
+    { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'x' } },
     { kind: 'setWorktree', worktree: { id: 'wt', path: '/r', color: '#fff', status: 'ready' } },
   ]
   const result = applyOp(createDocument(), { kind: 'batch', changes })
@@ -32,6 +32,13 @@ describe('document.json', () => {
     expect(parseDocument('{').ok).toBe(false)
     expect(parseDocument(JSON.stringify(sample())).ok).toBe(false)
     expect(parseDocument(JSON.stringify({ version: 2, document: sample() })).ok).toBe(false)
+  })
+
+  it('loads existing connections with their geometry', () => {
+    const doc = sample()
+    const relation = { ...doc.relations.r1, fromSide: 'right', waypoint: { x: 4, y: 8 } }
+    const existing = { ...doc, relations: { r1: { ...relation, kind: 'use', label: 'Review it' } } }
+    expect(parseDocument(file(existing))).toEqual({ ok: true, doc: { ...doc, relations: { r1: relation } } })
   })
 
   it('rejects documents that break an invariant', () => {

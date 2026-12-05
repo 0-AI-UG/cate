@@ -99,6 +99,16 @@ export function mainWorktree<W extends WorktreeLike>(worktrees: readonly W[], ro
   return worktrees.find((w) => samePath(w.path, root))
 }
 
+export function readyWorktrees(worktrees: Readonly<Record<WorktreeId, WorktreeMeta>> | undefined): WorktreeMeta[] {
+  return Object.values(worktrees ?? {}).filter((worktree) => worktree.status === 'ready')
+}
+
+/** A worktree still being created or removed does not count toward parallel work. */
+export function parallelWorktrees(worktrees: Readonly<Record<WorktreeId, WorktreeMeta>>): WorktreeMeta[] {
+  const ready = readyWorktrees(worktrees)
+  return ready.length >= 2 ? ready : []
+}
+
 /** The record's `worktreeId` for a picked checkout id: null for the
  *  workspace root, whose joined id is its path while it has no metadata. */
 export function boundWorktreeId(id: string, root: string): string | null {
@@ -127,17 +137,16 @@ export function worktreeForPanel<W extends WorktreeLike>(
   return worktreeForPath(hooks.checkoutPath?.(record), worktrees)
 }
 
-/** The checkout a panel shows as its own: `worktreeForPanel`, else, for a
- *  type bound to a checkout, the main one, which every other checkout lives
- *  under (the shortest path). */
+/** The checkout a panel shows as its own: its binding or working path, then
+ *  the workspace-root checkout for a type bound to a checkout. */
 export function panelCheckout<W extends WorktreeLike>(
   record: PanelRecord | undefined,
   worktrees: readonly W[],
+  root: string,
   hooks: PanelCheckoutHooks = {},
 ): W | undefined {
-  const own = worktreeForPanel(record, worktrees, hooks)
-  if (own || !record || !hooks.bound?.(record.type)) return own
-  return [...worktrees].sort((a, b) => a.path.length - b.path.length)[0]
+  return worktreeForPanel(record, worktrees, hooks)
+    ?? (root && record && hooks.bound?.(record.type) ? mainWorktree(worktrees, root) : undefined)
 }
 
 export interface InheritedWorktree {

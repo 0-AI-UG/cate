@@ -2,7 +2,8 @@
 // PTY and publishes its id; this view attaches to the terminal service's
 // stream with `bindTerminal` (serialized screen, then live output, with flow
 // control), and owns everything visual: the grid, render scale on a zoomed
-// canvas, search, links, keymaps and OSC 52.
+// canvas, search, links, keymaps and OSC 52. The agent overlay (warnings,
+// changes, connected context) floats over it, inside the panel.
 //
 // The xterm has the PTY's grid (parts/grid); a Fit button fits the PTY to
 // this view when it fits another.
@@ -10,15 +11,14 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { useWorkspaceSetting } from '../../kernel/settings'
-import { Spinner, getActiveTheme, subscribeTheme } from '../../kernel/interaction'
+import { SearchField, Spinner, getActiveTheme, subscribeTheme } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { bindTerminal, type TerminalBinding } from '@services/terminal/client'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../client/document'
-import { useClaimPanelCorner } from '../../client/host/panelChrome'
 import { type PanelViewProps } from '../../client/host/views'
 import { dropFilesInto, isFileDrag } from '../../client/layout/drag'
-import { openClickedLink } from '@client/host'
+import { focusPanel, openClickedLink } from '@client/host'
 import { isCanvasDock, placementOf } from '@workspace/document/contract'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
 import { shouldAdjustTerminalCoords } from './parts/coordAdjust'
@@ -30,6 +30,7 @@ import { terminalOptions, terminalViewSettings, useTerminalOptions } from './par
 import { useTerminalGrid } from './parts/grid'
 import { createTerminalXterm, type TerminalXterm } from './parts/xterm'
 import { registerTerminalView } from './tabMenu'
+import { AgentOverlay } from './AgentStatusLine'
 
 const interacting = () => document.body.classList.contains('canvas-interacting')
 
@@ -59,14 +60,13 @@ export default function TerminalView({
   const [showSearch, setShowSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [retrying, setRetrying] = useState(false)
-  // The search row sits where the host shows the worktree chip.
-  useClaimPanelCorner(showSearch)
 
   const canvasId = useDocument(workspaceId, (doc) => {
     const placement = placementOf(doc, panelId)
     return placement && isCanvasDock(placement.dock) ? placement.dock.canvasId : null
   })
   const zoom = useClientState(workspaceId, (state) => (canvasId ? state.viewports[canvasId]?.zoom ?? 1 : 1))
+  const record = useDocument(workspaceId, (doc) => doc.panels[panelId])
 
   // ---- The xterm: built once per view ---------------------------------------
 
@@ -91,6 +91,12 @@ export default function TerminalView({
     xterm.open(renderBox)
     xtermRef.current = xterm
     const unregister = registerTerminalView(workspaceId, panelId, {
+      paste: (text) => {
+        if (!bindingRef.current) return
+        focusPanel(workspaceId, panelId)
+        xterm.terminal.paste(text)
+        xterm.terminal.focus()
+      },
       fit: () => fitRef.current(),
       resetRendering: () => xterm.resetRendering(),
     })
@@ -321,20 +327,20 @@ export default function TerminalView({
     <div className="relative w-full h-full flex flex-col" onKeyDown={onKeyDown}>
       {showSearch && (
         <div className="flex items-center gap-1 px-2 py-1 bg-surface-3 border-b border-subtle shrink-0">
-          <input
+          <SearchField
             autoFocus
-            type="text"
+            clearOnEscape={false}
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              find(event.target.value)
+            onValueChange={(value) => {
+              setQuery(value)
+              find(value)
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') find(query, event.shiftKey ? 'previous' : 'next')
               if (event.key === 'Escape') closeSearch()
             }}
-            className="flex-1 bg-surface-4 text-primary text-xs px-2 py-1 rounded-lg border border-subtle outline-none focus:border-focus"
             placeholder="Search terminal..."
+            containerClassName="flex-1 min-w-0"
           />
           <button type="button" onClick={() => find(query, 'previous')} className="text-secondary hover:text-primary text-xs px-1" title="Previous match (Shift+Enter)">↑</button>
           <button type="button" onClick={() => find(query, 'next')} className="text-secondary hover:text-primary text-xs px-1" title="Next match (Enter)">↓</button>
@@ -367,6 +373,7 @@ export default function TerminalView({
             ['--cell-scale' as string]: String(cellScale.w),
           }}
         />
+        {record && <AgentOverlay workspaceId={workspaceId} panel={record} />}
         {snapshot?.status === 'starting' && (
           <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
             <Spinner size={14} />

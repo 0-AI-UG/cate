@@ -74,7 +74,7 @@ describe('ConnectionBlocker', () => {
     expect(content().hasAttribute('inert')).toBe(true)
     act(() => { vi.advanceTimersByTime(400) })
     expect(cover()?.className).toContain('bg-transparent')
-    expect(cover()?.querySelector('details summary')?.textContent).toBe('Details')
+    expect(cover()?.querySelector('details summary')?.textContent).toBe('Technical details')
   })
 
   it('covers an incompatible workspace at once with the way to resolve it, and makes it inert', async () => {
@@ -93,14 +93,20 @@ describe('ConnectionBlocker', () => {
     expect(connection.retryNow).toHaveBeenCalled()
   })
 
-  it('a folder nested in an open workspace offers that workspace, or trying again', () => {
-    const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', nestedIn: '/p' })
+  it('a folder inside a running workspace offers to stop that one, or to open it instead', () => {
+    const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { root: '/p', inside: true } })
     mount(connection)
-    expect(cover()?.textContent).toContain('/p/app is inside the workspace /p')
+    expect(cover()?.textContent).toContain('p is still running')
+    expect(cover()?.textContent).toContain('This opens by itself once p stops.')
     const labels = [...cover()!.querySelectorAll('button')].map((b) => b.textContent)
-    expect(labels).toEqual(['Open p', 'Try again', 'Close Workspace'])
-    act(() => (cover()!.querySelectorAll('button')[1] as HTMLButtonElement).click())
-    expect(connection.retryNow).toHaveBeenCalled()
+    // The daemon's own sentence stays in the technical details (with Copy).
+    expect(labels).toEqual(['Stop p', 'Open p', 'Close Workspace', 'Copy'])
+  })
+
+  it('a folder containing a running workspace offers only to stop it', () => {
+    mount(fakeConnection({ kind: 'refused', message: 'contains', overlaps: { root: '/p/app', inside: false } }))
+    const labels = [...cover()!.querySelectorAll('button')].map((b) => b.textContent)
+    expect(labels).toEqual(['Stop app', 'Close Workspace', 'Copy'])
   })
 
   it('a folder that is gone offers to close it', async () => {

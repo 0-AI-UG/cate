@@ -18,10 +18,10 @@ final class CoreHost {
     /// Every paired workspace; remembered ones, connecting, until the core's
     /// first state.
     private(set) var workspaces: [Workspace]
+    /// Paired workspaces closed on this phone, to open again.
+    private(set) var closed: [ClosedWorkspace] = []
     /// A workspace that must be trusted before it runs anything.
     private(set) var trustPrompt: TrustPrompt?
-    /// This device's library of custom relation labels.
-    private(set) var savedRelationLabels: [String] = []
     /// Where a tapped web link opens (`ask`, `cate`, `external`).
     private(set) var linkOpenTarget = "ask"
     /// A tapped web link waiting for where it opens.
@@ -124,9 +124,9 @@ final class CoreHost {
         lastState = state
         if clientId != state.clientId { clientId = state.clientId }
         if trustPrompt != state.trustPrompt { trustPrompt = state.trustPrompt }
-        if savedRelationLabels != state.savedRelationLabels { savedRelationLabels = state.savedRelationLabels }
         if linkOpenTarget != state.linkOpenTarget { linkOpenTarget = state.linkOpenTarget }
         if linkPrompt != state.linkPrompt { linkPrompt = state.linkPrompt }
+        if closed != state.closed { closed = state.closed }
         let known = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let next = state.workspaces.map { item in
             guard let workspace = known[item.id] else { return Workspace(item) }
@@ -206,6 +206,12 @@ final class CoreHost {
     }
 
     func open(_ workspaceId: String) async { await call("workspaces.open", ["workspaceId": workspaceId]) }
+    /// What to ask before closing it, or nil when closing stops no running work.
+    func closeWarning(_ workspaceId: String) async -> CloseWarning? {
+        (try? await call("workspaces.closeWarning", ["workspaceId": workspaceId], as: CloseWarning?.self)) ?? nil
+    }
+    /// Closes it on this phone, as every client closes a workspace: by
+    /// default its runtime stops once nobody else uses it.
     func close(_ workspaceId: String) async { await call("workspaces.close", ["workspaceId": workspaceId]) }
     func stop(_ workspaceId: String) async { await call("workspaces.stop", ["workspaceId": workspaceId]) }
     func retry(_ workspaceId: String) async { await call("workspaces.retry", ["workspaceId": workspaceId]) }

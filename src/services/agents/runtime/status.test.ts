@@ -73,6 +73,22 @@ function hookEvent(
 describe('agent activity coordinator (hook FSM + presence edges)', () => {
   beforeEach(setUpCoordinator)
 
+  it('shows a resumed launch as waiting while lifecycle hooks control prompt delivery', () => {
+    machine.notePresence(PTY, true, true, 'codex')
+    expect(state()).toBe('notRunning')
+    machine.noteResumedSession(PTY, 'codex')
+    expect(state()).toBe('waitingForInput')
+    expect(machine.resumeObserved(PTY)).toBe(true)
+    machine.notePresence(PTY, true, false, 'codex')
+    expect(canAgentReceivePrompt(PTY)).toBe(false)
+    expect(notify).not.toHaveBeenCalled()
+    noteAgentHookEvent(hookEvent('permission-wait', 'codex'))
+    machine.noteResumedSession(PTY, 'codex')
+    expect(state()).toBe('waitingForInput')
+    expect(machine.resumeObserved(PTY)).toBe(false)
+    expect(canAgentReceivePrompt(PTY)).toBe(false)
+  })
+
   it('turn-start → running immediately; turn-end → waitingForInput + notification', () => {
     noteAgentPresence(PTY, true)
     expect(state()).toBe('waitingForInput')

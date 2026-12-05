@@ -32,21 +32,19 @@ import { onAgentsWorking } from '@services/agents/client'
 import { attachNotifications } from '@workspace/notifications/client'
 import {
   createNotificationDisplay,
-  createUiStateStore,
   installClientApp,
   installDesktopPort,
   installBuiltinWallpapers,
   installE2eHarness,
-  installUiState,
   openLocalFolder,
   openUrl,
   runNotificationAction,
   selectWorkspace,
   startClientUi,
-  TELEMETRY_NOTICE_VERSION,
   useUIStore,
 } from '../ui/app'
-import type { WorkspaceList } from '@client/workspaces'
+import { createUiStateStore, installUiState, TELEMETRY_NOTICE_VERSION } from '../ui/kernel/state'
+import { stoppingWorkspaces, type WorkspaceList } from '@client/workspaces'
 import { installEditorSettings, startFilesTreeOnOpen } from '../ui/panels/editor'
 import { installTerminalViewSettings } from '../ui/panels/terminal'
 import { RUNTIME_BUILD } from '@runtime/daemon/contract'
@@ -159,7 +157,10 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
     return workspaceId ? connections.get(workspaceId) : undefined
   }, api))
 
-  installClientApp({ workspaces, connections, runtimeUpdates, version: info.version, pair: transports.pair, machines: api.machines })
+  installClientApp({ workspaces, connections, ...(core.background.supported ? { background: core.background } : {}), runtimeUpdates, version: info.version, pair: transports.pair, machines: api.machines })
+  // Quitting asks what would stop, then leaves every workspace on purpose (7.4).
+  stops.push(api.app.onQuitPrepare(() => stoppingWorkspaces(workspaces, connections)))
+  stops.push(api.app.onQuitLeave(() => connections.leaveAll()))
   // A connection may be dead without knowing it after sleep or a network change.
   const checkConnections = () => connections.checkAll()
   globalThis.addEventListener('online', checkConnections)
@@ -217,8 +218,15 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
     installWindowsPort(port)
     if (window.kind === 'main') {
       stops.push(eachConnection(connections, (connection) => {
-        if (!documentStoreFor(connection.workspaceId)) return () => {}
-        return syncDetachedWindows(connection.workspaceId, port)
+        let stopSync: (() => void) | undefined
+        const sync = () => {
+          if (!stopSync && !connection.observing && documentStoreFor(connection.workspaceId)) {
+            stopSync = syncDetachedWindows(connection.workspaceId, port)
+          }
+        }
+        const off = connection.subscribe(sync)
+        sync()
+        return () => { off(); stopSync?.() }
       }))
     }
   }
@@ -236,6 +244,7 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
     stops.push(attachDetachedWindow(api, window.workspaceId, window.windowId))
   } else {
     await restoreLastWorkspace(api)
+    workspaces.observeExisting()
     stops.push(rememberSelectedWorkspace(api))
     // Paths opened with the app (Finder, dock, argv) open as local workspaces.
     stops.push(api.app.onOpenPath((path) => { void openLocalFolder(path) }))

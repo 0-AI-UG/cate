@@ -34,6 +34,31 @@ export interface AgentChangedFile {
   coverage: 'patch' | 'fragment' | 'unavailable'
 }
 
+/** Lines added and removed, summed over files. */
+export interface ChangedLines {
+  additions: number
+  deletions: number
+}
+
+/** The lines each panel's agent changed: the sum over the recorded edits that
+ *  panel showed, the same records the agent changes review opens for it.
+ *  Panels without lines are left out. */
+export function changedLinesByPanel(records: readonly AgentChangeRecord[]): Record<string, ChangedLines> {
+  const out: Record<string, ChangedLines> = {}
+  for (const record of records) {
+    let additions = 0
+    let deletions = 0
+    for (const file of record.files) { additions += file.additions; deletions += file.deletions }
+    if (additions === 0 && deletions === 0) continue
+    for (const panelId of record.panelIds) {
+      const total = out[panelId] ??= { additions: 0, deletions: 0 }
+      total.additions += additions
+      total.deletions += deletions
+    }
+  }
+  return out
+}
+
 export interface AgentChangesFilter {
   agentId?: AgentId
   panelId?: string

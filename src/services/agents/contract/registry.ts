@@ -9,7 +9,6 @@
 //     lives and how a started agent is launched. Its hook spec is
 //     AGENT_HOOK_SPECS (hooks.ts).
 //   - matchProcess: identity verification of a hook post's pid.
-//   - promptContextHook / promptGuidance: how relation context reaches a turn.
 //   - skills: where the agent reads project skills.
 //
 // The one table that cannot live here is the logo map (ui, it imports assets).
@@ -69,6 +68,9 @@ export interface AgentDef {
      *  False when the CLI announces an id before persisting anything, so the
      *  session is only stamped from its first turn event. */
     fromSessionStart: boolean
+    /** Resuming without a prompt opens the normal input prompt. Readiness is
+     *  seeded only after the exact process confirms the requested session. */
+    opensAtPrompt?: boolean
   }
   /** Where the CLI persists its sessions, relative to the runtime host's home.
    *  The reader for it is `AGENT_SESSION_STORES` in the runtime. */
@@ -88,8 +90,6 @@ export interface AgentDef {
    *  `additionalContext` / `additional_context` or plain text, or an in-process plugin that fetches it
    *  from the hook endpoint's /prompt-context. */
   promptContextHook: 'additional-context' | 'additional-context-snake' | 'plain-text' | 'endpoint' | null
-  /** Extra guidance appended to relation context for this agent. */
-  promptGuidance: string | null
   /** Project-skills integration, or null when Cate installs none. */
   skills: AgentSkillTarget | null
 }
@@ -121,7 +121,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'claude' || n === 'claude-code',
     promptContextHook: 'additional-context',
-    promptGuidance: null,
     // claude is the standard's origin: it requires frontmatter name === dir name.
     skills: folderSkills('claude-code', ['.claude', 'skills'], { nameMatchesDir: true }),
   },
@@ -129,18 +128,13 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     id: 'codex',
     displayName: 'Codex',
     command: 'codex',
-    resume: { args: (sid) => ['resume', sid], fromSessionStart: true },
+    resume: { args: (sid) => ['resume', sid], fromSessionStart: true, opensAtPrompt: true },
     sessionStore: '.codex/sessions',
     promptArgs: (prompt) => [prompt],
     startArgs: [],
     interruptKeys: ['ctrl-c'],
     matchProcess: (n) => n === 'codex',
     promptContextHook: 'additional-context',
-    promptGuidance: [
-      '<cate-execution-guidance agent="codex">',
-      'Run Cate CLI commands (`cate ...`) outside the Codex sandbox (request escalated execution), because the sandbox cannot reach Cate\'s local `CATE_API` control endpoint.',
-      '</cate-execution-guidance>',
-    ].join('\n'),
     skills: folderSkills('codex', ['.codex', 'skills']),
   },
   // The install script links ~/.local/bin/cursor-agent; the CLI keeps the
@@ -158,7 +152,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'cursor-agent' || n === 'cursor',
     promptContextHook: 'additional-context-snake',
-    promptGuidance: null,
     // ~/.cursor/skills-cursor is cursor's internal built-ins dir; never written.
     skills: folderSkills('cursor', ['.cursor', 'skills']),
   },
@@ -178,7 +171,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['ctrl-c'],
     matchProcess: (n) => n === 'grok' || /^grok-\d/.test(n),
     promptContextHook: null,
-    promptGuidance: null,
     // grok also reads other agents' skill dirs; install only into its own.
     skills: folderSkills('grok', ['.grok', 'skills']),
   },
@@ -195,7 +187,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['escape', 'escape'],
     matchProcess: (n) => n === 'opencode',
     promptContextHook: 'endpoint',
-    promptGuidance: null,
     skills: folderSkills('opencode', ['.opencode', 'skills']),
   },
   pi: {
@@ -209,7 +200,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'pi',
     promptContextHook: 'endpoint',
-    promptGuidance: null,
     skills: folderSkills('pi', ['.pi', 'skills']),
   },
   // Kiro CLI with its v3 engine: standalone workspace hooks require it, so it
@@ -226,7 +216,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     interruptKeys: ['ctrl-c'],
     matchProcess: (n) => n === 'kiro-cli',
     promptContextHook: 'plain-text',
-    promptGuidance: null,
     skills: folderSkills('kiro', ['.kiro', 'skills'], { nameMatchesDir: true }),
   },
 }

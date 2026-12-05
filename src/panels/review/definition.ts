@@ -25,6 +25,7 @@ export default definePanel({
   minimumSize: { width: 320, height: 220 },
   dropSize: { width: 540, height: 420 },
   canLiveOnCanvas: true,
+  switchesWorktree: true,
   navigable: true,
   creation: { order: 8, toolbar: true, inWorktree: true },
   defaultTitle: 'Agent Review',
@@ -46,15 +47,7 @@ export default definePanel({
   commands: [
     { id: 'review.refresh', title: 'Refresh Review', op: { kind: 'refresh' } },
   ],
-  chrome: { worktreeChip: true },
   relation: {
-    produces: 'changes',
-    targetOptions: {
-      execution: [['verify', 'Review in'], ['use', 'Use changes in'], ['context', 'Reference']],
-      changes: [['verify', 'Review in'], ['context', 'Reference'], ['use', 'Use changes in']],
-      findings: [['verify', 'Review in'], ['context', 'Reference'], ['use', 'Use changes in']],
-      notes: [['context', 'Compare with'], ['verify', 'Review in'], ['use', 'Use changes in']],
-    },
-    instruction: () => 'Review the recorded agent edits. Report findings in your response; do not edit files unless asked.',
+    referenceDetail: (record) => reviewRepoPath(record.fields) || undefined,
   },
 })

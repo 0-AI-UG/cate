@@ -9,7 +9,7 @@ import { createLogger, installLogSink } from '@kernel/log/contract'
 import { RUNTIME_STOP_DEADLINE_MS } from '@runtime/data/contract'
 import { encodePublicKey, generateKeyPair } from '@runtime/security/contract'
 import { runtimeIdFor } from '@runtime/data/node'
-import { socketAnswers } from '@runtime/data/runtime'
+import { socketAnswers } from '@runtime/data/node'
 import { dialLocal } from '@runtime/transports/node'
 import { RUNTIME_VERSION, runtimeCapability } from './contract'
 import { serveWorkspace, type Daemon } from './entry'
@@ -74,6 +74,17 @@ describe.skipIf(process.platform === 'win32')('daemon', () => {
     client.close()
   })
 
+  it('says leaving stops it by default, and stops at once after a deliberate leave', async () => {
+    // A grace period far beyond the test: only leaving can stop it in time.
+    const result = await start(60_000)
+    if (result.kind !== 'serving') throw new Error('expected to serve')
+    const { client, runtime } = await connect(result.daemon.endpoint)
+    expect(await runtime.whenLeft()).toEqual({ stops: true, otherDevices: [], work: [] })
+    await runtime.leave()
+    client.close()
+    await expect(result.daemon.stopped).resolves.toEqual({ kind: 'idle' })
+  })
+
   it('a second serve for the same root finds the socket held', async () => {
     const first = await start()
     expect(first.kind).toBe('serving')
@@ -125,7 +136,7 @@ describe.skipIf(process.platform === 'win32')('daemon', () => {
     expect(result.message).toBe(`${fs.realpathSync(inner)} is inside the workspace ${fs.realpathSync(root)}, which is already running. Open that workspace instead, or stop its runtime and try again.`)
     const endpoint = path.join(home, '.cate', 'workspaces', await runtimeIdFor(inner), 'runtime.sock')
     const refused = await connect(endpoint).then(() => null, (err: { data?: unknown }) => err)
-    expect(refused?.data).toEqual({ nested: { root: fs.realpathSync(root) } })
+    expect(refused?.data).toEqual({ nested: { root: fs.realpathSync(root), inside: true } })
   })
 
   it('a stale runtime.json of a runtime that no longer answers does not block', async () => {

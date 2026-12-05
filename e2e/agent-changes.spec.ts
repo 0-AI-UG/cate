@@ -1,7 +1,7 @@
 // Agent change capture end to end: a stand-in agent CLI running in a real Cate
 // terminal posts hook events with the credentials the PTY inherited
 // (CATE_HOOK_ENDPOINT/TOKEN, CATE_TERMINAL_ID); the runtime records them per
-// panel and session, and the terminal's "Open agent changes" pill opens a
+// panel and session, and the terminal's agent overlay opens a
 // review filtered to that panel. See AGENT_CHANGES.md.
 
 import { test, expect } from '@playwright/test'
@@ -45,6 +45,7 @@ for (const agentId of ['claude-code', 'codex', 'cursor', 'grok', 'kiro', 'openco
     const node = page.locator(`[data-node-id="${source.nodeId}"]`)
     const overlay = node.locator('[data-unfocused-overlay]')
     if (await overlay.count()) await overlay.click()
+    await node.getByRole('button', { name: /^Agent overlay:/ }).click()
     await node.getByRole('button', { name: 'Open agent changes' }).click()
     await page.getByRole('button', { name: /Create new review at position/ }).first().click()
     const review = page.locator('[data-review-file="own.ts"]')

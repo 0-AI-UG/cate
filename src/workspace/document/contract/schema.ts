@@ -65,22 +65,27 @@ export interface CanvasModel {
   nodes: Record<NodeId, CanvasNode>
 }
 
-export type RelationKind = 'use' | 'context' | 'verify' | 'trigger'
 export type RelationSide = 'top' | 'right' | 'bottom' | 'left'
-export const RELATION_KINDS: readonly RelationKind[] = ['use', 'context', 'verify', 'trigger']
 export const RELATION_SIDES: readonly RelationSide[] = ['top', 'right', 'bottom', 'left']
 
 export interface PanelRelation {
   id: RelationId
   fromPanelId: PanelId
   toPanelId: PanelId
-  kind: RelationKind
-  /** User wording shown on the canvas; the kind stays the routing fallback. */
-  label?: string
   fromSide?: RelationSide
   toSide?: RelationSide
   /** Canvas-space point the drawn curve passes through at its midpoint. */
   waypoint?: Point
+}
+
+/** Copy the stored connection fields, including any geometry. */
+export function copyRelation({ id, fromPanelId, toPanelId, fromSide, toSide, waypoint }: PanelRelation): PanelRelation {
+  return {
+    id, fromPanelId, toPanelId,
+    ...(fromSide ? { fromSide } : {}),
+    ...(toSide ? { toSide } : {}),
+    ...(waypoint ? { waypoint } : {}),
+  }
 }
 
 export type WorktreeStatus = 'creating' | 'ready' | 'removing'

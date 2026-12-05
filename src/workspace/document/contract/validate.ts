@@ -6,7 +6,6 @@ import type { DockNode } from './dock'
 import type { DocChange, PanelPatch, PlaceTarget, RelationPatch } from './ops'
 import {
   isPanelType,
-  RELATION_KINDS,
   RELATION_SIDES,
   WORKTREE_STATUSES,
   type Json,
@@ -60,13 +59,10 @@ export function checkRecord(v: unknown): Problem {
 }
 
 const isSide = (v: unknown) => (RELATION_SIDES as readonly unknown[]).includes(v)
-const isKind = (v: unknown) => (RELATION_KINDS as readonly unknown[]).includes(v)
 
 export function checkRelation(v: unknown): Problem {
   if (!isObject(v)) return 'relation is not an object'
   if (!isId(v.id) || !isId(v.fromPanelId) || !isId(v.toPanelId)) return 'relation ids are missing'
-  if (!isKind(v.kind)) return 'unknown relation kind'
-  if (!optional(v.label, (x) => typeof x === 'string')) return 'relation label is not a string'
   if (!optional(v.fromSide, isSide) || !optional(v.toSide, isSide)) return 'unknown relation side'
   if (!optional(v.waypoint, isPoint)) return 'relation waypoint is not a point'
   return null
@@ -149,8 +145,7 @@ function checkPanelPatch(v: unknown): Problem {
 function checkRelationPatch(v: unknown): Problem {
   if (!isObject(v)) return 'patch is not an object'
   const p = v as RelationPatch
-  if (!optional(p.kind, isKind)) return 'unknown relation kind'
-  if (!optional(p.label, (x) => x === null || typeof x === 'string')) return 'patch label is not a string'
+  if (Object.keys(p).some((key) => !['fromSide', 'toSide', 'waypoint'].includes(key))) return 'relation patch has unknown keys'
   if (!optional(p.fromSide, (x) => x === null || isSide(x))) return 'unknown relation side'
   if (!optional(p.toSide, (x) => x === null || isSide(x))) return 'unknown relation side'
   if (!optional(p.waypoint, (x) => x === null || isPoint(x))) return 'patch waypoint is not a point'

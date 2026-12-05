@@ -5,6 +5,7 @@
 import type { TabMenuContribution } from '../../client/layout/dock'
 
 export interface MountedTerminal {
+  paste(text: string): void
   fit(): void
   resetRendering(): void
 }
@@ -16,6 +17,10 @@ export function registerTerminalView(workspaceId: string, panelId: string, view:
   const key = keyOf(workspaceId, panelId)
   mounted.set(key, view)
   return () => { if (mounted.get(key) === view) mounted.delete(key) }
+}
+
+export function pasteIntoTerminal(workspaceId: string, panelId: string, text: string): void {
+  mounted.get(keyOf(workspaceId, panelId))?.paste(text)
 }
 
 export const terminalTabMenu: TabMenuContribution = {

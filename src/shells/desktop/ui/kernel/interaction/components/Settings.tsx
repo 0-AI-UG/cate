@@ -5,6 +5,7 @@
 import { createContext, useContext, useEffect, useId, useState } from 'react'
 import type { ButtonHTMLAttributes, KeyboardEvent, ReactNode } from 'react'
 import { Button } from './Button'
+import { DropdownSelect } from './DropdownSelect'
 
 export interface SettingsSearchState {
   /** Lowercased, trimmed search query. Empty string = no active search. */
@@ -270,21 +271,17 @@ interface SelectProps {
   options: SelectOption[]
 }
 
+/** A setting's choice: the shared DropdownSelect, labelled by its row. */
 export function Select({ value, onChange, options }: SelectProps) {
   const labelledBy = useContext(SettingLabelContext)
   return (
-    <select
+    <DropdownSelect
       value={value}
-      aria-labelledby={labelledBy}
-      onChange={(e) => onChange(e.target.value)}
-      className="bg-surface-5 border border-subtle rounded-md px-2 py-1 text-sm text-primary focus:border-focus-blue focus:outline-none cursor-pointer"
-    >
-      {options.map((opt) => (
-        <option key={opt.value} value={opt.value} className="bg-surface-5 text-primary">
-          {opt.label}
-        </option>
-      ))}
-    </select>
+      onChange={onChange}
+      options={options}
+      labelledBy={labelledBy}
+      className="inline-flex h-7 min-w-[120px] max-w-[260px] items-center gap-2 rounded-md border border-subtle bg-surface-5 px-2 text-left text-[13px] text-primary hover:border-strong focus-visible:border-focus-blue focus-visible:outline-none"
+    />
   )
 }
 

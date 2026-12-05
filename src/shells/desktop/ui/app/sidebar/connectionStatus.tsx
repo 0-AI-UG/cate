@@ -3,14 +3,16 @@
 // incompatible. Whatever the trouble, it is resolved in that workspace (its
 // ConnectionBlocker), never in a dialog over the app (7.10).
 
-import { ChevronRight as CaretRight } from 'lucide-react'
 import { useConnectionState } from '../../client/connections'
-import { connectionStatus, type ConnectionRemedy, type ConnectionState, type ConnectionStatus, type WorkspaceConnection } from '@client/connections'
+import { connectionStatus, folderName, type ConnectionRemedy, type ConnectionState, type ConnectionStatus, type WorkspaceConnection } from '@client/connections'
+import { stopOverlapping } from '@client/workspaces'
+import { clientUi, errorMessage } from '@kernel/interaction'
 import { tryClientApp } from '../app'
 import { runWindowAction } from '../actions/run'
-import { closeWorkspace, openLocalFolder, selectWorkspace } from '../navigation'
+import { closeWorkspace, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { useRequiredRuntimeUpdate } from '../workspace/RuntimeMismatch'
+import { confirmStop } from '../workspace/stopWorkspace'
 
 /** The dot color of a connection state. It pulses only while connecting:
  *  an offline connection that keeps retrying is a steady amber, since it
@@ -52,11 +54,23 @@ function remedyAction(connection: WorkspaceConnection, state: ConnectionState, r
       const machine = entry?.kind === 'paired' ? entry.machineName : undefined
       return { label: 'Pair again…', run: () => useUIStore.getState().openJoinInput(machine ? { machine } : {}) }
     }
-    case 'openNested': {
-      if (state.kind !== 'refused' || !state.nestedIn) return null
-      const outer = state.nestedIn
-      const name = outer.split(/[\\/]/).filter(Boolean).pop() ?? outer
-      return { label: `Open ${name}`, run: () => void openLocalFolder(outer) }
+    case 'stopOverlapping': {
+      if (state.kind !== 'refused' || !state.overlaps || !workspaces) return null
+      const name = folderName(state.overlaps.root)
+      return {
+        label: `Stop ${name}`,
+        run: () => void stopOverlapping(tryClientApp()!.connections, connection, confirmStop(name))
+          .catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not stop ${name}`))),
+      }
+    }
+    case 'openOverlapping': {
+      if (state.kind !== 'refused' || !state.overlaps) return null
+      const { root } = state.overlaps
+      // The running workspace, on the same machine as this one.
+      return {
+        label: `Open ${folderName(root)}`,
+        run: () => void workspaces?.addBeside(id, root).then((entry) => { if (entry) void selectWorkspace(entry.id) }),
+      }
     }
   }
 }
@@ -71,33 +85,23 @@ export function connectionActions(connection: WorkspaceConnection | undefined, s
 /** A workspace row's expand toggle. While the connection is not connected it
  *  is a status dot instead, and clicking it opens the workspace, whose
  *  ConnectionBlocker says what is wrong and how to fix it. */
-export function WorkspaceToggle({ connection, canExpand, expanded, onToggle }: {
+export function WorkspaceToggle({ connection }: {
   connection: WorkspaceConnection | undefined
-  canExpand: boolean
-  expanded: boolean
-  onToggle: () => void
-}): JSX.Element {
+}): JSX.Element | null {
   const state = useConnectionState(connection)
   useRequiredRuntimeUpdate(connection)
   const status = statusOf(connection, state)
-  const label = status ? `${status.title}: ${status.message}` : null
-
+  if (!status || !connection) return null
+  const label = `${status.title}: ${status.message}`
   return (
     <button
       className="flex-shrink-0 w-4 h-4 flex items-center justify-center text-muted hover:text-primary focus:outline-none"
-      title={label ?? undefined}
-      onClick={(e) => {
-        e.stopPropagation()
-        if (label && connection) void selectWorkspace(connection.workspaceId)
-        else if (canExpand) onToggle()
-      }}
-      aria-label={label ?? (canExpand ? (expanded ? 'Collapse workspace' : 'Expand workspace') : undefined)}
-      data-connection-status={label ? state.kind : undefined}
-      disabled={!canExpand && !label}
+      title={label}
+      aria-label={label}
+      onClick={(e) => { e.stopPropagation(); void selectWorkspace(connection.workspaceId) }}
+      data-connection-status={state.kind}
     >
-      {label
-        ? <span className={`w-2 h-2 rounded-full ${connectionDotClass(state)}`} />
-        : canExpand && <CaretRight size={10} className={`transition-transform ${expanded ? 'rotate-90' : ''}`} />}
+      <span className={`w-2 h-2 rounded-full ${connectionDotClass(state)}`} />
     </button>
   )
 }

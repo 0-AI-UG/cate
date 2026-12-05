@@ -68,26 +68,26 @@ function AgentsPage({ workspaceId }: SettingsPageProps): JSX.Element {
 
 
 export const DEFAULT_SETTINGS_PAGES: readonly SettingsPage[] = [
-  // This device. General (0) and Updates (90) come from the desktop shell.
-  { id: 'appearance', title: 'Appearance', scope: 'client', group: 'general', order: 10, component: AppearancePage },
-  { id: 'notifications', title: 'Notifications', scope: 'client', group: 'general', order: 20, component: NotificationsPage },
-  { id: 'sidebar', title: 'Sidebar', scope: 'client', group: 'layout', order: 10, component: SidebarPage },
-  { id: 'canvas', title: 'Canvas', scope: 'client', group: 'layout', order: 20, component: CanvasPage },
-  { id: 'terminal', title: 'Terminal', scope: 'client', group: 'tools', order: 10, component: TerminalPage },
-  { id: 'editor', title: 'Editor', scope: 'client', group: 'tools', order: 20, component: EditorPage },
-  { id: 'browser', title: 'Browser', scope: 'client', group: 'tools', order: 30, component: BrowserPage },
-  { id: 'shortcuts', title: 'Shortcuts', scope: 'client', group: 'tools', order: 40, component: ShortcutsPage },
   // The active workspace.
-  { id: 'runtime', title: 'Availability', scope: 'workspace', group: 'runtime', order: 10, component: RuntimePage },
-  { id: 'devices', title: 'Devices', scope: 'workspace', group: 'runtime', order: 20, component: DevicesPage },
+  { id: 'agents', title: 'Agents', scope: 'workspace', group: 'agents', order: 0, component: AgentsPage },
+  { id: 'skills', title: 'Skills', scope: 'workspace', group: 'agents', order: 10, component: SkillsPage },
+  { id: 'cli', title: 'CLI', scope: 'workspace', group: 'agents', order: 20, component: CliSettingsPage },
+  { id: 'worktrees', title: 'Worktrees', scope: 'workspace', group: 'sourceControl', order: 10, component: WorktreesPage },
+  { id: 'github', title: 'GitHub', scope: 'workspace', group: 'sourceControl', order: 20, component: GitHubPage },
   { id: 'workspace-terminal', title: 'Terminal', scope: 'workspace', group: 'tools', order: 10, component: WorkspaceTerminalPage },
   { id: 'workspace-browser', title: 'Browser', scope: 'workspace', group: 'tools', order: 20, component: WorkspaceBrowserPage },
   { id: 'workspace-canvas', title: 'Canvas', scope: 'workspace', group: 'tools', order: 30, component: WorkspaceCanvasPage },
-  { id: 'worktrees', title: 'Worktrees', scope: 'workspace', group: 'sourceControl', order: 10, component: WorktreesPage },
-  { id: 'github', title: 'GitHub', scope: 'workspace', group: 'sourceControl', order: 20, component: GitHubPage },
-  { id: 'agents', title: 'Agents', scope: 'workspace', group: 'agents', order: 0, component: AgentsPage },
-  { id: 'cli', title: 'CLI', scope: 'workspace', group: 'agents', order: 10, component: CliSettingsPage },
-  { id: 'skills', title: 'Skills', scope: 'workspace', group: 'agents', order: 30, component: SkillsPage },
+  { id: 'runtime', title: 'Availability', scope: 'workspace', group: 'runtime', order: 10, component: RuntimePage },
+  { id: 'devices', title: 'Devices', scope: 'workspace', group: 'runtime', order: 20, component: DevicesPage },
+  // This device. General (0) and Updates (90) come from the desktop shell.
+  { id: 'appearance', title: 'Appearance', scope: 'client', group: 'general', order: 10, component: AppearancePage },
+  { id: 'notifications', title: 'Notifications', scope: 'client', group: 'general', order: 20, component: NotificationsPage },
+  { id: 'canvas', title: 'Canvas', scope: 'client', group: 'layout', order: 10, component: CanvasPage },
+  { id: 'sidebar', title: 'Sidebar', scope: 'client', group: 'layout', order: 20, component: SidebarPage },
+  { id: 'terminal', title: 'Terminal', scope: 'client', group: 'tools', order: 10, component: TerminalPage },
+  { id: 'editor', title: 'Editor', scope: 'client', group: 'tools', order: 20, component: EditorPage },
+  { id: 'browser', title: 'Browser', scope: 'client', group: 'tools', order: 30, component: BrowserPage },
+  { id: 'shortcuts', title: 'Shortcuts', scope: 'client', group: 'tools', order: 90, component: ShortcutsPage },
 ]
 
 export function registerDefaultSettingsPages(): () => void {

@@ -204,10 +204,21 @@ describe('canvas view store', () => {
     expect(store.getState().viewportOffset).toEqual({ x: 33, y: 44 })
   })
 
-  it('mirrors the latest viewport immediately so closing cannot lose the last pan', () => {
+  it('mirrors the viewport once it settles', () => {
     vi.useFakeTimers()
     const { store, clientState } = setup()
     store.getState().setZoomAndOffset(2, { x: 5, y: 6 })
+    store.getState().setZoomAndOffset(3, { x: 7, y: 8 })
+    expect(clientState.getSnapshot().viewports.c1).toBeUndefined()
+    vi.advanceTimersByTime(300)
+    expect(clientState.getSnapshot().viewports.c1).toEqual({ x: 7, y: 8, zoom: 3 })
+  })
+
+  it('keeps a pending viewport when the view is disposed', () => {
+    vi.useFakeTimers()
+    const { store, clientState } = setup()
+    store.getState().setZoomAndOffset(2, { x: 5, y: 6 })
+    store.getState().dispose()
     expect(clientState.getSnapshot().viewports.c1).toEqual({ x: 5, y: 6, zoom: 2 })
   })
 

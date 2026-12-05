@@ -5,26 +5,6 @@
 
 import SwiftUI
 
-extension Worktree {
-    /// Its palette key as a system color.
-    var tint: Color {
-        switch color {
-        case "green": .green
-        case "cyan": .cyan
-        case "magenta": .pink
-        case "yellow": .yellow
-        case "brightGreen": .mint
-        case "brightCyan": .teal
-        case "brightMagenta": .purple
-        case "brightYellow": .orange
-        case "blue": .blue
-        case "brightBlue": .indigo
-        case "red", "brightRed": .red
-        default: .gray
-        }
-    }
-}
-
 // MARK: Switching
 
 extension EnvironmentValues {
@@ -74,7 +54,7 @@ private struct WorktreeSwitching: ViewModifier {
             if discard { params["discard"] = true }
             let result = await core.action("panel.setWorktree", params)
             if result.dirty == true {
-                busy = BusySwitch(panelId: panelId, worktreeId: worktreeId, message: result.message ?? "The panel is busy. Stop it and switch the worktree?")
+                busy = BusySwitch(panelId: panelId, worktreeId: worktreeId, message: result.message ?? "The panel is busy. Switch the worktree anyway?")
             } else if !result.ok {
                 failure = OpFailure(message: result.message ?? "The worktree could not be switched.")
             }

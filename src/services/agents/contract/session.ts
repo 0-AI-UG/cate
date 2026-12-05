@@ -2,6 +2,7 @@
 
 import { AGENT_DEFS, matchAgentDef, type AgentDef, type AgentId } from './registry'
 import type { NotificationEvent } from '@workspace/notifications/contract'
+import type { ChangedLines } from './changes'
 
 /** Status of the agent a panel hosts, driven only by hook events and pid
  *  presence. */
@@ -39,6 +40,8 @@ export interface PanelAgentState {
   present: boolean
   /** At its normal prompt: not busy, not parked on an approval or question. */
   canReceivePrompt: boolean
+  /** The restored session was identified before its first lifecycle hook. */
+  resumeObserved?: true
   session: AgentSession | null
   /** When relation context last went with one of its prompts (epoch ms). */
   contextSentAt?: number
@@ -48,6 +51,10 @@ export interface PanelAgentState {
    *  files are not installed where it runs, so its status and connected
    *  panel context do not reach it. */
   hooksMissing?: true
+  hooksNeedApproval?: true
+  /** Lines the agent changed from this panel, as the agent changes review
+   *  counts them (`changedLinesByPanel`); absent while there are none. */
+  changedLines?: ChangedLines
 }
 
 /** `typed`: the prompt was typed but no turn started, so it may still be in

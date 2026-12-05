@@ -59,6 +59,15 @@ export function creatableDefinitions(where: { onCanvas?: boolean } = {}): AnyPan
     .sort((a, b) => a.creation!.order - b.creation!.order)
 }
 
+/** The type coding agents run in (definition `hostsAgent`). */
+export function agentHostType(): string | undefined {
+  return panelDefinitions().find((definition) => definition.hostsAgent)?.type
+}
+
+export function hostsAgent(type: string | undefined): boolean {
+  return !!panelDefinition(type)?.hostsAgent
+}
+
 /** The type generic "open" actions create for `kind` (definition `opens`). */
 export function panelTypeOpening(kind: PanelOpenKind): string | undefined {
   return panelDefinitions().find((definition) => definition.opens?.includes(kind))?.type

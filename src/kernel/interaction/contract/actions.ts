@@ -45,8 +45,9 @@ export interface ActionMenuPlacement {
   submenu?: string
 }
 
-/** Context menus an action is offered in (the canvas's empty-space menu). */
-export type ActionContextMenu = 'canvas'
+/** Context menus an action is offered in: the canvas's empty-space menu, a
+ *  workspace's menu and actions list (the context names that workspace). */
+export type ActionContextMenu = 'canvas' | 'workspace'
 
 export interface ActionSpec {
   title: string
@@ -61,6 +62,8 @@ export interface ActionSpec {
   palette?: boolean
   menu?: ActionMenuPlacement
   contextMenus?: readonly ActionContextMenu[]
+  /** Destructive: context menus set it apart, in the danger colour. */
+  danger?: boolean
   keys?: ActionKeyPolicy
 }
 

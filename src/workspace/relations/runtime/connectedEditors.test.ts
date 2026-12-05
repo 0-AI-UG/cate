@@ -27,7 +27,7 @@ const add = (id: string, type: PanelType, fields: Record<string, string> = {}): 
   at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' },
 })
 const relate = (id: string, from: string, to: string): DocChange =>
-  ({ kind: 'addRelation', relation: { id, fromPanelId: from, toPanelId: to, kind: 'use' } })
+  ({ kind: 'addRelation', relation: { id, fromPanelId: from, toPanelId: to } })
 const flushMicrotasks = () => new Promise<void>((r) => setTimeout(r, 0))
 
 function fakeEditor(ok = true) {
@@ -41,7 +41,7 @@ function fakeEditor(ok = true) {
 }
 
 describe('connected editors', () => {
-  it('shares editors reachable from an execution panel and stops when disconnected', async () => {
+  it('shares editors directly connected to a terminal and stops when disconnected', async () => {
     const e1 = fakeEditor()
     const img = fakeEditor()
     let enabled = true
@@ -54,7 +54,7 @@ describe('connected editors', () => {
     document.apply(add('term', 'terminal'))
     document.apply(add('ed', 'editor'))
     document.apply(add('img', 'editor', { filePath: '/repo/a.png' }))
-    document.apply(relate('r1', 'term', 'ed'))
+    document.apply(relate('r1', 'ed', 'term'))
     document.apply(relate('r2', 'term', 'img'))
     await flushMicrotasks()
     expect(e1.calls).toEqual([true])

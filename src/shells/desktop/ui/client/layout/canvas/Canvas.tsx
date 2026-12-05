@@ -1,4 +1,4 @@
-// The canvas surface: background, grid, worktree territory, the transformed
+// The canvas surface: background, grid, the transformed
 // world that holds the nodes, and the screen-level overlay layers. Pan and
 // zoom move the world with an imperative CSS transform, so the surface never
 // re-renders during a gesture.
@@ -7,22 +7,21 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import { viewToCanvas, type Point } from '@workspace/canvas/contract'
 import { declaredActions } from '@kernel/interaction'
+import { useWorkspaceRoot } from '../../connections'
 import { useDocument } from '../../document'
 import { canRunAction, creationMenuItems, creationPick, runAction, worktreeChoices } from '@client/host'
 import { RelationCanvasProvider } from '../../../workspace/relations'
 import { registerCanvasDropSurface, useDockFileDrop } from '../drag'
 import { canvasHost } from './ports'
-import { useCanvasSetting } from './settingsHooks'
 import { createPanelOnCanvas } from './actions'
 import { useCanvasInteraction } from './useCanvasInteraction'
 import { useAutoFocusLargestVisible } from './useAutoFocusLargestVisible'
-import { CanvasRelationOverlayContext, CanvasTopOverlayContext, useCanvasView, useCanvasViewStore } from './context'
+import { CanvasTopOverlayContext, useCanvasView, useCanvasViewStore } from './context'
 import { canvasSlots } from './slots'
 import { useCanvasUi } from './uiState'
 import { showContextMenu, type ContextMenuItem } from './contextMenu'
 import CanvasGrid from './background/CanvasGrid'
 import CanvasBackgroundImage from './background/CanvasBackgroundImage'
-import { WorktreeTerritoryLayer } from './worktree'
 import SnapGuides from './SnapGuides'
 import PanelTargetLayer, { PlacementHint } from './PanelTargetLayer'
 
@@ -134,26 +133,19 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
   const worldRef = useRef<HTMLDivElement>(null)
   const topOverlayRef = useRef<HTMLDivElement>(null)
   const topOverlayWorldRef = useRef<HTMLDivElement | null>(null)
-  const relationOverlayRef = useRef<HTMLDivElement>(null)
-  const relationOverlayWorldRef = useRef<HTMLDivElement | null>(null)
   const [topOverlayWorld, setTopOverlayWorld] = useState<HTMLDivElement | null>(null)
-  const [relationOverlayWorld, setRelationOverlayWorld] = useState<HTMLDivElement | null>(null)
   const setTopOverlayWorldRef = useCallback((element: HTMLDivElement | null) => {
     topOverlayWorldRef.current = element
     setTopOverlayWorld(element)
-  }, [])
-  const setRelationOverlayWorldRef = useCallback((element: HTMLDivElement | null) => {
-    relationOverlayWorldRef.current = element
-    setRelationOverlayWorld(element)
   }, [])
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const store = useCanvasViewStore()
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
 
   const handToolActive = useCanvasUi((s) => s.activeTool === 'hand')
-  const showWorktreeTerritory = useCanvasSetting('showWorktreeTerritory')
   const worktrees = useDocument(workspaceId, (d) => d.worktrees)
-  const worktreeList = useMemo(() => worktreeChoices(worktrees), [worktrees])
+  const root = useWorkspaceRoot(workspaceId)
+  const worktreeList = useMemo(() => worktreeChoices(worktrees, root), [worktrees, root])
 
   // Under the hand tool, a left press anywhere pans (see .canvas-tool-hand).
   useEffect(() => {
@@ -177,7 +169,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
   useEffect(() => {
     const applyTransform = (zoom: number, offset: Point) => {
       const transform = `scale(${zoom}) translate(${offset.x / zoom}px, ${offset.y / zoom}px)`
-      const layers = [worldRef.current, topOverlayWorldRef.current, relationOverlayWorldRef.current]
+      const layers = [worldRef.current, topOverlayWorldRef.current]
       if (!layers.some(Boolean)) return
       for (const el of layers) {
         if (!el) continue
@@ -193,13 +185,13 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
       // or they trail their nodes by a frame while panning.
       canvasSlots().syncSurfaces(worldRef.current ? {
         world: worldRef.current,
-        companions: [topOverlayWorldRef.current, relationOverlayWorldRef.current].filter((el): el is HTMLDivElement => !!el),
+        companions: [topOverlayWorldRef.current].filter((el): el is HTMLDivElement => !!el),
         zoom, offset,
       } : undefined)
       // Removing will-change after settling re-rasters thin strokes crisp.
       if (settleTimerRef.current) clearTimeout(settleTimerRef.current)
       settleTimerRef.current = setTimeout(() => {
-        for (const el of [worldRef.current, topOverlayWorldRef.current, relationOverlayWorldRef.current]) {
+        for (const el of [worldRef.current, topOverlayWorldRef.current]) {
           if (el) el.style.willChange = 'auto'
         }
         worldRef.current?.classList.remove('canvas-world-moving')
@@ -227,8 +219,8 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     if (!canvas) return
     const sync = () => {
       const rect = canvas.getBoundingClientRect()
-      for (const overlay of [topOverlayRef.current, relationOverlayRef.current]) {
-        if (!overlay) continue
+      const overlay = topOverlayRef.current
+      if (overlay) {
         overlay.style.left = `${rect.left}px`
         overlay.style.top = `${rect.top}px`
         overlay.style.width = `${rect.width}px`
@@ -402,70 +394,55 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
 
   return (
     <CanvasTopOverlayContext.Provider value={topOverlayWorld}>
-      <CanvasRelationOverlayContext.Provider value={relationOverlayWorld}>
-        <div
-          ref={canvasRef}
-          data-canvas-container
-          data-workspace-id={workspaceId}
-          data-canvas-id={canvasId}
-          data-canvas-panel-id={canvasPanelId}
-          data-filedrop="canvas"
-          data-filedrop-label="Drop to open on canvas"
-          // overflow-clip, not hidden: a hidden box still scrolls
-          // programmatically, and a caret at a panel's far edge would scroll
-          // the grid and wallpaper sideways. The canvas pans by transform only.
-          className="relative w-full h-full overflow-clip bg-canvas-bg"
-          style={{ cursor: handToolActive ? 'grab' : 'default' }}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onContextMenu={handleContextMenu}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
-        >
-          <CanvasBackgroundImage />
-          {/* Screen space, so grid lines land on whole device pixels. */}
-          <CanvasGrid containerWidth={containerSize.width} containerHeight={containerSize.height} />
-          {showWorktreeTerritory && (
-            <WorktreeTerritoryLayer workspaceId={workspaceId} containerWidth={containerSize.width} containerHeight={containerSize.height} />
-          )}
-          <div ref={worldRef} data-canvas-world style={WORLD_STYLE} onClick={handleWorldClick}>
-            <SnapGuides />
-            <RelationCanvasProvider canvas={store} overlayTarget={relationOverlayWorld}>
-              {children}
-            </RelationCanvasProvider>
-          </div>
+      <div
+        ref={canvasRef}
+        data-canvas-container
+        data-workspace-id={workspaceId}
+        data-canvas-id={canvasId}
+        data-canvas-panel-id={canvasPanelId}
+        data-filedrop="canvas"
+        data-filedrop-label="Drop to open on canvas"
+        // overflow-clip, not hidden: a hidden box still scrolls
+        // programmatically, and a caret at a panel's far edge would scroll
+        // the grid and wallpaper sideways. The canvas pans by transform only.
+        className="relative w-full h-full overflow-clip bg-canvas-bg"
+        style={{ cursor: handToolActive ? 'grab' : 'default' }}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onContextMenu={handleContextMenu}
+        onDragOver={handleDragOver}
+        onDrop={handleDrop}
+      >
+        <CanvasBackgroundImage />
+        {/* Screen space, so grid lines land on whole device pixels. */}
+        <CanvasGrid containerWidth={containerSize.width} containerHeight={containerSize.height} />
+        <div ref={worldRef} data-canvas-world style={WORLD_STYLE} onClick={handleWorldClick}>
+          <SnapGuides />
+          <RelationCanvasProvider canvas={store}>
+            {children}
+          </RelationCanvasProvider>
         </div>
+      </div>
 
-        {/* Portals keep React event ancestry, so chrome and targets live
-            outside the gesture container: their clicks must not clear the
-            selection or start a marquee before the action runs. */}
-        {createPortal(
-          <div
-            ref={topOverlayRef}
-            data-canvas-top-overlay={canvasPanelId}
-            style={{ position: 'fixed', overflow: 'clip', pointerEvents: 'none', zIndex: 1 }}
-          >
-            <div ref={setTopOverlayWorldRef} data-canvas-top-overlay-world style={OVERLAY_WORLD_STYLE}>
-              <Marquee />
-              <PanelTargetLayer canvasRef={canvasRef} />
-            </div>
-            {overlayChildren}
-          </div>,
-          document.body,
-        )}
-        {createPortal(
-          <div
-            ref={relationOverlayRef}
-            data-canvas-relation-overlay={canvasPanelId}
-            style={{ position: 'fixed', overflow: 'clip', pointerEvents: 'none', zIndex: 99999 }}
-          >
-            <div ref={setRelationOverlayWorldRef} data-canvas-relation-overlay-world style={OVERLAY_WORLD_STYLE} />
-          </div>,
-          document.body,
-        )}
-        <PlacementHint canvasRef={canvasRef} />
-      </CanvasRelationOverlayContext.Provider>
+      {/* Portals keep React event ancestry, so chrome and targets live
+          outside the gesture container: their clicks must not clear the
+          selection or start a marquee before the action runs. */}
+      {createPortal(
+        <div
+          ref={topOverlayRef}
+          data-canvas-top-overlay={canvasPanelId}
+          style={{ position: 'fixed', overflow: 'clip', pointerEvents: 'none', zIndex: 1 }}
+        >
+          <div ref={setTopOverlayWorldRef} data-canvas-top-overlay-world style={OVERLAY_WORLD_STYLE}>
+            <Marquee />
+            <PanelTargetLayer canvasRef={canvasRef} />
+          </div>
+          {overlayChildren}
+        </div>,
+        document.body,
+      )}
+      <PlacementHint canvasRef={canvasRef} />
     </CanvasTopOverlayContext.Provider>
   )
 }

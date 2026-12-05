@@ -1,10 +1,10 @@
 // Moving between workspaces: selecting one opens its connection (and asks for
-// trust the first time), closing one disconnects it and drops it from the
-// list. Revealing and closing
+// trust the first time), closing one leaves it (asking first when that stops
+// running work) and drops it from the list. Revealing and closing
 // panels are client/host's; this module plugs workspace selection and window
 // raising into its reveal hooks.
 
-import { openTrusted, reconcileWindow } from '@client/workspaces'
+import { closeWarning, openTrusted, reconcileWindow } from '@client/workspaces'
 import { documentStoreFor } from '@client/document'
 import { focusedPanelId, installRevealHooks, openLink, panelTypeOpening, closePanels as closeHostPanels, revealPanel as revealHostPanel } from '@client/host'
 import { MAIN_WINDOW, renamePanelChange, type PanelId } from '@workspace/document/contract'
@@ -12,6 +12,7 @@ import { isLoopbackUrl } from '@runtime/tunnel/contract'
 import { isPairingLink } from '@runtime/pairing/contract'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { openWindowAt } from '../client/layout/windows'
+import { showMessage } from '../kernel/interaction'
 import { clientApp, tryClientApp } from './app'
 import { desktopPort } from './desktop'
 import { useUIStore } from './state/uiStore'
@@ -47,14 +48,27 @@ export async function pickAndOpenFolder(): Promise<boolean> {
   return root ? openLocalFolder(root) : false
 }
 
-/** Closes workspaces: disconnects this client (the runtime follows
- *  `keepRunningWhile`) and removes them from the sidebar, retaining recents
- *  and paired access. When the shown one is
- *  closed, its nearest neighbour left in the list shows next. */
+/** Asks before leaving workspaces whose runtimes would stop while work runs
+ *  there; true to go ahead. */
+async function confirmStopping(workspaceIds: readonly string[]): Promise<boolean> {
+  const { workspaces, connections } = clientApp()
+  const warning = await closeWarning(workspaces, connections, workspaceIds)
+  if (!warning) return true
+  const { message, detail } = warning
+  const response = await showMessage({ type: 'warning', message, detail, buttons: ['Stop and Close', 'Cancel'], defaultId: 1, cancelId: 1 })
+  return response === 0
+}
+
+/** Closes workspaces: this device leaves them (each runtime then follows
+ *  `keepRunningWhile`; by default it stops when nobody else uses it, after
+ *  asking here when work would end) and removes them from the sidebar,
+ *  retaining recents and paired access. When the shown one is closed, its
+ *  nearest neighbour left in the list shows next. */
 export async function closeWorkspaces(workspaceIds: readonly string[]): Promise<boolean> {
   const { workspaces } = clientApp()
   const closing = workspaceIds.map((id) => workspaces.get(id)).filter((e) => e !== undefined)
   if (closing.length === 0) return false
+  if (!(await confirmStopping(closing.map((e) => e.id)))) return false
   const ids = new Set(closing.map((e) => e.id))
   const { entries } = workspaces.getSnapshot()
   const shown = useUIStore.getState().selectedWorkspaceId

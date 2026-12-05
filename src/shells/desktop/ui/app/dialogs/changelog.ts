@@ -101,30 +101,15 @@ export function findChangelogRelease(
   return releases.find((release) => release.version.replace(/^v/, '') === normalized) ?? null
 }
 
-/** A release line (`2.1`) and its releases, newest first. */
-export interface ChangelogMinor {
-  line: string
-  releases: ChangelogRelease[]
-}
-
-/** A major version and its release lines, newest first. */
-export interface ChangelogMajor {
-  major: string
-  minors: ChangelogMinor[]
-}
-
-/** The releases (newest first, as the changelog lists them) by major
- *  version, then by release line. */
-export function groupChangelog(releases: ChangelogRelease[]): ChangelogMajor[] {
-  const majors: ChangelogMajor[] = []
-  for (const release of releases) {
-    const [major = release.version, minor = '0'] = release.version.replace(/^v/, '').split(/[.-]/)
-    const line = `${major}.${minor}`
-    let group = majors.find((m) => m.major === major)
-    if (!group) majors.push(group = { major, minors: [] })
-    let lineGroup = group.minors.find((m) => m.line === line)
-    if (!lineGroup) group.minors.push(lineGroup = { line, releases: [] })
-    lineGroup.releases.push(release)
-  }
-  return majors
+/** What changed between the version last seen and `version`: the releases
+ *  newer than `seen` up to `version`, newest first. Just `version`'s own
+ *  notes when nothing older was seen (or it is unknown); none when the
+ *  changelog does not list `version`. */
+export function releasesSince(releases: ChangelogRelease[], version: string, seen: string): ChangelogRelease[] {
+  const current = findChangelogRelease(releases, version)
+  if (!current) return []
+  const from = releases.indexOf(current)
+  const last = findChangelogRelease(releases, seen)
+  const to = last ? releases.indexOf(last) : -1
+  return to > from ? releases.slice(from, to) : [current]
 }

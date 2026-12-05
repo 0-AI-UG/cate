@@ -287,7 +287,7 @@ shell's native side.
 
 | What | Where |
 |---|---|
-| Rendering the document: docks, canvas view, nodes, minimap, territory layer, relation drawing | shell UI |
+| Rendering the document: docks, canvas view, nodes, minimap, relation drawing | shell UI |
 | Panel views: xterm, Monaco, diff views (desktop); native views (iOS) | shell UI |
 | Input, drag and drop | shell UI |
 | Dialogs, confirmations, notification display, clipboard (`ClientUi`, including the in-app save-path dialog over the workspace's files) | shell UI |
@@ -492,6 +492,9 @@ the pieces that make it reachable and secure.
   one command installs it (`curl -fsSL <install url> | sh`, checked against
   the `.sha256` published beside the tarball) with a `cate` launcher that
   runs the current install.
+  The desktop shell pins its installed build with an `in-use/<pid>` marker,
+  just as a daemon does: it may need to start another workspace later.
+  Development install cleanup respects these live markers too.
 - **`cate serve [path] [--connect]`** shares a workspace of the machine it
   runs on. It runs the install's `runtime.cjs bridge <root>` (7.3), which
   starts the runtime when nothing answers, and over it, as a local client,
@@ -626,9 +629,20 @@ persisted session and document file. It is created with mode `0700`.
   pid alive and its socket answering; a `runtime.json` left by a killed
   runtime does not count) serves nothing: it refuses every hello with the
   reason for 10 s, then exits. The refusal names the open workspace, in its
-  message and as `data: {nested: {root}}`; clients show it and offer to open
-  that workspace instead. Nothing else checks for nesting.
+  message and as `data: {nested: {root, inside}}`, and goes sooner once the
+  runtime it overlaps stops answering. Clients name the running workspace,
+  offer to stop it (`runtime.stop` over a short-lived connection,
+  `WorkspaceConnections.reach`, after listing the work that ends), or to open
+  it instead when the folder lies inside it, and retry on their own every
+  20 s, so the folder opens once the other workspace stops. Nothing else
+  checks for nesting.
 - After binding, the daemon writes `runtime.json`.
+- **The machine's runtimes** are the data directories whose `runtime.json`
+  pid is alive and whose socket answers (`liveRuntimes`, `runtime/data`'s
+  `node/` side). The nesting check reads them, and a desktop client lists
+  them through `ShellTransports.listLocal`: the client core keeps those no
+  sidebar entry shows (`BackgroundRuntimes`), which the desktop sidebar
+  offers under "Running in background", to open or stop.
 - **A client on the runtime's machine** computes the `runtimeId` from the root,
   connects to the socket, and if nothing answers runs
   `~/.cate/runtime/<build>/runtime/bin/node
@@ -636,6 +650,10 @@ persisted session and document file. It is created with mode `0700`.
   detached process, stdio to `logs/daemon.out.log`, and retries
   until connected (10 s budget). It also starts the runtime of the last
   selected workspace when the app launches, before the window asks for it.
+  At desktop startup, background activity attaches to other listed local
+  workspaces only when their sockets answer and they are already trusted.
+  These connections leave runtime startup, updates, window restoration and
+  workspace recency to an explicit open.
 - **A client that runs commands on the runtime's machine** (SSH, WSL; 7.1)
   runs `runtime.cjs bridge <root>` there. The bridge does what a client on
   the machine does (connect, or start the runtime and retry), then prints
@@ -656,16 +674,16 @@ rule for every client, wherever it runs.
 
 | Trigger | Holds while | Default |
 |---|---|---|
-| `agents` | an agent runs a turn (one waiting at its prompt does not count) | on |
-| `commands` | a terminal runs a program other than its shell and other than an agent | on |
+| `agents` | an agent runs a turn (one waiting at its prompt does not count) | off |
+| `commands` | a terminal runs a program other than its shell and other than an agent | off |
 | `clients` | a client is in use: it has the person's attention (`attentive`) and acted in the last 10 minutes (`lastActiveAt`, presence, 9.1) | on |
 | `always` | always | off |
 
-Clients offer the setting as one question, "When you close Cate", with
-three close choices (`closeChoiceOf` / `closeChoiceTriggers` in the
-runtime/daemon contract): finish what's running (`agents`, `commands` unless
-left out, `clients`; the default), always stay available (`always`) and stop
-with Cate (`clients`); any other list shows as custom. The runtime tells
+Clients offer the setting as one question, "After closing", with three close
+choices (`closeChoiceOf` / `closeChoiceTriggers` in the runtime/daemon
+contract): stop it (`clients`; the default), finish what's running (`agents`,
+`commands` unless left out, `clients`) and always stay available (`always`);
+any other list shows as custom. The runtime tells
 clients whether its machine sleeps on its own (`runtime.info`
 `machineSleeps`: macOS and Windows do; Linux with a battery, a graphical
 session or under WSL; a server does not), so each shell words the choices for
@@ -677,7 +695,18 @@ itself (`whenClosed` in the mobile state, set with `runtime.setWhenClosed`).
 A connected client keeps the runtime running too (its views need it), but
 not the machine awake: a window left open overnight lets the machine sleep.
 With no client connected and nothing holding, the runtime stops after a 5
-minute grace period. A keep-awake request (`power.set`) holds like `always`
+minute grace period: that is for connections that drop (sleep, a network
+change, an app restarting for an update). A device that closes the workspace
+or quits leaves on purpose: it calls `runtime.leave` before it disconnects,
+and once the last client is gone that way the runtime stops after a 2 s beat
+instead (`LEFT_GRACE_MS`). Before a client leaves it asks `runtime.whenLeft`,
+which the runtime answers for that device's connections, wherever it runs:
+whether it would stop (no other device connected, nothing holding without
+this device), the other devices, and the work running (`RunningWork`, from
+the busy registry). When it would stop while work runs, the client asks
+first, naming the work and saying when only the runtime's own machine can
+start it again (`stoppingWorkspaces`, `stoppingWarning` in client/workspaces).
+So by default closing a workspace, or quitting, stops it. A keep-awake request (`power.set`) holds like `always`
 until it lapses. Clients report input as presence activity (`active`,
 throttled to once a minute), so typing in a terminal counts. A stopped
 workspace is started by a client on its machine when it opens or restores
@@ -1142,7 +1171,8 @@ flowchart TD
   confirmation leaves the update staged. Installer errors restore normal quit
   checks. An ordinary quit follows the same cleanup, then the platform's
   install-on-quit path; it does not reopen the app. Neither path sends
-  `runtime.stop`: detached runtimes follow their own lifetime settings.
+  `runtime.stop`; an ordinary quit leaves its workspaces (15), a restart for
+  the update does not.
 - **Next launch.** Main installs the new app's bundled runtime into its
   immutable build directory before local dials proceed; this does not replace
   a running daemon. Local sockets and SSH/WSL bridges connect to existing
@@ -1195,8 +1225,8 @@ or that changes shared state, is a **workspace** setting.
 |---|---|---|
 | Appearance (`kernel/interaction`) | `activeThemeId`, `systemLightThemeId`, `systemDarkThemeId`, `customThemes`, `uiScale` | |
 | Editor (`panels/editor`) | `editorFontSize`, `editorFontFamily`, `filesTreeOnOpen`, `filesTreeOpenFileIn` | |
-| Canvas (`shells/desktop`) | `zoomSpeed`, `canvasGridStyle`, `canvasBackgroundImagePath`, `canvasBackgroundImageOpacity`, `showWorktreeTerritory`, `snapToGrid`, `placementPicker`, `autoFocusLargestVisibleNode` | |
-| Relations (`workspace/relations`) | `savedPanelRelationLabels` (a personal label library) | `panelRelationsEnabled` |
+| Canvas (`shells/desktop`) | `zoomSpeed`, `canvasGridStyle`, `canvasBackgroundImagePath`, `canvasBackgroundImageOpacity`, `snapToGrid`, `placementPicker`, `autoFocusLargestVisibleNode` | |
+| Relations (`workspace/relations`) | — | `panelRelationsEnabled` |
 | Terminal (`services/terminal`) | `terminalFontFamily`, `terminalFontSize`, `terminalScrollSpeed`, `terminalContrast`, `terminalCursorBlink`, `terminalOptionIsMeta` | `defaultShellPath`, `terminalScrollback` (kept by the headless terminal), `autoSuspendIdleTerminals` |
 | Browser (`services/browser`) | `browserProxyUrl` (the client's own upstream proxy; may hold credentials), `linkOpenTarget` (where clicked web links open on this device, section 12.3) | `browserHomepage`, `browserSearchEngine`, `browserNewTabBehavior` |
 | Review (`panels/review`) | `reviewSplitDiff`, `reviewWordDiff`, `reviewWrapLines` | |
@@ -1205,7 +1235,7 @@ or that changes shared state, is a **workspace** setting.
 | Machines (`shells/desktop`) | `sshMachines` | |
 | Shortcuts (`kernel/interaction`) | `customShortcuts` | |
 | Desktop (`shells/desktop`) | `warnBeforeQuit`, `betaUpdatesEnabled`, `disableGpuRasterization` (applies after restart) | |
-| Repository (`workspace/repository`) | | `closeWorktreePanelsOnDelete` |
+| Repository (`workspace/repository`) | `worktreeTint` | `closeWorktreePanelsOnDelete` |
 | Runtime (`runtime/daemon`) | | `keepRunningWhile`, `runtimeNetwork` |
 | `cate` API (`kernel/api`) | | `cliEnabled`, `cliSkillInstallEnabled`, `cliBrowserReadEnabled`, `cliBrowserControlEnabled`, `cliBrowserPasswordsEnabled`, `cliTerminalReadEnabled`, `cliTerminalInputEnabled`, `cliPanelReadEnabled`, `cliPanelControlEnabled`, `cliEditorReadEnabled`, `cliEditorControlEnabled`, `cliAgentReadEnabled`, `cliAgentControlEnabled` |
 | Agents (`services/agents`) | | `agentHookInjection` (a hook mode per agent: `auto`, `on`, `off`), `usagePriceOverrides` (custom model prices for usage, USD per million tokens, by model id) |
@@ -1302,8 +1332,10 @@ here" row in the workspace.
 **`workspace/lifecycle`**:
 
 - **Open and close.** Opening a workspace is connecting to its runtime (and
-  starting it on this machine if needed). Closing it in a client disconnects;
-  the runtime follows `keepRunningWhile` (7.4).
+  starting it on this machine if needed). Closing it in a client leaves it
+  on purpose (`runtime.leave`, asking first when that stops running work);
+  the runtime follows `keepRunningWhile` (7.4), by default stopping once
+  nobody uses it.
 - **Trust** is one decision per workspace, stored in `trust.json`. Until the
   workspace is trusted, the runtime serves the document and files, but runs
   no process at all (terminals, agents, hooks, content search, and git,
@@ -1422,6 +1454,12 @@ and jobs alive, and views reattach to their existing state when remounted.
   the panel it goes `near`, and `inheritedCheckout` (`client/host`, over the
   pure `inheritWorktree`) gives a shell the checkout of the panel it creates
   from.
+- Worktree presentation resolves a panel's checkout from its explicit binding,
+  its operative path, or the runtime's canonical workspace root for a
+  checkout-bound panel. Desktop and mobile derive parallel worktree cues from
+  two or more ready checkouts. The desktop uses one theme palette for tabs,
+  panel tints, and canvas highlights. Checkout actions use the live repository
+  and its worktree metadata.
 - **Desktop UI** (`shells/desktop/ui/workspace/repository`): source control view, repository and PR overviews, worktree menus and
   forms, GitHub settings. Repository view reads share a per-runtime in-memory
   cache (128 results / 32 MiB) for discovery, remotes, history, comparisons,
@@ -1466,35 +1504,31 @@ and jobs alive, and views reattach to their existing state when remounted.
 
 **`workspace/relations`**:
 
-- **contract**: the typed relation graph between panels (`use`, `context`,
-  `verify`, `trigger`; each panel type's role in it comes from its
-  definition; a type without one, a canvas or a surface, is never a
-  relation's end), `relationReach` (the flow from an execution surface up to the
-  next ones), `compileRelationContext` over it, which the agents service
-  uses for prompt context, and the relation context mode (`auto` (default), `once`,
-  `always`, `off`: a record field with its one parser). It imports only contracts.
-  What a prompt would take is the runtime's own preview
-  (`agents.previewContext`); clients never compile it themselves, and count
-  connected panels with `relationReach`. The relation rule
-  (`newRelationProblem`: both ends take part in relations, no cycle) is
-  here too: the runtime enforces it as a document change guard
-  (`relationChangeProblem`), and clients ask it before offering a target or
-  proposing a relation.
-- **runtime**: **connected editors**: an editor connected to an execution
-  panel (a terminal)
-  shares a working file with the agent (an untitled editor gets
-  `.cate/tmp/<id>.md`), autosaves, and is flushed before a prompt is
-  submitted (`docs/connected-editors.md`).
-- **client**: the relation edits every client makes on its document mirror
-  (add or re-point, meaning, its own words, waypoint, remove, context mode),
-  the panels a panel can connect to (`relationTargets`), and the edits of
-  the personal label library (`savedPanelRelationLabels`: remember, rename,
-  forget) over a client's settings.
-- **Desktop UI** (`shells/desktop/ui/workspace/relations`): the relation handle, selector and context toggle. Relation drawing
-  is in the desktop UI (`shells/desktop/ui/client/layout/canvas`): a flow is
-  bright only when its source's runtime `contextPending` says it will inject
-  context next turn, otherwise dim. Command activity and outcomes do not
-  affect relation rendering; no transient command connections are tracked.
+- **contract**: a relation connects two panels. Endpoint order stores canvas
+  geometry. A panel sees its direct connections from either end. Multiple
+  panels can form a loop, and a pair can share one connection. The runtime
+  and clients share the eligibility rule. A canvas is excluded, and a surface
+  can receive a connection dropped on empty canvas before it becomes the
+  chosen panel type. Panel definitions supply the reference details, such as
+  the editor path or browser URL.
+- **runtime**: **connected editors** share a working file with a directly
+  connected terminal, autosave, and flush before an agent prompt is sent
+  (`docs/connected-editors.md`). The agents service injects the connected panel
+  references using the terminal's context delivery mode.
+- **client**: the relation edits on the shared document mirror cover
+  connecting panels, moving a connector waypoint, removing a connection, and
+  setting context delivery mode.
+- **Desktop UI** (`shells/desktop/ui/workspace/relations`): an execution
+  panel's state of its connections (`usePanelConnections`), drawn by the
+  panel's own view, never by shared chrome: the terminal's agent overlay
+  (`ui/services/agents`, a draggable pill over the view with the agent's
+  warnings and changed lines) lists connected panels and pastes their
+  references into the terminal input on click. Its context control sets
+  delivery mode and previews the runtime payload in an editor draft placed
+  from the terminal. The tab bar carries only the relation grip, which every
+  relatable panel gets. The canvas
+  draws neutral curves with a midpoint control
+  for bending or removing a connection.
 
 ## 10. Services
 
@@ -1826,7 +1860,7 @@ Owns the agent vocabulary of section 2. All of it runs in the runtime.
     when relation context last went with its prompt, published as changes;
   - prompt context from relations: one shared delivery policy for all native
     context transports. Auto sends on first injection, conversation reset or
-    changed compiled routing instructions (stable relation order, geometry
+    changed connected panel references (stable panel order, geometry
     ignored). Delivery state stays in memory, separate from the document's
     user-selected mode; explicit Off stays off. The native response or endpoint
     resolves and consumes the payload after session boundaries are observed,
@@ -1880,6 +1914,11 @@ Owns the agent vocabulary of section 2. All of it runs in the runtime.
   relation context transport (`useAgentContextTransport`), and the usage
   overview (the Usage overlay, `openUsage`): cost, tokens and limits of the
   shown workspace, with its custom model prices.
+- **Resume readiness**: agents whose resume command opens the normal prompt
+  declare `resume.opensAtPrompt`. A deliberately restored terminal can show Ready
+  only after its exact CLI process opens the saved session with the matching
+  checkout binding. That display hint never authorizes prompt delivery.
+  Lifecycle hooks determine when the runtime can send prompts.
 - **Consumers**: the terminal panel, review (changes), sidebar and dock
   tabs (status), `cate.agent.*`.
 
@@ -1928,11 +1967,14 @@ Each panel type is one folder, `panels/<type>/`:
   session op to send, with the features it `requires`), `creation` (how
   people create one: its order in every creation menu, the default key of
   its "New" action, a canvas toolbar button, whether it is created in a
-  checkout), `opens` (what generic "open" actions create it for: a file, a
+  checkout, whether a checked-out pull request opens one), `opens` (what generic "open" actions create it for: a file, a
   folder, a URL), `describe`, `chrome` (dock chrome flags), `relation` (its
-  role in the relation graph, section 9.7), plus flags such as `surface`,
+  participation in panel connections, section 9.7), plus flags such as `surface`,
   `placeholder` (the surface picker), `navigable`, `canLiveOnCanvas` and
-  `switchesWorktree`.
+  `switchesWorktree` (the session moves between checkouts with a
+  `switchWorktree` op; clients offer the switch, the desktop on the panel's
+  tab) and `hostsAgent` (coding agents run in it: agent changes are recorded
+  per panel of the type and review agents start in one).
   The daemon imports definitions, so they hold no components and no functions
   that touch a session object.
 - `contract.ts` and `contract/`: the snapshot and op types, the API spec
@@ -2042,9 +2084,14 @@ Every panel type meets the same contract.
 ## 12. Client
 
 Desktop panel labels use `PanelTitle` (`ui/client/host`): the type icon or
-agent logo, derived title, working shimmer, worktree tint and status. Services
-contribute through `registerPanelDecorations`; generic title views never branch
-on panel or agent types. Lists read `usePanelTitles` once and pass its props to
+agent logo, derived title, working shimmer, and the title's colour (the
+attention colour while the panel waits for the user, else its worktree tint;
+the tab itself carries the worktree colour). Services contribute through
+`registerPanelDecorations`; generic title views never branch on panel or agent
+types. Shared panel chrome (tabs, tab bar, canvas node frame) shows only what
+every panel of a declared kind gets: the title, the worktree switch of panels
+that switch worktrees, the relation grip of relatable panels, lock and close.
+What one panel type adds is drawn by its own view, inside the panel. Lists read `usePanelTitles` once and pass its props to
 each label, sharing the existing agent stream. The terminal outline in Review
 labels each source once in its group header.
 
@@ -2283,11 +2330,13 @@ a panel type in a menu by hand.
   policy (no repeat, give way to a text field, a keyboard-owning panel, an
   open overlay or a focused list; run from inside a web page; window-only,
   no native accelerator), its place in the native menu bar (menu, group,
-  order, submenu), the context menus it is offered in (`canvas`) and whether
-  the palette lists it. `registerActions(specs,
+  order, submenu), the context menus it is offered in (`canvas`; `workspace`,
+  a workspace's sidebar menu and actions list, run for that workspace),
+  whether it is destructive (`danger`) and whether the palette lists it. `registerActions(specs,
   bindings)` (`client/host`) declares them in the catalog (`kernel/interaction`) and
   binds what each does (`run`, the client features it `requires`, `enabled`
-  for a context); every declared action has a binding. The core turns the
+  for a context, a `detail` shown beside it); every declared action has a
+  binding. The core turns the
   panel definitions into actions (`registerPanelActions`), which a shell
   with keys and menus registers; a shell's UI declares its own (the desktop
   UI: palette, sidebar, canvas and window actions).
@@ -2342,8 +2391,20 @@ a code).
   this computer as them; nothing is remembered. Wider access is the person's choice in that place; narrower access
   asks first, since it cuts devices off. The workspace's settings keep the
   same setting and the device list with revoke.
-- **Where it lives.** The desktop sidebar is one manually ordered workspace
-  list, with remote computer names on rows. Rows reorder across computers;
+- **Where it lives.** The desktop sidebar opens in Threads, aggregating terminal
+  and agent activity from connected open workspaces. Blocking human prompts
+  precede ready terminals, followed by running work; exited and acknowledged
+  ready items remain in a collapsible Settled section. A new running turn or
+  blocking prompt clears acknowledgement. Acknowledgements last only for the
+  live client observation, so work completed while disconnected resurfaces.
+  Settings > Sidebar chooses Threads (default) or Projects. Threads has search
+  and an All projects selector; both filters also apply to Settled. Projects
+  shows the manually ordered workspace list and open panel tree,
+  with remote computer names on rows. View choice and Settled expansion are
+  device UI state. Snooze is a separate timed action: deadlines persist on
+  the device, hide the thread until due, and can be cancelled in Snoozed.
+  Settled rows have an un-settle action that returns them to Ready for review.
+  Rows reorder across computers;
   next/previous workspace follows that same order. The opening picker sorts
   all remembered workspaces by last use, including closed ones. Closing
   disconnects this client and removes sidebar membership, retaining history
@@ -2537,7 +2598,7 @@ shell, with `--json` when it parses results.
 
 - **`shells/desktop`**
   - **main**: app entry, windows and the window registry, rendering the
-    menu bar model the renderer sends (12.4) and context menus, native
+    menu bar model the renderer sends (12.4), native
     dialogs, notification display, the updater (including installing the
     bundled runtime tarball to `~/.cate/runtime/<build>/`), analytics and
     crash reporting, open path and URL handling, screenshot capture, web
@@ -2561,9 +2622,10 @@ shell, with `--json` when it parses results.
     desktop's own boot concerns: the menu bar model, quit blockers, the splash and the perf
     HUD. Logic another shell would need lives in the client core.
   - **ui**: the desktop UI, all of it, in React, mirroring where each piece
-    belongs: the kernel components and theme manager (`ui/kernel/interaction`), panel
+    belongs: the kernel components and theme manager (`ui/kernel/interaction`),
+    the device's UI state (`ui/kernel/state`, `ui-state.json`), panel
     hosting and native surfaces (`ui/client/host`), the dock, the canvas
-    view (its view store, nodes, minimap, territory layer), dragging and
+    view (its view store, nodes, minimap), dragging and
     detached windows (`ui/client/layout`), the app frame: sidebar, palette,
     settings, pairing, onboarding, dialogs and the e2e harness
     (`window.__cateE2E`) (`ui/app`), every module's
@@ -2588,20 +2650,14 @@ shell, with `--json` when it parses results.
   core pieces the desktop views do (the browser
   tab follower, `acquireSession`, the trust question, shown as an alert). Its state carries each
   connected workspace's agents (panel states with what each asked for),
-  keep-awake state and this device's push status, and its relations (each
-  with its words for its pair, its own label, and its curve on the canvas,
-  computed with `panelConnectionCurve` so it is the desktop's) with the
-  `panelRelationsEnabled` setting, and this device's saved relation labels.
-  The app draws a relation's curve as it comes and computes no geometry of
-  its own; while a node is dragged it bends the curve along until the
-  document has the node's new place. The
-  app shows a workspace the way Cate lays it out: one place at a time, the
-  dock (one of its panels at a time) or a canvas (a map of its nodes where
-  they sit, its relations drawn between them). On the map a tile moves with
-  one `setNodeRects` op (`canvas.moveNode`) and relations are made, given
-  their meaning or words of their own, set to a context mode and removed,
-  and saved labels renamed and forgotten, all through the core's
-  `relations.*` methods over the shared relation edits. Every panel type
+  keep-awake state, this device's push status, its connections with their
+  canvas curves (computed with `panelConnectionCurve`), and the
+  `panelRelationsEnabled` setting. The app draws each curve as it comes.
+  While a node is dragged it bends the curve until the document has the
+  node's new place. The app shows a workspace one place at a time: the dock
+  or a canvas map. On the map a tile moves with one `setNodeRects` op
+  (`canvas.moveNode`). The shared `relations.*` methods connect panels,
+  remove connections and set prompt context delivery mode. Every panel type
   has a native view (terminal, editor, browser with loopback routing,
   review, the surface picker), and worktrees can be switched. The app
   renders math in Markdown locally, normalizing display equations to one
@@ -2638,9 +2694,12 @@ shell, with `--json` when it parses results.
   APNs target for pushes, and a notification service extension opens them
   with the key the app keeps in a Keychain group they share.
 
-Quitting the desktop app closes its windows and connections. Each runtime then
-follows its `keepRunningWhile`, so the desktop shell's quit blockers only guard
-client-local work (a file drop still importing).
+Quitting the desktop app leaves every workspace on purpose (7.4). Main asks
+each main window which of its workspaces would stop while work runs
+(`quitPrepare`), shows one confirmation for all of them with any client-local
+work still in progress (a file drop importing), then has every window leave
+(`quitLeave`) before it flushes and exits. A restart for an update does not
+leave: the app is back within the runtimes' grace period.
 
 ## 16. Persistence
 
@@ -2649,7 +2708,7 @@ client-local work (a file drop still importing).
 | Workspace data, `~/.cate/workspaces/<runtimeId>/` | see section 7.2 |
 | Project `<root>/.cate/` | `skills.json`, `tmp/`, `worktrees/`, `.gitignore` (ignores everything but `skills.json`); `skills-mirror.json` inside each worktree checkout's `.cate/` |
 | Machine, `~/.cate/` | `runtime/<build>/` (an installed daemon, the program, not state, with its `.ok` marker and `in-use/<pid>` markers), `runtime/current`, `pipe-key` (Windows, 7.5), `ssh/` (on a client device: the askpass helper and ssh's shared connections, 7.1); the `cate` launcher of a scripted install in `~/.local/bin` |
-| Client device (Electron `userData`, through `DeviceStore`) | `settings.json` (client settings, custom themes), `ui-state.json` (desktop UI state: minimap corner, onboarding progress, the privacy notice seen, the usage overview's metric and period), `boot.json` (main and detached window bounds, theme boot cache, last workspace), `workspaces.json` (the open workspaces, paired ones included, sidebar order), `known-runtimes.json` (pinned runtime keys), `workspace-views.json` (per-workspace canvas pan and zoom), `device-key.json` (`0600`), `canvas-backgrounds/`, `update-state.json`, `install-id`, `analytics-state.json`, `pending-events.jsonl`, Chromium partitions (one per workspace), logs |
+| Client device (Electron `userData`, through `DeviceStore`) | `settings.json` (client settings, custom themes), `ui-state.json` (desktop UI state: minimap and agent overlay corners, onboarding progress, the privacy notice seen, the usage overview's metric and period), `boot.json` (main and detached window bounds, theme boot cache, last workspace), `workspaces.json` (the open workspaces, paired ones included, sidebar order), `known-runtimes.json` (pinned runtime keys), `workspace-views.json` (per-workspace canvas pan and zoom), `device-key.json` (`0600`), `canvas-backgrounds/`, `update-state.json`, `install-id`, `analytics-state.json`, `pending-events.jsonl`, Chromium partitions (one per workspace), logs |
 
 Every JSON state file above is written through `kernel/state` (a temporary
 file renamed over the old one, fsynced first for the `0600` files: secrets,

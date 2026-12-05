@@ -13,6 +13,9 @@ import { openTestDocument, testRelationHost } from './testing'
 import { createCanvasE2E } from './e2e'
 import { CanvasView } from './CanvasView'
 import { CanvasPanelList } from './CanvasPanelList'
+import { registerTabBarStatus } from '../dock'
+import { PanelRelationHandle } from '../../../workspace/relations'
+import { PANEL_DEFINITIONS } from '@panels/definitions'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -48,6 +51,24 @@ async function frames(n = 4) {
 }
 
 describe('CanvasView', () => {
+  it('renders the relation grip in the canvas node tab bar', async () => {
+    relations.uninstall()
+    relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
+    const unregister = registerTabBarStatus(({ workspaceId, record, compact }) => (
+      <PanelRelationHandle workspaceId={workspaceId} sourcePanelId={record.id} compact={compact} />
+    ))
+    try {
+      act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+      await frames()
+      const node = container.querySelector('[data-node-id="n1"][data-active-panel-id="p1"]')!
+      const grip = node.querySelector('.dock-tab-bar [data-tab-bar-status] button[aria-label="Connect panel"]')
+      expect(grip).not.toBeNull()
+      expect(node.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(1)
+    } finally {
+      unregister()
+    }
+  })
+
   it('mounts the nodes and moves the world with the viewport', async () => {
     act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
     await frames()
@@ -83,7 +104,8 @@ describe('CanvasView', () => {
     expect(seeded).toHaveLength(2)
     expect(e2e.tagNodeWorktree('n2', seeded[1].id)).toBe(true)
     expect(documentStoreFor('ws')!.getSnapshot().panels.p2.worktreeId).toBe(seeded[1].id)
-    expect(e2e.worktreeDebug().liveWorktrees).toBe(2)
+    await frames()
+    expect(e2e.worktreeDebug()).toMatchObject({ liveWorktrees: 2, taggedNodes: 1, distinctGroups: 1 })
   })
 
   it('lists the panels on a client without canvas', () => {

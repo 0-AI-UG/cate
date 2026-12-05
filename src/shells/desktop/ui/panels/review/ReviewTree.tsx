@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, Info } from 'lucide-react'
-import { revealPanel } from '@client/host'
+import { agentHostType, revealPanel } from '@client/host'
 import { agentDisplayName } from '@services/agents/contract'
 import type { RecordedFileSummary } from '@panels/review/contract'
 import { PanelTitle, type usePanelTitles } from '../../client/host'
@@ -183,7 +183,7 @@ export function ReviewTree({ workspaceId, scrollRef, files, source, terminals, t
           {panel ? <button type="button" aria-label={`Go to ${title}`} title={`Go to ${title}`}
             onClick={() => void revealPanel(workspaceId, panel.id)} className="flex h-7 min-w-0 items-center rounded px-1 text-left hover:bg-hover hover:text-primary">
             <PanelTitle {...titles.props(panel)} iconSize={14} />
-          </button> : <PanelTitle record={{ type: 'terminal', title }} iconSize={14} className="px-1"
+          </button> : <PanelTitle record={{ type: agentHostType() ?? '', title }} iconSize={14} className="px-1"
             decoration={id ? { logo: agentLogo(sample.agentId), logoAlt: agentDisplayName(sample.agentId) } : undefined} />}
         </span>
         <span className="shrink-0 text-[10px] text-muted">{byPath.size} {byPath.size === 1 ? 'file' : 'files'}</span>

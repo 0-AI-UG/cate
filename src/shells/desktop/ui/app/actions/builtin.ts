@@ -22,8 +22,8 @@ import {
 import { tryClientApp } from '../app'
 import { desktopPort } from '../desktop'
 import { hasOverlay } from '../overlays'
-import { cycleWorkspace, pickAndOpenFolder, reconnectWorkspaces } from '../navigation'
-import { setUiState } from '../state/uiState'
+import { cycleWorkspace, pickAndOpenFolder, reconnectWorkspaces, selectWorkspace } from '../navigation'
+import { setUiState } from '../../kernel/state'
 import { useUIStore } from '../state/uiStore'
 
 const key = storedShortcut
@@ -46,7 +46,7 @@ export const BUILTIN_ACTIONS = defineActions({
   openWorkspace: { title: 'Open Workspace…', key: key('o', { command: true }), menu: { bar: 'file', group: 'open', order: 0 } },
   openFolder: { title: 'Open Folder…', key: key('o', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 1 } },
   joinWorkspace: { title: 'Join Workspace…', menu: { bar: 'file', group: 'open', order: 2 } },
-  shareWorkspace: { title: 'Share Workspace…', menu: { bar: 'file', group: 'open', order: 3 } },
+  shareWorkspace: { title: 'Share Workspace…', icon: 'user-plus', menu: { bar: 'file', group: 'open', order: 3 }, contextMenus: ['workspace'] },
   showTutorial: { title: 'Show Tutorial', menu: { bar: 'help', group: 'learn' } },
   whatsNew: { title: "What's New", menu: { bar: 'help', group: 'learn' } },
   saveFile: { title: 'Save', key: key('s', { command: true }), menu: { bar: 'file', group: 'save' } },
@@ -56,12 +56,14 @@ export const BUILTIN_ACTIONS = defineActions({
   moveIntoDock: { title: 'Move Panel into Dock', menu: { bar: 'window', group: 'dock' } },
   toggleFileExplorer: { title: 'Toggle File Explorer', key: key('x', { command: true, shift: true }), menu: { bar: 'view', group: 'panes' } },
   toggleSearch: { title: 'Find in Files', key: key('f', { command: true, shift: true }), menu: { bar: 'edit', group: 'find' } },
-  skills: { title: 'Skills…', key: key('s', { command: true, option: true }) },
+  skills: { title: 'Skills…', icon: 'puzzle', key: key('s', { command: true, option: true }), contextMenus: ['workspace'] },
   openRepository: { title: 'Repository / Source Control Changes', key: key('g', { command: true, shift: true }) },
   openPullRequests: { title: 'Pull Requests', key: key('g', { command: true, option: true }) },
   openUsage: { title: 'Usage', key: key('u', { command: true, option: true }) },
   reconnectWorkspace: { title: 'Reconnect Workspace' },
 })
+
+const isOpenWorkspace = (workspaceId: string): boolean => !!tryClientApp()?.workspaces.getSnapshot().open.includes(workspaceId)
 
 const selectedDocument = () => {
   const id = useUIStore.getState().selectedWorkspaceId
@@ -136,8 +138,11 @@ export function registerBuiltinActions(): () => void {
         run: () => useUIStore.getState().openJoinInput(),
         enabled: () => !!tryClientApp()?.pair,
       },
+      // Opens the workspace first when a sidebar row asked for a closed one.
       shareWorkspace: {
-        run: ({ workspaceId }) => useUIStore.getState().openShare(workspaceId),
+        async run({ workspaceId }) {
+          if (workspaceId && await selectWorkspace(workspaceId)) useUIStore.getState().openShare(workspaceId)
+        },
         enabled: ({ workspaceId }) => !!workspaceId,
       },
       showTutorial: { run: () => setUiState('onboardingCompleted', false) },
@@ -167,7 +172,12 @@ export function registerBuiltinActions(): () => void {
       },
       toggleFileExplorer: focusedPanelClaim('toggleFileExplorer'),
       toggleSearch: focusedPanelClaim('toggleSearch'),
-      skills: overlay('skills'),
+      skills: {
+        async run({ workspaceId }) {
+          if (!workspaceId || await selectWorkspace(workspaceId)) useUIStore.getState().openOverlay({ view: 'skills' })
+        },
+        enabled: ({ workspaceId }) => hasOverlay('skills') && (!workspaceId || isOpenWorkspace(workspaceId)),
+      },
       openRepository: overlay('pullRequests'),
       openPullRequests: overlay('pullRequests', 'pullRequests'),
       openUsage: overlay('usage'),

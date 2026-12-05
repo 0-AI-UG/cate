@@ -7,7 +7,7 @@ import { SettingRow, Toggle } from '../ui/kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { setClientSetting, useClientSetting } from '../ui/kernel/settings'
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
-import { pickNewPanelPlace, registerActions, revealPanel } from '@client/host'
+import { pickPanelPlace, registerActions, revealPanel } from '@client/host'
 import { installFileDropHandler } from '../ui/client/layout/drag'
 import { installReviewOpener, openDroppedFiles, registerSettingsPage, registerWorkspaceViews } from '../ui/app'
 import { setAgentChangesOpener } from '../ui/services/agents'
@@ -111,10 +111,11 @@ export function registerDesktopRenderer(api: DesktopApi): () => void {
     }),
     syncMenuModel(api),
     setAgentChangesOpener(async (request) => {
-      const at = await pickNewPanelPlace(request.workspaceId, 'review', request.panelId)
+      // A new Review at a picked spot, or an existing one to retarget.
+      const place = await pickPanelPlace({ workspaceId: request.workspaceId, panelType: 'review', availability: 'both', sourcePanelId: request.panelId })
       // Cancelling the placement is not a failure.
-      if (!at) return true
-      const id = await openAgentChanges({ ...request, at })
+      if (!place) return true
+      const id = await openAgentChanges({ ...request, ...(place.kind === 'new' ? { at: place.at } : { reviewPanelId: place.panelId }) })
       if (id) void revealPanel(request.workspaceId, id)
       return id !== null
     }),

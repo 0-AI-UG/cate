@@ -21,6 +21,16 @@ function listen<A extends unknown[]>(channel: string, listener: (...args: A) => 
   return () => { ipcRenderer.removeListener(channel, wrapped) }
 }
 
+/** Answers main's quit questions on `channel` with `handler`'s result. */
+function answerQuit(channel: string, handler: () => Promise<unknown>): () => void {
+  return listen(channel, (token: unknown) => {
+    void handler().then(
+      (result) => ipcRenderer.send(C.quitReply, token, result ?? null),
+      () => ipcRenderer.send(C.quitReply, token, null),
+    )
+  })
+}
+
 /** Electron prefixes errors from main; callers show the message itself. */
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   try {
@@ -114,6 +124,8 @@ const api: DesktopApi = {
   app: {
     info: () => invoke(C.appInfo),
     setQuitBlockers: (labels) => ipcRenderer.send(C.quitBlockers, labels),
+    onQuitPrepare: (handler) => answerQuit(C.quitPrepare, handler),
+    onQuitLeave: (handler) => answerQuit(C.quitLeave, handler),
     onOpenPath: (listener) => listen(C.openPath, listener),
     onOpenUrl: (listener) => listen(C.openUrl, listener),
     openRequestsReady: () => ipcRenderer.send(C.openRequestsReady),
@@ -151,7 +163,6 @@ const api: DesktopApi = {
     },
   },
   menu: {
-    showContextMenu: (items) => invoke(C.menuContext, items),
     barItems: () => invoke(C.menuBarItems),
     popupBarItem: (index, x, y) => invoke(C.menuPopupBarItem, index, x, y),
     runNativeAction: (action) => invoke(C.menuNativeAction, action),
@@ -159,7 +170,6 @@ const api: DesktopApi = {
     onAction: (listener) => listen(C.menuAction, listener),
   },
   dialogs: {
-    messageBox: (request) => invoke(C.dialogMessageBox, request),
     open: (request) => invoke(C.dialogOpen, request),
     pickCanvasBackground: () => invoke(C.canvasBackgroundPick),
     readCanvasBackground: (path) => invoke(C.canvasBackgroundRead, path),
@@ -200,7 +210,8 @@ const api: DesktopApi = {
     onEnded: (listener) => listen(C.dragEnded, listener),
   },
   transports: {
-    dialLocal: (root) => dial(C.dialLocal, root),
+    dialLocal: (root, attachOnly) => dial(C.dialLocal, root, attachOnly),
+    listLocal: () => invoke(C.listLocal),
     dialMachine: (machine, root) => dial(C.dialMachine, machine, root),
     dialNetwork: (target) => dial(C.dialNetwork, target),
     dialLoopbackTcp: (port) => dial(C.dialLoopbackTcp, port),

@@ -23,7 +23,6 @@ export const DESKTOP_CHANNELS = {
   windowCloseRequested: 'cate-desktop:window:close-requested',
   anyFullscreen: 'cate-desktop:window:any-fullscreen',
 
-  menuContext: 'cate-desktop:menu:context',
   menuBarItems: 'cate-desktop:menu:bar-items',
   menuPopupBarItem: 'cate-desktop:menu:popup-bar-item',
   menuNativeAction: 'cate-desktop:menu:native-action',
@@ -31,7 +30,6 @@ export const DESKTOP_CHANNELS = {
   menuSetModel: 'cate-desktop:menu:set-model',
   browserShortcut: 'cate-desktop:menu:browser-shortcut',
 
-  dialogMessageBox: 'cate-desktop:dialog:message-box',
   dialogOpen: 'cate-desktop:dialog:open',
   canvasBackgroundPick: 'cate-desktop:canvas-background:pick',
   canvasBackgroundRead: 'cate-desktop:canvas-background:read',
@@ -67,6 +65,7 @@ export const DESKTOP_CHANNELS = {
   dragEnded: 'cate-desktop:drag:ended',
 
   dialLocal: 'cate-desktop:transport:dial-local',
+  listLocal: 'cate-desktop:transport:list-local',
   dialMachine: 'cate-desktop:transport:dial-machine',
   dialNetwork: 'cate-desktop:transport:dial-network',
   dialLoopbackTcp: 'cate-desktop:transport:dial-loopback-tcp',
@@ -93,6 +92,11 @@ export const DESKTOP_CHANNELS = {
   webglRelease: 'cate-desktop:webgl:release',
 
   quitBlockers: 'cate-desktop:lifecycle:quit-blockers',
+  /** Main asks a window what quitting would stop; it answers on `quitReply`. */
+  quitPrepare: 'cate-desktop:lifecycle:quit-prepare',
+  /** Main tells a window to leave its workspaces; it answers on `quitReply`. */
+  quitLeave: 'cate-desktop:lifecycle:quit-leave',
+  quitReply: 'cate-desktop:lifecycle:quit-reply',
   openPath: 'cate-desktop:lifecycle:open-path',
   openUrl: 'cate-desktop:lifecycle:open-url',
   openRequestsReady: 'cate-desktop:lifecycle:open-requests-ready',

@@ -14,6 +14,7 @@ function fakeConnection(state: ConnectionState, idle = true, shared = false) {
   })
   const connection = {
     clientId: 'self',
+    observing: false,
     rpc: { remote: { epoch: 1, build: '2.0.4+b' } },
     state,
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
@@ -73,6 +74,17 @@ it('never touches a runtime newer than this client', () => {
   const runtimeUpdates = start(newer)
   expect(newer.runtime.runtime.update).not.toHaveBeenCalled()
   expect(runtimeUpdates.run(as(newer))).toBeNull()
+})
+
+it('defers automatic updates while a workspace is only being observed', async () => {
+  const older = fakeConnection({ kind: 'connected', runtimeVersion: '2.0.3' }, false)
+  older.observing = true
+  const runtimeUpdates = start(older)
+  expect(older.runtime.runtime.update).not.toHaveBeenCalled()
+  older.observing = false
+  older.set({ ...older.state }, false)
+  expect(older.runtime.runtime.update).toHaveBeenCalledWith({ version: '2.0.4', build: '2.0.4+b', ifIdle: true })
+  await vi.waitFor(() => expect(runtimeUpdates.run(as(older))).toBeNull())
 })
 
 it('leaves a compatible shared runtime usable after its idle update is refused', async () => {

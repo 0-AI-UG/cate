@@ -37,7 +37,7 @@ describe('quit controller', () => {
 
   it('cleans up, then commits the quit', async () => {
     const beforeExit = vi.fn(async () => {})
-    const quit = createQuitController({ warnBeforeQuit: () => false, blockers: () => [], parentWindow: () => undefined, beforeExit })
+    const quit = createQuitController({ warnBeforeQuit: () => false, blockers: () => [], stopping: async () => [], leave: async () => {}, parentWindow: () => undefined, beforeExit })
     quit.install()
     expect(quitAttempt().preventDefault).toHaveBeenCalled()
     await flush()
@@ -47,11 +47,24 @@ describe('quit controller', () => {
     expect(quitAttempt().preventDefault).not.toHaveBeenCalled()
   })
 
+  it('asks before stopping workspaces with running work, then leaves them', async () => {
+    const showMessageBox = vi.fn(async () => ({ response: 0 }))
+    const leave = vi.fn(async () => {})
+    const stopping = async () => [{ workspaceId: 'local:/p/cate', name: 'cate', work: [{ kind: 'agents' as const, label: 'Claude' }], startsAgain: true }]
+    const quit = createQuitController({ warnBeforeQuit: () => false, blockers: () => [], stopping, leave, parentWindow: () => undefined, beforeExit: async () => {}, showMessageBox })
+    quit.install()
+    quitAttempt()
+    await flush()
+    expect(showMessageBox).toHaveBeenCalledWith(undefined, expect.objectContaining({ message: 'Quitting stops cate. Stop it now?', buttons: ['Stop and Quit', 'Cancel'] }))
+    expect(leave).toHaveBeenCalledOnce()
+    expect(app.quit).toHaveBeenCalledOnce()
+  })
+
   it('a cancelled confirmation leaves the app running; a confirmed one quits', async () => {
     let answer = 1
     const showMessageBox = vi.fn(async () => ({ response: answer }))
     const beforeExit = vi.fn(async () => {})
-    const quit = createQuitController({ warnBeforeQuit: () => false, blockers: () => ['Importing files'], parentWindow: () => undefined, beforeExit, showMessageBox })
+    const quit = createQuitController({ warnBeforeQuit: () => false, blockers: () => ['Importing files'], stopping: async () => [], leave: async () => {}, parentWindow: () => undefined, beforeExit, showMessageBox })
     quit.install()
     quitAttempt()
     await flush()
@@ -72,7 +85,7 @@ describe('quit controller', () => {
     let finishCleanup!: () => void
     const beforeExit = vi.fn(() => new Promise<void>((resolve) => { finishCleanup = resolve }))
     const showMessageBox = vi.fn()
-    const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => [], parentWindow: () => undefined, beforeExit, showMessageBox })
+    const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => [], stopping: async () => [], leave: async () => {}, parentWindow: () => undefined, beforeExit, showMessageBox })
     quit.install()
     const install = vi.fn(() => {
       expect(quit.committed()).toBe(true)
@@ -115,7 +128,7 @@ describe('quit controller', () => {
     let answer = 1
     const beforeExit = vi.fn(async () => {})
     const showMessageBox = vi.fn(async () => ({ response: answer }))
-    const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => ['Importing files'], parentWindow: () => undefined, beforeExit, showMessageBox })
+    const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => ['Importing files'], stopping: async () => [], leave: async () => {}, parentWindow: () => undefined, beforeExit, showMessageBox })
     const install = vi.fn()
     await expect(quit.restartForUpdate(install)).resolves.toBe(false)
     expect(quit.committed()).toBe(false)
@@ -130,7 +143,7 @@ describe('quit controller', () => {
 
   it('restores normal quit checks if the installer fails', async () => {
     const showMessageBox = vi.fn(async () => ({ response: 1 }))
-    const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => [], parentWindow: () => undefined, beforeExit: async () => {}, showMessageBox })
+    const quit = createQuitController({ warnBeforeQuit: () => true, blockers: () => [], stopping: async () => [], leave: async () => {}, parentWindow: () => undefined, beforeExit: async () => {}, showMessageBox })
     quit.install()
     await expect(quit.restartForUpdate(() => quit.cancelUpdateRestart())).resolves.toBe(true)
     await flush()

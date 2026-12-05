@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { OnboardingTour } from './OnboardingTour'
 import { ONBOARDING_STEPS } from './steps'
-import { TELEMETRY_NOTICE_VERSION, UI_STATE_DOCUMENT, createUiStateStore, installUiState, type UiStateStore } from '../state/uiState'
+import { TELEMETRY_NOTICE_VERSION, UI_STATE_DOCUMENT, createUiStateStore, installUiState, type UiStateStore } from '../../kernel/state'
 import { useUIStore, INITIAL_UI_STATE } from '../state/uiStore'
 
 let host: HTMLDivElement

@@ -24,7 +24,7 @@ export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, 
     interrupt: ({ panelId }) => interruptAgent(agents, panelId),
     inspectHooks: ({ cwd }) => agents.inspectHooks(cwd),
     panel: ({ panelId }) => agents.panel(panelId),
-    previewContext: ({ panelId }) => agents.promptContext.peek(panelId, agents.panel(panelId)?.agentId ?? null),
+    previewContext: ({ panelId }) => agents.promptContext.peek(panelId),
     busy: () => ({ panelIds: agents.busy() }),
     availability(_params, sink) {
       if (!setup) return unavailable()

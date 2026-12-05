@@ -8,6 +8,12 @@ import { workspaceSettingsTable, type WorkspaceSettings } from '@panels/settings
 import { fakeStream } from '@services/agents/client/testing'
 import { AgentHookControl, useAgentHookSettings } from './AgentHooksSettings'
 
+/** Picks an option of a DropdownSelect by its label. */
+async function choose(trigger: HTMLButtonElement, label: string) {
+  await act(async () => trigger.click())
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((o) => o.textContent === label)!.click())
+}
+
 function HookHarness({ workspaceId }: { workspaceId: string | null }) {
   const controller = useAgentHookSettings(workspaceId)
   if (!controller.available) return <p>Open a workspace</p>
@@ -66,6 +72,21 @@ describe('agent activity controls', () => {
     expect(host.textContent).toContain('Open a workspace')
   })
 
+  it('shows hook approval separately from integration On and automatic tool approvals', async () => {
+    inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'approval-required', approvalDetection: { source: 'config', mode: 'automatic', detail: 'test' } }])
+    await render(<HookHarness workspaceId="ws" />, install({ codex: 'on' }))
+    const row = host.querySelector('[data-agent-hook-id="codex"]')!
+    expect(row.textContent).toContain('Hooks need approval')
+    expect(row.textContent).toContain('/hooks')
+    expect(row.textContent).toContain('Automatic')
+    expect(row.querySelector('[aria-label="Codex integration status"] span')?.getAttribute('style')).toContain('--activity-orange')
+    expect(row.querySelector('[aria-label="Codex integration"]')?.textContent).toBe('On')
+    inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'trusted' }])
+    await act(async () => host.querySelector<HTMLButtonElement>('button')!.click())
+    expect(row.textContent).not.toContain('Hooks need approval')
+    expect(row.querySelector('[aria-label="Codex integration status"] span')?.getAttribute('style')).toContain('--git-added')
+  })
+
   it('shows a neutral status when Auto has no agent config folder', async () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install())
@@ -82,12 +103,12 @@ describe('agent activity controls', () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install({ codex: 'off' }))
     const row = host.querySelector('[data-agent-hook-id="claude-code"]')!
-    await act(async () => { const select = row.querySelector('select')!; select.value = 'on'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    await choose(row.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!, 'On')
     expect(set).toHaveBeenCalledWith({ key: 'agentHookInjection', value: { codex: 'off', 'claude-code': 'on' } })
 
     const codex = host.querySelector('[data-agent-hook-id="codex"]')!
     expect(codex.textContent).toContain('Off for new terminals')
-    await act(async () => { const select = codex.querySelector('select')!; select.value = 'auto'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    await choose(codex.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!, 'Auto')
     expect(set).toHaveBeenLastCalledWith({ key: 'agentHookInjection', value: { 'claude-code': 'on' } })
   })
 
@@ -100,7 +121,7 @@ describe('agent activity controls', () => {
   it('renders compact activity controls without repeating agent names or logos', async () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install())
-    expect(host.querySelectorAll('select')).toHaveLength(7)
+    expect(host.querySelectorAll('[aria-haspopup="listbox"]')).toHaveLength(7)
     expect(host.querySelectorAll('img')).toHaveLength(0)
     expect(host.querySelector('[data-agent-hook-id="kiro"]')?.textContent).not.toContain('Kiro')
   })
@@ -109,9 +130,9 @@ describe('agent activity controls', () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install({ codex: 'off' }))
     set.mockRejectedValueOnce(new Error('refused'))
-    await act(async () => { const select = host.querySelector<HTMLSelectElement>('[aria-label="Codex integration"]')!; select.value = 'on'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    await choose(host.querySelector<HTMLButtonElement>('[aria-label="Codex integration"]')!, 'On')
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not update agent activity')
-    expect(host.querySelector<HTMLSelectElement>('[aria-label="Codex integration"]')?.value).toBe('off')
+    expect(host.querySelector('[aria-label="Codex integration"]')?.textContent).toBe('Off')
   })
 
   it.each([
@@ -122,7 +143,7 @@ describe('agent activity controls', () => {
       approvalDetection: { source: 'config', mode, detail: '/home/test/.codex/config.toml' },
     }])
     await render(<HookHarness workspaceId="ws" />, install())
-    expect(host.textContent).toContain(`Approvals: ${label}`)
+    expect(host.textContent).toContain(`Approvals${label}`)
     expect(host.textContent).not.toContain('/home/test/.codex/config.toml')
     expect(host.querySelector('[title="/home/test/.codex/config.toml"]')).not.toBeNull()
     expect(host.querySelector('[aria-label="Codex approval mode"]')).toBeNull()
@@ -134,14 +155,14 @@ describe('agent activity controls', () => {
   it('refreshes detected configuration', async () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install())
-    expect(host.textContent).toContain('Approvals: Unknown')
+    expect(host.textContent).toContain('ApprovalsUnknown')
     inspectHooks.mockResolvedValue([{
       agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true,
       approvalDetection: { source: 'config', mode: 'manual', detail: 'Codex default: approvals_reviewer = user' },
     }])
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Refresh detection')!.click() })
     expect(inspectHooks).toHaveBeenCalledTimes(2)
-    expect(host.textContent).toContain('Approvals: Manual')
+    expect(host.textContent).toContain('ApprovalsManual')
     expect(set).not.toHaveBeenCalled()
   })
 })

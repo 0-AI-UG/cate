@@ -50,12 +50,44 @@ export type RuntimeInstallProgress =
   | RuntimeUpdateProgress
   | { phase: 'upload'; received: number; total: number }
 
+/** A kind of running work (architecture 7.4). */
+export type WorkKind = 'agents' | 'commands'
+
+/** One piece of running work: an agent in a turn, or a program in a
+ *  terminal other than its shell. */
+export interface RunningWork {
+  kind: WorkKind
+  /** The panel title, or the program's name. */
+  label: string
+  panelId?: string
+}
+
+/** What happens to the runtime once every connection of the caller's device
+ *  is gone (`runtime.whenLeft`). */
+export interface LeaveOutcome {
+  /** It stops: no other device is connected and `keepRunningWhile` does not
+   *  hold without this one. */
+  stops: boolean
+  /** Names of the other devices connected now. */
+  otherDevices: string[]
+  /** What runs now; it ends when the runtime stops. */
+  work: RunningWork[]
+}
+
 export const runtimeCapability = defineCapability('runtime', {
   methods: {
     /** Answered at any version, so a client can tell what it talks to. */
     info: method<void, RuntimeStatus>({ anyVersion: true }),
     /** Stops the runtime and everything it runs. */
     stop: method<void, void>({ mutates: true }),
+    /** What leaving would do (7.4), so a client can warn before it closes
+     *  the workspace or quits. */
+    whenLeft: method<void, LeaveOutcome>(),
+    /** This device is leaving on purpose (it closes the workspace, or
+     *  quits): once its connections are gone, nothing else connected and
+     *  nothing holding, the runtime stops at once instead of after the idle
+     *  grace period, which is for connections that drop. */
+    leave: method<void, void>(),
     /** Restarts into the install of `build` (the client's), or of release
      *  `version` downloaded from GitHub Releases when that build is not on
      *  this machine; a release of another build is refused. Also for its own

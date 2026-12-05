@@ -5,6 +5,7 @@
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
 import type { WorktreeId, WorktreeMeta } from '@workspace/document/contract'
+import { mainWorktree, readyWorktrees } from '@workspace/repository/contract'
 
 export interface WorktreeChoice {
   id: string
@@ -14,13 +15,14 @@ export interface WorktreeChoice {
 
 /** The ready checkouts a new panel can be created in; the first is the
  *  primary. */
-export function worktreeChoices(worktrees: Readonly<Record<WorktreeId, WorktreeMeta>> | undefined): WorktreeChoice[] {
-  return Object.values(worktrees ?? {})
-    .filter((worktree) => worktree.status === 'ready')
-    .map((worktree, i) => ({
+export function worktreeChoices(worktrees: Readonly<Record<WorktreeId, WorktreeMeta>> | undefined, root: string): WorktreeChoice[] {
+  const ready = readyWorktrees(worktrees)
+  const primary = root ? mainWorktree(ready, root) : undefined
+  return ready.sort((a, b) => Number(b === primary) - Number(a === primary))
+    .map((worktree) => ({
       id: worktree.id,
       path: worktree.path,
-      label: (worktree.label || worktree.path.split(/[\\/]/).pop() || worktree.path) + (i === 0 ? ' (primary)' : ''),
+      label: (worktree.label || worktree.path.split(/[\\/]/).pop() || worktree.path) + (worktree === primary ? ' (primary)' : ''),
     }))
 }
 

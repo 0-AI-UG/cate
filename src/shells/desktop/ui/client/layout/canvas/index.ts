@@ -11,7 +11,7 @@ export { useCanvasToolbarAction, requestCanvasToolbarAction, type CanvasToolbarA
 export { CanvasToolbarButton } from './CanvasToolbarButton'
 export { useCanvasUi, type CanvasTool } from './uiState'
 export { showContextMenu, type ContextMenuItem } from './contextMenu'
-export { useWorktreeMembership, setTerritoryPerfCounter } from './worktree'
+export { useWorktreeMembership } from './worktree'
 export { setCanvasPerfCounter } from './perf'
 
 export {

@@ -49,7 +49,7 @@ beforeEach(async () => {
   const root = createRoot(host)
   // The dock or canvas host around the panel: it opens dropped files.
   render = async () => {
-    const views = { openFiles: vi.fn(), openMatch: vi.fn(), openTerminal: vi.fn() }
+    const views = { openFiles: vi.fn(), openFileFrom: vi.fn(), openMatch: vi.fn(), openTerminal: vi.fn() }
     await act(async () => root.render(
       <FileViewsContext.Provider value={views}>
         <div onDrop={parentDrop}><FileExplorer resource={tree} workspaceId="ws" rootPath="/repo" /></div>

@@ -1,54 +1,28 @@
-import { useId, useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { Point } from '@workspace/canvas/contract'
-import { dockStacks, type DockNode, type PanelId, type PanelRecord, type PanelRelation } from '@workspace/document/contract'
-import { panelConnectionMidpoint, panelConnectionPath } from '@workspace/canvas/contract'
-import { relationFlows, relationPanels, relationReach } from '@workspace/relations/contract'
+import { dockStacks, type DockNode, type PanelId, type PanelRelation } from '@workspace/document/contract'
+import { panelConnectionCurve, panelConnectionCurvePath, panelConnectionMidpoint } from '@workspace/canvas/contract'
 import {
   PanelRelationSelector,
+  manageConnection,
   RelationCanvasProvider,
-  relationRoleOf,
   useRelationUi,
   useRelationsEnabled,
 } from '../../../workspace/relations'
-import { useAgentPanels } from '../../../services/agents'
-import type { AgentPanelStates } from '@services/agents/contract'
 import { useClientState, useDocument } from '../../document'
 import type { CanvasDragState } from './ports'
 import type { ViewNode } from './store'
-import { useCanvasRelationOverlayTarget, useCanvasView, useCanvasViewStore } from './context'
+import { useCanvasView, useCanvasViewStore } from './context'
 import { useCanvasDrag } from './dragState'
 
 interface RenderedConnection {
   key: string
   source: ViewNode
   target: ViewNode
-  flowIndex?: number
-  /** Its flow's context will go with the next turn. */
-  pending: boolean
   relation: PanelRelation
 }
 
 const EMPTY_RELATIONS: PanelRelation[] = []
-const FLOW_HUE_STEP = 137.508
-
-function flowColor(index: number): string {
-  return `hsl(${Math.round((211 + index * FLOW_HUE_STEP) % 360)} 72% 58%)`
-}
-
-/** Only the runtime decides whether a source will inject context next turn. */
-function pendingRelationIds(
-  relations: readonly PanelRelation[],
-  panels: Readonly<Record<string, PanelRecord>>,
-  agents: AgentPanelStates,
-): Set<string> {
-  const pending = new Set<string>()
-  const graph = relationPanels(Object.values(panels), relationRoleOf)
-  for (const source of Object.values(agents)) {
-    if (!source.contextPending) continue
-    for (const step of relationReach(source.panelId, graph, relations) ?? []) pending.add(step.relation.id)
-  }
-  return pending
-}
 
 /** The panel each stack shows: its active tab, else its first. */
 function visiblePanelIds(dock: DockNode, activeTabs: Readonly<Record<string, PanelId>>): PanelId[] {
@@ -60,15 +34,13 @@ function visiblePanelIds(dock: DockNode, activeTabs: Readonly<Record<string, Pan
 }
 
 export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
-  const markerPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const canvasStore = useCanvasViewStore()
-  const overlayTarget = useCanvasRelationOverlayTarget()
   const nodes = useCanvasView((state) => state.nodes)
+  const selection = useCanvasView((state) => state.selection)
   const activeTabs = useClientState(workspaceId, (state) => state.activeTabs)
-  const panels = useDocument(workspaceId, (doc) => doc.panels)
   const relationMap = useDocument(workspaceId, (doc) => doc.relations)
   const relations = useMemo(() => Object.values(relationMap), [relationMap])
-  const agents = useAgentPanels(workspaceId, (states) => states)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
   const waypointPreview = useRelationUi((state) => state.waypointPreview)
   const panelRelationsEnabled = useRelationsEnabled(workspaceId)
   const dragSourceNodeId = useCanvasDrag(selectSourceNode)
@@ -76,8 +48,6 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
 
   const connections = useMemo(() => {
     const enabledRelations = panelRelationsEnabled ? relations : EMPTY_RELATIONS
-    const flowIndexes = relationFlows(enabledRelations, panels, relationRoleOf)
-    const pending = pendingRelationIds(enabledRelations, panels, agents)
     const panelToNode = new Map<string, ViewNode>()
     for (const node of Object.values(nodes)) {
       if (node.animationState === 'exiting') continue
@@ -98,28 +68,29 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
       const source = panelToNode.get(relation.fromPanelId)
       const target = panelToNode.get(relation.toPanelId)
       if (!source || !target || source.id === target.id) continue
-      const key = `${source.id}\0${target.id}`
+      const key = JSON.stringify([source.id, target.id].sort())
       byNodePair.set(key, {
         key, source, target,
-        flowIndex: flowIndexes.get(relation.id),
-        pending: pending.has(relation.id),
         relation: preview ? { ...relation, waypoint: preview } : relation,
       })
     }
     return [...byNodePair.values()]
-  }, [activeTabs, agents, dragGhost, dragSourceNodeId, nodes, panels, panelRelationsEnabled, relations, waypointPreview])
+  }, [activeTabs, dragGhost, dragSourceNodeId, nodes, panelRelationsEnabled, relations, waypointPreview])
 
   if (connections.length === 0) return null
 
-  const defaultMarker = `${markerPrefix}-relation`
-  const flowMarker = (flowIndex: number) => `${markerPrefix}-flow-${flowIndex}`
-  const flowIndexes = [...new Set(connections
-    .map((connection) => connection.flowIndex)
-    .filter((index): index is number => index !== undefined))]
+  const isEmphasized = (connection: RenderedConnection) =>
+    hoveredId === connection.relation.id || selection.includes(connection.source.id) || selection.includes(connection.target.id)
+  const outlined = new Map<string, ViewNode>()
+  for (const connection of connections) {
+    if (!isEmphasized(connection)) continue
+    for (const node of [connection.source, connection.target]) {
+      if (!selection.includes(node.id)) outlined.set(node.id, node)
+    }
+  }
+
   const selectors = connections.map((connection) => {
-    const sourcePanel = panels[connection.relation.fromPanelId]
-    const targetPanel = panels[connection.relation.toPanelId]
-    if (!sourcePanel || !targetPanel) return null
+    if (!selection.includes(connection.source.id) && !selection.includes(connection.target.id)) return null
     const position = panelConnectionMidpoint(
       { origin: connection.source.origin, size: connection.source.size },
       { origin: connection.target.origin, size: connection.target.size },
@@ -132,11 +103,8 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
       <PanelRelationSelector
         key={`${connection.key}-selector`}
         workspaceId={workspaceId}
-        relation={connection.relation}
-        sourcePanel={sourcePanel}
-        targetPanel={targetPanel}
+        relationId={connection.relation.id}
         position={position}
-        muted={!connection.pending}
       />
     )
   })
@@ -150,67 +118,69 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
         height="1"
         style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 500 }}
       >
-        <defs>
-          <marker
-            id={defaultMarker}
-            viewBox="0 0 8 8"
-            refX="7"
-            refY="4"
-            markerWidth="8"
-            markerHeight="8"
-            orient="auto"
-            markerUnits="userSpaceOnUse"
-          >
-            <path d="M 0 0 L 8 4 L 0 8 z" fill="var(--focus-blue)" />
-          </marker>
-          {flowIndexes.map((flowIndex) => (
-            <marker
-              key={`flow-${flowIndex}`}
-              id={flowMarker(flowIndex)}
-              viewBox="0 0 8 8"
-              refX="7"
-              refY="4"
-              markerWidth="8"
-              markerHeight="8"
-              orient="auto"
-              markerUnits="userSpaceOnUse"
-            >
-              <path d="M 0 0 L 8 4 L 0 8 z" fill={flowColor(flowIndex)} />
-            </marker>
-          ))}
-        </defs>
+        {[...outlined.values()].map((node) => (
+          <rect
+            key={`outline-${node.id}`}
+            data-panel-connection-outline={node.id}
+            x={node.origin.x - 3}
+            y={node.origin.y - 3}
+            width={node.size.width + 6}
+            height={node.size.height + 6}
+            rx={13}
+            fill="none"
+            stroke="var(--focus-blue)"
+            strokeWidth={1}
+            strokeOpacity={0.4}
+            vectorEffect="non-scaling-stroke"
+            style={{ pointerEvents: 'none' }}
+          />
+        ))}
         {connections.map((connection) => {
-          const path = panelConnectionPath(
+          const fullCurve = panelConnectionCurve(
             { origin: connection.source.origin, size: connection.source.size },
             { origin: connection.target.origin, size: connection.target.size },
             connection.relation.fromSide,
             connection.relation.toSide,
             connection.relation.waypoint,
           )
-          if (!path) return null
-          const relationColor = connection.flowIndex === undefined ? undefined : flowColor(connection.flowIndex)
-          const dimmed = !connection.pending
+          if (!fullCurve) return null
+          const path = panelConnectionCurvePath(fullCurve)
+          const emphasized = isEmphasized(connection)
+          const color = emphasized ? 'var(--focus-blue)' : 'var(--text-muted)'
           return (
-            <path
-              key={connection.key}
-              data-panel-connection="relation"
-              data-panel-relation-id={connection.relation.id}
-              data-panel-flow={connection.flowIndex}
-              data-panel-relation-context-pending={connection.pending}
-              d={path}
-              fill="none"
-              stroke={relationColor ?? 'var(--focus-blue)'}
-              strokeWidth={2.25}
-              opacity={dimmed ? 0.3 : undefined}
-              strokeLinecap="round"
-              markerEnd={`url(#${relationColor ? flowMarker(connection.flowIndex!) : defaultMarker})`}
-              vectorEffect="non-scaling-stroke"
-              className="cate-panel-connection"
-            />
+            <g key={connection.key}>
+              <path
+                data-panel-connection-hit={connection.relation.id}
+                d={path}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={14}
+                vectorEffect="non-scaling-stroke"
+                style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                onMouseEnter={() => setHoveredId(connection.relation.id)}
+                onMouseLeave={() => setHoveredId((id) => (id === connection.relation.id ? null : id))}
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void manageConnection(workspaceId, connection.relation.id)
+                }}
+              />
+              <path
+                data-panel-connection="relation"
+                data-panel-relation-id={connection.relation.id}
+                d={path}
+                fill="none"
+                stroke={color}
+                strokeWidth={emphasized ? 1.75 : 1.25}
+                vectorEffect="non-scaling-stroke"
+                className="cate-panel-connection"
+                style={{ transition: 'stroke-width 150ms ease, stroke 150ms ease', pointerEvents: 'none' }}
+              />
+            </g>
           )
         })}
       </svg>
-      <RelationCanvasProvider canvas={canvasStore} overlayTarget={overlayTarget}>{selectors}</RelationCanvasProvider>
+      <RelationCanvasProvider canvas={canvasStore}>{selectors}</RelationCanvasProvider>
     </>
   )
 }

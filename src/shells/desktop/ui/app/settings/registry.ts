@@ -10,19 +10,19 @@ import { useSyncExternalStore, type ComponentType } from 'react'
 
 export type SettingsScope = 'client' | 'workspace'
 
-/** The window's tabs, in order. */
-export const SETTINGS_SCOPES: readonly SettingsScope[] = ['client', 'workspace']
+/** The window's sections, in order: the workspace's (agents live there) first. */
+export const SETTINGS_SCOPES: readonly SettingsScope[] = ['workspace', 'client']
 
 export type SettingsGroup = 'general' | 'runtime' | 'layout' | 'tools' | 'sourceControl' | 'agents'
 
-/** The nav's groups in order; a scope shows the ones its pages use. */
+/** The nav's groups, most used first; a scope shows the ones its pages use. */
 export const SETTINGS_GROUPS: readonly { id: SettingsGroup; title: string }[] = [
-  { id: 'general', title: 'General' },
-  { id: 'runtime', title: 'Runtime' },
   { id: 'agents', title: 'Agents' },
-  { id: 'layout', title: 'Layout' },
-  { id: 'tools', title: 'Tools' },
   { id: 'sourceControl', title: 'Source control' },
+  { id: 'general', title: 'General' },
+  { id: 'tools', title: 'Tools' },
+  { id: 'layout', title: 'Layout' },
+  { id: 'runtime', title: 'Runtime' },
 ]
 
 export interface SettingsPageProps {

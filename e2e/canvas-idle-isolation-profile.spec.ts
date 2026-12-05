@@ -85,7 +85,7 @@ test('isolate first-pan layer promotion from browser rendering', async () => {
         // script, forced layout and browser animation callbacks.
         await app.evaluate(({ webContents }, { id, paint }) => webContents.fromId(id)!.executeJavaScript(`window.workFrames=0; window.layoutMs=0; document.querySelector('#tiles').style.visibility = ${JSON.stringify(paint ? 'visible' : 'hidden')}`), { id: guestId, paint: condition.browserPaint })
         await layerStyle.evaluate((style, retain) => {
-          style.textContent = retain ? '[data-canvas-world],[data-canvas-top-overlay-world],[data-canvas-relation-overlay-world],[data-node-id]{will-change:transform!important}' : ''
+          style.textContent = retain ? '[data-canvas-world],[data-canvas-top-overlay-world],[data-node-id]{will-change:transform!important}' : ''
         }, condition.retainLayers)
         await page.evaluate(() => { window.__cateE2E!.setZoom(.65); window.__cateE2E!.resetViewport() })
         await page.waitForTimeout(1200)

@@ -52,11 +52,12 @@ function rendererDialer(contents: WebContents): LoopbackDialer {
 export function registerTransportIpc(deps: { host: ShellTransportHost; partitions: WebPartitions }): void {
   const { host, partitions } = deps
 
-  handle(C.dialLocal, async (event, pipe: unknown, root: unknown) => {
+  handle(C.dialLocal, async (event, pipe: unknown, root: unknown, attachOnly: unknown) => {
     const id = pipeId(pipe)
     if (typeof root !== 'string' || !root) throw new Error('no workspace root')
-    deliver(event.sender, id, await host.dialLocal(root))
+    deliver(event.sender, id, await host.dialLocal(root, attachOnly === true))
   })
+  handle(C.listLocal, () => host.listLocal())
   handle(C.dialMachine, async (event, pipe: unknown, machine: unknown, root: unknown) => {
     const id = pipeId(pipe)
     if (!isMachine(machine)) throw new Error('invalid machine')

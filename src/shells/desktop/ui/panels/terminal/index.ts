@@ -13,3 +13,4 @@ registerTabMenuItems(terminalTabMenu)
 
 export { confirmCloseTerminals, runningProcess, terminalCloseGuard } from './confirmClose'
 export { installTerminalViewSettings, type TerminalSettingsSource } from './parts/settings'
+export { pasteIntoTerminal } from './tabMenu'

@@ -66,13 +66,14 @@ it('keeps Git actions scoped to the checkout and confirms discard', async () => 
   expect(rt.vcs.discardFile).toHaveBeenCalledWith({ cwd: '/repo', path: 'a.ts' })
 })
 
-it('opens the working file through the host and dismisses the overlay', async () => {
-  const openFiles = vi.fn(), dismiss = vi.fn()
-  const views: FileViewsHost = { openFiles, openMatch: vi.fn(), openTerminal: vi.fn() }
+it('dismisses the overlay, then opens the working file through the placement flow', async () => {
+  const order: string[] = []
+  const openFileFrom = vi.fn(async () => { order.push('open'); return true }), dismiss = vi.fn(() => { order.push('dismiss') })
+  const views: FileViewsHost = { openFiles: vi.fn(), openFileFrom, openMatch: vi.fn(), openTerminal: vi.fn() }
   await m.render(<FileViewsContext.Provider value={views}><GitComparisonView workspaceId="ws" request={{ repoPath: '/repo', spec: { kind: 'uncommitted' } }} onBack={() => {}} onOpenFile={dismiss} /></FileViewsContext.Provider>, fakeHost())
   await act(async () => button('Open a.ts').click())
-  expect(openFiles).toHaveBeenCalledWith('ws', ['/repo/a.ts'], 'dock')
-  expect(dismiss).toHaveBeenCalledOnce()
+  expect(openFileFrom).toHaveBeenCalledWith('ws', '/repo/a.ts')
+  expect(order).toEqual(['dismiss', 'open'])
 })
 
 it('automatically expands the requested file and reloads full context only when requested', async () => {

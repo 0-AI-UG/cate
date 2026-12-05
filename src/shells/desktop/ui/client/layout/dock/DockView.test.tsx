@@ -2,9 +2,12 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAIN_WINDOW, dockOf, dockPanels, findSplit } from '@workspace/document/contract'
+import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setRuntimeResolver } from '@kernel/rpc/client'
 import { installMockClientUi } from '../../../../../../test/clientUi'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { registerPanelCloseGuard, registerPanelDefinitions, requestPanelRename } from '@client/host'
+import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../../../../../test/clientWorkspace'
 import { DockView } from './DockView'
 
@@ -46,6 +49,33 @@ const stack = (id: string) => container.querySelector<HTMLElement>(`[data-dock-s
 const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 
 describe('DockView', () => {
+  it('tints existing primary tabs when a second worktree becomes ready', async () => {
+    registerPanelDefinitions(PANEL_DEFINITIONS.filter((definition) => definition.type === 'terminal'))
+    const runtime = { workspace: { info: async () => ({ root: '/repo' }) } } as unknown as RuntimeProxy
+    const uninstall = setRuntimeResolver(() => runtime)
+    try {
+      const primary = { id: 'primary', path: '/repo', color: '#123456', status: 'ready' } as const
+      const second = { id: 'second', path: '/x', color: '#abcdef', status: 'ready' } as const
+      act(() => ws.remote({ kind: 'setWorktree', worktree: primary }))
+      renderDock()
+      expect(tab('p1').style.backgroundColor).toBe('')
+
+      act(() => ws.remote({ kind: 'setWorktree', worktree: { ...second, status: 'creating' } }))
+      expect(tab('p1').style.backgroundColor).toBe('')
+      await act(async () => ws.remote({ kind: 'setWorktree', worktree: second }))
+      expect(tab('p1').style.backgroundColor).toMatch(/#123456|rgb\(18, 52, 86\)/)
+      expect(ws.confirmed().panels.p1.worktreeId).toBeUndefined()
+
+      act(() => ws.remote(add('new-primary', { to: 'stack', dock: main, stackId: 's1' }, 'terminal', { worktreeId: primary.id })))
+      expect(tab('new-primary').style.backgroundColor).toMatch(/#123456|rgb\(18, 52, 86\)/)
+      act(() => ws.remote({ kind: 'updatePanel', id: 'p2', patch: { worktreeId: second.id } }))
+      expect(tab('p2').style.backgroundColor).toMatch(/#abcdef|rgb\(171, 205, 239\)/)
+    } finally {
+      act(uninstall)
+      registerPanelDefinitions(testPanelDefinitions())
+    }
+  })
+
   it('draws the window tree; the first tab shows until another is chosen (client state)', () => {
     renderDock()
     expect(stack('s1').querySelectorAll('[data-tab-panel-id]')).toHaveLength(2)

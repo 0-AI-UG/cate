@@ -9,7 +9,7 @@ export { DockTabBar, TabPill, type DockTabBarProps } from './DockTabBar'
 export { DockLayout } from './DockLayout'
 export { DockSplitContainer } from './DockSplitContainer'
 export { DockResizeHandle } from './DockResizeHandle'
-export { NewTabButton, DockTabContextMenu, DockMenuPortalContext, newTabItems, type NewTabItem } from './NewTabMenu'
+export { NewTabButton } from './NewTabMenu'
 export { useDockTabActions, type DockTabActionsParams } from './useDockTabActions'
 export {
   layoutMinimum,
@@ -23,9 +23,12 @@ export {
 export {
   registerTabMenuItems,
   tabMenuContributions,
-  registerPanelChromeOverlay,
-  panelChromeOverlays,
+  registerTabAccessory,
+  tabAccessories,
+  registerTabBarStatus,
+  tabBarStatuses,
   type TabMenuContext,
   type TabMenuContribution,
-  type PanelChromeOverlay,
+  type TabAccessory,
+  type TabBarStatus,
 } from './decorations'

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createLifetime, IDLE_GRACE_MS } from './lifetime'
+import { createLifetime, IDLE_GRACE_MS, LEFT_GRACE_MS } from './lifetime'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
@@ -77,4 +77,33 @@ it('a settings change re-checks at once', () => {
   t.settingsChanged()
   vi.advanceTimersByTime(IDLE_GRACE_MS)
   expect(t.stop).toHaveBeenCalledTimes(1)
+})
+
+it('stops at once when the last client left on purpose', () => {
+  let left = false
+  const stop = vi.fn()
+  let clients = 1
+  const listeners = new Set<() => void>()
+  createLifetime({
+    held: () => false,
+    onSettingsChanged: () => () => {},
+    clients: () => clients,
+    onClientsChanged: (cb) => { listeners.add(cb); return () => listeners.delete(cb) },
+    leftOnPurpose: () => left,
+    stop,
+  })
+  left = true
+  clients = 0
+  listeners.forEach((cb) => cb())
+  vi.advanceTimersByTime(LEFT_GRACE_MS)
+  expect(stop).toHaveBeenCalledTimes(1)
+})
+
+it('a dropped connection waits the full grace period', () => {
+  const stop = vi.fn()
+  createLifetime({ held: () => false, onSettingsChanged: () => () => {}, clients: () => 0, onClientsChanged: () => () => {}, leftOnPurpose: () => false, stop })
+  vi.advanceTimersByTime(LEFT_GRACE_MS * 10)
+  expect(stop).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(IDLE_GRACE_MS)
+  expect(stop).toHaveBeenCalledTimes(1)
 })

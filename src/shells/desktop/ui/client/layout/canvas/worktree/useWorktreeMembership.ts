@@ -1,16 +1,14 @@
 // Which nodes of this canvas belong to which worktree, and in what color: the
-// one source the territory layer and the focus lens read.
+// one source the minimap and the focus lens read.
 //
 // Membership is a tag, never geometry: a node's worktree is whatever its active
 // tab is tagged with (published into the view's `nodeActiveWorktreeId` by the
-// node). Positions are not read here; the territory reads live geometry in its
-// rAF loop, so dragging a panel never re-renders this hook.
+// node). Positions are not read here; dragging a panel never
+// re-renders this hook.
 
 import { useMemo } from 'react'
-import { useDocument } from '../../../document'
-import type { WorkspaceDocument } from '@workspace/document/contract'
+import { useParallelWorktrees, useTheme, worktreeColor } from '../../../../workspace/repository'
 import { shallowArrayEqual, useCanvasView } from '../context'
-import { useTheme, worktreeColor } from '../../../../workspace/repository'
 
 export interface WorktreeGroup {
   worktreeId: string
@@ -26,10 +24,8 @@ export interface WorktreeMembership {
 }
 
 const EMPTY: WorktreeMembership = { groups: [], colorById: {} }
-const selectWorktrees = (d: WorkspaceDocument) => d.worktrees
-
 export function useWorktreeMembership(workspaceId: string): WorktreeMembership {
-  const worktrees = useDocument(workspaceId, selectWorktrees)
+  const worktrees = useParallelWorktrees(workspaceId)
   const theme = useTheme()
   // Identity changes only when a node publishes or clears its worktree.
   const nodeActive = useCanvasView((s) => s.nodeActiveWorktreeId)
@@ -37,13 +33,10 @@ export function useWorktreeMembership(workspaceId: string): WorktreeMembership {
   const nodeIds = useCanvasView((s) => Object.keys(s.nodes), shallowArrayEqual)
 
   return useMemo(() => {
-    // A worktree still being created or removed is not a parallel branch yet
-    // and must not count toward the 2+ gate.
-    const live = Object.values(worktrees).filter((w) => w.status === 'ready')
-    if (live.length < 2) return EMPTY
+    if (worktrees.length === 0) return EMPTY
 
     const colorById: Record<string, string> = {}
-    for (const worktree of live) {
+    for (const worktree of worktrees) {
       const color = worktreeColor(worktree.color, theme)
       if (color) colorById[worktree.id] = color
     }

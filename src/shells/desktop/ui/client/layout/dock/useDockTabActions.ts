@@ -16,6 +16,7 @@ import {
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { clientUi } from '@kernel/interaction'
 import { actionAccelerator } from '../../../kernel/interaction'
+import { useWorkspaceRoot } from '../../connections'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import {
   closePanel,
@@ -60,6 +61,7 @@ function multiSelectionPanels(workspaceId: string, dock: DockRef): PanelId[] | n
 }
 
 export function useDockTabActions({ workspaceId, dock, stack, activePanelId, canSplit }: DockTabActionsParams) {
+  const root = useWorkspaceRoot(workspaceId)
   const setActiveTab = useCallback((panelId: PanelId) => {
     clientStateFor(workspaceId)?.setActiveTab(stack.id, panelId)
   }, [workspaceId, stack.id])
@@ -189,7 +191,7 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
     if (e.target !== e.currentTarget) return
     e.preventDefault()
     if (await showMultiSelectionMenu()) return
-    const worktrees = worktreeChoices(doc(workspaceId)?.worktrees)
+    const worktrees = worktreeChoices(doc(workspaceId)?.worktrees, root)
     const creatable = creatableDefinitions({ onCanvas: isCanvasDock(dock) })
     const groups: ContextMenuItem[][] = [
       [{ label: 'New Tab', submenu: creationMenuItems(creatable, worktrees, (definition) => definition.label) }],
@@ -203,7 +205,7 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
     if (id === 'close-all') { await closeMany([...stack.panels]); return }
     const pick = creationPick(id, worktrees)
     if (pick) createPanelOfType(pick.type, 'tab', pick.options)
-  }, [showMultiSelectionMenu, workspaceId, dock, canSplit, showCloseAll, stack.panels, splitPanel, closeMany, createPanelOfType])
+  }, [showMultiSelectionMenu, workspaceId, root, dock, canSplit, showCloseAll, stack.panels, splitPanel, closeMany, createPanelOfType])
 
   return {
     renameId,

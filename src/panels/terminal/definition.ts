@@ -21,8 +21,9 @@ export const terminalDefinition = definePanel({
   dropSize: { width: 520, height: 340 },
   canLiveOnCanvas: true,
   switchesWorktree: true,
+  hostsAgent: true,
   navigable: true,
-  creation: { order: 1, key: storedShortcut('t', { command: true }), toolbar: true, inWorktree: true },
+  creation: { order: 1, key: storedShortcut('t', { command: true }), toolbar: true, inWorktree: true, onPullRequest: true },
   opens: ['directory'],
   defaultTitle: 'Terminal',
   channel: channel<TerminalSnapshot, Partial<TerminalSnapshot>, TerminalOp>(),
@@ -47,7 +48,6 @@ export const terminalDefinition = definePanel({
     { id: 'terminal.terminate', title: 'Kill Terminal Process', op: { kind: 'terminate' } },
   ],
   describe: (record) => cwdOf(record.fields),
-  chrome: { worktreeChip: true },
 })
 
 export default terminalDefinition

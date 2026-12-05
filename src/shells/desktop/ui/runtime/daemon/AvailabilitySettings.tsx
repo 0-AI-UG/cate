@@ -1,6 +1,6 @@
 // Availability settings page (runtime/daemon's slice): where the workspace
 // runs and who is connected (with Stop), and what happens when the person
-// closes Cate, as three choices over `keepRunningWhile` worded for the machine
+// closes the workspace or Cate, as three choices over `keepRunningWhile` worded for the machine
 // (one that sleeps, or a server), with a hint about paired devices.
 // The settings window hands it the workspace; the client adds what only it
 // knows (who is connected, the connection's state, adding a device) through
@@ -98,16 +98,16 @@ export function AvailabilitySettings({ workspaceId, panelTitle, renderPanelTitle
     always: server
       ? 'Keeps running so collaborators and your other devices can connect at any time.'
       : `Keeps running and keeps ${machine} awake, so collaborators and your other devices can connect at any time. Uses more battery.`,
-    stop: 'Everything stops 5 minutes after the last window closes.',
+    stop: 'Closing the workspace or quitting Cate stops it, after asking when something is still running. It keeps running while another device uses it.',
     custom: 'Set by hand in this workspace\'s settings.json. Picking another option replaces it.',
   }
   const always = { value: 'always', label: server ? 'Keep available (recommended)' : 'Keep available' }
   const options = [
     // A server is meant to stay available: that comes first.
     ...(server ? [always] : []),
+    { value: 'stop', label: 'Stop it' },
     { value: 'finish', label: 'Finish running work' },
     ...(server ? [] : [always]),
-    { value: 'stop', label: 'Stop with Cate' },
     ...(choice === 'custom' ? [{ value: 'custom', label: 'Custom' }] : []),
   ]
 
@@ -131,7 +131,7 @@ export function AvailabilitySettings({ workspaceId, panelTitle, renderPanelTitle
   return (
     <div className="flex flex-col gap-1">
       <SettingRow
-        label="After closing Cate"
+        label="After closing"
         description={descriptions[choice]}
         keywords="keep running awake sleep battery background close quit leave agents commands always available finish stop server"
         hint={hint}
