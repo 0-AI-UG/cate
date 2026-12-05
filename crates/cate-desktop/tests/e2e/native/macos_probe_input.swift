@@ -4009,6 +4009,8 @@ import Vision
                                        "mergedAfterWatchedParentReplacement": true])
     }
 
+    /// Electron's in-panel Browser data entry points: the toolbar star and
+    /// Bookmarks submenu, the History tab, and the Downloads popover.
     static func verifyBrowserLibrary(pid: Int32, report: URL, workspace: URL) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(74))
@@ -4016,15 +4018,35 @@ import Vision
         try boundMessaging(app)
         let bookmarkURL = "https://fixture.invalid/example"
         let historyURL = "https://history.fixture.invalid/prior"
+        struct StoredBookmarks: Decodable {
+            struct Row: Decodable { let url: String }
+            let bookmarks: [Row]
+        }
+        let bookmarkFile = try browserFixtureDocument(in: workspace).deletingLastPathComponent()
+            .appendingPathComponent("browser/bookmarks.json")
+        func storedBookmarks() throws -> [String] {
+            do {
+                return try JSONDecoder().decode(StoredBookmarks.self, from: Data(contentsOf: bookmarkFile))
+                    .bookmarks.map(\.url)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return []
+            }
+        }
+        func awaitBookmarks(_ expected: [String], after action: String) async throws {
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                            failure: "\(action) did not publish the expected bookmarks") {
+                try storedBookmarks() == expected ? true : nil
+            }
+        }
         func searchHistory(from old: String, to query: String) async throws {
-            let label = "Search browsing history"
+            let label = "Search history"
             let field = try await desktopControl(label, role: kAXTextFieldRole, app: app, pid: pid,
                                                  until: deadline, expectedValue: old)
             guard query.count == query.utf16.count,
                   AXUIElementSetAttributeValue(field.element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
-            else { throw ProbeError("could not focus the owned History filter") }
+            else { throw ProbeError("could not focus the owned History search") }
             let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
-                                            failure: "the History filter did not receive focus") {
+                                            failure: "the History search did not receive focus") {
                 guard let window = focusedWindow(app, pid: pid), CFEqual(window, field.window),
                       let current = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: label),
                       attribute(current, kAXFocusedAttribute) as? Bool == true else { return nil }
@@ -4041,57 +4063,12 @@ import Vision
             _ = try await desktopControl(label, role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: query)
         }
-        func openPage(_ address: String, requirePicker: Bool = false) async throws {
-            let spot = "Create new browser at position 1"
-            let row = "Open in Workspace"
-            let first = try await desktopControl(row, role: kAXButtonRole, app: app, pid: pid,
-                                                 until: deadline)
-            let document = try browserFixtureDocument(in: workspace)
-            let before = try Data(contentsOf: document)
-            enum OpenOutcome {
-                case picker(AXUIElement)
-                case opened
-            }
-            func open(_ control: AXUIElement) async throws -> OpenOutcome {
-                try press(control, until: deadline, name: row)
-                return try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(6))),
-                                         failure: "the Library neither offered a Browser placement nor showed \(address)") {
-                    guard let window = focusedWindow(app, pid: pid), CFEqual(window, first.window),
-                          ownedWindowIDs(pid: pid).count == 1 else { return nil }
-                    if let picker = try unique(in: window, pid: pid, role: kAXButtonRole, label: spot) {
-                        return .picker(picker)
-                    }
-                    if try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address",
-                                  expectedValue: address) != nil {
-                        return .opened
-                    }
-                    return nil
-                }
-            }
-            if case .picker = try await open(first.element) {
-                try postKey(53, app: app, window: first.window, pid: pid)
-                let retry = try await desktopControl(row, role: kAXButtonRole, app: app, pid: pid,
-                                                     until: deadline)
-                guard try Data(contentsOf: document) == before else {
-                    throw ProbeError("cancelling the Library placement changed the workspace document")
-                }
-                trace("Escape returned from Browser placement to the original Library row")
-                guard CFEqual(retry.window, first.window), case let .picker(picker) = try await open(retry.element)
-                else { throw ProbeError("retrying the same Library row did not restore its placement picker") }
-                try press(picker, until: deadline, name: spot)
-            } else if requirePicker {
-                throw ProbeError("a Library open beside the selected Browser bypassed its placement picker")
-            }
-            let target = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
-                                                  until: deadline, activate: true, expectedValue: address)
-            // AX reports the exact address even when the visible text is truncated.
-            guard CFEqual(target.window, first.window), let bounds = screenBounds(target.element), !bounds.isEmpty,
-                  let window = screenBounds(target.window), window.contains(bounds) else {
-                throw ProbeError("the confirmed Browser address was outside the owned window")
-            }
-            trace("the canvas showed the confirmed Browser address \(address)")
+        func menuOpen() throws -> Bool {
+            guard let window = focusedWindow(app, pid: pid) else { return false }
+            return try unique(in: window, pid: pid, role: kAXMenuItemRole, label: "New Tab") != nil
         }
-        func chooseBrowserMenu(_ label: String) async throws {
+        func openBrowserMenu() async throws {
+            if try menuOpen() { return }
             let trigger = try await desktopControl("Browser menu", role: kAXButtonRole, app: app,
                                                    pid: pid, until: deadline, activate: true)
             let windows = ownedWindowIDs(pid: pid)
@@ -4104,12 +4081,60 @@ import Vision
             _ = try await postBrowserPointer(app: app, pid: pid, window: trigger.window, windowID: windowID,
                                              page: bounds, click: true, wheel: false, physicalInput: true,
                                              deadline: deadline)
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                            failure: "the Browser menu did not open") {
+                try menuOpen() ? true : nil
+            }
+        }
+        func chooseBrowserMenu(_ label: String) async throws {
+            try await openBrowserMenu()
             let item = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid,
                                                 until: deadline)
-            guard CFEqual(item.window, trigger.window), ownedWindowIDs(pid: pid) == windows else {
+            guard ownedWindowIDs(pid: pid).count == 1 else {
                 throw ProbeError("the menu item appeared outside its owned Browser window")
             }
             try press(item.element, until: deadline, name: label)
+        }
+        func closeBrowserMenu() async throws {
+            try await pressShortcut(CGKeyCode(kVK_Escape), flags: [], app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                            failure: "Escape did not close the Browser menu") {
+                try menuOpen() ? nil : true
+            }
+        }
+        /// The `button` of the native prompt asking `question`, once it shows.
+        func promptButton(_ question: String, _ button: String) async throws -> AXUIElement {
+            try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                              failure: "no prompt asked \"\(question)\"") {
+                var pending = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+                var asked = false
+                var found: AXUIElement?
+                var visited = 0
+                while let element = pending.popLast(), visited < 8192 {
+                    visited += 1
+                    if hasLabel(element, question) { asked = true }
+                    if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole, hasLabel(element, button) {
+                        found = element
+                    }
+                    pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+                    pending.append(contentsOf: elements(element, "AXSheets"))
+                }
+                return asked ? found : nil
+            }
+        }
+        func rightClickTab(_ label: String) async throws {
+            let chip = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid,
+                                                until: deadline, activate: true)
+            let windows = ownedWindowIDs(pid: pid)
+            guard windows.count == 1, let windowID = windows.first, let bounds = screenBounds(chip.element) else {
+                throw ProbeError("the Browser tab \(label) was not visible in its owned window")
+            }
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: chip.window,
+                                                  windowID: windowID, page: bounds)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: chip.window, windowID: windowID,
+                                             page: bounds, click: true, wheel: false, physicalInput: true,
+                                             mouseButton: .right, deadline: deadline)
         }
         func exerciseBrowserTabs() async throws {
             struct Tab: Codable, Equatable {
@@ -4134,7 +4159,6 @@ import Vision
                 struct Document: Decodable {
                     struct Panel: Decodable {
                         struct Fields: Decodable {
-                            let url: String?
                             let browser: Tabs?
                         }
                         let kind: String
@@ -4162,15 +4186,14 @@ import Vision
             }
             let initial: Observation = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(5))),
-                failure: "the bookmark Browser panel was not published by the workspace"
+                failure: "the bookmarked Browser panel was not published by the workspace"
             ) {
                 let value = try published()
                 let browsers = value.document.panels.filter { $0.value.kind == "browser" }
-                guard browsers.count == 1, let (id, panel) = browsers.first,
-                      panel.fields.url == bookmarkURL else { return nil }
-                let tab = Tab(id: 1, url: bookmarkURL, navigation: 0, pinned: false, title: nil)
-                return Observation(action: "bookmark", sequence: value.sequence, panel: id,
-                                   state: Tabs(tabs: [tab], activeTab: tab.id, lastTab: tab.id))
+                guard browsers.count == 1, let (id, panel) = browsers.first, let state = panel.fields.browser,
+                      state.tabs.count == 1, state.tabs.first?.id == state.activeTab,
+                      state.tabs.first?.url == bookmarkURL, state.tabs.first?.pinned == false else { return nil }
+                return Observation(action: "bookmark", sequence: value.sequence, panel: id, state: state)
             }
             guard let original = initial.state.tabs.first else {
                 throw ProbeError("the confirmed bookmark Browser panel had no tab")
@@ -4186,43 +4209,35 @@ import Vision
                 }
             }
             let blank = "cate://newtab"
-            var tab = Tab(id: original.id + 1, url: blank, navigation: 0, pinned: false, title: nil)
+            var tab = Tab(id: initial.state.lastTab + 1, url: blank, navigation: 0, pinned: false, title: nil)
             try await chooseBrowserMenu("New Tab")
             let opened = try await after(initial, action: "open",
                                          expected: Tabs(tabs: [original, tab], activeTab: tab.id, lastTab: tab.id))
             _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: "")
 
-            try await pressDesktopControl("Pin", app: app, pid: pid, until: deadline)
+            // As in Electron, a right click on the tab chip pins or unpins it.
+            try await rightClickTab("New Tab")
             tab.pinned = true
             let pinned = try await after(opened, action: "pin",
                                          expected: Tabs(tabs: [tab, original], activeTab: tab.id, lastTab: tab.id))
-            _ = try await desktopControl("Unpin", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            _ = try await desktopControl("New Tab, pinned", role: kAXButtonRole, app: app, pid: pid,
+                                         until: deadline)
 
-            try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline, activate: true)
             let typedAddress = "tabs.fixture.invalid/edited"
             let editedURL = "https://\(typedAddress)"
-            do {
-                try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: typedAddress,
-                                             app: app, pid: pid, until: deadline, activate: true)
-            } catch {
-                let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-                let windows = ownedWindowIDs(pid: pid).count
-                trace("Browser address edit failure: Cate foreground=\(foreground), owned windows=\(windows)")
-                if let window = ownedElement(app, kAXFocusedWindowAttribute, pid: pid),
-                   attribute(window, kAXRoleAttribute) as? String == kAXWindowRole {
-                    let edit = try? unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address")
-                    let go = try? unique(in: window, pid: pid, role: kAXButtonRole, label: "Go")
-                    let field = try? unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address")
-                    let blank = field.map { (attribute($0, kAXValueAttribute) as? String ?? "").isEmpty }
-                    trace("Browser address edit controls: Edit Address=\(edit != nil), Go=\(go != nil), Web address=\(field != nil), blank=\(blank == true)")
-                }
-                throw error
+            let blankAddress = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                                        until: deadline, activate: true, expectedValue: "")
+            guard AXUIElementSetAttributeValue(blankAddress.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                    == .success else {
+                throw ProbeError("the pinned tab's Web address did not accept focus")
             }
+            try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: typedAddress,
+                                         app: app, pid: pid, until: deadline, activate: true)
             let addressField = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                                         until: deadline, activate: true, expectedValue: typedAddress)
             let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
-                                            failure: "the Browser address editor did not receive focus") {
+                                            failure: "the Browser address field did not keep focus") {
                 guard let window = focusedWindow(app, pid: pid), CFEqual(window, addressField.window),
                       let field = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address"),
                       attribute(field, kAXFocusedAttribute) as? Bool == true else { return nil }
@@ -4236,7 +4251,7 @@ import Vision
             _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: editedURL)
 
-            try await pressDesktopControl("Unpin", app: app, pid: pid, until: deadline)
+            try await rightClickTab("tabs.fixture.invalid, pinned")
             tab.pinned = false
             let unpinned = try await after(navigated, action: "unpin",
                                           expected: Tabs(tabs: [tab, original], activeTab: tab.id, lastTab: tab.id))
@@ -4312,71 +4327,69 @@ import Vision
             expected.viewport = Tabs.Viewport(preset: "mobile")
             try await chooseBrowserMenu("Mobile")
             let mobile = try await after(closedLast, action: "viewport-mobile", expected: expected)
-            try await chooseBrowserMenu("Custom…")
-            try await replaceDesktopText("Viewport width and height", role: kAXTextFieldRole,
-                                         from: "390 × 844", to: "800 × 600", app: app, pid: pid,
-                                         until: deadline, activate: true)
+            // Custom keeps the current size; the open menu then edits it.
+            try await chooseBrowserMenu("Custom")
+            expected.viewport = Tabs.Viewport(preset: "custom", width: 390, height: 844)
+            let customKept = try await after(mobile, action: "viewport-custom-kept", expected: expected)
+            try await openBrowserMenu()
+            try await replaceDesktopText("Width", role: kAXTextFieldRole, from: "390", to: "800",
+                                         app: app, pid: pid, until: deadline, activate: true)
+            try await replaceDesktopText("Height", role: kAXTextFieldRole, from: "844", to: "600",
+                                         app: app, pid: pid, until: deadline, activate: true)
             try await pressDesktopControl("Apply", app: app, pid: pid, until: deadline)
             expected.viewport = Tabs.Viewport(preset: "custom", width: 800, height: 600)
-            let custom = try await after(mobile, action: "viewport-custom", expected: expected)
+            let custom = try await after(customKept, action: "viewport-custom", expected: expected)
             expected.viewport = nil
             try await chooseBrowserMenu("Fit panel")
             let compact = try await after(custom, action: "viewport-compact", expected: expected)
+            if try menuOpen() { try await closeBrowserMenu() }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode([initial, opened, pinned, navigated, unpinned, openedOther, closedInactive,
-                                closedActive, closedLast, mobile, custom, compact])
+                                closedActive, closedLast, mobile, customKept, custom, compact])
                 .write(to: report.appendingPathComponent("browser-tabs.json"), options: .atomic)
-            trace("opened, pinned and edited a Browser tab, then closed the inactive and active tab rows through confirmed workspace changes")
+            trace("opened, pinned and edited a Browser tab, then closed the inactive and active tabs through confirmed workspace changes")
         }
-        try await chooseBrowserMenu("Browser Library")
-        try await replaceDesktopText("Bookmark URL", role: kAXTextFieldRole, from: "",
-                                     to: bookmarkURL, app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Bookmark title", role: kAXTextFieldRole, from: "",
-                                     to: "FIXTUREBOOKMARK", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Add Bookmark", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Remove Bookmark", role: kAXButtonRole, app: app, pid: pid,
+
+        // A Browser panel on the Canvas hosts every entry point.
+        try await pressDesktopControl("Add Browser Panel", app: app, pid: pid, until: deadline, activate: true)
+        let position = "Create new browser at position 1"
+        if let spot = try? await desktopControl(position, role: kAXButtonRole, app: app, pid: pid,
+                                                until: deadline, maximumWait: .seconds(3)) {
+            try press(spot.element, until: deadline, name: position)
+        }
+        try await openBrowserAddress(bookmarkURL, from: "", app: app, pid: pid, until: deadline, activate: true)
+        _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: bookmarkURL)
+        guard try storedBookmarks().isEmpty else {
+            throw ProbeError("the Browser bookmark witness requires empty private bookmarks")
+        }
+        try await pressDesktopControl("Bookmark this page", app: app, pid: pid, until: deadline)
+        try await awaitBookmarks([bookmarkURL], after: "the toolbar star")
+        _ = try await desktopControl("Remove bookmark", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("bookmark.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["FIXTUREBOOKMARK"], matchWords: true)
-        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
-        try await chooseBrowserMenu("Browser Library")
-        _ = try await desktopControl("Remove Bookmark", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        trace("reopened the browser library and received its bookmark snapshot")
-        try await openPage(bookmarkURL)
+                                          desktop: true, expectedLabels: [])
+        trace("the toolbar star bookmarked the Browser's displayed page")
         if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_BOOKMARK_CURRENT"] == "1" {
-            struct StoredBookmarks: Decodable {
-                struct Row: Decodable { let url: String }
-                let bookmarks: [Row]
-            }
-            let file = try browserFixtureDocument(in: workspace).deletingLastPathComponent()
-                .appendingPathComponent("browser/bookmarks.json")
-            func storedURLs() throws -> [String] {
-                try JSONDecoder().decode(StoredBookmarks.self, from: Data(contentsOf: file)).bookmarks.map(\.url)
-            }
-            try await chooseBrowserMenu("Browser Library")
-            try await pressDesktopControl("Remove Bookmark", app: app, pid: pid, until: deadline)
-            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
-                                            failure: "the original Library bookmark was not removed") {
-                try storedURLs().isEmpty ? true : nil
-            }
-            try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
-            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
-                                         until: deadline, expectedValue: bookmarkURL)
-            try await chooseBrowserMenu("Bookmark This Page")
-            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
-                                            failure: "Bookmark This Page did not publish the exact active address") {
-                try storedURLs() == [bookmarkURL] ? true : nil
-            }
-            trace("Bookmark This Page published the exact address of the Browser's displayed tab")
+            try await pressDesktopControl("Remove bookmark", app: app, pid: pid, until: deadline)
+            try await awaitBookmarks([], after: "the filled toolbar star")
+            try await pressDesktopControl("Bookmark this page", app: app, pid: pid, until: deadline)
+            try await awaitBookmarks([bookmarkURL], after: "bookmarking the page again")
+            trace("the toolbar star removed and restored the exact address of the Browser's displayed tab")
         }
         try await exerciseBrowserTabs()
         if ProcessInfo.processInfo.environment["CATE_NATIVE_BROWSER_ADDRESS_SUGGESTIONS"] == "1" {
             let bookmarkQuery = "fixture.invalid/example"
             let historyQuery = "FIXTURECLEAR"
             let otherHistoryURL = "https://history.fixture.invalid/other"
-            try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
+            let blankAddress = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                                        until: deadline, expectedValue: "")
+            guard AXUIElementSetAttributeValue(blankAddress.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                    == .success else {
+                throw ProbeError("the blank tab's Web address did not accept focus")
+            }
             try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: bookmarkQuery,
                                          app: app, pid: pid, until: deadline)
             let bookmark = try await desktopControl("Open \(bookmarkURL)", role: kAXButtonRole,
@@ -4391,7 +4404,7 @@ import Vision
                   attribute(field.element, kAXFocusedAttribute) as? Bool == true,
                   try unique(in: field.window, pid: pid, role: kAXButtonRole,
                              label: "Open \(bookmarkURL)") == nil else {
-                throw ProbeError("the Browser address editor kept an obsolete bookmark suggestion")
+                throw ProbeError("the Browser address field kept an obsolete bookmark suggestion")
             }
             try postKey(CGKeyCode(kVK_DownArrow), app: app, window: field.window, pid: pid)
             try postKey(CGKeyCode(kVK_Return), app: app, window: field.window, pid: pid)
@@ -4399,120 +4412,107 @@ import Vision
                                          until: deadline, expectedValue: otherHistoryURL)
             trace("the Browser address bar replaced the bookmark suggestion and opened the selected History URL")
         }
+
+        // The Bookmarks submenu lists the bookmark and navigates the current tab.
+        try await chooseBrowserMenu("Bookmarks")
+        try await chooseBrowserMenu(bookmarkURL)
+        _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: bookmarkURL)
+        trace("the Bookmarks submenu opened its bookmark in the current Browser tab")
+        try await pressDesktopControl("Remove bookmark", app: app, pid: pid, until: deadline)
+        try await awaitBookmarks([], after: "removing the bookmark with the toolbar star")
+        _ = try await desktopControl("Bookmark this page", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline)
+        try await chooseBrowserMenu("Bookmarks")
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                                        failure: "the empty Bookmarks submenu did not say No bookmarks yet") {
+            guard let window = focusedWindow(app, pid: pid) else { return nil }
+            for role in [kAXMenuItemRole, kAXStaticTextRole] {
+                if try unique(in: window, pid: pid, role: role, label: "No bookmarks yet") != nil { return true }
+            }
+            return nil
+        }
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("removed.png"),
+                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
+                                          desktop: true, expectedLabels: ["No bookmarks yet"])
+        try await closeBrowserMenu()
+
         try await chooseBrowserMenu("Browser settings…")
         _ = try await desktopControl("Open links", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline)
         try await pressDesktopControl("Hide Browser Settings", app: app, pid: pid, until: deadline)
         trace("opened Browser settings from the Browser toolbar menu and found Open links")
-        // The small seed nodes are below Browser's minimum. Reveal the
-        // existing Browser so History opening can offer its size as a spot.
-        try await pressDesktopControl("Reveal Browser", app: app, pid: pid, until: deadline)
-        try await chooseBrowserMenu("Browser Library")
-        _ = try await desktopControl("Remove Bookmark", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        trace("opened Browser Library from the Browser toolbar menu")
-        try await pressDesktopControl("History", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Search browsing history", role: kAXTextFieldRole,
-                                     app: app, pid: pid, until: deadline, expectedValue: "")
-        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
-        let filename = "CATEDOWNLOAD"
-        try await chooseBrowserMenu("Downloads")
-        _ = try await desktopControl("Save Download", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("downloads-menu.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: [filename], matchWords: true)
-        trace("opened the seeded Downloads record directly from the Browser toolbar menu")
-        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
+
+        // History opens as its own Browser tab.
         try await chooseBrowserMenu("History")
-        _ = try await desktopControl("Search browsing history", role: kAXTextFieldRole,
+        _ = try await desktopControl("History", role: kAXGroupRole, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: "chrome://history/")
+        _ = try await desktopControl("Search history", role: kAXTextFieldRole,
                                      app: app, pid: pid, until: deadline, expectedValue: "")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("history-unfiltered.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["FIXTUREVISIT", "FIXTURECLEAR"])
-        trace("opened unfiltered History directly from the Browser toolbar menu")
+        trace("opened unfiltered History in a Browser tab from the Browser toolbar menu")
         try await searchHistory(from: "", to: "prior")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("history-open-search.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["FIXTUREVISIT"], absentLabels: ["FIXTURECLEAR"])
-        try await openPage(historyURL, requirePicker: true)
-        try await chooseBrowserMenu("Browser Library")
-        try await pressDesktopControl("History", app: app, pid: pid, until: deadline)
+        let visit = try await desktopControl("FIXTUREVISIT", role: kAXButtonRole, app: app, pid: pid,
+                                             until: deadline)
+        guard attribute(visit.element, kAXValueAttribute) as? String == historyURL else {
+            throw ProbeError("the History row did not carry its exact address")
+        }
+        try press(visit.element, until: deadline, name: "FIXTUREVISIT")
+        _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: historyURL)
+        trace("a History row opened its address in the same Browser tab")
+        try await chooseBrowserMenu("History")
         try await searchHistory(from: "", to: "visit")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("history-remove-search.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["FIXTUREVISIT"], absentLabels: ["FIXTURECLEAR"])
-        try await pressDesktopControl("Remove from History", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Remove FIXTUREVISIT from history", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("No matching history", role: kAXStaticTextRole, app: app, pid: pid,
+                                     until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("history-filtered-empty.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["No matching history entries"])
-        try await pressDesktopControl("Clear History", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Clear All History", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Cancel", app: app, pid: pid, until: deadline)
+                                          desktop: true, expectedLabels: ["No matching history"])
+        let clearQuestion = "Clear all browsing history in this workspace?"
+        try await pressDesktopControl("Clear history", app: app, pid: pid, until: deadline)
+        let cancel = try await promptButton(clearQuestion, "Cancel")
+        try press(cancel, until: deadline, name: "Cancel")
         try await searchHistory(from: "visit", to: "")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("history-clear-cancelled.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["FIXTURECLEAR"], absentLabels: ["FIXTUREVISIT"])
-        try await pressDesktopControl("Clear History", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Clear All History", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Clear history", app: app, pid: pid, until: deadline)
+        let clear = try await promptButton(clearQuestion, "Clear History")
+        try press(clear, until: deadline, name: "Clear History")
+        _ = try await desktopControl("No browsing history", role: kAXStaticTextRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("history.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["No history entries"])
-        try await pressDesktopControl("Bookmarks", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Remove Bookmark", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("removed.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["No bookmarks"])
-        try await pressDesktopControl("Downloads", app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("downloads.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: [filename])
-        func chooseSave(captureName: String) async throws {
-            let target = try await desktopControl("Save Download", role: kAXButtonRole, app: app, pid: pid,
-                                                  until: deadline)
-            let baseline = ownedWindowIDs(pid: pid)
-            try press(target.element, until: deadline, name: "Save Download")
+                                          desktop: true, expectedLabels: ["No browsing history"])
 
-            func resolveSavePanel() -> (window: AXUIElement, id: CGWindowID)? {
-                let visible = ownedWindowIDs(pid: pid)
-                guard baseline.count == 1, visible.count == 2, baseline.isSubset(of: visible),
-                      let panelID = visible.subtracting(baseline).first,
-                      let window = focusedWindow(app, pid: pid), !CFEqual(window, target.window),
-                      attribute(target.element, kAXEnabledAttribute) as? Bool == false else { return nil }
-                return (window, panelID)
+        // The toolbar Downloads popover lists the workspace's download.
+        let filename = "CATEDOWNLOAD"
+        let reveal = "Show \(filename) in folder"
+        let cancelSave = "Cancel \(filename)"
+        func downloadsControl(_ label: String) async throws -> (window: AXUIElement, element: AXUIElement) {
+            if let window = focusedWindow(app, pid: pid),
+               try unique(in: window, pid: pid, role: kAXGroupRole, label: "Downloads") == nil {
+                try await pressDesktopControl("Downloads", app: app, pid: pid, until: deadline, activate: true)
             }
-
-            let panel = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          failure: "Save Download did not present a distinct Cate-owned save panel") {
-                resolveSavePanel()
-            }
-            let panelCapture = report.appendingPathComponent(captureName)
-            try await MacOSWindowProbe.capture(pid: pid, to: panelCapture,
-                                              until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                              desktop: true, expectedLabels: [filename, workspace.lastPathComponent],
-                                              matchWords: true, windowID: panel.id)
-            try DisplayState().requireInputSession()
-            guard let current = resolveSavePanel(), current.id == panel.id, CFEqual(current.window, panel.window),
-                  !FileManager.default.fileExists(atPath: workspace.appendingPathComponent(filename).path) else {
-                throw ProbeError("the owned save panel changed or the isolated destination already exists")
-            }
-            let save = try savePanelButton(app: app, panel: current.window, id: current.id, pid: pid,
-                                           capture: panelCapture)
-            try DisplayState().requireInputSession()
-            guard let unchanged = resolveSavePanel(), unchanged.id == current.id,
-                  CFEqual(unchanged.window, current.window),
-                  !FileManager.default.fileExists(atPath: workspace.appendingPathComponent(filename).path) else {
-                throw ProbeError("the owned save panel or isolated destination changed before acceptance")
-            }
-            try press(save, until: deadline, name: "native Save")
-            let _: AXUIElement = try await waitFor(
-                until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                failure: "native Save did not dismiss the Cate-owned save panel"
-            ) {
-                guard let window = focusedWindow(app, pid: pid), CFEqual(window, target.window),
-                      ownedWindowIDs(pid: pid) == baseline else { return nil }
-                return window
-            }
+            return try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid, until: deadline,
+                                            activate: true)
         }
+        _ = try await downloadsControl("Close downloads")
+        _ = try await downloadsControl(filename)
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("downloads-menu.png"),
+                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
+                                          desktop: true, expectedLabels: [filename], matchWords: true)
+        trace("opened the seeded download from the Browser toolbar Downloads popover")
 
         let destination = workspace.appendingPathComponent(filename)
         let original = workspace.deletingLastPathComponent().appendingPathComponent(filename)
@@ -4524,8 +4524,11 @@ import Vision
             try FileManager.default.contentsOfDirectory(at: workspace, includingPropertiesForKeys: nil)
                 .filter { $0.lastPathComponent.hasPrefix(".cate-download-") }
         }
-
-        try await chooseSave(captureName: "save-panel.png")
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            throw ProbeError("the isolated download destination already exists")
+        }
+        // Show in folder saves the workspace copy first; the relay holds it mid-transfer.
+        try press(try await downloadsControl(reveal).element, until: deadline, name: reveal)
         let stagedBytes: Int = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(4))),
             failure: "the real download never staged a partial transfer"
@@ -4539,7 +4542,7 @@ import Vision
             return staged
         }
         trace("observed \(stagedBytes) of \(expectedSize) bytes in the private save stage")
-        try await pressDesktopControl("Cancel Save", app: app, pid: pid, until: deadline)
+        try press(try await downloadsControl(cancelSave).element, until: deadline, name: cancelSave)
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(7))),
             failure: "cancelling the active download left its staging directory or destination"
@@ -4548,90 +4551,25 @@ import Vision
                   !FileManager.default.fileExists(atPath: destination.path) else { return nil }
             return true
         }
+        let retry = try await downloadsControl(reveal)
+        guard try unique(in: retry.window, pid: pid, role: kAXButtonRole, label: cancelSave) == nil else {
+            throw ProbeError("the cancelled download still offered Cancel")
+        }
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("download-cancelled.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["Download save cancelled."])
-
-        try await chooseSave(captureName: "save-panel-retry.png")
-        _ = try await desktopControl("Save Download", role: kAXButtonRole, app: app, pid: pid,
-                                     until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("download-saved.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["Download saved."])
-
-        try await pressDesktopControl("Remove Download", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Confirm Removal", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Cancel Removal", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Save Download", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Remove Download", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Confirm Removal", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Download removed.", role: kAXStaticTextRole,
-                                     app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("download-removed.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["No downloads"])
-    }
-
-    private static func savePanelButton(app: AXUIElement, panel: AXUIElement, id: CGWindowID, pid: Int32,
-                                        capture: URL) throws -> AXUIElement {
-        func isSave(_ button: AXUIElement) -> Bool {
-            attribute(button, kAXRoleAttribute) as? String == kAXButtonRole &&
-                hasLabel(button, "Save") && attribute(button, kAXEnabledAttribute) as? Bool == true &&
-                supportsAction(kAXPressAction, on: button)
+                                          desktop: true, expectedLabels: [filename], matchWords: true)
+        // The retry saves the exact bytes, then reveals them (Finder may take focus).
+        try press(retry.element, until: deadline, name: reveal)
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(10))),
+            failure: "Show in folder did not save the complete download"
+        ) {
+            guard try privateStages().isEmpty,
+                  let saved = try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  saved == expectedSize else { return nil }
+            return true
         }
-        if let defaultButton = ownedElement(panel, kAXDefaultButtonAttribute, pid: pid), isSave(defaultButton) {
-            return defaultButton
-        }
-        if let child = try unique(in: panel, pid: pid, role: kAXButtonRole, label: "Save"), isSave(child) {
-            return child
-        }
-        let childCount = (attribute(panel, kAXChildrenAttribute) as? [AXUIElement])?.count ?? 0
-        trace("the focused save panel exposes \(childCount) AX children and no actionable Save button")
-
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(url: capture).perform([request])
-        let labels = (request.results ?? []).filter {
-            $0.topCandidates(1).first?.string == "Save" &&
-                $0.boundingBox.midX > 0.5 && $0.boundingBox.midY < 0.3
-        }
-        let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]] ?? []
-        guard labels.count == 1, let text = labels.first,
-              let window = windows.first(where: { $0[kCGWindowOwnerPID as String] as? Int32 == pid
-                  && $0[kCGWindowNumber as String] as? UInt32 == id }),
-              let raw = window[kCGWindowBounds as String] as? NSDictionary,
-              let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
-              !frame.isEmpty, !frame.isInfinite else {
-            throw ProbeError("the probe could not locate the Save label within the owned panel")
-        }
-        let point = CGPoint(x: frame.minX + frame.width * text.boundingBox.midX,
-                            y: frame.minY + frame.height * (1 - text.boundingBox.midY))
-        guard frame.contains(point), ownedWindowIDs(pid: pid).contains(id),
-              let focused = focusedWindow(app, pid: pid), CFEqual(focused, panel) else {
-            throw ProbeError("the owned save panel moved or lost focus before Accessibility hit testing")
-        }
-        for (scope, root) in [("Cate", app), ("system", AXUIElementCreateSystemWide())] {
-            try boundMessaging(root)
-            var hit: AXUIElement?
-            let result = AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)
-            guard result == .success, let hit else {
-                trace("\(scope) Save label hit test returned AXError \(result.rawValue)")
-                continue
-            }
-            var owner: pid_t = 0
-            let ownerStatus = AXUIElementGetPid(hit, &owner)
-            guard ownerStatus == .success, owner == pid else {
-                trace("\(scope) Save label hit test returned a different owner: pid \(owner), AXError \(ownerStatus.rawValue)")
-                continue
-            }
-            let role = attribute(hit, kAXRoleAttribute) as? String ?? "unavailable"
-            trace("\(scope) Save label hit test returned Cate-owned \(role)")
-            if isSave(hit), let window = ownedElement(hit, kAXWindowAttribute, pid: pid), CFEqual(window, panel) {
-                return hit
-            }
-        }
-        throw ProbeError("the focused Cate save panel exposed no owned, actionable Save control")
+        trace("Show in folder saved the complete workspace download into the download directory")
     }
 
     static func verifyDesktop(pid: Int32, report: URL) async throws {
