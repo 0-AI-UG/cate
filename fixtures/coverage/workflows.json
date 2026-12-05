@@ -43531,9 +43531,8 @@
             "line": 110,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
-          "test": "the_workspace_opening_status_waits_for_the_connection_grace_period",
-          "gap": "desktop-workspace-opening-status-grace"
+          "path": "crates/cate-desktop/src/native_ui/workspace_opening.rs",
+          "test": "the_opening_view_delays_its_status_card_for_400_milliseconds"
         }
       ],
       "targets": [
@@ -53818,7 +53817,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/saved_passwords.rs",
-          "test": "the_page_shows_a_password_only_after_the_reveal_is_confirmed"
+          "test": "the_page_lists_logins_and_closing_it_drops_them"
         },
         {
           "source": {
@@ -56589,15 +56588,6 @@
       "scenarios": [
         {
           "source": {
-            "line": 24,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_worktree_create.rs",
-          "test": "typed_worktree_form_name_binds_the_selected_base_before_submission",
-          "gap": "repository-worktree-form-sanitized-label"
-        },
-        {
-          "source": {
             "line": 15,
             "column": 1
           },
@@ -56644,14 +56634,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/worker/repository_index_test.rs",
           "test": "review_stages_and_unstages_the_displayed_file_through_the_real_engine"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "branch_worktree_creation_requires_the_current_checkout_and_inventory"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "worktree_creation_and_retry_use_the_same_captured_commit"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
@@ -56823,7 +56805,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/repository_index_test.rs",
-          "test": "repository_opens_the_requested_file_with_full_diff_context_available"
+          "test": "a_selected_change_loads_its_full_diff_context"
         }
       ],
       "targets": [
@@ -56918,10 +56900,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "raw_expansions_keep_independent_reads_and_focus_exact_actions"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "files_focus_expands_only_the_requested_staged_row"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
@@ -57368,10 +57346,6 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "files_focus_expands_only_the_requested_staged_row"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "cleanup_branches_confirms_only_displayed_noncurrent_local_targets"
         },
         {
@@ -57544,7 +57518,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_worktree_loading.rs",
-          "test": "worktree_inventory_keeps_creation_blocked_while_loading_and_after_no_repository"
+          "test": "worktree_inventory_loads_and_reports_a_folder_without_a_repository"
         },
         {
           "source": {
@@ -57646,16 +57620,8 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "worktree_terminal_places_a_bound_panel_in_the_visible_dock_or_canvas"
-        },
-        {
           "path": "crates/cate-desktop/src/native_ui/canvas/worktree_tint.rs",
           "test": "terminals_offer_ready_worktrees_with_the_primary_first"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "worktree_removal_requires_confirmation_of_the_observed_managed_checkout"
         }
       ]
     },
@@ -57666,22 +57632,6 @@
       "owner": "cate-desktop and cate-engine worktree lifecycle",
       "suite": "unit",
       "scenarios": [
-        {
-          "source": {
-            "line": 47,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
-          "test": "punctuation_only_worktree_name_never_reaches_the_runtime"
-        },
-        {
-          "source": {
-            "line": 75,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "worktree_removal_requires_confirmation_of_the_observed_managed_checkout"
-        },
         {
           "source": {
             "line": 61,
@@ -57756,65 +57706,6 @@
         },
         {
           "source": {
-            "line": 61,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_parallel_work.rs",
-          "test": "cancelled_and_newly_dirty_worktrees_are_preserved_while_the_clean_sibling_archives"
-        },
-        {
-          "source": {
-            "line": 75,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_parallel_work.rs",
-          "test": "cancelled_and_newly_dirty_worktrees_are_preserved_while_the_clean_sibling_archives"
-        },
-        {
-          "source": {
-            "line": 186,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_parallel_work.rs",
-          "test": "cancelled_and_newly_dirty_worktrees_are_preserved_while_the_clean_sibling_archives"
-        },
-        {
-          "source": {
-            "line": 215,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_parallel_work.rs",
-          "test": "cancelled_and_newly_dirty_worktrees_are_preserved_while_the_clean_sibling_archives"
-        },
-        {
-          "source": {
-            "line": 110,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_parallel_work.rs",
-          "test": "a_worktree_with_unavailable_status_offers_removal_confirmation_without_touching_files",
-          "gap": "desktop-parallel-work-unverified-removal-warning"
-        },
-        {
-          "source": {
-            "line": 118,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_parallel_work.rs",
-          "test": "a_worktree_with_unavailable_status_offers_removal_confirmation_without_touching_files",
-          "gap": "desktop-parallel-work-unverified-removal-warning"
-        },
-        {
-          "source": {
-            "line": 41,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_workspace_worktree_create.rs",
-          "test": "typed_worktree_form_name_binds_the_selected_base_before_submission",
-          "gap": "repository-worktree-form-sanitized-label"
-        },
-        {
-          "source": {
             "line": 155,
             "column": 3
           },
@@ -57845,38 +57736,6 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "pull_request_checkout_requires_admission_trust_and_matching_workspace_origin"
-        },
-        {
-          "source": {
-            "line": 91,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_merge_review.rs",
-          "test": "archived_worktree_retains_its_unmerged_branch_and_explicit_deletion_reports_why"
-        },
-        {
-          "source": {
-            "line": 165,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
-          "test": "worktree_integration_requires_a_primary_branch_but_removal_remains_available"
-        },
-        {
-          "source": {
-            "line": 209,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
-          "test": "cancelling_worktree_confirmation_keeps_both_observed_checkouts_and_fences_old_clicks"
-        },
-        {
-          "source": {
-            "line": 200,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_repository_worktrees.rs",
-          "test": "unreadable_checkout_cannot_be_confirmed_and_does_not_block_a_separate_archive"
         }
       ],
       "targets": [
@@ -58078,14 +57937,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "pull_request_checkout_requires_inspection_and_retries_the_exact_head"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "worktree_removal_reports_success_only_for_the_matching_recoverable_archive"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "worktree_adoption_is_bound_to_a_ready_unrecorded_checkout"
         }
       ]
     },
@@ -58299,10 +58150,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "worktree_review_accepts_only_the_current_owned_row_and_retires_old_results"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "worktree_adoption_is_bound_to_a_ready_unrecorded_checkout"
         }
       ]
     },
@@ -69704,20 +69551,8 @@
           "test": "terminals_offer_ready_worktrees_with_the_primary_first"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "worktree_terminal_requires_current_managed_observation_and_unique_ready_binding"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_worktrees.rs",
-          "test": "worktree_terminal_places_a_bound_panel_in_the_visible_dock_or_canvas"
-        },
-        {
           "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
           "test": "worktree_review_accepts_only_the_current_owned_row_and_retires_old_results"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/repository_session.rs",
-          "test": "worktree_removal_requires_confirmation_of_the_observed_managed_checkout"
         },
         {
           "path": "crates/cate-model/tests/legacy_workspace_repository.rs",
@@ -70465,23 +70300,6 @@
           },
           "path": "crates/cate-engine/tests/files.rs",
           "test": "admitted_worktree_merge_preserves_primary_on_conflict_and_creates_ordered_parents"
-        },
-        {
-          "source": {
-            "line": 50,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_merge_review.rs",
-          "test": "linked_review_lists_the_commit_and_dirty_paths_before_disabling_integration",
-          "gap": "worktree-review-dirty-integration-eligibility"
-        },
-        {
-          "source": {
-            "line": 73,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_worktree_merge_review.rs",
-          "test": "detached_linked_review_has_no_current_branch_and_refuses_integration"
         }
       ],
       "targets": [

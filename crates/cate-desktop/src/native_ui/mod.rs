@@ -499,9 +499,9 @@ struct WorkspacesView {
     /// The imported theme whose Remove theme was pressed once (Appearance).
     theme_removal: Option<String>,
     /// While a workspace opens: the grace after which its status card shows
-    /// (legacy `GRACE_MS`), and whether it has passed.
+    /// (legacy `GRACE_MS`), and when the current open began.
     opening_grace: Option<Task<()>>,
-    opening_card: bool,
+    opening_started: Option<std::time::Instant>,
     /// The notice whose toast the person dismissed.
     dismissed_notice: Option<String>,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
@@ -756,7 +756,7 @@ impl WorkspacesView {
             blocker_details_open: false,
             theme_removal: None,
             opening_grace: None,
-            opening_card: false,
+            opening_started: None,
             dismissed_notice: None,
             workspace_picker_trigger: Default::default(),
             machine_form: None,

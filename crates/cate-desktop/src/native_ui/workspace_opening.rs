@@ -21,12 +21,16 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, Styled,
     component::ActiveTheme, div, prelude::*,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TRUST_TITLE: &str = "Do you trust this workspace?";
 
 /// A wait shorter than this shows no card (legacy `GRACE_MS`).
 const GRACE: Duration = Duration::from_millis(400);
+
+fn opening_card_due(started: Option<Instant>, now: Instant) -> bool {
+    started.is_some_and(|start| now.saturating_duration_since(start) >= GRACE)
+}
 
 impl WorkspacesView {
     /// Starts the grace of a workspace that begins opening; any other screen
@@ -34,19 +38,16 @@ impl WorkspacesView {
     pub(super) fn follow_opening(&mut self, next: &Screen, cx: &mut Context<Self>) {
         if !matches!(next, Screen::Opening) {
             self.opening_grace = None;
-            self.opening_card = false;
+            self.opening_started = None;
             return;
         }
         if matches!(self.snapshot.screen, Screen::Opening) {
             return;
         }
-        self.opening_card = false;
+        self.opening_started = Some(Instant::now());
         self.opening_grace = Some(cx.spawn(async move |view, cx| {
             cx.background_executor().timer(GRACE).await;
-            let _ = view.update(cx, |view, cx| {
-                view.opening_card = true;
-                cx.notify();
-            });
+            let _ = view.update(cx, |_, cx| cx.notify());
         }));
     }
 
@@ -56,7 +57,7 @@ impl WorkspacesView {
         let (logo, card) = match &self.snapshot.screen {
             // Legacy: plain waiting is the logo; a connection still not
             // made after the grace says so.
-            Screen::Opening if self.opening_card => (
+            Screen::Opening if opening_card_due(self.opening_started, Instant::now()) => (
                 None,
                 Some(self.status_card(
                     Status {
@@ -316,5 +317,25 @@ impl WorkspacesView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_opening_view_delays_its_status_card_for_400_milliseconds() {
+        let start = Instant::now();
+        assert!(!opening_card_due(Some(start), start));
+        assert!(!opening_card_due(
+            Some(start),
+            start + Duration::from_millis(399)
+        ));
+        assert!(opening_card_due(
+            Some(start),
+            start + Duration::from_millis(400)
+        ));
+        assert!(!opening_card_due(None, start + Duration::from_millis(400)));
     }
 }
