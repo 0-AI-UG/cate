@@ -1763,11 +1763,12 @@ import Vision
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline, activate: true)
         try await selectRepositoryWorktree("fixture-adoptable", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("History", app: app, pid: pid, until: deadline, activate: true)
-        try await captureHistoryCommit("Fixture linked history", file: "linked-history.txt",
-                                       labels: ["LINKEDHISTORYMARKER"], screenshot: "worktree-commit.png",
+        try await captureHistoryCommit("Fixture history", file: "history-notes.txt",
+                                       labels: ["HISTORYBASE", "HISTORYCOMMIT"],
+                                       screenshot: "primary-history-with-linked-changes.png",
                                        app: app, pid: pid, report: report, until: deadline)
         try MacOSWindowProbe.printJSON(["primaryHistoryCommit": true, "primaryRootCommit": true,
-                                       "linkedHistoryCommit": true])
+                                       "primaryHistoryWithLinkedChanges": true])
     }
 
     private static func verifyCombinedRepository(pid: Int32, app: AXUIElement, report: URL,
@@ -2317,8 +2318,9 @@ import Vision
         trace("verified linked rename Stage and Unstage with preserved working files and primary index")
 
         try await pressDesktopControl("History", app: app, pid: pid, until: deadline)
-        try await captureHistoryCommit("Fixture linked history", file: "linked-history.txt",
-                                       labels: ["LINKEDHISTORYMARKER"], screenshot: "worktree-commit.png",
+        try await captureHistoryCommit("Fixture history", file: "history-notes.txt",
+                                       labels: ["HISTORYBASE", "HISTORYCOMMIT"],
+                                       screenshot: "primary-history-with-linked-changes.png",
                                        app: app, pid: pid, report: report, until: deadline)
         try await pressDesktopControl("Branches", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-branch", app: app, pid: pid, until: deadline)

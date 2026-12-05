@@ -291,7 +291,7 @@ fn help() {
   test-native --desktop-terminal-fit <app> Verify a native window resize preserves the PTY grid until Fit Terminal\n\
   test-native --desktop-live-agent <app> Observe a running Codex fixture in signed Cate\n\
   test-native --desktop-repository <app> Verify staged and working diffs in signed Cate\n\
-  test-native --desktop-repository-history <app> Verify primary and adopted checkout commit diffs in signed Cate\n\
+  test-native --desktop-repository-history <app> Verify primary commit diffs with primary and linked Changes scopes\n\
   test-native --desktop-canvas-worktrees <app> Open a terminal in an adopted worktree from the canvas toolbar\n\
   test-native --desktop-files-search-groups <app> Check grouped Files content results in signed Cate\n\
   test-native --desktop-files <app> Browse, edit, save, and drop fixture files in signed Cate\n\

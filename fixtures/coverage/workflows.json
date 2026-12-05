@@ -64973,7 +64973,7 @@
             "column": 1
           },
           "path": "crates/cate-client/tests/directories.rs",
-          "test": "partial_directory_invalidates_in_flight_and_buffered_pages_before_refresh"
+          "test": "a_contended_page_retries_and_a_stale_listing_invalidates"
         },
         {
           "source": {
@@ -64999,7 +64999,7 @@
             "column": 1
           },
           "path": "crates/cate-client/tests/directories.rs",
-          "test": "partial_directory_close_cancels_both_requests_and_ignores_late_replies"
+          "test": "closing_a_listing_mid_folder_cancels_its_page_and_ignores_late_replies"
         }
       ],
       "targets": [
