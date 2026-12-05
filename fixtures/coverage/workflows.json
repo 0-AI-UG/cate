@@ -21676,7 +21676,7 @@
     {
       "id": "src/runtime/transports/networkPeers.test.ts",
       "source_sha256": "80b9e62dcd29d4d14e77e4cbc00036c1ade9d5fa1f6e87c8c491bc2b9a2c73db",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-transport",
       "suite": "integration",
       "scenarios": [
@@ -21719,6 +21719,14 @@
           },
           "path": "crates/cate-transport/src/relay/admission/tests.rs",
           "test": "admitted_relay_session_releases_one_route_slot_and_an_unmatched_peer_holds_it"
+        },
+        {
+          "source": {
+            "line": 42,
+            "column": 1
+          },
+          "path": "crates/cate-engine/tests/direct_runtime.rs",
+          "test": "relay_workspace_rpc_uses_live_network_grants_and_preserves_local_service"
         }
       ],
       "targets": [
@@ -47820,8 +47828,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/window_geometry.rs",
-          "test": "a_saved_frame_spanning_displays_is_clamped_to_its_largest_intersection",
-          "gap": "native-window-clamp-to-displays"
+          "test": "a_saved_frame_spanning_displays_is_clamped_to_its_largest_intersection"
         },
         {
           "source": {
@@ -47829,8 +47836,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/window_geometry.rs",
-          "test": "an_offscreen_oversized_saved_frame_is_restored_with_clamped_dimensions",
-          "gap": "native-window-clamp-to-displays"
+          "test": "an_offscreen_oversized_saved_frame_is_restored_with_clamped_dimensions"
         },
         {
           "source": {
@@ -61007,6 +61013,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review_access.rs",
           "test": "the_review_session_has_no_commit_dispatch_even_when_repository_access_is_trusted"
+        },
+        {
+          "source": {
+            "line": 27,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_shared_review.rs",
+          "test": "recreating_a_shared_review_from_its_record_restores_the_selected_source",
+          "gap": "shared-review-filter-lost-on-document-reopen"
         }
       ],
       "targets": [

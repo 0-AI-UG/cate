@@ -411,6 +411,8 @@ async fn multiplexed_relay(
 
 #[tokio::test]
 async fn relay_workspace_rpc_uses_live_network_grants_and_preserves_local_service() {
+    use tokio::io::AsyncReadExt;
+
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("project");
@@ -512,12 +514,26 @@ async fn relay_workspace_rpc_uses_live_network_grants_and_preserves_local_servic
         let mut reopened = reopened.unwrap();
         assert_eq!(reopened.snapshot().await, updated);
 
+        // Keep both transport services and an unopened relay leg live during
+        // one runtime-wide shutdown.
+        let (_direct_dialer, mut reopened_direct) =
+            direct(access.local_addr(), &host, &device).await.unwrap();
+        assert_eq!(reopened_direct.snapshot().await, updated);
+        let (mut pending_client, pending_runtime, pending_forwarding) = relay_pair().await;
+        access.attach_relay(pending_runtime).unwrap();
+
         stop.send(()).unwrap();
-        reopened.closed().await;
-        other_control.closed().await;
-        drop((reopened, other_control));
+        tokio::join!(
+            reopened.closed(),
+            other_control.closed(),
+            reopened_direct.closed(),
+            local.closed(),
+        );
+        assert_eq!(pending_client.read(&mut [0]).await.unwrap(), 0);
+        drop((reopened, other_control, pending_client));
         reopened_forwarding.await.unwrap().unwrap();
         other_forwarding.await.unwrap().unwrap();
+        pending_forwarding.await.unwrap().unwrap();
         serving.await.unwrap().unwrap();
     })
     .await
