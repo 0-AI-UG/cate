@@ -23,7 +23,6 @@ fn the_connection_card_explains_a_refused_connection_without_version_advice() {
 }
 
 #[test]
-#[ignore = "gap: legacy-workspace-missing-folder-notice"]
 fn a_removed_workspace_folder_gets_a_folder_specific_connection_notice() {
     let fixture = TestRun::new().unwrap();
     let folder = fixture.root().join("closed-workspace");
@@ -151,7 +150,6 @@ async fn an_actual_older_native_handshake_blocks_workspace_editing_without_retry
 }
 
 #[tokio::test]
-#[ignore = "gap: nested-workspace-refusal-has-no-dedicated-parent-or-retry-card"]
 async fn a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connection_card() {
     use cate_foundation::paths::{DataPaths, WorkspacePaths};
     use cate_protocol::ClientDeclaration;

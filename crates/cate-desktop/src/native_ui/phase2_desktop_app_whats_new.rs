@@ -42,6 +42,7 @@ fn launch(state: &DesktopUiState, version: &str) -> Launch {
     on_launch(
         version,
         &state.whats_new_seen_version,
+        state.onboarding_completed,
         position(&notes, version).is_some(),
     )
 }
@@ -89,6 +90,7 @@ async fn acknowledging_a_release_retires_its_unread_state_across_device_reopen()
         on_launch(
             launch_version,
             &state.whats_new_seen_version,
+            state.onboarding_completed,
             position(&notes, launch_version).is_some(),
         )
     };
@@ -118,7 +120,6 @@ async fn acknowledging_a_release_retires_its_unread_state_across_device_reopen()
 }
 
 #[test]
-#[ignore = "gap: legacy-whats-new-existing-profile"]
 fn an_existing_profile_without_a_seen_version_has_unread_notes() {
     let state: DesktopUiState = serde_json::from_str(r#"{"onboardingCompleted":true}"#).unwrap();
     assert_eq!(launch(&state, "1.2.0-beta.2"), Launch::Pending);
@@ -132,7 +133,6 @@ fn a_first_install_records_the_version_for_its_welcome_tour() {
 }
 
 #[test]
-#[ignore = "gap: legacy-whats-new-replayed-tour"]
 fn an_active_replayed_tour_defers_the_unread_notes() {
     let state = DesktopUiState {
         whats_new_seen_version: "1.1.1".into(),
@@ -144,7 +144,6 @@ fn an_active_replayed_tour_defers_the_unread_notes() {
 }
 
 #[test]
-#[ignore = "gap: legacy-changelog-release-metadata"]
 fn a_changelog_release_preserves_nested_headings_and_withdrawal_notes() {
     let all = releases(CHANGELOG);
     assert_eq!(

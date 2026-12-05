@@ -4,7 +4,6 @@ use serde_json::json;
 use std::{fs, io::Write, os::unix::fs::OpenOptionsExt};
 
 #[test]
-#[ignore = "gap: native-sidebar-canvas-skills-collapse-keys"]
 fn native_device_state_keeps_canvas_and_skill_collapse_keys_scoped_by_workspace() {
     let run = TestRun::new().unwrap();
     let root = run.root();
@@ -39,7 +38,6 @@ fn native_device_state_keeps_canvas_and_skill_collapse_keys_scoped_by_workspace(
 }
 
 #[test]
-#[ignore = "gap: workspace-sidebar-collapse-external-state"]
 fn device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scopes() {
     let run = TestRun::new().unwrap();
     let root = run.root();
@@ -82,7 +80,6 @@ fn device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scop
 }
 
 #[test]
-#[ignore = "gap: native-sidebar-skills-collapse-restart"]
 fn device_state_preserves_collapsed_and_cleared_skills_disclosures_after_reopen() {
     fn round_trip(keys: &[&str]) -> io::Result<serde_json::Value> {
         let run = TestRun::new()?;

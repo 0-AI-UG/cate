@@ -37,6 +37,11 @@ pub struct DesktopUiState {
     /// points (legacy boot `geometry`), restored at the next launch.
     #[serde(rename = "mainWindowBounds", skip_serializing_if = "Option::is_none")]
     pub main_window_bounds: Option<[f32; 4]>,
+    /// Collapsed sidebar disclosures by workspace-scoped key, such as
+    /// `<workspace>:canvas:<canvas>` or `<workspace>:skills` (legacy
+    /// `sidebarTreeCollapsed`). Always written so a cleared list stays clear.
+    #[serde(rename = "sidebarTreeCollapsed")]
+    pub sidebar_tree_collapsed: Vec<String>,
 }
 
 const MAX_VERSION: usize = 64;
@@ -44,6 +49,8 @@ pub const MAX_THREAD_SNOOZES: usize = 64;
 const MAX_SNOOZE_KEY: usize = 128;
 const MAX_WINDOW_COORDINATE: f32 = 65_536.0;
 const MIN_WINDOW_SIDE: f32 = 100.0;
+const MAX_COLLAPSED: usize = 256;
+const MAX_COLLAPSED_KEY: usize = 256;
 
 impl DesktopUiState {
     pub fn valid(&self) -> bool {
@@ -67,6 +74,12 @@ impl DesktopUiState {
                     && panel.len() <= MAX_SNOOZE_KEY
                     && !panel.contains(|c: char| c.is_control())
                     && *until > 0
+            })
+            && self.sidebar_tree_collapsed.len() <= MAX_COLLAPSED
+            && self.sidebar_tree_collapsed.iter().all(|key| {
+                !key.is_empty()
+                    && key.len() <= MAX_COLLAPSED_KEY
+                    && !key.contains(|c: char| c.is_control())
             })
     }
 }
@@ -124,6 +137,7 @@ mod tests {
             sidebar_thread_snoozes: BTreeMap::from([("agent-panel".into(), 1_800_000_000_000)]),
             onboarding_completed: true,
             main_window_bounds: Some([40.0, -20.0, 1280.0, 800.0]),
+            sidebar_tree_collapsed: vec!["w1:skills".into()],
         };
         save(root, &chosen).unwrap();
         assert_eq!(load(root).unwrap(), chosen);

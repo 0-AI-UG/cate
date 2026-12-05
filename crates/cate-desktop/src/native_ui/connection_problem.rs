@@ -117,6 +117,31 @@ pub(super) fn describe(problem: &ConnectionProblem) -> ProblemView {
                 }
             )),
         },
+        ConnectionProblem::FolderMissing { detail: text } => ProblemView {
+            title: "Folder Not Found",
+            message: "The workspace folder was moved or deleted.".into(),
+            versions: None,
+            detail: detail(text),
+        },
+        // Legacy "Already open" refusal: name the running workspace.
+        ConnectionProblem::Overlap { requested, active } => ProblemView {
+            title: "Already Open",
+            message: if requested.starts_with(active) {
+                format!(
+                    "{} is inside the workspace {}, which is already running.",
+                    requested.display(),
+                    active.display()
+                )
+            } else {
+                format!(
+                    "{} contains the workspace {}, which is already running.",
+                    requested.display(),
+                    active.display()
+                )
+            },
+            versions: None,
+            detail: None,
+        },
         ConnectionProblem::IdentityRetired { uncertain } => ProblemView {
             title: "Unconfirmed Workspace Changes",
             message: "The workspace runtime retired this window before confirming its changes. Cate kept them because their outcome cannot be proven.".into(),

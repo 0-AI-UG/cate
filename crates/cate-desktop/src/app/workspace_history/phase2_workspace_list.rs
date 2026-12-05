@@ -155,7 +155,6 @@ async fn history_with_no_explicit_order_seeds_the_sidebar_before_adding_a_new_wo
 }
 
 #[tokio::test]
-#[ignore = "gap: workspace-list-malformed-row-isolation"]
 async fn live_history_load_keeps_valid_external_rows_and_ignores_only_the_malformed_entry() {
     let fixture = TestRun::new().unwrap();
     let first = local(&fixture, "first");

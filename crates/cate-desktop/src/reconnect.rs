@@ -72,6 +72,15 @@ pub enum ConnectionProblem {
     /// while `uncertain` edits were unconfirmed, so their outcome cannot be
     /// proven. The window keeps them.
     IdentityRetired { uncertain: usize },
+    /// The workspace folder no longer exists (moved or deleted), so its
+    /// runtime cannot start.
+    FolderMissing { detail: String },
+    /// The workspace folder is inside, or contains, a workspace whose
+    /// runtime is already running (`active`).
+    Overlap {
+        requested: std::path::PathBuf,
+        active: std::path::PathBuf,
+    },
 }
 
 impl ConnectionProblem {
@@ -137,6 +146,19 @@ impl ConnectionProblem {
                 runtime: runtime.clone(),
             });
         }
+        if let DocumentTransportError::WorkspaceOverlap(overlap) = error {
+            return Some(Self::Overlap {
+                requested: overlap.requested.clone(),
+                active: overlap.active.clone(),
+            });
+        }
+        if let DocumentTransportError::Io(failure) = error
+            && failure.kind() == io::ErrorKind::NotFound
+        {
+            return Some(Self::FolderMissing {
+                detail: error.to_string(),
+            });
+        }
         match classify(error) {
             ConnectionFailure::Unavailable => Some(Self::Unreachable {
                 detail: error.to_string(),
@@ -187,6 +209,13 @@ impl std::fmt::Display for ConnectionProblem {
             Self::IdentityRetired { uncertain } => write!(
                 f,
                 "workspace client identity retired with {uncertain} unconfirmed edits"
+            ),
+            Self::FolderMissing { detail } => write!(f, "workspace folder not found: {detail}"),
+            Self::Overlap { requested, active } => write!(
+                f,
+                "workspace {} overlaps the running workspace {}",
+                requested.display(),
+                active.display()
             ),
         }
     }
@@ -2689,6 +2718,21 @@ mod problem_tests {
         assert!(matches!(
             ConnectionProblem::from_open_error(&DocumentTransportError::Incompatible(runtime(1))),
             Some(ConnectionProblem::Incompatible { runtime, .. }) if runtime.compatibility == 1
+        ));
+        let overlap = cate_foundation::WorkspaceOverlap {
+            requested: "/p/app".into(),
+            active: "/p".into(),
+        };
+        assert_eq!(
+            ConnectionProblem::from_open_error(&DocumentTransportError::WorkspaceOverlap(overlap)),
+            Some(ConnectionProblem::Overlap {
+                requested: "/p/app".into(),
+                active: "/p".into(),
+            })
+        );
+        assert!(matches!(
+            ConnectionProblem::from_open_error(&io(io::ErrorKind::NotFound)),
+            Some(ConnectionProblem::FolderMissing { .. })
         ));
         assert_eq!(
             ConnectionProblem::from_open_error(&io(io::ErrorKind::InvalidInput)),

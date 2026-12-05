@@ -335,13 +335,17 @@ impl DesktopOpeningWorkspace {
             return None;
         }
         let failure = client.failure()?;
+        // A retried dial that finds no socket is a runtime still starting or
+        // gone, not a missing workspace folder.
         Some(
-            crate::ConnectionProblem::from_open_error(failure).unwrap_or_else(|| {
-                crate::ConnectionProblem::Unreachable {
+            crate::ConnectionProblem::from_open_error(failure)
+                .filter(|problem| {
+                    !matches!(problem, crate::ConnectionProblem::FolderMissing { .. })
+                })
+                .unwrap_or_else(|| crate::ConnectionProblem::Unreachable {
                     detail: failure.to_string(),
                     explanation: None,
-                }
-            }),
+                }),
         )
     }
 

@@ -44,12 +44,20 @@ pub(super) fn releases(changelog: &str) -> Vec<Release<'_>> {
                 });
             }
         } else if open && let Some(release) = releases.last_mut() {
-            if let Some(section) = line.strip_prefix("### ") {
-                release.sections.push((section.trim(), Vec::new()));
-            } else if let Some(item) = line.strip_prefix("- ")
-                && let Some((_, items)) = release.sections.last_mut()
+            // A `####` group keeps its heading as its own section.
+            if let Some(section) = line
+                .strip_prefix("### ")
+                .or_else(|| line.strip_prefix("#### "))
             {
-                items.push(item.trim());
+                release.sections.push((section.trim(), Vec::new()));
+            } else if let Some(item) = line.strip_prefix("- ") {
+                // Items before any section are the release's highlights.
+                if release.sections.is_empty() {
+                    release.sections.push(("Highlights", Vec::new()));
+                }
+                if let Some((_, items)) = release.sections.last_mut() {
+                    items.push(item.trim());
+                }
             }
         }
     }
@@ -81,7 +89,8 @@ pub(super) fn since<'a>(
 }
 
 /// What a launch does about "What's New" (legacy `whatsNewOnLaunch`; a
-/// first install shows the first-run tour instead and only notes the version).
+/// first install shows the first-run tour instead and only notes the version,
+/// and a tour in progress defers the notes).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Launch {
     /// The sidebar marks the notes as waiting.
@@ -91,12 +100,17 @@ pub(super) enum Launch {
     None,
 }
 
-pub(super) fn on_launch(version: &str, seen: &str, has_notes: bool) -> Launch {
+pub(super) fn on_launch(
+    version: &str,
+    seen: &str,
+    onboarding_completed: bool,
+    has_notes: bool,
+) -> Launch {
     if version.is_empty() || seen == version {
         Launch::None
-    } else if seen.is_empty() {
+    } else if seen.is_empty() && !onboarding_completed {
         Launch::Record
-    } else if has_notes {
+    } else if onboarding_completed && has_notes {
         Launch::Pending
     } else {
         Launch::None
@@ -116,6 +130,7 @@ impl WorkspacesView {
                 on_launch(
                     VERSION,
                     &state.whats_new_seen_version,
+                    state.onboarding_completed,
                     position(&releases(CHANGELOG), VERSION).is_some(),
                 )
             })
@@ -419,11 +434,11 @@ mod tests {
 
     #[test]
     fn a_launch_marks_new_notes_and_only_records_a_first_install() {
-        assert_eq!(on_launch("2.1.0", "", true), Launch::Record);
-        assert_eq!(on_launch("2.1.0", "2.0.0", true), Launch::Pending);
-        assert_eq!(on_launch("2.1.0", "2.0.0", false), Launch::None);
-        assert_eq!(on_launch("2.1.0", "2.1.0", true), Launch::None);
-        assert_eq!(on_launch("", "2.0.0", true), Launch::None);
+        assert_eq!(on_launch("2.1.0", "", false, true), Launch::Record);
+        assert_eq!(on_launch("2.1.0", "2.0.0", true, true), Launch::Pending);
+        assert_eq!(on_launch("2.1.0", "2.0.0", true, false), Launch::None);
+        assert_eq!(on_launch("2.1.0", "2.1.0", true, true), Launch::None);
+        assert_eq!(on_launch("", "2.0.0", true, true), Launch::None);
     }
 }
 

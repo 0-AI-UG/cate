@@ -277,12 +277,7 @@ impl DeviceWorkspaceHistory {
         let publisher = Arc::clone(&self.sidebar);
         self.run(move |_, state| {
             let sidebar = decode_sidebar(&state)?;
-            let recent = state
-                .history
-                .recent()
-                .iter()
-                .map(Location::decode)
-                .collect::<io::Result<_>>()?;
+            let recent = decode_valid(state.history.recent());
             publisher.publish(sidebar.clone())?;
             Ok(WorkspaceHistorySnapshot { recent, sidebar })
         })
@@ -533,10 +528,10 @@ impl DeviceWorkspaceHistory {
                 &directory.join("local-workspace-history.json"),
                 MAX_BYTES,
                 |state: &Stored| {
+                    // A row that does not decode (an external edit) is
+                    // skipped when listed instead of failing the whole read.
                     (1..=3).contains(&state.format)
-                        && state.history.valid(|entry| {
-                            (entry.format() <= state.format) && entry.decode().is_ok()
-                        })
+                        && state.history.valid(|entry| entry.format() <= state.format)
                 },
             )
             .map_err(io::Error::other)?;
@@ -564,11 +559,14 @@ fn require_history_only(location: &Location) -> io::Result<()> {
 }
 
 fn decode_sidebar(state: &Stored) -> io::Result<Vec<DesktopWorkspace>> {
-    state
-        .history
-        .sidebar()
+    Ok(decode_valid(state.history.sidebar()))
+}
+
+/// The workspaces of the rows that decode; malformed rows stay stored.
+fn decode_valid(locations: &[Location]) -> Vec<DesktopWorkspace> {
+    locations
         .iter()
-        .map(Location::decode)
+        .filter_map(|location| location.decode().ok())
         .collect()
 }
 
