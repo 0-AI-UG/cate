@@ -338,12 +338,15 @@ Workspace network access is off, same-network or anywhere through Cate Connect.
 Share creates a single-use expiring invitation and presents a QR code, link and
 typed code. Each invitation explicitly confirms that joining grants access as
 the runtime's machine user. Reducing network access disconnects affected clients.
+The host creates an invitation without knowing who will join; the guest never
+sends its key ahead.
 
 Bind pairing proofs to the authenticated connection and expected runtime identity.
-Successful pairing records the device, pins the runtime key and consumes the
-invitation. Failed guesses do not consume someone else's valid invitation.
-Expiry or revocation releases the invitation slot even while its listener
-is winding down. The listener can no longer publish a grant after retirement.
+The runtime grants the device key that authenticated the connection carrying a
+valid proof. Successful pairing records the device, pins the runtime key and
+consumes the invitation. Failed guesses do not consume someone else's valid
+invitation. Expiry or cancellation releases the invitation slot even while its
+listener is winding down. The listener can no longer publish a grant after retirement.
 Share and revocation state are observable by every admitted client.
 Direct invitation issuance and device revocation require a compatible
 workspace session admitted through the host's owner-verified local socket.
@@ -1917,8 +1920,8 @@ behavior where needed. Central registries list panel definitions, capability/API
 metadata, settings and actions exactly once. Only composition roots register
 implementations and connect higher-layer ports.
 
-The protocol owns the Direct invitation and device-key text encodings shared
-by the host and guest. Its base64 dependency is a deterministic codec with no
+The protocol owns the Direct invitation encoding and the device-key text form
+used in access lists. Its base64 dependency is a deterministic codec with no
 workspace access or native I/O. TLS, private storage, and clipboard operations
 belong to the owning transport, runtime, and shell.
 

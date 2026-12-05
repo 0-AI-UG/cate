@@ -3732,9 +3732,9 @@ pinned public keys, verify possession during the handshake and enforce
 revocation before admitting workspace operations. Disable 0-RTT for workspace
 commands.
 
-Pairing uses an explicit, short-lived invitation that binds the expected device
-identity and workspace to the authenticated connection. Confirm identities
-through the pairing UI or QR flow, then persist the approved keys. Apply bounded
+Pairing uses an explicit, short-lived, single-use invitation that names the
+workspace and runtime but no device. The runtime binds the device key that
+authenticated the redeeming connection, then persists the approved key. Apply bounded
 handshake timeouts, invitation expiry, replay prevention and admission limits.
 The relay cannot grant workspace access.
 
@@ -3755,21 +3755,25 @@ runtime epochs, acknowledged operations and fresh subscription snapshots.
   under the former grant expire.
 - An observed registry conflict suspends direct admission and disconnects
   direct clients. The local service stays available.
-- The host issues one invitation at a time. It binds a temporary UDP endpoint
-  on the configured interface for up to 120 seconds. Device and runtime
-  authenticate with pinned keys. The recipient proves possession of the
-  invitation secret using the connection's TLS exporter. The runtime
-  acknowledges pairing only after committing the grant to the registry.
+- The host issues one invitation at a time, without knowing the guest. It
+  binds a temporary UDP endpoint on the configured interface for up to 120
+  seconds. The runtime authenticates with the key pinned in the code. Any
+  device key may complete the handshake, which proves its possession. The
+  recipient proves possession of the invitation secret using the
+  connection's TLS exporter, and the grant binds that connection's device
+  key. A wrong proof consumes nothing. The runtime acknowledges pairing
+  only after committing the grant to the registry.
 
 Portable invitations:
 
-- The payload carries an opaque workspace scope, both Ed25519 public keys, one
-  IP with separate pairing and workspace ports, and the invitation secret. The
-  desktop wraps it in unpadded base64url with the `cate-direct-v1.` prefix.
+- The payload carries an opaque workspace scope, the runtime's Ed25519 public
+  key, one IP with separate pairing and workspace ports, and the invitation
+  secret. The desktop wraps it in unpadded base64url with the
+  `cate-direct-v2.` prefix. Earlier key-bound codes no longer parse.
 - The proof covers the TLS exporter and all invitation metadata through a
   versioned HMAC message.
-- The guest saves the scope, pins and Direct address after the host
-  acknowledges a durable grant. The host can issue a fresh code to an approved
+- The guest saves the scope, the runtime pin, its own device key and the
+  Direct address after the host acknowledges a durable grant. The host can issue a fresh code to an approved
   device that missed that save. Each code is single-use.
 - A Direct-only runtime keeps its opaque scope in a private workspace record so
   a fresh invitation can refresh the saved address after a restart. A
@@ -3779,12 +3783,11 @@ Portable invitations:
   pinned transport. The mobile bridge returns only the public binding after
   acknowledgement.
 
-The guest's Join screen can copy a versioned public device key for the host
-operator. The Unix engine's manual serve command accepts an explicit Direct bind
-address, that expected guest key, and an existing owner-private output
-directory. It loads a strict, durable host key under the workspace runtime
-directory, publishes the code to a new owner-only file and reports the bound
-address in the readiness record. The manual listener and invitation live with
+The Unix engine's manual serve command accepts an explicit Direct bind address
+and, for an initial invitation, an existing owner-private output directory. It
+loads a strict, durable host key under the workspace runtime directory,
+publishes the code to a new owner-only file and reports the bound address in
+the readiness record. The manual listener and invitation live with
 the workspace runtime. Default options serve local clients only. Automatic
 desktop relaunch and relay use separate configuration.
 
@@ -3797,7 +3800,9 @@ Direct access management:
   snapshots.
 - An opted-in host can bind first and issue invitations later. Issuance and
   revocation are epoch-bound methods for workspace clients admitted through the
-  owner's local socket.
+  owner's local socket. Issuance carries `acknowledged`: the person sharing
+  confirmed, that time, that whoever joins can use the machine as its user.
+  The runtime refuses a request without it, as Electron's `createSecret` does.
 - Each pending invitation has an identifier scoped to the runtime epoch. A
   host-local cancellation targets it, withdraws the pending invitation and
   preserves durable grants. The identifier carries no secret. Identifiers stay

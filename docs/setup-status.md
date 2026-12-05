@@ -69,9 +69,13 @@ in Git history and the sibling checkout.
 
 - Device identities are Ed25519 keys in a strict atomic JSON store. Hello
   carries a key, name and declared client features.
-- Direct pairing uses a 120-second invitation with mutual TLS pins and a
-  secret proof. `cate-engine direct-access` manages status, invitations and
-  revocation. Managed Direct checks the peer's interface prefix.
+- Direct pairing works like Electron's join codes: the host creates a
+  single-use 120-second invitation without knowing the guest, after
+  confirming that whoever joins can use the machine as its user. The code
+  pins the runtime key; the runtime binds the device key that proves the
+  secret on its TLS connection. A wrong code consumes nothing.
+  `cate-engine direct-access` manages status, invitations and revocation.
+  Managed Direct checks the peer's interface prefix.
 - Workspace trust is a durable shared decision; missing state is
   untrusted, and first-open answers bind to the pending open.
 - Each Cate PTY gets `CATE_SOCKET` and a fresh 256-bit `CATE_TOKEN`. Only
