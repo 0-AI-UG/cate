@@ -123,7 +123,7 @@ import Vision
         try await press("Cancel")
         try await press("Stop Workspace…")
         try await press("Stop workspace")
-        let start = "Start Workspace Runtime"
+        let start = "Open Workspace"
         _ = try await desktopControl(start, role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("runtime-stopped.png"),
             emitSummary: false, until: deadline, desktop: true, expectedLabels: [])
@@ -294,7 +294,7 @@ import Vision
             until: deadline, activate: true, maximumWait: .seconds(10))
         try await waitForFolderPath(workspace.path)
         try await press("Open")
-        try await press("Keep Restricted")
+        try await press("Trust and open")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("remote-workspace.png"),
             emitSummary: false, until: deadline, desktop: true, expectedLabels: ["Files"])
         let searchFile = workspace.appendingPathComponent("restricted-name-fixture.txt")
@@ -312,7 +312,7 @@ import Vision
         try await press("Power")
         try await press("Stop Workspace…")
         try await press("Stop workspace")
-        _ = try await desktopControl("Start Workspace Runtime", role: kAXButtonRole, app: app, pid: pid,
+        _ = try await desktopControl("Open Workspace", role: kAXButtonRole, app: app, pid: pid,
             until: deadline, activate: true)
         try MacOSWindowProbe.printJSON(["promptCanceled": true, "scopedAuthentication": true,
             "cancellationStayedInPicker": true, "remoteFolderCreated": true, "remoteWorkspaceOpened": true,
@@ -2750,18 +2750,18 @@ import Vision
         let trustPath = try await desktopControl(
             destination, role: kAXStaticTextRole, app: app, pid: pid, until: deadline, maximumWait: .seconds(16)
         )
-        let trustFolder = try await desktopControl("Trust Folder", role: kAXButtonRole, app: app, pid: pid,
+        let trustFolder = try await desktopControl("Trust and open", role: kAXButtonRole, app: app, pid: pid,
                                                    until: deadline)
         guard CFEqual(trustPath.window, trustFolder.window) else {
             throw ProbeError("the external checkout did not request trust in its destination window")
         }
-        try press(trustFolder.element, until: deadline, name: "Trust Folder")
+        try press(trustFolder.element, until: deadline, name: "Trust and open")
         let externalEditor = try await desktopControl(
             "File contents", role: kAXTextAreaRole, app: app, pid: pid, until: deadline,
             expectedValue: String(decoding: changedNotes, as: UTF8.self)
         )
         guard CFEqual(externalEditor.window, trustFolder.window),
-              try unique(in: externalEditor.window, pid: pid, role: kAXButtonRole, label: "Trust Folder") == nil,
+              try unique(in: externalEditor.window, pid: pid, role: kAXButtonRole, label: "Trust and open") == nil,
               try Data(contentsOf: linkedNotes) == changedNotes,
               try Data(contentsOf: primaryNotes) == Data(primaryWorkingText.utf8),
               try Data(contentsOf: primaryIndex) == originalPrimaryIndex,

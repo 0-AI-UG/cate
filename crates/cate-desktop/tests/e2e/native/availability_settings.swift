@@ -66,13 +66,13 @@ struct AvailabilitySettingsProbe {
         try await activate(pid, until: deadline)
         let initial: String = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(8))),
                                              "the private workspace did not mount") {
-            ["Keep Restricted", "Open Workspace…"].first { control($0, pid: pid) != nil }
+            ["Trust and open", "Open Workspace…"].first { control($0, pid: pid) != nil }
         }
-        if initial == "Keep Restricted" { try await press(initial, pid: pid, until: deadline) }
+        if initial == "Trust and open" { try await press(initial, pid: pid, until: deadline) }
         try await openShare(pid, until: deadline)
         _ = try await control("Hide Share", pid: pid, until: deadline)
         do {
-            _ = try await control("Revoke", pid: pid, until: deadline)
+            _ = try await paint("Has access", pid: pid, until: deadline)
         } catch {
             let view = try await screenshot(pid).map { try readText($0) } ?? "no private window"
             throw AvailabilityProbeError("\(error): \(view)")

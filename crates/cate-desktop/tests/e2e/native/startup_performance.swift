@@ -119,7 +119,7 @@ struct StartupPerformanceProbe {
             return onScreen(pid) && contains("Open Folder…", in: app)
         }
         guard !contains("Recent workspaces", in: app),
-              !contains("Skip tour", in: app), !contains("Back to Workspaces", in: app) else {
+              !contains("Skip tour", in: app) else {
             throw StartupFailure("the startup fixture did not open a fresh workspace-free Welcome screen")
         }
         try await waitForPaintedMarker("Shared with you", pid: pid, until: deadline)

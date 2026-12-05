@@ -189,7 +189,7 @@ struct PairedWorkspaceNamingProbe {
         let pending = labelled("Pairing code", role: kAXTextFieldRole, app: app, pid: pid)
         let disabled = pending.map { attribute($0, kAXEnabledAttribute) as? Bool == false } == true
         let progress = try await waitForPaint(pid: pid, until: pendingDeadline, matching: {
-            $0.contains("connecting to the workspace runtime") || $0.contains("joining")
+            $0.contains("connecting to the workspace") || $0.contains("joining")
         })
 
         let retry = try await control("Pairing code", role: kAXTextFieldRole, app: app, pid: pid, until: deadline)
@@ -221,9 +221,9 @@ struct PairedWorkspaceNamingProbe {
     private static func verifySidebarConnection(_ app: AXUIElement, pid: Int32, local: String,
                                                 offline: String, until deadline: ContinuousClock.Instant) async throws -> [String: Any] {
         let initial: String = try await waitFor(until: deadline, "the private local workspace did not open") {
-            ["Keep Restricted", "Usage"].first { labelled($0, role: kAXButtonRole, app: app, pid: pid) != nil }
+            ["Trust and open", "Usage"].first { labelled($0, role: kAXButtonRole, app: app, pid: pid) != nil }
         }
-        if initial == "Keep Restricted" {
+        if initial == "Trust and open" {
             try press(try await control(initial, role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
         }
         _ = try await control(local, role: kAXButtonRole, app: app, pid: pid, until: deadline)
@@ -258,17 +258,17 @@ struct PairedWorkspaceNamingProbe {
             }
         }
         let connecting = try await waitForPaint(pid: pid, until: deadline, matching: {
-            $0.contains("connecting to the workspace runtime")
+            $0.contains("connecting to the workspace")
         })
         let connectingDot = labelled("Connecting", role: kAXButtonRole, app: app, pid: pid) != nil
         let openingSidebar = labelled(offline, role: kAXButtonRole, app: app, pid: pid) != nil
-        let retry = try await control("Retry", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let retry = try await control("Try again", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         let waiting = try await waitForPaint(pid: pid, until: deadline, matching: {
             $0.contains("workspace runtime did not respond in time") || $0.contains("could not reach the workspace runtime")
         })
         try press(retry, pid: pid)
         let retrying = try await waitForPaint(pid: pid, until: deadline, matching: {
-            $0.contains("connecting to the workspace runtime")
+            $0.contains("connecting to the workspace")
         })
         return [
             "connectedTreeVisible": ready,

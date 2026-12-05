@@ -21,14 +21,55 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, Styled,
     component::ActiveTheme, div, prelude::*,
 };
+use std::time::Duration;
 
 const TRUST_TITLE: &str = "Do you trust this workspace?";
 
+/// A wait shorter than this shows no card (legacy `GRACE_MS`).
+const GRACE: Duration = Duration::from_millis(400);
+
 impl WorkspacesView {
+    /// Starts the grace of a workspace that begins opening; any other screen
+    /// ends it.
+    pub(super) fn follow_opening(&mut self, next: &Screen, cx: &mut Context<Self>) {
+        if !matches!(next, Screen::Opening) {
+            self.opening_grace = None;
+            self.opening_card = false;
+            return;
+        }
+        if matches!(self.snapshot.screen, Screen::Opening) {
+            return;
+        }
+        self.opening_card = false;
+        self.opening_grace = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(GRACE).await;
+            let _ = view.update(cx, |view, cx| {
+                view.opening_card = true;
+                cx.notify();
+            });
+        }));
+    }
+
     /// The opening surface of the shown screen; None outside opening.
     pub(super) fn opening_surface(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.cate().app.clone();
         let (logo, card) = match &self.snapshot.screen {
+            // Legacy: plain waiting is the logo; a connection still not
+            // made after the grace says so.
+            Screen::Opening if self.opening_card => (
+                None,
+                Some(self.status_card(
+                    Status {
+                        title: "Opening workspace".into(),
+                        message: Some("Connecting to the workspace.".into()),
+                        lines: Vec::new(),
+                        details: None,
+                        icon: Glyph::RefreshCw,
+                        actions: Vec::new(),
+                    },
+                    cx,
+                )),
+            ),
             Screen::Starting | Screen::Opening => {
                 (Some(design::logo(32.0, theme.text_muted)), None)
             }

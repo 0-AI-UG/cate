@@ -4,8 +4,8 @@ import Foundation
 @available(macOS 14.0, *)
 extension MacOSProbeInput {
     /// A runtime at the next wire version shows what is incompatible and
-    /// Retry instead of an indefinite connecting state. Once the fixture has
-    /// replaced it with a compatible runtime, Retry opens the workspace.
+    /// Try again instead of an indefinite connecting state. Once the fixture has
+    /// replaced it with a compatible runtime, Try again opens the workspace.
     static func verifyRuntimeMismatch(pid: Int32, report: URL, runtimeCompatibility: String,
                                       appCompatibility: String, appRelease: String) async throws {
         let deadline = ContinuousClock().now.advanced(by: .seconds(62))
@@ -22,8 +22,8 @@ extension MacOSProbeInput {
                 throw ProbeError("the runtime mismatch did not show \"\(label)\"")
             }
         }
-        guard try unique(in: shown.window, pid: pid, role: kAXButtonRole, label: "Back to Workspaces") != nil else {
-            throw ProbeError("the runtime mismatch did not offer Back to Workspaces")
+        guard try unique(in: shown.window, pid: pid, role: kAXButtonRole, label: "Close Workspace") != nil else {
+            throw ProbeError("the runtime mismatch did not offer Close Workspace")
         }
         trace("the owned window named both wire versions")
         guard let windowID = ownedWindowIDs(pid: pid).first else {
@@ -32,9 +32,9 @@ extension MacOSProbeInput {
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("runtime-mismatch.png"),
                                            emitSummary: false, until: deadline, desktop: true,
                                            expectedLabels: [], windowID: windowID)
-        let retry = try await desktopControl("Retry", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let retry = try await desktopControl("Try again", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         guard CFEqual(retry.window, shown.window) else {
-            throw ProbeError("Retry was not in the window showing the runtime mismatch")
+            throw ProbeError("Try again was not in the window showing the runtime mismatch")
         }
 
         // Hand over to the fixture, which replaces the runtime and reports back.
@@ -44,8 +44,8 @@ extension MacOSProbeInput {
                                         failure: "the fixture never served a compatible runtime") {
             FileManager.default.fileExists(atPath: ready.path) ? true : nil
         }
-        let current = try await desktopControl("Retry", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try press(current.element, until: deadline, name: "Retry")
+        let current = try await desktopControl("Try again", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try press(current.element, until: deadline, name: "Try again")
 
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("runtime-retried.png"),
                                            until: deadline, desktop: true,
@@ -53,9 +53,9 @@ extension MacOSProbeInput {
                                            windowID: windowID)
         guard let window = focusedWindow(app, pid: pid), ownedWindowIDs(pid: pid) == [windowID],
               try unique(in: window, pid: pid, role: kAXStaticTextRole, label: runtimeLine) == nil,
-              try unique(in: window, pid: pid, role: kAXButtonRole, label: "Retry") == nil else {
-            throw ProbeError("Retry did not replace the runtime mismatch with the workspace")
+              try unique(in: window, pid: pid, role: kAXButtonRole, label: "Try again") == nil else {
+            throw ProbeError("Try again did not replace the runtime mismatch with the workspace")
         }
-        trace("Retry opened the workspace from the compatible runtime")
+        trace("Try again opened the workspace from the compatible runtime")
     }
 }

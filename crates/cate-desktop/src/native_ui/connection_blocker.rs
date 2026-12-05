@@ -259,12 +259,18 @@ impl WorkspacesView {
             )
             .children(status.message.map(|message| {
                 div()
+                    .id("connection-status-message")
+                    .role(Role::Label)
+                    .aria_label(message.clone())
                     .text_size(ui_px(TEXT_MD))
                     .text_color(theme.text_secondary)
                     .child(message)
             }))
-            .children(status.lines.into_iter().map(|line| {
+            .children(status.lines.into_iter().enumerate().map(|(index, line)| {
                 div()
+                    .id(("connection-status-line", index))
+                    .role(Role::Label)
+                    .aria_label(line.clone())
                     .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .child(line)

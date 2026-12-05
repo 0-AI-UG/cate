@@ -498,6 +498,10 @@ struct WorkspacesView {
     blocker_details_open: bool,
     /// The imported theme whose Remove theme was pressed once (Appearance).
     theme_removal: Option<String>,
+    /// While a workspace opens: the grace after which its status card shows
+    /// (legacy `GRACE_MS`), and whether it has passed.
+    opening_grace: Option<Task<()>>,
+    opening_card: bool,
     /// The notice whose toast the person dismissed.
     dismissed_notice: Option<String>,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
@@ -751,6 +755,8 @@ impl WorkspacesView {
             workspace_picker_open: false,
             blocker_details_open: false,
             theme_removal: None,
+            opening_grace: None,
+            opening_card: false,
             dismissed_notice: None,
             workspace_picker_trigger: Default::default(),
             machine_form: None,
@@ -813,6 +819,7 @@ impl WorkspacesView {
     }
 
     fn apply_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        self.follow_opening(&snapshot.screen, cx);
         // A workspace that opens folds the picker and its fields (legacy
         // `closeWorkspacePicker` after joining or picking).
         if matches!(

@@ -8,7 +8,7 @@ extension MacOSProbeInput {
         let deadline = start.advanced(by: .seconds(36))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        let label = "Restore Engine 0.0.0"
+        let label = "Try again"
 
         let offered = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid,
                                                until: deadline, activate: true, maximumWait: .seconds(20))
