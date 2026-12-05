@@ -128,6 +128,8 @@ pub(super) struct DockState {
     /// The agents pop-over of the toolbar's New terminal button.
     pub agent_flyout: super::toolbar::HoverIntent,
     pub agent_flyout_timer: Option<Task<()>>,
+    /// The toolbar's Keep Awake button: the runtime's request and its pop-over.
+    pub keep_awake: super::keep_awake::KeepAwakeState,
 }
 
 /// A rectangle in screen coordinates. GPUI places windows relative to their

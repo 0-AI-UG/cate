@@ -1516,6 +1516,7 @@ impl WorkspacesView {
             terminals,
             review,
             presence,
+            power,
             ..
         } = &self.snapshot.screen
         {
@@ -1523,6 +1524,7 @@ impl WorkspacesView {
                 && previous == folder
             {
                 canvas.update(cx, |canvas, cx| {
+                    canvas.update_keep_awake(power.keep_awake(), cx);
                     canvas.update_workspace(
                         document,
                         Arc::clone(terminals),
@@ -1579,6 +1581,7 @@ impl WorkspacesView {
                         presence.as_ref().map(|screen| screen.attachment),
                         cx,
                     );
+                    canvas.update_keep_awake(power.keep_awake(), cx);
                     canvas
                 });
                 self.canvas = Some((folder.clone(), canvas));

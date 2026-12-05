@@ -358,8 +358,10 @@ impl WorkspaceCanvas {
         );
         let terminal = self.terminal_spawn(editable, horizontal, cx);
         let worktrees = self.worktree_menu(editable, horizontal, cx);
-        // Legacy creation order: files, terminal, browser, review.
-        let items = [select.into_any_element(), hand.into_any_element()]
+        // Legacy creation order: files, terminal, browser, review. Keep
+        // Awake ends the horizontal bar and starts the compact column.
+        let keep_awake = self.keep_awake_button(horizontal, cx);
+        let mut items = [select.into_any_element(), hand.into_any_element()]
             .into_iter()
             .chain(worktrees)
             .chain([
@@ -371,6 +373,11 @@ impl WorkspaceCanvas {
                 review,
             ])
             .collect::<Vec<_>>();
+        if horizontal {
+            items.extend([divider().into_any_element(), keep_awake]);
+        } else {
+            items.splice(0..0, [keep_awake, divider().into_any_element()]);
+        }
         let card = self
             .card(cx)
             .id("workspace-canvas-toolbar")

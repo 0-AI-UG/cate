@@ -51,6 +51,7 @@ mod dropped_files;
 mod editor_close;
 mod editor_panel;
 mod grid;
+mod keep_awake;
 mod layout_history;
 mod menu_commands;
 mod node_dock;
