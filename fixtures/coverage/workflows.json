@@ -45762,8 +45762,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/legacy_workspace_canvas.rs",
-          "test": "a_pan_keeps_the_trailing_node_mounted_until_settling",
-          "gap": "canvas-pan-retires-the-trailing-node-before-settling"
+          "test": "a_pan_keeps_the_trailing_node_mounted_until_settling"
         }
       ],
       "targets": [
