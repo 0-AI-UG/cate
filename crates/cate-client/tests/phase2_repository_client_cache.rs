@@ -124,7 +124,9 @@ fn older_repository_reads_cannot_replace_the_newer_inventory_or_diff() {
     let selected = changed("current.txt");
     assert!(review.complete_changed_files(current_inventory, vec![selected.clone()]));
     assert!(!review.complete_changed_files(old_inventory, vec![changed("obsolete.txt")]));
+    assert!(!review.request_failed(old_inventory));
     assert_eq!(review.files(), [selected.clone()]);
+    assert!(review.inventory_ready());
 
     assert!(review.expand(&selected.path));
     let old_diff = next_diff(&mut review, &selected.path);
@@ -133,6 +135,7 @@ fn older_repository_reads_cannot_replace_the_newer_inventory_or_diff() {
     let current = patch("current");
     assert!(review.complete_diff(new_diff, current.clone()));
     assert!(!review.complete_diff(old_diff, patch("obsolete")));
+    assert!(!review.request_failed(old_diff));
     assert_eq!(review.diff(&selected.path), Some(&current));
 }
 
@@ -147,6 +150,8 @@ fn unversioned_inventory_retry_preserves_the_last_success_across_a_read_failure(
     assert!(review.invalidate_working_comparison(true));
     let retry = inventory(&mut review);
     assert_eq!(review.files(), [original.clone()]);
+    assert!(!review.set_comparison(Comparison::Working));
+    assert!(review.take_request().is_none());
     assert!(review.request_failed(retry));
     assert_eq!(review.files(), [original.clone()]);
     assert!(!review.inventory_ready());
@@ -155,7 +160,9 @@ fn unversioned_inventory_retry_preserves_the_last_success_across_a_read_failure(
     assert!(review.set_comparison(Comparison::Working));
     let current = inventory(&mut review);
     let results = vec![original, changed("fresh.txt")];
+    assert_ne!(current, retry);
     assert!(review.complete_changed_files(current, results.clone()));
+    assert!(!review.request_failed(retry));
     assert!(review.inventory_ready());
     assert_eq!(review.files(), results);
 }
@@ -176,6 +183,8 @@ fn repository_diff_cache_evicts_old_results_under_capacity_without_dropping_the_
     let request = next_diff(&mut review, visible);
     assert!(review.complete_diff(request, pinned.clone()));
 
+    let revisited = &rows[1].path;
+    let revisited_patch = patch("row 1");
     for (index, row) in rows.iter().enumerate().skip(1) {
         assert!(review.expand(&row.path));
         let request = next_diff(&mut review, &row.path);
@@ -186,8 +195,18 @@ fn repository_diff_cache_evicts_old_results_under_capacity_without_dropping_the_
         };
         assert!(review.complete_diff(request, patch(&text)));
         assert!(review.collapse(&row.path));
+        if index == 15 {
+            assert!(review.expand(revisited));
+            assert_eq!(review.diff(revisited), Some(&revisited_patch));
+            assert!(review.take_request().is_none());
+            assert!(review.collapse(revisited));
+        }
     }
     assert_eq!(review.diff(visible), Some(&pinned));
+    assert!(review.expand(revisited));
+    assert_eq!(review.diff(revisited), Some(&revisited_patch));
+    assert!(review.take_request().is_none());
+    assert!(review.collapse(revisited));
 
     let newest = &rows.last().unwrap().path;
     assert!(review.expand(newest));
@@ -195,7 +214,7 @@ fn repository_diff_cache_evicts_old_results_under_capacity_without_dropping_the_
     assert!(review.take_request().is_none());
     assert!(review.collapse(newest));
 
-    let oldest_collapsed = &rows[1].path;
+    let oldest_collapsed = &rows[2].path;
     assert!(review.expand(oldest_collapsed));
     assert!(review.diff(oldest_collapsed).is_none());
     let request = next_diff(&mut review, oldest_collapsed);
