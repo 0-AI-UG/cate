@@ -62,6 +62,19 @@ impl EditorWatch {
         self.watch.take().is_some()
     }
 
+    /// Ends the watch and cancels its poll now: its view is gone.
+    pub fn cancel(&mut self) {
+        self.stop();
+        if let Some(pending) = self.pending.take() {
+            self.cancel = Some(pending.id);
+        }
+    }
+
+    /// No poll is pending or still to be cancelled.
+    pub fn idle(&self) -> bool {
+        self.pending.is_none() && self.cancel.is_none()
+    }
+
     pub fn take_update(&mut self) -> Option<EditorWatchUpdate> {
         self.update.take()
     }

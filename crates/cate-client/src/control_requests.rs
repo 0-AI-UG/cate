@@ -1,7 +1,8 @@
 use cate_protocol::Message;
 use std::{collections::BTreeMap, io};
 
-const MAX_PENDING: usize = 32;
+/// Requests one connection keeps in flight; the runtime admits as many.
+pub const MAX_PENDING_REQUESTS: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestOrigin<Owner> {
     pub owner: Owner,
@@ -34,14 +35,14 @@ impl<Owner> Default for ControlRequests<Owner> {
 }
 impl<Owner: Copy + Eq> ControlRequests<Owner> {
     pub fn available(&self) -> usize {
-        MAX_PENDING - self.pending.len()
+        MAX_PENDING_REQUESTS - self.pending.len()
     }
     pub fn outbound(&mut self, owner: Owner, message: Message) -> io::Result<Option<Message>> {
         match message {
             Message::Request { id, method, params } => {
                 let origin = RequestOrigin { owner, id };
                 if id == 0
-                    || self.pending.len() >= MAX_PENDING
+                    || self.pending.len() >= MAX_PENDING_REQUESTS
                     || self
                         .pending
                         .values()
@@ -195,7 +196,7 @@ mod tests {
                 .unwrap(),
         );
         assert!(requests.response(queued).is_err());
-        for id in 2..=MAX_PENDING as u64 + 1 {
+        for id in 2..=MAX_PENDING_REQUESTS as u64 + 1 {
             requests
                 .outbound(RequestOwner::Document, request(id))
                 .unwrap();

@@ -15,7 +15,7 @@ mod control_requests;
 pub use bookmark_connection::{
     BookmarkChange, BookmarkConnection, BookmarkFailure, BrowserDataFailure,
 };
-pub use control_requests::{ControlRequests, RequestOrigin};
+pub use control_requests::{ControlRequests, MAX_PENDING_REQUESTS, RequestOrigin};
 mod download_connection;
 pub use download_connection::{
     BrowserDownloadPayload, BrowserDownloadTransfer, DownloadConnection,
