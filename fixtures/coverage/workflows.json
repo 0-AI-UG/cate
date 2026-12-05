@@ -8446,8 +8446,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "legacy_cli_socket_reads_terminal_lines_by_panel_prefix",
-          "gap": "cli-socket-terminal-read-command"
+          "test": "legacy_cli_socket_reads_terminal_lines_by_panel_prefix"
         },
         {
           "source": {
@@ -8455,8 +8454,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "legacy_cli_socket_reports_the_terminal_read_method_and_policy_denial",
-          "gap": "cli-socket-terminal-read-denial"
+          "test": "legacy_cli_socket_reports_the_terminal_read_method_and_policy_denial"
         },
         {
           "source": {
@@ -32848,21 +32846,29 @@
         },
         {
           "source": {
+            "line": 13,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/tests/phase4_browser_observation_cache.rs",
+          "test": "a_browser_baseline_preserves_detached_diff_text_and_live_element_authority"
+        },
+        {
+          "source": {
             "line": 26,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
-          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
-          "gap": "browser-native-semantic-observation-actionability"
+          "path": "crates/cate-desktop/tests/phase4_browser_observation_cache.rs",
+          "test": "browser_baselines_evict_unused_entries_by_byte_budget",
+          "gap": "browser-observation-byte-budget-and-recency"
         },
         {
           "source": {
             "line": 41,
             "column": 1
           },
-          "path": "crates/cate-desktop/tests/phase2_browser_semantic_native.rs",
-          "test": "mounted_browser_preserves_observed_state_and_checks_semantic_input",
-          "gap": "browser-native-semantic-observation-actionability"
+          "path": "crates/cate-desktop/tests/phase4_browser_observation_cache.rs",
+          "test": "an_oversized_browser_observation_is_rejected_without_discarding_an_earlier_baseline",
+          "gap": "browser-observation-oversized-baseline"
         }
       ],
       "targets": [
@@ -40638,11 +40644,29 @@
         },
         {
           "source": {
+            "line": 40,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+          "test": "the_exact_changelog_release_supplies_its_summary_to_whats_new",
+          "gap": "legacy-changelog-release-summary"
+        },
+        {
+          "source": {
             "line": 71,
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
           "test": "finding_a_release_requires_the_exact_version_after_an_optional_v"
+        },
+        {
+          "source": {
+            "line": 71,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_whats_new.rs",
+          "test": "the_exact_changelog_release_supplies_its_summary_to_whats_new",
+          "gap": "legacy-changelog-release-summary"
         },
         {
           "source": {

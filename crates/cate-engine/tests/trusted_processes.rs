@@ -12610,7 +12610,6 @@ fn cli_socket_resolves_the_requested_terminal_and_reports_the_live_read_policy()
 }
 
 #[test]
-#[ignore = "gap: cli-socket-terminal-read-command"]
 fn legacy_cli_socket_reads_terminal_lines_by_panel_prefix() {
     run(async {
         let (allowed, _, _) =
@@ -12627,7 +12626,6 @@ fn legacy_cli_socket_reads_terminal_lines_by_panel_prefix() {
 }
 
 #[test]
-#[ignore = "gap: cli-socket-terminal-read-denial"]
 fn legacy_cli_socket_reports_the_terminal_read_method_and_policy_denial() {
     run(async {
         let (_, denied, _) =
