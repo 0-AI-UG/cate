@@ -140,6 +140,16 @@ available in Git history and the sibling checkout.
   `toolbar`, `inWorktree`, `opens` or `onPullRequest` from the
   definitions; the recovery conflict has no discard action.
 
+- Agents lane C round 5 (2026-12-05, protocol 233 and 236). Settings ›
+  Providers reads Codex approvals for the workspace and refreshes them
+  (ac7565ed). Permission alerts name what the agent asks, and a denied turn
+  raises no second alert (e0b75ed2). Patch steps name the files they touch
+  (ea09f4fc). Codex and Cursor transcripts are found by session ID, and
+  Cursor chat titles are read (cebf3db2, 1b5c7191). Git patches, Codex
+  diffs, Claude writes with no before image (8ad238c9, 1880e6eb), Kiro and
+  Cursor prompt context (63617a9f) and Pi compaction usage (c3da83c1) are
+  recorded or printed like legacy.
+
 - Agents lane C round 4 (2026-12-04, no protocol change). A queue head
   whose agent stops being ready before any byte is pasted waits again in
   its place instead of failing (4234725a, legacy prompts). The chat lets a
