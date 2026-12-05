@@ -136,6 +136,13 @@ available in Git history and the sibling checkout.
   lists, palette "New Terminal in <checkout>" rows (9177be48); the main
   window frame is clamped onto a display (ba3d6b7f). Tests: macos_updates,
   app_updates, workspace_power, palette, window_geometry.
+- App shell lane A round 4 (2026-12-05). What's New follows legacy launch
+  rules and keeps `####` groups; "Folder Not Found" and "Already Open"
+  connection cards; malformed history rows are skipped; device state keeps
+  `sidebarTreeCollapsed` (617babe9). Sidebar keep-awake button with
+  countdown, Delete/Backspace closes selected sidebar rows, detached
+  windows open whole on their display (2c09696d). Tests: whats_new,
+  connection_problem, workspace_history, ui_state, workspace_power, detached.
 
 - Settings lane B round 6 (2026-12-04, protocol compatibility 231). A
   corrupt or unreadable `workspace-settings.json` fails closed: it moves
