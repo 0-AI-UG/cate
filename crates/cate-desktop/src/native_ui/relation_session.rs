@@ -97,11 +97,21 @@ impl RelationWrites {
                 return Err("Choose two panels on different nodes in this canvas.");
             }
             // A pair shares one connection: connecting it again from either
-            // end updates that relation in place.
-            if let Some(relation) = &change.replacement
+            // end keeps that relation and only takes the new sides.
+            if let Some(relation) = &mut change.replacement
                 && let Some((id, existing)) =
                     document.relation_between(&relation.from, &relation.to)
             {
+                let (from_side, to_side) = if existing.from == relation.from {
+                    (relation.from_side, relation.to_side)
+                } else {
+                    (relation.to_side, relation.from_side)
+                };
+                *relation = Relation {
+                    from_side,
+                    to_side,
+                    ..existing.clone()
+                };
                 change.id = id.clone();
                 change.expected = Some(existing.clone());
             }

@@ -9,6 +9,7 @@
 
 use super::WorkspaceCanvas;
 use crate::native_ui::design::{ActiveCateTheme, metrics::ROW_HEIGHT};
+use cate_desktop::facing_side;
 use cate_model::{NodeId, PanelId};
 use gpui_kit::{
     AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, Pixels, Point, Render, Role,
@@ -125,7 +126,12 @@ impl WorkspaceCanvas {
         let Some(target) = self.node_menu_panel(node) else {
             return;
         };
-        self.connect_panels(grip.panel.clone(), target);
+        // The connection leaves and enters through the facing sides.
+        let rect = |node| self.canvas()?.nodes.get(node).map(|node| node.rect);
+        let sides = rect(&grip.node)
+            .zip(rect(node))
+            .map(|(from, to)| (facing_side(from, to), facing_side(to, from)));
+        self.connect_panels(grip.panel.clone(), target, sides);
         cx.notify();
     }
 

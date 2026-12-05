@@ -187,17 +187,23 @@ impl WorkspaceCanvas {
         targets
     }
 
-    /// Connects `from` to `to`. A pair shares one connection, so a pair
-    /// already connected either way is updated instead.
-    pub(super) fn connect_panels(&mut self, from: PanelId, to: PanelId) {
+    /// Connects `from` to `to`, through `sides` when a drop chose them. A
+    /// pair shares one connection, so a pair already connected either way
+    /// is updated instead.
+    pub(super) fn connect_panels(
+        &mut self,
+        from: PanelId,
+        to: PanelId,
+        sides: Option<(cate_model::Side, cate_model::Side)>,
+    ) {
         let Some(id) = new_relation_id() else {
             return;
         };
         let relation = Relation {
             from,
             to,
-            from_side: None,
-            to_side: None,
+            from_side: sides.map(|(from, _)| from),
+            to_side: sides.map(|(_, to)| to),
             waypoint: None,
         };
         self.send_relation_change(id, None, Some(relation));
@@ -313,7 +319,7 @@ impl WorkspaceCanvas {
                         view.dock_state.connection_menu = None;
                         match &pick {
                             ConnectionPick::Connect(from, to) => {
-                                view.connect_panels(from.clone(), to.clone())
+                                view.connect_panels(from.clone(), to.clone(), None)
                             }
                             ConnectionPick::Remove(id) => view.remove_connection(id),
                             ConnectionPick::None => {}
