@@ -92,14 +92,6 @@
         },
         {
           "source": {
-            "line": 64,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
-          "test": "hooks_off_warns_only_for_a_silent_agent_with_hooks_off"
-        },
-        {
-          "source": {
             "line": 72,
             "column": 1
           },
@@ -2284,7 +2276,7 @@
     {
       "id": "e2e/dock-rules.spec.ts",
       "source_sha256": "7308ef4c6350b98dde02e02f9e7fb807ec531c34081802da46a4f022c78ef99b",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-desktop native Canvas",
       "suite": "native desktop",
       "scenarios": [
@@ -2295,14 +2287,6 @@
           },
           "path": "crates/cate-model/tests/phase2_desktop_dock_scenarios.rs",
           "test": "the_same_panel_moves_from_the_window_dock_to_canvas_and_back"
-        },
-        {
-          "source": {
-            "line": 130,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/window_dock/phase2_desktop_dock_projection.rs",
-          "test": "maximizing_a_split_canvas_node_keeps_both_leaves_and_restores_its_original_frame"
         },
         {
           "source": {
@@ -3378,8 +3362,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase4_nested_workspaces.rs",
-          "test": "an_inner_workspace_explains_the_active_parent_and_stays_listed_when_switching_back",
-          "gap": "nested-workspace-inner-entry-and-switch"
+          "test": "an_inner_workspace_explains_the_active_parent_and_stays_listed_when_switching_back"
         },
         {
           "source": {
@@ -3387,8 +3370,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase4_nested_workspaces.rs",
-          "test": "an_enclosing_workspace_can_be_closed_without_removing_the_active_child",
-          "gap": "nested-workspace-enclosing-entry-and-close"
+          "test": "an_enclosing_workspace_can_be_closed_without_removing_the_active_child"
         }
       ],
       "targets": [],
@@ -23794,75 +23776,10 @@
     {
       "id": "src/services/agents/contract/steps.test.ts",
       "source_sha256": "3e0e87e96ea800e189f72e2f0df90d03a8f11031ceb0e74b20748ed3d892602b",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-desktop",
       "suite": "unit",
-      "scenarios": [
-        {
-          "source": {
-            "line": 21,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
-          "test": "legacy_steps_follow_their_turns_and_the_replies_they_precede"
-        },
-        {
-          "source": {
-            "line": 29,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
-          "test": "legacy_steps_follow_their_turns_and_the_replies_they_precede"
-        },
-        {
-          "source": {
-            "line": 37,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
-          "test": "legacy_steps_follow_their_turns_and_the_replies_they_precede"
-        },
-        {
-          "source": {
-            "line": 42,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
-          "test": "legacy_earlier_steps_only_show_for_answered_turns_outside_recorded_precision"
-        },
-        {
-          "source": {
-            "line": 50,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
-          "test": "legacy_earlier_steps_only_show_for_answered_turns_outside_recorded_precision"
-        },
-        {
-          "source": {
-            "line": 56,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
-          "test": "legacy_minute_dated_and_undated_prompts_keep_their_turn_steps"
-        },
-        {
-          "source": {
-            "line": 63,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
-          "test": "legacy_earlier_steps_only_show_for_answered_turns_outside_recorded_precision"
-        },
-        {
-          "source": {
-            "line": 67,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_steps/legacy_contract_tests.rs",
-          "test": "legacy_minute_dated_and_undated_prompts_keep_their_turn_steps"
-        }
-      ],
+      "scenarios": [],
       "targets": [
         "macOS"
       ],
@@ -27920,14 +27837,6 @@
         },
         {
           "source": {
-            "line": 61,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_keeps_receiver_unset_without_an_outgoing_relation"
-        },
-        {
-          "source": {
             "line": 66,
             "column": 3
           },
@@ -31515,22 +31424,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_agent_setup_settings.rs",
           "test": "enabling_hooks_for_an_installed_provider_is_applied_to_the_next_workspace_pty"
-        },
-        {
-          "source": {
-            "line": 471,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
-          "test": "hooks_off_warns_only_for_a_silent_agent_with_hooks_off"
-        },
-        {
-          "source": {
-            "line": 480,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
-          "test": "hooks_off_warns_only_for_a_silent_agent_with_hooks_off"
         },
         {
           "source": {
@@ -42139,8 +42032,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
-          "test": "device_settings_are_still_available_after_leaving_a_workspace",
-          "gap": "settings-welcome-device-pages"
+          "test": "device_settings_are_still_available_after_leaving_a_workspace"
         },
         {
           "source": {
@@ -42181,8 +42073,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
-          "test": "device_settings_are_still_available_after_leaving_a_workspace",
-          "gap": "settings-welcome-device-pages"
+          "test": "device_settings_are_still_available_after_leaving_a_workspace"
         },
         {
           "source": {
@@ -42559,14 +42450,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "a_fresh_device_with_no_workspaces_publishes_empty_welcome_history"
-        },
-        {
-          "source": {
-            "line": 154,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_palette.rs",
-          "test": "shell_lists_each_available_workspace_view_and_keeps_skills_under_settings"
         },
         {
           "source": {
@@ -44839,84 +44722,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
           "test": "a_declared_connection_disappears_off_canvas_and_returns_with_the_drag_preview"
-        },
-        {
-          "source": {
-            "line": 219,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
-          "test": "a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direction"
-        },
-        {
-          "source": {
-            "line": 237,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
-          "test": "a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direction"
-        },
-        {
-          "source": {
-            "line": 247,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/worker/phase2_canvas_connection_layer.rs",
-          "test": "a_relation_waypoint_edit_is_undoable_without_losing_its_label_or_direction"
-        },
-        {
-          "source": {
-            "line": 130,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/relations.rs",
-          "test": "a_browser_to_terminal_context_relation_labels_its_findings",
-          "gap": "canvas-browser-relation-findings-label"
-        },
-        {
-          "source": {
-            "line": 266,
-            "column": 3
-          },
-          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
-          "test": "mounted_relation_editor_renames_reuses_and_removes_private_saved_labels",
-          "gap": "canvas-relation-saved-label-library"
-        },
-        {
-          "source": {
-            "line": 205,
-            "column": 3
-          },
-          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
-          "test": "a_mounted_relation_menu_receives_hits_above_the_browser_and_leaves_its_chip_in_place",
-          "gap": "canvas-relation-native-browser-menu-layer"
-        },
-        {
-          "source": {
-            "line": 175,
-            "column": 3
-          },
-          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
-          "test": "mounted_relation_flow_retains_sender_color_and_distinguishes_terminal_roots",
-          "gap": "canvas-relation-distinct-terminal-flow-colors"
-        },
-        {
-          "source": {
-            "line": 164,
-            "column": 3
-          },
-          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
-          "test": "mounting_a_workspace_with_relations_disabled_hides_its_declared_relation_chips",
-          "gap": "canvas-disabled-workspace-relation-chips"
-        },
-        {
-          "source": {
-            "line": 114,
-            "column": 3
-          },
-          "path": "xtask/tests/phase4_canvas_connection_layer.rs",
-          "test": "disabling_source_prompt_context_dims_the_mounted_curve_and_chip_until_restored",
-          "gap": "canvas-terminal-context-mode-dims-mounted-relation"
         }
       ],
       "targets": [
@@ -49337,14 +49142,6 @@
             "line": 176,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/browser_session/open_page_test.rs",
-          "test": "browser_library_opens_displayed_entries_after_runtime_confirmation"
-        },
-        {
-          "source": {
-            "line": 176,
-            "column": 3
-          },
           "path": "xtask/src/native_window.rs",
           "test": "verify_browser_library"
         },
@@ -49866,22 +49663,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/editor_session.rs",
           "test": "save_as_only_requests_parent_creation_for_explicit_action"
-        },
-        {
-          "source": {
-            "line": 240,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
-          "test": "recovered_draft_copy_uses_the_retained_buffer_and_an_explicit_destination"
-        },
-        {
-          "source": {
-            "line": 258,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/editor_session/tests/phase2_desktop_panels_editor_save.rs",
-          "test": "recovered_draft_copy_uses_the_retained_buffer_and_an_explicit_destination"
         },
         {
           "source": {
@@ -51208,14 +50989,6 @@
             "line": 329,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/review.rs",
-          "test": "captured_pull_request_groups_commits_and_explicit_unknown_edits"
-        },
-        {
-          "source": {
-            "line": 329,
-            "column": 1
-          },
           "path": "xtask/src/native_window.rs",
           "test": "verify_review"
         },
@@ -51675,14 +51448,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
           "test": "desktop_fresh_workspace_terminal_auto_starts_and_accepts_input"
-        },
-        {
-          "source": {
-            "line": 218,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/terminal_session/continuation_test.rs",
-          "test": "desktop_terminal_view_continues_the_observed_exit_into_a_real_shell"
         },
         {
           "source": {
@@ -53691,10 +53456,6 @@
         }
       ],
       "foundation_tests": [
-        {
-          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
-          "test": "hooks_off_warns_only_for_a_silent_agent_with_hooks_off"
-        },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
           "test": "panel_agent_follows_only_the_current_terminal"
@@ -58322,22 +58083,6 @@
         },
         {
           "source": {
-            "line": 54,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/shell.rs",
-          "test": "skill_catalog_closes_before_skill_sources_or_when_dismissing_settings"
-        },
-        {
-          "source": {
-            "line": 63,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/shell.rs",
-          "test": "skill_catalog_closes_before_skill_sources_or_when_dismissing_settings"
-        },
-        {
-          "source": {
             "line": 89,
             "column": 1
           },
@@ -59946,14 +59691,6 @@
       "owner": "cate-mobile and iOS Canvas relation geometry",
       "suite": null,
       "scenarios": [
-        {
-          "source": {
-            "line": 30,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/tests/phase2_mobile_canvas_relations.rs",
-          "test": "the_desktop_projection_draws_the_confirmed_labeled_relation_for_colocated_nodes"
-        },
         {
           "source": {
             "line": 41,
@@ -62915,7 +62652,7 @@
     {
       "id": "src/workspace/document/contract/apply.test.ts",
       "source_sha256": "ff3cc2a6fc67f97b86c7cc896847b6cf0e55935c0dfd5a3ad37f30f1db685f52",
-      "status": "covered",
+      "status": "pending",
       "owner": "cate-model",
       "suite": "integration",
       "scenarios": [
@@ -63182,14 +62919,6 @@
           },
           "path": "crates/cate-model/tests/document.rs",
           "test": "close_window_guards_all_contents_including_canvas_children_and_prunes_edges"
-        },
-        {
-          "source": {
-            "line": 330,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "document_relations_have_one_id_per_ordered_pair_and_allow_updates"
         },
         {
           "source": {
@@ -63665,10 +63394,6 @@
         {
           "path": "crates/cate-model/tests/document.rs",
           "test": "invalid_split_resizes_roll_back_before_resource_guards"
-        },
-        {
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "document_relations_reject_cycles_and_preserve_the_confirmed_graph"
         }
       ]
     },
@@ -68526,35 +68251,11 @@
         },
         {
           "source": {
-            "line": 31,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "choosing_the_same_relation_pair_again_changes_its_meaning_in_place"
-        },
-        {
-          "source": {
-            "line": 45,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "an_exact_relation_can_change_meaning_and_be_removed_without_touching_endpoints"
-        },
-        {
-          "source": {
             "line": 45,
             "column": 3
           },
           "path": "crates/cate-model/tests/phase2_desktop_relation_context.rs",
           "test": "an_attached_terminal_persists_each_explicit_relation_context_mode"
-        },
-        {
-          "source": {
-            "line": 56,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "a_relation_chain_accepts_a_shortcut_and_refuses_each_return_edge"
         },
         {
           "source": {
@@ -68564,22 +68265,6 @@
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
           "test": "canvas_and_surface_cannot_be_either_endpoint_of_a_relation",
           "gap": "relation-graph-ineligible-endpoints"
-        },
-        {
-          "source": {
-            "line": 79,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "a_custom_relation_label_trims_padding_and_refuses_a_blank_or_retired_target"
-        },
-        {
-          "source": {
-            "line": 88,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/settings.rs",
-          "test": "saved_relation_labels_preserve_order_and_case_in_the_device_setting"
         },
         {
           "source": {
@@ -68659,16 +68344,7 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "document_relations_have_one_id_per_ordered_pair_and_allow_updates"
-        },
-        {
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "custom_relation_label_edits_preserve_kind_and_endpoints"
-        }
-      ]
+      "foundation_tests": []
     },
     {
       "id": "src/workspace/relations/contract/graph.test.ts",
@@ -68677,14 +68353,6 @@
       "owner": "cate-model",
       "suite": "unit",
       "scenarios": [
-        {
-          "source": {
-            "line": 111,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/document.rs",
-          "test": "document_relations_reject_cycles_and_preserve_the_confirmed_graph"
-        },
         {
           "source": {
             "line": 120,
@@ -68700,61 +68368,7 @@
             "column": 3
           },
           "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "relation_validation_reports_a_gone_panel_separately_from_a_cycle",
-          "gap": "relation-graph-missing-endpoint-diagnostic"
-        },
-        {
-          "source": {
-            "line": 120,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
           "test": "self_and_missing_relation_endpoints_leave_the_graph_unchanged"
-        },
-        {
-          "source": {
-            "line": 90,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_renders_the_exact_compact_labeled_browser_route",
-          "gap": "native-prompt-relation-context-missing"
-        },
-        {
-          "source": {
-            "line": 20,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_sends_context_without_crossing_the_next_terminal",
-          "gap": "native-prompt-relation-context-missing"
-        },
-        {
-          "source": {
-            "line": 176,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_sends_context_without_crossing_the_next_terminal",
-          "gap": "native-prompt-relation-context-missing"
-        },
-        {
-          "source": {
-            "line": 47,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_shortens_browser_and_terminal_references",
-          "gap": "native-prompt-relation-context-missing"
-        },
-        {
-          "source": {
-            "line": 77,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_includes_the_custom_connection_wording",
-          "gap": "native-prompt-relation-context-missing"
         },
         {
           "source": {
@@ -68763,22 +68377,6 @@
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
           "test": "a_connected_browser_is_not_an_agent_prompt_target"
-        },
-        {
-          "source": {
-            "line": 138,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "each_native_panel_pair_can_keep_each_explicit_relation_kind"
-        },
-        {
-          "source": {
-            "line": 157,
-            "column": 3
-          },
-          "path": "crates/cate-model/tests/legacy_workspace_relations.rs",
-          "test": "legacy_pair_specific_wording_round_trips_when_explicitly_declared"
         },
         {
           "source": {
@@ -68795,15 +68393,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/relation_session/phase4_legacy_relation_edits.rs",
           "test": "relation_roles_exclude_canvas_and_surface_panel_types"
-        },
-        {
-          "source": {
-            "line": 157,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/relations.rs",
-          "test": "a_browser_to_terminal_context_relation_labels_its_findings",
-          "gap": "canvas-browser-relation-findings-label"
         }
       ],
       "targets": [
