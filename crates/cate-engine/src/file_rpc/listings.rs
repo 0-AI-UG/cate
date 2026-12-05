@@ -21,7 +21,7 @@ use tokio::sync::watch;
 const MAX_FENCED_LISTINGS: usize = 2 * rpc::MAX_FILE_VIEWS;
 
 /// The connection's directory listings: up to `MAX_FILE_VIEWS` live at once,
-/// each with its own cursor, cached page and watch.
+/// each with its own cursor, cached page, observed entries and watch.
 pub(super) struct Listings {
     open: AtomicBool,
     registry: Mutex<Registry>,
@@ -41,6 +41,7 @@ struct Listing {
 struct State {
     cursor: Option<DirectoryListing>,
     last: Option<(rpc::FileListRequest, rpc::FileListPage)>,
+    /// The entries of every page listed so far (at most `MAX_DIRECTORY_PAGES`).
     observed_entries: BTreeMap<rpc::FilePath, (DirectoryEntryKind, (u64, u64))>,
     watch: Option<ListingWatch>,
 }
@@ -382,6 +383,15 @@ impl Listings {
                     false,
                 );
             }
+            if page.page >= rpc::MAX_DIRECTORY_PAGES {
+                return (
+                    error(
+                        RpcErrorCode::ResourceExhausted,
+                        "directory listing reached its page limit",
+                    ),
+                    false,
+                );
+            }
             page_number = match page.page.checked_add(1) {
                 Some(page) => page,
                 None => {
@@ -467,11 +477,11 @@ impl Listings {
             });
             state.cursor = candidate;
         }
-        if page.complete {
+        if page.complete || page.page >= rpc::MAX_DIRECTORY_PAGES {
             state.cursor = None;
         }
         state.last = Some((request, page));
-        state.observed_entries = observed_entries;
+        state.observed_entries.extend(observed_entries);
         (reply, false)
     }
     pub(super) fn close_listing(&self, request: rpc::FileListingId) -> Reply {
@@ -908,6 +918,60 @@ mod tests {
         assert!(matches!(
             open(rpc::MAX_FILE_VIEWS as u64 + 2, "left"),
             Reply::Error(ref failure) if failure.code == RpcErrorCode::ResourceExhausted
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_listing_keeps_every_listed_page_and_stops_at_its_page_limit() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        fs::create_dir(&root).unwrap();
+        let limit = rpc::MAX_DIRECTORY_PAGES as usize * rpc::MAX_DIRECTORY_ENTRIES;
+        for index in 0..=limit {
+            fs::write(root.join(format!("entry-{index:05}")), []).unwrap();
+        }
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let owner = FileOwner::open(
+            Arc::new(config.acquire_local_endpoint().unwrap()),
+            crate::TextBufferOptions::default(),
+        )
+        .await
+        .unwrap();
+        let state = Listings::new();
+        let list = |after| {
+            let reply = state.list(
+                &owner,
+                rpc::FileListRequest {
+                    listing: 1,
+                    path: rpc::FilePath::Utf8(".".into()),
+                    after,
+                },
+            );
+            match reply {
+                Reply::Ok(value) => Ok(serde_json::from_value::<rpc::FileListPage>(value).unwrap()),
+                Reply::Error(failure) => Err(failure.code),
+            }
+        };
+        let first = list(None).unwrap();
+        let early = first.entries[0].name.clone();
+        let mut last = first;
+        while !last.complete && last.page < rpc::MAX_DIRECTORY_PAGES {
+            last = list(Some(last.page)).unwrap();
+        }
+        assert_eq!(last.page, rpc::MAX_DIRECTORY_PAGES);
+        assert!(!last.complete, "one entry lies past the limit");
+        assert_eq!(list(Some(last.page)), Err(RpcErrorCode::ResourceExhausted));
+        let root_path = rpc::FilePath::Utf8(".".into());
+        let observed = |page| rpc::FileSourcePage { listing: 1, page };
+        // The last page vouches for an entry first listed on page one.
+        assert!(
+            state
+                .relocation_source(&root_path, &early, observed(last.page), false)
+                .is_ok()
+        );
+        assert!(matches!(
+            state.relocation_source(&root_path, &early, observed(1), false),
+            Err(Reply::Error(ref failure)) if failure.code == RpcErrorCode::Conflict
         ));
     }
 }
