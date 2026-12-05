@@ -71,6 +71,9 @@ pub(super) struct RepositorySession {
     create_intent: Option<CreateWorktreeRequest>,
     pull_request_intent: Option<CheckoutPullRequestRequest>,
     terminal_opening: Option<(LocalEditId, WorktreeTerminal)>,
+    /// The last primary review a person closed, shown again on reopen while
+    /// its inventory and expanded diffs refresh.
+    warm: Option<Arc<RepositorySnapshot>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -162,13 +165,17 @@ impl RepositorySession {
         if self.connection != connection || self.epoch != epoch {
             self.connection = connection;
             self.epoch = epoch;
-            self.close();
+            self.retire();
         }
         self.reconcile_commit_view();
     }
 
     pub fn open(&mut self) {
         if matches!(self.screen, RepositoryScreen::Closed) {
+            if let Some(warm) = self.warm.take() {
+                self.reopen_warm(warm);
+                return;
+            }
             let snapshot = RepositorySnapshot::default();
             self.pending = self.review.set_comparison(snapshot.comparison.clone());
             self.screen = RepositoryScreen::Open(Arc::new(snapshot));
@@ -177,21 +184,79 @@ impl RepositorySession {
 
     pub fn open_focused(&mut self, path: FilePath) {
         if matches!(self.screen, RepositoryScreen::Closed) {
-            self.open();
-            self.compare_combined();
             // Files preserves native bytes even when they are UTF-8. Git
             // summaries use UTF-8 for those same paths.
-            self.requested_file = Some(match path {
+            let path = match path {
                 FilePath::UnixBytes(bytes) => match String::from_utf8(bytes) {
                     Ok(path) => FilePath::Utf8(path),
                     Err(error) => FilePath::UnixBytes(error.into_bytes()),
                 },
                 path => path,
-            });
+            };
+            if let Some(warm) = self.warm.take() {
+                if warm.files.iter().any(|file| file.path == path) {
+                    self.reopen_warm(warm);
+                    self.selected_path = Some(path.clone());
+                    self.review.expand(&path);
+                    return;
+                }
+                self.review.clear();
+                self.selected_path = None;
+            }
+            self.open();
+            self.compare_combined();
+            self.requested_file = Some(path);
         }
     }
 
+    /// Close the view. A loaded primary review stays warm, so reopening shows
+    /// its rows and expanded diffs while background checks refresh them.
     pub fn close(&mut self) {
+        let warm = match &self.screen {
+            RepositoryScreen::Open(snapshot)
+                if self.epoch.is_some()
+                    && snapshot.inventory_ready
+                    && snapshot.combined.is_none()
+                    && snapshot.checkout.is_none() =>
+            {
+                Some(Arc::new(RepositorySnapshot {
+                    comparison: snapshot.comparison.clone(),
+                    ignore_whitespace: snapshot.ignore_whitespace,
+                    files: snapshot.files.clone(),
+                    expanded: snapshot
+                        .expanded
+                        .iter()
+                        .filter(|(_, view)| matches!(view, ExpandedRepositoryFile::Diff(_)))
+                        .map(|(path, view)| (path.clone(), view.clone()))
+                        .collect(),
+                    selected: snapshot.selected.clone(),
+                    diff: snapshot.diff.clone(),
+                    ..RepositorySnapshot::default()
+                }))
+            }
+            _ => None,
+        };
+        let Some(warm) = warm else {
+            self.retire();
+            return;
+        };
+        let review = std::mem::take(&mut self.review);
+        let selected = self.selected_path.take();
+        self.retire();
+        self.review = review;
+        self.selected_path = selected;
+        self.warm = Some(warm);
+    }
+
+    fn reopen_warm(&mut self, warm: Arc<RepositorySnapshot>) {
+        self.review.invalidate_working_comparison(true);
+        self.pending = true;
+        self.screen = RepositoryScreen::Open(warm);
+    }
+
+    /// Drop the view and everything loaded for it.
+    fn retire(&mut self) {
+        self.warm = None;
         self.review.clear();
         self.combined_expansions = CombinedExpansions::default();
         self.pending = false;
@@ -359,7 +424,7 @@ impl RepositorySession {
                 .terminal_opening
                 .take()
                 .expect("confirmed worktree terminal");
-            self.close();
+            self.retire();
             return Ok(Some(terminal));
         }
         if !rejected && !persistence_blocked && entry.is_some() {
@@ -1487,7 +1552,7 @@ impl RepositorySession {
         status: Option<String>,
     ) {
         if result.as_ref().err().is_some_and(access_withdrawn) {
-            self.close();
+            self.retire();
             client.refresh_trust();
             return;
         }
@@ -1535,7 +1600,7 @@ impl RepositorySession {
                 worktree_integration_request(checkout, &linked, &primary, direction)
             }
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
                 return;
             }
@@ -1605,7 +1670,7 @@ impl RepositorySession {
         let status = match result {
             Ok(message) => message,
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
                 return;
             }
@@ -1644,7 +1709,7 @@ impl RepositorySession {
             }
             Ok(_) => "The runtime reported a different worktree. Review the refreshed list.".into(),
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
                 return;
             }
@@ -1733,7 +1798,7 @@ impl RepositorySession {
         let result = client.repository_status().await;
         self.worktree_request = None;
         if result.as_ref().err().is_some_and(access_withdrawn) {
-            self.close();
+            self.retire();
             client.refresh_trust();
             return;
         }
@@ -1777,7 +1842,7 @@ impl RepositorySession {
                 "The runtime reported an unexpected worktree. Review the refreshed list.".into()
             }
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
                 return;
             }
@@ -1794,7 +1859,7 @@ impl RepositorySession {
         let result = client.repository_inspect_pull_request(request).await;
         self.worktree_request = None;
         if result.as_ref().err().is_some_and(access_withdrawn) {
-            self.close();
+            self.retire();
             client.refresh_trust();
             return;
         }
@@ -1826,7 +1891,7 @@ impl RepositorySession {
     ) {
         let result = client.repository_checkout_pull_request(request).await;
         if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.close();
+            self.retire();
             client.refresh_trust();
             return;
         }
@@ -1868,7 +1933,7 @@ impl RepositorySession {
         let status = match client.repository_remove_worktree(request).await {
             Ok(receipt) => archive_status(request, &receipt).into(),
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
                 return;
             }
@@ -1896,7 +1961,7 @@ impl RepositorySession {
                     .into()
             }
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
                 return;
             }
@@ -1913,7 +1978,7 @@ impl RepositorySession {
         let status = match client.repository_forget_worktree(request).await {
             Ok(()) => "Worktree record forgotten.".into(),
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
                 return;
             }
@@ -2090,7 +2155,7 @@ impl RepositorySession {
             };
             if let Err(error) = result {
                 if access_withdrawn(&error) {
-                    self.close();
+                    self.retire();
                     client.refresh_trust();
                     return;
                 }
@@ -2279,7 +2344,7 @@ impl RepositorySession {
         match result {
             Ok(plan) => self.accept_discard_plan(&request, &diff, plan),
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
             }
             Err(error) => self.set_discard_state(Some(RepositoryDiscard::Refused(format!(
@@ -2303,7 +2368,7 @@ impl RepositorySession {
             return;
         }
         if result.as_ref().is_err_and(access_withdrawn) {
-            self.close();
+            self.retire();
             client.refresh_trust();
             return;
         }
@@ -2414,7 +2479,7 @@ impl RepositorySession {
                     return;
                 }
                 Err(error) if access_withdrawn(&error) => {
-                    self.close();
+                    self.retire();
                     client.refresh_trust();
                     return;
                 }
@@ -2428,7 +2493,7 @@ impl RepositorySession {
         match result {
             Ok(plan) => self.accept_index_plan(&request, plan),
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
             }
             Err(error) => self.set_index_state(Some(RepositoryIndexEdit::Refused(format!(
@@ -2501,7 +2566,7 @@ impl RepositorySession {
                 }
             }
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
             }
             Err(error) => {
@@ -2604,7 +2669,7 @@ impl RepositorySession {
             match result {
                 Ok(result) => self.observe_worktree(result),
                 Err(error) if access_withdrawn(&error) => {
-                    self.close();
+                    self.retire();
                     client.refresh_trust();
                 }
                 Err(error) => {
@@ -2627,7 +2692,7 @@ impl RepositorySession {
             })
             .await;
         if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.close();
+            self.retire();
             client.refresh_trust();
             return;
         }
@@ -2754,7 +2819,7 @@ impl RepositorySession {
                             "The runtime did not verify this worktree archive.".into(),
                         )),
                         Err(error) if access_withdrawn(&error) => {
-                            self.close();
+                            self.retire();
                             client.refresh_trust();
                             return;
                         }
@@ -2839,7 +2904,7 @@ impl RepositorySession {
             }
             .unwrap_or_else(|error| {
                 if access_withdrawn(&error) {
-                    self.close();
+                    self.retire();
                     client.refresh_trust();
                 } else {
                     self.source_retry = Some(request);
@@ -2881,7 +2946,7 @@ impl RepositorySession {
         match result {
             Ok(_) => self.pending = self.review.has_queued_requests(),
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
                 return;
             }
@@ -2911,7 +2976,7 @@ impl RepositorySession {
             return;
         }
         if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.close();
+            self.retire();
             client.refresh_trust();
             return;
         }
@@ -2978,7 +3043,7 @@ impl RepositorySession {
             return;
         }
         if matches!(&result, Err(error) if access_withdrawn(error)) {
-            self.close();
+            self.retire();
             client.refresh_trust();
             return;
         }
@@ -3068,7 +3133,7 @@ impl RepositorySession {
                 return;
             }
             if matches!(&status, Err(error) if access_withdrawn(error)) {
-                self.close();
+                self.retire();
                 client.refresh_trust();
             } else {
                 self.finish_combined_inventory(status);
@@ -3097,7 +3162,7 @@ impl RepositorySession {
         match result {
             Ok(diff) => self.accept_combined_diff(&request, diff),
             Err(error) if access_withdrawn(&error) => {
-                self.close();
+                self.retire();
                 client.refresh_trust();
             }
             Err(_) => self.complete_combined_expansion(&key, ExpandedRepositoryFile::Failed),
@@ -3629,6 +3694,30 @@ mod tests {
             Arc::clone(&diff),
         ));
         (request, diff)
+    }
+
+    #[test]
+    fn warm_reopen_refreshes_and_a_lost_connection_forgets_it() {
+        let (mut session, path, diff) = index_selection(Comparison::Working, None);
+        session.close();
+        session.open();
+        assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
+            if !snapshot.inventory_ready && snapshot.files.iter().any(|file| file.path == path)));
+        assert!(matches!(
+            session.review.take_request(),
+            Some(RepositoryReviewRequest::ChangedFiles { .. })
+        ));
+        // Refreshing keeps the warm diff until a fresh one is admitted.
+        session.publish();
+        assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
+            if matches!(snapshot.expanded.get(&path),
+                Some(ExpandedRepositoryFile::Diff(value)) if value.as_ref() == &diff)));
+
+        session.close();
+        session.retire();
+        session.open();
+        assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
+            if snapshot.files.is_empty() && snapshot.expanded.is_empty()));
     }
 
     #[test]
