@@ -27,6 +27,9 @@ fn tool_report(failed: bool) -> Value {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Pi fixture PTY"]
 async fn pi_edit_step_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let home = std::path::PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").unwrap());
         let (mut read, mut write) = hook_peer().await;
@@ -86,7 +89,7 @@ async fn a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history()
         let executable = root.join(AgentProvider::Pi.definition().executable);
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_edit::pi_edit_step_child --nocapture"#,
+            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_edit::pi_edit_step_child --nocapture"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();

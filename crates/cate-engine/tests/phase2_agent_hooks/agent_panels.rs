@@ -4,6 +4,9 @@ use cate_model::AgentStatus;
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude panel PTY"]
 async fn panel_activity_hook_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(10), async {
         let (mut read, mut write) = hook_peer().await;
         fs::write("claude-panel-pid", std::process::id().to_string()).unwrap();
@@ -57,7 +60,7 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
         script(&codex, "exec /bin/cat");
         script(
             &claude,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::panel_activity_hook_child --nocapture"#,
+            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::panel_activity_hook_child --nocapture"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
@@ -211,6 +214,9 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
 #[tokio::test]
 #[ignore = "spawned only inside a disposable provider process"]
 async fn detached_presence_hook_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(8), async {
         let session = rustix::process::setsid().expect("start a separate hook session");
         assert_eq!(session, rustix::process::getpid());
@@ -274,7 +280,7 @@ async fn observe_presence_across_detached_hook_and_exec() -> PresenceObservation
             r#"
 set -eu
 printf '%s' "$$" > provider-pid
-/bin/sh -c '"$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::detached_presence_hook_child >/dev/null 2>&1 & wait $!'
+/bin/sh -c 'CATE_TEST_PTY_CHILD=1 "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::detached_presence_hook_child >/dev/null 2>&1 & wait $!'
 touch detached-hook-exited
 while [ ! -f replace-provider-image ]; do sleep 0.02; done
 exec /bin/cat
@@ -378,6 +384,9 @@ async fn a_different_executable_at_the_verified_pid_retires_provider_presence() 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable explicitly launched command"]
 async fn unregistered_presence_hook_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(8), async {
         let (mut read, mut write) = hook_peer().await;
         for (index, (provider, pid)) in [
@@ -431,7 +440,7 @@ async fn a_command_with_provider_filename_cannot_register_agent_presence() {
         script(
             &claude,
             r#"
-exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::unregistered_presence_hook_child
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::unregistered_presence_hook_child
 "#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
@@ -532,7 +541,7 @@ async fn repeated_native_hooks_stay_idempotent_when_the_same_provider_is_relaunc
         let executable = root.join(AgentProvider::ClaudeCode.definition().executable);
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::panel_activity_hook_child --nocapture"#,
+            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::panel_activity_hook_child --nocapture"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();

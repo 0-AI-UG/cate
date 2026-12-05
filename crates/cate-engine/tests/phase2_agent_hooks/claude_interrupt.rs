@@ -29,6 +29,9 @@ fn append(path: &Path, record: serde_json::Value) {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude fixture PTY"]
 async fn claude_hook_fixture() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let home = std::path::PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR").unwrap());
         let (mut read, mut write) = hook_peer().await;
@@ -109,7 +112,7 @@ async fn claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn
             &executable,
             r#"
 stty -icanon -isig -echo min 1 time 0 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact claude_interrupt::claude_hook_fixture --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact claude_interrupt::claude_hook_fixture --nocapture
 "#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();

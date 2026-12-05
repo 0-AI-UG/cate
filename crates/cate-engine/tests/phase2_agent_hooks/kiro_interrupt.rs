@@ -28,6 +28,9 @@ fn hook(event: &str, turn: Option<&str>) -> api::AgentHookReport {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Kiro fixture PTY"]
 async fn kiro_hook_fixture() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let (mut read, mut write) = hook_peer().await;
         call::<api::ReportAgentHook>(&mut read, &mut write, 1, &hook("SessionStart", None)).await;
@@ -87,7 +90,7 @@ async fn real_kiro_interrupts_complete_only_the_currently_running_turn() {
             &executable,
             r#"
 stty -icanon -isig -echo min 1 time 0 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact kiro_interrupt::kiro_hook_fixture --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact kiro_interrupt::kiro_hook_fixture --nocapture
 "#,
         );
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();

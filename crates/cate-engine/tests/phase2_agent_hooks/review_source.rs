@@ -49,7 +49,7 @@ async fn review_conditional_history_observes_source_title_renames() {
         let executable = root.join(AgentProvider::Pi.definition().executable);
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_edit::pi_edit_step_child --nocapture"#,
+            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_edit::pi_edit_step_child --nocapture"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config

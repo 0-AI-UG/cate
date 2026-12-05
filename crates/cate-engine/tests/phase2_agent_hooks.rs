@@ -147,6 +147,14 @@ impl ActivityPeer {
     }
 }
 
+/// PTY fixture entrypoints share this integration test executable. Running
+/// the ignored gap tests can select them, but only a fixture launch owns
+/// their environment and working directory.
+fn hook_fixture_child_requested() -> bool {
+    std::env::var_os("CATE_TEST_PTY_CHILD").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && std::env::args_os().any(|arg| arg == "--exact")
+}
+
 fn script(path: &Path, body: &str) {
     fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
@@ -549,6 +557,9 @@ async fn assert_hook_is_refused(
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex fixture PTY"]
 async fn codex_deferred_hook_fixture() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(10), async {
         let home = std::path::PathBuf::from(std::env::var_os("CODEX_HOME").unwrap());
         let session = if Path::new("activate-next").is_file() {
@@ -605,7 +616,7 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
         let executable = root.join("codex");
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact codex_deferred_hook_fixture --nocapture"#,
+            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact codex_deferred_hook_fixture --nocapture"#,
         );
         for session in [RETIRED_TITLE_SESSION, ACTIVE_TITLE_SESSION] {
             let path = rollout(&codex_home, session);
@@ -747,6 +758,9 @@ fn cursor_transcript(cursor_home: &Path) -> std::path::PathBuf {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Cursor fixture PTY"]
 async fn cursor_title_hook_fixture() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(8), async {
         let home = std::path::PathBuf::from(std::env::var_os("CURSOR_DATA_DIR").unwrap());
         let (mut read, mut write) = hook_peer().await;
@@ -813,7 +827,7 @@ async fn observe_cursor_hook(observation: CursorObservation) -> bool {
         let executable = root.join("cursor-agent");
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact cursor_title_hook_fixture --nocapture"#,
+            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact cursor_title_hook_fixture --nocapture"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config

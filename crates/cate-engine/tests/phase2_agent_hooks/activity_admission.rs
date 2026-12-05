@@ -4,6 +4,9 @@ use cate_model::AgentStatus;
 #[tokio::test]
 #[ignore = "spawned only inside a disposable foreground Codex fixture"]
 async fn foreground_codex_fixture() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     fs::write("provider-command-entered", b"").unwrap();
     timeout(
         Duration::from_secs(20),
@@ -46,7 +49,7 @@ async fn a_manually_started_foreground_codex_is_reported_as_open_before_any_hook
             panic!("interactive shell did not start: {launched:?}");
         };
         assert!(peer.request::<agent::Activity>(&()).await.entries.is_empty());
-        let input = b"./codex --ignored --exact activity_admission::foreground_codex_fixture\n";
+        let input = b"CATE_TEST_PTY_CHILD=1 ./codex --ignored --exact activity_admission::foreground_codex_fixture\n";
         let receipt = peer.request::<terminal::Control>(&terminal::TerminalCommand {
             epoch: session.epoch.clone(),
             sequence: 1,
@@ -89,6 +92,9 @@ async fn a_manually_started_foreground_codex_is_reported_as_open_before_any_hook
 #[tokio::test]
 #[ignore = "spawned only inside a disposable native activity admission PTY"]
 async fn post_session_and_turn_start_for_activity_admission() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(8), async {
         let admitted = std::env::var("CATE_FIXTURE_AGENT_ADMITTED").unwrap() == "1";
         if admitted {
@@ -149,7 +155,7 @@ async fn session_and_turn_hooks_publish_running_only_for_an_admitted_native_agen
             .join(AgentProvider::ClaudeCode.definition().executable);
         script(
             &executable,
-            &format!("exec \"$CATE_AGENT_FIXTURE\" --ignored --exact {CHILD} --nocapture"),
+            &format!("CATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact {CHILD} --nocapture"),
         );
         let harness = std::env::current_exe().unwrap();
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
@@ -213,7 +219,10 @@ async fn session_and_turn_hooks_publish_running_only_for_an_admitted_native_agen
                 args: ["--ignored", "--exact", CHILD, "--nocapture"]
                     .map(str::to_owned)
                     .to_vec(),
-                environment: BTreeMap::from([("CATE_FIXTURE_AGENT_ADMITTED".into(), "0".into())]),
+                environment: BTreeMap::from([
+                    ("CATE_TEST_PTY_CHILD".into(), "1".into()),
+                    ("CATE_FIXTURE_AGENT_ADMITTED".into(), "0".into()),
+                ]),
                 size: options.size,
                 history_lines: options.history_lines,
                 palette: options.palette,

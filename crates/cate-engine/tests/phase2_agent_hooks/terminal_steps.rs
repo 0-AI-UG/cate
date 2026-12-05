@@ -6,6 +6,9 @@ use std::io::Read;
 #[tokio::test]
 #[ignore = "spawned only inside a disposable agent fixture PTY"]
 async fn terminal_step_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let cwd = std::env::current_dir().unwrap();
         let (mut read, mut write) = hook_peer().await;
@@ -137,7 +140,7 @@ impl StepFixture {
             &executable,
             r#"
 stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact terminal_steps::terminal_step_child --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact terminal_steps::terminal_step_child --nocapture
 "#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();

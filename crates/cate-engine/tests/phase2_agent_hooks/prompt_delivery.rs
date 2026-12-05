@@ -31,6 +31,9 @@ async fn read_bytes(expected: &[u8]) {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude prompt PTY"]
 async fn claude_prompt_delivery_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(30), async {
         let (mut read, mut write) = hook_peer().await;
         call::<api::ReportAgentHook>(&mut read, &mut write, 1, &report("SessionStart", None)).await;
@@ -224,7 +227,7 @@ async fn check_delivery(case: DeliveryCase) {
         let executable = fixture.root().join("claude");
         script(&executable, r#"
 stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_delivery_child --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_delivery_child --nocapture
 "#);
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
@@ -424,6 +427,9 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_prompt_deli
 #[tokio::test]
 #[ignore = "spawned only inside a disposable busy Claude terminal"]
 async fn busy_claude_multiline_prompt_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(10), async {
         let (mut read, mut write) = hook_peer().await;
         call::<api::ReportAgentHook>(&mut read, &mut write, 1, &report("SessionStart", None)).await;
@@ -481,7 +487,7 @@ async fn a_busy_claude_pty_only_receives_multiline_paste_and_enter_after_its_tur
             &executable,
             r#"
 stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::busy_claude_multiline_prompt_child --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::busy_claude_multiline_prompt_child --nocapture
 "#,
         );
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
@@ -541,6 +547,9 @@ exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::busy_claude_multil
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude launch with a private file"]
 async fn claude_first_launch_prompt_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(8), async {
         let prompt = fs::read_to_string("observed-launch-prompt").unwrap();
         assert!(prompt.ends_with(ATTACHMENTS_ONLY_PROMPT));
@@ -580,7 +589,7 @@ async fn an_attachment_only_native_agent_launch_delivers_its_file_through_the_fi
             &executable,
             r#"
 printf '%s' "$1" > observed-launch-prompt
-exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_first_launch_prompt_child --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delivery::claude_first_launch_prompt_child --nocapture
 "#,
         );
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();

@@ -9,6 +9,9 @@ const TURN: &str = "receipt-turn";
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude hook receipt PTY"]
 async fn owned_hook_receipt_fixture() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(10), async {
         let token = std::env::var("CATE_TOKEN").unwrap();
         fs::OpenOptions::new()
@@ -56,7 +59,7 @@ async fn authenticated_hook_receipts_preserve_provider_authority_and_committed_a
         fs::create_dir(&home).unwrap();
         let provider = AgentProvider::ClaudeCode;
         let executable = fixture.root().join(provider.definition().executable);
-        script(&executable, r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact hook_receipts::owned_hook_receipt_fixture --nocapture"#);
+        script(&executable, r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact hook_receipts::owned_hook_receipt_fixture --nocapture"#);
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, AgentLaunchProfile {

@@ -12,6 +12,9 @@ const PERMISSION_MESSAGE: &str = "Claude needs your permission";
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude status PTY"]
 async fn claude_status_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(30), async {
         let (read, write) = hook_peer().await;
         let mut peer = ActivityPeer {
@@ -136,7 +139,7 @@ async fn check_status_notifications(case: StatusCase) {
         fs::create_dir(&home).unwrap();
         let workspace = workspace.canonicalize().unwrap();
         let executable = fixture.root().join("claude");
-        script(&executable, r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_status::claude_status_child --nocapture"#);
+        script(&executable, r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_status::claude_status_child --nocapture"#);
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(AgentProvider::ClaudeCode, AgentLaunchProfile {

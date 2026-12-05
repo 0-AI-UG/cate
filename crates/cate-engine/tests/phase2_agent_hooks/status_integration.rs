@@ -19,6 +19,9 @@ enum Input {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable lifecycle fixture PTY"]
 async fn lifecycle_report_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(20), async {
         let (read, write) = hook_peer().await;
         let mut peer = ActivityPeer {
@@ -103,7 +106,7 @@ async fn check(provider: AgentProvider, steps: impl IntoIterator<Item = Step>) {
         &executable,
         r#"
 stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact status_integration::lifecycle_report_child --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact status_integration::lifecycle_report_child --nocapture
 "#,
     );
     let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();

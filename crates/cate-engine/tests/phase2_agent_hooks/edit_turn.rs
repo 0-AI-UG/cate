@@ -3,6 +3,9 @@ use super::*;
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Claude edit PTY"]
 async fn reused_edit_id_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(10), async {
         let (mut read, mut write) = hook_peer().await;
         let mut request = 1;
@@ -57,7 +60,7 @@ async fn claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate
         let executable = root.join(AgentProvider::ClaudeCode.definition().executable);
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact edit_turn::reused_edit_id_child --nocapture"#,
+            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact edit_turn::reused_edit_id_child --nocapture"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();

@@ -13,6 +13,9 @@ const REPLY_ID: &str = "125a7d46-4cc0-4d64-a0d8-e341d229ac30";
 #[tokio::test]
 #[ignore = "spawned only inside a disposable conversation fixture PTY"]
 async fn claude_conversation_feed_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(30), async {
         let (read, write) = hook_peer().await;
         let mut peer = ActivityPeer {
@@ -82,7 +85,7 @@ impl Fixture {
         let executable = root.join("claude");
         script(
             &executable,
-            r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact conversation_feed::claude_conversation_feed_child --nocapture"#,
+            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact conversation_feed::claude_conversation_feed_child --nocapture"#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config

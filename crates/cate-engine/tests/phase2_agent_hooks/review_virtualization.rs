@@ -18,6 +18,9 @@ fn large_file(lines: usize) -> String {
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Review fixture PTY"]
 async fn review_record_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let provider = std::env::var("CATE_REVIEW_PROVIDER").unwrap();
         let cwd = std::env::current_dir().unwrap();
@@ -79,7 +82,7 @@ async fn check_review_rows(lines: usize) {
                 let executable = root.join(provider.definition().executable);
                 script(&executable, r#"set -eu
 test -t 0 && test -t 1 && test -t 2
-exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtualization::review_record_child --nocapture"#);
+CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtualization::review_record_child --nocapture"#);
                 (provider, AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::from([

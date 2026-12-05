@@ -9,6 +9,9 @@ const QUEUED: &str = "CATE_QUEUED";
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Pi automatic work PTY"]
 async fn report_private_pi_automatic_work() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let kind = std::env::var("PI_FIXTURE_AUTOMATIC_MESSAGE_TYPE").unwrap();
         let (read, write) = hook_peer().await;
@@ -92,7 +95,7 @@ async fn verify_automatic_work(message_type: &str) {
         let executable = fixture.root().join(provider.definition().executable);
         script(&executable, r#"
 /bin/stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_automatic_work::report_private_pi_automatic_work --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_automatic_work::report_private_pi_automatic_work --nocapture
 "#);
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();

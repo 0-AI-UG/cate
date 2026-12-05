@@ -5,6 +5,9 @@ use std::io::{Read, Write};
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Cursor fixture PTY"]
 async fn cursor_prompt_attachment_child() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let cwd = std::env::current_dir().unwrap();
         let report = |event, prompt| {
@@ -78,7 +81,7 @@ async fn cursor_without_attachment_context_receives_the_file_path_after_the_prom
         let executable = root.join(provider.definition().executable);
         script(&executable, r#"
 stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact cursor_attachment::cursor_prompt_attachment_child --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact cursor_attachment::cursor_prompt_attachment_child --nocapture
 "#);
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();

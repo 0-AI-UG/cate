@@ -10,6 +10,9 @@ const SUMMARY_ID: &str = "compact1";
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Pi automatic compaction PTY"]
 async fn report_private_pi_automatic_compaction() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let transcript = std::path::PathBuf::from(std::env::var_os("PI_FIXTURE_TRANSCRIPT").unwrap());
         let mut file = fs::OpenOptions::new().append(true).open(&transcript).unwrap();
@@ -105,7 +108,7 @@ async fn probe_automatic_compaction(seed_completed_turn: bool) -> (u64, u64) {
         fs::write(&transcript, format!("{header}\n")).unwrap();
         let provider = AgentProvider::Pi;
         let executable = root.join(provider.definition().executable);
-        script(&executable, r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_auto_compaction::report_private_pi_automatic_compaction --nocapture"#);
+        script(&executable, r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_auto_compaction::report_private_pi_automatic_compaction --nocapture"#);
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, AgentLaunchProfile {

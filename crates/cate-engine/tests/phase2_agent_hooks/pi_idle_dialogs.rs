@@ -16,6 +16,9 @@ const DIALOGS: [&str; 5] = [
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Pi dialog PTY"]
 async fn report_private_pi_dialogs() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let (read, write) = hook_peer().await;
         let mut caller = ActivityPeer {
@@ -75,7 +78,7 @@ async fn authenticated_idle_pi_dialog_hooks_restore_native_prompt_readiness_afte
             &executable,
             r#"
 /bin/stty -icanon -isig -echo min 0 time 2 || exit 1
-exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_idle_dialogs::report_private_pi_dialogs --nocapture
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_idle_dialogs::report_private_pi_dialogs --nocapture
 "#,
         );
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();

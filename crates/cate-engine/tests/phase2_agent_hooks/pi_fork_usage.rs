@@ -9,6 +9,9 @@ const TITLE: &str = "CATE_NATIVE_TITLE";
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Pi fork PTY"]
 async fn report_private_pi_branch_and_fork() {
+    if !hook_fixture_child_requested() {
+        return;
+    }
     timeout(Duration::from_secs(12), async {
         let original = PathBuf::from(std::env::var_os("PI_FIXTURE_ORIGINAL").unwrap());
         let fork = PathBuf::from(std::env::var_os("PI_FIXTURE_FORK").unwrap());
@@ -170,7 +173,7 @@ async fn authenticated_pi_branch_and_fork_preserve_the_selected_chat_and_dedupli
         let fork = sessions.join(format!("date_{FORK}.jsonl"));
         let provider = AgentProvider::Pi;
         let executable = root.join(provider.definition().executable);
-        script(&executable, r#"exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_fork_usage::report_private_pi_branch_and_fork --nocapture"#);
+        script(&executable, r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_fork_usage::report_private_pi_branch_and_fork --nocapture"#);
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, AgentLaunchProfile {
