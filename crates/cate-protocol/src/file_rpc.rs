@@ -15,6 +15,9 @@ pub const MAX_FILE_READ_BYTES: u32 = 8 * 1024 * 1024;
 pub const MAX_FILE_PDF_CAPTURE_BYTES: u32 = 32 * 1024 * 1024;
 pub const MAX_DIRECTORY_ENTRIES: usize = 128;
 pub const MAX_DIRECTORY_NAME_UNITS: usize = 32 * 1024;
+/// Each Files view holds its own directory listing, workspace search and
+/// text, listing and path watches; a connection keeps this many of each.
+pub const MAX_FILE_VIEWS: usize = 8;
 
 crate::rpc::methods! {
     include [];
