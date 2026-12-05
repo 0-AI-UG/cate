@@ -120,19 +120,9 @@ fn native_browser_exposes_snapshot_output_in_command_help() {
 }
 
 #[test]
-#[ignore = "gap: cli-editor-file-line-column-target"]
-fn native_editor_open_admits_a_workspace_relative_file_line_and_column() {
-    let output = cate(&["editor", "open", "src/app.tsx:42:7"]);
-    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
-    assert!(stderr(&output).contains("CATE_SOCKET"));
-}
-
-#[test]
-#[ignore = "gap: cli-terminal-read-json-command"]
-fn native_terminal_read_accepts_json_and_visible_line_limit() {
-    let inspect = cate(&["terminal", "inspect", "--help"]);
-    assert!(inspect.status.success(), "{}", stderr(&inspect));
-    let output = cate(&["terminal", "read", "--lines", "20", "--json"]);
+#[ignore = "gap: cli-panel-create-editor-with-file"]
+fn native_panel_create_admits_an_editor_with_a_file() {
+    let output = cate(&["panel", "create", "editor", "--file", "a.md"]);
     assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
     assert!(stderr(&output).contains("CATE_SOCKET"));
 }
@@ -487,6 +477,107 @@ mod caller {
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(output.stderr.is_empty());
         assert_eq!(stdout(&output), "Read the linked panel before answering.");
+    }
+
+    #[test]
+    fn native_editor_open_admits_a_workspace_relative_file_line_and_column() {
+        use cate_protocol::{
+            external_api::{EditorOpenRequest, EditorOpened, OpenEditorFile},
+            file_rpc::FilePath,
+        };
+
+        let fixture = Endpoint::new();
+        let cwd = fixture.0.canonicalize().unwrap();
+        let relative = cwd.join("src/app.tsx");
+        let absolute = cwd.join("absolute.ts");
+        let opened = EditorOpened {
+            panel: PanelId::new("editor-fixture").unwrap(),
+            created: true,
+        };
+        for (argument, path, line, column) in [
+            ("src/app.tsx:42:7", relative.as_path(), Some(42), Some(7)),
+            (absolute.to_str().unwrap(), absolute.as_path(), None, None),
+        ] {
+            let output = exchange_in_fixture::<OpenEditorFile>(
+                &fixture,
+                &["editor", "open", argument],
+                &[],
+                None,
+                &EditorOpenRequest {
+                    path: FilePath::Utf8(path.to_str().unwrap().into()),
+                    line,
+                    column,
+                },
+                OpenEditorFile::reply(&opened).unwrap(),
+            );
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert!(output.stderr.is_empty());
+            assert_eq!(stdout(&output), "editor-fixture\n");
+        }
+    }
+
+    fn terminal_read_output(arguments: &[&str], lines: Option<u32>) -> Output {
+        use cate_model::{EpochId, PanelKind};
+        use cate_protocol::{
+            external_api::{
+                ApiPanel, PanelReply, PanelResolution, ReadTerminal, TargetSource,
+                TerminalReadReply, TerminalReadRequest, TerminalText,
+            },
+            presence_rpc::PresenceCursor,
+            terminal_rpc::SessionId,
+        };
+
+        let epoch = EpochId::new("terminal-read").unwrap();
+        let reply = TerminalReadReply {
+            selection: PanelReply {
+                caller: SessionId {
+                    epoch: epoch.clone(),
+                    panel: PanelId::new("caller").unwrap(),
+                    generation: 1,
+                },
+                sequence: 1,
+                focus: PresenceCursor { epoch, revision: 1 },
+                observed_at_ms: 10,
+                resolution: PanelResolution::Resolved {
+                    panel: ApiPanel {
+                        id: PanelId::new("terminal-fixture").unwrap(),
+                        kind: PanelKind::Terminal,
+                        title: "Terminal".into(),
+                    },
+                    source: TargetSource::Unique,
+                },
+            },
+            text: Some(TerminalText {
+                alternate: false,
+                text: "hi".into(),
+                truncated: false,
+            }),
+        };
+        exchange::<ReadTerminal>(
+            arguments,
+            &TerminalReadRequest {
+                selector: None,
+                lines,
+            },
+            ReadTerminal::reply(&reply).unwrap(),
+        )
+    }
+
+    #[test]
+    fn native_terminal_read_sends_the_requested_line_limit() {
+        let output = terminal_read_output(&["terminal", "read", "--lines", "20"], Some(20));
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stderr.is_empty());
+        assert_eq!(stdout(&output), "hi\n");
+    }
+
+    #[test]
+    #[ignore = "gap: cli-terminal-read-json-command"]
+    fn native_terminal_read_json_prints_the_legacy_text_envelope() {
+        let output = terminal_read_output(&["terminal", "read", "--json"], None);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stderr.is_empty());
+        assert_eq!(stdout(&output), "{\"text\":\"hi\"}\n");
     }
 
     #[test]
