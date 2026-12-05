@@ -96,6 +96,14 @@ available in Git history and the sibling checkout.
   (2d98b2e3, 68c0d445); Rename Workspace and system alert clicks (6d7960fe). Tests: palette,
   app_menu, shortcuts, shortcut_preferences, open_requests,
   sidebar_selection, sidebar_menu, workspace_history.
+- App shell lane A round 3 (2026-12-05). Check for Updates says "You’re up
+  to date" (typed `macos_app_update::UpToDate`) or shows the failure, and
+  Later/reopen of a staged update applies to every window (ebb4548e);
+  Option-Command-K toggles keep-awake with the popover closed (c4fafb78);
+  renamed workspace names in palette, header, window title and Welcome
+  lists, palette "New Terminal in <checkout>" rows (9177be48); the main
+  window frame is clamped onto a display (ba3d6b7f). Tests: macos_updates,
+  app_updates, workspace_power, palette, window_geometry.
 
 - Settings lane B round 6 (2026-12-04, protocol compatibility 231). A
   corrupt or unreadable `workspace-settings.json` fails closed: it moves
