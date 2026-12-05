@@ -41761,8 +41761,7 @@
             "column": 1
           },
           "path": "xtask/tests/phase4_workspace_picker_row.rs",
-          "test": "mounted_forget_action_is_beside_its_recent_workspace_below_the_heading",
-          "gap": "native-workspace-picker-recent-row-forget-layout"
+          "test": "mounted_forget_action_is_beside_its_recent_workspace_below_the_heading"
         }
       ],
       "targets": [
@@ -44596,8 +44595,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
-          "test": "native_middle_pan_coalesces_input_and_leaves_no_changing_frames_after_release",
-          "gap": "canvas-burst-pan-frame-lifecycle"
+          "test": "native_middle_pan_coalesces_input_and_leaves_no_changing_frames_after_release"
         },
         {
           "source": {
@@ -44605,8 +44603,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_canvas_idle_workload.rs",
-          "test": "native_middle_pan_coalesces_input_and_leaves_no_changing_frames_after_release",
-          "gap": "canvas-burst-pan-frame-lifecycle"
+          "test": "native_middle_pan_coalesces_input_and_leaves_no_changing_frames_after_release"
         }
       ],
       "targets": [
@@ -46298,8 +46295,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/phase2_desktop_cross_window_drag/scenarios.rs",
-          "test": "signed_cross_window_terminal_drag_survives_an_unrelated_button_release",
-          "gap": "signed-cross-window-unrelated-button-release"
+          "test": "signed_cross_window_terminal_drag_survives_an_unrelated_button_release"
         }
       ],
       "targets": [
@@ -48180,8 +48176,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase2_shared_primitives.rs",
-          "test": "mounted_tooltip_flips_with_the_legacy_offsets_on_top_and_bottom_edges",
-          "gap": "native-tooltip-vertical-flip-verification"
+          "test": "mounted_tooltip_flips_with_the_legacy_offsets_on_top_and_bottom_edges"
         }
       ],
       "targets": [
