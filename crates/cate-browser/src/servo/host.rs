@@ -836,7 +836,7 @@ impl Transfer {
         )]
         enum Request {
             Pointer(u16, u16, PagePointer),
-            Controls,
+            Controls(bool),
             Dialog(bool, Option<String>),
             Files(Vec<(String, Vec<u8>)>),
         }
@@ -852,7 +852,11 @@ impl Transfer {
                     pointer,
                 )
             }
-            PAGE_CONTROL => Request::Controls,
+            PAGE_CONTROL => {
+                let mut clear = [0];
+                input.read_exact(&mut clear)?;
+                Request::Controls(clear[0] == 1)
+            }
             ANSWER_PAGE_DIALOG => {
                 let mut accept = [0];
                 input.read_exact(&mut accept)?;
@@ -921,8 +925,8 @@ impl Transfer {
                 Request::Pointer(x, y, pointer) => {
                     state.renderer.pointer(navigation, x, y, pointer)
                 }
-                Request::Controls => {
-                    return match state.renderer.controls(navigation) {
+                Request::Controls(clear) => {
+                    return match state.renderer.controls(navigation, clear) {
                         Result::Ok(json) => {
                             output.write_all(&[ProbeFrameStatus::Ok as u8])?;
                             output.write_all(&(json.len() as u32).to_be_bytes())?;

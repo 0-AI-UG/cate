@@ -50,7 +50,7 @@ impl PageControls {
         self.files = None;
     }
 
-    fn report(&mut self) -> Value {
+    fn report(&mut self, clear: bool) -> Value {
         let control = match (&self.dialog, &self.files) {
             (Some(dialog), _) => {
                 let (kind, default) = match dialog {
@@ -73,9 +73,9 @@ impl PageControls {
         };
         let console = self
             .console
-            .drain(..)
+            .iter()
             .map(|(level, text)| {
-                let level = match level {
+                let level = match *level {
                     ConsoleLogLevel::Error => "error",
                     ConsoleLogLevel::Warn => "warning",
                     ConsoleLogLevel::Info => "info",
@@ -85,6 +85,9 @@ impl PageControls {
                 json!({ "level": level, "text": text })
             })
             .collect::<Vec<_>>();
+        if clear {
+            self.console.clear();
+        }
         json!({ "control": control, "console": console })
     }
 }
@@ -138,9 +141,18 @@ impl LivePage {
         ProbeFrameStatus::Ok
     }
 
-    pub(super) fn controls(&self, navigation: u64) -> Result<String, ProbeFrameStatus> {
+    pub(super) fn controls(
+        &self,
+        navigation: u64,
+        clear: bool,
+    ) -> Result<String, ProbeFrameStatus> {
         let renderer = self.current(navigation)?;
-        Ok(renderer.ready.controls.borrow_mut().report().to_string())
+        Ok(renderer
+            .ready
+            .controls
+            .borrow_mut()
+            .report(clear)
+            .to_string())
     }
 
     pub(super) fn answer_dialog(

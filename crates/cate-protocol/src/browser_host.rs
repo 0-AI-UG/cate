@@ -73,11 +73,12 @@ pub const CAPTURE_PAGE: u8 = 32;
 /// primary pointer there, or press or release it. Replies with one frame
 /// status byte. Part of the page controls level.
 pub const POINTER_PAGE: u8 = 33;
-/// Web navigation. Ok is followed by a big-endian u32 length and UTF-8 JSON:
-/// `{"control": null | {"kind": "alert"|"confirm"|"prompt", "message",
-/// "default"} | {"kind": "files", "multiple", "accept": [..]}, "console":
-/// [{"level", "text"}, ..]}`. The console messages are those since the last
-/// read, at most `MAX_PAGE_CONSOLE_MESSAGES`. Part of the page controls level.
+/// Web navigation and a clear byte. Ok is followed by a big-endian u32 length
+/// and UTF-8 JSON: `{"control": null | {"kind": "alert"|"confirm"|"prompt",
+/// "message", "default"} | {"kind": "files", "multiple", "accept": [..]},
+/// "console": [{"level", "text"}, ..]}`, the newest
+/// `MAX_PAGE_CONSOLE_MESSAGES` console messages of the document. Clear byte 1
+/// forgets them after the reply. Part of the page controls level.
 pub const PAGE_CONTROL: u8 = 34;
 /// Web navigation, an accept byte (1 OK, 0 Cancel), a big-endian u32 length
 /// and the UTF-8 prompt answer (length `u32::MAX` keeps the default).
