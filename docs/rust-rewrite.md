@@ -404,7 +404,8 @@ change, which participates in layout history.
 
 The window dock uses the same stacks and drop rules. The canvas draws
 inside the stack showing its tab and sizes its camera from the measured
-scene. Maximize is client state for one window stack and one node.
+scene. Maximize is client state for one window stack; canvas nodes do not
+maximize, as in Electron.
 
 Canvas tools float over the scene as in legacy Cate: the toolbar at the
 bottom, the zoom card and minimap at the bottom right, and the canvas
@@ -470,12 +471,14 @@ for the gesture input. At a size limit the resize grab point follows the
 clamped edge, so reversing the gesture responds immediately. The device
 store saves each toggle before publishing the toolbar state.
 
-The Arrange menu:
+Arrangement:
 
-- Auto Layout sizes a grid from the current viewport, respects dock minimums
-  and orders nodes by ID. The runtime also compares canvas membership.
-- Stack in Row, Stack in Column and Tidy Grid arrange the selected nodes from
-  their current upper left and keep their sizes.
+- Auto Layout Canvas (canvas menu, Shift-Command-L) sizes a grid from the
+  current viewport, respects dock minimums and orders nodes by ID. The runtime
+  also compares canvas membership.
+- Tidy Grid (Command-G) arranges the selected nodes from their current upper
+  left and keeps their sizes. Stack in Row and Stack in Column remain layout
+  functions of the legacy contract with no menu entry, as in Electron.
 - Shift-click a node title to toggle selection.
 - Each command records one layout change for undo and redo. The runtime
   compares every participating rectangle and its dock minimum.
@@ -2398,9 +2401,10 @@ final native cursor.
   return it; changed operations conflict. Stop and removal treat in-flight
   continuation as work; discard stops any admitted child before joined stop. A
   continued shell cannot continue again.
-- The desktop shows Continue in Shell for an eligible exited session once its
-  final live frame settles, bound to the attachment and displayed cursor. An
-  uncertain outcome offers an explicit retry of the same request.
+- iOS shows Continue in Shell for an eligible exited session once its final
+  live frame settles, bound to the attachment and displayed cursor. An
+  uncertain outcome offers an explicit retry of the same request. The desktop
+  has no Continue in Shell, as in Electron.
 
 The caller API exposes continuation under terminal control policy; control-only
 callers need no read permission. The native spawn reauthorizes the initiating
@@ -2528,8 +2532,8 @@ cursor across the transition from a live WAL. Terminal incarnation, trust and
 operation fences apply. The next resume record needs fresh authenticated
 activity in the resumed process.
 
-Usage: the Conversation toolbar queries OpenCode usage through the same live RPC
-as Codex and Claude Code. The runtime reads completed model steps from one
+Usage: live usage reads OpenCode through the same RPC as Codex and Claude
+Code. The runtime reads completed model steps from one
 snapshot of the authenticated session, falling back to assistant message usage
 where step records are missing. A changed database or WAL restarts the bounded
 scan and replaces prior totals, because OpenCode can update or remove records.
@@ -2540,15 +2544,15 @@ verification; refresh opens a new image.
 
 [opencode-v1-page]: https://github.com/anomalyco/opencode/blob/v1.18.30/packages/opencode/src/session/message-v2.ts#L402-L442
 
-### Desktop conversation view
+### Desktop agent activity
 
-Conversation opens from a terminal pane and binds to the displayed runtime
-epoch, panel session and terminal. The desktop drives one active conversation
-feed per workspace connection. Load Older cancels the live poll and uses the
-exact current page cursor. The terminal screen subscription closes while the
-transcript is shown. Returning to the terminal, changing terminal identity,
-losing trust or disconnecting retires the request and clears the view. Client
-limits bound retained pages and message text.
+The desktop terminal has no conversation view, prompt queue, live usage or
+Resume agent, as in Electron. An agent's tab shows its logo, a pulsing title
+while it works and the attention color while it waits. The agent overlay over
+the terminal output (legacy `AgentOverlay`) shows the lines the agent changed;
+its card's Review changes opens Review filtered to that agent's session, and a
+Review that never lists the session shows "Could not open agent changes" in
+the card.
 
 Sidebar agent threads (`AgentThreadWatches`) read a one-line activity from their
 own conversation watches: at most four, only while visible, each retired when
@@ -2569,16 +2573,15 @@ at a time; a second gets Conflict. The desktop asks for each silent Codex agent
 (status Unknown, hooks not off), one at a time and every 15 seconds, and shows
 "Hooks need approval" with legacy's hint to review them in Codex's `/hooks`.
 
-### Desktop prompt queue
+### Terminal prompt queue
 
 Terminal prompt reads, polls and mutations bind the runtime epoch, panel session
 and native terminal identity. The runtime checks that resource under the queue
 owner's lock before reading or changing the revision, so replacing a terminal
 invalidates requests for its predecessor even when slot and revision coincide.
-The desktop Prompt Queue view uses the same runtime queue as the CLI and agent
-API: it shows confirmed state and supports enqueue, editing, and withdrawing
-queued or failed items. The composer clears only after the mutation receipt; a
-conflict or timeout keeps the draft. After a Pi submission times out, an
+The CLI, the agent API and the iOS composer use the same runtime queue, with
+enqueue, editing, and withdrawing queued or failed items. A composer clears
+only after the mutation receipt; a conflict or timeout keeps the draft. After a Pi submission times out, an
 authenticated start consumes the failed head only if Pi reports the matching
 prompt text; a different manual turn leaves the head and its successor in place.
 
@@ -2588,9 +2591,7 @@ across edits. When the authenticated submit text matches the queued prompt,
 Codex and Claude Code receive generated paths, and the runtime reads Pi's
 snapshots through retained file descriptors for Pi to add as transient user
 text parts. The active turn owns the files until it finishes; a failed head
-keeps them until withdrawal or terminal teardown. When the queue reports its
-verified checkout path, the local composer offers a native multi-file picker
-whose results are admitted only to that composer and checkout. Snapshots carry
+keeps them until withdrawal or terminal teardown. Snapshots carry
 an ownership receipt per stage and file. Startup recovery, after acquiring the
 writer lease, reclaims receipt-backed files that still match their captured
 identities; incomplete or changed stages stay for review.

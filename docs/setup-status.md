@@ -119,17 +119,19 @@ in Git history and the sibling checkout.
   edit is withdrawn with a short notice.
 - Dock: split stacks, tab bars, dividers, the legacy tab menu, "+" and
   split buttons that open the "Open a surface" picker, an empty-window
-  chooser, edge drop strips, detached windows and per-client maximize.
+  chooser, edge drop strips, detached windows and per-client maximize of
+  a window stack. Canvas nodes have no Maximize, and there is no Split
+  Down or detached Move to Main Window button, as in Electron.
 - Canvas nodes draw a mini dock and carry a creation index. The placement
   picker ports legacy `placement.ts`, with the "Recommend where new panels
   go" setting on by default.
 - Nodes move by title drag and resize from edges, corners and shared
-  borders. Snap to Grid is a device preference, off by default. Auto
-  Layout, Stack in Row, Stack in Column and Tidy Grid are single guarded
-  edits.
-- Select and Hand tools, marquee selection, minimap, zoom card, bottom
-  toolbar, right-click menu, node lock, stacking order and the legacy
-  keyboard set. Wheel, pinch and camera easing follow legacy. Nodes fade in
+  borders. Snap to grid is a device preference in Settings > Canvas, off
+  by default. Auto Layout Canvas (Shift-Command-L) and Tidy Grid
+  (Command-G) are single guarded edits.
+- Select and Hand tools, marquee selection, minimap, bottom toolbar with
+  Keep Awake and a zoom percent that resets zoom, Electron's right-click
+  menu, node lock, stacking order and the legacy keyboard set. Wheel, pinch and camera easing follow legacy. Nodes fade in
   and out, and off-screen nodes unmount after the camera rests.
 - Relations draw as neutral curves with one midpoint control. The node
   grip connects by drag or by its "Connect to…" menu, and the midpoint
@@ -155,8 +157,8 @@ in Git history and the sibling checkout.
   bounded. Each launch reads the workspace `defaultShellPath`, which
   Settings > Terminal edits. A shell reopens in its last directory after a
   restart, and shells can bind to a Ready worktree.
-- Continue in Shell moves a finished command's grid into the configured
-  shell.
+- Continue in Shell (iOS) moves a finished command's grid into the
+  configured shell.
 - Idle terminals with no viewer or output for two minutes are suspended
   and resumed on demand. Listening TCP ports are scanned and marked in
   the sidebar.
@@ -170,9 +172,14 @@ in Git history and the sibling checkout.
   a durable scrollback override work.
 - Command-click opens OSC 8, plain web and `path:line:col` links;
   loopback goes to the workspace Browser.
-- Fit Terminal, in-place rename, Retry for failed launches and close
-  confirmation only for running programs. Dropping a Files row pastes its
-  path.
+- Fit Terminal, in-place rename, "Starting terminal…", "Failed to start
+  terminal" with Retry, and close confirmation only for running programs.
+  Dropping a Files row pastes its path.
+- An agent's tab shows its logo, a pulsing title while it works and the
+  attention color while it waits. The agent overlay pill over the output
+  shows the lines it changed; its card's Review changes opens Review on
+  them. The desktop terminal has no agent chat, prompt queue, live usage,
+  Resume agent or status notices, as in Electron.
 
 ### Editor, Files and Search
 
@@ -226,19 +233,19 @@ in Git history and the sibling checkout.
 - Claude Code, Codex, Cursor, Grok, Kiro, OpenCode and Pi have launch and
   resume arguments, an activity model and hooks with Auto, On and Off
   modes.
-- Agent terminals open as a chat with transcript, tool steps, queued and
-  failed prompts, and a composer with attachments. Conversations page
+- On iOS, agent terminals open a Conversation with transcript, tool
+  steps, queued and failed prompts, and a composer. Conversations page
   from each provider's own store, and session titles become captions.
 - The prompt queue delivers text when idle and confirms through hooks.
   Codex, Claude Code, Pi and OpenCode accept file attachments. Interrupt
-  and Resume Agent work, including after a runtime restart.
+  and Resume Agent work on iOS, including after a runtime restart.
 - Settings > Providers shows each CLI, version, sign-in and hook mode and
   opens install or sign-in terminals.
 - Pinned installed-provider gates run Claude Code, Codex, Grok, OpenCode
   and Pi against loopback fixtures in confined sandboxes.
 - Permission and needs-input alerts, sidebar threads with Snooze and
-  Settle, and a Usage view (cost, tokens, live usage, price overrides and
-  Claude Code and Codex limits).
+  Settle, and a Usage view (cost, tokens, price overrides and Claude Code
+  and Codex limits).
 - Skills: bundled, curated and registered GitHub skills can be previewed,
   installed, updated and removed; mirrors follow linked worktrees.
 
@@ -444,9 +451,10 @@ in Git history and the sibling checkout.
   context needs an agent-context RPC.
 - Dragging a connection's midpoint control to bend its curve, as in
   Electron.
-- Legacy 85% node scale-in, worktree wash setting, sidebar peek, Keep
-  Awake and screenshot toolbar items, grid style and wallpaper settings,
-  New Canvas.
+- Legacy 85% node scale-in, worktree wash setting, sidebar peek,
+  screenshot toolbar item, grid style and wallpaper settings, New Canvas.
+- Electron's worktree switch on a panel tab (`WorktreeTabSwitch`: fork
+  glyph and worktree name, hover highlight, focus and move menu).
 - The desktop does not use the `toolbar`, `inWorktree`, `opens` or
   `onPullRequest` panel definition fields.
 - OS notification presentation for document warnings.
@@ -454,6 +462,9 @@ in Git history and the sibling checkout.
 ### Terminal
 
 - Complete graphical terminal interaction.
+- The agent overlay lacks Electron's Hooks off and Hooks need approval
+  rows, connected panels with context controls, dragging to another
+  corner and fading while the user types.
 - Control-C bytes are sometimes lost between the client intent queue and
   the engine reply in the signed keyboard probe; the cause is unknown. An
   earlier startup stall also has no known cause.

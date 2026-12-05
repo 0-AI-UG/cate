@@ -1119,8 +1119,8 @@ revokes tokens. A one-shot command can continue into a normal shell using the
 retained primary screen without rerunning the command. The new shell starts
 with normal input modes and a fresh escape parser. Ordinary shell exit stays
 exited.
-The desktop offers Continue in Shell for a settled final frame at the live
-position. It sends the exact displayed cursor from that attachment. An
+iOS offers Continue in Shell for a settled final frame at the live
+position; the desktop has none, as in Electron. It sends the exact displayed cursor from that attachment. An
 uncertain result permits an explicit retry of the retained request.
 On Unix, launch in a bound worktree verifies the durable panel binding and
 the repository owner's recorded checkout identity. The PTY child enters the
