@@ -13,7 +13,7 @@ import { installRelationUiPort } from '../../workspace/relations'
 import { useAgentContextTransport, setAgentChangesOpener } from '../../services/agents'
 import { openTestDocument, testRelationHost } from '../../client/layout/canvas/testing'
 import { createUiStateStore, installUiState, uiState } from '../../kernel/state'
-import { AgentOverlay } from './AgentOverlay'
+import { AgentOverlay } from './AgentStatusLine'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

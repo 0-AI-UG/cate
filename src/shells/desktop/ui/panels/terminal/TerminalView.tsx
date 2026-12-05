@@ -30,7 +30,7 @@ import { terminalOptions, terminalViewSettings, useTerminalOptions } from './par
 import { useTerminalGrid } from './parts/grid'
 import { createTerminalXterm, type TerminalXterm } from './parts/xterm'
 import { registerTerminalView } from './tabMenu'
-import { AgentOverlay } from './AgentOverlay'
+import { AgentOverlay } from './AgentStatusLine'
 
 const interacting = () => document.body.classList.contains('canvas-interacting')
 
