@@ -693,12 +693,6 @@ impl LocalReconnectSession {
     pub fn cancel_terminal_search(&mut self) -> bool {
         self.session.cancel_terminal_search()
     }
-    pub fn continue_terminal_shell(
-        &mut self,
-        request: cate_protocol::terminal_rpc::ContinueShellRequest,
-    ) -> Result<cate_client::SessionActionId, cate_client::TerminalConnectionIssue> {
-        self.session.continue_terminal_shell(request)
-    }
     pub fn copy_terminal_text(
         &mut self,
         cursor: cate_protocol::terminal_screen::Cursor,
