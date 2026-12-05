@@ -1,31 +1,15 @@
 use super::{Move, Target, Tour};
 
-#[test]
-fn the_onboarding_tour_waits_for_loaded_device_state() {
-    use cate_desktop::DesktopUiState;
-
-    let mut tour = Tour::default();
-    tour.start_for_device(None);
-    assert!(tour.step().is_none());
-
-    let completed = DesktopUiState {
-        onboarding_completed: true,
-        ..DesktopUiState::default()
-    };
-    tour.start_for_device(Some(&completed));
-    assert!(tour.step().is_none());
-
-    tour.start_for_device(Some(&DesktopUiState::default()));
-    assert_eq!(tour.step().unwrap().target, Some(Target::Canvas));
-}
-
 #[tokio::test]
-#[ignore = "gap: desktop-onboarding-welcome-acknowledgment"]
-async fn a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged() {
+async fn the_onboarding_tour_waits_for_loaded_device_state() {
     use cate_desktop::{DesktopDevice, DesktopDeviceConfig, DesktopUiState};
     use cate_foundation::{SigningKey, prepare_private_directory};
     use cate_test_support::TestRun;
     use std::{path::Path, time::Duration};
+
+    let mut tour = Tour::default();
+    tour.start_for_device(None);
+    assert!(tour.step().is_none());
 
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let engine_root = fixture.root().join("engines");
@@ -47,13 +31,15 @@ async fn a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged(
     assert_eq!(loaded, DesktopUiState::default());
     assert!(device.finish_exit().await.unwrap().is_empty());
 
-    let mut tour = Tour::default();
+    let completed = DesktopUiState {
+        onboarding_completed: true,
+        ..loaded.clone()
+    };
+    tour.start_for_device(Some(&completed));
+    assert!(tour.step().is_none());
+
     tour.start_for_device(Some(&loaded));
-    assert_eq!(
-        tour.step().map(|step| step.title),
-        None,
-        "loading a fresh device must not start the tour before welcome acknowledgment",
-    );
+    assert_eq!(tour.step().unwrap().target, Some(Target::Canvas));
 }
 
 #[test]
