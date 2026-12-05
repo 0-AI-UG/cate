@@ -16,7 +16,7 @@ available in Git history and the sibling checkout.
   key. `cate panel create editor --file` opens the file, and an unreachable
   socket or unknown token exits 3 (6ffd184b). `cate-desktop` accepts
   repeated `--workspace`, and `cargo xtask perf --resources --desktop` adds
-  the four-workspace idle workload (queued as signed probe 55).
+  the four-workspace idle workload (5a840149, queued as signed probe 55).
 - Lane D round 3 (2026-12-05, protocol compatibility 237). `cate browser
   snapshot [ID] [--observation-id] [--screenshot]`, `find`, `click ID|[X,Y]|
   --role/--name [--exact]`, `fill`, `attr`, `wait`, `select-text` and
