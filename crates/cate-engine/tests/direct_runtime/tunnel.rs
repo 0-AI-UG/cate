@@ -150,17 +150,31 @@ async fn loopback_stream_delivers_queued_chunks_before_end_after_the_consumer_pa
         let workspace = fixture.root().join("project");
         fs::create_dir(&workspace).unwrap();
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-        let runtime = config.start_local_terminals().await.unwrap();
+        let mut runtime = config.start_local_terminals().await.unwrap();
+        let host = identity();
         let device = identity();
+        let access = runtime.configure_direct(loopback(), &host).await.unwrap();
+        assert!(access.approve(device.public_key()).await.unwrap());
         let (stop, stopped) = oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
         let listener = TcpListener::bind(loopback()).await.unwrap();
-        let mut control = local(&config, &device).await;
-        let request = OpenTunnel {
-            port: NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap(),
-        };
-        let ticket = control.call::<Open>(&request).await;
-        let channel = resource_channel(local_resource(&config, &device, ticket).await).await;
+        let endpoint = NetworkWorkspaceEndpoint::direct(
+            loopback(),
+            access.local_addr(),
+            *host.public_key(),
+            device.clone(),
+        )
+        .unwrap();
+        let mut control = LocalReconnectSession::network(
+            LocalDocumentSession::new(ClientId::new("loopback-consumer").unwrap()),
+            endpoint,
+            declare(&device),
+        );
+        while !matches!(control.state(), ReconnectState::Live { .. }) {
+            control.step().await.unwrap();
+        }
+        let port = NonZeroU16::new(listener.local_addr().unwrap().port()).unwrap();
+        let channel = control.open_loopback_tunnel(port).await.unwrap();
 
         let (mut server, _) = listener.accept().await.unwrap();
         let (proxy, mut consumer) = duplex(1);
