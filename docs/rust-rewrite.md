@@ -2913,7 +2913,8 @@ Session behavior:
   Callers can inspect the head or reconcile a durable save operation.
 - Desktop retires prepared writes and retryable acknowledgments when the file
   control attachment changes, including a replacement in the same runtime
-  epoch. Recapture exposes the retained save journal for explicit Check Save.
+  epoch. Recapture exposes the retained save journal; an unverified save
+  offers Save failed, Retry.
 
 Head watch:
 
@@ -3069,9 +3070,10 @@ Recreate and Save As:
   the original parent without overwrite. The staged link stays until the
   receipt is recorded, so restart reconciliation verifies inode identity
   rather than accepting an unrelated file with identical bytes. Recreated files
-  use mode 0600. The editor offers Recreate File when the source is observed
-  missing; the action binds the exact revision and next save counter and is
-  retired if draft or disk state changes. Automatic recreation is unsupported.
+  use mode 0600. As in legacy ConflictBanner, the editor shows "Deleted on
+  disk" with Dismiss and Save to restore when the source is observed missing;
+  the action binds the exact revision and next save counter and is retired if
+  draft or disk state changes. Automatic recreation is unsupported.
 - Save As is a create-only save to an explicit destination. Source buffer,
   baseline, conflict evidence and history stay bound to the original path. The
   receipt names the new file so the client opens a distinct buffer. Exact
@@ -3094,8 +3096,14 @@ Recreate and Save As:
 Editor save behavior:
 
 - On macOS the focused editor binds Command-S and Command-Shift-S to Save and
-  Save As. Invoking Save As again focuses the open destination field and keeps
-  its draft.
+  Save As. As in legacy SavePathDialog, Save As is a dialog with a File name
+  field, Cancel and Save; a taken name asks "Replace it?" with Cancel and
+  Replace, and missing folders are created. Invoking Save As again focuses the
+  open field and keeps its draft.
+- Find and Replace are the editor's own panel (Command-F, Option-Command-F, as
+  in legacy Monaco); Shift-Command-F stays Find in Files inside the editor.
+- As in legacy ConflictBanner, a disk conflict offers Reload, Keep mine and
+  Keep both. View diff is pending: Rust has no merge view.
 - Save carries the displayed attachment, draft and baseline. It can be queued
   while the editor's own edit is in flight or awaiting a busy retry;
   acknowledgment of that edit can advance the Save's causal head. A newer draft
@@ -3176,10 +3184,8 @@ incrementally.
 
 Standalone images: opening a listed PNG, JPEG or static WebP in Files uses the
 same capture, path observation and bounded decoder, with no text buffer.
-Replacing or closing an image releases it from the texture atlas. Fit Image
-sizes to the viewport; Actual Size maps one source pixel to one physical
-pixel. Step zoom keeps the image scrollable and preserves scale across
-same-path replacement within the size bound.
+Replacing or closing an image releases it from the texture atlas. As in legacy
+FilePreview, the image fits the panel with no toolbar.
 
 #### Mermaid and math
 
@@ -3200,8 +3206,9 @@ and resource policies as other preview content.
   from an older attachment after reconnect. The selection compares the parsed
   fence and source snapshot before opening renderer resources; the decoded
   fence language selects the renderer and the original fence span is kept.
-- Render diagram is bound to one visible trusted preview and attachment.
-  Closing, replacing the draft or reattaching retires it. Source stays visible
+- As in legacy, each Mermaid fence in a visible trusted preview renders without
+  a button, once per fence and attachment. Closing, replacing the draft or
+  reattaching retires it. Source stays visible
   if the host or renderer is unavailable. The result shows on the selected
   fence.
 - In an app bundle with `Contents/MacOS/cate-browser-host` and an admitted
@@ -3267,7 +3274,7 @@ Files Preview PDF:
   digest, validates the header and uploads the exact length to the host
   capture on the shared brokered host, then paints the copied surface in its
   preview. The viewport generation scopes wheel, click and keyboard input.
-  Browse Files and attachment retirement close the capture. The development
+  Closing the PDF and attachment retirement close the capture. The development
   bundle enables the route after verifying the exact host and asset manifest.
 - The capture is immutable across file replacement. Stale listings and
   cross-kind retries are rejected; the ticket is revoked after release and

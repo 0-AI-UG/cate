@@ -294,7 +294,7 @@ fn help() {
   test-native --desktop-pdf <app> Verify native PDF pixels, wheel scrolling, and Browse Files in Cate\n\
   test-native --desktop-file-drop <app> Verify a native file drop onto a directory row in signed Cate\n\
   test-native --desktop-canvas-drop <app> Verify a native file drop opening a Files panel on the canvas\n\
-  test-native --desktop-editor-conflict <app> Verify Reload and Keep Draft against real disk conflicts in signed Cate\n\
+  test-native --desktop-editor-conflict <app> Verify Reload and Keep mine against real disk conflicts in signed Cate\n\
   test-native --desktop-editor-clients <app> Verify live draft convergence and continued saving in two signed Cate clients\n\
   test-native --desktop-markdown-preview <app> Verify Canvas Markdown fence copying and scrollbar drags in signed Cate\n\
   test-native --desktop-browser-library <app> Exercise bookmark and history controls in signed Cate\n\
