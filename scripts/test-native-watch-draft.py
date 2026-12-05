@@ -82,7 +82,7 @@ def compile_probe(scratch, report):
 
 
 def build_xtask(checkout, report, env):
-    for name in [".cargo", "assets", "config", "crates", "docs", "fixtures", "third_party", "xtask",
+    for name in [".cargo", "assets", "config", "crates", "docs", "fixtures", "native", "third_party", "xtask",
                  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]:
         execute(["/bin/cp", "-cR", ROOT / name, checkout / name], ROOT)
     # Cargo can reuse a fresh executable from a shared target directory after
