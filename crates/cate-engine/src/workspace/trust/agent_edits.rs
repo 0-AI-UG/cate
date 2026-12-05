@@ -30,6 +30,7 @@ const MAX_HISTORY_RECORDS: usize = 128;
 const MAX_FILES_PER_EDIT: usize = 16;
 const MAX_FRAGMENT_BYTES: usize = 16 * 1024;
 const MAX_PATH_BYTES: usize = 512;
+const MAX_TITLE_BYTES: usize = 512;
 const COMMIT_RECHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 enum CommitMatches<T> {
@@ -74,6 +75,10 @@ struct Edit {
     pull_request: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attribution: Option<Attribution>,
+    /// The source panel's title when the edit was captured, kept after that
+    /// panel closes (legacy edit store `sourceTitle`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_title: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -107,6 +112,10 @@ fn can_read(trust: &TrustSnapshot) -> bool {
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)
+}
+
+fn valid_title(title: &str) -> bool {
+    !title.is_empty() && title.len() <= MAX_TITLE_BYTES && !title.chars().any(char::is_control)
 }
 
 fn valid_path(path: &FilePath) -> bool {
@@ -355,6 +364,7 @@ impl Edit {
             && self.turn.as_deref().is_none_or(valid_id)
             && valid_id(&self.tool)
             && self.pull_request != Some(0)
+            && self.source_title.as_deref().is_none_or(valid_title)
             && !self.files.is_empty()
             && self.files.len() <= MAX_FILES_PER_EDIT
             && self.attribution.as_ref().is_none_or(|attribution| {
@@ -518,6 +528,10 @@ pub(super) fn record(
     };
     let pull_request =
         document.and_then(|snapshot| captured_pull_request(inner, snapshot, &report));
+    let source_title = document
+        .and_then(|snapshot| snapshot.document.panels.get(&source.panel))
+        .map(|panel| panel.title.clone())
+        .filter(|title| valid_title(title));
     history.records.push_back(Edit {
         id,
         source: source.clone(),
@@ -528,6 +542,7 @@ pub(super) fn record(
         files: report.files,
         pull_request,
         attribution,
+        source_title,
     });
     history.last_id = id;
     history.revision = Some(revision);
@@ -773,6 +788,7 @@ mod tests {
             files: vec![file(Some(hunks)), file(None)],
             pull_request: None,
             attribution: None,
+            source_title: None,
         }
     }
 
