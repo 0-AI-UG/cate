@@ -1010,10 +1010,13 @@ exec /bin/cat
         let (mut read, mut write) = owner_peer(&config).await;
         let target =
             launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Codex).await;
-        let mut request_id = 3;
+        let mut peer = ActivityPeer {
+            read,
+            write,
+            next_request: 3,
+        };
         loop {
-            let catalog = call::<terminal::Sessions>(&mut read, &mut write, request_id, &()).await;
-            request_id += 1;
+            let catalog = peer.request::<terminal::Sessions>(&()).await;
             let info = catalog
                 .sessions
                 .iter()
@@ -1027,24 +1030,20 @@ exec /bin/cat
         }
         let agent_env = fs::read_to_string(workspace.join("agent-env")).unwrap();
         assert_eq!(agent_env, format!("codex\n{}\n", user_url.unwrap_or("")));
-        let catalog = call::<terminal::List>(&mut read, &mut write, request_id, &()).await;
+        let catalog = peer.request::<terminal::List>(&()).await;
         let source = catalog
             .terminals
             .into_iter()
             .find(|terminal| terminal.cursor.terminal == target.terminal)
             .unwrap();
         assert!(source.exit.is_some());
-        let launched = call::<terminal::ContinueShell>(
-            &mut read,
-            &mut write,
-            request_id + 1,
-            &terminal::ContinueShellRequest {
+        let launched = peer
+            .request::<terminal::ContinueShell>(&terminal::ContinueShellRequest {
                 session: target.session,
                 operation: 1,
                 source: source.cursor,
-            },
-        )
-        .await;
+            })
+            .await;
         let LaunchOutcome::Started { terminal } = launched.outcome else {
             panic!("continuation did not start a shell: {:?}", launched.outcome);
         };
@@ -1058,7 +1057,7 @@ exec /bin/cat
                 home.display()
             )
         );
-        drop((read, write));
+        drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
     })
