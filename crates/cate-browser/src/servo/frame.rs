@@ -43,6 +43,10 @@ mod favicon_page;
 #[path = "frame/pdf_interaction.rs"]
 mod pdf_interaction;
 
+#[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+#[path = "frame/embedder_controls.rs"]
+mod embedder_controls;
+
 #[cfg(test)]
 #[path = "frame/pdf_origin_probe.rs"]
 mod pdf_origin_probe;
@@ -80,6 +84,8 @@ struct FrameReady {
     repaint_at_commit: Cell<Option<Url>>,
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     traversal: Cell<Option<TraversalId>>,
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    controls: std::cell::RefCell<embedder_controls::PageControls>,
 }
 
 impl FrameReady {
@@ -194,7 +200,23 @@ impl WebViewDelegate for FrameReady {
         if status == LoadStatus::Started {
             self.clear_routed_repaint();
             self.load_started.set(true);
+            self.controls.borrow_mut().clear();
         }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn show_embedder_control(&self, _: WebView, control: servo::EmbedderControl) {
+        self.controls.borrow_mut().show(control);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn hide_embedder_control(&self, _: WebView, id: servo::EmbedderControlId) {
+        self.controls.borrow_mut().hide(id);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+    fn show_console_message(&self, _: WebView, level: servo::ConsoleLogLevel, message: String) {
+        self.controls.borrow_mut().console(level, message);
     }
 
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]

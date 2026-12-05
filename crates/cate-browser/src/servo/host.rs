@@ -1,14 +1,16 @@
 use super::SurfaceMode;
 use cate_protocol::browser_host::{
-    ADOPT_PAGE_FRAME, CAPTURE_PAGE, CLICK_PAGE, CLICK_PDF_LINK, COPY_PDF_TEXT,
-    EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, GET_PAGE_FAVICON, GET_PAGE_HISTORY, KEY_PAGE,
+    ADOPT_PAGE_FRAME, ANSWER_PAGE_DIALOG, ANSWER_PAGE_FILES, CAPTURE_PAGE, CLICK_PAGE,
+    CLICK_PDF_LINK, COPY_PDF_TEXT, EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, GET_PAGE_FAVICON,
+    GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_FILE_NAME_BYTES, MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES,
     MAX_PAGE_KEY_TEXT_BYTES, MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, OPEN_PAGE_SLOT,
-    PAGE_CLICK_BYTES, PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES, PAGE_SCROLL_BYTES,
-    PAGE_SLOT_BYTES, PDF_ORIGIN_BYTES, PROBE_SURFACE, PULL_CHANGED_PAGE_FRAME,
-    PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME, PULL_PDF_FRAME, PULL_PROBE_FRAME, PageClickRequest,
-    PageFrameRequest, PageHistoryDirection, PageKey, PageKeyHeader, PageScrollRequest,
-    ProbeFrameStatus, RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT, SCROLL_PAGE,
-    SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM, TRAVERSE_PAGE_HISTORY,
+    PAGE_CLICK_BYTES, PAGE_CONTROL, PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES,
+    PAGE_SCROLL_BYTES, PAGE_SLOT_BYTES, PDF_ORIGIN_BYTES, POINTER_PAGE, PROBE_SURFACE,
+    PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME, PULL_PDF_FRAME,
+    PULL_PROBE_FRAME, PageClickRequest, PageFrameRequest, PageHistoryDirection, PageKey,
+    PageKeyHeader, PagePointer, PageScrollRequest, ProbeFrameStatus, RELEASE_PROBE_FRAME,
+    RELOAD_PAGE, RETIRE_PAGE_SLOT, SCROLL_PAGE, SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM,
+    TRAVERSE_PAGE_HISTORY,
 };
 use std::{
     cell::RefCell,
@@ -210,6 +212,10 @@ impl Transfer {
                     | SET_PAGE_ZOOM
                     | EVALUATE_PAGE_SCRIPT
                     | CAPTURE_PAGE
+                    | POINTER_PAGE
+                    | PAGE_CONTROL
+                    | ANSWER_PAGE_DIALOG
+                    | ANSWER_PAGE_FILES
                     | GET_PAGE_HISTORY
                     | GET_PAGE_FAVICON
                     | TRAVERSE_PAGE_HISTORY
@@ -346,6 +352,12 @@ impl Transfer {
                 Result::Ok(_) => output.write_all(&[Unavailable as u8]),
                 Err(status) => output.write_all(&[status as u8]),
             };
+        }
+        if matches!(
+            opcode,
+            POINTER_PAGE | PAGE_CONTROL | ANSWER_PAGE_DIALOG | ANSWER_PAGE_FILES
+        ) {
+            return self.control_page_controls(profile, opcode, input, output);
         }
         if opcode == CAPTURE_PAGE {
             let mut navigation = [0; 8];
@@ -801,6 +813,142 @@ impl Transfer {
 }
 
 impl Transfer {
+    fn control_page_controls(
+        &mut self,
+        profile: &Path,
+        opcode: u8,
+        input: &mut impl Read,
+        output: &mut impl Write,
+    ) -> io::Result<()> {
+        use ProbeFrameStatus::{Busy, Unavailable};
+        let invalid = |message: &'static str| io::Error::new(io::ErrorKind::InvalidData, message);
+        let mut navigation = [0; 8];
+        input.read_exact(&mut navigation)?;
+        let navigation = u64::from_be_bytes(navigation);
+        fn be_u32(input: &mut impl Read) -> io::Result<u32> {
+            let mut bytes = [0; 4];
+            input.read_exact(&mut bytes)?;
+            Result::Ok(u32::from_be_bytes(bytes))
+        }
+        #[cfg_attr(
+            not(all(target_os = "macos", feature = "servo-page-routing")),
+            allow(dead_code)
+        )]
+        enum Request {
+            Pointer(u16, u16, PagePointer),
+            Controls,
+            Dialog(bool, Option<String>),
+            Files(Vec<(String, Vec<u8>)>),
+        }
+        let request = match opcode {
+            POINTER_PAGE => {
+                let mut bytes = [0; 5];
+                input.read_exact(&mut bytes)?;
+                let pointer =
+                    PagePointer::decode(bytes[4]).ok_or_else(|| invalid("invalid pointer"))?;
+                Request::Pointer(
+                    u16::from_be_bytes([bytes[0], bytes[1]]),
+                    u16::from_be_bytes([bytes[2], bytes[3]]),
+                    pointer,
+                )
+            }
+            PAGE_CONTROL => Request::Controls,
+            ANSWER_PAGE_DIALOG => {
+                let mut accept = [0];
+                input.read_exact(&mut accept)?;
+                let length = be_u32(input)?;
+                let text = if length == u32::MAX {
+                    None
+                } else {
+                    if length as usize > MAX_PAGE_SCRIPT_BYTES {
+                        return Err(invalid("invalid dialog answer length"));
+                    }
+                    let mut text = vec![0; length as usize];
+                    input.read_exact(&mut text)?;
+                    Some(
+                        String::from_utf8(text)
+                            .map_err(|_| invalid("dialog answer is not UTF-8"))?,
+                    )
+                };
+                Request::Dialog(accept[0] == 1, text)
+            }
+            _ => {
+                let mut count = [0];
+                input.read_exact(&mut count)?;
+                if usize::from(count[0]) > MAX_PAGE_FILES {
+                    return Err(invalid("too many page files"));
+                }
+                let mut files = Vec::with_capacity(usize::from(count[0]));
+                let mut total = 0_usize;
+                for _ in 0..count[0] {
+                    let mut name_length = [0; 2];
+                    input.read_exact(&mut name_length)?;
+                    let name_length = usize::from(u16::from_be_bytes(name_length));
+                    if !(1..=MAX_PAGE_FILE_NAME_BYTES).contains(&name_length) {
+                        return Err(invalid("invalid page file name length"));
+                    }
+                    let mut name = vec![0; name_length];
+                    input.read_exact(&mut name)?;
+                    let name = String::from_utf8(name)
+                        .map_err(|_| invalid("page file name is not UTF-8"))?;
+                    let length = be_u32(input)? as usize;
+                    total = total.saturating_add(length);
+                    if total > MAX_PAGE_FILES_BYTES {
+                        return Err(invalid("page files exceed their bound"));
+                    }
+                    let mut bytes = vec![0; length];
+                    input.read_exact(&mut bytes)?;
+                    files.push((name, bytes));
+                }
+                Request::Files(files)
+            }
+        };
+        if self.lease.outstanding() {
+            return output.write_all(&[Busy as u8]);
+        }
+        let Some(state) = self.slots.selected_mut(&mut self.page) else {
+            return output.write_all(&[ProbeFrameStatus::Stale as u8]);
+        };
+        if let Some(status) = state.reject_input(navigation) {
+            return output.write_all(&[status as u8]);
+        }
+        if !matches!(&state.request, Some((_, PageTarget::Web(_)))) {
+            return output.write_all(&[Unavailable as u8]);
+        }
+        #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+        {
+            let status = match request {
+                Request::Pointer(x, y, pointer) => {
+                    state.renderer.pointer(navigation, x, y, pointer)
+                }
+                Request::Controls => {
+                    return match state.renderer.controls(navigation) {
+                        Result::Ok(json) => {
+                            output.write_all(&[ProbeFrameStatus::Ok as u8])?;
+                            output.write_all(&(json.len() as u32).to_be_bytes())?;
+                            output.write_all(json.as_bytes())
+                        }
+                        Err(status) => output.write_all(&[status as u8]),
+                    };
+                }
+                Request::Dialog(accept, text) => {
+                    state.renderer.answer_dialog(navigation, accept, text)
+                }
+                Request::Files(files) => {
+                    state
+                        .renderer
+                        .answer_files(navigation, &profile.join("page-files"), files)
+                }
+            };
+            output.write_all(&[status as u8])
+        }
+        #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
+        {
+            let _ = (profile, request);
+            output.write_all(&[Unavailable as u8])
+        }
+    }
+
     fn capture_page(&mut self, navigation: u64) -> Result<(u16, u16, Vec<u8>), ProbeFrameStatus> {
         let Some(state) = self.slots.selected_mut(&mut self.page) else {
             return Err(ProbeFrameStatus::Stale);

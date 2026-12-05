@@ -69,6 +69,52 @@ pub const EVALUATE_PAGE_SCRIPT: u8 = 31;
 /// `width * height * 4` bytes of unpremultiplied RGBA, the viewport as the
 /// page last painted it. Part of the page controls level.
 pub const CAPTURE_PAGE: u8 = 32;
+/// A `PageClickRequest` record followed by one `PagePointer` byte: move the
+/// primary pointer there, or press or release it. Replies with one frame
+/// status byte. Part of the page controls level.
+pub const POINTER_PAGE: u8 = 33;
+/// Web navigation. Ok is followed by a big-endian u32 length and UTF-8 JSON:
+/// `{"control": null | {"kind": "alert"|"confirm"|"prompt", "message",
+/// "default"} | {"kind": "files", "multiple", "accept": [..]}, "console":
+/// [{"level", "text"}, ..]}`. The console messages are those since the last
+/// read, at most `MAX_PAGE_CONSOLE_MESSAGES`. Part of the page controls level.
+pub const PAGE_CONTROL: u8 = 34;
+/// Web navigation, an accept byte (1 OK, 0 Cancel), a big-endian u32 length
+/// and the UTF-8 prompt answer (length `u32::MAX` keeps the default).
+/// Replies with one frame status byte; `Stale` when no dialog is pending.
+pub const ANSWER_PAGE_DIALOG: u8 = 35;
+/// Web navigation and a file count byte (0 dismisses the chooser). Each file
+/// is a big-endian u16 name length, the UTF-8 name, a big-endian u32 length
+/// and the bytes. The host stores them in its own private folder and gives
+/// their paths to the pending file chooser. Replies with one frame status
+/// byte; `Stale` when no chooser is pending.
+pub const ANSWER_PAGE_FILES: u8 = 36;
+/// Console messages a page keeps for `PAGE_CONTROL`.
+pub const MAX_PAGE_CONSOLE_MESSAGES: usize = 500;
+/// Files and total bytes one `ANSWER_PAGE_FILES` may carry.
+pub const MAX_PAGE_FILES: usize = 16;
+pub const MAX_PAGE_FILES_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_PAGE_FILE_NAME_BYTES: usize = 255;
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PagePointer {
+    Move = 0,
+    Down = 1,
+    Up = 2,
+}
+
+impl PagePointer {
+    pub fn decode(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Move),
+            1 => Some(Self::Down),
+            2 => Some(Self::Up),
+            _ => None,
+        }
+    }
+}
+
 /// The largest viewport side `CAPTURE_PAGE` returns.
 pub const MAX_PAGE_CAPTURE_SIDE: u16 = 4096;
 pub const MIN_PAGE_ZOOM_MILLIS: u16 = 250;
@@ -746,8 +792,9 @@ impl RendererStatus {
         )
     }
 
-    /// `SET_PAGE_ZOOM`, `FORCE_RELOAD_PAGE`, `EVALUATE_PAGE_SCRIPT` and
-    /// `CAPTURE_PAGE`.
+    /// `SET_PAGE_ZOOM`, `FORCE_RELOAD_PAGE`, `EVALUATE_PAGE_SCRIPT`,
+    /// `CAPTURE_PAGE`, `POINTER_PAGE`, `PAGE_CONTROL`, `ANSWER_PAGE_DIALOG`
+    /// and `ANSWER_PAGE_FILES`.
     pub fn supports_page_controls(self) -> bool {
         matches!(self, Self::PageSlotsControls | Self::PageSlotsPdfControls)
     }
@@ -851,9 +898,13 @@ mod tests {
                 SET_PAGE_ZOOM,
                 FORCE_RELOAD_PAGE,
                 EVALUATE_PAGE_SCRIPT,
-                CAPTURE_PAGE
+                CAPTURE_PAGE,
+                POINTER_PAGE,
+                PAGE_CONTROL,
+                ANSWER_PAGE_DIALOG,
+                ANSWER_PAGE_FILES
             ],
-            [29, 30, 31, 32]
+            [29, 30, 31, 32, 33, 34, 35, 36]
         );
     }
 
