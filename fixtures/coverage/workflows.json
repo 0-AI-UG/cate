@@ -56791,8 +56791,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
-          "test": "reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh",
-          "gap": "repository-review-reopen-cached-diff"
+          "test": "reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh"
         },
         {
           "source": {
@@ -69097,8 +69096,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/legacy_repository_ui.rs",
-          "test": "reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh",
-          "gap": "repository-review-reopen-cached-diff"
+          "test": "reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh"
         },
         {
           "source": {

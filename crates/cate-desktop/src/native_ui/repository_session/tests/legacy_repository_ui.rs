@@ -68,7 +68,6 @@ fn collapsed_file_rejects_late_diff_while_other_file_remains_expanded() {
 }
 
 #[test]
-#[ignore = "gap: repository-review-reopen-cached-diff"]
 fn reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh() {
     let (mut session, path, diff) = index_selection(Comparison::Working, None);
     assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
