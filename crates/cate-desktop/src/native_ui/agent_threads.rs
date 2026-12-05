@@ -24,6 +24,7 @@ use gpui_kit::{
         Sizable,
         button::{Button, ButtonVariants},
         menu::{DropdownMenu, PopupMenuItem},
+        spinner::Spinner,
     },
     div, img,
     prelude::*,
@@ -343,165 +344,199 @@ pub(super) fn snooze_choices(now: &jiff::Zoned) -> Vec<(&'static str, i64)> {
     choices
 }
 
-/// The thread rows under the legacy section labels with their counts; a
-/// running thread shows its `activity` line. Settled and Snoozed threads
-/// fold away (legacy). `act` reveals, settles, snoozes or reopens a thread.
+/// The thread cards under the legacy section labels with their counts
+/// (legacy `ThreadList`): title and agent, the workspace and phase, and a
+/// running thread's `activity` line; Snooze and Settle show on hover.
+/// `projects` sits between what needs the user and what works (legacy
+/// children). Settled and Snoozed threads fold away. `act` reveals, settles,
+/// snoozes or reopens a thread.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render(
     groups: &ThreadGroups,
     activity: &BTreeMap<PanelId, String>,
+    workspace: SharedString,
     (settled_open, snoozed_open): (bool, bool),
+    projects: AnyElement,
     act: impl Fn(ThreadAction, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.cate().app.clone();
-    let row = |thread: &AgentThread| {
+    let card = |thread: &AgentThread| {
         let panel = thread.panel.clone();
         let reveal = act.clone();
-        let settled = groups.done.contains(thread);
-        let snoozed = groups.snoozed.contains(thread);
-        let dot = match thread.phase {
-            _ if settled || snoozed => None,
-            ThreadPhase::Blocked | ThreadPhase::Ready => Some(theme.activity_orange),
-            ThreadPhase::Running => Some(theme.activity_green),
-            _ => None,
-        };
-        // Ready threads settle; settled ready threads reopen; snoozed ones wake.
-        let action = match thread.phase {
-            _ if snoozed => Some((
-                ThreadAction::Unsnooze(panel.clone()),
-                "Unsnooze",
-                "Unsnooze",
-            )),
-            ThreadPhase::Ready if settled => {
-                Some((ThreadAction::Unsettle(panel.clone()), "Reopen", "Un-settle"))
-            }
-            ThreadPhase::Ready => Some((ThreadAction::Settle(panel.clone()), "Settle", "Mark")),
-            _ => None,
-        };
         let key = thread.panel.as_str().to_owned();
+        let group = SharedString::from(format!("agent-thread-card-{key}"));
         let line = activity
             .get(&thread.panel)
-            .filter(|_| thread.phase == ThreadPhase::Running && !snoozed);
-        let snooze = (!settled && !snoozed && thread.phase != ThreadPhase::Settled).then(|| {
+            .filter(|_| thread.phase == ThreadPhase::Running);
+        let phase = match thread.phase {
+            ThreadPhase::Running => Some((
+                theme.accent,
+                Spinner::new().with_size(gpui_kit::px(11.0)).into_any_element(),
+                "Working".to_owned(),
+            )),
+            ThreadPhase::Blocked => Some((
+                theme.activity_orange,
+                design::icon(Glyph::CircleHelp)
+                    .size(ui_px(12.0))
+                    .into_any_element(),
+                "Needs you".to_owned(),
+            )),
+            ThreadPhase::Unknown => Some((
+                theme.text_secondary,
+                div().into_any_element(),
+                thread.label.clone(),
+            )),
+            _ => None,
+        };
+        let snooze = {
             let act = act.clone();
             let panel = thread.panel.clone();
-            Button::new(SharedString::from(format!("agent-thread-snooze-{key}")))
+            design::icon_button(
+                SharedString::from(format!("agent-thread-snooze-{key}")),
+                Glyph::Clock3,
+                format!("Snooze {}", thread.title),
+            )
+            .xsmall()
+            .tooltip("Snooze thread")
+            .dropdown_menu(move |mut menu, _, _| {
+                let now = jiff::Zoned::now();
+                for (label, until) in snooze_choices(&now) {
+                    let act = act.clone();
+                    let panel = panel.clone();
+                    let at = jiff::Timestamp::from_millisecond(until)
+                        .map(|at| {
+                            at.to_zoned(now.time_zone().clone())
+                                .strftime("%H:%M")
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    menu = menu.item(PopupMenuItem::new(format!("{label}  {at}")).on_click(
+                        move |_, window, cx| {
+                            act(ThreadAction::Snooze(panel.clone(), until), window, cx);
+                        },
+                    ));
+                }
+                menu
+            })
+        };
+        let settle = (thread.phase == ThreadPhase::Ready).then(|| {
+            let act = act.clone();
+            let panel = thread.panel.clone();
+            Button::new(SharedString::from(format!("agent-thread-Settle-{key}")))
                 .ghost()
                 .xsmall()
-                .label("Snooze")
-                .accessibility_label(format!("Snooze {}", thread.title))
-                .dropdown_menu(move |mut menu, _, _| {
-                    let now = jiff::Zoned::now();
-                    for (label, until) in snooze_choices(&now) {
-                        let act = act.clone();
-                        let panel = panel.clone();
-                        let at = jiff::Timestamp::from_millisecond(until)
-                            .map(|at| {
-                                at.to_zoned(now.time_zone().clone())
-                                    .strftime("%H:%M")
-                                    .to_string()
-                            })
-                            .unwrap_or_default();
-                        menu = menu.item(PopupMenuItem::new(format!("{label}  {at}")).on_click(
-                            move |_, window, cx| {
-                                act(ThreadAction::Snooze(panel.clone(), until), window, cx);
-                            },
-                        ));
-                    }
-                    menu
+                .icon(design::icon(Glyph::Check))
+                .label("Settle")
+                .accessibility_label(format!("Mark {}", thread.title))
+                .tooltip("Settle thread")
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    act(ThreadAction::Settle(panel.clone()), window, cx);
                 })
         });
         div()
-            .flex()
-            .flex_col()
+            .group(group.clone())
+            .relative()
+            .my_1()
+            .rounded(ui_px(8.0))
+            .bg(theme.surface[2])
+            .hover(|card| card.bg(theme.surface[3]))
             .child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!(
                         "agent-thread-{key}"
                     ))))
                     .role(gpui_kit::Role::Button)
-                    // The activity line is part of the row's name.
-                    .aria_label(SharedString::from(match line {
-                        Some(line) => format!("{}, {}, {line}", thread.title, thread.label),
-                        None => format!("{}, {}", thread.title, thread.label),
-                    }))
-                    .h(ui_px(metrics::ROW_HEIGHT + if line.is_some() { 22.0 } else { 8.0 }))
-                    .px_2()
+                    .aria_label(SharedString::from(format!(
+                        "{}, {workspace}: {}",
+                        thread.title, thread.label
+                    )))
+                    .px(ui_px(10.0))
+                    .py(ui_px(10.0))
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(ui_px(metrics::RADIUS))
-                    .hover(|row| row.bg(theme.hover))
+                    .flex_col()
                     .cursor_pointer()
                     .on_click(move |_, window, cx| {
                         reveal(ThreadAction::Reveal(panel.clone()), window, cx)
                     })
-                    .child(match thread.provider {
-                        Some(provider) => img(agent_logo(provider))
-                            .size(ui_px(16.0))
-                            .flex_none()
-                            .into_any_element(),
-                        None => design::icon(Glyph::Terminal)
-                            .size(ui_px(16.0))
-                            .text_color(theme.text_secondary)
-                            .into_any_element(),
-                    })
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
                             .flex()
-                            .flex_col()
+                            .items_center()
+                            .gap_2()
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .truncate()
-                                    .text_size(ui_px(metrics::TEXT_MD))
+                                    .text_size(ui_px(14.0))
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
                                     .child(thread.title.clone()),
                             )
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_size(ui_px(metrics::TEXT_XS))
-                                    .text_color(theme.text_muted)
-                                    .child(thread.label.clone()),
-                            )
-                            .children(line.map(|line| {
+                                    .flex_none()
+                                    .opacity(0.7)
+                                    .group_hover(group.clone(), |mark| mark.opacity(0.0))
+                                    .child(match thread.provider {
+                                        Some(provider) => img(agent_logo(provider))
+                                            .size(ui_px(14.0))
+                                            .into_any_element(),
+                                        None => design::icon(Glyph::Terminal)
+                                            .size(ui_px(14.0))
+                                            .text_color(theme.text_secondary)
+                                            .into_any_element(),
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .flex()
+                            .items_center()
+                            .gap(ui_px(6.0))
+                            .text_size(ui_px(11.0))
+                            .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .truncate()
-                                    .text_size(ui_px(metrics::TEXT_XS))
-                                    .text_color(theme.text_secondary)
-                                    .child(line.clone())
+                                    .text_color(theme.text_muted)
+                                    .child(workspace.clone()),
+                            )
+                            .children(phase.map(|(color, mark, text)| {
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_color(color)
+                                    .child(mark)
+                                    .child(text)
                             })),
                     )
-                    .children(snooze)
-                    .children(action.map(|(action, text, verb)| {
-                        let act = act.clone();
-                        Button::new(SharedString::from(format!("agent-thread-{text}-{key}")))
-                            .ghost()
-                            .xsmall()
-                            .label(text)
-                            .accessibility_label(format!("{verb} {}", thread.title))
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                act(action.clone(), window, cx);
-                            })
-                    }))
-                    .children(
-                        dot.map(|color| div().size(ui_px(6.0)).rounded_full().flex_none().bg(color)),
-                    ),
+                    .children(line.map(|line| {
+                        div()
+                            .mt_0p5()
+                            .truncate()
+                            .text_size(ui_px(11.0))
+                            .text_color(theme.text_secondary)
+                            .child(line.clone())
+                    })),
             )
-            .when(thread.label == HOOKS_OFF, |column| {
+            .when(thread.label == HOOKS_OFF, |card| {
                 // Legacy "Enable status tracking": the hooks live in
-                // Settings › Providers; a relaunched agent applies them.
-                column.child(
-                    div().pl(ui_px(32.0)).child(
+                // Settings › Agents; a relaunched agent applies them.
+                card.child(
+                    div().px(ui_px(10.0)).pb_2().child(
                         Button::new(SharedString::from(format!("agent-thread-hooks-{key}")))
                             .ghost()
                             .xsmall()
                             .label("Enable status tracking")
                             .accessibility_label(format!("Enable status for {}", thread.title))
-                            .tooltip("Turn on agent hooks in Settings › Providers; relaunch the agent to apply")
+                            .tooltip("Enable agent hooks in workspace settings; relaunch the agent to apply")
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(
                                     Box::new(OpenSettingsPage(SettingsPage::Providers)),
@@ -511,61 +546,151 @@ pub(super) fn render(
                     ),
                 )
             })
-            .when(thread.label == HOOKS_NEED_APPROVAL, |column| {
+            .when(thread.label == HOOKS_NEED_APPROVAL, |card| {
                 // Legacy: Codex reviews and trusts hooks in its own /hooks.
-                column.child(
+                card.child(
                     div()
                         .id(SharedString::from(format!("agent-thread-approval-{key}")))
                         .role(gpui_kit::Role::Label)
                         .aria_value(APPROVAL_HINT)
-                        .pl(ui_px(32.0))
-                        .pb_1()
-                        .text_size(ui_px(metrics::TEXT_XS))
+                        .px(ui_px(10.0))
+                        .pb_2()
+                        .text_size(ui_px(11.0))
                         .text_color(theme.text_secondary)
                         .child(APPROVAL_HINT),
                 )
             })
+            .child(
+                div()
+                    .absolute()
+                    .top_2()
+                    .right(ui_px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl_1()
+                    .bg(theme.surface[3])
+                    .opacity(0.0)
+                    .group_hover(group, |actions| actions.opacity(1.0))
+                    .child(snooze)
+                    .children(settle),
+            )
     };
-    let section = |label: &'static str, rows: Vec<&AgentThread>| {
+    // A compact row of a folded section: its title and the way back.
+    let compact = |thread: &AgentThread, back: (ThreadAction, &'static str, Glyph)| {
+        let panel = thread.panel.clone();
+        let reveal = act.clone();
+        let act = act.clone();
+        let key = thread.panel.as_str().to_owned();
+        let (action, verb, glyph) = back;
+        div()
+            .mx_1()
+            .my_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(ui_px(metrics::RADIUS))
+            .hover(|row| row.bg(theme.surface[2]))
+            .child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "agent-thread-{key}"
+                    ))))
+                    .role(gpui_kit::Role::Button)
+                    .aria_label(SharedString::from(format!("{}, {workspace}", thread.title)))
+                    .flex_1()
+                    .min_w_0()
+                    .px_1()
+                    .py_2()
+                    .truncate()
+                    .cursor_pointer()
+                    .text_size(ui_px(13.0))
+                    .text_color(theme.text_primary)
+                    .on_click(move |_, window, cx| {
+                        reveal(ThreadAction::Reveal(panel.clone()), window, cx)
+                    })
+                    .child(thread.title.clone()),
+            )
+            .child(
+                design::icon_button(
+                    SharedString::from(format!("agent-thread-{verb}-{key}")),
+                    glyph,
+                    format!("{verb} {}", thread.title),
+                )
+                .xsmall()
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    act(action.clone(), window, cx);
+                }),
+            )
+    };
+    let section = |label: &'static str, color, rows: Vec<&AgentThread>| {
         (!rows.is_empty()).then(|| {
             div()
                 .flex()
                 .flex_col()
                 .child(
-                    design::section_label(label, cx)
+                    div()
+                        .px_1()
+                        .pt_4()
+                        .pb(ui_px(6.0))
                         .flex()
                         .justify_between()
+                        .text_size(ui_px(metrics::TEXT_XS))
+                        .text_color(color)
+                        .child(label)
                         .child(rows.len().to_string()),
                 )
-                .children(rows.into_iter().map(&row))
+                .children(rows.into_iter().map(&card))
         })
     };
-    // A header that folds its rows away, with the count (legacy Settled).
-    let folding = |label: &'static str, rows: &[AgentThread], open: bool, toggle: ThreadAction| {
-        let act = act.clone();
-        (!rows.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .child(
-                    Button::new(SharedString::from(format!("agent-threads-{label}")))
-                        .ghost()
-                        .xsmall()
-                        .label(format!("{label} {}", rows.len()))
-                        .icon(design::icon(if open {
-                            Glyph::ChevronDown
-                        } else {
-                            Glyph::ChevronRight
-                        }))
-                        .accessibility_label(format!(
-                            "{} {label} threads",
-                            if open { "Hide" } else { "Show" }
-                        ))
-                        .on_click(move |_, window, cx| act(toggle.clone(), window, cx)),
-                )
-                .when(open, |column| column.children(rows.iter().map(&row)))
-        })
-    };
+    // A header that folds its rows away, with the count and a chevron
+    // (legacy Snoozed and Settled).
+    let folding =
+        |label: &'static str,
+         rows: &[AgentThread],
+         open: bool,
+         toggle: ThreadAction,
+         back: &dyn Fn(&AgentThread) -> (ThreadAction, &'static str, Glyph)| {
+            let act = act.clone();
+            (!rows.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("agent-threads-{label}")))
+                            .role(gpui_kit::Role::Button)
+                            .aria_label(SharedString::from(format!(
+                                "{} {label} threads",
+                                if open { "Hide" } else { "Show" }
+                            )))
+                            .px_1()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .text_size(ui_px(metrics::TEXT_XS))
+                            .text_color(theme.text_muted)
+                            .hover(|header| header.text_color(theme.text_primary))
+                            .on_click(move |_, window, cx| act(toggle.clone(), window, cx))
+                            .child(div().flex_1().child(label))
+                            .child(rows.len().to_string())
+                            .child(
+                                design::icon(if open {
+                                    Glyph::ChevronDown
+                                } else {
+                                    Glyph::ChevronRight
+                                })
+                                .size(ui_px(12.0)),
+                            ),
+                    )
+                    .when(open, |column| {
+                        column.children(rows.iter().map(|thread| compact(thread, back(thread))))
+                    })
+            })
+        };
     fn of(rows: &[AgentThread], phase: Option<ThreadPhase>) -> Vec<&AgentThread> {
         rows.iter()
             .filter(|thread| phase.is_none_or(|phase| thread.phase == phase))
@@ -576,25 +701,50 @@ pub(super) fn render(
         .flex_col()
         .children(section(
             "Needs your response",
+            theme.activity_orange,
             of(&groups.attention, Some(ThreadPhase::Blocked)),
         ))
         .children(section(
             "Ready for review",
+            theme.text_secondary,
             of(&groups.attention, Some(ThreadPhase::Ready)),
         ))
-        .children(section("Check status", of(&groups.unknown, None)))
-        .children(section("Working", of(&groups.working, None)))
+        .children(section(
+            "Check status",
+            theme.text_secondary,
+            of(&groups.unknown, None),
+        ))
+        .child(projects)
+        .children(section(
+            "Working",
+            theme.text_muted,
+            of(&groups.working, None),
+        ))
         .children(folding(
             "Snoozed",
             &groups.snoozed,
             snoozed_open,
             ThreadAction::ToggleSnoozed,
+            &|thread| {
+                (
+                    ThreadAction::Unsnooze(thread.panel.clone()),
+                    "Unsnooze",
+                    Glyph::Undo2,
+                )
+            },
         ))
         .children(folding(
             "Settled",
             &groups.done,
             settled_open,
             ThreadAction::ToggleSettled,
+            &|thread| {
+                (
+                    ThreadAction::Unsettle(thread.panel.clone()),
+                    "Un-settle",
+                    Glyph::Undo2,
+                )
+            },
         ))
         .into_any_element()
 }

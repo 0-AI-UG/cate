@@ -476,6 +476,8 @@ glyphs! {
     ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
     CircleAlert => "circle-alert",
+    CircleHelp => "circle-question-mark",
+    Clock3 => "clock-3",
     Close => "x",
     Coffee => "coffee",
     Command => "command",
@@ -507,6 +509,7 @@ glyphs! {
     Sparkles => "sparkles",
     Square => "square",
     Terminal => "terminal",
+    Undo2 => "undo-2",
     Users => "users",
     Wrench => "wrench",
 }

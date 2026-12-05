@@ -669,8 +669,40 @@ impl WorkspacesView {
                 },
             )
         });
-        // Threads of the shown workspace (legacy `ThreadList`).
-        let threads = match &self.snapshot.screen {
+        let listed = &self.snapshot.history.listed;
+        let mut workspaces: Vec<AnyElement> = Vec::new();
+        let mut current_shown = false;
+        let mut share = share;
+        for (index, workspace) in listed.iter().enumerate() {
+            let current = workspace == folder;
+            workspaces.push(self.workspace_row(
+                index,
+                workspace,
+                current,
+                if current { share.take() } else { None },
+                cx,
+            ));
+            if current {
+                current_shown = true;
+                workspaces.push(self.expanded(folder, cx));
+            }
+        }
+        if !current_shown {
+            workspaces.insert(0, self.expanded(folder, cx));
+            workspaces.insert(
+                0,
+                self.workspace_row(listed.len(), folder, true, share.take(), cx),
+            );
+        }
+        let projects = div()
+            .flex()
+            .flex_col()
+            .child(design::section_label("Projects", cx))
+            .children(workspaces)
+            .into_any_element();
+        // Threads of the shown workspace (legacy `ThreadList`), with the
+        // projects between what needs the user and what works.
+        let content = match &self.snapshot.screen {
             Screen::Workspace {
                 document: Some(document),
                 terminals,
@@ -704,45 +736,22 @@ impl WorkspacesView {
                     .ui_state
                     .as_ref()
                     .is_some_and(|state| state.sidebar_settled_open);
-                Some(agent_threads::render(
+                agent_threads::render(
                     &groups,
                     &self.snapshot.thread_activity,
+                    self.snapshot.history.name(&folder).into(),
                     (settled_open, self.snoozed_threads_open),
+                    projects,
                     move |action, window, cx| {
                         let _ = entity.update(cx, |view, cx| {
                             view.thread_action(&folder, action, window, cx)
                         });
                     },
                     cx,
-                ))
+                )
             }
-            _ => None,
+            _ => projects,
         };
-        let listed = &self.snapshot.history.listed;
-        let mut workspaces: Vec<AnyElement> = Vec::new();
-        let mut current_shown = false;
-        let mut share = share;
-        for (index, workspace) in listed.iter().enumerate() {
-            let current = workspace == folder;
-            workspaces.push(self.workspace_row(
-                index,
-                workspace,
-                current,
-                if current { share.take() } else { None },
-                cx,
-            ));
-            if current {
-                current_shown = true;
-                workspaces.push(self.expanded(folder, cx));
-            }
-        }
-        if !current_shown {
-            workspaces.insert(0, self.expanded(folder, cx));
-            workspaces.insert(
-                0,
-                self.workspace_row(listed.len(), folder, true, share.take(), cx),
-            );
-        }
         div()
             .id("app-sidebar")
             .relative()
@@ -829,9 +838,7 @@ impl WorkspacesView {
                     .overflow_y_scroll()
                     .px_2()
                     .pb_2()
-                    .children(threads)
-                    .child(design::section_label("Projects", cx))
-                    .children(workspaces),
+                    .child(content),
             )
             .child(
                 div()
