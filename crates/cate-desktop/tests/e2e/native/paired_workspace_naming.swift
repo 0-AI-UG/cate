@@ -80,13 +80,13 @@ struct PairedWorkspaceNamingProbe {
         guard let picker = window(app, pid: pid) else {
             throw NamingProbeError("private Join started outside the initial picker window")
         }
-        let joinWorkspace = try await control("Join Workspace", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let joinWorkspace = try await control("Join Workspace…", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try press(joinWorkspace, pid: pid)
         let input = try await control("Pairing code", role: kAXTextFieldRole, app: app, pid: pid, until: deadline)
         if args[0] == "join-cancel" {
             let back = try await control("Back to Workspaces", role: kAXButtonRole, app: app, pid: pid, until: deadline)
             try press(back, pid: pid)
-            for entry in ["Open Folder", "Open SSH Workspace", "Join Workspace"] {
+            for entry in ["Open Folder…", "Add an SSH machine…", "Join Workspace…"] {
                 _ = try await control(entry, role: kAXButtonRole, app: app, pid: pid, until: deadline)
             }
             return [
@@ -104,7 +104,7 @@ struct PairedWorkspaceNamingProbe {
         if !prefilled { try setInput(input, text: code) }
         let join = try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try press(join, pid: pid)
-        _ = try await control("Back to Workspaces", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        _ = try await control("Open Workspace…", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         let row = try await waitFor(until: deadline, "the admitted Direct workspace did not appear in the sidebar") {
             labelled(args[1], role: kAXButtonRole, app: app, pid: pid)
                 ?? labelled(args[2], role: kAXButtonRole, app: app, pid: pid)
@@ -113,7 +113,7 @@ struct PairedWorkspaceNamingProbe {
             return [
                 "initialFieldPrefilled": prefilled,
                 "joined": true,
-                "pickerClosed": labelled("Open Folder", role: kAXButtonRole, app: app, pid: pid) == nil
+                "pickerClosed": labelled("Open Folder…", role: kAXButtonRole, app: app, pid: pid) == nil
                     && labelled("Pairing code", role: kAXTextFieldRole, app: app, pid: pid) == nil,
             ]
         }
@@ -151,13 +151,15 @@ struct PairedWorkspaceNamingProbe {
         }
         try key(36, app: app, pid: pid)
         _ = try await namedRows(pid: pid, expected: custom, until: deadline, requireExpected: true)
-        try press(try await control("Back to Workspaces", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
+        // Closing the only workspace shows Welcome, whose picker lists it.
+        try click(try await control(custom, role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid, right: true)
+        try click(try await control("Close Workspace", role: kAXMenuItemRole, app: app, pid: pid, until: deadline), pid: pid)
         let saved = try await waitFor(until: deadline, "the guest's saved workspace did not reappear") {
             labelled(custom, role: kAXButtonRole, app: app, pid: pid)
                 ?? labelled(args[2], role: kAXButtonRole, app: app, pid: pid)
         }
         try press(saved, pid: pid)
-        _ = try await control("Back to Workspaces", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        _ = try await control("Open Workspace…", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         result["customNameVisibleAfterReopen"] = try await namedRows(
             pid: pid, expected: custom, until: deadline, requireExpected: true
         ).contains(custom)

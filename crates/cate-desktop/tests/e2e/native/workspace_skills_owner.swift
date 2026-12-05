@@ -82,7 +82,7 @@ struct WorkspaceSkillsOwnerProbe {
 
     private func measure(_ mode: String, root: URL) async throws -> [String: Any] {
         var retry = clock.now
-        let ready = mode == "no-workspace" ? "Open Folder" : "Show Canvas"
+        let ready = mode == "no-workspace" ? "Open Folder…" : "Show Canvas"
         let _: AXUIElement = try await wait(.seconds(14), ready) {
             if !self.foreground, self.clock.now >= retry {
                 _ = NSRunningApplication(processIdentifier: self.pid)?.activate()
