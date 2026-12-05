@@ -111,7 +111,7 @@ fn baseline_and_idle_are_quiet_until_the_current_agent_requests_approval() {
             NotificationEvent::AgentNeedsPermission {
                 panel: session.id.panel,
                 title: "Codex needs permission".into(),
-                body: "Codex is waiting for approval in its terminal.".into(),
+                body: "Waiting for your approval.".into(),
             }
         )]
     );

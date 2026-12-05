@@ -146,7 +146,7 @@ fn approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait
     activity.publish(1450);
     assert!(activity.due(1700, false).is_empty());
 
-    assert_eq!(body, "Claude Code is waiting for approval in its terminal.");
+    assert_eq!(body, "Waiting for your approval.");
 }
 
 #[test]
