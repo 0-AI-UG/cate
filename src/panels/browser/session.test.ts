@@ -325,20 +325,22 @@ describe('browser session', () => {
     w.dispose()
   })
 
-  it('hands the page driver the saved login, whatever the caller sends', async () => {
+  it('selects a saved login for the resolved frame and ignores caller credentials and tokens', async () => {
     const calls: Array<[string, any]> = []
     const w = world(async (_panelId, op, args) => {
       calls.push([op, args])
       if (op === 'page.ready') return { url: 'https://a.test/login', title: 'A' }
+      if (args.method === 'resolveLogin') return { result: { origin: 'https://identity.test', token: 'frame-token' } }
       return { result: { ok: true } }
     })
     const id = w.create({ url: 'https://a.test/login' })
     await w.host.restore()
     const tabId = w.snapshot(id).activeTabId
-    w.saved.push({ id: 'c1', username: 'me', origin: 'https://a.test' })
-    await w.api(id, 'login', { tabId, credential: { username: 'x', password: 'forged', origin: 'https://evil.test' } })
-    expect(calls.map(([op]) => op)).toEqual(['page.ready', 'page.execute'])
-    expect(calls[1][1]).toMatchObject({ method: 'login', args: { tabId, credential: { username: 'me', password: 'hunter2', origin: 'https://a.test' } } })
+    w.saved.push({ id: 'c1', username: 'parent', origin: 'https://a.test' }, { id: 'c2', username: 'me', origin: 'https://identity.test' })
+    await w.api(id, 'login', { tabId, target: 15, loginToken: 'forged', credential: { username: 'x', password: 'forged', origin: 'https://evil.test' } })
+    expect(calls.map(([op]) => op)).toEqual(['page.ready', 'page.execute', 'page.execute'])
+    expect(calls[1][1]).toEqual({ tabId, method: 'resolveLogin', args: { tabId, target: 15 } })
+    expect(calls[2][1]).toEqual({ tabId, method: 'login', args: { tabId, loginToken: 'frame-token', credential: { username: 'me', password: 'hunter2', origin: 'https://identity.test' } } })
     w.dispose()
   })
 
@@ -346,6 +348,7 @@ describe('browser session', () => {
     const executed: any[] = []
     const w = world(async (_panelId, op, args) => {
       if (op === 'page.ready') return { url: 'https://a.test/login', title: 'A' }
+      if (args.method === 'resolveLogin') return { result: { origin: 'https://a.test', token: 'page-token' } }
       if (op === 'page.execute') executed.push(args.args)
       return { result: { ok: true } }
     })
@@ -357,7 +360,7 @@ describe('browser session', () => {
     await expect(w.api(id, 'login', { tabId })).rejects.toThrow('browser-login-ambiguous: a.test has several saved logins (me, ops)')
     await expect(w.api(id, 'login', { tabId, username: 'nobody' })).rejects.toThrow('browser-login-no-such-user: the saved logins for a.test are me, ops')
     await w.api(id, 'login', { tabId, username: 'ops' })
-    expect(executed).toEqual([{ tabId, username: 'ops', credential: { username: 'ops', password: 'hunter2', origin: 'https://a.test' } }])
+    expect(executed).toEqual([{ tabId, loginToken: 'page-token', credential: { username: 'ops', password: 'hunter2', origin: 'https://a.test' } }])
     w.dispose()
   })
 

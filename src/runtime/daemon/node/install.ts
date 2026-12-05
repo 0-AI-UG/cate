@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { createLogger } from '@kernel/log/contract'
 import { DATA_FILES, type RuntimeInfo } from '@runtime/data/contract'
 import {
   checksumUrl,
@@ -26,6 +27,7 @@ import {
 } from '../contract'
 
 const execFileP = promisify(execFile)
+const log = createLogger('runtime-process')
 
 /** True when `installDir` holds a complete install. */
 export function isRuntimeInstalled(installDir: string, platform: NodeJS.Platform = process.platform): boolean {
@@ -304,7 +306,10 @@ export function spawnDetachedDaemon(opts: {
       env: { NODE_COMPILE_CACHE: path.join(installDir, 'compile-cache'), ...(opts.env ?? process.env) },
       windowsHide: true,
     })
-    child.on('error', () => { /* the caller notices when the socket never answers */ })
+    child.once('error', (error) => log.error('could not start runtime for %s: %O', opts.args.root, error))
+    child.once('exit', (code, signal) => {
+      if (code !== 0 || signal) log.warn('runtime pid %d for %s exited (code %s, signal %s)', child.pid, opts.args.root, code, signal)
+    })
     child.unref()
     // A daemon from an install keeps it from pruning until it exits.
     if (child.pid && isRuntimeInstalled(installDir)) markRuntimeInUse(installDir, child.pid)

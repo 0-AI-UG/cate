@@ -8,9 +8,12 @@ import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { createLogger } from '@kernel/log/contract'
 import { RUNTIME_STOP_DEADLINE_MS } from '../contract'
 import { ensureLocalEndpoint } from '../node'
 import { readRuntimeInfo } from './runtimeInfo'
+
+const log = createLogger('runtime-socket')
 
 export type SocketAcquire =
   | { kind: 'acquired'; server: net.Server; endpoint: string }
@@ -122,6 +125,7 @@ async function awaitPreviousOwner(dataDir: string, timeoutMs: number): Promise<v
   while (alive(pid!) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50))
   if (!alive(pid!)) return
   try { process.kill(pid!, 'SIGKILL') } catch { return }
+  log.warn('sent SIGKILL to previous runtime pid %d after the socket stopped answering for %d ms', pid, timeoutMs)
   const killed = Date.now() + 2000
   while (alive(pid!) && Date.now() < killed) await new Promise((resolve) => setTimeout(resolve, 20))
 }
@@ -155,6 +159,7 @@ async function removeStaleSocket(endpoint: string): Promise<void> {
   // Never delete something that is not a socket.
   if (!stat.isSocket()) throw new Error(`${endpoint} exists and is not a socket`)
   await fs.rm(endpoint, { force: true })
+  log.warn('removed stale runtime socket %s', endpoint)
 }
 
 /** A server bound to `endpoint`, or null when the endpoint is in use. */
