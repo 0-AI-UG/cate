@@ -808,7 +808,7 @@ impl WorkspaceCanvas {
                 self.render_terminal(panel, node, cx)
             }
             PanelKind::Terminal => placeholder("Terminal", muted),
-            PanelKind::Review => self.render_review(panel, node, cx),
+            PanelKind::Review => self.render_review(panel, cx),
             PanelKind::Browser => self.render_browser(
                 panel,
                 node,

@@ -1,17 +1,13 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
-    bind_button_action, review,
+    review,
     review_session::{ReviewAction, ReviewDisplay, ReviewScreen},
     worker::Request,
 };
-use cate_model::{NodeId, Operation, PanelId, PanelKind, REVIEW_DEFINITION};
+use cate_model::{Operation, PanelId, PanelKind, REVIEW_DEFINITION};
 use gpui_kit::{
     AnyElement, Context, Entity, IntoElement, Subscription, Window,
-    base::Disableable,
-    component::{
-        button::Button,
-        input::{InputEvent, InputState},
-    },
+    component::input::{InputEvent, InputState},
     div,
     prelude::*,
 };
@@ -23,54 +19,14 @@ pub(super) struct ReviewSearch {
 }
 
 impl WorkspaceCanvas {
-    pub(super) fn render_review(
-        &self,
-        panel: &PanelId,
-        node: Option<NodeId>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_review(&self, panel: &PanelId, cx: &Context<Self>) -> AnyElement {
         let fallback = ReviewScreen::idle(self.review.available);
         let screen = self.review.panel(panel).unwrap_or(&fallback);
-        let active = screen.panel.as_ref() == Some(panel);
-        let panel_id = panel.clone();
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .when(self.review.available, |view| {
-                view.child(
-                    div()
-                        .px_2()
-                        .flex_none()
-                        .flex()
-                        .gap_1()
-                        .when(!active && node.is_some(), |toolbar| {
-                            let node = node.clone();
-                            toolbar.child(bind_button_action(
-                                Button::new("activate-review").label("Open Review"),
-                                cx,
-                                move |view, _, cx| {
-                                    view.select_node(node.clone());
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                },
-                            ))
-                        })
-                        .child(bind_button_action(
-                            Button::new("close-review")
-                                .label("Close Review Panel")
-                                .disabled(!self.review.layout_editable),
-                            cx,
-                            move |view, _, cx| {
-                                view.review_layout(Operation::RemovePanel {
-                                    id: panel_id.clone(),
-                                });
-                                cx.stop_propagation();
-                            },
-                        )),
-                )
-            })
             .child(review::render(
                 panel,
                 screen,

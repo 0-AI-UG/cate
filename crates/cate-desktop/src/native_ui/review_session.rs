@@ -83,7 +83,8 @@ pub(super) struct ReviewScreen {
     collapsed_commits: Arc<Vec<ReviewCommitGroup>>,
     /// Expanded files in the order they were opened, each with its diff.
     pub open: Arc<Vec<OpenReviewFile>>,
-    pub newer: bool,
+    /// The shown history page, counted from the newest.
+    pub history_page: usize,
     pub loading: bool,
     pub error: Option<&'static str>,
 }
@@ -495,7 +496,7 @@ impl ReviewSession {
         self.screen.page = None;
         self.clear_files();
         self.screen.error = None;
-        self.screen.newer = !self.cursors.is_empty();
+        self.screen.history_page = self.cursors.len();
         self.screen.loading = true;
         client.agent_review().cancel_observation(panel);
         client
@@ -648,25 +649,15 @@ impl ReviewSession {
             .filter(|id| document.panels.contains_key(&id.panel))
             .map(|id| ReviewSource {
                 id: id.clone(),
-                label: source_label(document, id, false),
+                label: source_label(document, id),
             })
             .collect();
-        let mut counts = BTreeMap::new();
-        for source in &sources {
-            *counts.entry(source.label.clone()).or_insert(0) += 1;
-        }
-        for source in &mut sources {
-            if counts[&source.label] > 1 {
-                source.label = format!("{} ({})", source.label, source.id.panel.as_str());
-            }
-        }
         let live_count = sources.len();
         for id in &self.closed {
             if sources[..live_count].iter().all(|source| source.id != *id) {
                 sources.push(ReviewSource {
                     id: id.clone(),
                     label: closed_source_label(
-                        id,
                         self.closed_titles
                             .iter()
                             .find(|(known, _)| known == id)
@@ -681,25 +672,20 @@ impl ReviewSession {
     }
 }
 
-fn source_label(document: &Document, id: &SessionId, closed: bool) -> String {
-    if !closed {
-        return document
-            .panels
-            .get(&id.panel)
-            .filter(|panel| !panel.title.is_empty())
-            .map_or_else(|| id.panel.as_str().into(), |panel| panel.title.clone());
-    }
-    closed_source_label(id, None)
+fn source_label(document: &Document, id: &SessionId) -> String {
+    document
+        .panels
+        .get(&id.panel)
+        .filter(|panel| !panel.title.is_empty())
+        .map_or_else(|| "Terminal".into(), |panel| panel.title.clone())
 }
 
-/// A closed source keeps the panel title recorded with its edits; one without
-/// it falls back to the panel ID and its session.
-fn closed_source_label(id: &SessionId, title: Option<&str>) -> String {
-    if let Some(title) = title.filter(|title| !title.is_empty()) {
-        return format!("{title} (closed)");
-    }
-    let epoch = id.epoch.as_str().chars().take(8).collect::<String>();
-    format!("{} (closed, {epoch}/{})", id.panel.as_str(), id.generation)
+/// A closed source keeps the panel title recorded with its edits.
+fn closed_source_label(title: Option<&str>) -> String {
+    title.filter(|title| !title.is_empty()).map_or_else(
+        || "Closed terminal".into(),
+        |title| format!("{title} (closed)"),
+    )
 }
 
 fn review_epoch(client: &LocalReconnectSession) -> Option<&EpochId> {
@@ -1089,18 +1075,12 @@ mod tests {
                 .map(|(_, title)| title.clone())
         }
         assert_eq!(
-            closed_source_label(
-                &source("named"),
-                title(&session, &source("named")).as_deref()
-            ),
+            closed_source_label(title(&session, &source("named")).as_deref()),
             "Fix checkout races (closed)"
         );
         assert_eq!(
-            closed_source_label(
-                &source("untitled"),
-                title(&session, &source("untitled")).as_deref()
-            ),
-            "untitled (closed, review-t/1)"
+            closed_source_label(title(&session, &source("untitled")).as_deref()),
+            "Closed terminal"
         );
 
         // A later page without that source still remembers its title.

@@ -1291,18 +1291,14 @@ fn seed_native_desktop_review_history() {
         let reviewed = &patches.records[0];
         fs::write(
             root.join("review-source.txt"),
-            format!(
-                "{} (closed, {}/{})",
-                reviewed.source.panel.as_str(),
-                reviewed
-                    .source
-                    .epoch
-                    .as_str()
-                    .chars()
-                    .take(8)
-                    .collect::<String>(),
-                reviewed.source.generation,
-            ),
+            reviewed
+                .source_title
+                .as_deref()
+                .filter(|title| !title.is_empty())
+                .map_or_else(
+                    || "Closed terminal".into(),
+                    |title| format!("{title} (closed)"),
+                ),
         )
         .unwrap();
         fs::write(cwd.join("new.txt"), b"independent fixture write\n").unwrap();

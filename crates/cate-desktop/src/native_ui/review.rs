@@ -24,11 +24,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
-    sync::Arc,
-};
+use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
 /// What the canvas keeps for a Review panel beside its session's screen.
 pub(super) struct ReviewView<'a> {
@@ -51,38 +47,23 @@ pub(super) fn render(
         .map(|search| search.read(cx).value().trim().to_lowercase())
         .filter(|query| !query.is_empty());
     let query = query.as_deref();
+    let theme = cx.theme();
+    let (border, muted, danger) = (theme.border, theme.muted_foreground, theme.danger);
     if screen.panel.as_ref() != Some(panel) {
         return div()
-            .px_2()
-            .text_sm()
+            .id("review-status")
+            .role(Role::Status)
+            .p_4()
+            .text_xs()
+            .text_color(muted)
             .child(if screen.available {
-                "Select this panel to open Review."
+                "Loading recorded changes"
             } else {
                 "Workspace trust is required to review agent edits."
             })
             .into_any_element();
     }
-    let theme = cx.theme();
-    let (border, muted) = (theme.border, theme.muted_foreground);
-    let sources = screen.sources.iter().enumerate().map(|(index, source)| {
-        let id = source.id.clone();
-        action(
-            Button::new(format!("review-source-{index}"))
-                .ghost()
-                .xsmall()
-                .label(source.label.clone())
-                .selected(screen.source.as_ref() == Some(&id)),
-            panel,
-            cx,
-            move || ReviewAction::Source(Some(id.clone())),
-        )
-    });
     let page = screen.page.as_ref();
-    let status = screen.error.or_else(|| match page {
-        None if screen.loading => Some("Loading agent edits…"),
-        Some(page) if page.records.is_empty() => Some("No recorded agent edits."),
-        _ => None,
-    });
     let shown: Vec<&RecordedEdit> = page
         .into_iter()
         .flat_map(|page| &page.records)
@@ -95,53 +76,46 @@ pub(super) fn render(
                 .any(|file| file_matches(query, file, source))
         })
         .collect();
-    let summary = page.filter(|page| !page.records.is_empty()).map(|_| {
+    let scope = screen.source.as_ref().map(|source| {
+        screen
+            .sources
+            .iter()
+            .find(|row| row.id == *source)
+            .map_or("This terminal", |row| row.label.as_str())
+    });
+    let summary = page.filter(|_| !screen.loading).map(|_| {
         let mut paths = Vec::new();
-        for file in shown.iter().flat_map(|record| &record.files) {
-            if !paths.contains(&&file.changed.path) {
-                paths.push(&file.changed.path);
+        let mut sources = Vec::new();
+        for record in &shown {
+            if !sources.contains(&&record.source) {
+                sources.push(&record.source);
+            }
+            for file in &record.files {
+                if !paths.contains(&&file.changed.path) {
+                    paths.push(&file.changed.path);
+                }
             }
         }
         let count = |count: usize, one: &str, many: &str| {
             format!("{count} {}", if count == 1 { one } else { many })
         };
-        format!(
+        let files = format!(
             "{} · {}",
             count(paths.len(), "file", "files"),
             count(shown.len(), "edit", "edits")
-        )
+        );
+        match scope {
+            Some(_) => files,
+            None => format!(
+                "{} · {files}",
+                count(sources.len(), "terminal", "terminals")
+            ),
+        }
     });
-    let sections = pull_request_groups(shown.into_iter());
-    let records = sections.into_iter().map(|section| {
-        let (key, heading) = match section.number {
-            Some(number) => (number.to_string(), format!("Recorded for PR #{number}")),
-            None => ("unknown".into(), "No recorded pull request".into()),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .id(format!("review-pull-request-{key}"))
-                    .role(Role::Label)
-                    .aria_value(heading.clone())
-                    .h(ui_px(28.0))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(muted)
-                    .child(heading),
-            )
-            .children(
-                section
-                    .subgroups
-                    .into_iter()
-                    .map(|group| render_group(panel, screen, view, query, &key, group, cx)),
-            )
-    });
-    // Legacy ReviewToolbar: scope on the left, summary centered, actions right.
+    let groups = groups(shown.iter().copied())
+        .into_iter()
+        .map(|group| render_group(panel, screen, view, query, group, cx));
+    // Electron ReviewToolbar: scope on the left, summary centered, actions right.
     let toolbar = div()
         .id("review-toolbar")
         .role(Role::Toolbar)
@@ -160,20 +134,8 @@ pub(super) fn render(
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .flex_wrap()
                 .items_center()
-                .gap_1()
-                .child(action(
-                    Button::new("review-all-sources")
-                        .ghost()
-                        .xsmall()
-                        .label("All Sources")
-                        .selected(screen.source.is_none()),
-                    panel,
-                    cx,
-                    || ReviewAction::Source(None),
-                ))
-                .children(sources),
+                .child(scope_chip(panel, screen, view, scope, cx)),
         )
         .when_some(view.search, |bar, search| {
             let canvas = cx.entity().downgrade();
@@ -220,91 +182,79 @@ pub(super) fn render(
                     }),
             )
         })
-        .child(options_menu(display, cx))
-        .child(action(
-            Button::new("review-collapse-all")
-                .ghost()
-                .xsmall()
-                .label("Collapse All")
-                .disabled(screen.open.is_empty()),
-            panel,
-            cx,
-            || ReviewAction::CollapseAll,
-        ))
-        .child(action(
-            design::icon_button("review-refresh", Glyph::RotateCw, "Refresh Review")
-                .disabled(screen.loading && page.is_none()),
-            panel,
-            cx,
-            || ReviewAction::Refresh,
-        ));
+        .child(options_menu(panel, display, !screen.open.is_empty(), cx));
+    let empty = (page.is_some() && screen.error.is_none() && shown.is_empty()).then(|| {
+        let (title, detail) = if query.is_some() {
+            (
+                "No matching changes",
+                "Try another file path or terminal name.",
+            )
+        } else if scope.is_some() {
+            (
+                "No matching changes",
+                "Clear the review scope to see all recorded edits.",
+            )
+        } else {
+            (
+                "No recorded changes yet",
+                "Recorded agent edits will appear here.",
+            )
+        };
+        div()
+            .id("review-empty")
+            .role(Role::Status)
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .px_6()
+            .py_8()
+            .child(design::icon(Glyph::GitCompare).text_color(muted))
+            .child(
+                div()
+                    .id("review-empty-title")
+                    .role(Role::Label)
+                    .aria_value(title)
+                    .text_sm()
+                    .font_medium()
+                    .child(title),
+            )
+            .child(div().text_xs().text_color(muted).child(detail))
+    });
     let body = div()
         .id(format!("review-{}", panel.as_str()))
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .pb_2()
         .overflow_y_scroll()
         .on_scroll(|_, _, cx| cx.stop_propagation())
-        .when_some(status, |pane, status| {
+        .when(page.is_none() && screen.error.is_none(), |pane| {
             pane.child(
                 div()
                     .id("review-status")
-                    .role(Role::Label)
-                    .aria_value(status)
-                    .px_3()
-                    .py_4()
-                    .text_sm()
+                    .role(Role::Status)
+                    .p_4()
+                    .text_xs()
                     .text_color(muted)
-                    .child(status),
+                    .child("Loading recorded changes"),
             )
         })
-        .children(records)
-        .when_some(
-            page.filter(|page| screen.newer || page.next.is_some()),
-            |pane, page| {
-                let newer_page = Arc::clone(page);
-                let older_page = Arc::clone(page);
-                pane.child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .px_2()
-                        .pt_2()
-                        .child(action(
-                            Button::new("review-newer")
-                                .ghost()
-                                .small()
-                                .label("Newer Edits")
-                                .disabled(!screen.newer),
-                            panel,
-                            cx,
-                            move || ReviewAction::Newer(Arc::clone(&newer_page)),
-                        ))
-                        .child(action(
-                            Button::new("review-older")
-                                .ghost()
-                                .small()
-                                .label("Older Edits")
-                                .disabled(page.next.is_none()),
-                            panel,
-                            cx,
-                            move || ReviewAction::Older(Arc::clone(&older_page)),
-                        )),
-                )
-            },
-        )
+        .when_some(empty, |pane, empty| pane.child(empty))
+        .children(groups)
         .when(page.is_some_and(|page| page.truncated), |pane| {
             pane.child(
                 div()
                     .px_3()
                     .py_2()
-                    .text_sm()
+                    .text_xs()
                     .text_color(muted)
                     .child("Older edits have expired."),
             )
         });
+    let history = page.filter(|page| screen.history_page > 0 || page.next.is_some());
     div()
         .id(format!("review-panel-{}", panel.as_str()))
         .flex_1()
@@ -314,36 +264,221 @@ pub(super) fn render(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(toolbar)
+        .when_some(screen.error, |pane, error| {
+            pane.child(
+                div()
+                    .id("review-error")
+                    .role(Role::Alert)
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(danger)
+                    .child(error)
+                    .child(action(
+                        Button::new("review-retry")
+                            .link()
+                            .xsmall()
+                            .label("Retry")
+                            .disabled(screen.loading),
+                        panel,
+                        cx,
+                        || ReviewAction::Refresh,
+                    )),
+            )
+        })
         .child(body)
+        .when_some(history, |pane, page| {
+            let newer = Arc::clone(page);
+            let older = Arc::clone(page);
+            pane.child(pagination(
+                "edit history page",
+                screen.history_page,
+                None,
+                page.next.is_some(),
+                cx,
+                (panel, move || ReviewAction::Newer(Arc::clone(&newer))),
+                (panel, move || ReviewAction::Older(Arc::clone(&older))),
+            ))
+        })
         .into_any_element()
 }
 
-struct PullRequestGroup<'a> {
-    number: Option<u32>,
-    subgroups: Vec<Vec<&'a RecordedEdit>>,
+/// Electron's review scope chip: pick a source terminal, its title (or "All
+/// terminals"), and a clear button while scoped.
+fn scope_chip(
+    panel: &PanelId,
+    screen: &ReviewScreen,
+    view: &ReviewView<'_>,
+    scope: Option<&str>,
+    cx: &Context<WorkspaceCanvas>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let canvas = cx.entity().downgrade();
+    let sources = Arc::clone(&screen.sources);
+    let selected = screen.source.clone();
+    let picking = panel.clone();
+    let pick = design::icon_button(
+        "review-scope-pick",
+        Glyph::Terminal,
+        "Select source terminal",
+    )
+    .xsmall()
+    .disabled(screen.sources.is_empty())
+    .dropdown_menu(move |mut menu, _, _| {
+        for source in sources.iter() {
+            let (canvas, panel, id) = (canvas.clone(), picking.clone(), source.id.clone());
+            menu = menu.item(
+                PopupMenuItem::new(source.label.clone())
+                    .checked(selected.as_ref() == Some(&source.id))
+                    .on_click(move |_, _, cx| {
+                        let _ = canvas.update(cx, |view, _| {
+                            view.review_action(
+                                panel.clone(),
+                                ReviewAction::Source(Some(id.clone())),
+                            );
+                        });
+                    }),
+            );
+        }
+        menu
+    });
+    let label = scope.unwrap_or("All terminals").to_owned();
+    let live = screen
+        .source
+        .as_ref()
+        .map(|source| source.panel.clone())
+        .filter(|target| view.terminals.contains(target));
+    let title = match live {
+        Some(target) => {
+            let canvas = cx.entity().downgrade();
+            Button::new("review-scope-label")
+                .ghost()
+                .xsmall()
+                .label(label.clone())
+                .accessibility_label(format!("Go to {label}"))
+                .on_click(move |_, window, cx| {
+                    let _ =
+                        canvas.update(cx, |view, cx| view.go_to_review_source(&target, window, cx));
+                })
+                .into_any_element()
+        }
+        None => div()
+            .id("review-scope-label")
+            .role(Role::Label)
+            .aria_value(label.clone())
+            .min_w_0()
+            .px_1p5()
+            .truncate()
+            .child(label.clone())
+            .into_any_element(),
+    };
+    div()
+        .min_w_0()
+        .max_w_full()
+        .flex()
+        .items_center()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .text_xs()
+        .child(pick)
+        .child(title)
+        .when(scope.is_some(), |chip| {
+            chip.child(action(
+                design::icon_button(
+                    "review-scope-clear",
+                    Glyph::Close,
+                    "Show all recorded edits",
+                )
+                .xsmall()
+                .accessibility_label(format!("Clear review scope: {label}")),
+                panel,
+                cx,
+                || ReviewAction::Source(None),
+            ))
+        })
+        .into_any_element()
 }
 
-fn pull_request_groups<'a>(
-    records: impl Iterator<Item = &'a RecordedEdit>,
-) -> Vec<PullRequestGroup<'a>> {
-    let mut sections: BTreeMap<_, Vec<Vec<&RecordedEdit>>> = BTreeMap::new();
+/// Electron `Pagination`: previous and next icons around "page / count".
+fn pagination(
+    label: &str,
+    page: usize,
+    count: Option<usize>,
+    has_next: bool,
+    cx: &Context<WorkspaceCanvas>,
+    previous: (&PanelId, impl Fn() -> ReviewAction + 'static),
+    next: (&PanelId, impl Fn() -> ReviewAction + 'static),
+) -> AnyElement {
+    let theme = cx.theme();
+    let shown = match count {
+        Some(count) => format!("{} / {count}", page + 1),
+        None => (page + 1).to_string(),
+    };
+    div()
+        .id(format!("review-{}", label.replace(' ', "-")))
+        .role(Role::Navigation)
+        .aria_label(label.to_owned())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .px_2()
+        .py_1()
+        .border_t_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .text_xs()
+        .child(action(
+            design::icon_button(
+                format!("review-previous-{label}"),
+                Glyph::ChevronLeft,
+                format!("Previous {label}"),
+            )
+            .xsmall()
+            .disabled(page == 0),
+            previous.0,
+            cx,
+            previous.1,
+        ))
+        .child(div().child(shown))
+        .child(action(
+            design::icon_button(
+                format!("review-next-{label}"),
+                Glyph::ChevronRight,
+                format!("Next {label}"),
+            )
+            .xsmall()
+            .disabled(!has_next),
+            next.0,
+            cx,
+            next.1,
+        ))
+        .into_any_element()
+}
+
+/// Records in history order, each joined to the first group sharing its pull
+/// request and its matching commit (or, uncommitted, its source and
+/// conversation).
+fn groups<'a>(records: impl Iterator<Item = &'a RecordedEdit>) -> Vec<Vec<&'a RecordedEdit>> {
+    let mut groups: Vec<Vec<&RecordedEdit>> = Vec::new();
     for record in records {
-        let subgroups = sections.entry(record.pull_request).or_default();
-        if let Some(group) = subgroups
-            .iter_mut()
-            .find(|group| same_commit_or_conversation(group[0], record))
-        {
+        if let Some(group) = groups.iter_mut().find(|group| {
+            group[0].pull_request == record.pull_request
+                && same_commit_or_conversation(group[0], record)
+        }) {
             group.push(record);
         } else {
-            subgroups.push(vec![record]);
+            groups.push(vec![record]);
         }
     }
-    let unknown = sections.remove(&None);
-    sections
-        .into_iter()
-        .chain(unknown.map(|subgroups| (None, subgroups)))
-        .map(|(number, subgroups)| PullRequestGroup { number, subgroups })
-        .collect()
+    groups
 }
 
 fn same_commit_or_conversation(left: &RecordedEdit, right: &RecordedEdit) -> bool {
@@ -359,34 +494,39 @@ fn render_group(
     screen: &ReviewScreen,
     view: &ReviewView<'_>,
     query: Option<&str>,
-    bucket: &str,
     records: Vec<&RecordedEdit>,
     cx: &Context<WorkspaceCanvas>,
 ) -> AnyElement {
     let record = records[0];
-    let source = source_label(screen, record);
-    let heading = match &record.matching_commit {
-        Some(commit) => format!("Verified matching commit {commit}"),
-        None => format!(
-            "{} · {} · {}",
-            record.provider.definition().display_name,
-            source,
-            record.conversation
-        ),
-    };
+    let source = source_label(screen, record).to_owned();
     let theme = cx.theme();
     let (border, muted, surface) = (theme.border, theme.muted_foreground, theme.secondary);
     let collapsed = screen.record_collapsed(record);
-    let title = div()
-        .id(format!("review-group-{}", record.id))
-        .role(Role::Label)
-        .aria_value(heading.clone())
-        .flex_1()
-        .min_w_0()
-        .text_xs()
-        .truncate()
-        .child(heading);
-    // Legacy group rows: a caret toggle, then the source title.
+    // Electron ReviewTree group rows: a caret, the terminal title (a Go to
+    // button while the terminal is open), then the short commit and PR.
+    let target = record.source.panel.clone();
+    let title = if view.terminals.contains(&target) {
+        let canvas = cx.entity().downgrade();
+        Button::new(format!("review-go-to-{}", record.id))
+            .ghost()
+            .xsmall()
+            .label(source.clone())
+            .accessibility_label(format!("Go to {source}"))
+            .on_click(move |_, window, cx| {
+                let _ = canvas.update(cx, |view, cx| view.go_to_review_source(&target, window, cx));
+            })
+            .into_any_element()
+    } else {
+        div()
+            .id(format!("review-group-{}", record.id))
+            .role(Role::Label)
+            .aria_value(source.clone())
+            .px_1()
+            .truncate()
+            .child(source.clone())
+            .into_any_element()
+    };
+    let commit = ReviewCommitGroup::for_record(record);
     let header = div()
         .h(ui_px(32.0))
         .pl_1()
@@ -397,50 +537,60 @@ fn render_group(
         .bg(surface)
         .border_b_1()
         .border_color(border)
+        .text_xs()
         .text_color(muted);
-    let header = match ReviewCommitGroup::for_record(record) {
+    let header = match commit.clone() {
         Some(group) => {
-            let commit = &group.commit;
             let verb = if collapsed { "Expand" } else { "Collapse" };
             let label = record.pull_request.map_or_else(
-                || format!("{verb} commit {commit}"),
-                |number| format!("{verb} commit {commit} in PR #{number}"),
+                || format!("{verb} commit {}", group.commit),
+                |number| format!("{verb} commit {} in PR #{number}", group.commit),
             );
-            header
-                .child(action(
-                    Button::new(format!("review-commit-{bucket}-{commit}"))
-                        .ghost()
-                        .xsmall()
-                        .icon(design::icon(if collapsed {
-                            Glyph::ChevronRight
-                        } else {
-                            Glyph::ChevronDown
-                        }))
-                        .accessibility_label(label),
-                    panel,
-                    cx,
-                    move || ReviewAction::ToggleCommit(group.clone()),
+            header.child(action(
+                Button::new(format!(
+                    "review-commit-{}-{}",
+                    record.pull_request.unwrap_or_default(),
+                    group.commit
                 ))
-                .child(title)
-        }
-        None => header.child(div().w(ui_px(22.0)).flex_none()).child(title),
-    };
-    // Legacy "Go to <terminal>": shows the source terminal on the canvas.
-    let target = record.source.panel.clone();
-    let header = header.when(view.terminals.contains(&target), |header| {
-        let canvas = cx.entity().downgrade();
-        header.child(
-            Button::new(format!("review-go-to-{}", record.id))
                 .ghost()
                 .xsmall()
-                .label("Go to")
-                .accessibility_label(format!("Go to {source}"))
-                .on_click(move |_, window, cx| {
-                    let _ =
-                        canvas.update(cx, |view, cx| view.go_to_review_source(&target, window, cx));
-                }),
-        )
-    });
+                .icon(design::icon(if collapsed {
+                    Glyph::ChevronRight
+                } else {
+                    Glyph::ChevronDown
+                }))
+                .accessibility_label(label),
+                panel,
+                cx,
+                move || ReviewAction::ToggleCommit(group.clone()),
+            ))
+        }
+        None => header.child(div().w(ui_px(22.0)).flex_none()),
+    };
+    let header = header
+        .child(div().flex_1().min_w_0().flex().items_center().child(title))
+        .when_some(commit, |header, group| {
+            let short: String = group.commit.chars().take(7).collect();
+            header.child(
+                div()
+                    .id(format!("review-commit-hash-{}", record.id))
+                    .role(Role::Label)
+                    .aria_value(short.clone())
+                    .flex_none()
+                    .child(short),
+            )
+        })
+        .when_some(record.pull_request, |header, number| {
+            let label = format!("PR #{number}");
+            header.child(
+                div()
+                    .id(format!("review-pull-request-{}", record.id))
+                    .role(Role::Label)
+                    .aria_value(label.clone())
+                    .flex_none()
+                    .child(label),
+            )
+        });
     div()
         .flex()
         .flex_col()
@@ -578,7 +728,7 @@ fn render_record(
                             .py_2()
                             .text_sm()
                             .text_color(muted)
-                            .child("Loading captured diff…")
+                            .child("Loading recorded diff…")
                             .into_any_element(),
                     })
                 })
@@ -600,7 +750,7 @@ fn render_diff(
             .py_2()
             .text_sm()
             .text_color(muted)
-            .child("This edit has no captured text.")
+            .child("No patch was reported for this file.")
             .into_any_element();
     };
     let Ok(rows) = ReviewDiffRows::new(fragment) else {
@@ -609,7 +759,7 @@ fn render_diff(
             .py_2()
             .text_sm()
             .text_color(muted)
-            .child("The captured diff could not be displayed.")
+            .child("Could not load this recorded edit.")
             .into_any_element();
     };
     let page = rows.page(page);
@@ -688,16 +838,6 @@ fn render_diff(
         .flex_col()
         .border_t_1()
         .border_color(border)
-        .when(display.split, |view| {
-            view.child(
-                div()
-                    .flex()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(div().flex_1().px_2().child("Before"))
-                    .child(div().flex_1().px_2().child("After")),
-            )
-        })
         .child(
             div()
                 .id(("review-diff", Arc::as_ptr(diff) as usize))
@@ -709,49 +849,38 @@ fn render_diff(
         .when(page.page_count > 1, |view| {
             let previous_diff = Arc::clone(diff);
             let next_diff = Arc::clone(diff);
-            view.child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .child(action(
-                        Button::new("review-previous-rows")
-                            .ghost()
-                            .xsmall()
-                            .label("Previous Diff Page")
-                            .disabled(from == 0),
-                        panel,
-                        cx,
-                        move || ReviewAction::Rows {
-                            diff: Arc::clone(&previous_diff),
-                            from,
-                            to: previous,
-                        },
-                    ))
-                    .child(action(
-                        Button::new("review-next-rows")
-                            .ghost()
-                            .xsmall()
-                            .label("Next Diff Page")
-                            .disabled(next >= page.page_count),
-                        panel,
-                        cx,
-                        move || ReviewAction::Rows {
-                            diff: Arc::clone(&next_diff),
-                            from,
-                            to: next,
-                        },
-                    )),
-            )
+            view.child(pagination(
+                "diff page",
+                from,
+                Some(page.page_count),
+                next < page.page_count,
+                cx,
+                (panel, move || ReviewAction::Rows {
+                    diff: Arc::clone(&previous_diff),
+                    from,
+                    to: previous,
+                }),
+                (panel, move || ReviewAction::Rows {
+                    diff: Arc::clone(&next_diff),
+                    from,
+                    to: next,
+                }),
+            ))
         })
         .into_any_element()
 }
 
-/// Legacy "More review options": the display toggles, checked when on.
-fn options_menu(display: ReviewDisplay, cx: &Context<WorkspaceCanvas>) -> AnyElement {
+/// Electron "More review options": the display toggles, checked when on,
+/// then "Collapse all files".
+fn options_menu(
+    panel: &PanelId,
+    display: ReviewDisplay,
+    expanded: bool,
+    cx: &Context<WorkspaceCanvas>,
+) -> AnyElement {
     let canvas = cx.entity().downgrade();
-    design::icon_button("review-options", Glyph::Settings2, "More review options")
+    let panel = panel.clone();
+    design::icon_button("review-options", Glyph::Ellipsis, "More review options")
         .dropdown_menu(move |mut menu, _, _| {
             for (option, label) in [
                 (ReviewOption::Split, "Side-by-side diff"),
@@ -769,7 +898,16 @@ fn options_menu(display: ReviewDisplay, cx: &Context<WorkspaceCanvas>) -> AnyEle
                         }),
                 );
             }
-            menu
+            let (canvas, panel) = (canvas.clone(), panel.clone());
+            menu.separator().item(
+                PopupMenuItem::new("Collapse all files")
+                    .disabled(!expanded)
+                    .on_click(move |_, _, cx| {
+                        let _ = canvas.update(cx, |view, _| {
+                            view.review_action(panel.clone(), ReviewAction::CollapseAll);
+                        });
+                    }),
+            )
         })
         .into_any_element()
 }
@@ -1143,7 +1281,7 @@ mod tests {
     }
 
     #[test]
-    fn captured_pull_request_groups_commits_and_explicit_unknown_edits() {
+    fn review_groups_join_records_of_one_pull_request_and_commit_in_history_order() {
         let fixture = RecordedEdit {
             id: 7,
             source: SessionId {
@@ -1179,32 +1317,11 @@ mod tests {
             edit(2, Some(42), None),
             edit(1, Some(42), None),
         ];
-        let sections: Vec<_> = pull_request_groups(records.iter())
+        let groups: Vec<Vec<u64>> = groups(records.iter())
             .into_iter()
-            .map(|section| {
-                (
-                    section.number,
-                    section
-                        .subgroups
-                        .into_iter()
-                        .map(|group| {
-                            group
-                                .into_iter()
-                                .map(|record| record.id)
-                                .collect::<Vec<_>>()
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            })
+            .map(|group| group.into_iter().map(|record| record.id).collect())
             .collect();
-        assert_eq!(
-            sections,
-            vec![
-                (Some(41), vec![vec![4]]),
-                (Some(42), vec![vec![7, 3], vec![5], vec![2, 1]]),
-                (None, vec![vec![6]]),
-            ]
-        );
+        assert_eq!(groups, [vec![7, 3], vec![6], vec![5], vec![4], vec![2, 1]]);
     }
 
     #[test]
@@ -1239,13 +1356,8 @@ mod tests {
             conversation: "another conversation".into(),
             ..committed.clone()
         };
-        let sections = pull_request_groups([&uncommitted, &committed, &another_source].into_iter());
-        let [ordinary] = sections.as_slice() else {
-            panic!("the records share one Review section")
-        };
-        assert_eq!(ordinary.number, None);
         assert_eq!(
-            ordinary.subgroups,
+            groups([&uncommitted, &committed, &another_source].into_iter()),
             [vec![&uncommitted], vec![&committed, &another_source]]
         );
     }

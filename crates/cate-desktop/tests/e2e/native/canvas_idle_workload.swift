@@ -279,9 +279,8 @@ private struct CanvasIdleWorkoutProbe {
             readiness["verifiedSurfaceChoices"] = true
         }
         if panels.contains("review") {
-            if let review = button("Open Review") { try press(review) }
             let _: Bool = try await wait(.seconds(8), "the mounted empty native Review") {
-                self.controls().contains { self.labels($0).contains("No recorded agent edits.") } ? true : nil
+                self.controls().contains { self.labels($0).contains("No recorded changes yet") } ? true : nil
             }
             readiness["verifiedEmptyReview"] = true
         }

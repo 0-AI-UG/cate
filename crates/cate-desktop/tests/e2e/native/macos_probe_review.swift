@@ -223,8 +223,8 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true)
         _ = try await desktopControl("new.txt", role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
-        try await pressDesktopControl("Review Empty Terminal", app: app, pid: pid, until: deadline, activate: true)
-        _ = try await desktopControl("No recorded agent edits.", role: kAXStaticTextRole,
+        try await selectReviewScope("Review Empty Terminal", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("No matching changes", role: kAXStaticTextRole,
                                      app: app, pid: pid, until: deadline, activate: true)
         try Data().write(to: workspace.appendingPathComponent("request-live-review"), options: .withoutOverwriting)
         try await pressDesktopControl("live-review.txt", app: app, pid: pid, until: deadline, activate: true)
@@ -251,7 +251,7 @@ extension MacOSProbeInput {
         try Data().write(to: workspace.appendingPathComponent("request-review-commit"), options: .withoutOverwriting)
         let commit = try await fixtureCommit("review-fixture-commit")
         do {
-            _ = try await desktopControl("Verified matching commit \(commit)", role: kAXStaticTextRole,
+            _ = try await desktopControl(String(commit.prefix(7)), role: kAXStaticTextRole,
                                          app: app, pid: pid, until: deadline, activate: true, maximumWait: .seconds(10))
         } catch {
             try? await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-commit-failure.png"),
@@ -283,9 +283,7 @@ extension MacOSProbeInput {
         try Data().write(to: workspace.appendingPathComponent("request-review-pr"), options: .withoutOverwriting)
         let prCommit = try await fixtureCommit("review-fixture-pr-commit")
         guard prCommit != commit else { throw ProbeError("the captured PR reused the primary checkout commit") }
-        _ = try await desktopControl("Recorded for PR #\(pullRequest)", role: kAXStaticTextRole,
-                                     app: app, pid: pid, until: deadline, activate: true)
-        _ = try await desktopControl("No recorded pull request", role: kAXStaticTextRole,
+        _ = try await desktopControl("PR #\(pullRequest)", role: kAXStaticTextRole,
                                      app: app, pid: pid, until: deadline, activate: true)
         let collapsePR = "Collapse commit \(prCommit) in PR #\(pullRequest)"
         let expandPR = "Expand commit \(prCommit) in PR #\(pullRequest)"
@@ -308,23 +306,10 @@ extension MacOSProbeInput {
         // Legacy review options: the unified diff by default, Side-by-side from the options menu.
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-pr-unified-diff.png"),
             until: deadline, desktop: true, expectedLabels: ["captured", "linked", "sample"],
-            matchWords: true, absentLabels: ["After", "working", "drift", "observed"])
-        try await clickFilesRow("More review options", flags: [], app: app, pid: pid, until: deadline)
-        let sideBySide: AXUIElement = try await waitFor(
-            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(4))),
-            failure: "the review options menu did not offer Side-by-side diff"
-        ) {
-            guard let window = focusedWindow(app, pid: pid) else { return nil }
-            for role in [kAXMenuItemRole, kAXCheckBoxRole, kAXButtonRole] {
-                if let item = try unique(in: window, pid: pid, role: role, label: "Side-by-side diff") {
-                    return item
-                }
-            }
-            return nil
-        }
-        try press(sideBySide, until: deadline, name: "Side-by-side diff")
+            matchWords: true, absentLabels: ["working", "drift", "observed"])
+        try await pickReviewOption("Side-by-side diff", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-pr-opened-diff.png"),
-            until: deadline, desktop: true, expectedLabels: ["After", "captured", "linked", "sample"],
+            until: deadline, desktop: true, expectedLabels: ["captured", "linked", "sample"],
             matchWords: true, absentLabels: ["working", "drift", "observed"])
         let prFile = workspace.appendingPathComponent("review-pr", isDirectory: true)
             .appendingPathComponent("pr-sample.txt")
@@ -345,27 +330,22 @@ extension MacOSProbeInput {
         _ = try await desktopControl(prSibling, role: kAXButtonRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-pr-selected-diff.png"),
-            until: deadline, desktop: true, expectedLabels: ["After", "captured", "linked", "sample"],
+            until: deadline, desktop: true, expectedLabels: ["captured", "linked", "sample"],
             matchWords: true, absentLabels: ["working", "drift", "observed"])
 
-        try await pressDesktopControl(source, app: app, pid: pid, until: deadline, activate: true)
+        try await selectReviewScope(source, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("new.txt", app: app, pid: pid, until: deadline, activate: true)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-captured-diff.png"),
-            until: deadline, desktop: true, expectedLabels: ["Before", "After", "previous", "recorded"],
+            until: deadline, desktop: true, expectedLabels: ["previous", "recorded"],
             matchWords: true, absentLabels: ["one.txt", "independent"])
-        // Legacy "Collapse all files": every expanded diff closes and the action disables.
-        try await pressDesktopControl("Collapse All", app: app, pid: pid, until: deadline, activate: true)
-        let _: Bool = try await waitFor(until: deadline, failure: "Collapse All did not close the open diffs") {
-            guard let window = focusedWindow(app, pid: pid),
-                  let collapse = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Collapse All"),
-                  attribute(collapse, kAXEnabledAttribute) as? Bool == false,
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "new.txt") != nil else { return nil }
-            return true
-        }
+        // Electron "Collapse all files" in the options menu closes every expanded diff.
+        try await pickReviewOption("Collapse all files", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("new.txt", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, activate: true)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-collapsed-all.png"),
-            until: deadline, desktop: true, expectedLabels: ["Codex"],
-            matchWords: true, absentLabels: ["Before", "After", "previous"])
-        try await pressDesktopControl("Close Review Panel", app: app, pid: pid, until: deadline, activate: true)
+            until: deadline, desktop: true, expectedLabels: [],
+            matchWords: true, absentLabels: ["previous", "recorded"])
+        try await closeReviewPanel(app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Add Review Panel", app: app, pid: pid, until: deadline, activate: true)
         try await placeFreely(app: app, pid: pid, until: deadline)
         _ = try await desktopControl("one.txt", role: kAXButtonRole, app: app, pid: pid,
@@ -388,7 +368,7 @@ extension MacOSProbeInput {
         // The display options belong to the device: the new panel keeps Side-by-side.
         try await pressDesktopControl("new.txt", app: app, pid: pid, until: deadline, activate: true)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("review-new-panel-split.png"),
-            until: deadline, desktop: true, expectedLabels: ["Before", "After", "previous", "recorded"],
+            until: deadline, desktop: true, expectedLabels: ["previous", "recorded"],
             matchWords: true)
         trace("a new Review panel kept the saved Side-by-side display")
         // Legacy "Go to <terminal>" shows a group's source terminal. The live
@@ -404,7 +384,7 @@ extension MacOSProbeInput {
         // The terminal's tab replaces the canvas that holds the Review panel.
         let _: Bool = try await waitFor(until: deadline, failure: "\(goTo) did not show the terminal's tab") {
             guard let window = focusedWindow(app, pid: pid),
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "Close Review Panel") == nil,
+                  try unique(in: window, pid: pid, role: kAXToolbarRole, label: "Review actions") == nil,
                   try unique(in: window, pid: pid, role: kAXButtonRole, label: "one.txt") == nil else { return nil }
             return true
         }
@@ -425,8 +405,8 @@ extension MacOSProbeInput {
         let searchLabel = "Search files and terminals"
         let toolbar = try await desktopControl(toolbarLabel, role: kAXToolbarRole, app: app, pid: pid,
                                                until: deadline)
-        guard try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: "All Sources") != nil,
-              try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: "Review Empty Terminal") != nil,
+        guard try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: "Select source terminal") != nil,
+              try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: "Go to Review Empty Terminal") != nil,
               try unique(in: toolbar.element, pid: pid, role: kAXTextFieldRole, label: searchLabel) == nil,
               let search = try unique(in: toolbar.element, pid: pid, role: kAXButtonRole, label: searchLabel) else {
             throw ProbeError("the mounted Review toolbar did not expose its session controls and collapsed search")
@@ -476,7 +456,7 @@ extension MacOSProbeInput {
                                            until deadline: ContinuousClock.Instant,
                                            checkPill: Bool) async throws {
         // Start unfiltered so the terminal action must actively select its source.
-        try await pressDesktopControl("All Sources", app: app, pid: pid,
+        try await pressDesktopControl("Clear review scope: Review Empty Terminal", app: app, pid: pid,
                                       until: deadline, activate: true)
         _ = try await desktopControl("one.txt", role: kAXButtonRole, app: app,
                                      pid: pid, until: deadline, activate: true)
@@ -595,6 +575,53 @@ extension MacOSProbeInput {
         try MacOSWindowProbe.printJSON(["collapsedAgentChangesWidth": collapsed.width,
                                        "hoveredAgentChangesWidth": expanded.width,
                                        "restoredAgentChangesWidth": restored.width])
+    }
+
+    /// Opens `trigger` and presses its menu item `item`.
+    private static func pickMenuItem(_ item: String, from trigger: String, app: AXUIElement, pid: Int32,
+                                     until deadline: ContinuousClock.Instant) async throws {
+        try await clickFilesRow(trigger, flags: [], app: app, pid: pid, until: deadline)
+        let element: AXUIElement = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(4))),
+            failure: "\(trigger) did not offer \(item)"
+        ) {
+            guard let window = focusedWindow(app, pid: pid) else { return nil }
+            for role in [kAXMenuItemRole, kAXCheckBoxRole, kAXButtonRole] {
+                if let found = try unique(in: window, pid: pid, role: role, label: item) {
+                    return found
+                }
+            }
+            return nil
+        }
+        try press(element, until: deadline, name: item)
+    }
+
+    /// An item of the Review toolbar's "More review options" menu.
+    private static func pickReviewOption(_ item: String, app: AXUIElement, pid: Int32,
+                                         until deadline: ContinuousClock.Instant) async throws {
+        try await pickMenuItem(item, from: "More review options", app: app, pid: pid, until: deadline)
+    }
+
+    /// Scopes Review to one source terminal through the scope chip's picker.
+    private static func selectReviewScope(_ source: String, app: AXUIElement, pid: Int32,
+                                          until deadline: ContinuousClock.Instant) async throws {
+        try await pickMenuItem(source, from: "Select source terminal", app: app, pid: pid, until: deadline)
+    }
+
+    /// Closes the Review panel through the panel chrome around its toolbar.
+    private static func closeReviewPanel(app: AXUIElement, pid: Int32,
+                                         until deadline: ContinuousClock.Instant) async throws {
+        let toolbar = try await desktopControl("Review actions", role: kAXToolbarRole, app: app, pid: pid,
+                                               until: deadline, activate: true)
+        var node = ownedElement(toolbar.element, kAXParentAttribute, pid: pid)
+        while let current = node, !CFEqual(current, toolbar.window) {
+            if let close = try unique(in: current, pid: pid, role: kAXButtonRole, label: "Close panel") {
+                try press(close, until: deadline, name: "Close panel")
+                return
+            }
+            node = ownedElement(current, kAXParentAttribute, pid: pid)
+        }
+        throw ProbeError("the Review panel exposed no Close panel control")
     }
 
     /// Buttons labelled `label` in the focused window, in tree order.
