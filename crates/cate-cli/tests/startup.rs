@@ -91,7 +91,6 @@ fn legacy_serve_refuses_each_inherited_caller_environment() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "gap: cli-socket-unreachable-diagnostic"]
 fn legacy_caller_cli_identifies_an_unreachable_workspace() {
     use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
 

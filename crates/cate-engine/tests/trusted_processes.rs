@@ -12641,7 +12641,6 @@ fn legacy_cli_socket_reports_the_terminal_read_method_and_policy_denial() {
 }
 
 #[test]
-#[ignore = "gap: cli-socket-unknown-token-exit"]
 fn legacy_cli_socket_reports_unknown_caller_token_as_connection_failure() {
     run(async {
         let (_, _, unknown) = legacy_cli_socket_results(&["panels", "list"]).await;

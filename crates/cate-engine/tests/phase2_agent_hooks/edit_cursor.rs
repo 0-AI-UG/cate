@@ -17,7 +17,6 @@ async fn cursor_records_repeated_untagged_edits_to_the_same_path() {
 }
 
 #[tokio::test]
-#[ignore = "gap: cursor-generic-patch-not-captured"]
 async fn cursor_suppresses_write_but_retains_a_different_successful_patch_tool() {
     observe(CursorCase::GenericPatch).await;
 }

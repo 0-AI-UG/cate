@@ -643,42 +643,6 @@
         },
         {
           "source": {
-            "line": 355,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/browser_data.rs",
-          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
-          "gap": "browser-upload-file-transfer"
-        },
-        {
-          "source": {
-            "line": 368,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/browser_data.rs",
-          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
-          "gap": "browser-upload-file-transfer"
-        },
-        {
-          "source": {
-            "line": 381,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/browser_data.rs",
-          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
-          "gap": "browser-upload-file-transfer"
-        },
-        {
-          "source": {
-            "line": 401,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/browser_data.rs",
-          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
-          "gap": "browser-upload-file-transfer"
-        },
-        {
-          "source": {
             "line": 527,
             "column": 1
           },
@@ -1424,15 +1388,6 @@
           "path": "crates/cate-desktop/src/native_ui/worker/browser_page/driven.rs",
           "test": "a_live_page_accepts_a_second_click_while_the_first_is_pending",
           "gap": "browser-concurrent-action-serialization"
-        },
-        {
-          "source": {
-            "line": 483,
-            "column": 1
-          },
-          "path": "crates/cate-engine/tests/browser_data.rs",
-          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
-          "gap": "browser-upload-file-transfer"
         },
         {
           "source": {
@@ -7791,15 +7746,6 @@
         },
         {
           "source": {
-            "line": 114,
-            "column": 3
-          },
-          "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_panel_create_admits_an_editor_with_a_file",
-          "gap": "cli-panel-create-editor-with-file"
-        },
-        {
-          "source": {
             "line": 51,
             "column": 3
           },
@@ -7812,8 +7758,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_terminal_read_json_prints_the_legacy_text_envelope",
-          "gap": "cli-terminal-read-json-command"
+          "test": "native_terminal_read_json_prints_the_legacy_text_envelope"
         },
         {
           "source": {
@@ -7918,8 +7863,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_browser_select_and_upload_admit_omitted_element_ids",
-          "gap": "cli-browser-select-and-upload-without-element-id"
+          "test": "native_browser_select_and_upload_admit_omitted_element_ids"
         },
         {
           "source": {
@@ -7935,8 +7879,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_engine_cli.rs",
-          "test": "native_browser_snapshot_bounds_long_stdout_and_reports_a_full_text_file",
-          "gap": "cli-browser-snapshot-does-not-spill-long-output"
+          "test": "native_browser_snapshot_bounds_long_stdout_and_reports_a_full_text_file"
         },
         {
           "source": {
@@ -8286,8 +8229,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "legacy_serve_uses_its_current_directory_when_the_path_is_omitted",
-          "gap": "cli-serve-requires-explicit-root"
+          "test": "legacy_serve_uses_its_current_directory_when_the_path_is_omitted"
         },
         {
           "source": {
@@ -8295,8 +8237,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "legacy_serve_accepts_relative_paths_and_connect_options_in_either_order",
-          "gap": "cli-serve-missing-connect-and-json-options"
+          "test": "legacy_serve_accepts_relative_paths_and_connect_options_in_either_order"
         },
         {
           "source": {
@@ -8304,8 +8245,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "legacy_serve_without_a_runtime_install_reports_exit_three",
-          "gap": "cli-serve-missing-runtime-exit"
+          "test": "legacy_serve_without_a_runtime_install_reports_exit_three"
         },
         {
           "source": {
@@ -8322,8 +8262,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/legacy_serve.rs",
-          "test": "native_serve_reaches_the_runtime_installed_beside_it",
-          "gap": "cli-serve-does-not-invoke-adjacent-runtime"
+          "test": "native_serve_reaches_the_runtime_installed_beside_it"
         }
       ],
       "targets": [
@@ -8427,7 +8366,7 @@
     {
       "id": "src/cli/socketPort.integration.test.ts",
       "source_sha256": "0d4d7eb029f12cd180701909d1443a038956cad30c099a543b53cab4f88d9802",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-cli local caller transport",
       "suite": "integration",
       "scenarios": [
@@ -8469,8 +8408,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "legacy_cli_socket_reports_unknown_caller_token_as_connection_failure",
-          "gap": "cli-socket-unknown-token-exit"
+          "test": "legacy_cli_socket_reports_unknown_caller_token_as_connection_failure"
         },
         {
           "source": {
@@ -8478,8 +8416,7 @@
             "column": 3
           },
           "path": "crates/cate-cli/tests/startup.rs",
-          "test": "legacy_caller_cli_identifies_an_unreachable_workspace",
-          "gap": "cli-socket-unreachable-diagnostic"
+          "test": "legacy_caller_cli_identifies_an_unreachable_workspace"
         }
       ],
       "targets": [
@@ -25126,8 +25063,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/edit_cursor.rs",
-          "test": "cursor_suppresses_write_but_retains_a_different_successful_patch_tool",
-          "gap": "cursor-generic-patch-not-captured"
+          "test": "cursor_suppresses_write_but_retains_a_different_successful_patch_tool"
         },
         {
           "source": {
@@ -25501,8 +25437,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/conversation_feed.rs",
-          "test": "a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta",
-          "gap": "live-conversation-publishes-ready-before-the-final-reply"
+          "test": "a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta"
         },
         {
           "source": {
@@ -34781,8 +34716,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/browser_data.rs",
-          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
-          "gap": "browser-upload-file-transfer"
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths"
         },
         {
           "source": {
@@ -34790,8 +34724,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/browser_data.rs",
-          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
-          "gap": "browser-upload-file-transfer"
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths"
         },
         {
           "source": {
@@ -34799,8 +34732,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/browser_data.rs",
-          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths",
-          "gap": "browser-upload-file-transfer"
+          "test": "browser_file_upload_delivers_authorized_bytes_and_hides_non_file_paths"
         }
       ],
       "targets": [

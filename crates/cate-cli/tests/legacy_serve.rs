@@ -90,7 +90,6 @@ impl Drop for EmptyInstall {
 }
 
 #[test]
-#[ignore = "gap: cli-serve-requires-explicit-root"]
 fn legacy_serve_uses_its_current_directory_when_the_path_is_omitted() {
     let fixture = EmptyInstall::new("working-directory");
     fixture.install_refusing_bridge();
@@ -98,7 +97,6 @@ fn legacy_serve_uses_its_current_directory_when_the_path_is_omitted() {
 }
 
 #[test]
-#[ignore = "gap: cli-serve-missing-connect-and-json-options"]
 fn legacy_serve_accepts_relative_paths_and_connect_options_in_either_order() {
     let fixture = EmptyInstall::new("options");
     fixture.install_refusing_bridge();
@@ -113,7 +111,6 @@ fn legacy_serve_accepts_relative_paths_and_connect_options_in_either_order() {
 }
 
 #[test]
-#[ignore = "gap: cli-serve-does-not-invoke-adjacent-runtime"]
 fn native_serve_reaches_the_runtime_installed_beside_it() {
     let fixture = EmptyInstall::new("adjacent-runtime");
     fixture.install_refusing_bridge();
@@ -121,7 +118,6 @@ fn native_serve_reaches_the_runtime_installed_beside_it() {
 }
 
 #[test]
-#[ignore = "gap: cli-serve-missing-runtime-exit"]
 fn legacy_serve_without_a_runtime_install_reports_exit_three() {
     let fixture = EmptyInstall::new("missing-runtime");
     assert!(!fixture.root.join("cate-engine").exists());

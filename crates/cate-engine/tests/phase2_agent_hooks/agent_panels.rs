@@ -220,7 +220,8 @@ async fn detached_presence_hook_child() {
     timeout(Duration::from_secs(8), async {
         let session = rustix::process::setsid().expect("start a separate hook session");
         assert_eq!(session, rustix::process::getpid());
-        fs::write("hook-session", session.as_raw_pid().to_string()).unwrap();
+        fs::write("hook-session.pending", session.as_raw_pid().to_string()).unwrap();
+        fs::rename("hook-session.pending", "hook-session").unwrap();
         wait_for_file(Path::new("submit-detached-hook")).await;
         let (mut read, mut write) = hook_peer().await;
         let payload = serde_json::json!({

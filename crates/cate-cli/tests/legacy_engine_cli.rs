@@ -108,6 +108,10 @@ fn native_browser_tab_group_accepts_short_handles() {
     let grouped = cate(&["browser", "tab", "select", "t2"]);
     assert_eq!(grouped.status.code(), Some(3), "{}", stderr(&grouped));
     assert!(stderr(&grouped).contains("CATE_SOCKET"));
+
+    let invalid = cate(&["browser", "tab", "select", "2"]);
+    assert_eq!(invalid.status.code(), Some(2), "{}", stderr(&invalid));
+    assert!(stderr(&invalid).contains("tab handles look like t2"));
 }
 
 #[test]
@@ -117,14 +121,6 @@ fn native_browser_exposes_snapshot_output_in_command_help() {
     let snapshot = cate(&["browser", "snapshot", "--help"]);
     assert!(snapshot.status.success(), "{}", stderr(&snapshot));
     assert!(stdout(&snapshot).contains("Usage: cate browser snapshot"));
-}
-
-#[test]
-#[ignore = "gap: cli-panel-create-editor-with-file"]
-fn native_panel_create_admits_an_editor_with_a_file() {
-    let output = cate(&["panel", "create", "editor", "--file", "a.md"]);
-    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
-    assert!(stderr(&output).contains("CATE_SOCKET"));
 }
 
 #[test]
@@ -228,7 +224,6 @@ fn native_browser_click_accepts_role_and_name_without_an_element_id() {
 }
 
 #[test]
-#[ignore = "gap: cli-browser-select-and-upload-without-element-id"]
 fn native_browser_select_and_upload_admit_omitted_element_ids() {
     let rejected: Vec<_> = [
         &["browser", "select", "--name", "Country", "de", "fr"][..],
@@ -489,17 +484,35 @@ mod caller {
         let cwd = fixture.0.canonicalize().unwrap();
         let relative = cwd.join("src/app.tsx");
         let absolute = cwd.join("absolute.ts");
+        let panel_file = cwd.join("a.md");
         let opened = EditorOpened {
             panel: PanelId::new("editor-fixture").unwrap(),
             created: true,
         };
-        for (argument, path, line, column) in [
-            ("src/app.tsx:42:7", relative.as_path(), Some(42), Some(7)),
-            (absolute.to_str().unwrap(), absolute.as_path(), None, None),
-        ] {
+        let cases: &[(&[&str], &std::path::Path, Option<u32>, Option<u32>)] = &[
+            (
+                &["editor", "open", "src/app.tsx:42:7"],
+                &relative,
+                Some(42),
+                Some(7),
+            ),
+            (
+                &["editor", "open", absolute.to_str().unwrap()],
+                &absolute,
+                None,
+                None,
+            ),
+            (
+                &["panel", "create", "editor", "--file", "a.md"],
+                &panel_file,
+                None,
+                None,
+            ),
+        ];
+        for &(arguments, path, line, column) in cases {
             let output = exchange_in_fixture::<OpenEditorFile>(
                 &fixture,
-                &["editor", "open", argument],
+                arguments,
                 &[],
                 None,
                 &EditorOpenRequest {
@@ -571,7 +584,6 @@ mod caller {
     }
 
     #[test]
-    #[ignore = "gap: cli-terminal-read-json-command"]
     fn native_terminal_read_json_prints_the_legacy_text_envelope() {
         let output = terminal_read_output(&["terminal", "read", "--json"], None);
         assert!(output.status.success(), "{}", stderr(&output));
@@ -931,7 +943,6 @@ mod caller {
     }
 
     #[test]
-    #[ignore = "gap: cli-browser-snapshot-does-not-spill-long-output"]
     fn native_browser_snapshot_bounds_long_stdout_and_reports_a_full_text_file() {
         use std::fmt::Write;
 

@@ -96,7 +96,7 @@ async fn failed_terminal_spawn_leaves_no_live_binding_and_allows_retry() {
         let executable = fixture.root().join("recovered-command");
         script(
             &executable,
-            "printf 'ready' > recovered-launch; exec /bin/cat",
+            "printf 'ready' > recovered-launch.pending && /bin/mv recovered-launch.pending recovered-launch && exec /bin/cat",
         );
         let prepared = terminal::LaunchRequest {
             operation: 2,

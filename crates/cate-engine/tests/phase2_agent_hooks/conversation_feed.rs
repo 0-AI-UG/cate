@@ -298,7 +298,6 @@ async fn a_completed_reply_arrives_in_one_delta_with_the_ready_status() {
 }
 
 #[tokio::test]
-#[ignore = "gap: live-conversation-publishes-ready-before-the-final-reply"]
 async fn a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta() {
     timeout(Duration::from_secs(12), async {
         let mut run = Fixture::start().await;
