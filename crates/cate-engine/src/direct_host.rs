@@ -1,7 +1,7 @@
 //! Explicit process entry point for a manually hosted Direct invitation.
 
 use cate_foundation::{fill_random, open_archive_directory};
-use cate_protocol::pairing::{DirectInvitation, parse_direct_device_key};
+use cate_protocol::pairing::DirectInvitation;
 use rustix::fs::{AtFlags, Mode, OFlags, fchmod, linkat, openat, statat, unlinkat};
 use std::{
     error::Error,
@@ -21,14 +21,13 @@ pub(crate) struct Options {
     /// Enable Direct QUIC workspace access as this machine user.
     #[arg(long)]
     direct_bind: Option<SocketAddr>,
-    /// Optionally issue an initial invitation for this public device key.
-    #[arg(long, requires_all = ["direct_bind", "direct_invitation_dir"])]
-    direct_guest_key: Option<String>,
-    /// Existing owner-private directory for the short-lived invitation.txt file.
-    #[arg(long, requires = "direct_guest_key")]
+    /// Issue an initial invitation, written as invitation.txt to this
+    /// existing owner-private directory. Whoever redeems it gains workspace
+    /// access as this machine user.
+    #[arg(long, requires = "direct_bind")]
     direct_invitation_dir: Option<PathBuf>,
     /// Reachable IP to put in the invitation when the bind address differs.
-    #[arg(long, requires = "direct_guest_key")]
+    #[arg(long, requires = "direct_invitation_dir")]
     direct_advertise: Option<IpAddr>,
 }
 
@@ -38,7 +37,6 @@ pub(crate) struct DirectHost {
 }
 
 struct InitialInvitation {
-    device: [u8; 44],
     directory: File,
     advertised: Option<IpAddr>,
 }
@@ -48,22 +46,16 @@ impl Options {
         let Some(bind) = self.direct_bind else {
             return Ok(None);
         };
-        let Some(guest_key) = &self.direct_guest_key else {
+        let Some(directory) = self.direct_invitation_dir.as_deref() else {
             return Ok(Some(DirectHost {
                 bind,
                 initial: None,
             }));
         };
-        let device = parse_direct_device_key(guest_key).ok_or("invalid Direct guest device key")?;
-        let directory = self
-            .direct_invitation_dir
-            .as_deref()
-            .ok_or("Direct requires a private invitation directory")?;
         let directory = output_directory(directory)?;
         Ok(Some(DirectHost {
             bind,
             initial: Some(InitialInvitation {
-                device,
                 directory,
                 advertised: self.direct_advertise,
             }),
@@ -94,7 +86,7 @@ impl DirectHost {
 
     pub(crate) fn publish(&self, access: &cate_engine::DirectRuntimeAccess) -> io::Result<()> {
         if let Some(initial) = &self.initial {
-            let invitation = access.invite_portable(&initial.device, initial.advertised)?;
+            let invitation = access.invite_portable(initial.advertised)?;
             write_invitation(&initial.directory, &invitation)?;
         }
         Ok(())

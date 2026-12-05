@@ -240,7 +240,7 @@ impl DirectListener {
         identity: &DirectIdentity,
         clients: &[[u8; 44]],
     ) -> io::Result<Self> {
-        Self::bind_with_streams(address, identity, clients, WORKSPACE_STREAMS, None)
+        Self::bind_with_streams(address, identity, Some(clients), WORKSPACE_STREAMS, None)
     }
 
     /// Restrict incoming sources before TLS, including on pairing listeners.
@@ -254,16 +254,17 @@ impl DirectListener {
         Self::bind_with_streams(
             address,
             identity,
-            clients,
+            Some(clients),
             WORKSPACE_STREAMS,
             Some(Arc::new(peer_filter)),
         )
     }
 
+    /// `clients: None` admits any key proving possession (pairing only).
     fn bind_with_streams(
         address: SocketAddr,
         identity: &DirectIdentity,
-        clients: &[[u8; 44]],
+        clients: Option<&[[u8; 44]]>,
         streams: u32,
         peer_filter: Option<PeerFilter>,
     ) -> io::Result<Self> {
@@ -280,7 +281,7 @@ impl DirectListener {
 
     fn server_config(
         identity: &DirectIdentity,
-        clients: &[[u8; 44]],
+        clients: Option<&[[u8; 44]]>,
         streams: u32,
         migration: bool,
     ) -> io::Result<quinn::ServerConfig> {
@@ -301,7 +302,7 @@ impl DirectListener {
     pub fn set_approved_clients(&self, clients: &[[u8; 44]]) -> io::Result<()> {
         self.endpoint.set_server_config(Some(Self::server_config(
             &self.identity,
-            clients,
+            Some(clients),
             WORKSPACE_STREAMS,
             self.peer_filter.is_none(),
         )?));

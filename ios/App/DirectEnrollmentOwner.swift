@@ -11,14 +11,14 @@ enum DirectEnrollmentError: Error, Equatable {
 actor DirectEnrollmentOwner {
     private let identities: DeviceIdentityStore
     private let pairings: PairedWorkspaceStore
-    private let inspect: @Sendable (String) throws -> PairedWorkspaceRecord
+    private let inspect: @Sendable (String, Data) throws -> PairedWorkspaceRecord
     private let redeem: @Sendable (String, Data) async throws -> PairedWorkspaceRecord
     private var enrolling = false
 
     init(
         identities: DeviceIdentityStore,
         pairings: PairedWorkspaceStore,
-        inspect: @escaping @Sendable (String) throws -> PairedWorkspaceRecord,
+        inspect: @escaping @Sendable (String, Data) throws -> PairedWorkspaceRecord,
         redeem: @escaping @Sendable (String, Data) async throws -> PairedWorkspaceRecord
     ) {
         self.identities = identities
@@ -33,10 +33,12 @@ actor DirectEnrollmentOwner {
         enrolling = true
         defer { enrolling = false }
 
-        let candidate = try inspect(confirmedCode)
-        guard let identity = try await identities.load(expectedPublicPin: candidate.devicePin) else {
+        // An invitation names no device: the host binds this device's key.
+        guard let identity = try await identities.load() else {
             throw DirectEnrollmentError.missingDeviceIdentity
         }
+        let candidate = try inspect(confirmedCode, identity.publicPin)
+        guard candidate.devicePin == identity.publicPin else { throw DeviceIdentityStoreError.unexpectedPublicPin }
         let previous = try await pairings.loadSavedPairing(scope: candidate.scope, devicePin: identity.publicPin)
         if let previous, previous.record.runtimePin != candidate.runtimePin {
             throw PairedWorkspaceStoreError.conflictingRuntimePin

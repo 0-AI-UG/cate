@@ -8,8 +8,7 @@ private enum MobileAppError: Error {
 
 private struct MobileDirectPorts: Sendable {
     let derivePin: @Sendable (Data) throws -> Data
-    let deviceCode: @Sendable (Data) throws -> String
-    let inspect: @Sendable (String) throws -> PairedWorkspaceRecord
+    let inspect: @Sendable (String, Data) throws -> PairedWorkspaceRecord
     let redeem: @Sendable (String, Data) throws -> PairedWorkspaceRecord
     let resolveFolder: @Sendable (PairedWorkspaceRecord, Data) throws -> String
     let connect: @Sendable (PairedWorkspaceRecord, Data) throws -> DirectWorkspacePeer
@@ -17,8 +16,7 @@ private struct MobileDirectPorts: Sendable {
     static var native: Self {
         Self(
             derivePin: { try devicePublicPin(deviceKey: $0) },
-            deviceCode: { try publicDirectDeviceCode(publicPin: $0) },
-            inspect: { try record(inspectDirectInvitation(code: $0)) },
+            inspect: { try record(inspectDirectInvitation(code: $0, devicePin: $1)) },
             redeem: { try record(redeemDirectInvitation(code: $0, deviceKey: $1)) },
             resolveFolder: {
                 try workspaceFolder(address: $0.endpoint, runtimePin: $0.runtimePin, deviceKey: $1)
@@ -40,17 +38,15 @@ private struct MobileDirectPorts: Sendable {
 @MainActor
 private final class MobileAppSession {
     let composition: DirectAppComposition
-    let deviceCode: String
     private let pairings: PairedWorkspaceStore
     private let devicePin: Data
     private let legacyScope: Data?
     private var choices: [DirectWorkspaceChoice]
     private var nextScene: UInt64 = 1
 
-    private init(composition: DirectAppComposition, deviceCode: String, pairings: PairedWorkspaceStore,
+    private init(composition: DirectAppComposition, pairings: PairedWorkspaceStore,
                  devicePin: Data, legacyScope: Data?, choices: [DirectWorkspaceChoice]) {
         self.composition = composition
-        self.deviceCode = deviceCode
         self.pairings = pairings
         self.devicePin = devicePin
         self.legacyScope = legacyScope
@@ -61,10 +57,10 @@ private final class MobileAppSession {
         let identities = DeviceIdentityStore(secureStore: secrets, derivePublicPin: ports.derivePin)
         let pairings = PairedWorkspaceStore(secureStore: secrets)
         let identity = try await identities.loadOrCreate()
-        let (deviceCode, legacyScope) = try await Task.detached { [pin = identity.publicPin] in
+        let legacyScope = try await Task.detached {
             let legacy = try secrets.read(account: "selected-direct-workspace-v1")
             guard legacy == nil || legacy?.count == 32 else { throw MobileAppError.invalidSelection }
-            return (try ports.deviceCode(pin), legacy)
+            return legacy
         }.value
         let choices = try await pairings.workspaceChoices(devicePin: identity.publicPin, legacyScope: legacyScope)
         let enrollment = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: ports.inspect) {
@@ -74,7 +70,7 @@ private final class MobileAppSession {
             identities: identities, pairings: pairings, enrollment: enrollment,
             resolveFolder: ports.resolveFolder, connect: ports.connect
         )
-        return Self(composition: composition, deviceCode: deviceCode, pairings: pairings,
+        return Self(composition: composition, pairings: pairings,
                     devicePin: identity.publicPin, legacyScope: legacyScope, choices: choices)
     }
 
@@ -159,7 +155,6 @@ final class CateMobileSceneDelegate: UIResponder, UIWindowSceneDelegate, UINavig
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let welcome = DirectWelcomeController()
-        welcome.copyDeviceCode = { [weak self] in self?.copyDeviceCode() }
         welcome.pairWorkspace = { [weak self] in self?.showPairing() }
         welcome.openWorkspace = { [weak self] choice in self?.openWorkspace(choice) }
         welcome.forgetWorkspace = { [weak self] choice in self?.forgetWorkspace(choice) }
@@ -232,12 +227,6 @@ final class CateMobileSceneDelegate: UIResponder, UIWindowSceneDelegate, UINavig
                 Logger(subsystem: bundle, category: "startup").notice("Direct workspace services initialized")
             }
         }
-    }
-
-    private func copyDeviceCode() {
-        guard !operation.isRunning, let mounted else { return }
-        UIPasteboard.general.string = mounted.app.deviceCode
-        showReady(message: "Device key copied. Send it to the workspace host to request a Direct invitation.")
     }
 
     private func showPairing() {

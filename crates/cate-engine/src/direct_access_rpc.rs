@@ -52,16 +52,21 @@ impl DirectAccessService {
                         bound: None,
                         can_manage: false,
                         approved_devices: Vec::new(),
-                        pending_device: None,
                         pending_invitation_id: None,
                     }
                 };
                 Ok(rpc::DirectAccess::reply(&snapshot).expect("Direct public snapshot serializes"))
             }
             rpc::Call::InviteDirectDevice(request) => {
-                let (access, key) = self.host(&request.epoch, &request.device_key)?;
+                if !request.acknowledged {
+                    return Err(error(
+                        RpcErrorCode::InvalidRequest,
+                        "The person sharing must confirm that whoever joins can use this computer as them",
+                    ));
+                }
+                let access = self.host_access(&request.epoch)?;
                 let (id, invitation) = access
-                    .invite_portable_with_id(&key, request.advertised_ip)
+                    .invite_portable_with_id(request.advertised_ip)
                     .map_err(map_error)?;
                 let code = invitation
                     .to_code()

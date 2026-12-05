@@ -74,8 +74,20 @@ impl DirectIdentity {
         Ok(tls)
     }
 
-    pub(crate) fn server_tls(&self, clients: &[[u8; 44]], alpn: &[u8]) -> io::Result<ServerConfig> {
-        let verifier = self.pins(clients)?;
+    /// `None` accepts any valid Ed25519 client key; the handshake still
+    /// verifies possession. Only a pairing listener uses it.
+    pub(crate) fn server_tls(
+        &self,
+        clients: Option<&[[u8; 44]]>,
+        alpn: &[u8],
+    ) -> io::Result<ServerConfig> {
+        let verifier = match clients {
+            Some(clients) => self.pins(clients)?,
+            None => Arc::new(PinnedKeys {
+                keys: None,
+                provider: Arc::clone(&self.provider),
+            }),
+        };
         let mut tls = ServerConfig::builder_with_provider(Arc::clone(&self.provider))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(io::Error::other)?
@@ -101,7 +113,7 @@ impl DirectIdentity {
         keys.sort_unstable();
         keys.dedup();
         Ok(Arc::new(PinnedKeys {
-            keys,
+            keys: Some(keys),
             provider: Arc::clone(&self.provider),
         }))
     }
@@ -122,7 +134,8 @@ pub(super) fn public_key(spki: &[u8]) -> Option<[u8; 44]> {
 
 #[derive(Debug)]
 struct PinnedKeys {
-    keys: Vec<[u8; 44]>,
+    /// `None` admits any key that proves possession in the handshake.
+    keys: Option<Vec<[u8; 44]>>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -134,7 +147,12 @@ impl PinnedKeys {
     ) -> Result<(), Error> {
         let key = public_key(cert.as_ref())
             .ok_or(Error::InvalidCertificate(CertificateError::BadEncoding))?;
-        if !chain.is_empty() || self.keys.binary_search(&key).is_err() {
+        if !chain.is_empty()
+            || self
+                .keys
+                .as_ref()
+                .is_some_and(|keys| keys.binary_search(&key).is_err())
+        {
             return Err(Error::InvalidCertificate(CertificateError::UnknownIssuer));
         }
         Ok(())

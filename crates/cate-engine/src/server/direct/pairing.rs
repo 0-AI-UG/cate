@@ -1,7 +1,7 @@
 use super::{DeviceKey, DirectPolicy, DirectRuntimeAccess, stopped_approval};
 use cate_foundation::{JsonStore, fill_random, verify_hmac_sha256};
 use cate_protocol::{pairing::DirectInvitation, rendezvous::WorkspaceScope};
-use cate_transport::{DirectIdentity, DirectPairingListener};
+use cate_transport::DirectPairingListener;
 use serde::{Deserialize, Serialize};
 use std::{
     io,
@@ -31,9 +31,9 @@ impl StoredScope {
     }
 }
 
-/// A live host-created invitation. Share its secret only with the expected
-/// device. The recipient pins `runtime_key` and derives each connection proof
-/// by HMAC-SHA256 of its TLS binding using `secret` as the key.
+/// A live host-created invitation. Whoever holds its secret can join once.
+/// The recipient pins `runtime_key` and derives each connection proof by
+/// HMAC-SHA256 of its TLS binding using `secret` as the key.
 pub struct DirectPairingInvitation {
     pub address: SocketAddr,
     pub runtime_key: DeviceKey,
@@ -49,7 +49,6 @@ pub(super) struct InvitationSlot {
 
 struct PendingInvitation {
     id: NonZeroU64,
-    device: DeviceKey,
     expires_at: Instant,
     phase: watch::Sender<InvitationPhase>,
 }
@@ -86,36 +85,33 @@ impl InvitationProof {
 }
 
 impl DirectRuntimeAccess {
-    /// Explicitly offer workspace access to one expected TLS identity as this
-    /// runtime's machine user. An invitation is valid only at this endpoint.
-    pub fn invite(&self, expected_device: &DeviceKey) -> io::Result<DirectPairingInvitation> {
-        self.issue_invitation(expected_device, false, |_, invitation| {
+    /// Explicitly offer workspace access as this runtime's machine user to
+    /// the next device that proves the secret. The grant binds the key that
+    /// device authenticated with. Valid only at this endpoint.
+    pub fn invite(&self) -> io::Result<DirectPairingInvitation> {
+        self.issue_invitation(|_, invitation| {
             let proof = InvitationProof::Legacy(invitation.secret);
             Ok((invitation, proof))
         })
         .map(|(_, invitation)| invitation)
     }
 
-    /// Offer portable workspace access to one expected TLS identity. An
-    /// externally reachable IP may substitute for the listeners' bound IPs;
-    /// both invitation ports are always taken from the bound listeners.
-    /// An approved device can redeem a fresh invitation to recover its local
+    /// Offer portable workspace access to the next device that proves the
+    /// secret; the grant binds the key it authenticated with. An externally
+    /// reachable IP may substitute for the listeners' bound IPs; both
+    /// invitation ports are always taken from the bound listeners. An
+    /// approved device can redeem a fresh invitation to recover its local
     /// pairing record without revoking its durable workspace grant.
-    pub fn invite_portable(
-        &self,
-        expected_device: &DeviceKey,
-        advertised_ip: Option<IpAddr>,
-    ) -> io::Result<DirectInvitation> {
-        self.invite_portable_with_id(expected_device, advertised_ip)
+    pub fn invite_portable(&self, advertised_ip: Option<IpAddr>) -> io::Result<DirectInvitation> {
+        self.invite_portable_with_id(advertised_ip)
             .map(|(_, invitation)| invitation)
     }
 
     pub(crate) fn invite_portable_with_id(
         &self,
-        expected_device: &DeviceKey,
         advertised_ip: Option<IpAddr>,
     ) -> io::Result<(NonZeroU64, DirectInvitation)> {
-        self.issue_invitation(expected_device, true, |policy, invitation| {
+        self.issue_invitation(|policy, invitation| {
             if policy.link.is_some() && advertised_ip.is_some_and(|ip| ip != self.local_addr().ip())
             {
                 return Err(io::Error::new(
@@ -131,7 +127,6 @@ impl DirectRuntimeAccess {
             let portable = DirectInvitation {
                 workspace: policy.portable_scope()?,
                 runtime_key: invitation.runtime_key,
-                guest_key: *expected_device,
                 endpoint: advertised(invitation.address),
                 direct: advertised(self.local_addr()),
                 secret: invitation.secret,
@@ -149,26 +144,12 @@ impl DirectRuntimeAccess {
 
     fn issue_invitation<T>(
         &self,
-        expected_device: &DeviceKey,
-        allow_approved: bool,
         prepare: impl FnOnce(&DirectPolicy, DirectPairingInvitation) -> io::Result<(T, InvitationProof)>,
     ) -> io::Result<(NonZeroU64, T)> {
-        if !DirectIdentity::valid_public_key(expected_device) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid direct device key",
-            ));
-        }
         let policy = self.policy.upgrade().ok_or_else(stopped_approval)?;
         let executor = tokio::runtime::Handle::try_current().map_err(io::Error::other)?;
         let _edit = policy.begin_edit()?;
         let mut pending = policy.invitation.lock().map_err(|_| lock_error())?;
-        if !allow_approved && policy.approved.borrow().contains_key(expected_device) {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "direct device is already approved",
-            ));
-        }
         if let Some(previous) = pending.current.upgrade() {
             if previous.active() {
                 return Err(io::Error::new(
@@ -190,7 +171,7 @@ impl DirectRuntimeAccess {
         let id = NonZeroU64::new(previous + 1).expect("incremented invitation ID");
         let mut secret = [0; 32];
         fill_random(&mut secret)?;
-        let listener = policy.listener.pairing_listener(expected_device)?;
+        let listener = policy.listener.pairing_listener()?;
         let expires_at = Instant::now() + LIFETIME;
         let (invitation, proof) = prepare(
             &policy,
@@ -205,7 +186,6 @@ impl DirectRuntimeAccess {
         let mut accepting = policy.accepting.subscribe();
         let attempt = Arc::new(PendingInvitation {
             id,
-            device: *expected_device,
             expires_at,
             phase: watch::Sender::new(InvitationPhase::Pending),
         });
@@ -256,13 +236,13 @@ impl DirectPolicy {
         while tasks.join_next().await.is_some() {}
     }
 
-    pub(super) fn pending_invitation(&self) -> io::Result<Option<(NonZeroU64, DeviceKey)>> {
+    pub(super) fn pending_invitation(&self) -> io::Result<Option<NonZeroU64>> {
         let pending = self.invitation.lock().map_err(|_| lock_error())?;
         Ok(pending
             .current
             .upgrade()
             .filter(|entry| entry.active())
-            .map(|entry| (entry.id, entry.device)))
+            .map(|entry| entry.id))
     }
 
     fn portable_scope(&self) -> io::Result<WorkspaceScope> {
@@ -303,19 +283,6 @@ impl DirectPolicy {
         };
         Ok(*self.pairing_scope.get_or_init(|| scope))
     }
-
-    pub(super) fn cancel_invitation(&self, key: &DeviceKey) -> io::Result<()> {
-        let mut pending = self.invitation.lock().map_err(|_| lock_error())?;
-        if let Some(invitation) = pending
-            .current
-            .upgrade()
-            .filter(|pending| pending.device == *key)
-        {
-            invitation.phase.send_replace(InvitationPhase::Cancelled);
-            pending.current = Weak::new();
-        }
-        Ok(())
-    }
 }
 
 async fn serve_invitation(
@@ -330,6 +297,9 @@ async fn serve_invitation(
         let Ok(attempt) = listener.accept(expires_at).await else {
             continue;
         };
+        // A wrong proof consumes nothing: guessing the secret is hopeless,
+        // and refusing the code after a bad attempt would let anyone on the
+        // network spoil it.
         let (binding, proof) = attempt.proof();
         if !expected.accepts(binding, proof) {
             continue;
@@ -337,7 +307,16 @@ async fn serve_invitation(
         let Some(policy) = policy.upgrade() else {
             return;
         };
-        if redeem_invitation(policy, invitation.clone(), attempt.deadline(), can_recover).await {
+        let device = *attempt.device();
+        if redeem_invitation(
+            policy,
+            invitation.clone(),
+            device,
+            attempt.deadline(),
+            can_recover,
+        )
+        .await
+        {
             let _ = attempt.acknowledge().await;
             return;
         }
@@ -347,6 +326,7 @@ async fn serve_invitation(
 async fn redeem_invitation(
     policy: Arc<DirectPolicy>,
     invitation: Arc<PendingInvitation>,
+    device: DeviceKey,
     deadline: Instant,
     can_recover: bool,
 ) -> bool {
@@ -367,7 +347,7 @@ async fn redeem_invitation(
         {
             return Ok(false);
         }
-        let redeemed = policy.change(&invitation.device, true)? || can_recover;
+        let redeemed = policy.change(&device, true)? || can_recover;
         if redeemed {
             // Mark consumed before releasing the permit. Exact cancellation
             // arriving before the network acknowledgment must lose this race.
@@ -388,6 +368,7 @@ mod tests {
     use super::*;
     use cate_foundation::{SigningKey, hmac_sha256};
     use cate_test_support::TestRun;
+    use cate_transport::DirectIdentity;
     use std::{fs, path::Path};
 
     fn key() -> DeviceKey {
@@ -398,7 +379,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn expired_and_revoked_invitations_release_the_slot_before_their_tasks_drop() {
+    async fn expired_and_cancelled_invitations_release_the_slot_before_their_tasks_drop() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let project = fixture.root().join("p");
         fs::create_dir(&project).unwrap();
@@ -413,7 +394,7 @@ mod tests {
         let policy = access.policy.upgrade().unwrap();
         let retained = || policy.invitation.lock().unwrap().current.upgrade().unwrap();
         let guest = key();
-        let issue = || access.invite_portable_with_id(&guest, None);
+        let issue = || access.invite_portable_with_id(None);
 
         let (first, _) = issue().unwrap();
         // Keep the first invitation alive to model a listener not yet reaped.
@@ -427,14 +408,16 @@ mod tests {
         assert!(*expired.phase.borrow() == InvitationPhase::Cancelled);
         assert!(!access.cancel_exact_invitation(first).unwrap());
 
-        let revoked = retained();
-        assert!(!access.revoke(&guest).await.unwrap());
+        let cancelled = retained();
+        assert!(access.cancel_exact_invitation(second).unwrap());
         assert!(policy.pending_invitation().unwrap().is_none());
         let (third, _) = issue().unwrap();
         assert_ne!(third, second);
-        assert!(*revoked.phase.borrow() == InvitationPhase::Cancelled);
+        assert!(*cancelled.phase.borrow() == InvitationPhase::Cancelled);
         assert!(!access.cancel_exact_invitation(second).unwrap());
-        assert_eq!(policy.pending_invitation().unwrap(), Some((third, guest)));
+        // An invitation names no device, so revoking one leaves it pending.
+        assert!(!access.revoke(&guest).await.unwrap());
+        assert_eq!(policy.pending_invitation().unwrap(), Some(third));
     }
 
     #[tokio::test]
@@ -451,7 +434,7 @@ mod tests {
             .await
             .unwrap();
         let guest = key();
-        let (id, _) = access.invite_portable_with_id(&guest, None).unwrap();
+        let (id, _) = access.invite_portable_with_id(None).unwrap();
         let policy = access.policy.upgrade().unwrap();
         let invitation = policy.invitation.lock().unwrap().current.upgrade().unwrap();
         let permit = policy.begin_edit().unwrap();
@@ -463,23 +446,27 @@ mod tests {
         let waiting = tokio::spawn(redeem_invitation(
             policy.clone(),
             invitation.clone(),
+            guest,
             deadline,
             true,
         ));
         tokio::task::yield_now().await;
         tokio::time::advance(duration).await;
         assert!(!waiting.await.unwrap());
-        assert_eq!(policy.pending_invitation().unwrap(), Some((id, guest)));
+        assert_eq!(policy.pending_invitation().unwrap(), Some(id));
         assert!(!policy.approved.borrow().contains_key(&guest));
         assert!(!registry.exists());
         drop(permit);
         tokio::time::resume();
 
-        assert!(!redeem_invitation(policy.clone(), invitation.clone(), deadline, true).await);
+        assert!(
+            !redeem_invitation(policy.clone(), invitation.clone(), guest, deadline, true).await
+        );
         assert!(
             redeem_invitation(
                 policy.clone(),
                 invitation,
+                guest,
                 Instant::now() + Duration::from_secs(5),
                 true
             )
@@ -491,11 +478,10 @@ mod tests {
     }
 
     #[test]
-    fn portable_proof_requires_issued_scope_addresses_and_pins() {
+    fn portable_proof_requires_issued_scope_addresses_and_runtime_pin() {
         let invitation = DirectInvitation {
             workspace: [1; 32],
             runtime_key: key(),
-            guest_key: key(),
             endpoint: "127.0.0.1:31234".parse().unwrap(),
             direct: "127.0.0.1:31235".parse().unwrap(),
             secret: [2; 32],
@@ -516,10 +502,6 @@ mod tests {
             },
             DirectInvitation {
                 runtime_key: key(),
-                ..invitation.clone()
-            },
-            DirectInvitation {
-                guest_key: key(),
                 ..invitation.clone()
             },
             DirectInvitation {

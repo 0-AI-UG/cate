@@ -1069,7 +1069,7 @@ async fn direct_workspace_rpc_shares_document_and_revocation_leaves_local_and_ot
 }
 
 #[tokio::test]
-async fn direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace() {
+async fn direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection() {
     timeout(Duration::from_secs(40), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("project");
@@ -1081,20 +1081,21 @@ async fn direct_invitation_proves_both_pins_and_the_current_connection_before_gr
         let stranger = identity();
         let access = runtime.configure_direct(loopback(), &host).await.unwrap();
         std::thread::scope(|scope| {
-            let outside_runtime = scope.spawn(|| access.invite(invited.public_key()));
+            let outside_runtime = scope.spawn(|| access.invite());
             assert!(outside_runtime.join().unwrap().is_err());
         });
-        let invite = access.invite(invited.public_key()).unwrap();
+        let invite = access.invite().unwrap();
         assert_ne!(invite.address, access.local_addr());
         assert_eq!(invite.runtime_key, *host.public_key());
-        assert!(matches!(access.invite(stranger.public_key()), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+        assert!(matches!(access.invite(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
         let (stop, stopped) = oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
 
         let deadline = || Instant::now() + WAIT;
         let prove = |binding: &[u8; 32]| hmac_sha256(&invite.secret, binding);
-        let wrong_client = DirectDialer::bind(loopback(), &stranger, invite.runtime_key).unwrap();
-        assert!(wrong_client.pair(invite.address, prove, deadline()).await.is_err());
+        // A wrong code is refused and consumes nothing.
+        let guesser = DirectDialer::bind(loopback(), &stranger, invite.runtime_key).unwrap();
+        assert!(guesser.pair(invite.address, |binding| hmac_sha256(&[9; 32], binding), deadline()).await.is_err());
         let wrong_runtime = DirectDialer::bind(loopback(), &invited, *stranger.public_key()).unwrap();
         assert!(wrong_runtime.pair(invite.address, prove, deadline()).await.is_err());
         let recipient = DirectDialer::bind(loopback(), &invited, invite.runtime_key).unwrap();
@@ -1113,26 +1114,30 @@ async fn direct_invitation_proves_both_pins_and_the_current_connection_before_gr
         let other_config = EngineConfig::new(&other_workspace, &fixture.root().join("d")).unwrap();
         let mut other = other_config.start_local_terminals().await.unwrap();
         let other_access = other.configure_direct(loopback(), &host).await.unwrap();
-        let other_invite = other_access.invite(invited.public_key()).unwrap();
+        let other_invite = other_access.invite().unwrap();
         assert!(recipient.pair(other_invite.address, prove, deadline()).await.is_err());
         assert!(!other_config.runtime.directory().join("direct-devices.json").exists());
         other.serve(async {}).await.unwrap();
 
         recipient.pair(invite.address, prove, deadline()).await.unwrap();
+        // The grant binds only the key that redeemed the code.
+        assert!(direct(access.local_addr(), &host, &stranger).await.is_err());
         let (_dialer, mut paired) = direct(access.local_addr(), &host, &invited).await.unwrap();
         assert_eq!(
             paired.call::<runtime_rpc::WorkspaceLocation>(&()).await.as_deref(),
             config.runtime.workspace().to_str()
         );
         assert_eq!(paired.snapshot().await, local(&config, &host).await.snapshot().await);
+        // The code works once, for any device.
         assert!(recipient.pair(invite.address, prove, Instant::now() + Duration::from_millis(300)).await.is_err());
-        assert!(matches!(access.invite(invited.public_key()), Err(error) if error.kind() == io::ErrorKind::AlreadyExists));
-
-        let abandoned = access.invite(stranger.public_key()).unwrap();
-        assert!(!access.revoke(stranger.public_key()).await.unwrap());
-        let dialer = DirectDialer::bind(loopback(), &stranger, abandoned.runtime_key).unwrap();
-        assert!(dialer.pair(abandoned.address, |binding| hmac_sha256(&abandoned.secret, binding), Instant::now() + Duration::from_millis(300)).await.is_err());
+        let dialer = DirectDialer::bind(loopback(), &stranger, invite.runtime_key).unwrap();
+        assert!(dialer.pair(invite.address, prove, Instant::now() + Duration::from_millis(300)).await.is_err());
         assert!(direct(access.local_addr(), &host, &stranger).await.is_err());
+
+        // An approved device cannot spend a fresh local invitation.
+        let unspent = access.invite().unwrap();
+        assert!(recipient.pair(unspent.address, |binding| hmac_sha256(&unspent.secret, binding), Instant::now() + Duration::from_millis(300)).await.is_err());
+        assert!(matches!(access.invite(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
 
         stop.send(()).unwrap();
         paired.closed().await;
@@ -1145,7 +1150,7 @@ async fn direct_invitation_proves_both_pins_and_the_current_connection_before_gr
         assert!(retained.snapshot().await.document.panels.is_empty());
         assert!(direct(restarted_access.local_addr(), &host, &stranger).await.is_err());
 
-        let uncommitted = restarted_access.invite(stranger.public_key()).unwrap();
+        let uncommitted = restarted_access.invite().unwrap();
         let registry = config.runtime.directory().join("direct-devices.json");
         fs::write(&registry, b"damaged registry").unwrap();
         assert!(dialer.pair(uncommitted.address, |binding| hmac_sha256(&uncommitted.secret, binding), deadline()).await.is_err());
@@ -1158,7 +1163,7 @@ async fn direct_invitation_proves_both_pins_and_the_current_connection_before_gr
 }
 
 #[tokio::test]
-async fn opening_a_new_invitation_after_expiry_does_not_approve_the_old_recipient() {
+async fn an_expired_invitation_admits_nobody_after_a_replacement_opens() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("project");
     fs::create_dir(&workspace).unwrap();
@@ -1166,13 +1171,12 @@ async fn opening_a_new_invitation_after_expiry_does_not_approve_the_old_recipien
     let mut runtime = config.start_local_terminals().await.unwrap();
     let host = identity();
     let expired = identity();
-    let replacement = identity();
     let access = runtime.configure_direct(loopback(), &host).await.unwrap();
     tokio::time::pause();
-    let invite = access.invite(expired.public_key()).unwrap();
+    let invite = access.invite().unwrap();
     tokio::time::advance(invite.expires_at - Instant::now()).await;
     tokio::task::yield_now().await;
-    let _replacement = access.invite(replacement.public_key()).unwrap();
+    let _replacement = access.invite().unwrap();
     tokio::time::resume();
     let dialer = DirectDialer::bind(loopback(), &expired, invite.runtime_key).unwrap();
     assert!(

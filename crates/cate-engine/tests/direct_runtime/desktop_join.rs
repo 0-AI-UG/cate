@@ -52,7 +52,7 @@ async fn desktop_join_selects_reopens_and_forgets_a_paired_workspace() {
         let mut desktop = DesktopDevice::open(device_config()).await.unwrap();
         let workspaces = desktop.workspaces();
         let invite = access
-            .invite_portable(workspaces.identity().public_key(), None)
+            .invite_portable(None)
             .unwrap();
         let location = DesktopWorkspace::Direct {
             scope: invite.workspace,
@@ -145,7 +145,7 @@ async fn open_invited_desktop(
     access: &DirectRuntimeAccess,
 ) -> DesktopWorkspaceConnection {
     let offered = access
-        .invite_portable(workspaces.identity().public_key(), None)
+        .invite_portable(None)
         .unwrap();
     let code = cate_desktop::format_direct_invitation(&offered).unwrap();
     let invitation = cate_desktop::parse_direct_invitation(&code).unwrap();
@@ -651,7 +651,6 @@ async fn a_joined_desktop_confirms_stop_and_both_clients_wait_for_an_explicit_re
 #[ignore = "requires the compiled native Bonjour helper and macOS DNS-SD daemon"]
 async fn paired_desktop_reopens_after_bonjour_address_changes() {
     use cate_desktop::{DesktopBonjourConfig, parse_direct_invitation};
-    use cate_protocol::pairing::format_direct_device_key;
     use cate_transport::{
         DirectListener,
         local_discovery::{Bonjour, Candidate, Discovery},
@@ -759,7 +758,7 @@ async fn paired_desktop_reopens_after_bonjour_address_changes() {
         let issued = owner
             .call::<InviteDirectDevice>(&DirectInviteRequest {
                 epoch: initial.epoch.clone(),
-                device_key: format_direct_device_key(guest).unwrap(),
+                acknowledged: true,
                 advertised_ip: None,
             })
             .await;
@@ -904,7 +903,7 @@ async fn forgetting_a_pending_direct_reopen_withdraws_the_existing_trust_prompt(
         let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
 
         let device = workspaces.identity();
-        let invite = access.invite_portable(device.public_key(), None).unwrap();
+        let invite = access.invite_portable(None).unwrap();
         let scope = invite.workspace;
         let location = DesktopWorkspace::Direct { scope };
         let pairing = data
@@ -965,7 +964,7 @@ async fn forgetting_a_pending_direct_reopen_withdraws_the_existing_trust_prompt(
         // Re-pair with the same device and endpoint before the old prompt is
         // polled. The new record cannot authorize a decision belonging to the
         // forgotten record even when the saved JSON contents are identical.
-        let replacement = access.invite_portable(device.public_key(), None).unwrap();
+        let replacement = access.invite_portable(None).unwrap();
         assert_eq!(replacement.workspace, scope);
         join_direct_workspace(
             pairing.clone(),

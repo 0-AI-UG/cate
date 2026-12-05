@@ -27,8 +27,8 @@ struct DevicesPageProbe {
 
     private static func verify() async throws -> [String: Any] {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.count == 6, AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else {
-            throw DevicesProbeError("expected signed executable, root, key, workspace, bind and guest key on the accessible console")
+        guard args.count == 5, AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else {
+            throw DevicesProbeError("expected signed executable, root, key, workspace and bind on the accessible console")
         }
         let root = URL(fileURLWithPath: args[1], isDirectory: true)
         let host = try launch(args[0], in: root.appendingPathComponent("host"), data: root.appendingPathComponent("d"),
@@ -64,14 +64,10 @@ struct DevicesPageProbe {
         _ = try await paint("Enter a Direct listen address with a port", pid: hostPID, until: deadline)
         try set(args[4], in: bind)
         try await press("Turn On Direct Access", pid: hostPID, until: deadline)
-        let key = try await control("Guest device key", role: kAXTextFieldRole, pid: hostPID, until: deadline)
+        _ = try await control("Create and Copy Invitation", pid: hostPID, until: deadline)
         _ = try await paint("Direct access is listening on", pid: hostPID, until: deadline)
-        let accessWarning = try await paint("Invited devices gain workspace access as this machine user",
+        let accessWarning = try await paint("Anyone who joins can use this computer as you",
                                            pid: hostPID, until: deadline)
-        try set("not a device key", in: key)
-        try await press("Create and Copy Invitation", pid: hostPID, until: deadline)
-        _ = try await paint("Enter the guest", pid: hostPID, until: deadline)
-        try set(args[5], in: key)
         let first = try await copyCode(pid: hostPID, until: deadline)
         let firstPaint = try await paint("Invitation created. It expires after two minutes", pid: hostPID, until: deadline)
         let freshCopy = control("Copy pairing code", pid: hostPID, enabled: false) != nil
@@ -90,11 +86,11 @@ struct DevicesPageProbe {
         try await activate(guestPID, until: deadline)
         try await press("Join Workspace…", pid: guestPID, until: deadline)
         try set(first, in: try await control("Pairing code", role: kAXTextFieldRole, pid: guestPID, until: deadline))
-        try await press("Join", pid: guestPID, until: deadline)
+        try await press("Join workspace", pid: guestPID, until: deadline)
         _ = try await control("Open Workspace…", pid: guestPID, until: deadline)
         try await activate(hostPID, until: deadline)
         _ = try await control("Revoke", pid: hostPID, until: deadline)
-        let deviceList = try await paint("Invited devices gain workspace access", pid: hostPID, until: deadline)
+        let deviceList = try await paint("Anyone who joins can use this computer as you", pid: hostPID, until: deadline)
         try await press("Revoke", pid: hostPID, until: deadline)
         _ = try await paint("Disconnect this device and revoke access", pid: hostPID, until: deadline)
         try await press("Cancel", pid: hostPID, until: deadline)
@@ -127,8 +123,8 @@ struct DevicesPageProbe {
             "offAfterDismiss": !offAfterCancel.isEmpty,
             "createRequiresListener": createRequiresListener,
             "accessWarning": !accessWarning.isEmpty,
-            "codeCopied": first.hasPrefix("cate-direct-v1."),
-            "codeDisplayed": firstPaint.contains("cate-direct-v1"),
+            "codeCopied": first.hasPrefix("cate-direct-v2."),
+            "codeDisplayed": firstPaint.contains("cate-direct-v2"),
             "qrVisible": qrVisible,
             "copyAffordance": freshCopy,
             "copyConfirmation": firstPaint.contains("pairing code copied"),
@@ -351,7 +347,7 @@ struct DevicesPageProbe {
         ) {
             let change = board.changeCount
             guard change != before, let code = board.string(forType: .string),
-                  code.hasPrefix("cate-direct-v1."), board.changeCount == change else { return nil }
+                  code.hasPrefix("cate-direct-v2."), board.changeCount == change else { return nil }
             return (code, change)
         }
         if board.changeCount == observedChange {

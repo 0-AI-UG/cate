@@ -41,7 +41,6 @@ final class DirectWelcomeController: UIViewController {
         case ready(workspaces: [WorkspaceRow], message: String)
     }
 
-    var copyDeviceCode: (() -> Void)?
     var pairWorkspace: (() -> Void)?
     var openWorkspace: ((DirectWorkspaceChoice) -> Void)?
     var forgetWorkspace: ((DirectWorkspaceChoice) -> Void)?
@@ -50,7 +49,6 @@ final class DirectWelcomeController: UIViewController {
     var retry: (() -> Void)?
 
     private let status = UILabel()
-    private lazy var copy = button("Copy Device Key", id: "welcome-copy-device-key") { $0.copyDeviceCode?() }
     private lazy var pair = button("Pair Workspace", id: "welcome-pair-workspace") { $0.pairWorkspace?() }
     private lazy var refresh = button("Refresh Saved Workspaces", id: "welcome-refresh-workspaces") {
         $0.refreshWorkspaces?()
@@ -87,7 +85,7 @@ final class DirectWelcomeController: UIViewController {
         workspaceOrder.addAction(UIAction { [weak self] _ in self?.render() }, for: .valueChanged)
         confirmForget.configuration?.baseForegroundColor = .systemRed
         let content = UIStackView(arrangedSubviews: [
-            status, workspaceOrder, workspaces, pair, copy, refresh, retryButton, cancelLookup, confirmForget, cancelForget,
+            status, workspaceOrder, workspaces, pair, refresh, retryButton, cancelLookup, confirmForget, cancelForget,
         ])
         content.axis = .vertical
         content.spacing = 12
@@ -124,7 +122,6 @@ final class DirectWelcomeController: UIViewController {
         if let row = pendingForget {
             let title = row.folder ?? row.choice.pairing.record.endpoint
             status.text = "Forget \(title)? You’ll need a new invitation to pair this workspace on this device."
-            copy.isHidden = true
             pair.isHidden = true
             workspaces.isHidden = true
             retryButton.isHidden = true
@@ -133,20 +130,17 @@ final class DirectWelcomeController: UIViewController {
         switch state {
         case .waiting(let message, let cancellable):
             status.text = message
-            copy.isHidden = true
             pair.isHidden = true
             workspaces.isHidden = true
             retryButton.isHidden = true
             cancelLookup.isHidden = !cancellable
         case .unavailable(let message):
             status.text = message
-            copy.isHidden = true
             pair.isHidden = true
             workspaces.isHidden = true
             retryButton.isHidden = false
         case .ready(let rows, let message):
             status.text = message
-            copy.isHidden = false
             pair.isHidden = false
             workspaceOrder.isHidden = rows.count < 2
             renderWorkspaces(rows)

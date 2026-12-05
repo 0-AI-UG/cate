@@ -13,7 +13,8 @@ const ACCEPTED: [u8; 1] = [1];
 
 impl DirectDialer {
     /// Redeem a portable invitation on its pinned pairing-only connection.
-    /// Success means the host acknowledged the grant.
+    /// The host grants the key `identity` authenticates with. Success means
+    /// the host acknowledged that grant.
     pub async fn redeem_invitation(
         address: SocketAddr,
         identity: &DirectIdentity,
@@ -24,12 +25,6 @@ impl DirectDialer {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid direct invitation",
-            ));
-        }
-        if identity.public_key() != &invitation.guest_key {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "direct invitation belongs to a different device",
             ));
         }
         let dialer = Self::bind(address, identity, invitation.runtime_key)?;
@@ -80,23 +75,20 @@ impl DirectDialer {
 }
 
 impl DirectListener {
-    /// Open an ephemeral listener on the same interface and for a single pin.
+    /// Open an ephemeral listener on the same interface. Any device key may
+    /// authenticate; the owner admits it only for a valid invitation proof.
     /// This listener has no workspace negotiation or RPC entry point.
-    pub fn pairing_listener(
-        &self,
-        expected_device: &[u8; 44],
-    ) -> io::Result<DirectPairingListener> {
+    pub fn pairing_listener(&self) -> io::Result<DirectPairingListener> {
         let mut address = self.local_addr()?;
         address.set_port(0);
         Ok(DirectPairingListener {
             listener: Self::bind_with_streams(
                 address,
                 &self.identity,
-                &[*expected_device],
+                None,
                 1,
                 self.peer_filter.clone(),
             )?,
-            expected_device: *expected_device,
         })
     }
 
@@ -105,10 +97,10 @@ impl DirectListener {
     }
 }
 
-/// A dedicated endpoint for authenticating one invitation's expected device.
+/// A dedicated endpoint for one invitation. It learns the guest's key from
+/// the TLS handshake.
 pub struct DirectPairingListener {
     listener: DirectListener,
-    expected_device: [u8; 44],
 }
 
 impl DirectPairingListener {
@@ -125,7 +117,8 @@ impl DirectPairingListener {
         timeout_at(deadline, async {
             require_time(deadline)?;
             let connection = incoming.await?;
-            if peer_key(&connection)? != self.expected_device {
+            let device = peer_key(&connection)?;
+            if &device == self.listener.identity.public_key() {
                 return Err(rejected());
             }
             let (send, mut recv) = connection.accept_bi().await?;
@@ -137,6 +130,7 @@ impl DirectPairingListener {
                 return Err(rejected());
             }
             Ok(DirectPairingAttempt {
+                device,
                 binding: channel_binding(&connection)?,
                 proof,
                 send,
@@ -156,6 +150,7 @@ impl Drop for DirectPairingListener {
 
 /// An authenticated peer's proof. The owner verifies it and commits admission.
 pub struct DirectPairingAttempt {
+    device: [u8; 44],
     binding: [u8; 32],
     proof: [u8; 32],
     send: SendStream,
@@ -163,6 +158,11 @@ pub struct DirectPairingAttempt {
 }
 
 impl DirectPairingAttempt {
+    /// The key the guest authenticated with: the one a grant binds.
+    pub fn device(&self) -> &[u8; 44] {
+        &self.device
+    }
+
     pub fn proof(&self) -> (&[u8; 32], &[u8; 32]) {
         (&self.binding, &self.proof)
     }

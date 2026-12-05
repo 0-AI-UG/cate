@@ -39,7 +39,7 @@ async fn direct_source_filter_gates_workspace_and_pairing_before_tls() {
     );
     assert!(peer.is_err());
 
-    let mut pairing = listener.pairing_listener(client.public_key()).unwrap();
+    let mut pairing = listener.pairing_listener().unwrap();
     let address = pairing.local_addr().unwrap();
     let until = deadline();
     let prove = |_: &[u8; 32]| -> [u8; 32] { panic!("rejected source passed pairing TLS") };
@@ -66,6 +66,42 @@ async fn direct_source_filter_gates_workspace_and_pairing_before_tls() {
         ),
     );
     assert!(server.is_ok() && peer.is_ok());
+}
+
+#[tokio::test]
+async fn a_pairing_listener_reports_the_unpinned_guest_key_bound_to_its_proof() {
+    let runtime = identity();
+    let guest = identity();
+    let listener = DirectListener::bind(loopback(), &runtime, &[]).unwrap();
+    let mut pairing = listener.pairing_listener().unwrap();
+    let address = pairing.local_addr().unwrap();
+    let dialer = DirectDialer::bind(loopback(), &guest, *runtime.public_key()).unwrap();
+    let until = deadline();
+    let (server, peer) = tokio::join!(
+        async {
+            let attempt = pairing.accept(until).await?;
+            assert_eq!(attempt.device(), guest.public_key());
+            let (binding, proof) = attempt.proof();
+            assert_eq!(proof, binding);
+            attempt.acknowledge().await
+        },
+        dialer.pair(address, |binding| *binding, until),
+    );
+    server.unwrap();
+    peer.unwrap();
+
+    // The workspace listener still refuses the key it has not approved.
+    let until = deadline();
+    let (server, peer) = tokio::join!(
+        listener.accept(VersionInfo::default(), until),
+        dialer.connect(
+            listener.local_addr().unwrap(),
+            VersionInfo::default(),
+            declaration(&guest),
+            until
+        ),
+    );
+    assert!(server.is_err() && peer.is_err());
 }
 
 fn loopback() -> SocketAddr {

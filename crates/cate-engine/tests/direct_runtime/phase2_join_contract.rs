@@ -8,16 +8,15 @@ const LEGACY_NETWORK_LINK: &str = "cate://pair?r=aaaabbbbccccdddd&k=aaaabbbbcccc
 const LEGACY_TYPED_CODE: &str = "\tAAAA BBBB CCCC DDDD EEEE AAAA AAAA AAAA AAAA  \n";
 
 #[tokio::test]
-async fn a_native_invitation_preserves_both_addresses_and_exact_public_pins() {
+async fn a_native_invitation_preserves_both_addresses_and_the_runtime_pin() {
     let hosted = Hosted::start().await;
     let recipient = hosted.device("recipient").await;
     let mut owner = local(&hosted.config, &hosted.host).await;
-    let (invitation, _) = issue(&mut owner, &recipient).await;
+    let (invitation, _) = issue(&mut owner).await;
     let code = format_direct_invitation(&invitation).unwrap();
     let desktop = parse_direct_invitation(&code).unwrap();
     assert_eq!(desktop.workspace, invitation.workspace);
     assert_eq!(desktop.runtime_key, *hosted.host.public_key());
-    assert_eq!(desktop.guest_key, *recipient.public_key());
     assert_eq!(desktop.direct, hosted.access.local_addr());
     assert_eq!(desktop.endpoint, invitation.endpoint);
     assert!(desktop.endpoint.ip().is_loopback());
@@ -25,12 +24,12 @@ async fn a_native_invitation_preserves_both_addresses_and_exact_public_pins() {
     let mobile = MobileDirectInvitation::parse(&code).unwrap();
     assert_eq!(mobile.workspace_scope(), desktop.workspace);
     assert_eq!(mobile.runtime_pin(), desktop.runtime_key);
-    assert_eq!(mobile.device_pin(), desktop.guest_key);
     assert_eq!(mobile.workspace_endpoint(), desktop.direct);
     join(&hosted, &recipient, desktop, "joined-with-native-code").await;
+    // The grant binds the key the joining device authenticated with.
     assert_eq!(
-        owner.call::<DirectAccess>(&()).await.approved_devices.len(),
-        1
+        owner.call::<DirectAccess>(&()).await.approved_devices,
+        [format_direct_device_key(recipient.public_key()).unwrap()]
     );
     drop(owner);
     hosted.finish().await;
@@ -68,7 +67,7 @@ async fn an_unreachable_same_network_invitation_explains_anywhere_sharing() {
         let hosted = Hosted::start().await;
         let recipient = hosted.device("recipient").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
-        let (invitation, _) = issue(&mut owner, &recipient).await;
+        let (invitation, _) = issue(&mut owner).await;
         let pending = owner.call::<DirectAccess>(&()).await;
 
         let unreachable = UdpSocket::bind(loopback()).await.unwrap();
@@ -118,7 +117,7 @@ async fn a_consumed_invitation_cannot_add_another_device_or_another_saved_worksp
         let recipient = hosted.device("recipient").await;
         let other = hosted.device("other-device").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
-        let (invitation, _) = issue(&mut owner, &recipient).await;
+        let (invitation, _) = issue(&mut owner).await;
         join(&hosted, &recipient, invitation.clone(), "joined-once").await;
         let approved = owner.call::<DirectAccess>(&()).await;
         assert_eq!(
@@ -131,20 +130,16 @@ async fn a_consumed_invitation_cannot_add_another_device_or_another_saved_worksp
         let grants = fs::read(hosted.grants()).unwrap();
 
         let other_path = hosted.fixture.root().join("other-attempt");
-        let wrong_device = join_direct_workspace(
-            other_path.clone(),
-            loopback(),
-            invitation.clone(),
-            &other,
-            Instant::now() + WAIT,
-        )
-        .await
-        .err()
-        .unwrap();
-        assert_eq!(wrong_device.kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(
-            wrong_device.to_string(),
-            "direct invitation belongs to a different device"
+        assert!(
+            join_direct_workspace(
+                other_path.clone(),
+                loopback(),
+                invitation.clone(),
+                &other,
+                Instant::now() + Duration::from_millis(500),
+            )
+            .await
+            .is_err()
         );
         assert!(!other_path.join("pairing.json").exists());
         let replay_path = hosted.fixture.root().join("replay-attempt");
@@ -186,8 +181,8 @@ async fn a_different_running_runtime_cannot_answer_for_the_pinned_runtime() {
         let recipient = intended.device("recipient").await;
         let mut intended_owner = local(&intended.config, &intended.host).await;
         let mut foreign_owner = local(&foreign.config, &foreign.host).await;
-        let (pinned, intended_id) = issue(&mut intended_owner, &recipient).await;
-        let (other, foreign_id) = issue(&mut foreign_owner, &recipient).await;
+        let (pinned, intended_id) = issue(&mut intended_owner).await;
+        let (other, foreign_id) = issue(&mut foreign_owner).await;
         let path = intended.fixture.root().join("foreign-responder");
         let mut forwarded = pinned.clone();
         forwarded.endpoint = other.endpoint;

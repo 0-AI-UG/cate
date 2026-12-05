@@ -18,7 +18,7 @@ async fn a_portable_pairing_pins_one_workspace_and_reconnects_twice_from_the_sav
         let hosted = Hosted::start().await;
         let recipient = hosted.device("paired-laptop").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
-        let (invitation, _) = issue(&mut owner, &recipient).await;
+        let (invitation, _) = issue(&mut owner).await;
         let scope = invitation.workspace;
         let path = hosted.fixture.root().join("saved-pairing");
         assert!(
@@ -118,7 +118,7 @@ async fn a_same_network_invitation_reports_that_loopback_is_not_reachable_from_a
         assert_eq!(enabled.bound, Some(bind));
         let request = DirectInviteRequest {
             epoch: enabled.epoch,
-            device_key: format_direct_device_key(guest.public_key()).unwrap(),
+            acknowledged: true,
             advertised_ip: None,
         };
         let receipt = owner.call::<InviteDirectDevice>(&request).await;
@@ -202,7 +202,7 @@ async fn a_local_device_declaration_updates_presence_without_granting_network_ac
             .await
             .is_err()
         );
-        let (invitation, _) = issue(&mut owner, &device).await;
+        let (invitation, _) = issue(&mut owner).await;
         join(&hosted, &device, invitation, "explicit-approval").await;
         let (_dialer, mut guest) = direct(
             hosted.access.local_addr(),
@@ -297,7 +297,6 @@ async fn a_machine_user_device_is_known_on_the_network_after_its_local_admission
 async fn a_local_owner_cannot_issue_an_invitation_without_fresh_acknowledgment() {
     timeout(Duration::from_secs(12), async {
         let hosted = Hosted::start().await;
-        let guest = hosted.device("unconfirmed-guest").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
         let before = owner.call::<DirectAccess>(&()).await;
         assert!(before.can_manage && before.pending_invitation_id.is_none());
@@ -305,7 +304,7 @@ async fn a_local_owner_cannot_issue_an_invitation_without_fresh_acknowledgment()
         owner
             .send::<InviteDirectDevice>(&DirectInviteRequest {
                 epoch: before.epoch.clone(),
-                device_key: format_direct_device_key(guest.public_key()).unwrap(),
+                acknowledged: false,
                 advertised_ip: None,
             })
             .await
@@ -338,7 +337,7 @@ async fn a_reconnecting_paired_device_keeps_its_exact_durable_grant() {
         let hosted = Hosted::start().await;
         let device = hosted.device("stable-phone").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
-        let (invitation, _) = issue(&mut owner, &device).await;
+        let (invitation, _) = issue(&mut owner).await;
         let host_pin = invitation.runtime_key;
         join(&hosted, &device, invitation, "stable-pairing").await;
         let grants = fs::read(hosted.grants()).unwrap();
@@ -397,7 +396,7 @@ async fn issuing_and_canceling_a_pairing_invitation_does_not_create_a_grant() {
         let initial = owner.call::<DirectAccess>(&()).await;
         assert!(initial.pending_invitation_id.is_none());
         assert!(initial.approved_devices.is_empty());
-        let (obsolete, first) = issue(&mut owner, &device).await;
+        let (obsolete, first) = issue(&mut owner).await;
         assert!(
             owner
                 .call::<CancelDirectInvitation>(&DirectCancelInvitationRequest {
@@ -421,7 +420,7 @@ async fn issuing_and_canceling_a_pairing_invitation_does_not_create_a_grant() {
             .await
             .is_err()
         );
-        let (fresh, replacement) = issue(&mut owner, &device).await;
+        let (fresh, replacement) = issue(&mut owner).await;
         assert_ne!(replacement, first);
         join(&hosted, &device, fresh, "confirmed-pin").await;
         assert_eq!(
@@ -452,7 +451,7 @@ async fn pairing_watch_reports_each_grant_and_revocation_to_its_own_subscriber()
         observer.writer.flush().await.unwrap();
         let initial = timeout(WAIT, observer.reader.next_frame()).await.unwrap().unwrap();
         assert!(owner.call::<DirectAccess>(&()).await.approved_devices.is_empty());
-        let (invitation, _) = issue(&mut owner, &device).await;
+        let (invitation, _) = issue(&mut owner).await;
         join(&hosted, &device, invitation, "watched-pair").await;
         let present = owner.call::<DirectAccess>(&()).await;
         let approved = format_direct_device_key(device.public_key()).unwrap();

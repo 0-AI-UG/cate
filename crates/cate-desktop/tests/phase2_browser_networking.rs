@@ -84,9 +84,7 @@ mod native {
     };
     use cate_foundation::paths::{DataPaths, WorkspacePaths};
     use cate_model::ClientId;
-    use cate_protocol::{
-        ClientDeclaration, browser_host::BOOTSTRAP_VERSION, pairing::format_direct_device_key,
-    };
+    use cate_protocol::{ClientDeclaration, browser_host::BOOTSTRAP_VERSION};
     use cate_test_support::{FixtureProcess, TestRun};
     use rustix::process::{Pid, Signal, kill_process};
     use std::{fs, path::Path};
@@ -140,15 +138,9 @@ mod native {
             let guest = DeviceIdentity::open(fixture.root().join("guest"))
                 .await
                 .unwrap();
-            let guest_key = format_direct_device_key(guest.public_key()).unwrap();
             cate_foundation::prepare_private_directory(&invitation_directory).unwrap();
             engine_command
-                .args([
-                    "--direct-bind",
-                    "127.0.0.1:0",
-                    "--direct-guest-key",
-                    &guest_key,
-                ])
+                .args(["--direct-bind", "127.0.0.1:0"])
                 .arg("--direct-invitation-dir")
                 .arg(&invitation_directory);
             Some(guest)

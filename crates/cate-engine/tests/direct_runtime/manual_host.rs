@@ -4,7 +4,7 @@ use cate_protocol::pairing::format_direct_device_key;
 use cate_test_support::FixtureProcess;
 use std::{os::unix::fs::PermissionsExt, process::Command};
 
-fn host(workspace: &Path, data: &Path, output: &Path, device: &str) -> Command {
+fn host(workspace: &Path, data: &Path, output: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cate-engine"));
     command
         .env_clear()
@@ -12,7 +12,7 @@ fn host(workspace: &Path, data: &Path, output: &Path, device: &str) -> Command {
         .arg(workspace)
         .arg("--data-root")
         .arg(data)
-        .args(["--direct-bind", "127.0.0.1:0", "--direct-guest-key", device])
+        .args(["--direct-bind", "127.0.0.1:0"])
         .arg("--direct-invitation-dir")
         .arg(output);
     command
@@ -154,17 +154,16 @@ async fn engine_process_exports_a_private_invitation_and_reuses_its_host_pin() {
         cate_foundation::prepare_private_directory(&output).unwrap();
         let code_path = output.join("invitation.txt");
         let device = DeviceIdentity::open(root.join("device")).await.unwrap();
-        let key = format_direct_device_key(device.public_key()).unwrap();
         let declaration = device
             .declaration("Manual host guest".into(), vec![])
             .unwrap();
         let mut previous = None;
         for _ in 0..2 {
             let mut child =
-                FixtureProcess::spawn(&mut host(&workspace, &data, &output, &key)).unwrap();
+                FixtureProcess::spawn(&mut host(&workspace, &data, &output)).unwrap();
             let readiness = child.read_json("").await.unwrap();
             assert_eq!(readiness["local_only"], false);
-            assert!(!readiness.to_string().contains("cate-direct-v1."));
+            assert!(!readiness.to_string().contains("cate-direct-v2."));
             let export = fs::read_to_string(&code_path).unwrap();
             assert_eq!(
                 fs::metadata(&code_path).unwrap().permissions().mode() & 0o777,
@@ -172,7 +171,6 @@ async fn engine_process_exports_a_private_invitation_and_reuses_its_host_pin() {
             );
             let invite = parse_direct_invitation(export.trim_end()).unwrap();
             assert_eq!(readiness["direct"], invite.direct.to_string());
-            assert_eq!(invite.guest_key, *device.public_key());
             let identity = (invite.workspace, invite.runtime_key);
             if let Some(previous) = previous {
                 assert_eq!(identity, previous);
@@ -194,7 +192,7 @@ async fn engine_process_exports_a_private_invitation_and_reuses_its_host_pin() {
             drop(session);
             stop(&mut child).await;
 
-            let occupied = host(&workspace, &data, &output, &key).output().unwrap();
+            let occupied = host(&workspace, &data, &output).output().unwrap();
             assert!(!occupied.status.success());
             assert!(
                 String::from_utf8(occupied.stderr)
@@ -297,18 +295,18 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
         assert_eq!(enabled.revision, initial.revision + 1);
         assert_eq!(owner.call::<SetDirectNetwork>(&enable).await, enabled);
 
-        let invitation = |key: &[u8; 44]| DirectInviteRequest {
+        let invitation = || DirectInviteRequest {
             epoch: initial.epoch.clone(),
-            device_key: format_direct_device_key(key).unwrap(),
+            acknowledged: true,
             advertised_ip: None,
         };
         let unrelated_target = DirectInviteRequest {
             advertised_ip: Some("192.0.2.71".parse().unwrap()),
-            ..invitation(guest.public_key())
+            ..invitation()
         };
         rejects::<_, InviteDirectDevice>(&mut owner, &unrelated_target, InvalidRequest).await;
         let issued = owner
-            .call::<InviteDirectDevice>(&invitation(guest.public_key()))
+            .call::<InviteDirectDevice>(&invitation())
             .await;
         let invite = parse_direct_invitation(&issued.code).unwrap();
         let dialer =
@@ -367,7 +365,7 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
             })),
         );
         let first = owner
-            .call::<InviteDirectDevice>(&invitation(later.public_key()))
+            .call::<InviteDirectDevice>(&invitation())
             .await;
         let withdrawn = parse_direct_invitation(&first.code).unwrap();
         let off = owner.call::<SetDirectNetwork>(&disable).await;
@@ -411,7 +409,7 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
 
         let enabled = owner.call::<SetDirectNetwork>(&change(&off, direct)).await;
         let fresh = owner
-            .call::<InviteDirectDevice>(&invitation(later.public_key()))
+            .call::<InviteDirectDevice>(&invitation())
             .await;
         assert_ne!(fresh.id, first.id);
         assert!(
@@ -563,7 +561,7 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
         assert!(!disabled.can_manage);
         let attempt = DirectInviteRequest {
             epoch: disabled.epoch,
-            device_key: key.clone(),
+            acknowledged: true,
             advertised_ip: None,
         };
         rejects::<_, InviteDirectDevice>(&mut owner, &attempt, Gone).await;
@@ -579,7 +577,7 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
         let address = open.bound.unwrap();
         assert!(open.can_manage);
         assert_eq!(readiness["direct"], address.to_string());
-        assert!(open.approved_devices.is_empty() && open.pending_device.is_none());
+        assert!(open.approved_devices.is_empty() && open.pending_invitation_id.is_none());
         rejects::<_, InviteDirectDevice>(&mut owner, &attempt, Conflict).await;
 
         let attempt = DirectInviteRequest {
@@ -590,7 +588,6 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
         cate_foundation::prepare_private_directory(&export).unwrap();
         let issued = admin(&workspace, &data)
             .arg("invite")
-            .arg(&key)
             .arg("--invitation-dir")
             .arg(&export)
             .output()
@@ -605,7 +602,6 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
             serde_json::json!({"exported": true})
         );
         let offered = owner.call::<DirectAccess>(&()).await;
-        assert_eq!(offered.pending_device.as_ref(), Some(&key));
         let offered_id = offered.pending_invitation_id.unwrap();
         assert!(offered.approved_devices.is_empty());
         rejects::<_, InviteDirectDevice>(&mut owner, &attempt, Conflict).await;
@@ -638,7 +634,7 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
         let approved = timeout(WAIT, async {
             loop {
                 let snapshot = peer.call::<DirectAccess>(&()).await;
-                if snapshot.pending_device.is_none() {
+                if snapshot.pending_invitation_id.is_none() {
                     break snapshot;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -652,7 +648,7 @@ async fn local_host_can_issue_and_revoke_direct_access_while_network_guests_can_
             approved.approved_devices.as_slice(),
             std::slice::from_ref(&key)
         );
-        assert!(approved.pending_device.is_none());
+        assert!(approved.pending_invitation_id.is_none());
         let revoke = DirectRevokeRequest {
             epoch: open.epoch.clone(),
             device_key: key,
@@ -825,7 +821,7 @@ async fn a_paired_device_can_reach_the_same_runtime_at_its_current_direct_addres
         let issued = owner
             .call::<InviteDirectDevice>(&DirectInviteRequest {
                 epoch: first.epoch.clone(),
-                device_key: guest_key.clone(),
+                acknowledged: true,
                 advertised_ip: None,
             })
             .await;

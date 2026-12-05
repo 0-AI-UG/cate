@@ -212,7 +212,6 @@ impl AvailabilityPeer {
                     } else {
                         vec![self.guest.clone()]
                     },
-                    pending_device: None,
                     pending_invitation_id: None,
                 })
                 .unwrap()

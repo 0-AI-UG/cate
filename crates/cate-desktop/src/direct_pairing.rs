@@ -147,12 +147,6 @@ pub(crate) async fn join_direct_workspace_for(
             "invalid direct invitation",
         ));
     }
-    if identity.public_key() != &invitation.guest_key {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "direct invitation belongs to a different device",
-        ));
-    }
     let device = identity.tls_identity();
     let direct = paired_endpoint(
         bind,
@@ -166,11 +160,11 @@ pub(crate) async fn join_direct_workspace_for(
         format: 1,
         workspace: invitation.workspace,
         runtime_key: invitation.runtime_key.to_vec(),
-        device_key: invitation.guest_key.to_vec(),
+        device_key: identity.public_key().to_vec(),
         direct: invitation.direct,
     };
     let workspace = invitation.workspace;
-    let guest = invitation.guest_key;
+    let guest = *identity.public_key();
     let runtime = invitation.runtime_key;
     let (mut store, lease) = tokio::task::spawn_blocking({
         let directory = directory.clone();

@@ -3,6 +3,7 @@ use cate_desktop::{
     forget_direct_workspace, format_direct_invitation, join_direct_workspace,
     parse_direct_invitation, restore_direct_workspace,
 };
+use cate_protocol::pairing::DirectInvitation;
 use std::os::unix::fs::PermissionsExt;
 
 #[tokio::test]
@@ -30,37 +31,35 @@ async fn portable_pairing_binds_invitation_metadata_and_restores_after_restart()
         let address = access.local_addr();
         let (stop, stopped) = oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
-        let offer = access.invite_portable(device.public_key(), None).unwrap();
+        let offer = access.invite_portable(None).unwrap();
         let scope = offer.workspace;
         assert_eq!(offer.direct, address);
         assert_eq!(offer.runtime_key, *host.public_key());
         assert_ne!(offer.endpoint, offer.direct);
         let deadline = || Instant::now() + WAIT;
 
-        let wrong = join_direct_workspace(
-            record_dir.clone(),
-            loopback(),
-            offer.clone(),
-            &wrong_device,
-            deadline(),
-        )
-        .await;
-        assert_eq!(wrong.err().unwrap().kind(), io::ErrorKind::PermissionDenied);
-        assert!(!record_dir.exists());
-        let mut tampered = offer.clone();
-        tampered.workspace[0] ^= 1;
-        assert!(
-            join_direct_workspace(
-                record_dir.clone(),
-                loopback(),
-                tampered,
-                &device,
-                deadline()
-            )
-            .await
-            .is_err()
-        );
+        // A wrong code is refused and leaves the real one redeemable.
+        for tamper in [
+            (|invitation: &mut DirectInvitation| invitation.workspace[0] ^= 1)
+                as fn(&mut DirectInvitation),
+            |invitation| invitation.secret[0] ^= 1,
+        ] {
+            let mut tampered = offer.clone();
+            tamper(&mut tampered);
+            assert!(
+                join_direct_workspace(
+                    record_dir.clone(),
+                    loopback(),
+                    tampered,
+                    &device,
+                    Instant::now() + Duration::from_millis(500),
+                )
+                .await
+                .is_err()
+            );
+        }
         assert!(!record_path.exists());
+        assert!(!grants_path.exists());
 
         let code = format_direct_invitation(&offer).unwrap();
         assert!(parse_direct_invitation(&format!("{code}=")).is_err());
@@ -74,6 +73,18 @@ async fn portable_pairing_binds_invitation_metadata_and_restores_after_restart()
         )
         .await
         .unwrap();
+        // The code works once: another device cannot reuse it.
+        assert!(
+            join_direct_workspace(
+                scratch.root().join("reused-pairing"),
+                loopback(),
+                parse_direct_invitation(&code).unwrap(),
+                &wrong_device,
+                Instant::now() + Duration::from_millis(500),
+            )
+            .await
+            .is_err()
+        );
         let declaration = |device: &DeviceIdentity| {
             device
                 .declaration("Portable pairing fixture".into(), vec![])
@@ -132,7 +143,7 @@ async fn portable_pairing_binds_invitation_metadata_and_restores_after_restart()
         assert!(!record_path.exists());
         let retry = timeout(WAIT, async {
             loop {
-                match access.invite_portable(device.public_key(), None) {
+                match access.invite_portable(None) {
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         tokio::time::sleep(Duration::from_millis(10)).await
                     }
@@ -226,7 +237,7 @@ async fn portable_pairing_binds_invitation_metadata_and_restores_after_restart()
         assert_ne!(changed, stale.local_addr().unwrap());
         let (stop, stopped) = oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
-        let offer = access.invite_portable(device.public_key(), None).unwrap();
+        let offer = access.invite_portable(None).unwrap();
         assert_eq!(offer.workspace, scope);
         assert_eq!(offer.direct, changed);
         join_direct_workspace(record_dir.clone(), loopback(), offer, &device, deadline())

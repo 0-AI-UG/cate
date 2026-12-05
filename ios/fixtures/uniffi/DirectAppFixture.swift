@@ -263,7 +263,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         let owner = DirectEnrollmentOwner(
             identities: identities,
             pairings: store,
-            inspect: { try Self.record(inspectDirectInvitation(code: $0)) },
+            inspect: { try Self.record(inspectDirectInvitation(code: $0, devicePin: $1)) },
             redeem: { code, privateKey in
                 try await Task.detached {
                     try Self.record(redeemDirectInvitation(code: code, deviceKey: privateKey))
@@ -313,7 +313,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             guard let generated = try await identities.load(expectedPublicPin: Data(config.devicePin)) else {
                 throw FixtureFailure.requirement("load the exact device named by the fixture invitation")
             }
-            let invite = try Self.record(inspectDirectInvitation(code: config.invitation))
+            let invite = try Self.record(inspectDirectInvitation(code: config.invitation, devicePin: generated.publicPin))
             let previous = try await store.load(scope: invite.scope, devicePin: invite.devicePin)
             try require(previous == nil, "no local pairing before confirmation")
             let paired = try await confirmPairing(

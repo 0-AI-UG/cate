@@ -77,7 +77,6 @@ pub struct DirectAccessSnapshot {
     pub bound: Option<SocketAddr>,
     pub can_manage: bool,
     pub approved_devices: Vec<String>,
-    pub pending_device: Option<String>,
     pub pending_invitation_id: Option<NonZeroU64>,
 }
 
@@ -85,7 +84,9 @@ pub struct DirectAccessSnapshot {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DirectInviteRequest {
     pub epoch: EpochId,
-    pub device_key: String,
+    /// The person sharing confirmed, this time, that whoever joins can use
+    /// the host machine as its user. The runtime refuses the request without it.
+    pub acknowledged: bool,
     pub advertised_ip: Option<IpAddr>,
 }
 

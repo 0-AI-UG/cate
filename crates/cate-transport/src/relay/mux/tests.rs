@@ -245,7 +245,7 @@ async fn relay_mux_tls_stalled_resource_leaves_sibling_and_control_responsive() 
         ));
         let accept = TlsAcceptor::from(Arc::new(
             runtime_identity
-                .server_tls(&[*client_identity.public_key()], fixture_protocol)
+                .server_tls(Some(&[*client_identity.public_key()]), fixture_protocol)
                 .unwrap(),
         ));
         let (mut client_io, mut runtime_io) = tokio::try_join!(

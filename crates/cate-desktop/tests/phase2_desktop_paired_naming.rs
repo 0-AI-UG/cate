@@ -11,7 +11,7 @@ use cate_foundation::{
     prepare_private_directory,
 };
 use cate_model::ClientId;
-use cate_protocol::{ClientDeclaration, pairing::format_direct_device_key};
+use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
 use serde_json::Value;
 use std::{
@@ -86,7 +86,6 @@ async fn run_native(scenario: &str) -> Value {
         bundled_engine: None,
     };
     let mut device = DesktopDevice::open(guest_config()).await.unwrap();
-    let device_key = format_direct_device_key(device.workspaces().identity().public_key()).unwrap();
     device.finish_exit().await.unwrap();
     drop(device);
     let guest_paths = DataPaths::new(&guest_data).unwrap();
@@ -106,8 +105,7 @@ async fn run_native(scenario: &str) -> Value {
             .arg(paths.workspace())
             .arg("--data-root")
             .arg(paths.data_root())
-            .args(["--direct-bind", "127.0.0.1:0", "--direct-guest-key"])
-            .arg(device_key)
+            .args(["--direct-bind", "127.0.0.1:0"])
             .arg("--direct-invitation-dir")
             .arg(&invitation_dir),
     )

@@ -8,7 +8,7 @@ use cate_desktop::{
     DesktopWorkspace, DirectAccessCommand, DirectAccessResponse, LocalReconnectSession,
 };
 use cate_model::EpochId;
-use cate_protocol::{pairing::parse_direct_device_key, runtime_rpc as rpc};
+use cate_protocol::runtime_rpc as rpc;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, InteractiveElement, IntoElement, Window,
     base::Disableable,
@@ -49,9 +49,10 @@ pub(super) enum ShareIntent {
         scope: ShareScope,
         bind: Option<String>,
     },
+    /// Pressed under the warning that whoever joins can use this machine as
+    /// its user: the confirmation the runtime requires for each invitation.
     Issue {
         scope: ShareScope,
-        key: String,
         advertised: String,
         copy: oneshot::Sender<rpc::DirectInviteCode>,
     },
@@ -179,16 +180,8 @@ impl WorkspaceShare {
         };
         let (command, pending, busy) = match intent {
             ShareIntent::Issue {
-                key,
-                advertised,
-                copy,
-                ..
-            } if access.pending_device.is_none() && self.screen.confirming.is_none() => {
-                let key = key.trim();
-                if parse_direct_device_key(key).is_none() {
-                    self.screen.notice = Some("Enter the guest’s public device key.".into());
-                    return;
-                }
+                advertised, copy, ..
+            } if access.pending_invitation_id.is_none() && self.screen.confirming.is_none() => {
                 let advertised_ip = if advertised.trim().is_empty() {
                     None
                 } else if let Ok(address) = advertised.trim().parse() {
@@ -202,13 +195,14 @@ impl WorkspaceShare {
                         .bound
                         .is_some_and(|bound| bound.ip().is_unspecified())
                 {
-                    self.screen.notice = Some("Enter the IP address the guest can reach.".into());
+                    self.screen.notice =
+                        Some("Enter the IP address the other device can reach.".into());
                     return;
                 }
                 (
                     DirectAccessCommand::Invite(rpc::DirectInviteRequest {
                         epoch: access.epoch.clone(),
-                        device_key: key.into(),
+                        acknowledged: true,
                         advertised_ip,
                     }),
                     Operation::Issue(copy),
@@ -384,7 +378,6 @@ fn live_binding(client: &LocalReconnectSession) -> Option<(ConnectionAttempt, &E
 pub(super) struct ShareInputs {
     scope: ShareScope,
     bind: Entity<InputState>,
-    key: Entity<InputState>,
     advertised: Entity<InputState>,
 }
 
@@ -433,11 +426,6 @@ pub(super) fn render(
                 InputState::new(window, cx)
                     .placeholder("IP address and port")
                     .validate(|value, _| value.len() <= 64 && !value.contains(['\n', '\r', '\0']))
-            }),
-            key: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Paste the guest’s public device key")
-                    .validate(|value, _| value.len() <= 80 && !value.contains(['\n', '\r', '\0']))
             }),
             advertised: cx.new(|cx| {
                 InputState::new(window, cx)
@@ -507,15 +495,16 @@ pub(super) fn render(
     }
     if access.can_manage {
         let inputs = inputs.as_ref().expect("Share inputs were initialized");
-        let key = inputs.key.clone();
         let advertised = screen
             .network
             .as_ref()
             .is_none_or(|network| !network.can_change)
             .then(|| inputs.advertised.clone());
         panel = panel
-            .child("Invited devices gain workspace access as this machine user.")
-            .child(Input::new(&inputs.key).aria_label("Guest device key"));
+            .child("Anyone who joins can use this computer as you")
+            .child(
+                "Full access to commands, files and local services. Only invite people you trust.",
+            );
         if let Some(advertised) = &advertised {
             panel = panel.child(Input::new(advertised).aria_label("Reachable IP address"));
         }
@@ -526,7 +515,9 @@ pub(super) fn render(
                 .label("Create and Copy Invitation")
                 .primary()
                 .disabled(
-                    blocked || access.pending_device.is_some() || screen.confirming.is_some(),
+                    blocked
+                        || access.pending_invitation_id.is_some()
+                        || screen.confirming.is_some(),
                 ),
             cx,
             move |view, _, cx| {
@@ -539,7 +530,6 @@ pub(super) fn render(
                         folder: owner.clone(),
                         intent: ShareIntent::Issue {
                             scope: scope.clone(),
-                            key: key.read(cx).value().to_string(),
                             advertised: advertised.as_ref().map_or_else(String::new, |input| {
                                 input.read(cx).value().to_string()
                             }),
@@ -566,15 +556,15 @@ pub(super) fn render(
             },
         ));
     }
-    if let Some(device) = &access.pending_device {
+    if let Some(id) = access.pending_invitation_id {
         let mut row = div().flex().items_center().gap_2().child(
             div()
                 .min_w_0()
                 .flex_1()
                 .truncate()
-                .child(format!("Invitation pending for {device}")),
+                .child("Invitation pending. It works once."),
         );
-        if let Some(id) = access.pending_invitation_id.filter(|_| access.can_manage) {
+        if access.can_manage {
             let owner = folder.clone();
             let scope = screen.scope.clone();
             row = row.child(bind_button_action(

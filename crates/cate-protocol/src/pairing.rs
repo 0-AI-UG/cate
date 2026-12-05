@@ -1,4 +1,6 @@
 //! Portable Direct pairing invitation. The host owns validity and expiry.
+//! An invitation names no guest: the runtime binds the device key that
+//! authenticated the TLS connection carrying a valid proof.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
@@ -8,15 +10,15 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const PROOF_LABEL: &[u8] = b"Cate Direct Portable Pairing v1\0";
+const PROOF_LABEL: &[u8] = b"Cate Direct Portable Pairing v2\0";
 const SPKI: &[u8; 12] = &[
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 3, 33, 0,
 ];
-pub const MAX_INVITATION_BYTES: usize = 32 * 4 + 1 + 16 + 4;
-const CODE_PREFIX: &str = "cate-direct-v1.";
+pub const MAX_INVITATION_BYTES: usize = 32 * 3 + 1 + 16 + 4;
+const CODE_PREFIX: &str = "cate-direct-v2.";
 const KEY_PREFIX: &str = "cate-device-v1.";
 
-/// Share the public half of a device identity with the intended host.
+/// The text form of a device's public key, as Direct access lists it.
 pub fn format_direct_device_key(public: &[u8; 44]) -> Option<String> {
     let raw = public.strip_prefix(SPKI)?;
     let mut code = String::from(KEY_PREFIX);
@@ -37,7 +39,6 @@ pub fn parse_direct_device_key(code: &str) -> Option<[u8; 44]> {
 pub struct DirectInvitation {
     pub workspace: [u8; 32],
     pub runtime_key: [u8; 44],
-    pub guest_key: [u8; 44],
     pub endpoint: SocketAddr,
     pub direct: SocketAddr,
     pub secret: [u8; 32],
@@ -86,8 +87,6 @@ impl DirectInvitation {
 
     pub fn valid(&self) -> bool {
         self.runtime_key.starts_with(SPKI)
-            && self.guest_key.starts_with(SPKI)
-            && self.runtime_key != self.guest_key
             && self.endpoint.port() != 0
             && self.direct.port() != 0
             && self.endpoint.port() != self.direct.port()
@@ -111,7 +110,6 @@ impl DirectInvitation {
         }
         let (workspace, rest) = take(payload)?;
         let (runtime, rest) = take(rest)?;
-        let (guest, rest) = take(rest)?;
         let (family, rest) = rest.split_first().ok_or(InvalidDirectInvitation)?;
         let (ip, rest) = match family {
             4 => {
@@ -129,7 +127,6 @@ impl DirectInvitation {
         let invitation = Self {
             workspace,
             runtime_key: spki(runtime),
-            guest_key: spki(guest),
             endpoint: SocketAddr::new(ip, u16::from_be_bytes(pair_port)),
             direct: SocketAddr::new(ip, u16::from_be_bytes(direct_port)),
             secret: rest.try_into().map_err(|_| InvalidDirectInvitation)?,
@@ -152,7 +149,6 @@ impl DirectInvitation {
     fn append_metadata(&self, output: &mut Vec<u8>) {
         output.extend_from_slice(&self.workspace);
         output.extend_from_slice(&self.runtime_key[SPKI.len()..]);
-        output.extend_from_slice(&self.guest_key[SPKI.len()..]);
         match self.endpoint.ip() {
             IpAddr::V4(ip) => {
                 output.push(4);

@@ -152,7 +152,7 @@ async fn desktop_discovers_live_runtime_and_keeps_only_authenticated_addresses()
             .await
             .unwrap();
         let access = Arc::new(runtime.configure_direct(loopback(), &host).await.unwrap());
-        let invitation = access.invite_portable(device.public_key(), None).unwrap();
+        let invitation = access.invite_portable(None).unwrap();
         let scope = invitation.workspace;
         let enrolled = [*host.public_key(), *device.public_key()];
         let listener = TcpListener::bind(loopback()).await.unwrap();

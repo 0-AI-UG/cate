@@ -11,7 +11,7 @@ use cate_foundation::{
     prepare_private_directory,
 };
 use cate_model::ClientId;
-use cate_protocol::{ClientDeclaration, pairing::format_direct_device_key, runtime_rpc};
+use cate_protocol::{ClientDeclaration, runtime_rpc};
 use cate_test_support::{FixtureProcess, TestRun};
 use serde_json::Value;
 use std::{
@@ -133,7 +133,6 @@ async fn run_devices() -> Value {
     })
     .await
     .unwrap();
-    let guest_key = format_direct_device_key(guest.workspaces().identity().public_key()).unwrap();
     guest.finish_exit().await.unwrap();
     drop(guest);
 
@@ -193,7 +192,6 @@ async fn run_devices() -> Value {
         .arg(release_key)
         .arg(&workspace)
         .arg(address.to_string())
-        .arg(guest_key)
         .output()
         .unwrap();
     assert!(

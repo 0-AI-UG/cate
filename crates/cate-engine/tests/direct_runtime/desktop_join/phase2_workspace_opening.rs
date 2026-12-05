@@ -40,7 +40,7 @@ async fn declining_the_first_paired_workspace_leaves_its_pin_and_membership_but_
         let mut desktop = DesktopDevice::open(guest_config).await.unwrap();
         let workspaces = desktop.workspaces();
         let invite = access
-            .invite_portable(workspaces.identity().public_key(), None)
+            .invite_portable(None)
             .unwrap();
         let scope = invite.workspace;
         let location = DesktopWorkspace::Direct { scope };

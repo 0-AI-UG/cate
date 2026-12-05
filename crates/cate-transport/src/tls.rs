@@ -27,7 +27,7 @@ pub(super) async fn listen_tls<S: AsyncRead + AsyncWrite + Unpin>(
     approved: &[[u8; 44]],
     protocol: &[u8],
 ) -> io::Result<(TlsStream<S>, [u8; 44])> {
-    let config = identity.server_tls(approved, protocol)?;
+    let config = identity.server_tls(Some(approved), protocol)?;
     let stream = TlsAcceptor::from(Arc::new(config)).accept(stream).await?;
     let (_, tls) = stream.get_ref();
     require_alpn(tls.alpn_protocol(), protocol)?;

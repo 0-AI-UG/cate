@@ -838,7 +838,7 @@ async fn serve_mobile_swift_direct_fixture() {
         declaration["device_key"] = serde_json::json!(key.as_bytes());
         declaration["workspace"] = serde_json::json!(workspace);
     } else {
-        let invitation = access.invite_portable(&device_pin, None).unwrap();
+        let invitation = access.invite_portable(None).unwrap();
         declaration["invitation"] = serde_json::json!(invitation.to_code().unwrap().as_str());
     }
     let staged = output.join("direct.pending");
@@ -1625,7 +1625,7 @@ async fn serve_mobile_swift_direct_fixture() {
 }
 
 #[tokio::test]
-async fn mobile_portable_invitation_admits_only_the_invited_device_once() {
+async fn mobile_portable_invitation_admits_the_redeeming_device_once() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let project = fixture.root().join("project");
     fs::create_dir(&project).unwrap();
@@ -1636,7 +1636,7 @@ async fn mobile_portable_invitation_admits_only_the_invited_device_once() {
     let device = identity();
     let wrong_device = identity();
     let access = runtime.configure_direct(loopback(), &host).await.unwrap();
-    let invitation = access.invite_portable(device.public_key(), None).unwrap();
+    let invitation = access.invite_portable(None).unwrap();
     let code = invitation.to_code().unwrap();
     let (stop, stopped) = oneshot::channel();
     let serving = tokio::spawn(runtime.serve(async { stopped.await.unwrap() }));
@@ -1645,19 +1645,11 @@ async fn mobile_portable_invitation_admits_only_the_invited_device_once() {
     let inspected = MobileDirectInvitation::parse(&code).unwrap();
     assert_eq!(inspected.workspace_scope(), invitation.workspace);
     assert_eq!(inspected.runtime_pin(), *host.public_key());
-    assert_eq!(inspected.device_pin(), *device.public_key());
     assert_eq!(inspected.workspace_endpoint(), access.local_addr());
     assert!(
         connect_mobile(invitation.direct, &host, &device)
             .await
             .is_err()
-    );
-    assert_eq!(
-        MobileDirectPairing::redeem(loopback(), &wrong_device, &code, deadline())
-            .await
-            .unwrap_err()
-            .kind(),
-        io::ErrorKind::PermissionDenied
     );
     let mut foreign = invitation.clone();
     foreign.workspace[0] ^= 1;
@@ -1676,11 +1668,20 @@ async fn mobile_portable_invitation_admits_only_the_invited_device_once() {
     assert_eq!(paired.runtime_pin, *host.public_key());
     assert_eq!(paired.device_pin, *device.public_key());
     assert_eq!(paired.endpoint, access.local_addr());
-    assert!(
-        MobileDirectPairing::redeem(loopback(), &device, &code, deadline())
+    // The code works once, whichever device presents it next.
+    for again in [&device, &wrong_device] {
+        assert!(
+            MobileDirectPairing::redeem(
+                loopback(),
+                again,
+                &code,
+                Instant::now() + Duration::from_millis(500)
+            )
             .await
             .is_err()
-    );
+        );
+    }
+    assert!(connect_mobile(paired.endpoint, &host, &wrong_device).await.is_err());
     let location = connect_mobile(paired.endpoint, &host, &device)
         .await
         .unwrap()

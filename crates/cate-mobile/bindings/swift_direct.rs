@@ -5,7 +5,7 @@ use crate::{
     },
 };
 use cate_client::{DocumentConnectionState, TrustState};
-use cate_protocol::{ClientDeclaration, VersionInfo, pairing::format_direct_device_key};
+use cate_protocol::{ClientDeclaration, VersionInfo};
 use cate_transport::DirectIdentity;
 use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -36,12 +36,6 @@ pub fn device_public_pin(device_key: Vec<u8>) -> Result<Vec<u8>, WorkspaceContro
         .map_err(|_| InvalidOpen)
 }
 
-#[uniffi::export]
-pub fn public_direct_device_code(public_pin: Vec<u8>) -> Result<String, WorkspaceControlError> {
-    let pin = public_pin.try_into().map_err(|_| InvalidOpen)?;
-    format_direct_device_key(&pin).ok_or(InvalidOpen)
-}
-
 #[derive(uniffi::Record)]
 pub struct DirectPairingBinding {
     pub scope: Vec<u8>,
@@ -57,15 +51,22 @@ fn local_bind(endpoint: SocketAddr) -> SocketAddr {
     }
 }
 
+/// The binding redeeming `code` with the device whose public pin is
+/// `device_pin` would save. An invitation names no device: the host binds
+/// whichever key redeems it.
 #[uniffi::export]
 pub fn inspect_direct_invitation(
     code: String,
+    device_pin: Vec<u8>,
 ) -> Result<DirectPairingBinding, WorkspaceControlError> {
+    if !DirectIdentity::valid_public_key(&device_pin) {
+        return Err(InvalidOpen);
+    }
     let invitation = MobileDirectInvitation::parse(&code).map_err(|_| InvalidOpen)?;
     Ok(DirectPairingBinding {
         scope: invitation.workspace_scope().to_vec(),
         runtime_pin: invitation.runtime_pin().to_vec(),
-        device_pin: invitation.device_pin().to_vec(),
+        device_pin,
         endpoint: invitation.workspace_endpoint().to_string(),
     })
 }

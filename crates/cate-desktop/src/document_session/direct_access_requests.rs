@@ -26,10 +26,7 @@ pub enum DirectAccessResponse {
 enum ReplyKind {
     Snapshot(EpochId),
     Network(EpochId),
-    Invite {
-        guest: [u8; 44],
-        advertised_ip: Option<IpAddr>,
-    },
+    Invite { advertised_ip: Option<IpAddr> },
     Cancel,
     Revoke,
 }
@@ -49,16 +46,12 @@ impl DirectAccessCommand {
                 rpc::SetDirectNetwork::request(id, &request),
                 ReplyKind::Network(epoch.clone()),
             ),
-            Self::Invite(request) if request.epoch == *epoch => {
-                let guest = parse_direct_device_key(&request.device_key)?;
-                (
-                    rpc::InviteDirectDevice::request(id, &request),
-                    ReplyKind::Invite {
-                        guest,
-                        advertised_ip: request.advertised_ip,
-                    },
-                )
-            }
+            Self::Invite(request) if request.epoch == *epoch => (
+                rpc::InviteDirectDevice::request(id, &request),
+                ReplyKind::Invite {
+                    advertised_ip: request.advertised_ip,
+                },
+            ),
             Self::Revoke(request) if request.epoch == *epoch => {
                 parse_direct_device_key(&request.device_key)?;
                 (
@@ -157,24 +150,18 @@ impl ReplyKind {
         match self {
             Self::Snapshot(epoch) => {
                 let snapshot = rpc::DirectAccess::decode_output(value).ok()?;
-                (snapshot.epoch == epoch
-                    && snapshot.pending_device.is_some()
-                        == snapshot.pending_invitation_id.is_some())
-                .then_some(DirectAccessResponse::Snapshot(snapshot))
+                (snapshot.epoch == epoch).then_some(DirectAccessResponse::Snapshot(snapshot))
             }
             Self::Network(epoch) => {
                 let snapshot = rpc::DirectNetwork::decode_output(value).ok()?;
                 (snapshot.epoch == epoch).then_some(DirectAccessResponse::Network(snapshot))
             }
-            Self::Invite {
-                guest,
-                advertised_ip,
-            } => {
+            Self::Invite { advertised_ip } => {
                 let code = rpc::InviteDirectDevice::decode_output(value).ok()?;
                 let invitation = DirectInvitation::from_code(&code.code).ok()?;
-                (invitation.guest_key == guest
-                    && advertised_ip.is_none_or(|ip| invitation.direct.ip() == ip))
-                .then_some(DirectAccessResponse::Invited(code))
+                advertised_ip
+                    .is_none_or(|ip| invitation.direct.ip() == ip)
+                    .then_some(DirectAccessResponse::Invited(code))
             }
             Self::Cancel => rpc::CancelDirectInvitation::decode_output(value)
                 .ok()
@@ -198,13 +185,12 @@ mod tests {
         key
     }
 
-    fn invitation_reply(guest_key: [u8; 44]) -> Reply {
+    fn invitation_reply(ip: &str) -> Reply {
         let code = DirectInvitation {
             workspace: [1; 32],
             runtime_key: identity(2),
-            guest_key,
-            endpoint: "127.0.0.1:4000".parse().unwrap(),
-            direct: "127.0.0.1:4001".parse().unwrap(),
+            endpoint: format!("{ip}:4000").parse().unwrap(),
+            direct: format!("{ip}:4001").parse().unwrap(),
             secret: [3; 32],
         }
         .to_code()
@@ -220,13 +206,12 @@ mod tests {
     #[test]
     fn cancelled_invitation_cannot_deliver_its_code_to_the_next_request() {
         let epoch = EpochId::new("direct-access-fixture").unwrap();
-        let guest = identity(4);
-        let device_key = cate_protocol::pairing::format_direct_device_key(&guest).unwrap();
+        let device_key = cate_protocol::pairing::format_direct_device_key(&identity(4)).unwrap();
         let mut requests = DirectAccessRequests::default();
         assert!(requests.queue(
             DirectAccessCommand::Invite(rpc::DirectInviteRequest {
                 epoch: epoch.clone(),
-                device_key: device_key.clone(),
+                acknowledged: true,
                 advertised_ip: None,
             }),
             &epoch,
@@ -246,7 +231,7 @@ mod tests {
         assert!(
             matches!(requests.take_request(), Some(Message::Request { id: 2, method, .. }) if method == rpc::REVOKE_DIRECT_DEVICE)
         );
-        requests.receive(1, invitation_reply(guest));
+        requests.receive(1, invitation_reply("127.0.0.1"));
         assert!(requests.take_result().is_none());
         requests.receive(2, rpc::RevokeDirectDevice::reply(&true).unwrap());
         assert!(matches!(
@@ -256,14 +241,13 @@ mod tests {
     }
 
     #[test]
-    fn invitation_rejects_stale_epoch_and_wrong_guest() {
+    fn invitation_rejects_stale_epoch_and_another_advertised_address() {
         let epoch = EpochId::new("direct-access-fixture").unwrap();
-        let device_key = cate_protocol::pairing::format_direct_device_key(&identity(4)).unwrap();
         let mut requests = DirectAccessRequests::default();
         let mut request = rpc::DirectInviteRequest {
             epoch: EpochId::new("previous-direct-access-fixture").unwrap(),
-            device_key,
-            advertised_ip: None,
+            acknowledged: true,
+            advertised_ip: Some("192.168.1.20".parse().unwrap()),
         };
         assert!(!requests.queue(DirectAccessCommand::Invite(request.clone()), &epoch));
         assert!(requests.take_request().is_none());
@@ -273,7 +257,7 @@ mod tests {
             requests.take_request(),
             Some(Message::Request { id: 1, .. })
         ));
-        requests.receive(1, invitation_reply(identity(5)));
+        requests.receive(1, invitation_reply("192.168.1.21"));
         assert!(matches!(
             requests.take_result(),
             Some(Err(RpcError {

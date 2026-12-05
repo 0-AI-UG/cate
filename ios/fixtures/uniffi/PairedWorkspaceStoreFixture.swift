@@ -495,7 +495,7 @@ private struct PairedWorkspaceStoreFixture {
         )
 
         let initialExchange = HeldEnrollmentExchange()
-        let initial = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _ in binding }) {
+        let initial = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _, _ in binding }) {
             try await initialExchange.redeem($0, key: $1)
         }
         let enrollment = Task { try await initial.enroll(confirmedCode: code) }
@@ -513,18 +513,18 @@ private struct PairedWorkspaceStoreFixture {
             throw FixtureFailure.assertion("invalid invitation reached redemption")
         }
         let conflicting = DirectEnrollmentOwner(
-            identities: identities, pairings: pairings, inspect: { _ in anotherRuntime }, redeem: noNetwork
+            identities: identities, pairings: pairings, inspect: { _, _ in anotherRuntime }, redeem: noNetwork
         )
         do {
             _ = try await conflicting.enroll(confirmedCode: code)
             throw FixtureFailure.assertion("joined a different runtime")
         } catch PairedWorkspaceStoreError.conflictingRuntimePin {}
         let foreign = DirectEnrollmentOwner(
-            identities: identities, pairings: pairings, inspect: { _ in anotherDevice }, redeem: noNetwork
+            identities: identities, pairings: pairings, inspect: { _, _ in anotherDevice }, redeem: noNetwork
         )
         try await rejectIdentity(.unexpectedPublicPin) { _ = try await foreign.enroll(confirmedCode: code) }
 
-        let mismatch = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _ in refreshed }) {
+        let mismatch = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _, _ in refreshed }) {
             _, _ in binding
         }
         try await rejectEnrollment(.unexpectedAcknowledgment) { _ = try await mismatch.enroll(confirmedCode: code) }
@@ -532,7 +532,7 @@ private struct PairedWorkspaceStoreFixture {
                   "refused pin and acknowledgment preserve the saved pairing")
 
         let staleExchange = HeldEnrollmentExchange()
-        let refresh = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _ in refreshed }) {
+        let refresh = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _, _ in refreshed }) {
             try await staleExchange.redeem($0, key: $1)
         }
         let stale = Task { try await refresh.enroll(confirmedCode: code) }
@@ -543,7 +543,7 @@ private struct PairedWorkspaceStoreFixture {
         try check(try await pairings.load(scope: scope, devicePin: device) == nil, "late acknowledgment cannot revive a forget")
 
         let cancelledExchange = HeldEnrollmentExchange()
-        let pending = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _ in refreshed }) {
+        let pending = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _, _ in refreshed }) {
             try await cancelledExchange.redeem($0, key: $1)
         }
         let cancelled = Task { try await pending.enroll(confirmedCode: code) }
@@ -557,7 +557,7 @@ private struct PairedWorkspaceStoreFixture {
         } catch is CancellationError {}
         try check(try await pairings.load(scope: scope, devicePin: device) == nil, "cancelled acknowledgment cannot persist")
 
-        let retry = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _ in refreshed }) {
+        let retry = DirectEnrollmentOwner(identities: identities, pairings: pairings, inspect: { _, _ in refreshed }) {
             _, _ in refreshed
         }
         memory.refuseOneWrite()

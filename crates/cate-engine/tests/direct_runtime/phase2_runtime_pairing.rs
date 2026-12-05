@@ -68,17 +68,14 @@ impl Hosted {
     }
 }
 
-async fn issue(
-    owner: &mut Peer<UnixStream>,
-    recipient: &DeviceIdentity,
-) -> (DirectInvitation, std::num::NonZeroU64) {
+async fn issue(owner: &mut Peer<UnixStream>) -> (DirectInvitation, std::num::NonZeroU64) {
     let before = owner.call::<DirectAccess>(&()).await;
     assert!(before.can_manage);
-    assert!(before.pending_device.is_none());
+    assert!(before.pending_invitation_id.is_none());
     let code = owner
         .call::<InviteDirectDevice>(&DirectInviteRequest {
             epoch: before.epoch,
-            device_key: format_direct_device_key(recipient.public_key()).unwrap(),
+            acknowledged: true,
             advertised_ip: None,
         })
         .await;
@@ -113,7 +110,7 @@ async fn invitation_endpoint_rejects_a_workspace_opening_and_preserves_its_one_t
         assert!(before.approved_devices.is_empty() && before.pending_invitation_id.is_none());
         assert!(!hosted.grants().exists());
 
-        let (invitation, id) = issue(&mut owner, &recipient).await;
+        let (invitation, id) = issue(&mut owner).await;
         let pending = owner.call::<DirectAccess>(&()).await;
         assert_eq!(pending.pending_invitation_id, Some(id));
         let presence = PresencePollRequest { after: None };
@@ -170,7 +167,7 @@ async fn desktop_join_refuses_a_foreign_runtime_pin_and_an_unacknowledged_proof(
         let hosted = Hosted::start().await;
         let recipient = hosted.device("recipient").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
-        let (invitation, _) = issue(&mut owner, &recipient).await;
+        let (invitation, _) = issue(&mut owner).await;
         let pending = owner.call::<DirectAccess>(&()).await;
         let other_host = identity();
         let mut foreign_pin = invitation.clone();
@@ -195,7 +192,7 @@ async fn desktop_join_refuses_a_foreign_runtime_pin_and_an_unacknowledged_proof(
 
         // This fixture peer presents its own correct TLS pin but declines the authenticated proof.
         let direct_listener = DirectListener::bind(loopback(), &other_host, &[]).unwrap();
-        let mut pairing_listener = direct_listener.pairing_listener(recipient.public_key()).unwrap();
+        let mut pairing_listener = direct_listener.pairing_listener().unwrap();
         let mut unanswered = invitation.clone();
         unanswered.runtime_key = *other_host.public_key();
         unanswered.direct = direct_listener.local_addr().unwrap();
@@ -238,9 +235,9 @@ async fn host_revocation_is_idempotent_and_preserves_the_other_direct_device() {
         let removed = hosted.device("first").await;
         let survivor = hosted.device("second").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
-        let (first, _) = issue(&mut owner, &removed).await;
+        let (first, _) = issue(&mut owner).await;
         join(&hosted, &removed, first, "first-pin").await;
-        let (second, _) = issue(&mut owner, &survivor).await;
+        let (second, _) = issue(&mut owner).await;
         join(&hosted, &survivor, second, "second-pin").await;
         let before = owner.call::<DirectAccess>(&()).await;
         assert_eq!(before.approved_devices.len(), 2);
@@ -286,7 +283,7 @@ async fn an_out_of_band_grant_removal_fails_closed_at_the_next_owner_operation()
         let hosted = Hosted::start().await;
         let device = hosted.device("paired").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
-        let (invitation, _) = issue(&mut owner, &device).await;
+        let (invitation, _) = issue(&mut owner).await;
         join(&hosted, &device, invitation, "paired-pin").await;
         let state = owner.call::<DirectAccess>(&()).await;
         let [key] = state.approved_devices.as_slice() else { panic!("{state:?}") };
@@ -331,7 +328,7 @@ async fn a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_id
         let phone = hosted.device("phone").await;
         let mut owner = local(&hosted.config, &hosted.host).await;
         let local_access = owner.call::<DirectAccess>(&()).await;
-        let (invitation, _) = issue(&mut owner, &phone).await;
+        let (invitation, _) = issue(&mut owner).await;
         let address = hosted.access.local_addr();
         assert_eq!(local_access.bound, Some(address));
         assert_eq!(invitation.direct, address);

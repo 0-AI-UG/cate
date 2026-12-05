@@ -23,8 +23,9 @@ pub(crate) enum Operation {
     /// Show the current public Direct access state.
     Status,
     /// Export a short-lived invitation to an existing owner-private directory.
+    /// Running it confirms that whoever redeems the invitation gains
+    /// workspace access as this machine user.
     Invite {
-        device_key: String,
         #[arg(long)]
         invitation_dir: PathBuf,
         #[arg(long)]
@@ -74,15 +75,11 @@ pub(crate) fn run_control(
                 let status = session.call::<rpc::DirectAccess>(&()).await?;
                 match operation {
                     Operation::Status => println!("{}", serde_json::to_string(&status)?),
-                    Operation::Invite {
-                        device_key,
-                        advertised_ip,
-                        ..
-                    } => {
+                    Operation::Invite { advertised_ip, .. } => {
                         let issued = session
                             .call::<rpc::InviteDirectDevice>(&rpc::DirectInviteRequest {
                                 epoch: status.epoch,
-                                device_key,
+                                acknowledged: true,
                                 advertised_ip,
                             })
                             .await?;

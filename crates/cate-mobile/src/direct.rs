@@ -41,15 +41,12 @@ impl MobileDirectInvitation {
         self.0.runtime_key
     }
 
-    pub fn device_pin(&self) -> [u8; 44] {
-        self.0.guest_key
-    }
-
     pub fn workspace_endpoint(&self) -> SocketAddr {
         self.0.direct
     }
 
-    /// Redeem the inspected code with this device. Success confirms the grant.
+    /// Redeem the inspected code with this device. The host binds the key
+    /// `identity` authenticates with. Success confirms the grant.
     pub async fn redeem(
         self,
         local: SocketAddr,
@@ -60,7 +57,7 @@ impl MobileDirectInvitation {
         Ok(MobileDirectPairing {
             workspace_scope: self.workspace_scope(),
             runtime_pin: self.runtime_pin(),
-            device_pin: self.device_pin(),
+            device_pin: *identity.public_key(),
             endpoint: self.workspace_endpoint(),
         })
     }

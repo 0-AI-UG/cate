@@ -37,12 +37,8 @@ extension MacOSProbeInput {
         let held = String(repeating: "local draft 0123456789abcdefghijklmnopqrstuvwxyz\n", count: 3_000)
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
-        try await pressDesktopControl("Join Workspace…", app: guest, pid: guestPID, until: deadline, activate: true)
-        _ = try await desktopControl("Join", role: kAXButtonRole, app: guest, pid: guestPID,
-                                     until: deadline, activate: true)
-        let key = try await copyPairingValue("Copy Device Key for Host", prefix: "cate-device-v1.",
-                                             app: guest, pid: guestPID, until: deadline)
-        // Share has no sidebar button: File > Share Workspace… opens it.
+        // The host invites without knowing the guest; the guest's key is bound
+        // when it redeems the code. Share has no sidebar button: File > Share Workspace… opens it.
         _ = try await desktopControl("Open Workspace…", role: kAXButtonRole, app: host, pid: pid,
                                      until: deadline, activate: true)
         let share: AXUIElement = try await waitFor(until: deadline, failure: "the host has no File > Share Workspace…") {
@@ -66,11 +62,12 @@ extension MacOSProbeInput {
         try await replaceDesktopText("Direct listen address and port", role: kAXTextFieldRole, from: "", to: bind,
                                      app: host, pid: pid, until: deadline)
         try await pressDesktopControl("Turn On Direct Access", app: host, pid: pid, until: deadline)
-        try await replaceDesktopText("Guest device key", role: kAXTextFieldRole, from: "", to: key,
-                                     app: host, pid: pid, until: deadline)
-        let invitation = try await copyPairingValue("Create and Copy Invitation", prefix: "cate-direct-v1.",
+        let invitation = try await copyPairingValue("Create and Copy Invitation", prefix: "cate-direct-v2.",
                                                     app: host, pid: pid, until: deadline)
         try await pressDesktopControl("Hide Share", app: host, pid: pid, until: deadline)
+        try await pressDesktopControl("Join Workspace…", app: guest, pid: guestPID, until: deadline, activate: true)
+        _ = try await desktopControl("Join workspace", role: kAXButtonRole, app: guest, pid: guestPID,
+                                     until: deadline, activate: true)
         let input = try await desktopControl("Pairing code", role: kAXTextFieldRole,
                                              app: guest, pid: guestPID, until: deadline, activate: true)
         try boundMessaging(input.element)
@@ -78,7 +75,7 @@ extension MacOSProbeInput {
                                             invitation as CFString) == .success else {
             throw ProbeError("the private guest could not accept the invitation code")
         }
-        try await pressDesktopControl("Join", app: guest, pid: guestPID, until: deadline)
+        try await pressDesktopControl("Join workspace", app: guest, pid: guestPID, until: deadline)
 
         func expectText(_ text: String, app: AXUIElement, pid: Int32) async throws -> AXUIElement {
             let control = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,

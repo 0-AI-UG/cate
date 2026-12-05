@@ -104,7 +104,6 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             let (copy, received) = tokio::sync::oneshot::channel();
             send(ShareIntent::Issue {
                 scope: scope.clone(),
-                key: key.clone(),
                 advertised: String::new(),
                 copy,
             })
@@ -114,7 +113,6 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             let invitation = parse_direct_invitation(&code.code).unwrap();
             let address = invitation.direct;
             let host_key = invitation.runtime_key;
-            assert_eq!(invitation.guest_key, *guest.public_key());
             let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
             join_direct_workspace(
                 root.join("paired"),
@@ -165,7 +163,6 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             let (copy, received) = tokio::sync::oneshot::channel();
             send(ShareIntent::Issue {
                 scope: scope.clone(),
-                key: key.clone(),
                 advertised: String::new(),
                 copy,
             })

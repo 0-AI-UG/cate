@@ -81,13 +81,11 @@ impl DirectRuntimeAccess {
         use cate_protocol::pairing::format_direct_device_key;
         let policy = self.policy.upgrade().ok_or_else(stopped_approval)?;
         let bound = (*policy.accepting.borrow()).then_some(self.address);
-        let pending = if bound.is_some() {
+        let pending_invitation_id = if bound.is_some() {
             policy.pending_invitation()?
         } else {
             None
         };
-        let pending =
-            pending.and_then(|(id, key)| format_direct_device_key(&key).map(|key| (id, key)));
         let approved_devices = policy
             .approved
             .borrow()
@@ -99,8 +97,7 @@ impl DirectRuntimeAccess {
             bound,
             can_manage: host_local && bound.is_some(),
             approved_devices,
-            pending_invitation_id: pending.as_ref().map(|(id, _)| *id),
-            pending_device: pending.map(|(_, key)| key),
+            pending_invitation_id,
         })
     }
 
@@ -234,7 +231,6 @@ impl DirectRuntimeAccess {
         let permit = policy.begin_edit()?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            policy.cancel_invitation(&key)?;
             policy.change(&key, approve)
         })
         .await
