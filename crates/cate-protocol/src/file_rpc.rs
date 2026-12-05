@@ -15,6 +15,10 @@ pub const MAX_FILE_READ_BYTES: u32 = 8 * 1024 * 1024;
 pub const MAX_FILE_PDF_CAPTURE_BYTES: u32 = 32 * 1024 * 1024;
 pub const MAX_DIRECTORY_ENTRIES: usize = 128;
 pub const MAX_DIRECTORY_NAME_UNITS: usize = 32 * 1024;
+/// A listing holds at most this many pages. The runtime keeps the entries of
+/// every page it listed for observed entry actions, which cite the last page.
+/// A folder with more entries stops there: the runtime lists no further page.
+pub const MAX_DIRECTORY_PAGES: u64 = 80;
 /// Each Files view holds its own directory listing, workspace search and
 /// text, listing and path watches; a connection keeps this many of each.
 pub const MAX_FILE_VIEWS: usize = 8;
@@ -241,7 +245,7 @@ pub struct FileReadRequest {
     pub path: FilePath,
     pub max_bytes: u32,
     /// When supplied, `path` must be the exact joined path of a regular file
-    /// returned by this connection's current directory page.
+    /// listed by the cited directory listing, whose last page it names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed: Option<FileSourcePage>,
 }
