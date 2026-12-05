@@ -198,32 +198,23 @@ describe('TerminalView', () => {
       act(() => applyTheme(initialTheme))
     }
   })
-  it('reserves scrollbar space only while the active buffer has history', () => {
+  it('gives the grid the whole width, with or without history', () => {
     const xterm = createTerminalXterm({
       options: { fontFamily: 'monospace', fontSize: 13, scrollSensitivity: 1, minimumContrastRatio: 1, cursorBlink: false, macOptionIsMeta: false },
       theme: {}, isMac: false, links: { links: async () => [], open() {} },
     })
     xterm.open(host)
-    const viewport = document.createElement('div')
-    viewport.className = 'xterm-viewport'
-    xterm.terminal.element!.appendChild(viewport)
-    Object.defineProperties(viewport, { offsetWidth: { value: 100 }, clientWidth: { value: 86 } })
     const terminal = xterm.terminal as unknown as {
       _core: unknown
       buffer: { active: { baseY: number } }
     }
-    terminal._core = { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } }, viewport: { scrollBarWidth: 14 } }
+    terminal._core = { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } }
 
+    // The scrollbar overlays the last columns: scrollback never resizes the PTY.
     expect(xterm.gridFor({ width: 800, height: 480 })).toEqual({ cols: 80, rows: 24 })
-    expect(xterm.gridBox()?.width).toBe(800)
-    expect(viewport.style.overflowY).toBe('hidden')
     terminal.buffer.active.baseY = 10
-    expect(xterm.gridFor({ width: 800, height: 480 })).toEqual({ cols: 78, rows: 24 })
-    expect(xterm.gridBox()?.width).toBe(814)
-    expect(viewport.style.overflowY).toBe('scroll')
-    terminal.buffer.active.baseY = 0
     expect(xterm.gridFor({ width: 800, height: 480 })).toEqual({ cols: 80, rows: 24 })
-    expect(viewport.style.overflowY).toBe('hidden')
+    expect(xterm.gridBox()?.width).toBe(xterm.terminal.cols * 10)
     xterm.dispose()
   })
 
