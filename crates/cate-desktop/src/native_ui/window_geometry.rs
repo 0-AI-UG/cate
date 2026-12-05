@@ -1,7 +1,7 @@
 //! The main window's frame across launches (legacy boot `geometry`): a moved
 //! or resized main window saves its frame to the device's shell state after a
-//! short pause, and the first main window of the next launch opens there when
-//! the frame is still on a connected display. Each further main window
+//! short pause, and the first main window of the next launch opens there,
+//! kept whole on a connected display. Each further main window
 //! cascades from the frontmost one (macOS convention).
 
 use super::{Request, WorkspacesView};
@@ -10,25 +10,41 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// Legacy `BOUNDS_DEBOUNCE_MS`.
 const SAVE_DELAY: Duration = Duration::from_millis(300);
-/// How much of a saved frame must lie on a display to restore it.
-const MIN_VISIBLE: f32 = 64.0;
 /// How far each cascaded window steps down and right.
 const CASCADE_STEP: f32 = 22.0;
 
-/// The saved frame, when it still shows on one of `displays`.
+/// The saved frame, kept whole on the display holding most of it, else on
+/// the first display: moved inside it and shrunk to fit (legacy
+/// `clampToScreens`), so a frame on an unplugged display comes back.
 pub(super) fn restorable(
     saved: Option<[f32; 4]>,
     displays: &[Bounds<Pixels>],
 ) -> Option<Bounds<Pixels>> {
     let [x, y, width, height] = saved?;
     let bounds = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
-    displays
+    let overlap = |display: &Bounds<Pixels>| {
+        let visible = bounds.intersect(display);
+        f32::from(visible.size.width).max(0.0) * f32::from(visible.size.height).max(0.0)
+    };
+    let Some(display) = displays
         .iter()
-        .any(|display| {
-            let visible = bounds.intersect(display);
-            visible.size.width >= px(MIN_VISIBLE) && visible.size.height >= px(MIN_VISIBLE)
+        .fold(None, |best: Option<&Bounds<Pixels>>, display| match best {
+            Some(best) if overlap(best) >= overlap(display) => Some(best),
+            _ => Some(display),
         })
-        .then_some(bounds)
+    else {
+        return Some(bounds);
+    };
+    let size = size(
+        bounds.size.width.min(display.size.width),
+        bounds.size.height.min(display.size.height),
+    );
+    let corner = display.bottom_right() - point(size.width, size.height);
+    let origin = point(
+        bounds.origin.x.max(display.origin.x).min(corner.x),
+        bounds.origin.y.max(display.origin.y).min(corner.y),
+    );
+    Some(Bounds::new(origin, size))
 }
 
 /// The saved frame of the first main window, checked against the displays.
@@ -122,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_frame_restores_only_while_a_display_shows_it() {
+    fn a_saved_frame_restores_where_a_display_shows_it_else_on_the_first() {
         let main = display(0.0, 0.0, 1512.0, 982.0);
         let left = display(-1920.0, 0.0, 1920.0, 1080.0);
         let frame = [-1500.0, 100.0, 1100.0, 720.0];
@@ -130,18 +146,20 @@ mod tests {
             restorable(Some(frame), &[main, left]),
             Some(display(-1500.0, 100.0, 1100.0, 720.0))
         );
-        // The left display was unplugged.
-        assert_eq!(restorable(Some(frame), &[main]), None);
-        // A sliver at the edge of a display is not enough.
+        // The left display was unplugged: the frame comes back on the main one.
+        assert_eq!(
+            restorable(Some(frame), &[main]),
+            Some(display(0.0, 100.0, 1100.0, 720.0))
+        );
+        // A sliver at the edge of a display moves fully onto it.
         assert_eq!(
             restorable(Some([1500.0, 100.0, 800.0, 600.0]), &[main]),
-            None
+            Some(display(712.0, 100.0, 800.0, 600.0))
         );
         assert_eq!(restorable(None, &[main]), None);
     }
 
     #[test]
-    #[ignore = "gap: native-window-clamp-to-displays"]
     fn a_saved_frame_spanning_displays_is_clamped_to_its_largest_intersection() {
         let displays = [
             display(0.0, 0.0, 1440.0, 900.0),
@@ -155,7 +173,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: native-window-clamp-to-displays"]
     fn an_offscreen_oversized_saved_frame_is_restored_with_clamped_dimensions() {
         let displays = [
             display(0.0, 0.0, 1440.0, 900.0),
