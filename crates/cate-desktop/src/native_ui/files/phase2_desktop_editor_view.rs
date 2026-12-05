@@ -318,24 +318,10 @@ async fn recovered_editor_draft_can_be_copied_into_a_linked_git_checkout() {
     let replaced = b"external bytes\xff\n";
     fs::write(root.join("draft.md"), replaced).unwrap();
     assert!(files.leave_editor(&mut client));
-    files.browse_action(&mut client, FilesAction::ShowDrafts, &mut generation);
-    let catalog = advance(&mut files, &mut client, |view| {
-        view.drafts
-            .as_ref()
-            .is_some_and(|drafts| !drafts.pending && drafts.page.is_some())
-    })
-    .await;
-    let catalog = catalog.drafts.as_ref().unwrap();
-    let [retained] = catalog.page.as_ref().unwrap().entries.as_slice() else {
-        panic!("the actual buffer catalog must retain one unsaved draft");
-    };
-    assert!(retained.dirty);
+    // Reopening the file reattaches to the runtime's retained draft.
     files.browse_action(
         &mut client,
-        FilesAction::OpenDraft {
-            revision: catalog.revision,
-            buffer: retained.buffer,
-        },
+        FilesAction::OpenFile(path("draft.md")),
         &mut generation,
     );
     files.reconcile(&mut client);

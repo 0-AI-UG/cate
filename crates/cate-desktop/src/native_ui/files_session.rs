@@ -8,8 +8,8 @@ use super::{
     file_drop,
     file_export::{self, ExportFile},
     files::{
-        CreateKind, DraftsSnapshot, FilesAction, FilesSearchSnapshot, FilesSnapshot,
-        is_recoverable, is_root, parent_folder, search_scope,
+        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, is_root, parent_folder,
+        search_scope,
     },
     worker::BrowserCanvasDemand,
 };
@@ -22,7 +22,7 @@ use cate_desktop::{
     DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces, DocumentTransportError,
     LocalReconnectSession, MarkdownDiagramBlock, is_pdf_path,
 };
-use cate_model::{EpochId, MAX_BROWSER_VIEWPORT_SIDE, PanelId, TextBufferId};
+use cate_model::{EpochId, MAX_BROWSER_VIEWPORT_SIDE, PanelId};
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::{
@@ -119,9 +119,6 @@ pub(super) struct FilesSession {
     image: Option<Arc<ImageSnapshot>>,
     pdf: Option<Arc<PdfFilesSnapshot>>,
     preview: PreviewResources,
-    draft_revision: u64,
-    queued_drafts: Option<DraftPageRequest>,
-    active_drafts: Option<DraftPageRequest>,
     export: Option<ExportRead>,
     pdf_preview_available: bool,
     /// The last root-level search and the workspace folder it ran in
@@ -186,11 +183,6 @@ impl ExportRead {
             && self.attachment == result.attachment
             && self.path == result.path
     }
-}
-
-struct DraftPageRequest {
-    revision: u64,
-    list: wire::List,
 }
 
 struct ReadOnlyClose {
@@ -435,7 +427,6 @@ impl FilesSession {
         self.listing = None;
         self.page_attachment = None;
         self.search = None;
-        self.queued_drafts = None;
         self.reveal = None;
         true
     }
@@ -464,11 +455,7 @@ impl FilesSession {
             return false;
         }
         if had_file && self.browser.is_some() && self.epoch.is_some() {
-            if self.visible_drafts().is_some() {
-                self.load_drafts(None);
-            } else {
-                self.load_directory(client);
-            }
+            self.load_directory(client);
         }
         true
     }
@@ -1054,47 +1041,7 @@ impl FilesSession {
             return;
         };
         let browser = Arc::make_mut(browser);
-        if let Some(drafts) = &browser.drafts {
-            match action {
-                FilesAction::HideDrafts => {
-                    browser.drafts = None;
-                    self.queued_drafts = None;
-                    self.load_directory(client);
-                }
-                FilesAction::RefreshDrafts(revision)
-                    if drafts.revision == revision && !drafts.pending =>
-                {
-                    self.load_drafts(None);
-                }
-                FilesAction::NextDraftPage(revision) if drafts.revision == revision => {
-                    if let Some(after) = drafts.page.as_ref().and_then(|page| page.next) {
-                        self.load_drafts(Some(after));
-                    }
-                }
-                FilesAction::OpenDraft { revision, buffer } => {
-                    let Some(path) = draft_path(drafts, revision, buffer) else {
-                        return;
-                    };
-                    let Some(id) = editor_generation.checked_add(1) else {
-                        return;
-                    };
-                    *editor_generation = id;
-                    self.editor = Some((id, EditorSession::recovered(path.clone(), buffer)));
-                }
-                _ => {}
-            }
-            return;
-        }
         match action {
-            FilesAction::ShowDrafts => {
-                client.close_directory();
-                client.cancel_workspace_search();
-                browser.search = None;
-                self.listing = None;
-                self.search = None;
-                self.load_drafts(None);
-                self.retire_export(client);
-            }
             FilesAction::Expand(path) => {
                 let Some(parent) = browser.entry_parent(&path, FileEntryKind::Directory) else {
                     return;
@@ -1463,16 +1410,9 @@ impl FilesSession {
             }
         }
         if resumed && self.browser.is_some() && !self.has_file_view() {
-            if self.visible_drafts().is_some() {
-                self.load_drafts(None);
-            } else {
-                self.load_directory(client);
-            }
+            self.load_directory(client);
         }
-        let browsing = ready
-            && self.browser.is_some()
-            && !self.has_file_view()
-            && self.visible_drafts().is_none();
+        let browsing = ready && self.browser.is_some() && !self.has_file_view();
         client.set_directory_watch_enabled(browsing);
         if browsing
             && let Some(listing) = client.session().directories().invalidated_listing()
@@ -1550,19 +1490,13 @@ impl FilesSession {
                 }
             }
         }
-        if self.active_drafts.is_some() || self.closing_editor.is_some() {
+        if self.closing_editor.is_some() {
             self.reconcile_editor_slot(client);
         }
         if self.closing_editor.is_some() {
             return;
         }
-        self.reconcile_drafts(client);
         if let Some((_, editor)) = &mut self.editor {
-            // The local client has one editor command slot. Drain the retired
-            // catalog request before a newly selected file can use the slot.
-            if self.active_drafts.is_some() {
-                return;
-            }
             if editor.reconcile(client, ready, resumed) {
                 self.return_after_missing_open(client);
                 return;
@@ -1627,16 +1561,9 @@ impl FilesSession {
     fn advance_editor_slot(
         &mut self,
         attachment: Option<FileAttachment>,
-        mut result: Option<EditorResult>,
+        result: Option<EditorResult>,
         submit: impl FnOnce(EditorCommand) -> Result<(), EditorIssue>,
     ) {
-        if let Some(request) = self.active_drafts.take() {
-            let Some(result) = result.take() else {
-                self.active_drafts = Some(request);
-                return;
-            };
-            self.receive_drafts(&request, Some(result));
-        }
         let Some(mut close) = self.closing_editor.take() else {
             return;
         };
@@ -1667,81 +1594,6 @@ impl FilesSession {
                 }
                 Err(_) => {}
             }
-        }
-    }
-
-    fn visible_drafts(&self) -> Option<&DraftsSnapshot> {
-        self.browser.as_ref()?.drafts.as_ref()
-    }
-
-    fn load_drafts(&mut self, after: Option<TextBufferId>) {
-        let (Some(epoch), Some(browser), Some(revision)) = (
-            self.epoch.clone(),
-            self.browser.as_mut(),
-            self.draft_revision.checked_add(1),
-        ) else {
-            return;
-        };
-        self.draft_revision = revision;
-        Arc::make_mut(browser).drafts = Some(DraftsSnapshot {
-            revision,
-            page: None,
-            pending: true,
-            error: None,
-        });
-        self.queued_drafts = Some(DraftPageRequest {
-            revision,
-            list: wire::List { epoch, after },
-        });
-    }
-
-    fn reconcile_drafts(&mut self, client: &mut LocalReconnectSession) {
-        if self.active_drafts.is_some() {
-            return;
-        }
-        let Some(request) = self.queued_drafts.take() else {
-            return;
-        };
-        if !self.observes_drafts(&request) {
-            return;
-        }
-        match client.submit_editor(EditorCommand::List(request.list.clone())) {
-            Ok(()) => self.active_drafts = Some(request),
-            Err(_) => self.receive_drafts(&request, None),
-        }
-    }
-
-    fn observes_drafts(&self, request: &DraftPageRequest) -> bool {
-        !self.has_file_view()
-            && self.epoch.as_ref() == Some(&request.list.epoch)
-            && self
-                .visible_drafts()
-                .is_some_and(|drafts| drafts.revision == request.revision && drafts.pending)
-    }
-
-    fn receive_drafts(&mut self, request: &DraftPageRequest, result: Option<EditorResult>) {
-        if !self.observes_drafts(request) {
-            return;
-        }
-        let Some(drafts) = self
-            .browser
-            .as_mut()
-            .and_then(|browser| Arc::make_mut(browser).drafts.as_mut())
-        else {
-            return;
-        };
-        drafts.pending = false;
-        match result {
-            Some(EditorResult {
-                command: EditorCommand::List(sent),
-                outcome: Ok(EditorValue::Catalog(page)),
-            }) if sent.epoch == request.list.epoch
-                && sent.after == request.list.after
-                && page.valid_for(&request.list) =>
-            {
-                drafts.page = Some(page);
-            }
-            _ => drafts.error = Some("Could not load recovered drafts. Try refreshing.".into()),
         }
     }
 
@@ -1791,19 +1643,6 @@ fn connected_epoch(client: &LocalReconnectSession) -> Option<&EpochId> {
     core.projection()
         .filter(|_| core.state() == DocumentConnectionState::Live)
         .map(|projection| &projection.confirmed().epoch)
-}
-
-fn draft_path(drafts: &DraftsSnapshot, revision: u64, buffer: TextBufferId) -> Option<&FilePath> {
-    if drafts.revision != revision || drafts.pending {
-        return None;
-    }
-    drafts
-        .page
-        .as_ref()?
-        .entries
-        .iter()
-        .find(|entry| entry.buffer == buffer && is_recoverable(entry))
-        .map(|entry| &entry.path)
 }
 
 fn can_advance(browser: &FilesSnapshot, listing: u64, page: u64) -> bool {
@@ -1932,7 +1771,7 @@ mod tests {
     use super::*;
     use cate_client::EditorConnection;
     use cate_desktop::LocalDocumentSession;
-    use cate_model::{ClientId, TextVersion};
+    use cate_model::{ClientId, TextBufferId, TextVersion};
     use cate_protocol::file_rpc::FileEntry;
     use cate_protocol::{ClientDeclaration, Message, Reply, RpcError};
     use cate_test_support::TestRun;
@@ -2061,51 +1900,6 @@ mod tests {
             assert!(sent.is_none());
             assert!(files.closing_editor.is_none());
         }
-    }
-
-    #[test]
-    fn read_only_close_waits_for_the_active_drafts_command() {
-        let attachment = cate_client::FileConnection::default().attach().unwrap();
-        let close = read_only_close(attachment, ReadOnlyClosePhase::Queued);
-        let epoch = EpochId::new("close-drafts").unwrap();
-        let mut files = FilesSession {
-            epoch: Some(epoch.clone()),
-            browser: Some(Arc::new(FilesSnapshot::default())),
-            closing_editor: Some(close),
-            ..FilesSession::default()
-        };
-        files.load_drafts(None);
-        let draft = files.queued_drafts.take().unwrap();
-        let mut slot = EditorConnection::default();
-        slot.submit(EditorCommand::List(draft.list.clone()))
-            .unwrap();
-        files.active_drafts = Some(draft);
-        let Some(Message::Request { id, .. }) = slot.take_request() else {
-            panic!("Drafts must own the command slot");
-        };
-        files.advance_editor_slot(Some(attachment), slot.take_result(), |_| {
-            panic!("must wait for the outstanding catalog reply");
-        });
-        assert!(files.closing_editor.is_some());
-        slot.receive(
-            id,
-            Reply::Ok(
-                serde_json::to_value(wire::CatalogPage {
-                    epoch,
-                    entries: Vec::new(),
-                    next: None,
-                })
-                .unwrap(),
-            ),
-        );
-        files.advance_editor_slot(Some(attachment), slot.take_result(), |command| {
-            assert!(matches!(&command, EditorCommand::Close(_)));
-            slot.submit(command)
-        });
-        assert!(files.active_drafts.is_none());
-        assert!(files.visible_drafts().unwrap().page.is_some());
-        assert!(files.closing_editor.is_some());
-        assert!(matches!(slot.take_request(), Some(Message::Request { .. })));
     }
 
     #[test]
@@ -2730,68 +2524,5 @@ mod tests {
             &FilePath::Utf8("selected/note.txt".into()),
             FileEntryKind::File
         ));
-    }
-
-    #[test]
-    fn recovered_draft_actions_and_pages_require_the_current_observation() {
-        let epoch = EpochId::new("catalog-first").unwrap();
-        let mut session = FilesSession {
-            epoch: Some(epoch.clone()),
-            browser: Some(Arc::new(FilesSnapshot::default())),
-            ..FilesSession::default()
-        };
-        let buffer = TextBufferId::new([1; 16]).unwrap();
-        let clean = TextBufferId::new([2; 16]).unwrap();
-        let path = FilePath::Utf8("missing.txt".into());
-        let page_result = |request: &DraftPageRequest| EditorResult {
-            command: EditorCommand::List(request.list.clone()),
-            outcome: Ok(EditorValue::Catalog(wire::CatalogPage {
-                epoch: request.list.epoch.clone(),
-                entries: vec![
-                    wire::CatalogEntry {
-                        buffer,
-                        path: path.clone(),
-                        disk_observation: wire::DiskObservation::Missing,
-                        dirty: true,
-                        conflicted: false,
-                        pending_save: false,
-                    },
-                    wire::CatalogEntry {
-                        buffer: clean,
-                        path: FilePath::Utf8("clean.txt".into()),
-                        disk_observation: wire::DiskObservation::Present,
-                        dirty: false,
-                        conflicted: false,
-                        pending_save: false,
-                    },
-                ],
-                next: None,
-            })),
-        };
-
-        session.load_drafts(None);
-        let first = session.queued_drafts.take().unwrap();
-        session.load_drafts(None);
-        let second = session.queued_drafts.take().unwrap();
-        session.receive_drafts(&first, Some(page_result(&first)));
-        assert!(session.visible_drafts().unwrap().pending);
-        session.receive_drafts(&second, Some(page_result(&second)));
-        let shown = session.visible_drafts().unwrap();
-        assert_eq!(draft_path(shown, second.revision, buffer), Some(&path));
-        assert_eq!(draft_path(shown, first.revision, buffer), None);
-        assert_eq!(draft_path(shown, second.revision, clean), None);
-
-        session.load_drafts(None);
-        let retired_epoch = session.queued_drafts.take().unwrap();
-        session.epoch = Some(EpochId::new("catalog-second").unwrap());
-        session.receive_drafts(&retired_epoch, Some(page_result(&retired_epoch)));
-        assert!(session.visible_drafts().unwrap().pending);
-        session.load_drafts(None);
-        let latest = session.queued_drafts.take().unwrap();
-        session.receive_drafts(&latest, Some(page_result(&latest)));
-        assert_eq!(
-            draft_path(session.visible_drafts().unwrap(), latest.revision, buffer),
-            Some(&path)
-        );
     }
 }

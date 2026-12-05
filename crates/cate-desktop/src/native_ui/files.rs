@@ -6,14 +6,12 @@ use super::{
 };
 use cate_client::WorkspaceSearchId;
 use cate_desktop::is_pdf_path;
-use cate_model::TextBufferId;
 use cate_protocol::file_rpc::{
     CreateEntryRequest, FileEntry, FileEntryKind, FileListPage, FilePath, MAX_DIRECTORY_ENTRIES,
     MoveEntryRequest, RemoveEntryRequest, RenameEntryRequest,
     search::{
         ContentMatch, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Search, SearchMatch, SearchMode,
     },
-    text::{CatalogEntry, CatalogPage, DiskObservation},
 };
 use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EntityId, ExternalPaths,
@@ -205,7 +203,6 @@ pub(super) struct FilesSnapshot {
     pub export_error: Option<String>,
     pub pdf_preview_available: bool,
     pub search: Option<FilesSearchSnapshot>,
-    pub drafts: Option<DraftsSnapshot>,
     pub content_search_allowed: bool,
     /// Expanded tree folders below the root, each with its parent folder.
     /// The runtime lists one folder at a time: `directory` is the live,
@@ -232,7 +229,6 @@ impl Default for FilesSnapshot {
             export_error: None,
             pdf_preview_available: false,
             search: None,
-            drafts: None,
             content_search_allowed: false,
             expanded: BTreeMap::new(),
             cached: BTreeMap::new(),
@@ -247,7 +243,6 @@ impl FilesSnapshot {
             && !self.listing_pending
             && &self.directory == parent
             && self.search.is_none()
-            && self.drafts.is_none()
             && self
                 .page
                 .as_ref()
@@ -349,7 +344,6 @@ impl FilesSnapshot {
             && !self.listing_pending
             && !self.export_pending
             && self.search.is_none()
-            && self.drafts.is_none()
     }
 }
 
@@ -451,14 +445,6 @@ pub(super) enum FilesAction {
         search: WorkspaceSearchId,
         index: usize,
     },
-    ShowDrafts,
-    HideDrafts,
-    RefreshDrafts(u64),
-    NextDraftPage(u64),
-    OpenDraft {
-        revision: u64,
-        buffer: TextBufferId,
-    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -476,18 +462,6 @@ impl CreateKind {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct DraftsSnapshot {
-    pub revision: u64,
-    pub page: Option<CatalogPage>,
-    pub pending: bool,
-    pub error: Option<String>,
-}
-
-pub(super) fn is_recoverable(entry: &CatalogEntry) -> bool {
-    entry.dirty || entry.conflicted || entry.pending_save
-}
-
 pub(super) struct FilesPane {
     snapshot: Arc<FilesSnapshot>,
     query: Option<Entity<InputState>>,
@@ -503,7 +477,9 @@ pub(super) struct FilesPane {
     open_terminal: Option<OpenTerminal>,
     /// A PDF clicked in a folder that is not listed live yet.
     pending_pdf: Option<(FilePath, FilePath)>,
-    mode: SearchMode,
+    /// The panel's sidebar view: the explorer filters names, Search
+    /// searches contents.
+    view: FilesView,
     /// Content search toggles (legacy Match Case, Whole Word, Regex).
     options: SearchOptions,
     on_action: Box<dyn Fn(FilesAction)>,
@@ -697,7 +673,7 @@ impl EntryQueue {
     fn step(&mut self, snapshot: &FilesSnapshot) -> Option<QueueStep> {
         loop {
             let (front, _) = self.entries.front()?;
-            if snapshot.search.is_some() || snapshot.drafts.is_some() {
+            if snapshot.search.is_some() {
                 *self = Self::default();
                 return None;
             }
@@ -892,11 +868,6 @@ struct EntryPrompt {
 
 impl FilesPane {
     pub fn new(snapshot: Arc<FilesSnapshot>, on_action: impl Fn(FilesAction) + 'static) -> Self {
-        let mode = if snapshot.content_search_allowed {
-            SearchMode::Content
-        } else {
-            SearchMode::Path
-        };
         Self {
             snapshot,
             query: None,
@@ -908,7 +879,7 @@ impl FilesPane {
             root_menu: None,
             open_terminal: None,
             pending_pdf: None,
-            mode,
+            view: FilesView::Explorer,
             options: SearchOptions::default(),
             on_action: Box::new(on_action),
             tree_focus: None,
@@ -927,7 +898,6 @@ impl FilesPane {
         }
     }
 
-    /// Find in Files (legacy `toggleSearch`): focuses the search field.
     pub fn on_open_terminal(&mut self, open: impl Fn(&mut Window, &mut App) + 'static) {
         self.open_terminal = Some(Box::new(open));
     }
@@ -939,9 +909,35 @@ impl FilesPane {
         self.open_on_canvas = Some(Box::new(open));
     }
 
+    /// Find in Files (legacy `toggleSearch`): shows Search and focuses its
+    /// field.
     pub fn focus_search(&mut self, cx: &mut Context<Self>) {
+        self.set_view(FilesView::Search, cx);
         self.focus_search = true;
         cx.notify();
+    }
+
+    /// Switches between the explorer and Search, as the panel's sidebar
+    /// toggles do; the shown search ends with the view.
+    pub fn set_view(&mut self, view: FilesView, cx: &mut Context<Self>) {
+        if self.view == view {
+            return;
+        }
+        self.view = view;
+        self.query = None;
+        self._query_events = None;
+        self.query_error = None;
+        if self.snapshot.search.is_some() {
+            (self.on_action)(FilesAction::CancelSearch);
+        }
+        cx.notify();
+    }
+
+    fn mode(&self) -> SearchMode {
+        match self.view {
+            FilesView::Explorer => SearchMode::Path,
+            FilesView::Search => SearchMode::Content,
+        }
     }
 
     pub fn update_snapshot(&mut self, snapshot: Arc<FilesSnapshot>, cx: &mut Context<Self>) {
@@ -957,18 +953,15 @@ impl FilesPane {
                 self.entry_prompt = None;
             }
             if self.menu.as_ref().is_some_and(|menu| {
-                snapshot.search.is_some()
-                    || snapshot.drafts.is_some()
-                    || !snapshot.is_expanded(&menu.parent)
+                snapshot.search.is_some() || !snapshot.is_expanded(&menu.parent)
             }) {
                 self.menu = None;
             }
-            if snapshot.search.is_some() || snapshot.drafts.is_some() {
+            if snapshot.search.is_some() {
                 self.root_menu = None;
             }
             if self.delete_prompt.as_ref().is_some_and(|prompt| {
                 snapshot.search.is_some()
-                    || snapshot.drafts.is_some()
                     || prompt
                         .targets
                         .iter()
@@ -1200,15 +1193,25 @@ impl FilesPane {
             })
     }
 
+    /// Searches as the query changes; an emptied query ends the search.
     fn search(&mut self, cx: &mut Context<Self>) {
-        if self.mode == SearchMode::Content && !self.snapshot.content_search_allowed {
+        let mode = self.mode();
+        if mode == SearchMode::Content && !self.snapshot.content_search_allowed {
             return;
         }
         let Some(query) = &self.query else {
             return;
         };
         let query = query.read(cx).value().to_string();
-        match search_request(query, self.mode, &self.snapshot.directory) {
+        if query.is_empty() {
+            self.query_error = None;
+            if self.snapshot.search.is_some() {
+                (self.on_action)(FilesAction::CancelSearch);
+            }
+            cx.notify();
+            return;
+        }
+        match search_request(query, mode, &self.snapshot.directory) {
             Ok(mut search) => {
                 if search.mode == SearchMode::Content {
                     self.options.apply(&mut search);
@@ -1220,22 +1223,6 @@ impl FilesPane {
                 self.query_error = Some(error);
                 (self.on_action)(FilesAction::CancelSearch);
             }
-        }
-        cx.notify();
-    }
-
-    fn select_mode(&mut self, mode: SearchMode, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode == mode || mode == SearchMode::Content && !self.snapshot.content_search_allowed
-        {
-            return;
-        }
-        self.mode = mode;
-        self.query_error = None;
-        (self.on_action)(FilesAction::CancelSearch);
-        if let Some(query) = &self.query {
-            query.update(cx, |input, cx| {
-                input.set_placeholder(search_label(mode), window, cx)
-            });
         }
         cx.notify();
     }
@@ -1263,23 +1250,55 @@ impl FilesPane {
         }
     }
 
-    fn status(&self) -> Option<&str> {
+    /// Like legacy's explorer: a failed action's message, the folder's
+    /// load failure with Retry, "Loading files" or "No files found".
+    fn status(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let snapshot = &self.snapshot;
+        let theme = cx.theme();
         let root = FilePath::Utf8(".".into());
         let root_page = snapshot.folder_page(&root);
+        let note =
+            |text: String, color| div().px_4().py_2().text_sm().text_color(color).child(text);
         if let Some(error) = snapshot
             .entry_error
             .as_ref()
             .or(snapshot.export_error.as_ref())
-            .or(snapshot.listing_error.as_ref())
         {
-            Some(error.as_str())
-        } else if snapshot.export_pending {
-            Some("Preparing a local copy…")
+            Some(
+                note(error.clone(), theme.danger)
+                    .id("workspace-files-error")
+                    .role(gpui_kit::Role::Alert)
+                    .into_any_element(),
+            )
+        } else if let Some(error) = &snapshot.listing_error {
+            Some(
+                div()
+                    .id("workspace-files-load-error")
+                    .role(gpui_kit::Role::Alert)
+                    .px_4()
+                    .py_2()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        div()
+                            .text_color(theme.foreground)
+                            .child("Could not load files"),
+                    )
+                    .child(error.clone())
+                    .child(
+                        Button::new("workspace-files-retry")
+                            .small()
+                            .label("Retry")
+                            .on_click(cx.listener(|view, _, _, _| {
+                                (view.on_action)(FilesAction::Refresh);
+                            })),
+                    )
+                    .into_any_element(),
+            )
         } else if root_page.is_none() && snapshot.listing_pending {
-            Some("Loading files…")
+            Some(note("Loading files".into(), theme.muted_foreground).into_any_element())
         } else if root_page.is_none_or(|page| page.entries.is_empty()) {
-            Some("This folder is empty")
+            Some(note("No files found".into(), theme.muted_foreground).into_any_element())
         } else {
             None
         }
@@ -1303,7 +1322,6 @@ impl FilesPane {
         }
         let rows = tree.into_iter().map(|(_, row)| row);
         let directory = &self.snapshot.directory;
-        let muted = cx.theme().muted_foreground;
         let live_page = self
             .snapshot
             .page
@@ -1438,63 +1456,31 @@ impl FilesPane {
             .when_some(self.delete_prompt.as_ref(), |view, prompt| {
                 view.child(self.delete_form(prompt, cx))
             })
-            .when_some(self.status(), |view, status| {
-                view.child(
-                    div()
-                        .id("workspace-files-status")
-                        .role(gpui_kit::Role::Label)
-                        .aria_label("Files status")
-                        .aria_value(status.to_owned())
-                        .px_4()
-                        .py_2()
-                        .text_sm()
-                        .text_color(muted)
-                        .child(status.to_owned()),
-                )
-            })
+            .children(self.status(cx))
             .child(listing)
             .child(bar)
     }
 
-    /// The live folder's page and its Next Page control. The runtime lists
-    /// a large folder a page at a time; the control stays in the bottom bar
-    /// so it is reachable without scrolling to the folder's last row.
+    /// The runtime lists a large folder a page at a time: Next Page loads
+    /// the live folder's next page.
     fn pager(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let muted = cx.theme().muted_foreground;
-        let live_page = self.snapshot.page.as_ref().filter(|page| {
-            (!page.complete || page.page > 1) && self.snapshot.is_expanded(&self.snapshot.directory)
-        })?;
-        let label = format!("Page {}", live_page.page);
+        let live_page =
+            self.snapshot.page.as_ref().filter(|page| {
+                !page.complete && self.snapshot.is_expanded(&self.snapshot.directory)
+            })?;
         let (listing, number) = (live_page.listing, live_page.page);
         Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .id("workspace-files-page-number")
-                        .role(gpui_kit::Role::Label)
-                        .aria_value(label.clone())
-                        .text_sm()
-                        .text_color(muted)
-                        .child(label),
-                )
-                .when(!live_page.complete, |row| {
-                    row.child(
-                        Button::new(format!("workspace-files-next-page-{listing}-{number}"))
-                            .ghost()
-                            .small()
-                            .label("Next Page")
-                            .disabled(self.snapshot.listing_pending)
-                            .on_click(cx.listener(move |view, _, _, _| {
-                                (view.on_action)(FilesAction::NextPage {
-                                    listing,
-                                    page: number,
-                                });
-                            })),
-                    )
-                })
+            Button::new(format!("workspace-files-next-page-{listing}-{number}"))
+                .ghost()
+                .small()
+                .label("Next Page")
+                .disabled(self.snapshot.listing_pending)
+                .on_click(cx.listener(move |view, _, _, _| {
+                    (view.on_action)(FilesAction::NextPage {
+                        listing,
+                        page: number,
+                    });
+                }))
                 .into_any_element(),
         )
     }
@@ -2213,7 +2199,7 @@ impl FilesPane {
     }
 
     fn open_root_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.snapshot.search.is_some() || self.snapshot.drafts.is_some() {
+        if self.snapshot.search.is_some() {
             return;
         }
         cx.stop_propagation();
@@ -2679,141 +2665,12 @@ impl FilesPane {
                     .children(rows),
             )
     }
-
-    fn drafts(&self, drafts: &DraftsSnapshot, cx: &Context<Self>) -> Div {
-        let theme = cx.theme();
-        let revision = drafts.revision;
-        let page = drafts.page.as_ref();
-        let rows: Vec<_> = page
-            .into_iter()
-            .flat_map(|page| &page.entries)
-            .filter(|entry| is_recoverable(entry))
-            .map(|entry| {
-                let buffer = entry.buffer;
-                let label = format!("Open Draft: {}", file_path_label(&entry.path));
-                let status = if entry.pending_save {
-                    "Save needs review"
-                } else if entry.disk_observation == DiskObservation::Missing {
-                    "Source file missing"
-                } else if entry.conflicted {
-                    "Disk conflict"
-                } else {
-                    "Unsaved changes"
-                };
-                let row = div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().min_w_0().text_ellipsis_middle().child(label.clone()))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(status),
-                    );
-                Button::new(format!("workspace-open-draft-{revision}-{buffer:?}"))
-                    .w_full()
-                    .accessibility_label(label)
-                    .child(row)
-                    .on_click(cx.listener(move |view, _, _, _| {
-                        (view.on_action)(FilesAction::OpenDraft { revision, buffer });
-                    }))
-            })
-            .collect();
-        let status = drafts.error.as_deref().or({
-            if drafts.pending {
-                Some("Loading recovered drafts…")
-            } else if rows.is_empty() {
-                Some("No recovered drafts on this page.")
-            } else {
-                None
-            }
-        });
-        div()
-            .size_full()
-            .min_h_0()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        Button::new("workspace-dismiss-drafts")
-                            .label("Back to Files")
-                            .on_click(cx.listener(|view, _, _, _| {
-                                (view.on_action)(FilesAction::HideDrafts);
-                            })),
-                    )
-                    .child(div().flex_1().child("Recovered Drafts"))
-                    .child(
-                        Button::new("workspace-refresh-drafts")
-                            .label("Refresh Drafts")
-                            .disabled(drafts.pending)
-                            .on_click(cx.listener(move |view, _, _, _| {
-                                (view.on_action)(FilesAction::RefreshDrafts(revision));
-                            })),
-                    )
-                    .when(page.is_some_and(|page| page.next.is_some()), |bar| {
-                        bar.child(
-                            Button::new("workspace-next-draft-page")
-                                .label("Next Draft Page")
-                                .on_click(cx.listener(move |view, _, _, _| {
-                                    (view.on_action)(FilesAction::NextDraftPage(revision));
-                                })),
-                        )
-                    }),
-            )
-            .when_some(status, |view, status| {
-                view.child(
-                    div()
-                        .px_4()
-                        .py_2()
-                        .text_sm()
-                        .text_color(if drafts.error.is_some() {
-                            theme.danger
-                        } else {
-                            theme.muted_foreground
-                        })
-                        .child(status.to_owned()),
-                )
-            })
-            .child(
-                div()
-                    .id("workspace-draft-rows")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_4()
-                    .py_2()
-                    .children(rows),
-            )
-    }
 }
 
 impl Render for FilesPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(drafts) = self.snapshot.drafts.as_ref() {
-            return self.drafts(drafts, cx);
-        }
-        if self.query.is_none()
-            && let Some(search) = &self.snapshot.search
-        {
-            // A restored search shows its mode and query.
-            self.mode = search.mode;
-        }
-        let label = search_label(self.mode);
+        let mode = self.mode();
+        let label = search_label(mode);
         let restored = self
             .snapshot
             .search
@@ -2826,10 +2683,10 @@ impl Render for FilesPane {
                     .placeholder(label)
                     .default_value(restored)
             });
-            self._query_events = Some(cx.subscribe(&input, |view, _, event, cx| match event {
-                InputEvent::PressEnter { .. } => view.search(cx),
-                InputEvent::Change if view.query_error.take().is_some() => cx.notify(),
-                _ => {}
+            self._query_events = Some(cx.subscribe(&input, |view, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.search(cx);
+                }
             }));
             input
         });
@@ -2839,7 +2696,7 @@ impl Render for FilesPane {
         let input = Input::new(query)
             .id("workspace-search-query")
             .aria_label(label)
-            .readonly(self.mode == SearchMode::Content && !self.snapshot.content_search_allowed);
+            .readonly(mode == SearchMode::Content && !self.snapshot.content_search_allowed);
         let theme = cx.theme();
         let (background, foreground, border, danger) = (
             theme.background,
@@ -2868,24 +2725,7 @@ impl Render for FilesPane {
                     .border_b_1()
                     .border_color(border)
                     .child(div().w_full().min_w_0().child(input))
-                    .child(
-                        Button::new("workspace-search-name")
-                            .label("Names")
-                            .selected(self.mode == SearchMode::Path)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.select_mode(SearchMode::Path, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("workspace-search-content")
-                            .label("Contents")
-                            .selected(self.mode == SearchMode::Content)
-                            .disabled(!self.snapshot.content_search_allowed)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.select_mode(SearchMode::Content, window, cx);
-                            })),
-                    )
-                    .when(self.mode == SearchMode::Content, |bar| {
+                    .when(mode == SearchMode::Content, |bar| {
                         bar.children(SearchOption::ALL.map(|option| {
                             Button::new(option.id())
                                 .label(option.label())
@@ -2903,52 +2743,45 @@ impl Render for FilesPane {
                                 }))
                         }))
                     })
-                    .child(
-                        Button::new("workspace-search-submit")
-                            .label("Search")
-                            .disabled(
-                                self.mode == SearchMode::Content
-                                    && !self.snapshot.content_search_allowed,
-                            )
-                            .on_click(cx.listener(|view, _, _, cx| view.search(cx))),
-                    )
-                    .child(
-                        Button::new("workspace-show-drafts")
-                            .label("Recovered Drafts")
-                            .on_click(cx.listener(|view, _, _, _| {
-                                (view.on_action)(FilesAction::ShowDrafts);
-                            })),
-                    )
-                    .when_some(self.snapshot.search.as_ref(), |bar, search| {
+                    .when(self.snapshot.search.is_some(), |bar| {
                         bar.child(
-                            Button::new("workspace-search-dismiss")
-                                .label(if search.pending {
-                                    "Cancel Search"
-                                } else {
-                                    "Back to Files"
-                                })
-                                .on_click(cx.listener(|view, _, _, cx| {
+                            design::icon_button(
+                                "workspace-search-clear",
+                                Glyph::Close,
+                                "Clear search",
+                            )
+                            .on_click(cx.listener(
+                                |view, _, window, cx| {
                                     view.query_error = None;
+                                    if let Some(query) = &view.query {
+                                        query.update(cx, |input, cx| {
+                                            input.set_value("", window, cx)
+                                        });
+                                    }
                                     (view.on_action)(FilesAction::CancelSearch);
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         )
                     }),
             )
-            .when(!self.snapshot.content_search_allowed, |view| {
-                let note = "Trust this workspace to search file contents.";
-                view.child(
-                    div()
-                        .id("workspace-search-trust")
-                        .role(gpui_kit::Role::Label)
-                        .aria_value(note)
-                        .px_4()
-                        .py_2()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(note),
-                )
-            })
+            .when(
+                mode == SearchMode::Content && !self.snapshot.content_search_allowed,
+                |view| {
+                    let note = "Trust this workspace to search file contents.";
+                    view.child(
+                        div()
+                            .id("workspace-search-trust")
+                            .role(gpui_kit::Role::Label)
+                            .aria_value(note)
+                            .px_4()
+                            .py_2()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(note),
+                    )
+                },
+            )
             .when_some(self.query_error, |view, error| {
                 view.child(
                     div()
@@ -3159,9 +2992,17 @@ impl SearchOptions {
 
 fn search_label(mode: SearchMode) -> &'static str {
     match mode {
-        SearchMode::Path => "Search file names",
-        SearchMode::Content => "Search file contents",
+        SearchMode::Path => "Filter files",
+        SearchMode::Content => "Search",
     }
+}
+
+/// An editor panel's Files sidebar view (legacy `sidebar.view`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum FilesView {
+    #[default]
+    Explorer,
+    Search,
 }
 
 /// The lexical parent folder of a runtime path, or the root marker.
@@ -3787,19 +3628,5 @@ mod tests {
         assert_eq!(request.mode, SearchMode::Path);
         assert_eq!(request.scope, Some(scope));
         assert_eq!(request.query, "notes");
-    }
-
-    #[test]
-    fn restricted_files_open_with_names_search() {
-        let restricted = FilesPane::new(Arc::new(FilesSnapshot::default()), |_| {});
-        assert_eq!(restricted.mode, SearchMode::Path);
-        let trusted = FilesPane::new(
-            Arc::new(FilesSnapshot {
-                content_search_allowed: true,
-                ..FilesSnapshot::default()
-            }),
-            |_| {},
-        );
-        assert_eq!(trusted.mode, SearchMode::Content);
     }
 }
