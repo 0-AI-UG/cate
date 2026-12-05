@@ -100,15 +100,7 @@ fn malformed_commands_exit_with_usage_before_caller_admission() {
 
 #[test]
 #[ignore = "gap: cli-browser-grouped-tab-handle"]
-fn native_browser_tab_group_accepts_short_handles() {
-    let direct = cate(&["browser", "select-tab", "2"]);
-    assert_eq!(direct.status.code(), Some(3));
-    assert!(stderr(&direct).contains("CATE_SOCKET"));
-
-    let grouped = cate(&["browser", "tab", "select", "t2"]);
-    assert_eq!(grouped.status.code(), Some(3), "{}", stderr(&grouped));
-    assert!(stderr(&grouped).contains("CATE_SOCKET"));
-
+fn native_browser_tab_group_rejects_bare_numeric_handles() {
     let invalid = cate(&["browser", "tab", "select", "2"]);
     assert_eq!(invalid.status.code(), Some(2), "{}", stderr(&invalid));
     assert!(stderr(&invalid).contains("tab handles look like t2"));
@@ -221,24 +213,6 @@ fn native_browser_click_accepts_role_and_name_without_an_element_id() {
         assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
         assert!(stderr(&output).contains("CATE_SOCKET"));
     }
-}
-
-#[test]
-fn native_browser_select_and_upload_admit_omitted_element_ids() {
-    let rejected: Vec<_> = [
-        &["browser", "select", "--name", "Country", "de", "fr"][..],
-        &["browser", "upload", "a.pdf"][..],
-        &["browser", "upload", "7", "a.pdf"][..],
-    ]
-    .into_iter()
-    .filter_map(|arguments| {
-        let output = cate(arguments);
-        let diagnostic = stderr(&output);
-        (output.status.code() != Some(3) || !diagnostic.contains("CATE_SOCKET"))
-            .then_some((arguments, diagnostic))
-    })
-    .collect();
-    assert!(rejected.is_empty(), "{rejected:?}");
 }
 
 #[test]
@@ -867,9 +841,9 @@ mod caller {
 
     fn browser_page_output(
         fixture: &Endpoint,
-        command: &str,
+        arguments: &[&str],
         action: cate_protocol::browser_data_rpc::PageAction,
-        result: cate_protocol::browser_data_rpc::PageResult,
+        result: Option<cate_protocol::browser_data_rpc::PageResult>,
     ) -> Output {
         use cate_model::{EpochId, PanelKind};
         use cate_protocol::{
@@ -899,12 +873,12 @@ mod caller {
                 source: TargetSource::Unique,
                 tab: 4,
                 navigation: 9,
-                result: Some(result),
+                result,
             },
         };
         exchange_in_fixture::<BrowserDrive>(
             fixture,
-            &["browser", command],
+            arguments,
             &[],
             None,
             &BrowserDriveRequest {
@@ -915,17 +889,134 @@ mod caller {
         )
     }
 
+    #[test]
+    fn native_browser_tab_group_dispatches_prefixed_handles() {
+        use cate_model::{BrowserTab, EpochId, PanelKind};
+        use cate_protocol::{
+            external_api::{
+                ApiPanel, BrowserEdit, BrowserEditAction, BrowserEditOutcome, BrowserEditReply,
+                BrowserEditRequest, TargetSource,
+            },
+            presence_rpc::PresenceCursor,
+            terminal_rpc::SessionId,
+        };
+
+        let epoch = EpochId::new("cli-browser-tab").unwrap();
+        let request = BrowserEditRequest {
+            target: None,
+            action: BrowserEditAction::SelectTab { tab: 2 },
+        };
+        let reply = BrowserEditReply {
+            caller: SessionId {
+                epoch: epoch.clone(),
+                panel: PanelId::new("own-terminal").unwrap(),
+                generation: 1,
+            },
+            sequence: 11,
+            focus: PresenceCursor { epoch, revision: 1 },
+            outcome: BrowserEditOutcome::Applied {
+                panel: ApiPanel {
+                    id: PanelId::new("browser-panel").unwrap(),
+                    kind: PanelKind::Browser,
+                    title: "Example".into(),
+                },
+                source: TargetSource::Unique,
+                tab: 2,
+                active_tab: 2,
+                tabs: vec![BrowserTab {
+                    id: 2,
+                    url: "https://example.test/".into(),
+                    navigation: 9,
+                    pinned: false,
+                    title: None,
+                }],
+            },
+        };
+        for arguments in [
+            &["browser", "tab", "select", "t2"][..],
+            &["browser", "select-tab", "2"],
+        ] {
+            let output =
+                exchange::<BrowserEdit>(arguments, &request, BrowserEdit::reply(&reply).unwrap());
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert!(output.stderr.is_empty());
+            assert!(stdout(&output).contains("t2\thttps://example.test/\t"));
+        }
+    }
+
+    #[test]
+    fn native_browser_select_and_upload_admit_omitted_element_ids() {
+        use cate_protocol::browser_data_rpc::{PageAction, PageLocator, PageTarget};
+
+        let select = Endpoint::new();
+        let upload = Endpoint::new();
+        let upload_targeted = Endpoint::new();
+        let pdf = |fixture: &Endpoint| {
+            fixture
+                .0
+                .canonicalize()
+                .unwrap()
+                .join("a.pdf")
+                .into_os_string()
+                .into_string()
+                .unwrap()
+        };
+        let cases = [
+            (
+                &select,
+                &["browser", "select", "--name", "Country", "de", "fr"][..],
+                PageAction::Select {
+                    target: PageTarget::Locator {
+                        locator: PageLocator {
+                            role: None,
+                            name: Some("Country".into()),
+                            exact: false,
+                        },
+                    },
+                    values: vec!["de".into(), "fr".into()],
+                },
+            ),
+            (
+                &upload,
+                &["browser", "upload", "a.pdf"],
+                PageAction::Upload {
+                    target: None,
+                    files: vec![pdf(&upload)],
+                    drop: false,
+                },
+            ),
+            (
+                &upload_targeted,
+                &["browser", "upload", "7", "a.pdf"],
+                PageAction::Upload {
+                    target: Some(PageTarget::Element { id: 7 }),
+                    files: vec![pdf(&upload_targeted)],
+                    drop: false,
+                },
+            ),
+        ];
+        for (fixture, arguments, action) in cases {
+            let output = browser_page_output(fixture, arguments, action, None);
+            assert!(
+                output.status.success(),
+                "{arguments:?}: {}",
+                stderr(&output)
+            );
+            assert!(output.stderr.is_empty());
+        }
+    }
+
     fn browser_snapshot_output(fixture: &Endpoint, text: String) -> Output {
         use cate_protocol::browser_data_rpc::{PageAction, PageResult};
 
         browser_page_output(
             fixture,
-            "snapshot",
+            &["browser", "snapshot"],
             PageAction::Snapshot {
                 element: None,
                 baseline: None,
             },
-            PageResult::Text { text },
+            Some(PageResult::Text { text }),
         )
     }
 
@@ -986,9 +1077,9 @@ mod caller {
         let fixture = Endpoint::new();
         let output = browser_page_output(
             &fixture,
-            "screenshot",
+            &["browser", "screenshot"],
             PageAction::Screenshot,
-            PageResult::image(PageImageFormat::Png, 1, 1, &png).unwrap(),
+            Some(PageResult::image(PageImageFormat::Png, 1, 1, &png).unwrap()),
         );
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(output.stderr.is_empty());
