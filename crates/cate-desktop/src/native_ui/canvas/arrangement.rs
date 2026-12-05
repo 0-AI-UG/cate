@@ -22,7 +22,7 @@ use crate::native_ui::{
     layout_session::CanvasArrangementRequest,
     worker::Request,
 };
-use cate_desktop::CanvasArrangement::{self, AutoLayout, StackColumn, StackRow, TidyGrid};
+use cate_desktop::CanvasArrangement::{self, AutoLayout};
 use cate_model::{CanvasRectChange, Point, node_minimum};
 use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Window, div, prelude::*, px};
 
@@ -38,7 +38,6 @@ impl WorkspaceCanvas {
             return;
         }
         self.arrangement_open = true;
-        self.arrangement_error = None;
         self.dock_state.menu_at = Some(at);
         self.terminal_focus = None;
         self.focus.focus(window, cx);
@@ -88,7 +87,6 @@ impl WorkspaceCanvas {
             return false;
         }
         self.arrangement_open = false;
-        self.arrangement_error = None;
         self.dock_state.menu_worktrees = false;
         cx.notify();
         true
@@ -228,65 +226,12 @@ impl WorkspaceCanvas {
                         },
                     )),
                 )
-                .child(separator())
                 .child(arrange(
                     "canvas-auto-layout",
-                    "Auto Layout",
+                    "Auto Layout Canvas",
                     "⇧⌘L",
                     AutoLayout,
                 ))
-                .child(arrange("canvas-stack-row", "Stack in Row", "", StackRow))
-                .child(arrange(
-                    "canvas-stack-column",
-                    "Stack in Column",
-                    "",
-                    StackColumn,
-                ))
-                .child(arrange("canvas-tidy-grid", "Tidy Grid", "⌘G", TidyGrid))
-                .child(
-                    row("canvas-arrange-select-all", "Select All Nodes", "", true).on_click(
-                        cx.listener(|view, _, _, cx| {
-                            cx.stop_propagation();
-                            view.selection = view
-                                .canvas()
-                                .map(|canvas| canvas.nodes.keys().cloned().collect())
-                                .unwrap_or_default();
-                            view.arrangement_error = None;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(separator())
-                .child(
-                    row(
-                        "canvas-snap-to-grid",
-                        "Snap to Grid",
-                        if self.snap_to_grid { "✓" } else { "" },
-                        true,
-                    )
-                    .aria_selected(self.snap_to_grid)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        cx.stop_propagation();
-                        view.layout_send_failed = view
-                            .requests
-                            .try_send(Request::ToggleCanvasSnapping)
-                            .is_err();
-                        cx.notify();
-                    })),
-                )
-                .when(self.selection.len() < 2, |menu| {
-                    menu.child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .text_color(muted)
-                            .child("Shift-click nodes to select a group."),
-                    )
-                })
-                .when_some(self.arrangement_error, |menu, error| {
-                    menu.child(div().px_2().py_1().text_xs().text_color(muted).child(error))
-                })
                 .into_any_element(),
         )
     }
@@ -330,9 +275,6 @@ impl WorkspaceCanvas {
             .viewport(window)
             .and_then(|viewport| viewport.arrange_nodes(&self.document, canvas, action, selection));
         let Some(plan) = plan else {
-            self.arrangement_error =
-                Some("The arrangement falls outside the canvas coordinate range.");
-            cx.notify();
             return;
         };
         let mut changes: Vec<_> = plan
@@ -355,23 +297,15 @@ impl WorkspaceCanvas {
             return;
         }
         changes.sort_unstable_by(|a, b| a.node.cmp(&b.node));
-        if self
-            .requests
-            .try_send(Request::ArrangeCanvas {
-                folder: self.folder.clone(),
-                request: Box::new(CanvasArrangementRequest {
-                    epoch,
-                    canvas: canvas_id,
-                    entire_canvas,
-                    changes,
-                }),
-            })
-            .is_ok()
-        {
-            self.close_arrangement_menu(cx);
-        } else {
-            self.arrangement_error = Some("Workspace busy. Try again.");
-            cx.notify();
-        }
+        let _ = self.requests.try_send(Request::ArrangeCanvas {
+            folder: self.folder.clone(),
+            request: Box::new(CanvasArrangementRequest {
+                epoch,
+                canvas: canvas_id,
+                entire_canvas,
+                changes,
+            }),
+        });
+        self.close_arrangement_menu(cx);
     }
 }

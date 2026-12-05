@@ -291,7 +291,6 @@ impl WorkspaceCanvas {
             self.select_node(Some(node.clone()));
         }
         self.arrangement_open = false;
-        self.arrangement_error = None;
         self.terminal_focus = None;
         self.focus.focus(window, cx);
         cx.stop_propagation();

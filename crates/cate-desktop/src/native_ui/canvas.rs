@@ -191,11 +191,9 @@ pub(super) struct WorkspaceCanvas {
     canvas: Option<CanvasId>,
     selection: BTreeSet<NodeId>,
     arrangement_open: bool,
-    arrangement_error: Option<&'static str>,
     focus: FocusHandle,
     origin: Point,
     zoom: f64,
-    zoom_edit: Option<zoom::ZoomEdit>,
     fitted: bool,
 }
 
@@ -321,11 +319,9 @@ impl WorkspaceCanvas {
             canvas: None,
             selection: BTreeSet::new(),
             arrangement_open: false,
-            arrangement_error: None,
             focus: cx.focus_handle().tab_stop(true),
             origin: Point { x: 0.0, y: 0.0 },
             zoom: 1.0,
-            zoom_edit: None,
             fitted: false,
         };
         view.reconcile_selection();
@@ -492,8 +488,6 @@ impl WorkspaceCanvas {
             self.node_drag = None;
             self.selection.clear();
             self.arrangement_open = false;
-            self.arrangement_error = None;
-            self.zoom_edit = None;
             self.terminal_focus = None;
             self.terminal_keys.observe(None);
             self.terminal_ime.observe(None);
@@ -1514,7 +1508,6 @@ impl WorkspaceCanvas {
                 view.selection.clear();
                 let menu_closed = view.arrangement_open;
                 view.arrangement_open = false;
-                view.arrangement_error = None;
                 // A terminal selection stays, as xterm's did, so Copy still
                 // takes it once the user comes back to the node.
                 if selection_changed || menu_closed {
@@ -1759,7 +1752,6 @@ impl WorkspaceCanvas {
         scene = scene.children(self.render_relation_drop(cx));
         scene = scene.children(self.render_node_menu(cx));
         scene = scene.children(self.render_terminal_caption(cx));
-        scene = scene.children(self.render_zoom_edit(cx));
         scene = scene.when(self.terminal_link_failed, |view| {
             view.child(
                 div()
@@ -1782,9 +1774,6 @@ impl WorkspaceCanvas {
             })
             .flatten();
         self.publish_presence(viewed, focused);
-        if canvas.nodes.is_empty() {
-            scene = scene.child(div().p_4().child("This canvas is empty."));
-        }
         div()
             .flex_1()
             .flex()

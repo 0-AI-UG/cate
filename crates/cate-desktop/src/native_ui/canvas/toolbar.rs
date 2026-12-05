@@ -177,33 +177,10 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut out = vec![
+        vec![
             self.render_toolbar(window, cx),
             self.render_zoom_card(window, cx),
-        ];
-        if self.layout_send_failed {
-            out.push(
-                div()
-                    .absolute()
-                    .top_2()
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_xs()
-                            .bg(cx.cate().app.surface[1])
-                            .text_color(cx.cate().app.text_secondary)
-                            .child("Workspace busy. Try again."),
-                    )
-                    .into_any_element(),
-            );
-        }
-        out
+        ]
     }
 
     /// Legacy `bar-outline`: a faint outline at 60% of the subtle border and
@@ -835,12 +812,7 @@ impl WorkspaceCanvas {
             .items_center()
             .justify_between()
             .child(zoom_out)
-            .child(
-                self.zoom_button(cx)
-                    .ghost()
-                    .small()
-                    .text_color(theme.text_muted),
-            )
+            .child(self.zoom_button(cx))
             .child(zoom_in)
             .child(
                 div()
