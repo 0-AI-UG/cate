@@ -222,17 +222,21 @@ in Git history and the sibling checkout.
 - The Repository overlay (sidebar button, Command-Shift-G, palette) has
   Source Control and Pull Requests tabs over the canvas. Pull Requests
   holds the pull request checkout by URL.
-- Repository Source Control shows Changes, Staged, Working Tree, history and
-  branch comparisons in a virtualized diff viewer, with Ignore Whitespace,
-  Full File Context and image comparisons.
+- Repository Source Control shows Changes, Staged, Working Tree, the latest
+  30 commits and branch comparisons in a virtualized diff viewer. Like
+  Electron, the diff header has Collapse all and a Display menu (Split
+  diff, Word differences, Wrap lines, Ignore whitespace, Full file
+  context), with image comparisons.
 - Stage, Unstage (per file, all files and paired renames) and confirmed
   Discard. Commits run hooks and can sign with SSH, OpenPGP or X.509 keys
   from host-private files.
-- Branch create, switch, track, delete and merged cleanup. Stash, Fetch,
-  fast-forward Pull, Push and fast-forward Merge.
-- Worktrees: inventory, adoption, managed creation, archive with Verify
-  Archive and restore, Open Terminal, PR checkout from a GitHub link, Merge
-  into Primary and Update from Primary. Colors follow legacy
+- Branch create, switch, track, delete and merged cleanup. Fetch,
+  fast-forward Pull and Push. The commit card has Electron's Stash changes
+  and Pop latest stash icon buttons.
+- Worktrees is Electron's read-only list: the primary checkout and each
+  ready linked checkout, tagged "changes" for the current scope. A row
+  click switches the Changes scope; a checkout Cate does not own yet is
+  adopted first. PR checkout from a GitHub link. Colors follow legacy
   `pickWorktreeColor`, with green reserved for the primary.
 - Review shows authenticated agent edits from all seven providers per
   terminal source, grouped by conversation, commit and PR, with live
@@ -545,14 +549,14 @@ in Git history and the sibling checkout.
 - The Repository Pull Requests list (legacy `PullRequestsOverview`: GitHub
   authored and review-requested pull requests, search, sort, filters and
   sign-in). Only the checkout by URL exists.
-- More Git mutations in the Repository overlay, descriptor-bound Git
-  metadata access, archive retention expiry, and a panel-close and draft
-  policy for worktree removal.
+- More Git mutations in the Repository overlay and descriptor-bound Git
+  metadata access. Electron's worktree create, merge, update and remove
+  (`WorktreeToolbarMenu`, `CreateWorktreeForm`) have runtime RPCs but no
+  desktop control yet.
 - The rest of the legacy worktree toolbar menu (canvas lens, git and PR
   status, rename, recolor), worktree choice for new Files and Review
   panels, and worktree submenus on "+" menus. A bound Files panel does not
-  browse its checkout. A direct workspace has no primary row. Restoring an
-  archived worktree may pick a different color.
+  browse its checkout. A direct workspace has no primary row.
 - Live GitHub verification of PR link inspection.
 
 ### Agents and providers

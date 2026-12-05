@@ -4135,9 +4135,10 @@ GitHub credentials:
   content digests. Native events are shared among overlapping polls of one
   checkout; idle polls release watchers and a periodic check covers missed
   events.
-- Desktop Review selects managed or adopted checkouts from Worktrees. Working
-  Tree and Staged use that scope; Primary Checkout returns to the root
-  comparison. Switching scope retires queued rows, diffs and cursors.
+- Desktop Repository's Worktrees list selects the Changes scope: the primary
+  row returns to the root comparison and a linked row selects its managed or
+  adopted checkout, adopting an unowned one first. Working Tree and Staged use
+  that scope. Switching scope retires queued rows, diffs and cursors.
 - History pages and commit file lists work in linked checkouts through the
   verified registration. The history cursor binds HEAD and the shallow
   boundary. Selection uses immutable commit IDs and rejects actions from a
