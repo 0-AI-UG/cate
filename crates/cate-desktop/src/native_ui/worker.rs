@@ -1945,8 +1945,7 @@ impl Owner {
                     None => pending_file_mount = Some(pending),
                     Some(false) => {}
                     Some(true) => {
-                        if !matches!(repository.screen(), RepositoryScreen::Open(_))
-                            && !matches!(browser.screen(), BrowserScreen::Open(_))
+                        if !matches!(browser.screen(), BrowserScreen::Open(_))
                             && (canvas_files.is_some()
                                 || matches!(files.screen(), FilesScreen::Closed))
                             && let Ok(checkout) = super::terminal_file_link::canvas_file_source(
@@ -3614,15 +3613,8 @@ impl Owner {
                     folder: requested,
                     intent,
                 }) if folder == requested => match intent {
-                    RepositoryIntent::Open => {
-                        if let Some(client) = connection.client_mut()
-                            && files.close(client)
-                        {
-                            canvas_files = None;
-                            browser.close(client);
-                            repository.open();
-                        }
-                    }
+                    // An overlay over the canvas: the views under it stay.
+                    RepositoryIntent::Open => repository.open(),
                     RepositoryIntent::Close => repository.close(),
                     RepositoryIntent::Action(RepositoryAction::OpenWorkingFile(action)) => {
                         let Some(client) = connection.client_mut() else {
@@ -3703,7 +3695,6 @@ impl Owner {
                         .client_mut()
                         .filter(|client| admitted_epoch(client) == Some(&epoch))
                         && matches_canvas_editor(client, &panel, path.as_ref())
-                        && !matches!(repository.screen(), RepositoryScreen::Open(_))
                         && !matches!(browser.screen(), BrowserScreen::Open(_))
                         && (canvas_files.is_some() || matches!(files.screen(), FilesScreen::Closed))
                         && !canvas_files
@@ -3872,7 +3863,6 @@ impl Owner {
                                     && matches!(&parent, FilePath::Utf8(path) if path == DEFAULT_DROP_PARENT)
                                     && matches!(files.screen(), FilesScreen::Closed)
                                     && !matches!(browser.screen(), BrowserScreen::Open(_))
-                                    && !matches!(repository.screen(), RepositoryScreen::Open(_))
                                     && canvas
                                         .as_ref()
                                         .zip(published_document.as_ref())
