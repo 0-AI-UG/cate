@@ -3326,7 +3326,7 @@
         },
         {
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "path": "crates/cate-engine/tests/direct_runtime/tunnel.rs",
@@ -10593,7 +10593,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
-          "test": "a_native_invitation_preserves_both_addresses_and_exact_public_pins"
+          "test": "a_native_invitation_preserves_both_addresses_and_the_runtime_pin"
         },
         {
           "source": {
@@ -17453,7 +17453,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "source": {
@@ -17501,7 +17501,7 @@
             "column": 5
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "source": {
@@ -17509,7 +17509,7 @@
             "column": 5
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "source": {
@@ -17625,7 +17625,7 @@
         },
         {
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "path": "crates/cate-transport/src/direct/tests.rs",
@@ -20122,7 +20122,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "source": {
@@ -20130,7 +20130,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "source": {
@@ -20210,7 +20210,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "opening_a_new_invitation_after_expiry_does_not_approve_the_old_recipient"
+          "test": "an_expired_invitation_admits_nobody_after_a_replacement_opens"
         },
         {
           "source": {
@@ -20234,7 +20234,7 @@
             "column": 3
           },
           "path": "crates/cate-protocol/src/pairing/tests.rs",
-          "test": "proof_message_covers_scope_ports_pins_and_connection"
+          "test": "proof_message_covers_scope_ports_runtime_pin_and_connection"
         },
         {
           "source": {
@@ -20541,7 +20541,7 @@
         },
         {
           "path": "crates/cate-protocol/src/pairing/tests.rs",
-          "test": "proof_message_covers_scope_ports_pins_and_connection"
+          "test": "proof_message_covers_scope_ports_runtime_pin_and_connection"
         },
         {
           "path": "crates/cate-engine/tests/direct_runtime.rs",
@@ -21208,7 +21208,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "source": {
@@ -21216,7 +21216,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime.rs",
-          "test": "direct_invitation_proves_both_pins_and_the_current_connection_before_granting_workspace"
+          "test": "direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_connection"
         },
         {
           "source": {
@@ -21496,7 +21496,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/direct_runtime/phase2_join_contract.rs",
-          "test": "a_native_invitation_preserves_both_addresses_and_exact_public_pins"
+          "test": "a_native_invitation_preserves_both_addresses_and_the_runtime_pin"
         },
         {
           "source": {
@@ -41772,8 +41772,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
-          "test": "open_workspace_menu_request_keeps_the_current_workspace_visible",
-          "gap": "desktop-open-remote-picker-preserves-workspace"
+          "test": "open_workspace_menu_request_keeps_the_current_workspace_visible"
         },
         {
           "source": {
@@ -41781,8 +41780,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
-          "test": "cancelling_the_remote_folder_choice_restores_the_machine_picker",
-          "gap": "desktop-remote-folders-restore-open-picker"
+          "test": "cancelling_the_remote_folder_choice_restores_the_machine_picker"
         },
         {
           "source": {
@@ -41790,8 +41788,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
-          "test": "the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code",
-          "gap": "desktop-open-picker-join-action"
+          "test": "the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code"
         },
         {
           "source": {
@@ -41799,8 +41796,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_remote_picker_contract.rs",
-          "test": "the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code",
-          "gap": "desktop-open-picker-join-action"
+          "test": "the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code"
         },
         {
           "source": {
