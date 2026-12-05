@@ -878,7 +878,6 @@ async fn serve_mobile_swift_direct_fixture() {
                 let foreground_panel = PanelId::new("fixture-mobile-foreground").unwrap();
                 let mut terminal_started = false;
                 let mut terminal_removed = false;
-                let mut relation_relabeled = false;
                 let mut agent_created = false;
                 let mut agent_withdrawn = false;
                 let mut agent_terminal = None;
@@ -1121,8 +1120,6 @@ async fn serve_mobile_swift_direct_fixture() {
                                 &cate_model::Relation {
                                     from: primary_panel.clone(),
                                     to: terminal_panel.clone(),
-                                    kind: cate_model::RelationKind::Context,
-                                    label: Some("Fixture context λ".into()),
                                     from_side: None,
                                     to_side: None,
                                     waypoint: None,
@@ -1133,52 +1130,7 @@ async fn serve_mobile_swift_direct_fixture() {
                             fs::write(output.join("direct-app-relation-create-checked"), [])
                                 .unwrap();
                         }
-                        if let Some(relation) = &relation
-                            && !relation_relabeled
-                            && output.join("direct-app-relation-relabel").is_file()
-                        {
-                            let before = peer.snapshot().await.document.relations[relation].clone();
-                            assert_eq!(before.kind, cate_model::RelationKind::Context);
-                            assert_eq!(before.label.as_deref(), Some("Fixture context λ"));
-                            let mut replacement = before.clone();
-                            replacement.label = Some("Updated context λ".into());
-                            mutate_swift_fixture_document(
-                                peer,
-                                "swift-fixture-relations",
-                                1,
-                                vec![Operation::CompareRelation {
-                                    id: relation.clone(),
-                                    expected: Some(Box::new(before)),
-                                    replacement: Some(Box::new(replacement)),
-                                }],
-                                None,
-                            )
-                            .await;
-                            relation_relabeled = true;
-                        }
-                        if let Some(relation) = &relation
-                            && relation_relabeled
-                            && output.join("direct-app-relation-edit-check").is_file()
-                            && !output.join("direct-app-relation-edit-checked").is_file()
-                        {
-                            let snapshot = peer.snapshot().await;
-                            assert_eq!(
-                                snapshot.document.relations.get(relation),
-                                Some(&cate_model::Relation {
-                                    from: primary_panel.clone(),
-                                    to: terminal_panel.clone(),
-                                    kind: cate_model::RelationKind::Verify,
-                                    label: Some("Updated on iOS 🐈".into()),
-                                    from_side: None,
-                                    to_side: None,
-                                    waypoint: None,
-                                }),
-                            );
-                            assert!(snapshot.document.panels.contains_key(&terminal_panel));
-                            assert!(snapshot.document.panels.contains_key(&primary_panel));
-                            fs::write(output.join("direct-app-relation-edit-checked"), []).unwrap();
-                        }
-                        if relation_relabeled
+                        if relation.is_some()
                             && output.join("direct-app-relation-removal-check").is_file()
                             && !output.join("direct-app-relation-removal-checked").is_file()
                         {

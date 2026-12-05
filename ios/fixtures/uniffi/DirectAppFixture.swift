@@ -615,7 +615,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         )
         try secrets.write(JSONEncoder().encode(context), account: FixtureContext.account)
         let worktreeResult = worktreeMode ? " filtered panels by an admitted Git worktree and retired stale worktree selections," : ""
-        return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed, edited and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, reconnected on scene activation without reviving a retired scene, registered a fixture push target with the runtime, read an Editor file read only, and opened agent edit Review"
+        return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, reconnected on scene activation without reviving a retired scene, registered a fixture push target with the runtime, read an Editor file read only, and opened agent edit Review"
     }
 
     /// A synthetic APNs target in an isolated Keychain service. The runtime
@@ -872,11 +872,10 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
     }
 
     private func terminalRelation(
-        in view: UIView, id: String? = nil, kind: String = "Context", label: String = "Fixture context λ",
-        until deadline: ContinuousClock.Instant
+        in view: UIView, id: String? = nil, until deadline: ContinuousClock.Instant
     ) async throws -> UITableViewCell {
         var observed: UITableViewCell?
-        try await wait(until: deadline, "show the exact directed relation, kind and shared label") {
+        try await wait(until: deadline, "show the exact untyped connection") {
             guard let table = self.find("direct-relations", in: view) as? UITableView, !table.isHidden else {
                 return false
             }
@@ -884,7 +883,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
                 guard let content = cell.contentConfiguration as? UIListContentConfiguration else { return false }
                 return (id == nil || cell.accessibilityIdentifier == id)
                     && content.text == "fixture-mobile-primary → fixture-mobile-terminal"
-                    && content.secondaryText == "\(kind) · \(label)"
+                    && content.secondaryText == nil
                     && cell.accessibilityTraits.contains(.button)
             }
             return observed != nil
@@ -914,13 +913,12 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         return { handler(action) }
     }
 
-    private func relationEditor(in view: UIView) throws -> (UISegmentedControl, UITextField, UIButton) {
-        guard let kind = find("direct-relation-edit-kind", in: view) as? UISegmentedControl,
-              let label = find("direct-relation-edit-label", in: view) as? UITextField,
+    private func relationCreateButton(in view: UIView) throws -> UIButton {
+        guard find("direct-relation-edit-kind", in: view) == nil, find("direct-relation-edit-label", in: view) == nil,
               let save = find("direct-relation-edit-save", in: view) as? UIButton else {
-            throw FixtureFailure.requirement("find the native relation editor")
+            throw FixtureFailure.requirement("find the untyped relation form without kind or label controls")
         }
-        return (kind, label, save)
+        return save
     }
 
     private func verifyWorktreeSelection(
@@ -991,13 +989,11 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         try await verifyWorkspacePower(in: view)
         let panelID = "direct-panel-fixture-mobile-terminal"
         try await press("direct-relation-add", in: view, until: deadline)
-        let (creationKind, creationLabel, create) = try relationEditor(in: view)
+        let create = try relationCreateButton(in: view)
         create.sendActions(for: .touchUpInside)
         let status = find("direct-relation-edit-status", in: view) as? UILabel
         try require(status?.text == "Choose two different panels.", "require explicit relation endpoints")
         try selectRelationEndpoints(in: view, from: "fixture-mobile-primary", to: "fixture-mobile-terminal")
-        creationKind.selectedSegmentIndex = 1
-        creationLabel.text = "Fixture context λ"
         create.sendActions(for: .touchUpInside)
         let created = try await terminalRelation(in: view, until: deadline)
         guard let relationID = created.accessibilityIdentifier else {
@@ -1008,19 +1004,21 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         try await wait(until: deadline, "confirm the exact new relation on the second client") {
             FileManager.default.fileExists(atPath: createdCheck.path)
         }
-        try await press("direct-relation-add", in: view, until: deadline)
-        try selectRelationEndpoints(in: view, from: "fixture-mobile-primary", to: "fixture-mobile-terminal")
-        let (_, duplicateLabel, duplicateCreate) = try relationEditor(in: view)
-        duplicateLabel.text = "Duplicate edge"
-        duplicateCreate.sendActions(for: .touchUpInside)
-        try require(status?.text == "Couldn’t create the relation.", "refuse a duplicate ordered pair")
-        try await press("direct-relation-edit-cancel", in: view, until: deadline)
+        for (from, to) in [
+            ("fixture-mobile-primary", "fixture-mobile-terminal"), ("fixture-mobile-terminal", "fixture-mobile-primary"),
+        ] {
+            try await press("direct-relation-add", in: view, until: deadline)
+            try selectRelationEndpoints(in: view, from: from, to: to)
+            try relationCreateButton(in: view).sendActions(for: .touchUpInside)
+            try require(status?.text == "Couldn’t create the relation.", "refuse a pair already connected either way")
+            try await press("direct-relation-edit-cancel", in: view, until: deadline)
+        }
         let retiringRelation = try await terminalRelation(in: view, id: relationID, until: deadline)
         let retiredRemoval = try relationAction("Remove Relation", on: retiringRelation)
-        let retiredEdit = try relationAction("Edit Relation", on: retiringRelation)
-        try require(retiredEdit(), "open an edit before replacing the attachment")
-        let (_, retiringLabel, retiredSave) = try relationEditor(in: view)
-        retiringLabel.text = "Stale reconnect label"
+        try require(retiringRelation.accessibilityCustomActions?.contains { $0.name == "Edit Relation" } == false,
+                    "offer no relation edit action")
+        try await press("direct-relation-add", in: view, until: deadline)
+        let retiredSave = try relationCreateButton(in: view)
         let worktreeSelection: (UITableView, UITableViewCell)?
         if worktreeMode {
             worktreeSelection = try await verifyWorktreeSelection(
@@ -1034,12 +1032,9 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             try await waitStatus("trusted", in: view, until: deadline)
         }
         try require(!retiredRemoval(), "refuse relation removal from the retired attachment")
-        try require(!retiredEdit() && find("direct-relation-edit-save", in: view) == nil,
-                    "retire the open relation editor and refuse its old row action")
+        try require(find("direct-relation-edit-save", in: view) == nil, "retire the open relation form")
         retiredSave.sendActions(for: .touchUpInside)
         let liveRelation = try await terminalRelation(in: view, id: relationID, until: deadline)
-        let staleRemoval = try relationAction("Remove Relation", on: liveRelation)
-        let staleEdit = try relationAction("Edit Relation", on: liveRelation)
         try await wait(until: deadline, "show the newly launched Terminal panel") {
             self.find(panelID, in: view) is UITableViewCell
         }
@@ -1073,42 +1068,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
                     && input.text == "Unsent relation-navigation draft",
                     "preserve the current Terminal output and unsent draft when following the relation again")
         try await press("direct-terminal-close", in: view, until: deadline)
-        try require(staleEdit(), "edit a relation while the peer still sees its original record")
-        let (staleKind, staleLabel, staleSave) = try relationEditor(in: view)
-        try require(staleKind.titleForSegment(at: staleKind.selectedSegmentIndex) == "Context"
-                    && staleLabel.text == "Fixture context λ", "prefill the exact displayed relation")
-        staleLabel.text = "Stale peer label"
-        try Data().write(to: cacheFile("direct-app-relation-relabel"), options: .atomic)
-        let updatedRelation = try await terminalRelation(
-            in: view, id: relationID, label: "Updated context λ", until: deadline
-        )
-        staleSave.sendActions(for: .touchUpInside)
-        try require(status?.isHidden == false && status?.text?.contains("Reopen the relation") == true,
-                    "refuse saving a captured edit on a peer-updated relation")
-        try require(!staleEdit(), "refuse reopening a relation edit from a peer-replaced row")
-        try require(!staleRemoval(), "refuse removal of a relation replaced by the other client")
-        let edit = try relationAction("Edit Relation", on: updatedRelation)
-        try require(edit(), "open a fresh editor from the current confirmed relation")
-        let (kind, label, save) = try relationEditor(in: view)
-        try require(kind.titleForSegment(at: kind.selectedSegmentIndex) == "Context"
-                    && label.text == "Updated context λ", "prefill the peer's confirmed edit")
-        kind.selectedSegmentIndex = 2
-        try require(kind.titleForSegment(at: kind.selectedSegmentIndex) == "Verify", "select the Verify kind")
-        label.text = "Updated on iOS 🐈"
-        retiredSave.sendActions(for: .touchUpInside)
-        staleSave.sendActions(for: .touchUpInside)
-        try require(find("direct-relation-edit-save", in: view) === save,
-                    "discard saves from retired forms while a new editor is open")
-        save.sendActions(for: .touchUpInside)
-        let editedRelation = try await terminalRelation(
-            in: view, id: relationID, kind: "Verify", label: "Updated on iOS 🐈", until: deadline
-        )
-        try Data().write(to: cacheFile("direct-app-relation-edit-check"), options: .atomic)
-        let editChecked = try cacheFile("direct-app-relation-edit-checked")
-        try await wait(until: deadline, "confirm the exact relation edit and both endpoints on the second client") {
-            FileManager.default.fileExists(atPath: editChecked.path)
-        }
-        let remove = try relationAction("Remove Relation", on: editedRelation)
+        let remove = try relationAction("Remove Relation", on: liveRelation)
         try require(remove(), "submit removal from the current confirmed relation")
         try await wait(until: deadline, "retire the removed relation while its Terminal stays available") {
             self.find("direct-relations", in: view)?.isHidden == true
@@ -1119,7 +1079,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         try await wait(until: deadline, "confirm on the second client that removal left both endpoints") {
             FileManager.default.fileExists(atPath: checked.path)
         }
-        try require(!editedRelation.accessibilityActivate() && !remove() && viewport.isHidden,
+        try require(!liveRelation.accessibilityActivate() && !remove() && viewport.isHidden,
                     "refuse removed relation navigation even though its destination still exists")
         guard let panel = find(panelID, in: view) as? UITableViewCell else {
             throw FixtureFailure.requirement("find the Terminal after the relation retires")

@@ -13,8 +13,8 @@ use cate_client::{
     TerminalKeyEvent, TerminalKeyPhase, TrustState, terminal_modifiers,
 };
 use cate_model::{
-    Batch, ClientId, EpochId, Operation, PanelId, PanelKind, Relation, RelationId, RelationKind,
-    WorktreeId, WorktreeStatus,
+    Batch, ClientId, EpochId, Operation, PanelId, PanelKind, Relation, RelationId, WorktreeId,
+    WorktreeStatus,
 };
 use cate_protocol::{
     PersistenceProblem, agent_rpc::ConversationRole, notification_rpc::WorkspaceWarning,
@@ -275,43 +275,11 @@ pub struct WorkspaceWorktreeRow {
     pub status: WorkspaceWorktreeStatus,
 }
 
-#[derive(PartialEq, Eq, uniffi::Enum)]
-pub enum WorkspaceRelationKind {
-    Use,
-    Context,
-    Verify,
-    Trigger,
-}
-
-impl From<RelationKind> for WorkspaceRelationKind {
-    fn from(kind: RelationKind) -> Self {
-        match kind {
-            RelationKind::Use => Self::Use,
-            RelationKind::Context => Self::Context,
-            RelationKind::Verify => Self::Verify,
-            RelationKind::Trigger => Self::Trigger,
-        }
-    }
-}
-
-impl From<WorkspaceRelationKind> for RelationKind {
-    fn from(kind: WorkspaceRelationKind) -> Self {
-        match kind {
-            WorkspaceRelationKind::Use => Self::Use,
-            WorkspaceRelationKind::Context => Self::Context,
-            WorkspaceRelationKind::Verify => Self::Verify,
-            WorkspaceRelationKind::Trigger => Self::Trigger,
-        }
-    }
-}
-
 #[derive(PartialEq, Eq, uniffi::Record)]
 pub struct WorkspaceRelationRow {
     pub id: String,
     pub from_panel: String,
     pub to_panel: String,
-    pub kind: WorkspaceRelationKind,
-    pub label: Option<String>,
 }
 
 impl WorkspaceRelationRow {
@@ -320,8 +288,6 @@ impl WorkspaceRelationRow {
             id: id.as_str().to_owned(),
             from_panel: relation.from.as_str().to_owned(),
             to_panel: relation.to.as_str().to_owned(),
-            kind: relation.kind.into(),
-            label: relation.label.clone(),
         }
     }
 }
@@ -927,15 +893,12 @@ impl WorkspaceControl {
             Some(WorkspacePushState {
                 known: state.status.is_some(),
                 registered: state.status.is_some_and(|status| status.registered),
-                blocked: state
-                    .status
-                    .and_then(|status| status.blocked)
-                    .map(|blocked| match blocked {
+                blocked: state.status.and_then(|status| status.blocked).map(
+                    |blocked| match blocked {
                         PushBlocked::CateConnectOff => WorkspacePushBlocked::CateConnectOff,
-                        PushBlocked::ServiceUnavailable => {
-                            WorkspacePushBlocked::ServiceUnavailable
-                        }
-                    }),
+                        PushBlocked::ServiceUnavailable => WorkspacePushBlocked::ServiceUnavailable,
+                    },
+                ),
                 changing: state.changing,
                 failed: state.failed,
             })
@@ -1060,8 +1023,6 @@ impl WorkspaceControl {
                         relation: Relation {
                             from,
                             to,
-                            kind: proposed.kind.into(),
-                            label: proposed.label.filter(|label| !label.is_empty()),
                             from_side: None,
                             to_side: None,
                             waypoint: None,
@@ -1082,23 +1043,6 @@ impl WorkspaceControl {
         observed: WorkspaceRelationRow,
     ) -> bool {
         self.change_observed_relation(&attachment, version, observed, |_| None)
-    }
-
-    /// Queue a kind and label edit without changing the relation identity or endpoints.
-    pub fn edit_relation(
-        &self,
-        attachment: Arc<WorkspaceAttachment>,
-        version: WorkspacePanelVersion,
-        observed: WorkspaceRelationRow,
-        kind: WorkspaceRelationKind,
-        label: String,
-    ) -> bool {
-        self.change_observed_relation(&attachment, version, observed, move |relation| {
-            let mut replacement = relation.clone();
-            replacement.kind = kind.into();
-            replacement.label = (!label.is_empty()).then_some(label);
-            Some(Box::new(replacement))
-        })
     }
 
     /// Follow the exact confirmed relation, keeping the displayed receipt if it still matches.

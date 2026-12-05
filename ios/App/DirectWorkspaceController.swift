@@ -310,7 +310,6 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
 
     private final class WorkspaceRowCell: UITableViewCell {
         var activateRow: (() -> Bool)?
-        var editRelation: (() -> Bool)?
         var removeRelation: (() -> Bool)?
 
         override func accessibilityActivate() -> Bool {
@@ -1449,26 +1448,19 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
     private func relationCell(at indexPath: IndexPath) -> WorkspaceRowCell {
         let cell = relationTable.dequeueReusableCell(withIdentifier: "Relation", for: indexPath) as! WorkspaceRowCell
         let relation = relations[indexPath.row]
-        let kind = Self.relationKindName(relation.kind)
-        let description = relation.label.flatMap { $0.isEmpty ? nil : "\(kind) · \($0)" } ?? kind
         var content = cell.defaultContentConfiguration()
         content.text = "\(relation.fromPanel) → \(relation.toPanel)"
-        content.secondaryText = description
         let canFollow = containsTerminal(relation.toPanel)
         cell.contentConfiguration = content
         cell.isAccessibilityElement = true
         cell.accessibilityIdentifier = "direct-relation-\(relation.id)"
-        cell.accessibilityLabel = "\(relation.fromPanel) to \(relation.toPanel), \(description)"
+        cell.accessibilityLabel = "\(relation.fromPanel) to \(relation.toPanel)"
         cell.accessibilityTraits = canFollow ? [.button] : [.staticText]
         cell.selectionStyle = canFollow ? .default : .none
         cell.accessoryType = canFollow ? .disclosureIndicator : .none
         cell.activateRow = canFollow ? { [weak self, attachment = panelAttachment] in
             self?.followRelation(relation, attachment: attachment) ?? false
         } : nil
-        let edit: () -> Bool = { [weak self, attachment = panelAttachment, version = panelList?.version] in
-            guard let self, let attachment, let version else { return false }
-            return beginRelationEdit(relation, attachment: attachment, version: version)
-        }
         let remove: () -> Bool = { [weak self, attachment = panelAttachment, version = panelList?.version] in
             guard let self, committed, phase == .trusted || phase == .untrusted,
                   let attachment, attachment === panelAttachment, attachment === link?.attachment,
@@ -1478,10 +1470,8 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
             publishPresence(interacted: true)
             return true
         }
-        cell.editRelation = edit
         cell.removeRelation = remove
         cell.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "Edit Relation") { _ in edit() },
             UIAccessibilityCustomAction(name: "Remove Relation") { _ in remove() },
         ]
         return cell
@@ -1490,124 +1480,70 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
     func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath)
         -> UISwipeActionsConfiguration? {
         guard tableView === relationTable, let cell = tableView.cellForRow(at: indexPath) as? WorkspaceRowCell,
-              let edit = cell.editRelation, let remove = cell.removeRelation else { return nil }
-        let editAction = UIContextualAction(style: .normal, title: "Edit Relation") { _, _, completion in
-            completion(edit())
-        }
+              let remove = cell.removeRelation else { return nil }
         let removeAction = UIContextualAction(style: .destructive, title: "Remove Relation") { _, _, completion in
             completion(remove())
         }
-        let actions = UISwipeActionsConfiguration(actions: [editAction, removeAction])
+        let actions = UISwipeActionsConfiguration(actions: [removeAction])
         actions.performsFirstActionWithFullSwipe = false
         return actions
-    }
-
-    private static func relationKindName(_ kind: WorkspaceRelationKind) -> String {
-        switch kind {
-        case .use: "Use"
-        case .context: "Context"
-        case .verify: "Verify"
-        case .trigger: "Trigger"
-        }
-    }
-
-    private func beginRelationEdit(
-        _ relation: WorkspaceRelationRow, attachment: WorkspaceAttachment, version: WorkspacePanelVersion
-    ) -> Bool {
-        guard committed, phase == .trusted || phase == .untrusted,
-              attachment === panelAttachment, attachment === link?.attachment,
-              version.epoch == panelList?.version.epoch, version.sequence == panelList?.version.sequence,
-              relations.contains(relation) else { return false }
-        showRelationEditor(relation, attachment: attachment, version: version, panels: [])
-        return true
     }
 
     private func beginRelationCreate() {
         guard committed, phase == .trusted || phase == .untrusted,
               let attachment = panelAttachment, attachment === link?.attachment,
               let panelList, panelList.rows.count > 1 else { return }
-        showRelationEditor(nil, attachment: attachment, version: panelList.version, panels: panelList.rows)
+        showRelationEditor(attachment: attachment, version: panelList.version, panels: panelList.rows)
     }
 
     private func showRelationEditor(
-        _ relation: WorkspaceRelationRow?, attachment: WorkspaceAttachment, version: WorkspacePanelVersion,
-        panels: [WorkspacePanelRow]
+        attachment: WorkspaceAttachment, version: WorkspacePanelVersion, panels: [WorkspacePanelRow]
     ) {
         clearRelationEditor()
         let editor = UIStackView()
         editor.axis = .vertical
         editor.spacing = 8
         let title = UILabel()
-        title.text = relation.map { "Edit \($0.fromPanel) → \($0.toPanel)" } ?? "New Relation"
+        title.text = "New Relation"
         title.font = .preferredFont(forTextStyle: .headline)
         title.adjustsFontForContentSizeCategory = true
         title.numberOfLines = 0
         title.accessibilityTraits.insert(.header)
         editor.addArrangedSubview(title)
-        let from = relation == nil
-            ? RelationEndpointPicker(panels: panels, label: "From panel", id: "direct-relation-from") : nil
-        let to = relation == nil
-            ? RelationEndpointPicker(panels: panels, label: "To panel", id: "direct-relation-to") : nil
-        if let from, let to {
-            for (caption, picker) in [("From panel", from), ("To panel", to)] {
-                let heading = UILabel()
-                heading.text = caption
-                heading.font = .preferredFont(forTextStyle: .subheadline)
-                heading.adjustsFontForContentSizeCategory = true
-                heading.isAccessibilityElement = false
-                editor.addArrangedSubview(heading)
-                editor.addArrangedSubview(picker)
-                picker.heightAnchor.constraint(equalToConstant: 96).isActive = true
-            }
+        let from = RelationEndpointPicker(panels: panels, label: "From panel", id: "direct-relation-from")
+        let to = RelationEndpointPicker(panels: panels, label: "To panel", id: "direct-relation-to")
+        for (caption, picker) in [("From panel", from), ("To panel", to)] {
+            let heading = UILabel()
+            heading.text = caption
+            heading.font = .preferredFont(forTextStyle: .subheadline)
+            heading.adjustsFontForContentSizeCategory = true
+            heading.isAccessibilityElement = false
+            editor.addArrangedSubview(heading)
+            editor.addArrangedSubview(picker)
+            picker.heightAnchor.constraint(equalToConstant: 96).isActive = true
         }
-        let kinds: [WorkspaceRelationKind] = [.use, .context, .verify, .trigger]
-        let kind = UISegmentedControl(items: kinds.map(Self.relationKindName))
-        kind.selectedSegmentIndex = kinds.firstIndex(of: relation?.kind ?? .use) ?? UISegmentedControl.noSegment
-        kind.accessibilityIdentifier = "direct-relation-edit-kind"
-        kind.accessibilityLabel = "Relation kind"
-        let label = UITextField()
-        label.text = relation?.label
-        label.font = .preferredFont(forTextStyle: .body)
-        label.adjustsFontForContentSizeCategory = true
-        label.borderStyle = .roundedRect
-        label.placeholder = "Label (optional)"
-        label.accessibilityLabel = "Relation label"
-        label.accessibilityIdentifier = "direct-relation-edit-label"
-        let save = button(
-            relation == nil ? "Create Relation" : "Save Relation", id: "direct-relation-edit-save", prominent: true
-        ) { [weak editor] owner in
+        let save = button("Create Relation", id: "direct-relation-edit-save", prominent: true) { [weak editor] owner in
             guard let editor, editor.superview === owner.relationEditor,
                   let workspace = owner.workspace, attachment === owner.panelAttachment,
-                  attachment === owner.link?.attachment, kinds.indices.contains(kind.selectedSegmentIndex)
+                  attachment === owner.link?.attachment
             else { return }
-            let selectedKind = kinds[kind.selectedSegmentIndex]
-            let text = label.text ?? ""
-            let accepted: Bool
-            if let relation {
-                accepted = workspace.editRelation(
-                    attachment: attachment, version: version, observed: relation, kind: selectedKind, label: text
-                )
-            } else {
-                guard let source = from?.panel, let destination = to?.panel, source != destination else {
-                    owner.relationEditStatus.text = "Choose two different panels."
-                    owner.relationEditStatus.isHidden = false
-                    return
-                }
-                accepted = workspace.createRelation(
-                    attachment: attachment, version: version,
-                    proposed: WorkspaceRelationRow(
-                        id: UUID().uuidString.lowercased(), fromPanel: source, toPanel: destination,
-                        kind: selectedKind, label: text.isEmpty ? nil : text
-                    )
-                )
+            guard let source = from.panel, let destination = to.panel, source != destination else {
+                owner.relationEditStatus.text = "Choose two different panels."
+                owner.relationEditStatus.isHidden = false
+                return
             }
+            let accepted = workspace.createRelation(
+                attachment: attachment, version: version,
+                proposed: WorkspaceRelationRow(
+                    id: UUID().uuidString.lowercased(), fromPanel: source, toPanel: destination
+                )
+            )
             guard accepted else {
                 let changed = version.epoch != owner.panelList?.version.epoch
                     || version.sequence != owner.panelList?.version.sequence
                 owner.relationEditStatus.text = changed
-                    ? (relation == nil ? "The workspace changed. Reopen the form to create a relation."
-                        : "The workspace changed. Reopen the relation before editing.")
-                    : (relation == nil ? "Couldn’t create the relation." : "Couldn’t save the relation.")
+                    ? "The workspace changed. Reopen the form to create a relation."
+                    : "Couldn’t create the relation."
                 owner.relationEditStatus.isHidden = false
                 return
             }
@@ -1617,7 +1553,7 @@ final class DirectWorkspaceController: UIViewController, UITableViewDataSource, 
             guard let editor, editor.superview === owner.relationEditor else { return }
             owner.clearRelationEditor()
         }
-        for control in [kind, label, save, cancel] as [UIView] {
+        for control in [save, cancel] as [UIView] {
             editor.addArrangedSubview(control)
         }
         relationEditor.addArrangedSubview(editor)
