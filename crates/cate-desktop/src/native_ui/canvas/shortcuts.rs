@@ -88,7 +88,7 @@ impl WorkspaceCanvas {
             PanDown => self.pan(0.0, PAN_STEP, window, cx),
             PanLeft => self.pan(-PAN_STEP, 0.0, window, cx),
             PanRight => self.pan(PAN_STEP, 0.0, window, cx),
-            DeleteNode => self.close_selected_panel(cx),
+            DeleteNode => self.close_selected_panel(window, cx),
             ToggleMinimap => self.toggle_minimap(cx),
             ToggleTool => self.set_tool(self.dock_state.tool.toggled(), cx),
             SelectTool => self.set_tool(CanvasTool::Select, cx),
@@ -270,7 +270,9 @@ impl WorkspaceCanvas {
     }
 
     /// Closes the shown tab of the single selected node's first stack.
-    fn close_selected_panel(&mut self, cx: &mut Context<Self>) {
+    /// Delete closes the selected node's shown panel as its tab's × does:
+    /// an unsaved Editor or a running terminal asks first.
+    fn close_selected_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self
             .selection
             .first()
@@ -279,7 +281,7 @@ impl WorkspaceCanvas {
         else {
             return;
         };
-        self.close_panel(&panel, cx);
+        self.close_tab(&panel, window, cx);
     }
 
     /// The shown tab of `node`'s first stack.

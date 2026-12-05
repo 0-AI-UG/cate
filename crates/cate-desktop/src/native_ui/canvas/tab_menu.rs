@@ -276,7 +276,12 @@ impl WorkspaceCanvas {
     }
 
     /// Closes one tab as its × does: a running terminal asks first.
-    fn close_tab(&mut self, panel: &PanelId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_tab(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.close_terminal_tab(panel, window, cx) {
             self.close_panel(panel, cx);
         }

@@ -2,7 +2,9 @@
 //! view asks first; with another canvas left, the panels can move there
 //! instead (legacy `panels/canvas/confirmClose.ts` and the desktop dialog).
 
-use super::{WorkspaceCanvas, panel_drag::fresh_ids, panel_drag::fresh_node};
+use super::{
+    WorkspaceCanvas, editor_close::AfterUnsaved, panel_drag::fresh_ids, panel_drag::fresh_node,
+};
 use crate::native_ui::worker::Request;
 use cate_model::{CanvasId, Document, PanelId, PanelKind, Placement, PlacementTarget, Rect};
 use gpui_kit::{Context, PromptLevel, Window};
@@ -123,7 +125,18 @@ impl WorkspaceCanvas {
     ) {
         let Some(panel) = pending.pop_front() else {
             for (panel, moves) in decided {
-                self.close_canvas(&panel, moves);
+                // An unsaved Editor staying on the canvas asks first.
+                let staying: Vec<PanelId> = canvas_close(&self.document, &panel, &closing)
+                    .map(|close| close.contained)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .filter(|id| !moves.iter().any(|(moved, _)| moved == id))
+                    .collect();
+                let after = AfterUnsaved::Canvas(panel.clone(), moves.clone());
+                if !self.ask_unsaved(&staying, after, window, cx) {
+                    self.close_canvas(&panel, moves);
+                }
             }
             self.close_tabs(&rest, window, cx);
             return;
@@ -176,7 +189,7 @@ impl WorkspaceCanvas {
 
     /// The moves and the close go as one batch, one undoable step; the
     /// canvas closes with whatever is still on it, its terminals included.
-    fn close_canvas(&mut self, panel: &PanelId, moves: Vec<(PanelId, PlacementTarget)>) {
+    pub(super) fn close_canvas(&mut self, panel: &PanelId, moves: Vec<(PanelId, PlacementTarget)>) {
         let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };

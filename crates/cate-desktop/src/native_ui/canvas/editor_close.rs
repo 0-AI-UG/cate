@@ -4,7 +4,7 @@
 
 use super::WorkspaceCanvas;
 use crate::native_ui::editor::EditorPane;
-use cate_model::{FilePath, PanelId};
+use cate_model::{FilePath, PanelId, PlacementTarget};
 use gpui_kit::{App, Context, Entity, PromptLevel, Window};
 
 impl WorkspaceCanvas {
@@ -25,6 +25,20 @@ impl WorkspaceCanvas {
     pub(super) fn close_asking_unsaved(
         &mut self,
         panels: &[PanelId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.ask_unsaved(panels, AfterUnsaved::Tabs, window, cx)
+    }
+
+    /// The hook every close that removes `panels` calls first: when one is an
+    /// Editor with unsaved edits, asks Save / Don't Save / Cancel and then
+    /// finishes the close as `after` says; Cancel keeps everything. False
+    /// when nothing needs asking, and the caller closes as usual.
+    pub(super) fn ask_unsaved(
+        &mut self,
+        panels: &[PanelId],
+        after: AfterUnsaved,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -52,15 +66,32 @@ impl WorkspaceCanvas {
         cx.spawn_in(window, async move |view, cx| {
             let answer = answer.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                match answer {
-                    Ok(0) if pane.read(cx).save_before_close() => {
-                        view.close_once_saved(panel, pane, cx)
+                match (answer, after) {
+                    (Ok(0), after) if pane.read(cx).save_before_close() => {
+                        let canvas = match after {
+                            AfterUnsaved::Tabs => {
+                                if !rest.is_empty() {
+                                    view.close_tabs(&rest, window, cx);
+                                }
+                                None
+                            }
+                            AfterUnsaved::Canvas(canvas, moves) => Some((canvas, moves)),
+                        };
+                        view.close_once_saved(panel, pane, canvas, cx);
                     }
-                    Ok(1) => view.remove_terminal(&panel, true),
+                    (Ok(1), AfterUnsaved::Tabs) => {
+                        view.remove_terminal(&panel, true);
+                        if !rest.is_empty() {
+                            view.close_tabs(&rest, window, cx);
+                        }
+                    }
+                    // The draft goes first, so the canvas close no longer
+                    // meets an unsaved Editor.
+                    (Ok(1), AfterUnsaved::Canvas(canvas, moves)) => {
+                        view.remove_terminal(&panel, true);
+                        view.close_canvas(&canvas, moves);
+                    }
                     _ => return,
-                }
-                if !rest.is_empty() {
-                    view.close_tabs(&rest, window, cx);
                 }
                 cx.notify();
             });
@@ -69,20 +100,26 @@ impl WorkspaceCanvas {
         true
     }
 
-    /// Closes `panel` once its save lands; a save that ends with the edits
-    /// still unsaved (a conflict or a write failure) keeps it open.
+    /// Closes `panel` (or, with `canvas`, that canvas holding it) once its
+    /// save lands; a save that ends with the edits still unsaved (a conflict
+    /// or a write failure) keeps it open.
     fn close_once_saved(
         &mut self,
         panel: PanelId,
         pane: Entity<EditorPane>,
+        canvas: Option<CanvasClose>,
         cx: &mut Context<Self>,
     ) {
         let mut saving = pane.read(cx).saving();
+        let mut canvas = canvas;
         self.close_after_save = Some(cx.observe(&pane, move |view, pane, cx| {
             let pane = pane.read(cx);
             if !pane.has_unsaved_changes() {
                 view.close_after_save = None;
-                view.close_panel(&panel, cx);
+                match canvas.take() {
+                    Some((canvas, moves)) => view.close_canvas(&canvas, moves),
+                    None => view.close_panel(&panel, cx),
+                }
             } else if pane.saving() {
                 saving = true;
             } else if saving {
@@ -90,6 +127,17 @@ impl WorkspaceCanvas {
             }
         }));
     }
+}
+
+/// A canvas close: the canvas panel and the panels moving off it first.
+type CanvasClose = (PanelId, Vec<(PanelId, PlacementTarget)>);
+
+/// How a close finishes once its unsaved Editor is saved or discarded.
+pub(super) enum AfterUnsaved {
+    /// Close the Editor, then the other panels asked about, as `close_tabs`.
+    Tabs,
+    /// Close this canvas (with the Editor on it) after the moves.
+    Canvas(PanelId, Vec<(PanelId, PlacementTarget)>),
 }
 
 /// Legacy `confirmUnsavedChanges` for one file.
