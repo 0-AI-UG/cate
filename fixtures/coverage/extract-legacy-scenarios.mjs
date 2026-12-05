@@ -139,7 +139,10 @@ function swiftDeclarations(id, text) {
 
 // Read the immutable blobs in one Git process. Refuse to extract from a
 // different version even when that version has the same repository path.
-const requests = inventory.workflows.flatMap(({ id }) => revisions.map(ref => `${ref}:${id}`))
+const requests = inventory.workflows.flatMap(({ id, source_archived: archived }) => {
+  const source = archived ? `fixtures/coverage/redesign-sources/${id}` : id
+  return revisions.map(ref => `${ref}:${source}`)
+})
 const blobs = execFileSync('git', ['cat-file', '--batch'], {
   cwd: new URL('../../', import.meta.url), input: requests.join('\n') + '\n', maxBuffer: 32 * 1024 * 1024,
 })
