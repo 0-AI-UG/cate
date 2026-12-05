@@ -194,13 +194,18 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
     let mut fixture = ActivityFixture::new();
     fixture.observe(
         0,
-        &[("p1", AgentStatus::Running), ("p2", AgentStatus::Running)],
+        &[
+            ("p1", AgentStatus::Running),
+            ("p2", AgentStatus::Running),
+            ("p3", AgentStatus::Running),
+        ],
     );
     fixture.observe(
         1,
         &[
             ("p1", AgentStatus::AwaitingApproval),
             ("p2", AgentStatus::AwaitingApproval),
+            ("p3", AgentStatus::AwaitingApproval),
         ],
     );
     let alerts = fixture.observer.take_due(
@@ -208,24 +213,47 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
         NotificationSettings::default(),
         false,
     );
-    assert_eq!(alerts.len(), 2);
+    assert_eq!(alerts.len(), 3);
     let mut posted = None;
+    let mut removed_posted = None;
     let mut shown = None;
     for alert in alerts {
         match alert.source_panel().unwrap().as_str() {
             "p1" => posted = fixture.observer.record_system_alert(&alert),
             "p2" => shown = Some(fixture.observer.show_banner(alert)),
+            "p3" => removed_posted = fixture.observer.record_system_alert(&alert),
             panel => panic!("unexpected notification from {panel}"),
         }
     }
     let posted = posted.unwrap();
+    let removed_posted = removed_posted.unwrap();
     let shown = shown.unwrap();
     assert_eq!(fixture.observer.toasts.len(), 1);
     assert_eq!(shown.source_panel().unwrap().as_str(), "p2");
+    let first_panel = PanelId::new("p1").unwrap();
+    assert_eq!(
+        fixture.observer.posted_alert(&posted),
+        Some(Some(first_panel.clone()))
+    );
+    assert_eq!(
+        fixture.observer.posted_alert(&removed_posted),
+        Some(Some(PanelId::new("p3").unwrap()))
+    );
+    assert_eq!(
+        fixture
+            .observer
+            .posted_alert("cate-agent-notification-epoch:nope"),
+        None
+    );
 
     fixture.observe(1100, &[("p1", AgentStatus::AwaitingApproval)]);
     assert!(fixture.observer.toasts.is_empty());
     assert!(!fixture.observer.dismiss_banner(&shown));
+    assert_eq!(fixture.observer.posted_alert(&removed_posted), None);
+    assert_eq!(
+        fixture.observer.posted_alert(&posted),
+        Some(Some(first_panel))
+    );
 
     let mut other = ActivityFixture::new();
     other.feed.folder = DesktopWorkspace::Local("/other-notification-test".into());
@@ -233,8 +261,9 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
         fixture
             .observer
             .observe(Some(&other.feed), Duration::from_secs(2)),
-        [posted]
+        [posted.as_str()]
     );
+    assert_eq!(fixture.observer.posted_alert(&posted), None);
     assert!(fixture.observer.toasts.is_empty());
     assert!(fixture.observer.deadline().is_none());
 }
