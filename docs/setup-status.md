@@ -207,6 +207,13 @@ available in Git history and the sibling checkout.
   `toolbar`, `inWorktree`, `opens` or `onPullRequest` from the
   definitions; the recovery conflict has no discard action.
 
+- Agents lane C round 6 (2026-12-05, no protocol change). A chat opened
+  before the catalog shows a resumed agent keeps its composer (36c95ad6).
+  Turn ends wait up to 1.5 s for their reply (4ae4919e); Cursor generic
+  patches and reused Claude tool IDs record separate edits (08be7818,
+  62e01580); Providers rows, failed sign-ins and Cancel match legacy
+  (e8530c83); the no-detail permission body is legacy (40cff16c).
+
 - Agents lane C round 5 (2026-12-05, protocol 233 and 236). Settings ›
   Providers reads Codex approvals for the workspace and refreshes them
   (ac7565ed). Permission alerts name what the agent asks, and a denied turn
