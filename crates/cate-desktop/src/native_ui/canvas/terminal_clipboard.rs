@@ -108,11 +108,7 @@ mod tests {
             writable: true,
             failed: false,
             scrolling: false,
-            continuation_attachment: None,
             find: None,
-            conversation: None,
-            usage: None,
-            prompt_queue: None,
             foreground: None,
             clipboard: clipboard.map(|(sequence, text)| TerminalClipboard {
                 sequence,

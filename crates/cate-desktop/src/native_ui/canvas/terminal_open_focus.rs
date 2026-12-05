@@ -62,7 +62,7 @@ impl WorkspaceCanvas {
         let screen = self
             .terminals
             .get(&panel)
-            .is_some_and(|pane| pane.frame.is_some() && pane.conversation.is_none());
+            .is_some_and(|pane| pane.frame.is_some());
         match opened(&self.document, &panel, screen) {
             Opened::Wait => {}
             Opened::Drop => self.terminal_open_focus = None,

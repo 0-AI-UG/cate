@@ -1,5 +1,7 @@
-//! What an agent adds to its terminal's tab: the agent's logo, a pulse while
-//! it works and the awaiting-input dot while it waits for the user.
+//! What an agent adds to its terminal's tab: the agent's logo in place of
+//! the type icon, a pulsing title while it works and the attention color
+//! while it waits for the user (legacy `useAgentPanelDecorations`), and the
+//! changes button.
 
 use super::WorkspaceCanvas;
 use crate::native_ui::{
@@ -7,26 +9,19 @@ use crate::native_ui::{
     bind_button_action,
     design::{self, ActiveCateTheme, Glyph},
     review_session::{ReviewAction, ReviewScreens},
-    shell::{OpenSettingsPage, SettingsPage},
-    terminal_session::TerminalPane,
-    worker::Request,
 };
 use cate_desktop::AgentNotificationSnapshot;
-use cate_model::{AgentHookMode, AgentProvider, AgentStatus, PanelId, PanelKind, Placement};
+use cate_model::{AgentProvider, AgentStatus, PanelId, PanelKind, Placement};
 use cate_protocol::terminal_rpc::SessionId;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, IntoElement, Role, Window,
-    component::{ActiveTheme, Sizable},
-    div, img,
-    prelude::*,
-    pulsating_between, px,
+    Animation, AnimationExt, AnyElement, Context, IntoElement, Window, component::Sizable, div,
+    img, prelude::*, pulsating_between, px,
 };
 use std::{sync::Arc, time::Duration};
 
 /// How long Review may take to list an agent's session before opening its
 /// changes counts as failed.
 const REVIEW_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
-const AGENT_CHANGES_FAILED: &str = "Could not open agent changes";
 
 /// The provider and status of the agent in a panel's current terminal. An
 /// entry for a replaced terminal or retired session is not this panel's agent.
@@ -45,12 +40,6 @@ pub(super) fn panel_agent(
         .iter()
         .any(|session| session.id == entry.session && session.terminal == Some(entry.terminal))
         .then_some((entry.provider, entry.status))
-}
-
-/// An agent that never reported a lifecycle hook while the workspace turns
-/// its provider's hooks off runs without them.
-fn hooks_off(status: AgentStatus, mode: Option<AgentHookMode>) -> bool {
-    status == AgentStatus::Unknown && mode == Some(AgentHookMode::Off)
 }
 
 /// Where opening an agent's changes stands once Review answers.
@@ -93,126 +82,6 @@ fn pending_review(
 }
 
 impl WorkspaceCanvas {
-    /// The agent actions of a terminal pane, at the end of its header:
-    /// open the chat, resume an exited agent or continue in a shell.
-    pub(super) fn agent_terminal_actions(
-        &self,
-        panel: &PanelId,
-        pane: &TerminalPane,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut actions = Vec::new();
-        let is_agent = self
-            .agent_activity
-            .as_deref()
-            .is_some_and(|activity| panel_agent(activity, panel).is_some());
-        if let Some(target) = pane.resource().filter(|_| is_agent) {
-            actions.push(
-                bind_button_action(
-                    design::icon_button(
-                        format!("agent-chat-{}", panel.as_str()),
-                        Glyph::Bot,
-                        "Show conversation",
-                    ),
-                    cx,
-                    move |view, window, cx| {
-                        view.open_agent_chat(target.clone(), window, cx);
-                        cx.stop_propagation();
-                    },
-                )
-                .into_any_element(),
-            );
-        }
-        if let Some(request) = pane.resume_request() {
-            let folder = self.folder.clone();
-            actions.push(
-                bind_button_action(
-                    design::icon_button(
-                        format!("agent-resume-{}", panel.as_str()),
-                        Glyph::RotateCw,
-                        "Resume agent",
-                    ),
-                    cx,
-                    move |view, _, cx| {
-                        let _ = view.requests.try_send(Request::ResumeAgent {
-                            folder: folder.clone(),
-                            request: Box::new(request.clone()),
-                        });
-                        cx.stop_propagation();
-                    },
-                )
-                .into_any_element(),
-            );
-        }
-        if let Some(observed) = pane.continue_shell_request() {
-            let folder = self.folder.clone();
-            actions.push(
-                bind_button_action(
-                    design::icon_button(
-                        format!("agent-continue-shell-{}", panel.as_str()),
-                        Glyph::Terminal,
-                        "Continue in a shell",
-                    ),
-                    cx,
-                    move |view, _, cx| {
-                        let _ = view.requests.try_send(Request::ContinueShell {
-                            folder: folder.clone(),
-                            observed: Box::new(observed.clone()),
-                        });
-                        cx.stop_propagation();
-                    },
-                )
-                .into_any_element(),
-            );
-        }
-        if !actions.is_empty() {
-            actions.insert(0, div().flex_1().into_any_element());
-        }
-        actions
-    }
-
-    /// The tab bar's Hooks off warning (legacy `AgentHooksOffStatus`): the
-    /// panel's agent runs while this workspace turns its hooks off, so no
-    /// status reaches Cate.
-    pub(super) fn agent_hooks_off(
-        &self,
-        panel: &PanelId,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let (provider, status) = panel_agent(self.agent_activity.as_deref()?, panel)?;
-        if !hooks_off(status, self.agents.hook_mode(provider)) {
-            return None;
-        }
-        let text = format!(
-            "{} runs without Cate hooks, so its status does not reach Cate. \
-             Click to turn its hooks on in Settings › Providers, then restart the agent.",
-            provider.definition().display_name
-        );
-        Some(
-            div()
-                .id(format!("agent-hooks-off-{}", panel.as_str()))
-                .role(Role::Button)
-                .aria_label("Hooks off. Open Providers settings")
-                .flex_none()
-                .px_1()
-                .rounded(px(4.0))
-                .cursor_pointer()
-                .hover(|style| style.bg(cx.cate().app.hover))
-                .text_xs()
-                .text_color(cx.cate().app.activity_orange)
-                .child("Hooks off")
-                // Legacy `AgentHooksOffStatus` opens the agent's settings.
-                .on_click(|_, window, cx| {
-                    cx.stop_propagation();
-                    window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::Providers)), cx);
-                })
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
-                })
-                .into_any_element(),
-        )
-    }
-
     /// The tab bar's agent changes button: opens Review on this agent's edits.
     pub(super) fn agent_changes_button(
         &self,
@@ -269,29 +138,6 @@ impl WorkspaceCanvas {
             )
             .into_any_element(),
         )
-        .map(|button| {
-            if self.agent_changes_failed.as_ref() != Some(&entry.session) {
-                return button;
-            }
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .child(button)
-                .child(
-                    div()
-                        .id(format!("agent-changes-error-{}", panel.as_str()))
-                        .role(Role::Alert)
-                        .px_1()
-                        .rounded(px(4.0))
-                        .bg(theme.surface[2])
-                        .text_xs()
-                        .text_color(theme.git_deleted)
-                        .child(AGENT_CHANGES_FAILED),
-                )
-                .into_any_element()
-        })
     }
 
     fn open_agent_changes(
@@ -306,7 +152,6 @@ impl WorkspaceCanvas {
             .iter()
             .find(|(_, panel)| panel.kind == PanelKind::Review)
             .map(|(id, _)| id.clone());
-        self.agent_changes_failed = None;
         self.pending_review_source = Some((review.clone(), session.clone()));
         let timer = cx.background_executor().timer(REVIEW_SOURCE_TIMEOUT);
         self.pending_review_deadline = Some(cx.spawn(async move |view, cx| {
@@ -367,11 +212,10 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Review could not be created or never listed the agent's session
-    /// (legacy `AgentChangesPill` alert).
+    /// Review could not be created or never listed the agent's session.
     fn fail_pending_review_source(&mut self) {
         self.pending_review_deadline = None;
-        self.agent_changes_failed = self.pending_review_source.take().map(|(_, source)| source);
+        self.pending_review_source = None;
     }
 
     pub fn update_agent_activity(
@@ -390,59 +234,61 @@ impl WorkspaceCanvas {
         }
     }
 
-    pub(super) fn agent_tab_mark(&self, panel: &PanelId, cx: &Context<Self>) -> Option<AnyElement> {
-        let (provider, status) = panel_agent(self.agent_activity.as_deref()?, panel)?;
-        let theme = cx.theme();
-        let dot = |color| div().size(px(6.0)).rounded_full().flex_none().bg(color);
-        let status = match status {
-            AgentStatus::AwaitingApproval => Some(
-                dot(theme.warning)
-                    .id(format!("agent-awaiting-{}", panel.as_str()))
-                    .role(Role::Status)
-                    .aria_label("Awaiting input")
-                    .into_any_element(),
-            ),
-            AgentStatus::Running => Some(
-                dot(theme.primary)
-                    .id(format!("agent-working-dot-{}", panel.as_str()))
-                    .role(Role::Status)
-                    .aria_label("Working")
-                    .with_animation(
-                        format!("agent-working-{}", panel.as_str()),
-                        Animation::new(Duration::from_millis(1200))
-                            .repeat()
-                            .with_easing(pulsating_between(0.25, 1.0)),
-                        |dot, delta| dot.opacity(delta),
-                    )
-                    .into_any_element(),
-            ),
-            _ => None,
-        };
+    pub(super) fn agent_tab_mark(&self, panel: &PanelId) -> Option<AnyElement> {
+        let (provider, _) = panel_agent(self.agent_activity.as_deref()?, panel)?;
         Some(
-            div()
-                .flex()
+            img(agent_logo(provider))
+                .size(px(13.0))
                 .flex_none()
-                .items_center()
-                .gap_1()
-                .child(img(agent_logo(provider)).size(px(13.0)).flex_none())
-                .children(status)
                 .into_any_element(),
         )
+    }
+
+    /// Whether the panel's agent waits for the user (the title takes the
+    /// attention color) and whether it works (the title pulses).
+    pub(super) fn agent_title_state(&self, panel: &PanelId) -> (bool, bool) {
+        let status = self
+            .agent_activity
+            .as_deref()
+            .and_then(|activity| panel_agent(activity, panel))
+            .map(|(_, status)| status);
+        (
+            status == Some(AgentStatus::AwaitingApproval),
+            status == Some(AgentStatus::Running),
+        )
+    }
+}
+
+/// A tab title in its agent's state: the attention color while the agent
+/// waits for the user, a pulse while it works.
+pub(super) fn agent_title(
+    title: gpui_kit::Div,
+    panel: &PanelId,
+    (attention, busy): (bool, bool),
+    cx: &Context<WorkspaceCanvas>,
+) -> AnyElement {
+    let theme = &cx.cate().app;
+    let title = title.when(attention, |title| {
+        title.text_color(theme.activity_orange.blend(theme.text_primary.opacity(0.2)))
+    });
+    if busy {
+        title
+            .with_animation(
+                format!("agent-working-{}", panel.as_str()),
+                Animation::new(Duration::from_millis(1200))
+                    .repeat()
+                    .with_easing(pulsating_between(0.45, 1.0)),
+                |title, delta| title.opacity(delta),
+            )
+            .into_any_element()
+    } else {
+        title.into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hooks_off_warns_only_for_a_silent_agent_with_hooks_off() {
-        assert!(hooks_off(AgentStatus::Unknown, Some(AgentHookMode::Off)));
-        assert!(!hooks_off(AgentStatus::Running, Some(AgentHookMode::Off)));
-        assert!(!hooks_off(AgentStatus::Unknown, Some(AgentHookMode::Auto)));
-        assert!(!hooks_off(AgentStatus::Unknown, Some(AgentHookMode::On)));
-        assert!(!hooks_off(AgentStatus::Unknown, None));
-    }
 
     #[test]
     fn registered_agent_tab_logos_rasterize_as_distinct_native_images() {

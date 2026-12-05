@@ -1870,7 +1870,6 @@ impl Render for WorkspacesView {
             connection_problem,
             document,
             share,
-            continuation_recovery,
             runtime_stop,
             runtime_update,
             warnings,
@@ -2165,28 +2164,6 @@ impl Render for WorkspacesView {
                     )
                     .into_any_element(),
                 );
-            }
-            if let Some((action, kind)) = *continuation_recovery {
-                notices.push(shell::notice_with_actions(
-                    "terminal-continuation-recovery",
-                    design::Tone::Warning,
-                    "A terminal continuation needs review.",
-                    [(kind.retry_label(), false), ("Dismiss", true)].map(|(label, dismiss)| {
-                        let folder = folder.clone();
-                        bind_button_action(design::button(label, label), cx, move |view, _, cx| {
-                            view.request(
-                                Request::ReviewTerminalContinuation {
-                                    folder: folder.clone(),
-                                    action,
-                                    dismiss,
-                                },
-                                cx,
-                            )
-                        })
-                        .into_any_element()
-                    }),
-                    cx,
-                ));
             }
             let mut toasts: Vec<AnyElement> = Vec::new();
             for (index, banner) in self.notifications.toasts.iter().enumerate() {

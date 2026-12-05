@@ -39,7 +39,6 @@ use tokio::sync::{mpsc, watch};
 
 mod agent_spawn;
 mod agent_status;
-mod agent_steps;
 mod arrangement;
 mod browser_panel;
 mod camera;
@@ -76,17 +75,14 @@ pub(super) use terminal_close::close_asks as terminal_close_asks;
 pub(super) use terminal_close::closes_recoverably as terminal_closes_recoverably;
 pub(super) use terminal_close::tab_title as terminal_tab_title;
 pub(super) use terminal_close::titled_program as terminal_titled_program;
-mod terminal_conversation;
 mod terminal_drop;
 mod terminal_find;
 mod terminal_ime;
 mod terminal_links;
 mod terminal_navigation;
 mod terminal_open_focus;
-mod terminal_prompt_queue;
 mod terminal_scrollback;
 mod terminal_selection;
-mod terminal_usage;
 mod toolbar;
 mod tools;
 mod wheel;
@@ -99,7 +95,6 @@ pub(super) use terminal_ime::CompositionReset;
 pub(super) use terminal_links::LinkResolver;
 use terminal_links::{LinkHover, LinkPress};
 use terminal_navigation::{LINK_FAILURE, PendingLink};
-use terminal_prompt_queue::PromptQueueInput;
 use terminal_selection::Selection;
 pub(super) use worktree_tint::terminal_choices;
 
@@ -129,16 +124,11 @@ pub(super) struct WorkspaceCanvas {
     snap_to_grid: bool,
     /// Settings › Canvas: new panels wait for a picked spot.
     placement_picker: bool,
-    chat_scroll: gpui_kit::ScrollHandle,
-    chat_seen: Cell<usize>,
     /// The agent session a Review panel filters to once it lists it; the
     /// panel is unknown while a new Review panel is still being created.
     pending_review_source: Option<(Option<PanelId>, cate_protocol::terminal_rpc::SessionId)>,
     /// Fails `pending_review_source` if Review never lists the session.
     pending_review_deadline: Option<gpui_kit::Task<()>>,
-    /// The agent session whose changes could not be opened.
-    agent_changes_failed: Option<cate_protocol::terminal_rpc::SessionId>,
-    open_steps: BTreeSet<(PanelId, usize)>,
     agents: Arc<super::agent_spawn::AgentSpawnScreen>,
     agent_activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
     terminals: TerminalPanes,
@@ -172,7 +162,6 @@ pub(super) struct WorkspaceCanvas {
     /// A Files panel the user just opened, given the Files tree once it lands.
     files_open_browse: Option<PanelId>,
     terminal_find: Option<TerminalFindInput>,
-    prompt_queue_input: Option<PromptQueueInput>,
     terminal_pointers: BTreeMap<PanelId, Pointer>,
     terminal_selection: Option<Selection>,
     terminal_copy_task: Option<Task<()>>,
@@ -262,12 +251,8 @@ impl WorkspaceCanvas {
             dock_state: window_dock::DockState::default(),
             snap_to_grid: false,
             placement_picker: true,
-            chat_scroll: gpui_kit::ScrollHandle::new(),
-            chat_seen: Cell::new(0),
             pending_review_source: None,
             pending_review_deadline: None,
-            agent_changes_failed: None,
-            open_steps: BTreeSet::new(),
             agents: Arc::default(),
             agent_activity: None,
             terminals,
@@ -295,7 +280,6 @@ impl WorkspaceCanvas {
             terminal_open_focus: None,
             files_open_browse: None,
             terminal_find: None,
-            prompt_queue_input: None,
             terminal_pointers: BTreeMap::new(),
             terminal_selection: None,
             terminal_copy_task: None,
@@ -390,7 +374,6 @@ impl WorkspaceCanvas {
                     same_terminal
                 })
         });
-        self.prune_prompt_queue_input(&terminals);
         self.copy_terminal_clipboards(&terminals, cx);
         self.terminals = terminals;
         self.reconcile_terminal_caption();
@@ -405,24 +388,22 @@ impl WorkspaceCanvas {
             self.clear_terminal_selection();
         }
         if self.terminal_find.as_ref().is_some_and(|find| {
-            self.terminals.get(&find.session.panel).is_none_or(|pane| {
-                pane.session.id != find.session
-                    || pane.conversation.is_some()
-                    || pane.prompt_queue.is_some()
-            })
+            self.terminals
+                .get(&find.session.panel)
+                .is_none_or(|pane| pane.session.id != find.session)
         }) {
             self.terminal_find = None;
         }
         if self.terminal_focus.as_ref().is_some_and(|panel| {
             self.terminals
                 .get(panel)
-                .is_none_or(|pane| pane.frame.is_none() || pane.conversation.is_some())
+                .is_none_or(|pane| pane.frame.is_none())
         }) {
             self.terminal_focus = None;
         }
         self.terminal_keys
             .observe(self.terminal_focus.as_ref().and_then(|panel| {
-                let (frame, target) = terminal_key_view(self.terminals.get(panel)?)?;
+                let (frame, target) = terminal_input_view(self.terminals.get(panel)?)?;
                 Some((target, frame.metadata.modes))
             }));
         self.reconcile_selection();
@@ -720,7 +701,7 @@ impl WorkspaceCanvas {
             && let Some(pane) = self.terminals.get(panel).filter(|pane| pane.writable)
             && pane.frame.is_some()
         {
-            let Some((frame, target)) = terminal_key_view(pane)
+            let Some((frame, target)) = terminal_input_view(pane)
                 .filter(|_| self.focus.is_focused(window) && window.is_window_active())
             else {
                 self.terminal_keys.observe(None);
@@ -776,7 +757,7 @@ impl WorkspaceCanvas {
             self.terminal_keys.observe(None);
             return;
         };
-        let Some((frame, target)) = self.terminals.get(panel).and_then(terminal_key_view) else {
+        let Some((frame, target)) = self.terminals.get(panel).and_then(terminal_input_view) else {
             self.terminal_keys.observe(None);
             return;
         };
@@ -847,33 +828,8 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(pane) = self.terminals.get(id) else {
-            return div()
-                .px_2()
-                .text_sm()
-                .child("Waiting for terminal")
-                .into_any_element();
+            return div().flex_1().min_h_0().into_any_element();
         };
-        if let Some(usage) = &pane.usage {
-            return self.render_terminal_usage(usage, cx);
-        }
-        if let (Some(conversation), Some(target)) = (&pane.conversation, pane.resource()) {
-            let shown = conversation.messages.len()
-                + pane
-                    .prompt_queue
-                    .as_ref()
-                    .and_then(|queue| queue.queue.as_ref())
-                    .map_or(0, |queue| queue.prompts.len());
-            if self.chat_seen.replace(shown) != shown {
-                self.chat_scroll.scroll_to_bottom();
-            }
-            return self.render_terminal_conversation(
-                target,
-                conversation,
-                pane.prompt_queue.as_deref(),
-                pane.session.state == cate_protocol::terminal_rpc::SessionState::Running,
-                cx,
-            );
-        }
         let find_controls = self.render_terminal_find(id, pane, cx);
         if let Some(frame) = &pane.frame {
             let highlight = self
@@ -1107,14 +1063,6 @@ impl WorkspaceCanvas {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .gap_1()
-                        .px_1()
-                        .children(self.agent_terminal_actions(id, pane, cx)),
-                )
                 .children(find_controls)
                 .child(body.child(terminal::screen(
                     Arc::clone(frame),
@@ -1146,8 +1094,8 @@ impl WorkspaceCanvas {
                 .into_any_element();
         }
         // Without a screen the panel keeps the terminal's place and centers
-        // its state, as the legacy view did ("Starting terminal…", or a
-        // card with the one action that brings the shell back).
+        // its state, as the legacy view did: "Starting terminal…", or the
+        // failed launch with Retry.
         let theme = cx.theme();
         let centered = div()
             .flex()
@@ -1156,61 +1104,57 @@ impl WorkspaceCanvas {
             .items_center()
             .justify_center()
             .bg(theme.background);
-        let card = |title: &'static str| {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .mx_6()
-                .p_4()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(theme.foreground)
-                        .child(title),
-                )
-        };
-        // A terminal the runtime never launched starts by itself and shows
-        // "Starting terminal…" below.
-        if pane.can_start() && !pane.awaits_start() {
+        if pane.start_failed() {
             let session = pane.session.id.clone();
-            let (title, action) = if pane.start_failed() {
-                ("Failed to start terminal", "Retry")
-            } else {
-                ("Terminal stopped", "Restart Terminal")
-            };
             return centered
                 .child(
-                    card(title).child(
-                        Button::new(format!("start-terminal-{}", id.as_str()))
-                            .label(action)
-                            .primary()
-                            .small()
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                let _ = view
-                                    .requests
-                                    .try_send(Request::StartTerminal(session.clone()));
-                                cx.stop_propagation();
-                            })),
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .mx_6()
+                        .p_4()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.secondary)
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(theme.foreground)
+                                .child("Failed to start terminal"),
+                        )
+                        .child(
+                            Button::new(format!("start-terminal-{}", id.as_str()))
+                                .label("Retry")
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    let _ = view
+                                        .requests
+                                        .try_send(Request::StartTerminal(session.clone()));
+                                    cx.stop_propagation();
+                                })),
+                        ),
                 )
                 .into_any_element();
         }
+        // A terminal the runtime never launched starts by itself.
+        let starting = !pane.failed
+            && !matches!(
+                pane.session.state,
+                cate_protocol::terminal_rpc::SessionState::Stopped
+                    | cate_protocol::terminal_rpc::SessionState::Exited
+            );
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .children(find_controls)
-            .child(if pane.failed {
-                centered.child(card("Terminal screen unavailable"))
-            } else {
+            .child(centered.when(starting, |centered| {
                 centered.child(
                     div()
                         .id("terminal-starting")
@@ -1219,7 +1163,7 @@ impl WorkspaceCanvas {
                         .text_color(theme.muted_foreground)
                         .child("Starting terminal…"),
                 )
-            })
+            }))
             .into_any_element()
     }
 
@@ -1284,7 +1228,7 @@ impl WorkspaceCanvas {
             return None;
         }
         let (frame, target) =
-            terminal_key_view(self.terminals.get(self.terminal_focus.as_ref()?)?)?;
+            terminal_input_view(self.terminals.get(self.terminal_focus.as_ref()?)?)?;
         (frame.cursor.viewport == 0 && !frame.metadata.blocked).then_some((frame, target))
     }
 
@@ -1326,13 +1270,6 @@ impl WorkspaceCanvas {
     }
 }
 
-fn terminal_key_view(pane: &TerminalPane) -> Option<(&Frame, TerminalResource)> {
-    if pane.usage.is_some() || pane.conversation.is_some() || pane.prompt_queue.is_some() {
-        return None;
-    }
-    terminal_input_view(pane)
-}
-
 fn terminal_input_view(pane: &TerminalPane) -> Option<(&Frame, TerminalResource)> {
     let frame = pane.frame.as_deref()?;
     let target = pane.resource()?;
@@ -1352,7 +1289,7 @@ fn reconcile_terminal_focus_reports(
     requests: &mpsc::Sender<Request>,
 ) {
     let next = focused
-        .and_then(|panel| terminal_key_view(panes.get(panel)?))
+        .and_then(|panel| terminal_input_view(panes.get(panel)?))
         .filter(|(frame, _)| frame.metadata.modes & modes::FOCUS_IN_OUT != 0);
     if reported.as_ref() == next.as_ref().map(|(_, target)| target) {
         return;
@@ -1389,7 +1326,6 @@ impl WorkspaceCanvas {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
-        self.apply_prompt_queue_receipt(window, cx);
         self.apply_pending_review_source();
         self.reveal_worktree_terminal(window);
         self.apply_terminal_open_focus(window, cx);
@@ -1868,7 +1804,6 @@ fn panel_titles<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_ui::terminal_session::PromptQueuePane;
     use cate_client::encode_terminal_input;
     use cate_protocol::{
         terminal_rpc::{SessionId, SessionInfo, SessionState},
@@ -1904,7 +1839,6 @@ mod tests {
         TerminalPane {
             launch_failed: false,
             pending: false,
-            continuation_attachment: None,
             foreground: None,
             clipboard: None,
             exit: None,
@@ -1957,79 +1891,18 @@ mod tests {
             failed: false,
             scrolling: false,
             find: None,
-            conversation: None,
-            usage: None,
-            prompt_queue: None,
         }
     }
 
     #[test]
-    fn shell_continuation_uses_only_the_displayed_settled_exit_and_attachment() {
-        use super::super::terminal_session::ContinuationAttachment;
-
+    fn terminal_keyboard_view_rejects_a_replacement_frame() {
         let mut pane = terminal_pane(0);
-        let mut connection = cate_client::DocumentConnection::new(
-            cate_model::ClientId::new("continue-fixture").unwrap(),
-        );
-        let first = connection.attach().unwrap();
-        pane.continuation_attachment = Some(Arc::new(ContinuationAttachment(first)));
-        assert!(pane.continue_shell_request().is_none());
-        pane.session.state = SessionState::Exited;
-        pane.session.can_continue = true;
-        pane.session.continue_operation = 4;
-        let displayed = pane.continue_shell_request().unwrap();
-        assert_eq!(displayed.attachment.0, first);
-        assert_eq!(displayed.request.operation, 5);
-        assert_eq!(
-            displayed.request.source,
-            pane.frame.as_ref().unwrap().cursor
-        );
-
+        assert!(terminal_input_view(&pane).is_some());
         pane.scrolling = true;
-        assert!(pane.continue_shell_request().is_none());
+        assert!(terminal_input_view(&pane).is_none());
         pane.scrolling = false;
-        Arc::make_mut(pane.frame.as_mut().unwrap()).cursor.viewport = 1;
-        assert!(pane.continue_shell_request().is_none());
-        Arc::make_mut(pane.frame.as_mut().unwrap()).cursor.viewport = 0;
-        Arc::make_mut(pane.frame.as_mut().unwrap()).metadata.blocked = true;
-        assert!(pane.continue_shell_request().is_none());
-        Arc::make_mut(pane.frame.as_mut().unwrap()).metadata.blocked = false;
-        pane.continuation_attachment = None;
-        assert!(pane.continue_shell_request().is_none());
-        pane.continuation_attachment = Some(Arc::new(ContinuationAttachment(first)));
-        assert!(pane.continue_shell_request().unwrap() != displayed);
-
-        connection.connection_lost(first);
-        pane.continuation_attachment = Some(Arc::new(ContinuationAttachment(
-            connection.attach().unwrap(),
-        )));
-        let attached = pane.continue_shell_request().unwrap();
-        assert_eq!(attached.request, displayed.request);
-        assert!(attached != displayed);
-        Arc::make_mut(pane.frame.as_mut().unwrap()).cursor.revision += 1;
-        assert!(pane.continue_shell_request().unwrap() != attached);
         pane.session.terminal = Some(8);
-        assert!(pane.continue_shell_request().is_none());
-    }
-
-    #[test]
-    fn terminal_keyboard_view_rejects_a_replacement_frame_or_open_prompt_queue() {
-        let mut pane = terminal_pane(0);
-        assert!(terminal_key_view(&pane).is_some());
-        pane.scrolling = true;
-        assert!(terminal_key_view(&pane).is_none());
-        pane.scrolling = false;
-        pane.prompt_queue = Some(Arc::new(PromptQueuePane {
-            target: pane.resource().unwrap(),
-            queue: None,
-            changing: false,
-            error: None,
-            accepted: None,
-        }));
-        assert!(terminal_key_view(&pane).is_none());
-        pane.prompt_queue = None;
-        pane.session.terminal = Some(8);
-        assert!(terminal_key_view(&pane).is_none());
+        assert!(terminal_input_view(&pane).is_none());
     }
 
     fn focus_report_pane(panel: &str, viewport: u16) -> TerminalPane {
@@ -2152,7 +2025,7 @@ mod tests {
     #[test]
     fn settled_terminal_history_accepts_the_matching_kitty_press_and_release() {
         let pane = terminal_pane(2);
-        let (frame, target) = terminal_key_view(&pane).unwrap();
+        let (frame, target) = terminal_input_view(&pane).unwrap();
         let flags = frame.metadata.modes;
         let mut keys = terminal_keys::PressedKeys::default();
         keys.observe(Some((target, flags)));

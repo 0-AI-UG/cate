@@ -4,6 +4,7 @@
 
 use super::{
     WorkspaceCanvas,
+    agent_status::agent_title,
     terminal_close::{TerminalClose, terminal_close},
 };
 use crate::native_ui::worker::Request;
@@ -746,30 +747,36 @@ impl WorkspaceCanvas {
                 )
             })
             .children(self.render_tab_menu(panel, cx))
-            .children(self.agent_tab_mark(panel, cx))
-            .child(match (self.render_tab_rename(panel, cx), owner.node()) {
-                (Some(rename), _) => rename,
-                // The tab sets the legacy compact size; the title only truncates.
-                (None, Some(_)) => div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .truncate()
-                    .child(if title.is_empty() {
-                        panel.as_str().to_owned()
-                    } else {
-                        title.into_owned()
-                    })
-                    .into_any_element(),
-                (None, None) => div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .truncate()
-                    .child(title.into_owned())
-                    .into_any_element(),
-            })
-            .children(self.agent_hooks_off(panel, cx))
+            .children(self.agent_tab_mark(panel))
+            .child(agent_title(
+                div().flex().flex_1().min_w_0().child(
+                    match (self.render_tab_rename(panel, cx), owner.node()) {
+                        (Some(rename), _) => rename,
+                        // The tab sets the legacy compact size; the title only truncates.
+                        (None, Some(_)) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .truncate()
+                            .child(if title.is_empty() {
+                                panel.as_str().to_owned()
+                            } else {
+                                title.into_owned()
+                            })
+                            .into_any_element(),
+                        (None, None) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .truncate()
+                            .child(title.into_owned())
+                            .into_any_element(),
+                    },
+                ),
+                panel,
+                self.agent_title_state(panel),
+                cx,
+            ))
             .children(self.agent_changes_button(panel, cx))
             .when(closable, |tab| {
                 tab.child(

@@ -774,11 +774,7 @@ mod tests {
                 writable: false,
                 failed: false,
                 scrolling: false,
-                continuation_attachment: None,
                 find: None,
-                conversation: None,
-                usage: None,
-                prompt_queue: None,
                 foreground: foreground.map(|name| cate_protocol::terminal_rpc::ForegroundProgram {
                     name: Some(name.into()),
                 }),

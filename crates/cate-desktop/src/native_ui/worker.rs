@@ -34,8 +34,7 @@ use super::{
     },
     terminal_keys::TerminalInput,
     terminal_session::{
-        ConversationAction, PromptQueueAction, ShellContinuation, TerminalCopyScope, TerminalPanes,
-        TerminalScroll, TerminalSearchAction, TerminalViews, UsageAction,
+        TerminalCopyScope, TerminalPanes, TerminalScroll, TerminalSearchAction, TerminalViews,
     },
 };
 use cate_client::{
@@ -327,25 +326,10 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         action: TerminalSearchAction,
     },
-    TerminalConversation {
-        folder: DesktopWorkspace,
-        target: cate_protocol::external_api::TerminalResource,
-        action: ConversationAction,
-    },
     /// Watch the conversations of these visible running agent threads.
     ThreadActivity {
         folder: DesktopWorkspace,
         targets: Vec<cate_protocol::external_api::TerminalResource>,
-    },
-    TerminalUsage {
-        folder: DesktopWorkspace,
-        target: cate_protocol::external_api::TerminalResource,
-        action: UsageAction,
-    },
-    TerminalPromptQueue {
-        folder: DesktopWorkspace,
-        target: cate_protocol::external_api::TerminalResource,
-        action: PromptQueueAction,
     },
     AnswerTrust {
         request: u64,
@@ -497,19 +481,6 @@ pub(super) enum Request {
     /// Settings › Providers Cancel: stop the running setup terminal.
     CancelAgentSetup {
         folder: DesktopWorkspace,
-    },
-    ResumeAgent {
-        folder: DesktopWorkspace,
-        request: Box<cate_protocol::terminal_rpc::ResumeAgentRequest>,
-    },
-    ContinueShell {
-        folder: DesktopWorkspace,
-        observed: Box<ShellContinuation>,
-    },
-    ReviewTerminalContinuation {
-        folder: DesktopWorkspace,
-        action: cate_client::SessionActionId,
-        dismiss: bool,
     },
     TerminalInput {
         panel: cate_model::PanelId,
@@ -724,57 +695,12 @@ pub(super) enum Screen {
         saved_passwords: Arc<SavedPasswordsScreen>,
         share: Arc<ShareScreen>,
         skills: Arc<SkillsScreen>,
-        continuation_recovery: Option<(cate_client::SessionActionId, ContinuationKind)>,
         runtime_stop: Option<Arc<RuntimeStopControl>>,
         runtime_update: Option<Arc<RuntimeUpdateControl>>,
         warnings: WorkspaceWarnings,
         presence: Option<Arc<PresenceScreen>>,
     },
     Unavailable,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ContinuationKind {
-    Agent,
-    Shell,
-}
-
-impl ContinuationKind {
-    fn action_label(self) -> &'static str {
-        match self {
-            Self::Agent => "resume the agent",
-            Self::Shell => "continue in a shell",
-        }
-    }
-
-    fn unconfirmed(self) -> &'static str {
-        match self {
-            Self::Agent => "The runtime did not confirm whether the agent resumed.",
-            Self::Shell => "The runtime did not confirm whether the shell started.",
-        }
-    }
-
-    pub(super) fn retry_label(self) -> &'static str {
-        match self {
-            Self::Agent => "Retry Resume",
-            Self::Shell => "Retry Shell Continuation",
-        }
-    }
-
-    fn outcome(
-        self,
-        outcome: cate_protocol::terminal_rpc::LaunchOutcome,
-        uncertain: bool,
-    ) -> Option<String> {
-        use cate_protocol::terminal_rpc::LaunchOutcome;
-        match outcome {
-            LaunchOutcome::Started { .. } => None,
-            LaunchOutcome::Rejected { .. } if uncertain => Some(self.unconfirmed().into()),
-            LaunchOutcome::Rejected { reason } => {
-                Some(format!("Could not {} ({reason:?}).", self.action_label()))
-            }
-        }
-    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -1874,8 +1800,6 @@ impl Owner {
         let mut published_terminals = TerminalPanes::default();
         let mut terminals = TerminalViews::default();
         let mut terminal_startup_probe = terminal_startup_probe::TerminalStartupProbe::enabled();
-        let mut continuation: Option<(cate_client::SessionActionId, ContinuationKind)> = None;
-        let mut published_continuation_recovery = None;
         let mut stop_prompt: Option<(u64, cate_desktop::DesktopRuntimeStop)> = None;
         let mut published_runtime_stop: Option<Arc<RuntimeStopControl>> = None;
         let mut update_prompt: Option<(
@@ -2236,35 +2160,12 @@ impl Owner {
                     if let Some(probe) = &mut terminal_startup_probe {
                         probe.receive(&result);
                     }
-                    let kind = continuation
-                        .filter(|(action, _)| *action == result.action)
-                        .map(|(_, kind)| kind);
-                    if kind.is_some()
-                        && client.session().terminal_sessions().recovery() != Some(result.action)
-                    {
-                        continuation = None;
-                    }
-                    let launch_failed = kind.is_none() && terminals.launch_failed(client, &result);
+                    let launch_failed = terminals.launch_failed(client, &result);
                     match result.result {
-                        Ok(cate_client::SessionActionOutcome::ResumeAgent(reply)) => {
-                            notice =
-                                ContinuationKind::Agent.outcome(reply.outcome, result.uncertain);
-                        }
-                        Ok(cate_client::SessionActionOutcome::ContinueShell(reply)) => {
-                            notice =
-                                ContinuationKind::Shell.outcome(reply.outcome, result.uncertain);
-                        }
                         Ok(cate_client::SessionActionOutcome::Shell {
                             outcome: cate_protocol::terminal_rpc::LaunchOutcome::Rejected { reason },
                             ..
                         }) => notice = Some(format!("The terminal could not start ({reason:?}).")),
-                        Err(failure) if let Some(kind) = kind => {
-                            notice = Some(if result.uncertain {
-                                kind.unconfirmed().into()
-                            } else {
-                                format!("Could not {} ({failure:?}).", kind.action_label())
-                            });
-                        }
                         Err(failure) => {
                             notice = Some(if launch_failed {
                                 "The terminal could not start.".into()
@@ -2321,7 +2222,6 @@ impl Owner {
                 }
             } else {
                 terminals = TerminalViews::default();
-                continuation = None;
                 browser = BrowserSession::default();
                 worktree_terminal = None;
             }
@@ -2335,12 +2235,6 @@ impl Owner {
                     .client()
                     .and_then(|client| client.session().core().projection()),
             );
-            let continuation_recovery = continuation.filter(|(action, _)| {
-                connection
-                    .client()
-                    .and_then(|client| client.session().terminal_sessions().recovery())
-                    == Some(*action)
-            });
             let file_attachment = connection.client().and_then(|client| {
                 admitted_epoch(client)?;
                 client.session().files().attachment()
@@ -2399,7 +2293,6 @@ impl Owner {
                 || published_saved_passwords.as_ref() != saved_passwords.screen()
                 || published_share.as_ref() != share.screen()
                 || skills_changed
-                || published_continuation_recovery != continuation_recovery
                 || published_runtime_stop.as_deref() != runtime_stop.as_ref()
                 || published_runtime_update.as_ref() != runtime_update
                 || published_warnings != warnings
@@ -2450,7 +2343,6 @@ impl Owner {
                 }
                 published_warnings = warnings;
                 published_presence = presence.screen().cloned();
-                published_continuation_recovery = continuation_recovery;
                 if published_runtime_stop.as_deref() != runtime_stop.as_ref() {
                     published_runtime_stop = runtime_stop.map(Arc::new);
                 }
@@ -2475,7 +2367,6 @@ impl Owner {
                         saved_passwords: Arc::clone(&published_saved_passwords),
                         share: Arc::clone(&published_share),
                         skills: Arc::clone(&published_skills),
-                        continuation_recovery,
                         runtime_stop: published_runtime_stop.clone(),
                         runtime_update: published_runtime_update.clone(),
                         warnings: published_warnings,
@@ -3418,39 +3309,12 @@ impl Owner {
                         terminals.search(client, wanted, action);
                     }
                 }
-                Some(Request::TerminalConversation {
-                    folder: requested,
-                    target,
-                    action,
-                }) if requested == folder => {
-                    if let Some(client) = connection.client_mut() {
-                        terminals.conversation(client, wanted, target, action);
-                    }
-                }
                 Some(Request::ThreadActivity {
                     folder: requested,
                     targets,
                 }) if requested == folder => {
                     if let Some(client) = connection.client_mut() {
                         client.agent_thread_watches().select(&targets);
-                    }
-                }
-                Some(Request::TerminalPromptQueue {
-                    folder: requested,
-                    target,
-                    action,
-                }) if requested == folder => {
-                    if let Some(client) = connection.client_mut() {
-                        terminals.prompts(client, wanted, target, action);
-                    }
-                }
-                Some(Request::TerminalUsage {
-                    folder: requested,
-                    target,
-                    action,
-                }) if requested == folder => {
-                    if let Some(client) = connection.client_mut() {
-                        terminals.usage(client, wanted, target, action);
                     }
                 }
                 Some(Request::StartTerminal(session)) => {
@@ -3465,58 +3329,6 @@ impl Owner {
                         (&mut terminal_startup_probe, traced_session)
                     {
                         probe.start(&session, wanted.contains(&session.panel), queued);
-                    }
-                }
-                Some(Request::ResumeAgent {
-                    folder: requested,
-                    request,
-                }) if requested == folder && continuation.is_none() => {
-                    if let Some(client) = connection.client_mut() {
-                        match terminals.resume_agent(client, wanted, *request) {
-                            Ok(action) => {
-                                continuation = Some((action, ContinuationKind::Agent));
-                                notice = Some("Resuming agent…".into());
-                            }
-                            Err(error) => notice = Some(error),
-                        }
-                    }
-                }
-                Some(Request::ContinueShell {
-                    folder: requested,
-                    observed,
-                }) if requested == folder && continuation.is_none() => {
-                    if let Some(client) = connection.client_mut() {
-                        match terminals.continue_shell(client, wanted, *observed) {
-                            Ok(action) => {
-                                continuation = Some((action, ContinuationKind::Shell));
-                                notice = Some("Continuing in shell…".into());
-                            }
-                            Err(error) => notice = Some(error),
-                        }
-                    }
-                }
-                Some(Request::ReviewTerminalContinuation {
-                    folder: requested,
-                    action,
-                    dismiss,
-                }) if requested == folder
-                    && let Some((current, kind)) = continuation_recovery
-                    && current == action =>
-                {
-                    if let Some(client) = connection.client_mut() {
-                        if dismiss {
-                            if client.forget_terminal_recovery(action) {
-                                continuation = None;
-                                notice = None;
-                            }
-                        } else {
-                            notice = Some(match client.recover_terminal_action(action) {
-                                Ok(()) => format!("Trying to {} again…", kind.action_label()),
-                                Err(error) => {
-                                    format!("Could not {} again. {error}", kind.action_label())
-                                }
-                            });
-                        }
                     }
                 }
                 Some(Request::DropOnTerminal {

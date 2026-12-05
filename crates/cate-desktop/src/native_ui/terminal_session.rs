@@ -1,19 +1,18 @@
 use super::terminal_keys::TerminalInput;
 use cate_client::{
-    DocumentConnectionId, DocumentConnectionState, ScreenViewId, ScreenViewState,
-    TerminalSearchFailure, TerminalSearchId, TerminalSearchResult, TerminalTextReadId, TrustState,
+    DocumentConnectionState, ScreenViewId, ScreenViewState, TerminalSearchFailure,
+    TerminalSearchId, TerminalSearchResult, TerminalTextReadId, TrustState,
 };
 use cate_desktop::LocalReconnectSession;
 use cate_model::{AgentProvider, PanelId};
 use cate_protocol::{
     RpcErrorCode,
-    agent_rpc::{ConversationMessage, LiveUsageSnapshot, PromptAction, PromptChange, PromptQueue},
     external_api::TerminalResource,
     screen_rpc::ScreenExit,
     terminal_rpc::{
-        ContinueShellRequest, ForegroundProgram, LaunchPalette, ResumeAgentRequest, SessionId,
-        SessionInfo, SessionState, ShellLaunchRequest, TerminalClipboard, TerminalInfo,
-        TerminalSearchDirection, TerminalSelection, TerminalTextPoint,
+        ForegroundProgram, LaunchPalette, SessionId, SessionInfo, SessionState, ShellLaunchRequest,
+        TerminalClipboard, TerminalInfo, TerminalSearchDirection, TerminalSelection,
+        TerminalTextPoint,
     },
     terminal_screen::{Cursor, Frame, MAX_HISTORY_OFFSET, Size, modes},
 };
@@ -22,8 +21,6 @@ use tokio::{sync::oneshot, time::Instant};
 
 #[cfg(test)]
 mod auto_start_test;
-#[cfg(test)]
-mod continuation_test;
 
 const BUSY: &str = "Another terminal action is still running. Try again.";
 
@@ -47,11 +44,7 @@ pub(super) struct TerminalPane {
     pub writable: bool,
     pub failed: bool,
     pub scrolling: bool,
-    pub continuation_attachment: Option<Arc<ContinuationAttachment>>,
     pub find: Option<TerminalFind>,
-    pub conversation: Option<Arc<ConversationPane>>,
-    pub usage: Option<Arc<LiveUsagePane>>,
-    pub prompt_queue: Option<Arc<PromptQueuePane>>,
     /// The program the shell runs in the foreground, from the runtime's
     /// terminal catalog.
     pub foreground: Option<ForegroundProgram>,
@@ -67,104 +60,6 @@ pub(super) struct TerminalPane {
     /// A session action changed this session since the catalog was read:
     /// the pane shows its last known state until the catalog refreshes.
     pub pending: bool,
-}
-
-pub(super) struct ContinuationAttachment(pub DocumentConnectionId);
-
-impl PartialEq for ContinuationAttachment {
-    fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other)
-    }
-}
-
-impl Eq for ContinuationAttachment {}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct ShellContinuation {
-    pub attachment: Arc<ContinuationAttachment>,
-    pub request: ContinueShellRequest,
-}
-
-#[derive(PartialEq, Eq)]
-pub(super) struct PromptQueuePane {
-    pub target: TerminalResource,
-    pub queue: Option<PromptQueue>,
-    pub changing: bool,
-    pub error: Option<RpcErrorCode>,
-    pub accepted: Option<PromptChange>,
-}
-
-#[derive(Clone)]
-pub(super) enum PromptQueueAction {
-    Retry,
-    Change { revision: u64, action: PromptAction },
-}
-
-#[derive(PartialEq, Eq)]
-pub(super) struct ConversationPane {
-    pub provider: Option<AgentProvider>,
-    pub provider_title: Option<String>,
-    generation: Option<u64>,
-    pub messages: Vec<ConversationMessage>,
-    pub loading: bool,
-    pub older: bool,
-    pub loading_older: bool,
-    pub history_limit: bool,
-    pub error: Option<RpcErrorCode>,
-    pub steps: Vec<cate_model::AgentStep>,
-    pub steps_since: Option<String>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ConversationAction {
-    Open,
-    Close,
-    Older,
-    Retry,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum UsageAction {
-    Open,
-    Close,
-    Refresh,
-}
-
-#[derive(PartialEq, Eq)]
-pub(super) struct LiveUsagePane {
-    pub target: TerminalResource,
-    attachment: DocumentConnectionId,
-    conversation_generation: u64,
-    pub result: Option<Result<LiveUsageSnapshot, RpcErrorCode>>,
-}
-
-impl LiveUsagePane {
-    fn is_current(
-        &self,
-        attachment: Option<(DocumentConnectionId, cate_model::EpochId)>,
-        conversation: Option<(&TerminalResource, u64)>,
-        session: Option<&SessionInfo>,
-    ) -> bool {
-        attachment
-            .is_some_and(|(id, epoch)| id == self.attachment && epoch == self.target.session.epoch)
-            && conversation == Some((&self.target, self.conversation_generation))
-            && session.is_some_and(|session| {
-                session.state == SessionState::Running
-                    && session.id == self.target.session
-                    && session.terminal == Some(self.target.terminal)
-            })
-    }
-
-    fn admit_reply(
-        &self,
-        reply: Result<LiveUsageSnapshot, RpcErrorCode>,
-    ) -> Result<LiveUsageSnapshot, RpcErrorCode> {
-        let snapshot = reply?;
-        if snapshot.generation != self.conversation_generation {
-            return Err(RpcErrorCode::Conflict);
-        }
-        Ok(snapshot)
-    }
 }
 
 impl TerminalPane {
@@ -185,11 +80,7 @@ impl TerminalPane {
             writable: false,
             failed: false,
             scrolling: false,
-            continuation_attachment: None,
             find: None,
-            conversation: None,
-            usage: None,
-            prompt_queue: None,
             launch_failed: false,
             pending: false,
         }
@@ -227,52 +118,6 @@ impl TerminalPane {
     pub fn start_failed(&self) -> bool {
         self.session.state == SessionState::Idle
             && (self.session.launch_operation > 0 || self.launch_failed)
-    }
-
-    pub fn resume_request(&self) -> Option<ResumeAgentRequest> {
-        if self.session.state != SessionState::Exited
-            || !self.session.can_resume_agent
-            || self.scrolling
-            || self.failed
-        {
-            return None;
-        }
-        let frame = self.frame.as_ref()?;
-        if frame.metadata.blocked
-            || frame.cursor.epoch != self.session.id.epoch
-            || self.session.terminal != Some(frame.cursor.terminal)
-        {
-            return None;
-        }
-        Some(ResumeAgentRequest {
-            session: self.session.id.clone(),
-            operation: self.session.continue_operation.checked_add(1)?,
-            source: frame.cursor.clone(),
-        })
-    }
-
-    pub fn continue_shell_request(&self) -> Option<ShellContinuation> {
-        let attachment = self.continuation_attachment.as_ref()?;
-        let frame = self.frame.as_ref()?;
-        if self.session.state != SessionState::Exited
-            || !self.session.can_continue
-            || self.scrolling
-            || self.failed
-            || frame.metadata.blocked
-            || frame.cursor.viewport != 0
-            || self.session.terminal != Some(frame.cursor.terminal)
-        {
-            return None;
-        }
-        let request = ContinueShellRequest {
-            session: self.session.id.clone(),
-            operation: self.session.continue_operation.checked_add(1)?,
-            source: frame.cursor.clone(),
-        };
-        request.valid().then(|| ShellContinuation {
-            attachment: Arc::clone(attachment),
-            request,
-        })
     }
 }
 
@@ -456,12 +301,8 @@ impl TerminalView {
 pub(super) struct TerminalViews {
     views: BTreeMap<PanelId, TerminalView>,
     panes: TerminalPanes,
-    continuation_attachment: Option<Arc<ContinuationAttachment>>,
     pending_find: Option<PendingFind>,
     pending_copy: Option<PendingCopy>,
-    conversation: Option<Arc<ConversationPane>>,
-    usage: Option<Arc<LiveUsagePane>>,
-    prompt_queue: Option<Arc<PromptQueuePane>>,
     /// Sessions this client already started on its own.
     auto_started: Vec<SessionId>,
     /// Started sessions whose launch failed before the runtime ran a shell.
@@ -519,78 +360,14 @@ impl TerminalViews {
             .filter(|info| !matching.contains_key(&info.id.panel))
             .cloned()
             .collect();
-        let conversation = client.agent_conversation_connection();
-        if conversation.target().is_some_and(|target| {
-            !matching.get(&target.session.panel).is_some_and(|session| {
-                session.id == target.session && session.terminal == Some(target.terminal)
-            })
-        }) {
-            conversation.select(None);
-        }
-        conversation.observe();
-        if conversation.take_changed() || conversation.target().is_none() {
-            self.conversation = conversation.feed().map(|feed| {
-                Arc::new(ConversationPane {
-                    provider: feed.snapshot().map(|snapshot| snapshot.provider),
-                    provider_title: feed
-                        .snapshot()
-                        .and_then(|snapshot| snapshot.provider_title.clone()),
-                    generation: feed.snapshot().map(|snapshot| snapshot.generation),
-                    messages: feed.messages().cloned().collect(),
-                    loading: feed.snapshot().is_none() && conversation.error().is_none(),
-                    older: feed.older_request().is_some(),
-                    loading_older: conversation.loading_older(),
-                    history_limit: feed.history_limit_reached(),
-                    error: conversation.error(),
-                    steps: feed.steps().to_vec(),
-                    steps_since: feed
-                        .snapshot()
-                        .and_then(|snapshot| snapshot.steps_since.clone()),
-                })
-            });
-        }
-        let conversation_panel = conversation
-            .target()
-            .map(|target| target.session.panel.clone());
-        let conversation_target = conversation.target().cloned();
-        let conversation_generation = self.conversation.as_ref().and_then(|pane| pane.generation);
-        let prompts = client.agent_prompt_connection();
-        prompts.select(prompt_lane(conversation_target.as_ref(), &matching));
-        prompts.observe();
-        let accepted = prompts.take_accepted_change();
-        if prompts.take_changed() || accepted.is_some() || prompts.target().is_none() {
-            self.prompt_queue = prompts.target().map(|target| {
-                Arc::new(PromptQueuePane {
-                    target: target.clone(),
-                    queue: prompts.queue().cloned(),
-                    changing: prompts.changing(),
-                    error: prompts.error(),
-                    accepted: accepted.or_else(|| {
-                        self.prompt_queue
-                            .as_ref()
-                            .filter(|pane| &pane.target == target)
-                            .and_then(|pane| pane.accepted.clone())
-                    }),
-                })
-            });
-        }
-        let prompt_panel = prompts.target().map(|target| target.session.panel.clone());
-        self.reconcile_usage(
-            client,
-            &matching,
-            conversation_target.as_ref().zip(conversation_generation),
-        );
-        let hidden_screen = conversation_panel.as_ref().or(prompt_panel.as_ref());
         let previous = &self.panes;
         self.views.retain(|panel, view| {
-            if hidden_screen != Some(panel)
-                && matching.get(panel).is_some_and(|info| {
-                    info.terminal == Some(view.terminal)
-                        && previous
-                            .get(panel)
-                            .is_some_and(|pane| pane.session.id == info.id)
-                })
-                && client.session().screens().state(view.id).is_some()
+            if matching.get(panel).is_some_and(|info| {
+                info.terminal == Some(view.terminal)
+                    && previous
+                        .get(panel)
+                        .is_some_and(|pane| pane.session.id == info.id)
+            }) && client.session().screens().state(view.id).is_some()
             {
                 true
             } else {
@@ -611,15 +388,9 @@ impl TerminalViews {
         }
         self.retry_find(client);
         let previous = &self.panes;
-        let attachment = client.agent_notification_connection().map(|(id, _)| id);
-        if self.continuation_attachment.as_ref().map(|scope| scope.0) != attachment {
-            self.continuation_attachment =
-                attachment.map(|id| Arc::new(ContinuationAttachment(id)));
-        }
         let mut panes = BTreeMap::new();
         for (panel, info) in matching {
-            if hidden_screen != Some(&panel)
-                && !self.views.contains_key(&panel)
+            if !self.views.contains_key(&panel)
                 && let Some(terminal) = info.terminal
                 && let Ok(view) = client.open_screen(terminal)
             {
@@ -632,23 +403,7 @@ impl TerminalViews {
                 writable: false,
                 failed: false,
                 scrolling: false,
-                continuation_attachment: None,
                 find: None,
-                conversation: self
-                    .conversation
-                    .as_ref()
-                    .filter(|_| Some(&panel) == conversation_panel.as_ref())
-                    .cloned(),
-                usage: self
-                    .usage
-                    .as_ref()
-                    .filter(|usage| usage.target.session.panel == panel)
-                    .cloned(),
-                prompt_queue: self
-                    .prompt_queue
-                    .as_ref()
-                    .filter(|_| Some(&panel) == prompt_panel.as_ref())
-                    .cloned(),
                 foreground: None,
                 clipboard: None,
                 exit: None,
@@ -671,10 +426,6 @@ impl TerminalViews {
                 let session = client.session();
                 let screens = session.screens();
                 let state = screens.state(view.id);
-                if state == Some(ScreenViewState::Ended) {
-                    pane.continuation_attachment
-                        .clone_from(&self.continuation_attachment);
-                }
                 pane.failed = state == Some(ScreenViewState::Failed);
                 let frame = screens.frame(view.id);
                 pane.scrolling = view.update_frame(state, frame);
@@ -720,162 +471,6 @@ impl TerminalViews {
 
     pub fn panes(&self) -> &TerminalPanes {
         &self.panes
-    }
-
-    fn reconcile_usage(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        matching: &BTreeMap<PanelId, SessionInfo>,
-        conversation: Option<(&TerminalResource, u64)>,
-    ) {
-        let Some(usage) = &self.usage else {
-            return;
-        };
-        if !usage.is_current(
-            client.agent_notification_connection(),
-            conversation,
-            matching.get(&usage.target.session.panel),
-        ) {
-            client.cancel_live_usage();
-            self.usage = None;
-            return;
-        }
-        if let Some(result) = client.take_live_usage_reply() {
-            self.usage = Some(Arc::new(LiveUsagePane {
-                target: usage.target.clone(),
-                attachment: usage.attachment,
-                conversation_generation: usage.conversation_generation,
-                result: Some(usage.admit_reply(result)),
-            }));
-        }
-    }
-
-    pub fn usage(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        wanted: &[PanelId],
-        target: TerminalResource,
-        action: UsageAction,
-    ) {
-        let Some((attachment, epoch)) = client.agent_notification_connection() else {
-            return;
-        };
-        if target.session.epoch != epoch || !wanted.contains(&target.session.panel) {
-            return;
-        }
-        let Some(conversation_generation) = self
-            .panes
-            .get(&target.session.panel)
-            .filter(|pane| {
-                pane.session.state == SessionState::Running
-                    && pane.resource().as_ref() == Some(&target)
-            })
-            .and_then(|pane| pane.conversation.as_ref())
-            .filter(|conversation| {
-                conversation
-                    .provider
-                    .is_some_and(cate_protocol::agent_rpc::supports_live_usage)
-            })
-            .and_then(|conversation| conversation.generation)
-        else {
-            return;
-        };
-        let selected = self.usage.as_ref().is_some_and(|usage| {
-            usage.target == target
-                && usage.attachment == attachment
-                && usage.conversation_generation == conversation_generation
-        });
-        match action {
-            UsageAction::Close if selected => {
-                client.cancel_live_usage();
-                self.usage = None;
-            }
-            UsageAction::Open | UsageAction::Refresh
-                if matches!(action, UsageAction::Open) || selected =>
-            {
-                client.cancel_live_usage();
-                let result =
-                    (!client.request_live_usage(&target)).then_some(Err(RpcErrorCode::Internal));
-                self.usage = Some(Arc::new(LiveUsagePane {
-                    target,
-                    attachment,
-                    conversation_generation,
-                    result,
-                }));
-            }
-            _ => {}
-        }
-    }
-
-    pub fn conversation(
-        &self,
-        client: &mut LocalReconnectSession,
-        wanted: &[PanelId],
-        target: TerminalResource,
-        action: ConversationAction,
-    ) {
-        if !ready(client)
-            || !wanted.contains(&target.session.panel)
-            || self
-                .panes
-                .get(&target.session.panel)
-                .and_then(TerminalPane::resource)
-                .as_ref()
-                != Some(&target)
-        {
-            return;
-        }
-        if matches!(action, ConversationAction::Open) {
-            // The chat shows the transcript with the live agent's prompt queue.
-            let running = self
-                .panes
-                .get(&target.session.panel)
-                .is_some_and(|pane| pane.session.state == SessionState::Running);
-            client
-                .agent_prompt_connection()
-                .select(running.then(|| target.clone()));
-            client.agent_conversation_connection().select(Some(target));
-            return;
-        }
-        let connection = client.agent_conversation_connection();
-        if connection.target() == Some(&target) {
-            match action {
-                ConversationAction::Close => {
-                    connection.select(None);
-                    client.agent_prompt_connection().select(None);
-                }
-                ConversationAction::Older => connection.older(),
-                ConversationAction::Retry => connection.retry(),
-                ConversationAction::Open => unreachable!(),
-            }
-        }
-    }
-
-    pub fn prompts(
-        &self,
-        client: &mut LocalReconnectSession,
-        wanted: &[PanelId],
-        target: TerminalResource,
-        action: PromptQueueAction,
-    ) {
-        if !ready(client)
-            || !wanted.contains(&target.session.panel)
-            || !self.panes.get(&target.session.panel).is_some_and(|pane| {
-                pane.session.state == SessionState::Running
-                    && pane.resource().as_ref() == Some(&target)
-            })
-        {
-            return;
-        }
-        let prompts = client.agent_prompt_connection();
-        if prompts.target() == Some(&target) {
-            match action {
-                PromptQueueAction::Retry => prompts.retry(),
-                PromptQueueAction::Change { revision, action } => {
-                    prompts.change(&target, revision, action);
-                }
-            }
-        }
     }
 
     pub fn scroll(
@@ -1381,52 +976,6 @@ impl TerminalViews {
         })
     }
 
-    pub fn resume_agent(
-        &self,
-        client: &mut LocalReconnectSession,
-        wanted: &[PanelId],
-        request: ResumeAgentRequest,
-    ) -> Result<cate_client::SessionActionId, String> {
-        if !ready(client)
-            || !wanted.contains(&request.session.panel)
-            || self
-                .panes
-                .get(&request.session.panel)
-                .and_then(TerminalPane::resume_request)
-                .as_ref()
-                != Some(&request)
-        {
-            return Err("The terminal changed before the agent could resume.".into());
-        }
-        client
-            .resume_terminal_agent(request)
-            .map_err(|error| format!("Could not resume the agent. {error}"))
-    }
-
-    pub fn continue_shell(
-        &self,
-        client: &mut LocalReconnectSession,
-        wanted: &[PanelId],
-        observed: ShellContinuation,
-    ) -> Result<cate_client::SessionActionId, String> {
-        let panel = &observed.request.session.panel;
-        if !wanted.contains(panel)
-            || client.agent_notification_connection().map(|(id, _)| id)
-                != Some(observed.attachment.0)
-            || self
-                .panes
-                .get(panel)
-                .and_then(TerminalPane::continue_shell_request)
-                .as_ref()
-                != Some(&observed)
-        {
-            return Err("The terminal changed before the shell could start.".into());
-        }
-        client
-            .continue_terminal_shell(observed.request)
-            .map_err(|error| format!("Could not continue in a shell. {error}"))
-    }
-
     pub fn input(
         &self,
         client: &mut LocalReconnectSession,
@@ -1549,23 +1098,6 @@ fn ready(client: &LocalReconnectSession) -> bool {
         && session
             .trust()
             .is_some_and(|trust| trust.state() == TrustState::Trusted)
-}
-
-/// The prompt queue follows the open chat while its agent's terminal runs,
-/// also when the chat opened before the catalog showed it running.
-fn prompt_lane(
-    conversation: Option<&TerminalResource>,
-    sessions: &BTreeMap<PanelId, SessionInfo>,
-) -> Option<TerminalResource> {
-    conversation
-        .filter(|target| {
-            sessions.get(&target.session.panel).is_some_and(|session| {
-                session.id == target.session
-                    && session.terminal == Some(target.terminal)
-                    && session.state == SessionState::Running
-            })
-        })
-        .cloned()
 }
 
 pub(super) fn default_palette() -> LaunchPalette {
@@ -1741,73 +1273,6 @@ mod find_retry_tests {
 }
 
 #[cfg(test)]
-mod live_usage_tests {
-    use super::*;
-    use cate_client::DocumentConnection;
-    use cate_model::{ClientId, EpochId};
-
-    #[test]
-    fn live_usage_admits_only_the_current_attachment_terminal_and_conversation() {
-        let mut document = DocumentConnection::new(ClientId::new("fixture-client").unwrap());
-        let first = document.attach().unwrap();
-        document.connection_lost(first);
-        let second = document.attach().unwrap();
-        let epoch = EpochId::new("fixture-epoch").unwrap();
-        let target = TerminalResource {
-            session: SessionId {
-                epoch: epoch.clone(),
-                panel: PanelId::new("fixture-panel").unwrap(),
-                generation: 2,
-            },
-            terminal: 17,
-        };
-        let mut session = SessionInfo {
-            id: target.session.clone(),
-            state: SessionState::Running,
-            terminal: Some(target.terminal),
-            launch_operation: 0,
-            stop_operation: 0,
-            continue_operation: 0,
-            can_continue: false,
-            can_resume_agent: false,
-        };
-        let usage = LiveUsagePane {
-            target: target.clone(),
-            attachment: first,
-            conversation_generation: 4,
-            result: None,
-        };
-        let scope = || Some((first, epoch.clone()));
-        assert!(usage.is_current(scope(), Some((&target, 4)), Some(&session)));
-        let old_reply = LiveUsageSnapshot {
-            generation: 3,
-            models: Vec::new(),
-        };
-        assert_eq!(
-            usage.admit_reply(Ok(old_reply)),
-            Err(RpcErrorCode::Conflict)
-        );
-        let exact_reply = LiveUsageSnapshot {
-            generation: 4,
-            models: Vec::new(),
-        };
-        assert_eq!(usage.admit_reply(Ok(exact_reply.clone())), Ok(exact_reply));
-        assert!(!usage.is_current(scope(), Some((&target, 5)), Some(&session)));
-        assert!(!usage.is_current(
-            Some((second, epoch.clone())),
-            Some((&target, 4)),
-            Some(&session)
-        ));
-        assert!(!usage.is_current(scope(), None, Some(&session)));
-        session.state = SessionState::Exited;
-        assert!(!usage.is_current(scope(), Some((&target, 4)), Some(&session)));
-        session.state = SessionState::Running;
-        session.id.generation += 1;
-        assert!(!usage.is_current(scope(), Some((&target, 4)), Some(&session)));
-    }
-}
-
-#[cfg(test)]
 pub(super) mod busy_start_tests {
     use super::*;
     use cate_model::EpochId;
@@ -1832,11 +1297,7 @@ pub(super) mod busy_start_tests {
             writable: false,
             failed: false,
             scrolling: false,
-            continuation_attachment: None,
             find: None,
-            conversation: None,
-            usage: None,
-            prompt_queue: None,
             foreground: None,
             clipboard: None,
             exit: None,
@@ -1870,51 +1331,5 @@ pub(super) mod busy_start_tests {
         assert_eq!(busy_start(Some(&stopped), &id), None);
         assert_eq!(busy_start(Some(&rejected), &session(2)), None);
         assert_eq!(busy_start(None, &id), None);
-    }
-}
-
-#[cfg(test)]
-mod prompt_lane_tests {
-    use super::*;
-    use cate_model::EpochId;
-
-    #[test]
-    fn the_prompt_queue_opens_once_a_resumed_chat_runs() {
-        let target = TerminalResource {
-            session: SessionId {
-                epoch: EpochId::new("resume").unwrap(),
-                panel: PanelId::new("agent").unwrap(),
-                generation: 1,
-            },
-            terminal: 7,
-        };
-        let catalog = |state, terminal| {
-            BTreeMap::from([(
-                target.session.panel.clone(),
-                SessionInfo {
-                    id: target.session.clone(),
-                    state,
-                    terminal: Some(terminal),
-                    launch_operation: 1,
-                    stop_operation: 0,
-                    continue_operation: 1,
-                    can_continue: false,
-                    can_resume_agent: false,
-                },
-            )])
-        };
-        // Opened while the catalog still showed the exit, then continuing.
-        for state in [SessionState::Exited, SessionState::Continuing] {
-            assert_eq!(prompt_lane(Some(&target), &catalog(state, 7)), None);
-        }
-        assert_eq!(
-            prompt_lane(Some(&target), &catalog(SessionState::Running, 7)),
-            Some(target.clone())
-        );
-        assert_eq!(
-            prompt_lane(Some(&target), &catalog(SessionState::Running, 8)),
-            None
-        );
-        assert_eq!(prompt_lane(None, &catalog(SessionState::Running, 7)), None);
     }
 }
