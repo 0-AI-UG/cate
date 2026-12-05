@@ -1440,10 +1440,16 @@ impl TrustHandle {
                         .flatten();
                     reply.prompt_context = agent.prompts.started_turn(provider, submitted);
                 }
+                // Hooks without a turn ID (Claude) name the turn by its
+                // ordinal, so a tool ID reused by a later turn stays distinct.
+                let implicit_turn = format!("turn-{}", agent.activity.turn_ordinal());
                 let recorded = super::agent_edits::record(
                     inner,
                     &agent.session,
-                    event,
+                    cate_model::AgentHookEvent {
+                        turn_id: event.turn_id.or(Some(&implicit_turn)),
+                        ..event
+                    },
                     &payload,
                     review_document.as_deref(),
                 );

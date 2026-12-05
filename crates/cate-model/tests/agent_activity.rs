@@ -413,3 +413,20 @@ fn an_approval_wait_keeps_what_the_cli_asks_until_the_turn_resumes() {
     assert_eq!(opencode.status(), AgentStatus::AwaitingApproval);
     assert_eq!(opencode.permission(), None);
 }
+
+#[test]
+fn turns_without_ids_are_numbered_by_their_start() {
+    let mut activity = AgentActivity::new(AgentProvider::ClaudeCode);
+    let mut hook = |name: &str| {
+        let payload = json!({"hook_event_name": name, "session_id": "s"});
+        let event = normalize_agent_hook(AgentProvider::ClaudeCode, &payload).unwrap();
+        activity.observe_hook(event, AgentApprovalMode::Unknown);
+        activity.turn_ordinal()
+    };
+    assert_eq!(hook("SessionStart"), 0);
+    assert_eq!(hook("UserPromptSubmit"), 1);
+    assert_eq!(hook("PostToolUse"), 1);
+    assert_eq!(hook("Stop"), 1);
+    assert_eq!(hook("UserPromptSubmit"), 2);
+    assert_eq!(hook("PostToolUse"), 2);
+}

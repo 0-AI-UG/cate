@@ -42,6 +42,8 @@ pub struct AgentActivity {
     /// What the pending approval asks to do, when the CLI said.
     permission: Option<String>,
     completed_turns: u64,
+    /// Turns begun in this process, interrupted ones included.
+    started_turns: u64,
     waiting_after_completion: bool,
     session_fence: Option<SessionFence>,
 }
@@ -58,6 +60,7 @@ impl AgentActivity {
             permission_check: false,
             permission: None,
             completed_turns: 0,
+            started_turns: 0,
             waiting_after_completion: false,
             session_fence: None,
         }
@@ -79,6 +82,12 @@ impl AgentActivity {
         self.permission
             .as_deref()
             .filter(|_| self.status == AgentStatus::AwaitingApproval)
+    }
+
+    /// Which turn of this process the agent is in or ended last, from 1.
+    /// It names a turn whose hooks carry no turn ID.
+    pub fn turn_ordinal(&self) -> u64 {
+        self.started_turns
     }
 
     pub fn session_id(&self) -> Option<&str> {
@@ -217,6 +226,7 @@ impl AgentActivity {
                         self.retired_turn = Some(previous);
                     }
                     self.active_turn = event.turn_id.map(str::to_owned);
+                    self.started_turns = self.started_turns.saturating_add(1);
                     self.resume();
                 }
             }
