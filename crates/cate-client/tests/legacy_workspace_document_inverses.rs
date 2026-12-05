@@ -229,21 +229,21 @@ fn split_and_detached_fixture(split_kind: PanelKind) -> DocumentProjection {
     client
 }
 
-fn assert_undo_round_trip(mut client: DocumentProjection, operations: Vec<Operation>) -> Document {
+fn assert_undo_round_trip(client: &mut DocumentProjection, operations: Vec<Operation>) -> Document {
     let before = client.confirmed().document.clone();
     client.submit(batch(operations)).unwrap();
-    accept_local(&mut client);
+    accept_local(client);
     let after = client.confirmed().document.clone();
     assert_ne!(after, before);
     client
         .submit_layout_history(LayoutHistoryDirection::Undo)
         .unwrap();
-    accept_local(&mut client);
+    accept_local(client);
     assert_eq!(client.confirmed().document, before);
     client
         .submit_layout_history(LayoutHistoryDirection::Redo)
         .unwrap();
-    accept_local(&mut client);
+    accept_local(client);
     assert_eq!(client.confirmed().document, after);
     after
 }
@@ -251,7 +251,7 @@ fn assert_undo_round_trip(mut client: DocumentProjection, operations: Vec<Operat
 #[test]
 fn undoing_a_stateless_removal_restores_its_split_ratio() {
     let after = assert_undo_round_trip(
-        split_and_detached_fixture(PanelKind::Surface),
+        &mut split_and_detached_fixture(PanelKind::Surface),
         vec![Operation::RemovePanel {
             id: panel_id("split-panel"),
         }],
@@ -273,7 +273,7 @@ fn undoing_a_recoverable_terminal_close_restores_its_split_ratio_and_relation() 
         }],
     );
     let after = assert_undo_round_trip(
-        client,
+        &mut client,
         vec![Operation::CloseRecoverableTerminal {
             id: panel_id("split-panel"),
         }],
@@ -303,7 +303,7 @@ fn undo_restores_the_closed_window_split_ratio_node_extent_and_replaced_record()
         },
     ] {
         assert_undo_round_trip(
-            split_and_detached_fixture(PanelKind::Surface),
+            &mut split_and_detached_fixture(PanelKind::Surface),
             vec![operation],
         );
     }
@@ -311,9 +311,9 @@ fn undo_restores_the_closed_window_split_ratio_node_extent_and_replaced_record()
 
 #[test]
 fn undo_reverses_creation_move_and_removal_in_one_atomic_document_batch() {
-    let with_temporary_panel = split_and_detached_fixture(PanelKind::Surface);
+    let mut with_temporary_panel = split_and_detached_fixture(PanelKind::Surface);
     let after = assert_undo_round_trip(
-        with_temporary_panel,
+        &mut with_temporary_panel,
         vec![
             Operation::CreatePanel {
                 id: panel_id("temporary"),
@@ -519,14 +519,21 @@ fn ordinary_creation_replacement_and_worktree_changes_each_have_an_inverse() {
 #[test]
 fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
     let mut checked = 0;
+    let canvas = CanvasId::new("canvas").unwrap();
+    let moving_node = NodeId::new("y").unwrap();
+    let split_panel = panel_id("split-panel");
+    let detached = WindowId::new("detached").unwrap();
+    let link = RelationId::new("link").unwrap();
     for seed in 100_u64..=140 {
         let mut random = seed;
+        let mut client = split_and_detached_fixture(PanelKind::Surface);
         for step in 0..120 {
             random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
             let value = format!("seed-{seed}-step-{step}");
+            let document = &client.confirmed().document;
             let changed = match (random >> 32) % 10 {
                 0 => Operation::CreatePanel {
-                    id: panel_id("created"),
+                    id: panel_id(&value),
                     panel: panel(&value, PanelKind::Surface),
                     target: PlacementTarget::Tab {
                         stack: dock_id("tabs"),
@@ -534,30 +541,70 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                     },
                 },
                 1 => Operation::MovePanel {
-                    id: panel_id("split-panel"),
-                    target: PlacementTarget::Tab {
-                        stack: dock_id("tabs"),
-                        index: 1,
+                    id: panel_id("y"),
+                    target: if document.canvases[&canvas].nodes.contains_key(&moving_node) {
+                        PlacementTarget::Tab {
+                            stack: dock_id("tabs"),
+                            index: 1,
+                        }
+                    } else {
+                        PlacementTarget::CanvasNode {
+                            canvas: canvas.clone(),
+                            node: moving_node.clone(),
+                            stack: dock_id("y-tabs"),
+                            rect: rect(500.0, 0.0),
+                        }
                     },
                 },
-                2 => Operation::RemovePanel {
-                    id: panel_id("split-panel"),
+                2 if document.panels.contains_key(&split_panel) => Operation::RemovePanel {
+                    id: split_panel.clone(),
+                },
+                2 => Operation::CreatePanel {
+                    id: split_panel.clone(),
+                    panel: panel(&value, PanelKind::Surface),
+                    target: PlacementTarget::Split {
+                        stack: dock_id("tabs"),
+                        new_stack: dock_id("split-tabs"),
+                        split: dock_id("main-split"),
+                        axis: Axis::Horizontal,
+                        ratio: 0.3,
+                        before: false,
+                    },
                 },
                 3 => Operation::ReplacePanel {
-                    id: panel_id("split-panel"),
-                    panel: panel(&value, PanelKind::Review),
+                    id: panel_id("x"),
+                    panel: Panel {
+                        fields: [("n".into(), json!(step))].into(),
+                        ..panel(&value, PanelKind::Review)
+                    },
                 },
-                4 => Operation::SetSplitRatios {
+                4 if document.panels.contains_key(&split_panel) => Operation::SetSplitRatios {
                     split: dock_id("main-split"),
                     ratios: vec![f64::from(step + 1), 120.0],
                 },
-                5 => geometry("x", f64::from(step + 1), 30.0),
-                6 => Operation::CloseWindow {
-                    window: WindowId::new("detached").unwrap(),
+                4 | 5 => geometry("x", f64::from(step + 1), 30.0),
+                6 if document.windows.contains_key(&detached) => Operation::CloseWindow {
+                    window: detached.clone(),
                 },
-                7 => compare_relation("before", &value),
-                8 => Operation::RemoveRelation {
-                    id: RelationId::new("link").unwrap(),
+                6 => Operation::CreatePanel {
+                    id: panel_id("detached-panel"),
+                    panel: panel(&value, PanelKind::Surface),
+                    target: PlacementTarget::Window {
+                        window: detached.clone(),
+                        stack: dock_id("detached-tabs"),
+                    },
+                },
+                7 if document.relations.contains_key(&link) => Operation::CompareRelation {
+                    id: link.clone(),
+                    expected: Some(Box::new(document.relations[&link].clone())),
+                    replacement: Some(Box::new(relation(&value))),
+                },
+                8 if document.relations.contains_key(&link) => {
+                    Operation::RemoveRelation { id: link.clone() }
+                }
+                7 | 8 => Operation::AddRelation {
+                    id: link.clone(),
+                    relation: relation(&value),
                 },
                 _ => Operation::SetWorktree {
                     id: WorktreeId::new("checkout").unwrap(),
@@ -567,10 +614,8 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
                     },
                 },
             };
-            assert_undo_round_trip(
-                split_and_detached_fixture(PanelKind::Surface),
-                vec![title("tab", &value), changed],
-            );
+            // Redo leaves the new document confirmed for the next generated operation.
+            assert_undo_round_trip(&mut client, vec![title("tab", &value), changed]);
             checked += 1;
         }
     }
@@ -586,7 +631,7 @@ fn confirmed_undo_restores_a_panel_worktree_binding() {
     let panel = panel_id("tab");
     let checkout = WorktreeId::new("checkout").unwrap();
     let after = assert_undo_round_trip(
-        fixture(),
+        &mut fixture(),
         vec![Operation::SetPanelWorktree {
             id: panel.clone(),
             worktree: Some(checkout.clone()),
