@@ -84,7 +84,7 @@ struct PairedWorkspaceNamingProbe {
         try press(joinWorkspace, pid: pid)
         let input = try await control("Pairing code", role: kAXTextFieldRole, app: app, pid: pid, until: deadline)
         if args[0] == "join-cancel" {
-            let back = try await control("Back to Workspaces", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            let back = try await control("Cancel", role: kAXButtonRole, app: app, pid: pid, until: deadline)
             try press(back, pid: pid)
             for entry in ["Open Folder…", "Add an SSH machine…", "Join Workspace…"] {
                 _ = try await control(entry, role: kAXButtonRole, app: app, pid: pid, until: deadline)
@@ -102,7 +102,7 @@ struct PairedWorkspaceNamingProbe {
         let code = try String(contentsOfFile: args[8], encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let prefilled = retains(code, in: input)
         if !prefilled { try setInput(input, text: code) }
-        let join = try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        let join = try await control("Join workspace", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try press(join, pid: pid)
         _ = try await control("Open Workspace…", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         let row = try await waitFor(until: deadline, "the admitted Direct workspace did not appear in the sidebar") {
@@ -172,13 +172,13 @@ struct PairedWorkspaceNamingProbe {
         let clock = ContinuousClock()
         let malformed = "not-a-cate-invitation"
         try setInput(input, text: malformed)
-        try press(try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
+        try press(try await control("Join workspace", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
         _ = try await waitForPaint(pid: pid, until: deadline, matching: { $0.contains("invalid direct pairing invitation") })
         let afterMalformed = try await control("Pairing code", role: kAXTextFieldRole, app: app, pid: pid, until: deadline)
         let malformedRetained = retains(malformed, in: afterMalformed)
         let code = try String(contentsOf: stalled, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         try setInput(afterMalformed, text: code)
-        try press(try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
+        try press(try await control("Join workspace", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
 
         let pendingDeadline = min(deadline, clock.now.advanced(by: .seconds(5)))
         let _: Bool = try await waitFor(until: pendingDeadline, "the authenticating Join did not enter pending state") {
@@ -198,7 +198,7 @@ struct PairedWorkspaceNamingProbe {
         })
         let retained = retains(code, in: retry)
         if !retained {
-            try press(try await control("Join", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
+            try press(try await control("Join workspace", role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
             _ = try await waitForPaint(pid: pid, until: deadline, matching: { $0.contains("enter an invitation code") })
         }
         return [

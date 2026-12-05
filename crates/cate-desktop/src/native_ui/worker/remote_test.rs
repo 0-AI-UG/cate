@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_ui::machine_folder::MachineFolderStep;
 use crate::native_ui::repository::{RepositorySnapshot, RepositorySources};
 use cate_desktop::DesktopDeviceConfig;
 use cate_foundation::{
@@ -103,48 +104,45 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
             folder: created.to_str().unwrap().into(),
         };
         let actions = async {
-            eprintln!("opening picker");
-            requests.send(Request::RemotePicker).await.unwrap();
-            let choose = wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
-            requests.send(Request::Picker(choose.generation, PickerAction::Connect(target.clone()))).await.unwrap();
-            eprintln!("connected to machine");
-            let listing = wait_picker(&mut snapshots, |picker| picker.listing.is_some()).await;
+            eprintln!("opening the machine folder dialog");
+            requests.send(Request::OpenMachineFolder(target.clone())).await.unwrap();
+            let listing = wait_machine_folder(&mut snapshots, |folder| folder.listing.is_some()).await;
             assert!(!parent_paths.socket().exists());
-            requests.send(Request::Picker(listing.generation, PickerAction::Browse("slow".into()))).await.unwrap();
+            requests.send(Request::MachineFolder(listing.generation, MachineFolderAction::Browse("slow".into()))).await.unwrap();
             eprintln!("awaiting in-flight launch");
             while !marker.exists() {
                 tokio::time::sleep(Duration::from_millis(15)).await;
             }
-            requests.send(Request::Back).await.unwrap();
-            snapshots.wait_for(|state| matches!(state.screen, Screen::Welcome)).await.unwrap();
+            requests.send(Request::CloseMachineFolder).await.unwrap();
+            snapshots.wait_for(|state| state.machine_folder.is_none()).await.unwrap();
+            assert!(matches!(snapshots.borrow().screen, Screen::Welcome));
             assert!(!parent_paths.socket().exists());
 
-            eprintln!("opening picker");
-            requests.send(Request::RemotePicker).await.unwrap();
-            let next = wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
             eprintln!("reopen shows saved machine");
-            assert_eq!(&*next.targets, std::slice::from_ref(&target));
-            requests.send(Request::Picker(choose.generation, PickerAction::Connect(target.clone()))).await.unwrap();
-            requests.send(Request::Picker(next.generation, PickerAction::Connect(target))).await.unwrap();
-            let folders = wait_picker(&mut snapshots, |picker| picker.listing.is_some()).await;
-            requests.send(Request::Picker(folders.generation, PickerAction::Browse(project.to_str().unwrap().into()))).await.unwrap();
-            let selected = wait_picker(&mut snapshots, |picker| picker.listing.as_ref().is_some_and(|listing| Path::new(&listing.path) == project)).await;
-            requests.send(Request::Picker(folders.generation, PickerAction::CreateFolder("stale".into()))).await.unwrap();
-            requests.send(Request::Picker(selected.generation, PickerAction::CreateFolder("../outside".into()))).await.unwrap();
-            let rejected = wait_picker(&mut snapshots, |picker| picker.generation != selected.generation).await;
+            assert_eq!(snapshots.borrow().history.machines, std::slice::from_ref(&target));
+            requests.send(Request::MachineFolder(listing.generation, MachineFolderAction::Browse(project.to_str().unwrap().into()))).await.unwrap();
+            requests.send(Request::OpenMachineFolder(target)).await.unwrap();
+            let folders = wait_machine_folder(&mut snapshots, |folder| folder.listing.is_some()).await;
+            assert_ne!(Path::new(&folders.listing.as_ref().unwrap().path), project);
+            requests.send(Request::MachineFolder(folders.generation, MachineFolderAction::Browse(project.to_str().unwrap().into()))).await.unwrap();
+            let selected = wait_machine_folder(&mut snapshots, |folder| folder.listing.as_ref().is_some_and(|listing| Path::new(&listing.path) == project)).await;
+            requests.send(Request::MachineFolder(folders.generation, MachineFolderAction::CreateFolder("stale".into()))).await.unwrap();
+            requests.send(Request::MachineFolder(selected.generation, MachineFolderAction::CreateFolder("../outside".into()))).await.unwrap();
+            let rejected = wait_machine_folder(&mut snapshots, |folder| folder.generation > selected.generation).await;
             assert_eq!(Path::new(&rejected.listing.as_ref().unwrap().path), project);
-            assert!(snapshots.borrow().notice.as_ref().is_some_and(|notice| notice.contains("Enter one folder name")));
+            assert!(rejected.error.as_ref().is_some_and(|error| error.contains("Enter one folder name")));
             assert!(!root.join("outside").exists());
             assert!(!root.join("stale").exists());
             assert!(!project.join("stale").exists());
-            requests.send(Request::Picker(rejected.generation, PickerAction::CreateFolder(name.into()))).await.unwrap();
-            let selected = wait_picker(&mut snapshots, |picker| picker.listing.as_ref().is_some_and(|listing| Path::new(&listing.path) == created)).await;
+            requests.send(Request::MachineFolder(rejected.generation, MachineFolderAction::CreateFolder(name.into()))).await.unwrap();
+            let selected = wait_machine_folder(&mut snapshots, |folder| folder.listing.as_ref().is_some_and(|listing| Path::new(&listing.path) == created)).await;
             assert!(created.is_dir());
             let paths = WorkspacePaths::new(&created, &workspace_data).unwrap();
             assert!(!parent_paths.socket().exists());
             assert!(!paths.socket().exists());
             eprintln!("opening selected folder");
-            requests.send(Request::Picker(selected.generation, PickerAction::Open)).await.unwrap();
+            let open = MachineFolderAction::Open(selected.listing.as_ref().unwrap().path.clone());
+            requests.send(Request::MachineFolder(selected.generation, open)).await.unwrap();
             let request = {
                 let state = snapshots.wait_for(|state| matches!(state.screen, Screen::Trust { .. }) || state.notice.is_some()).await.unwrap();
                 assert!(state.notice.is_none(), "opening SSH workspace: {:?}", state.notice);
@@ -245,13 +243,10 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
             quit_blockers: Default::default(),
         };
         let actions = async {
-            requests.send(Request::RemotePicker).await.unwrap();
-            let picker = wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
-            requests.send(Request::Picker(picker.generation, PickerAction::Connect(target))).await.unwrap();
-            let picker = wait_picker(&mut snapshots, |picker| picker.listing.is_some()).await;
-            requests.send(Request::Picker(picker.generation, PickerAction::Browse(source.to_str().unwrap().into()))).await.unwrap();
-            let picker = wait_picker(&mut snapshots, |picker| picker.listing.as_ref().is_some_and(|listing| Path::new(&listing.path) == source)).await;
-            requests.send(Request::Picker(picker.generation, PickerAction::Open)).await.unwrap();
+            requests.send(Request::OpenMachineFolder(target)).await.unwrap();
+            let folder = wait_machine_folder(&mut snapshots, |folder| folder.listing.is_some()).await;
+            let open = MachineFolderAction::Open(source.to_str().unwrap().into());
+            requests.send(Request::MachineFolder(folder.generation, open)).await.unwrap();
             trust_workspace(&requests, &mut snapshots, &source_workspace).await;
             let repository = |intent| Request::Repository { folder: source_workspace.clone(), intent };
             requests.send(repository(RepositoryIntent::Open)).await.unwrap();
@@ -726,13 +721,18 @@ exec /bin/cat "${0%/*}/$asset"
     assert!(device.finish_exit().await.unwrap().is_empty());
 }
 
-async fn wait_picker(
+async fn wait_machine_folder(
     snapshots: &mut watch::Receiver<Snapshot>,
-    accept: impl Fn(&PickerScreen) -> bool,
-) -> Arc<PickerScreen> {
-    let state = snapshots.wait_for(|state| matches!(&state.screen, Screen::RemotePicker(picker) if !picker.busy && accept(picker))).await.unwrap();
-    let Screen::RemotePicker(picker) = &state.screen else {
-        unreachable!()
-    };
-    Arc::clone(picker)
+    accept: impl Fn(&MachineFolderScreen) -> bool,
+) -> Arc<MachineFolderScreen> {
+    let state = snapshots
+        .wait_for(|state| {
+            state
+                .machine_folder
+                .as_deref()
+                .is_some_and(|folder| !folder.busy && accept(folder))
+        })
+        .await
+        .unwrap();
+    Arc::clone(state.machine_folder.as_ref().unwrap())
 }

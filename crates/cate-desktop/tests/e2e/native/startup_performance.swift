@@ -131,17 +131,17 @@ struct StartupPerformanceProbe {
 
         try press("Join Workspace…", in: app, pid: pid)
         do {
-            try await wait(until: deadline, for: "the workspace pairing screen") {
-                control("Back to Workspaces", in: app, role: kAXButtonRole) != nil
+            try await wait(until: deadline, for: "the workspace pairing field") {
+                control("Join workspace", in: app, role: kAXButtonRole) != nil
             }
         } catch {
-            let names = ["Open Folder…", "Join Workspace…", "Back to Workspaces", "Pairing code"]
+            let names = ["Open Folder…", "Join Workspace…", "Join workspace", "Pairing code"]
             let shown = names.filter { contains($0, in: app) }
             throw StartupFailure("Welcome rendered in \(milliseconds(started.duration(to: windowReady))) ms, then the Join action left visible controls \(shown)")
         }
-        try press("Back to Workspaces", in: app, pid: pid)
-        try await wait(until: deadline, for: "the return to Welcome") {
-            !contains("Back to Workspaces", in: app) && contains("Open Folder…", in: app) && onScreen(pid)
+        try press("Cancel", in: app, pid: pid)
+        try await wait(until: deadline, for: "the folded pairing field") {
+            !contains("Pairing code", in: app) && contains("Join Workspace…", in: app) && onScreen(pid)
         }
         let interactive = clock.now
         guard interactive < deadline else {
@@ -190,20 +190,22 @@ struct StartupPerformanceProbe {
 
         try click("Join Workspace…", in: app, pid: pid)
         try await wait(until: deadline, for: "the mounted pairing form") {
-            control("Join", in: app, role: kAXButtonRole) != nil && contains("Pairing code", in: app)
+            control("Join workspace", in: app, role: kAXButtonRole) != nil && contains("Pairing code", in: app)
         }
-        try await waitForPaintedMarker("Join Workspace", pid: pid, until: deadline)
+        try await waitForPaintedMarker("Join workspace", pid: pid, until: deadline)
         let joinedWindows = windows()
+        // Legacy `InlineJoinForm`: the field opens in place of its picker row.
         guard joinedWindows.count == 1, let joined = joinedWindows.first, CFEqual(welcome, joined),
-              !contains("Open Folder…", in: app),
+              controls("Open Folder…", in: [joined], role: kAXButtonRole, limit: 2).count == 1,
+              !contains("Join Workspace…", in: app),
               controls("Pairing code", in: [joined], role: kAXTextFieldRole, limit: 2).count == 1,
-              controls("Join", in: [joined], role: kAXButtonRole, limit: 2).count == 1,
-              controls("Back to Workspaces", in: [joined], role: kAXButtonRole, limit: 2).count == 1 else {
-            throw StartupFailure("Join did not replace the picker with exactly one form in the same window")
+              controls("Join workspace", in: [joined], role: kAXButtonRole, limit: 2).count == 1,
+              controls("Cancel", in: [joined], role: kAXButtonRole, limit: 2).count == 1 else {
+            throw StartupFailure("Join did not open exactly one inline form in the picker of the same window")
         }
 
-        try click("Back to Workspaces", in: app, pid: pid)
-        try await wait(until: deadline, for: "the picker restored on Back") {
+        try click("Cancel", in: app, pid: pid)
+        try await wait(until: deadline, for: "the picker row restored on Cancel") {
             let restored = windows()
             return restored.count == 1 && restored.first.map { CFEqual(welcome, $0) } == true
                 && contains("Open Folder…", in: app) && !contains("Pairing code", in: app)

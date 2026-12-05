@@ -24,6 +24,7 @@ mod files;
 mod files_session;
 mod image_viewer;
 mod layout_session;
+mod machine_folder;
 mod notifications;
 mod onboarding;
 mod open_requests;
@@ -33,7 +34,6 @@ mod pdf_viewer;
 mod presence_chrome;
 mod quit_blockers;
 mod relation_session;
-mod remote_picker;
 mod repository;
 mod repository_diff;
 mod repository_session;
@@ -89,7 +89,7 @@ use gpui_kit::{
     component::{
         Sizable,
         button::{Button, ButtonVariants},
-        input::{Input, InputState},
+        input::InputState,
     },
     div,
     prelude::*,
@@ -507,10 +507,14 @@ struct WorkspacesView {
     /// The notice whose toast the person dismissed.
     dismissed_notice: Option<String>,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
-    remote_inputs: Option<remote_picker::PickerInputs>,
-    join_input: Option<Entity<InputState>>,
-    /// A pairing link opened with the app, for the next Join Workspace field.
+    /// The picker's Add an SSH machine… field, while it is open.
+    machine_form: Option<workspace_picker::InlineForm>,
+    /// The picker's Join Workspace… field, while it is open.
+    join_form: Option<workspace_picker::InlineForm>,
+    /// A Join Workspace… field to open at the next frame, with a pairing
+    /// link's code when one was opened with the app.
     join_prefill: Option<zeroize::Zeroizing<String>>,
+    machine_folder_inputs: Option<machine_folder::MachineFolderInputs>,
     ssh_prompt_input: Option<ssh_prompt::PromptInput>,
     input_error: Option<String>,
 }
@@ -760,9 +764,10 @@ impl WorkspacesView {
             blocker_details_open: false,
             dismissed_notice: None,
             workspace_picker_trigger: Default::default(),
-            remote_inputs: None,
-            join_input: None,
+            machine_form: None,
+            join_form: None,
             join_prefill: None,
+            machine_folder_inputs: None,
             ssh_prompt_input: None,
             input_error: None,
         };
@@ -819,8 +824,14 @@ impl WorkspacesView {
     }
 
     fn apply_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
-        if !matches!(snapshot.screen, Screen::Join) {
-            self.join_input = None;
+        // A workspace that opens folds the picker and its fields (legacy
+        // `closeWorkspacePicker` after joining or picking).
+        if matches!(
+            (&self.snapshot.screen, &snapshot.screen),
+            (previous, Screen::Workspace { folder, .. })
+                if !matches!(previous, Screen::Workspace { folder: shown, .. } if shown == folder)
+        ) {
+            self.close_workspace_picker();
         }
         if !matches!(
             (&self.snapshot.screen, &snapshot.screen),
@@ -1469,8 +1480,6 @@ impl WorkspacesView {
         if matches!(
             &request,
             Request::Open(_)
-                | Request::RemotePicker
-                | Request::ShowJoin
                 | Request::SavedWorkspace(..)
                 | Request::StartRuntime(..)
                 | Request::Back
@@ -1554,83 +1563,21 @@ impl WorkspacesView {
         }
     }
 
-    /// A pairing link opened with the app (legacy `openUrl`): Join Workspace
-    /// shows it for the person to confirm; nothing joins on its own.
+    /// A pairing link opened with the app (legacy `openUrl`): the picker's
+    /// Join Workspace… field shows it for the person to confirm; nothing
+    /// joins on its own.
     fn show_join_link(&mut self, link: String, cx: &mut Context<Self>) {
-        self.join_input = None;
-        self.join_prefill = Some(zeroize::Zeroizing::new(link));
-        self.request(Request::ShowJoin, cx);
-        cx.notify();
+        self.show_join_field(zeroize::Zeroizing::new(link), cx);
     }
 
-    fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let prefill = self.join_prefill.take();
-        let input = self
-            .join_input
-            .get_or_insert_with(|| {
-                let input = cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .default_value(prefill.as_deref().cloned().unwrap_or_default())
-                        .placeholder("Paste an invitation code")
-                        .masked(true)
-                        .validate(|value, _| {
-                            value.len() <= 256 && !value.contains(['\r', '\n', '\0'])
-                        })
-                });
-                let field = input.downgrade();
-                window.on_next_frame(move |window, cx| {
-                    let _ = field.update(cx, |state, cx| state.focus(window, cx));
-                });
-                input
-            })
-            .clone();
-        let submit = input.clone();
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_3()
-            .child("Joining gives this device workspace access as the host’s machine user.")
-            .when_some(self.snapshot.direct_device_key.clone(), |body, key| {
-                body.child(bind_button_action(
-                    Button::new("copy-direct-device-key").label("Copy Device Key for Host"),
-                    cx,
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(key.to_string()));
-                    },
-                ))
-            })
-            .child(
-                div()
-                    .w_full()
-                    .child(Input::new(&input).aria_label("Pairing code")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(bind_button_action(
-                        Button::new("join-workspace-confirm")
-                            .label("Join")
-                            .primary(),
-                        cx,
-                        move |view, window, cx| {
-                            let code = zeroize::Zeroizing::new(submit.read(cx).value().to_string());
-                            if code.trim().is_empty() {
-                                view.input_error = Some("Enter an invitation code.".into());
-                                cx.notify();
-                                return;
-                            }
-                            view.request(Request::JoinWorkspace(code), cx);
-                            if view.input_error.is_none() {
-                                submit.update(cx, |state, cx| state.set_value("", window, cx));
-                            }
-                        },
-                    ))
-                    .child(self.back_button(cx)),
-            )
-            .into_any_element()
+    /// Opens the picker's Join Workspace… field with `code` (legacy
+    /// `openJoinInput`), over a workspace in the picker popover.
+    fn show_join_field(&mut self, code: zeroize::Zeroizing<String>, cx: &mut Context<Self>) {
+        if matches!(self.snapshot.screen, Screen::Workspace { .. }) {
+            self.workspace_picker_open = true;
+        }
+        self.join_prefill = Some(code);
+        cx.notify();
     }
 
     fn back_button(&self, cx: &Context<Self>) -> Button {
@@ -1704,13 +1651,24 @@ impl Render for WorkspacesView {
             window.is_window_active(),
             canvas_visible,
         );
-        if let Some(prompt) = self.snapshot.ssh_prompt.clone() {
-            return ssh_prompt::render(prompt, &mut self.ssh_prompt_input, window, cx);
+        if let Some(code) = self.join_prefill.take() {
+            self.open_picker_form(Some(code), window, cx);
         }
-        self.ssh_prompt_input = None;
-        if !matches!(self.snapshot.screen, Screen::RemotePicker(_)) {
-            self.remote_inputs = None;
-        }
+        // Legacy `MachinePromptDialog` and `MachineFolderDialog`: dialogs over
+        // whatever the window shows.
+        let ssh_prompt = match self.snapshot.ssh_prompt.clone() {
+            Some(prompt) => Some(ssh_prompt::render(
+                prompt,
+                &mut self.ssh_prompt_input,
+                window,
+                cx,
+            )),
+            None => {
+                self.ssh_prompt_input = None;
+                None
+            }
+        };
+        let machine_folder = self.machine_folder_dialog(window, cx);
         if !matches!(self.snapshot.screen, Screen::Workspace { .. })
             || !self.snapshot.historical_usage.open
         {
@@ -2121,6 +2079,8 @@ impl Render for WorkspacesView {
                 .children(sidebar)
                 .child(main)
                 .children(overlay)
+                .children(machine_folder)
+                .children(ssh_prompt)
                 .children(palette)
                 .children(update_dialog)
                 .children(tour)
@@ -2132,23 +2092,6 @@ impl Render for WorkspacesView {
                 div().child("Loading workspace history…").into_any_element(),
             ),
             Screen::Welcome => (None, self.welcome_picker(cx)),
-            Screen::Join => (Some("Join Workspace"), self.join(window, cx)),
-            Screen::RemotePicker(screen) => (
-                Some("Open SSH Workspace"),
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(remote_picker::render(
-                        screen,
-                        &mut self.remote_inputs,
-                        window,
-                        cx,
-                    ))
-                    .child(self.back_button(cx))
-                    .into_any_element(),
-            ),
             Screen::Opening => (
                 Some("Opening Workspace"),
                 div()
@@ -2354,7 +2297,12 @@ impl Render for WorkspacesView {
             }
             _ => None,
         };
-        self.screen_frame(heading, body, settings, cx)
+        self.screen_frame(
+            heading,
+            body,
+            settings.into_iter().chain(machine_folder).chain(ssh_prompt),
+            cx,
+        )
     }
 }
 

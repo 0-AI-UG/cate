@@ -1,6 +1,5 @@
 use super::agent_spawn::{AgentSpawn, AgentSpawnScreen};
 use super::notifications;
-use super::remote_picker::{MACHINE_TIMEOUT, PickerAction, PickerScreen, RemoteMachine};
 use super::saved_passwords::{SavedPasswordsIntent, SavedPasswordsOwner, SavedPasswordsScreen};
 use super::settings;
 use super::skill_catalog::{SkillCatalog, SkillCatalogIntent, SkillCatalogScreen};
@@ -25,6 +24,7 @@ use super::{
         LayoutWrites, arrange_canvas, change_canvas_geometry, change_shared_border,
         create_related_panel, edit_dock,
     },
+    machine_folder::{MachineFolderAction, MachineFolderScreen},
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
     repository_session::{RepositoryScreen, RepositorySession, WorktreeTerminal},
@@ -56,6 +56,8 @@ use cate_protocol::{
     repository_rpc::ExternalFileRequest,
     terminal_rpc::LaunchPalette,
 };
+use cate_transport::machine::SshTarget;
+use remote::{MACHINE_TIMEOUT, MachineFolders, PickedMachine, RemoteMachine};
 use std::{
     collections::BTreeMap, ffi::OsString, io, num::NonZeroU64, os::unix::ffi::OsStringExt,
     path::PathBuf, sync::Arc, thread::JoinHandle,
@@ -206,10 +208,15 @@ pub(super) enum Request {
     SaveUiState(cate_desktop::DesktopUiState),
     /// Persist how this device shows diffs in every Review panel.
     SaveReviewPreferences(cate_desktop::ReviewPreferences),
-    ShowJoin,
+    /// Join a shared workspace with a pairing code or link (legacy
+    /// `InlineJoinForm`): a shown workspace leaves once the code reads.
     JoinWorkspace(zeroize::Zeroizing<String>),
-    RemotePicker,
-    Picker(u64, PickerAction),
+    /// Show the machine folder dialog for an SSH machine and reach it.
+    OpenMachineFolder(SshTarget),
+    MachineFolder(u64, MachineFolderAction),
+    CloseMachineFolder,
+    /// Forget a saved SSH machine; its workspaces stay listed.
+    ForgetMachine(SshTarget),
     CancelSshPrompt(Arc<ssh_prompt::Prompt>),
     StartRuntime(DesktopWorkspace, WorkspaceStopped),
     /// Open the workspace shown by `Screen::OpeningFailed` again.
@@ -581,6 +588,10 @@ pub(super) struct Snapshot {
     pub screen: Screen,
     pub notice: Option<String>,
     pub ssh_prompt: Option<Arc<ssh_prompt::Prompt>>,
+    /// The machine folder dialog, while it shows.
+    pub machine_folder: Option<Arc<MachineFolderScreen>>,
+    /// Why the last Join Workspace failed, for its inline field.
+    pub join_error: Option<Arc<str>>,
     pub canvas_snapping: bool,
     /// Settings › Canvas's "Recommend where new panels go".
     pub canvas_placement_picker: bool,
@@ -619,6 +630,8 @@ impl Snapshot {
             screen: Screen::Starting,
             notice: None,
             ssh_prompt: None,
+            machine_folder: None,
+            join_error: None,
             canvas_snapping: false,
             canvas_placement_picker: true,
             warn_before_quit: false,
@@ -646,6 +659,8 @@ pub(super) struct WorkspaceHistory {
     pub recent: Vec<DesktopWorkspace>,
     /// Names a person gave workspaces (Rename Workspace).
     pub names: Vec<(DesktopWorkspace, String)>,
+    /// The SSH machines this device saved, for the picker's Other computers.
+    pub machines: Vec<SshTarget>,
 }
 
 impl WorkspaceHistory {
@@ -665,7 +680,6 @@ impl WorkspaceHistory {
 pub(super) enum Screen {
     Starting,
     Welcome,
-    Join,
     Opening,
     OpeningRuntimeUpdate {
         folder: DesktopWorkspace,
@@ -676,7 +690,6 @@ pub(super) enum Screen {
         folder: DesktopWorkspace,
         problem: Box<cate_desktop::ConnectionProblem>,
     },
-    RemotePicker(Arc<PickerScreen>),
     RuntimeStopped {
         folder: DesktopWorkspace,
         stopped: WorkspaceStopped,
@@ -898,6 +911,12 @@ impl Worker {
     }
 }
 
+enum NextOpen {
+    Folder(PathBuf),
+    Machine(Box<PickedMachine>),
+    Join(cate_protocol::pairing::DirectInvitation),
+}
+
 #[derive(Default)]
 struct DriveState {
     next_prompt: u64,
@@ -905,9 +924,9 @@ struct DriveState {
     presence_attachment: u64,
     browser_updates: Option<mpsc::Sender<BrowserUpdate>>,
     handoff: Option<(DesktopWorkspace, FileHandoff)>,
-    /// A folder Open requested while a workspace was shown: it opens once
-    /// that workspace has left.
-    next_open: Option<PathBuf>,
+    /// A workspace asked for while another was shown: it opens once that
+    /// workspace has left.
+    next_open: Option<NextOpen>,
     /// The app theme's terminal colors for new shells.
     terminal_palette: Option<watch::Receiver<LaunchPalette>>,
 }
@@ -1136,6 +1155,7 @@ impl Owner {
         };
         let mut stopped_workspace: Option<StoppedWorkspace> = None;
         let mut failed_open: Option<DesktopWorkspace> = None;
+        let mut machine_folders = MachineFolders::default();
         loop {
             let mut machine = None;
             let (folder, intent) = if let Some((folder, proof)) = drive_state.handoff.take() {
@@ -1143,22 +1163,51 @@ impl Owner {
                     break;
                 }
                 (folder, WorkspaceOpen::Folder(Some(proof)))
-            } else if let Some(folder) = drive_state.next_open.take() {
+            } else if let Some(next) = drive_state.next_open.take() {
                 if *self.closing.borrow() {
                     break;
                 }
-                (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
+                match next {
+                    NextOpen::Folder(folder) => {
+                        (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
+                    }
+                    NextOpen::Machine(picked) => {
+                        self.ssh_scope = Some(picked.scope);
+                        machine = Some(picked.machine);
+                        (picked.workspace, WorkspaceOpen::Folder(None))
+                    }
+                    NextOpen::Join(invitation) => (
+                        DesktopWorkspace::Direct {
+                            scope: invitation.workspace,
+                        },
+                        WorkspaceOpen::Join(invitation),
+                    ),
+                }
             } else {
+                let mut machine_work = None;
                 let incoming = tokio::select! {
                     biased;
                     _ = self.closing.wait_for(|closing| *closing) => break,
                     incoming = self.incoming.recv() => incoming,
                     _ = Self::wait_for_export(&mut self.exports) => continue,
+                    work = machine_folders.finished() => {
+                        machine_work = Some(work);
+                        None
+                    }
                     result = workspaces.host().step() => {
                         result?;
                         continue;
                     }
                 };
+                if let Some(work) = machine_work {
+                    if let Some(picked) = self
+                        .finish_machine_work(workspaces, &mut machine_folders, work)
+                        .await
+                    {
+                        drive_state.next_open = Some(NextOpen::Machine(Box::new(picked)));
+                    }
+                    continue;
+                }
                 let Some(incoming) = incoming else {
                     break;
                 };
@@ -1254,52 +1303,46 @@ impl Owner {
                         }
                         continue;
                     }
-                    Request::ShowJoin
-                        if matches!(self.updates.borrow().screen, Screen::Welcome) =>
-                    {
-                        self.show(Screen::Join, None);
-                        continue;
-                    }
-                    Request::JoinWorkspace(code)
-                        if matches!(self.updates.borrow().screen, Screen::Join) =>
-                    {
-                        let invitation = match cate_desktop::parse_direct_invitation(code.trim()) {
-                            Ok(invitation) => invitation,
-                            Err(error) => {
-                                self.show(Screen::Join, Some(error.to_string()));
-                                continue;
-                            }
-                        };
-                        (
+                    Request::JoinWorkspace(code) => match self.read_join_code(&code) {
+                        Some(invitation) => (
                             DesktopWorkspace::Direct {
                                 scope: invitation.workspace,
                             },
                             WorkspaceOpen::Join(invitation),
-                        )
-                    }
-                    Request::Back if matches!(self.updates.borrow().screen, Screen::Join) => {
-                        self.show(Screen::Welcome, None);
+                        ),
+                        None => continue,
+                    },
+                    Request::OpenMachineFolder(target) => {
+                        self.open_machine_folder(workspaces, &mut machine_folders, target);
                         continue;
                     }
-                    Request::RemotePicker => match self
-                        .pick_remote(workspaces, &mut drive_state.next_prompt)
-                        .await
-                    {
-                        Ok(Some((folder, prepared))) => {
-                            machine = Some(prepared);
-                            (folder, WorkspaceOpen::Folder(None))
+                    Request::MachineFolder(generation, action) => {
+                        self.machine_folder_action(
+                            workspaces,
+                            &mut machine_folders,
+                            generation,
+                            action,
+                        );
+                        continue;
+                    }
+                    Request::CloseMachineFolder => {
+                        self.close_machine_folder(&mut machine_folders);
+                        continue;
+                    }
+                    // A prompt of the machine being reached: refusing it
+                    // fails that machine in its dialog.
+                    Request::CancelSshPrompt(prompt) => {
+                        prompt.cancel();
+                        continue;
+                    }
+                    Request::ForgetMachine(target) => {
+                        let notice = self.forget_machine(workspaces, &target).await;
+                        if notice.is_some() {
+                            self.updates
+                                .send_modify(|snapshot| snapshot.notice = notice);
                         }
-                        Ok(None) => {
-                            self.close_ssh_scope().await;
-                            self.show(Screen::Welcome, None);
-                            continue;
-                        }
-                        Err(error) => {
-                            self.close_ssh_scope().await;
-                            self.show(Screen::Welcome, Some(error.to_string()));
-                            continue;
-                        }
-                    },
+                        continue;
+                    }
                     Request::SavedWorkspace(folder, SavedWorkspaceAction::Open) => {
                         (folder, WorkspaceOpen::Saved)
                     }
@@ -1390,6 +1433,7 @@ impl Owner {
                     _ => continue,
                 }
             };
+            self.close_machine_folder(&mut machine_folders);
             if !matches!(intent, WorkspaceOpen::Start(_)) {
                 stopped_workspace = None;
             }
@@ -1432,6 +1476,9 @@ impl Owner {
                 &mut drive_state,
             ))
             .await;
+            // A machine folder dialog asked over that workspace closes with it.
+            self.updates
+                .send_modify(|snapshot| snapshot.machine_folder = None);
             let direct_history_notice = if refresh_direct_history {
                 self.refresh_history(workspaces)
                     .await
@@ -1471,7 +1518,10 @@ impl Owner {
                             Some(error.to_string()),
                         );
                     } else if joining {
-                        self.show(Screen::Join, Some(error.to_string()));
+                        let failure: Arc<str> = error.to_string().into();
+                        self.updates
+                            .send_modify(|snapshot| snapshot.join_error = Some(failure));
+                        self.show(Screen::Welcome, None);
                     } else if let Some(failure) = error
                         .get_ref()
                         .and_then(|cause| cause.downcast_ref::<OpenFailure>())
@@ -1796,6 +1846,7 @@ impl Owner {
             terminal_palette,
         } = state;
         let folder = connection.location();
+        let mut machine_folders = MachineFolders::default();
         let mut document = None;
         let mut published_document: Option<Arc<CanvasDocument>> = None;
         let mut browser_traversal = super::browser_traversal::BrowserTraversal::default();
@@ -2409,6 +2460,7 @@ impl Owner {
                         None
                     }
                 });
+            let mut machine_work = None;
             let incoming = if let Some(request) = deferred {
                 Some(request)
             } else if (repository.mutating_worktree() || repository.mutating_repository_file())
@@ -2487,6 +2539,10 @@ impl Owner {
                     }
                     () = files.wait_for_preview_job() => continue,
                     () = repository.wait_for_image_job() => continue,
+                    work = machine_folders.finished() => {
+                        machine_work = Some(work);
+                        None
+                    }
                     _ = tokio::time::sleep_until(address_suggestion_deadline.unwrap_or_else(tokio::time::Instant::now)),
                         if address_suggestion_deadline.is_some() => continue,
                     _ = tokio::time::sleep_until(editor_retry.unwrap_or_else(tokio::time::Instant::now)),
@@ -2534,6 +2590,23 @@ impl Owner {
                     }
                 }
             };
+            // The machine folder dialog picked a folder: this workspace
+            // leaves, then the machine's folder opens in the window.
+            if let Some(work) = machine_work {
+                let Some(picked) = self
+                    .finish_machine_work(workspaces, &mut machine_folders, work)
+                    .await
+                else {
+                    continue;
+                };
+                if let Some(client) = connection.client_mut()
+                    && !files.leave_workspace(client).await
+                {
+                    continue;
+                }
+                *next_open = Some(NextOpen::Machine(Box::new(picked)));
+                return Ok(None);
+            }
             let demand = self.demanded_canvas.borrow();
             let wanted = if demand.folder.as_ref() == Some(&folder) {
                 demand.terminals.as_slice()
@@ -2563,6 +2636,9 @@ impl Owner {
             };
             match incoming {
                 None => return Ok(None),
+                Some(Request::CancelSshPrompt(prompt)) if machine_folders.preparing() => {
+                    prompt.cancel()
+                }
                 Some(request) if Self::withdraws_open(&self.updates, Some(&request)) => {
                     if let Some(client) = connection.client_mut() {
                         if !files.leave_workspace(client).await {
@@ -3221,8 +3297,36 @@ impl Owner {
                             continue;
                         }
                     }
-                    *next_open = Some(path);
+                    *next_open = Some(NextOpen::Folder(path));
                     return Ok(None);
+                }
+                // Joining from the picker: this workspace leaves once the
+                // code reads, then the shared workspace opens in the window.
+                Some(Request::JoinWorkspace(code)) => {
+                    let Some(invitation) = self.read_join_code(&code) else {
+                        continue;
+                    };
+                    if let Some(client) = connection.client_mut()
+                        && !files.leave_workspace(client).await
+                    {
+                        continue;
+                    }
+                    *next_open = Some(NextOpen::Join(invitation));
+                    return Ok(None);
+                }
+                Some(Request::OpenMachineFolder(target)) => {
+                    self.open_machine_folder(workspaces, &mut machine_folders, target)
+                }
+                Some(Request::MachineFolder(generation, action)) => {
+                    self.machine_folder_action(workspaces, &mut machine_folders, generation, action)
+                }
+                Some(Request::CloseMachineFolder) => {
+                    self.close_machine_folder(&mut machine_folders)
+                }
+                Some(Request::ForgetMachine(target)) => {
+                    if let Some(failure) = self.forget_machine(workspaces, &target).await {
+                        notice = Some(failure);
+                    }
                 }
                 Some(Request::RetryConnection(requested)) if requested == folder => {
                     if let Some(client) = connection.client_mut()
@@ -3782,6 +3886,31 @@ impl Owner {
         workspaces.history().reorder(order).await.map(|_| ())
     }
 
+    /// The invitation a Join Workspace code names; why it does not read
+    /// goes to the inline field.
+    fn read_join_code(&self, code: &str) -> Option<cate_protocol::pairing::DirectInvitation> {
+        let read = cate_desktop::parse_direct_invitation(code.trim());
+        let failure = read
+            .as_ref()
+            .err()
+            .map(|error| Arc::from(error.to_string()));
+        self.updates
+            .send_modify(|snapshot| snapshot.join_error = failure);
+        read.ok()
+    }
+
+    async fn forget_machine(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        target: &SshTarget,
+    ) -> Option<String> {
+        let forgotten = async { workspaces.ssh_machines().await?.forget(target).await }.await;
+        forgotten
+            .and(self.refresh_history(workspaces).await)
+            .err()
+            .map(|error| format!("Could not remove the SSH machine. {error}"))
+    }
+
     async fn refresh_history(&self, workspaces: &DesktopWorkspaces) -> io::Result<()> {
         let history = workspaces.history().list().await?;
         let listed = history.sidebar;
@@ -3791,10 +3920,19 @@ impl Owner {
             .filter(|entry| !listed.contains(entry))
             .collect();
         let names = workspaces.history().names().await?;
+        let machines = workspaces
+            .ssh_machines()
+            .await?
+            .list()
+            .await?
+            .into_iter()
+            .map(|saved| saved.target)
+            .collect();
         let history = WorkspaceHistory {
             listed,
             recent,
             names,
+            machines,
         };
         self.updates.send_if_modified(|snapshot| {
             if snapshot.history == history {

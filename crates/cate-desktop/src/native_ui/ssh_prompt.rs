@@ -2,7 +2,7 @@ use super::{
     WorkspacesView, bind_button_action,
     design::{
         self, ActiveCateTheme,
-        metrics::{DIALOG_TOP, HEADER_HEIGHT, RADIUS_DIALOG, TEXT_MD, TEXT_TITLE},
+        metrics::{DIALOG_TOP, RADIUS_DIALOG, TEXT_MD, TEXT_TITLE},
     },
     worker::Snapshot,
 };
@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, relative,
+    relative,
 };
 use std::{
     fs, io,
@@ -293,24 +293,15 @@ pub(super) fn render(
         );
     div()
         .id("ssh-prompt")
-        .size_full()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(design::backdrop())
         .flex()
         .flex_col()
         .items_center()
-        .bg(theme.canvas)
         .text_color(theme.text_primary)
         .text_size(ui_px(TEXT_MD))
-        // The transparent title bar: the strip beside the window controls
-        // stays clear and drags the window.
-        .child(
-            div()
-                .h(px(HEADER_HEIGHT))
-                .flex_none()
-                .w_full()
-                .on_mouse_down(gpui_kit::MouseButton::Left, |event, window, _| {
-                    super::shell::drag_window(event, window)
-                }),
-        )
         .child(div().flex_none().h(relative(DIALOG_TOP)))
         .child(card)
         .into_any_element()

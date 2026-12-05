@@ -902,7 +902,9 @@ impl WorkspacesView {
         let super::Screen::Workspace { folder, share, .. } = &self.snapshot.screen else {
             match entry {
                 Entry::Command(ShellCommand::OpenFolder) => self.choose_folder(cx),
-                Entry::Command(ShellCommand::JoinWorkspace) => self.request(Request::ShowJoin, cx),
+                Entry::Command(ShellCommand::JoinWorkspace) => {
+                    self.show_join_field(Default::default(), cx)
+                }
                 Entry::Command(ShellCommand::Settings)
                     if matches!(self.snapshot.screen, super::Screen::Welcome) =>
                 {
@@ -964,7 +966,7 @@ impl WorkspacesView {
                     cx,
                 ),
                 ShellCommand::OpenFolder => self.choose_folder(cx),
-                ShellCommand::JoinWorkspace => {}
+                ShellCommand::JoinWorkspace => self.show_join_field(Default::default(), cx),
                 ShellCommand::Canvas(command) => {
                     use super::canvas::CanvasCommand::{NewBrowser, NewFilesPanel, NewTerminal};
                     if matches!(command, NewFilesPanel | NewTerminal | NewBrowser) {
@@ -1057,7 +1059,7 @@ impl WorkspacesView {
         &self,
         heading: Option<&'static str>,
         body: AnyElement,
-        settings: Option<AnyElement>,
+        overlays: impl IntoIterator<Item = AnyElement>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = &cx.cate().app;
@@ -1166,7 +1168,7 @@ impl WorkspacesView {
                             .children(whats_new_link),
                     ),
             )
-            .children(settings)
+            .children(overlays)
             .children(whats_new)
             .children(palette)
             .into_any_element()

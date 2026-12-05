@@ -153,9 +153,26 @@ import Vision
 
         func connectTyped() async throws {
             try await press("Add an SSH machine…")
-            try await replaceDesktopText("SSH target", role: kAXTextFieldRole, from: "", to: "fixture",
+            try await replaceDesktopText("SSH command", role: kAXTextFieldRole, from: "", to: "fixture",
                 app: app, pid: pid, until: deadline, activate: true)
             try await press("Connect")
+        }
+
+        // Return in a focused field of the machine folder dialog.
+        func submit(_ label: String) async throws {
+            let field = try await desktopControl(label, role: kAXTextFieldRole, app: app, pid: pid,
+                until: deadline, activate: true)
+            guard AXUIElementSetAttributeValue(field.element, kAXFocusedAttribute as CFString,
+                kCFBooleanTrue) == .success else {
+                throw ProbeError("the \(label) field did not accept native focus")
+            }
+            try await ContinuousClock().sleep(for: .milliseconds(200))
+            try postKey(36, app: app, window: field.window, pid: pid)
+        }
+
+        func waitForFolderPath(_ path: String) async throws {
+            _ = try await desktopControl("Folder path", role: kAXTextFieldRole, app: app, pid: pid,
+                until: deadline, activate: true, expectedValue: path, maximumWait: .seconds(10))
         }
 
         func typeFixtureResponse() async throws {
@@ -235,7 +252,9 @@ import Vision
             emitSummary: false, until: deadline, desktop: true,
             expectedLabels: ["SSH Authentication", "Verify the fixture SSH host key"])
         try await press("Cancel SSH Connection")
-        try await connectTyped()
+        // The machine folder dialog shows the cancelled setup; Try again
+        // reaches the machine anew.
+        try await press("Try again")
         try await answerFixturePrompts()
         do {
             _ = try await desktopControl(workspace.lastPathComponent, role: kAXButtonRole, app: app, pid: pid,
@@ -245,32 +264,36 @@ import Vision
                 emitSummary: false, until: deadline, desktop: true, expectedLabels: [])
             throw error
         }
-        try await press("Back to Workspaces")
+        try await press("Cancel")
         guard !FileManager.default.fileExists(atPath: bridge.path) else {
             throw ProbeError("browse and cancellation started a workspace bridge")
         }
 
-        try await press("Add an SSH machine…")
-        try await press("ssh fixture")
+        // The machine that answered is listed under Other computers.
+        try await press("fixture")
         try await answerFixturePrompts()
+        // One click selects a folder into the path field; Return lists it.
         try await press(workspace.lastPathComponent)
-        _ = try await desktopControl(workspace.path, role: kAXStaticTextRole, app: app, pid: pid,
+        try await waitForFolderPath(workspace.path)
+        try await submit("Folder path")
+        _ = try await desktopControl("No folders here.", role: kAXStaticTextRole, app: app, pid: pid,
             until: deadline, activate: true, maximumWait: .seconds(10))
         let newFolder = workspace.appendingPathComponent("Created Folder")
+        try await press("New Folder")
         try await replaceDesktopText("New folder name", role: kAXTextFieldRole, from: "", to: newFolder.lastPathComponent,
             app: app, pid: pid, until: deadline, activate: true)
-        try await press("Create Folder")
-        _ = try await desktopControl(newFolder.path, role: kAXStaticTextRole, app: app, pid: pid,
-            until: deadline, activate: true, maximumWait: .seconds(10))
+        try await submit("New folder name")
+        try await waitForFolderPath(newFolder.path)
         var isDirectory = ObjCBool(false)
         guard FileManager.default.fileExists(atPath: newFolder.path, isDirectory: &isDirectory), isDirectory.boolValue,
             !FileManager.default.fileExists(atPath: bridge.path) else {
             throw ProbeError("creating a folder did not stay in the remote picker")
         }
-        try await press("Parent Folder")
+        try await press("Up one folder")
         _ = try await desktopControl(newFolder.lastPathComponent, role: kAXButtonRole, app: app, pid: pid,
             until: deadline, activate: true, maximumWait: .seconds(10))
-        try await press("Open This Folder")
+        try await waitForFolderPath(workspace.path)
+        try await press("Open")
         try await press("Keep Restricted")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("remote-workspace.png"),
             emitSummary: false, until: deadline, desktop: true, expectedLabels: ["Files"])

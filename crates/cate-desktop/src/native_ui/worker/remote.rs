@@ -1,6 +1,156 @@
+use super::super::machine_folder::{MachineFolderAction, MachineFolderScreen, MachineFolderStep};
 use super::*;
-use cate_transport::machine::MachineTarget;
-use std::future::Future;
+use cate_desktop::{DeviceSshMachines, MachineBootstrap, PreparedMachine, PreparedWorkspace};
+use cate_protocol::machine_folders::{FolderListing, MAX_NAME_BYTES};
+use cate_transport::machine::{MachineTarget, SshTarget};
+use std::{future::Future, pin::Pin, time::Duration};
+use tokio::time::Instant;
+
+pub(super) const MACHINE_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub(super) struct RemoteMachine {
+    pub target: MachineTarget,
+    machine: PreparedMachine,
+    data_root: String,
+}
+
+impl RemoteMachine {
+    pub async fn prepare(
+        workspaces: &DesktopWorkspaces,
+        target: MachineTarget,
+        launcher: PathBuf,
+        catalog: Option<Arc<DesktopSshReleaseConfig>>,
+        askpass: cate_desktop::SshAskpassClient,
+    ) -> io::Result<Self> {
+        if !matches!(target, MachineTarget::Ssh(_)) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Choose an SSH machine",
+            ));
+        }
+        let (machine, data_root) = workspaces
+            .prepare_machine(
+                MachineBootstrap {
+                    target: target.clone(),
+                    launcher,
+                    askpass: Some(askpass),
+                },
+                catalog.as_deref(),
+                Instant::now() + MACHINE_TIMEOUT,
+            )
+            .await?;
+        Ok(Self {
+            target,
+            machine,
+            data_root,
+        })
+    }
+
+    pub fn prepared(&self) -> PreparedWorkspace<'_> {
+        PreparedWorkspace {
+            machine: &self.machine,
+            data_root: self.data_root.clone(),
+        }
+    }
+
+    pub async fn browse(
+        &self,
+        machines: &DeviceSshMachines,
+        path: Option<&str>,
+    ) -> io::Result<FolderListing> {
+        self.machine
+            .browse(machines, path, Instant::now() + MACHINE_TIMEOUT)
+            .await
+    }
+
+    pub async fn create_folder(
+        &self,
+        machines: &DeviceSshMachines,
+        parent: &str,
+        name: &str,
+    ) -> io::Result<FolderListing> {
+        if name.trim().is_empty()
+            || matches!(name, "." | "..")
+            || name.contains('/')
+            || name.chars().any(char::is_control)
+            || name.len() > MAX_NAME_BYTES
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Enter one folder name up to {MAX_NAME_BYTES} bytes."),
+            ));
+        }
+        let path = format!("{}/{name}", parent.trim_end_matches('/'));
+        let deadline = Instant::now() + MACHINE_TIMEOUT;
+        let canonical = self
+            .machine
+            .create_folder(&path, deadline)
+            .await
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Could not create the folder. {error}"),
+                )
+            })?;
+        self.machine
+            .browse(machines, Some(&canonical), deadline)
+            .await
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("The folder was created but could not be listed. {error}"),
+                )
+            })
+    }
+}
+
+/// A machine folder the dialog picked: the window opens it once the shown
+/// workspace, if any, has left.
+pub(super) struct PickedMachine {
+    pub workspace: DesktopWorkspace,
+    pub machine: RemoteMachine,
+    pub scope: ssh_prompt::Scope,
+}
+
+/// The work behind the machine folder dialog (legacy `MachineFolderDialog`):
+/// one SSH machine at a time, polled by whichever loop shows the window, so
+/// a shown workspace keeps running while the dialog waits on the machine.
+#[derive(Default)]
+pub(super) struct MachineFolders<'a> {
+    shown: Option<ShownMachine<'a>>,
+    generation: u64,
+}
+
+struct ShownMachine<'a> {
+    screen: MachineFolderScreen,
+    machine: Option<Arc<RemoteMachine>>,
+    scope: Option<ssh_prompt::Scope>,
+    pending: Option<Pin<Box<dyn Future<Output = MachineWork> + 'a>>>,
+}
+
+pub(super) enum MachineWork {
+    Prepared(io::Result<(RemoteMachine, FolderListing)>),
+    Listed(io::Result<FolderListing>),
+    Created(io::Result<FolderListing>),
+    Picked(io::Result<FolderListing>),
+}
+
+impl MachineFolders<'_> {
+    /// The next finished machine operation; pending while none runs.
+    pub(super) async fn finished(&mut self) -> MachineWork {
+        match self.shown.as_mut().and_then(|shown| shown.pending.as_mut()) {
+            Some(pending) => pending.await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// The machine is being reached, so an SSH prompt belongs to it.
+    pub(super) fn preparing(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.screen.step == MachineFolderStep::Checking)
+    }
+}
 
 impl Owner {
     pub(super) fn remote_startup<'a>(
@@ -15,13 +165,7 @@ impl Owner {
             ));
         };
         debug_assert!(self.ssh_scope.is_none());
-        let scope = ssh_prompt::Scope::bind(
-            &self.ssh_prompt_root,
-            self.ssh_helper.clone(),
-            self.ssh_launcher.clone(),
-            ssh.clone(),
-            self.updates.clone(),
-        )?;
+        let scope = self.bind_ssh_scope(ssh.clone())?;
         let client = scope.client();
         self.ssh_scope = Some(scope);
         Ok(RemoteMachine::prepare(
@@ -31,6 +175,16 @@ impl Owner {
             self.ssh_releases.clone(),
             client,
         ))
+    }
+
+    fn bind_ssh_scope(&self, target: SshTarget) -> io::Result<ssh_prompt::Scope> {
+        ssh_prompt::Scope::bind(
+            &self.ssh_prompt_root,
+            self.ssh_helper.clone(),
+            self.ssh_launcher.clone(),
+            target,
+            self.updates.clone(),
+        )
     }
 
     pub(super) async fn close_ssh_scope(&mut self) {
@@ -79,119 +233,174 @@ impl Owner {
         }
     }
 
-    pub(super) async fn pick_remote(
-        &mut self,
-        workspaces: &DesktopWorkspaces,
-        generation: &mut u64,
-    ) -> io::Result<Option<(DesktopWorkspace, RemoteMachine)>> {
-        let machines = workspaces.ssh_machines().await?;
-        let targets = machines
-            .list()
-            .await?
-            .into_iter()
-            .map(|saved| saved.target)
-            .collect();
-        let mut screen = PickerScreen {
-            generation: 0,
-            targets,
-            listing: None,
-            busy: false,
-        };
-        let mut prepared = None;
-        let mut notice = None;
-        loop {
-            *generation = generation
-                .checked_add(1)
-                .ok_or_else(|| io::Error::other("SSH picker IDs exhausted"))?;
-            screen.generation = *generation;
-            screen.busy = false;
-            self.show(
-                Screen::RemotePicker(Arc::new(screen.clone())),
-                notice.take(),
-            );
-            let action = loop {
-                let incoming = tokio::select! {
-                    biased;
-                    _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
-                    incoming = self.incoming.recv() => incoming,
-                    result = workspaces.host().step() => {
-                        result?;
-                        continue;
-                    }
-                };
-                match incoming {
-                    Some(Request::Picker(id, action)) if screen.accepts(id) => break action,
-                    None | Some(Request::Back) => return Ok(None),
-                    _ => {}
-                }
-            };
-            screen.busy = true;
-            self.show(Screen::RemotePicker(Arc::new(screen.clone())), None);
-            match action {
-                PickerAction::Connect(target) if screen.listing.is_none() => {
-                    let result = match self.remote_startup(workspaces, MachineTarget::Ssh(target)) {
-                        Ok(startup) => {
-                            self.await_remote(workspaces, async {
-                                let remote = startup.await?;
-                                let listing = remote.browse(&machines, None).await?;
-                                Ok((remote, listing))
-                            })
-                            .await
-                        }
-                        Err(error) => Err(error),
-                    };
-                    match result {
-                        Ok(Some((remote, root))) => {
-                            screen.listing = Some(Arc::new(root));
-                            prepared = Some(remote);
-                        }
-                        Ok(None) => return Ok(None),
-                        Err(error) => {
-                            self.close_ssh_scope().await;
-                            notice = Some(format!("Could not prepare the SSH machine. {error}"))
-                        }
-                    }
-                }
-                PickerAction::Browse(path) => {
-                    let Some(remote) = &prepared else { continue };
-                    match self
-                        .await_remote(workspaces, remote.browse(&machines, Some(&path)))
-                        .await
-                    {
-                        Ok(Some(folder)) => screen.listing = Some(Arc::new(folder)),
-                        Ok(None) => return Ok(None),
-                        Err(error) => {
-                            notice = Some(format!("Could not browse the folder. {error}"))
-                        }
-                    }
-                }
-                PickerAction::CreateFolder(name) => {
-                    let (Some(remote), Some(parent)) = (&prepared, &screen.listing) else {
-                        continue;
-                    };
-                    match self
-                        .await_remote(
-                            workspaces,
-                            remote.create_folder(&machines, &parent.path, &name),
+    /// Shows the dialog for `target` and starts reaching it, replacing any
+    /// machine the dialog showed. A saved machine lists its last opened
+    /// folder first, else its home folder; a machine that answers is saved.
+    pub(super) fn open_machine_folder<'a>(
+        &self,
+        workspaces: &'a DesktopWorkspaces,
+        folders: &mut MachineFolders<'a>,
+        target: SshTarget,
+    ) {
+        folders.shown = None;
+        let (step, scope, pending) = match self.bind_ssh_scope(target.clone()) {
+            Ok(scope) => {
+                let prepare = RemoteMachine::prepare(
+                    workspaces,
+                    MachineTarget::Ssh(target.clone()),
+                    self.ssh_launcher.clone(),
+                    self.ssh_releases.clone(),
+                    scope.client(),
+                );
+                let pending: Pin<Box<dyn Future<Output = MachineWork> + 'a>> =
+                    Box::pin(async move {
+                        MachineWork::Prepared(
+                            async {
+                                let machine = prepare.await?;
+                                let machines = workspaces.ssh_machines().await?;
+                                let listing = machine.browse(&machines, None).await?;
+                                Ok((machine, listing))
+                            }
+                            .await,
                         )
-                        .await
-                    {
-                        Ok(Some(folder)) => screen.listing = Some(Arc::new(folder)),
-                        Ok(None) => return Ok(None),
-                        Err(error) => notice = Some(error.to_string()),
-                    }
-                }
-                PickerAction::Open => {
-                    if let (Some(remote), Some(listing)) = (prepared.take(), &screen.listing) {
-                        let workspace = DesktopWorkspace::Remote {
-                            target: remote.target.clone(),
-                            folder: listing.path.clone(),
-                        };
-                        return Ok(Some((workspace, remote)));
-                    }
-                }
-                _ => {}
+                    });
+                (MachineFolderStep::Checking, Some(scope), Some(pending))
             }
+            Err(error) => (MachineFolderStep::Failed(error.to_string()), None, None),
+        };
+        folders.shown = Some(ShownMachine {
+            screen: MachineFolderScreen {
+                generation: 0,
+                target,
+                step,
+                listing: None,
+                busy: false,
+                error: None,
+            },
+            machine: None,
+            scope,
+            pending,
+        });
+        self.publish_machine_folder(folders);
+    }
+
+    /// Lists, creates or opens a folder of the reached machine. An action
+    /// made in an earlier dialog state, or while one runs, does nothing.
+    pub(super) fn machine_folder_action<'a>(
+        &self,
+        workspaces: &'a DesktopWorkspaces,
+        folders: &mut MachineFolders<'a>,
+        generation: u64,
+        action: MachineFolderAction,
+    ) {
+        let Some(shown) = folders.shown.as_mut() else {
+            return;
+        };
+        let (Some(machine), Some(listing)) = (shown.machine.clone(), &shown.screen.listing) else {
+            return;
+        };
+        if shown.screen.busy || shown.screen.generation != generation {
+            return;
+        }
+        let parent = listing.path.clone();
+        let pending: Pin<Box<dyn Future<Output = MachineWork> + 'a>> =
+            match action {
+                MachineFolderAction::Browse(path) => Box::pin(async move {
+                    MachineWork::Listed(browse(workspaces, &machine, &path).await)
+                }),
+                MachineFolderAction::CreateFolder(name) => Box::pin(async move {
+                    MachineWork::Created(
+                        async {
+                            let machines = workspaces.ssh_machines().await?;
+                            machine.create_folder(&machines, &parent, &name).await
+                        }
+                        .await,
+                    )
+                }),
+                MachineFolderAction::Open(path) => Box::pin(async move {
+                    MachineWork::Picked(browse(workspaces, &machine, &path).await)
+                }),
+            };
+        shown.pending = Some(pending);
+        shown.screen.busy = true;
+        shown.screen.error = None;
+        self.publish_machine_folder(folders);
+    }
+
+    pub(super) fn close_machine_folder(&self, folders: &mut MachineFolders<'_>) {
+        if folders.shown.take().is_some() {
+            self.publish_machine_folder(folders);
         }
     }
+
+    /// Shows what a machine operation found; an opened folder closes the
+    /// dialog and returns the workspace to open.
+    pub(super) async fn finish_machine_work(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        folders: &mut MachineFolders<'_>,
+        work: MachineWork,
+    ) -> Option<PickedMachine> {
+        let shown = folders.shown.as_mut()?;
+        shown.pending = None;
+        shown.screen.busy = false;
+        match work {
+            MachineWork::Prepared(Ok((machine, listing))) => {
+                shown.machine = Some(Arc::new(machine));
+                shown.screen.step = MachineFolderStep::Browse;
+                shown.screen.listing = Some(Arc::new(listing));
+                // The machine answered, so the picker lists it from now on.
+                shown.screen.error = self
+                    .refresh_history(workspaces)
+                    .await
+                    .err()
+                    .map(|error| format!("Reading workspace history: {error}"));
+            }
+            MachineWork::Prepared(Err(error)) => {
+                shown.scope = None;
+                shown.screen.step = MachineFolderStep::Failed(error.to_string());
+            }
+            MachineWork::Listed(Ok(listing)) | MachineWork::Created(Ok(listing)) => {
+                shown.screen.listing = Some(Arc::new(listing));
+            }
+            MachineWork::Listed(Err(error))
+            | MachineWork::Created(Err(error))
+            | MachineWork::Picked(Err(error)) => shown.screen.error = Some(error.to_string()),
+            MachineWork::Picked(Ok(listing)) => {
+                let shown = folders.shown.take()?;
+                self.publish_machine_folder(folders);
+                let machine = Arc::into_inner(shown.machine?)?;
+                return Some(PickedMachine {
+                    workspace: DesktopWorkspace::Remote {
+                        target: machine.target.clone(),
+                        folder: listing.path,
+                    },
+                    machine,
+                    scope: shown.scope?,
+                });
+            }
+        }
+        self.publish_machine_folder(folders);
+        None
+    }
+
+    fn publish_machine_folder(&self, folders: &mut MachineFolders<'_>) {
+        let screen = folders.shown.as_mut().map(|shown| {
+            folders.generation = folders.generation.wrapping_add(1);
+            shown.screen.generation = folders.generation;
+            Arc::new(shown.screen.clone())
+        });
+        self.updates
+            .send_modify(|snapshot| snapshot.machine_folder = screen);
+    }
+}
+
+async fn browse(
+    workspaces: &DesktopWorkspaces,
+    machine: &RemoteMachine,
+    path: &str,
+) -> io::Result<FolderListing> {
+    machine
+        .browse(&workspaces.ssh_machines().await?, Some(path))
+        .await
 }

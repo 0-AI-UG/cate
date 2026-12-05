@@ -71,8 +71,10 @@ struct OpenRequestsProbe {
         guard let coldWindow = windows(app).first, windows(app).count == 1 else {
             throw ProbeFailure("cold pairing delivery must use the single main window")
         }
-        try press("Back to Workspaces", in: app)
-        try await wait("returning from Join did not reach Welcome") { find("Open Folder…", in: app) != nil }
+        try press("Cancel", in: app)
+        try await wait("cancelling Join did not fold the pairing field") {
+            find("Pairing code", in: app) == nil && find("Open Folder…", in: app) != nil
+        }
 
         let warm = try await open(warmLink, in: bundle, with: environment, cold: false)
         guard owns(warm), warm.processIdentifier == desktop.processIdentifier else {
@@ -113,14 +115,14 @@ struct OpenRequestsProbe {
     private static func assertPrefill(in app: AXUIElement) async throws {
         let invalid = "invalid Direct pairing invitation"
         try await wait("the pairing event did not mount Join Workspace") {
-            find("Pairing code", in: app) != nil && find("Join", in: app) != nil
+            find("Pairing code", in: app) != nil && find("Join workspace", in: app) != nil
         }
         guard find(invalid, in: app) == nil else {
             throw ProbeFailure("the shell tried to join before confirmation")
         }
         // The secure field hides its AX value. A synthetic invalid URL must
         // reach local parsing rather than the empty-field check.
-        try press("Join", in: app)
+        try press("Join workspace", in: app)
         try await wait("the mounted pairing input did not supply the synthetic URL") {
             find(invalid, in: app) != nil
         }

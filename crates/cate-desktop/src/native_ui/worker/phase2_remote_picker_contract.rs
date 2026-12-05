@@ -73,7 +73,7 @@ async fn opening_the_remote_picker_twice_keeps_the_existing_page_picker() {
             data_root: root.join("d"),
             engine_root: engines,
             release_key: *key.public_key(),
-            client_name: "single remote picker fixture".into(),
+            client_name: "single machine folder fixture".into(),
             client_features: Vec::new(),
             idle_grace: Duration::from_secs(1),
             feed: None,
@@ -82,35 +82,61 @@ async fn opening_the_remote_picker_twice_keeps_the_existing_page_picker() {
         .await
         .unwrap();
         let (mut owner, mut harness) = picker_worker(root, root.join("unused-ssh"));
+        let target: SshTarget = "fixture".parse().unwrap();
         let actions = async {
-            harness.requests.send(Request::RemotePicker).await.unwrap();
-            let first = wait_picker(&mut harness.snapshots, |picker| !picker.busy).await;
-            assert!(first.targets.is_empty());
-            assert!(first.listing.is_none());
-
-            harness.requests.send(Request::RemotePicker).await.unwrap();
-            // With no folder to open, this action advances the existing picker
-            // to its next generation without launching SSH or opening a workspace.
+            // An unreachable machine shows why in the one dialog; opening
+            // it again replaces that dialog rather than stacking another.
             harness
                 .requests
-                .send(Request::Picker(first.generation, PickerAction::Open))
+                .send(Request::OpenMachineFolder(target.clone()))
                 .await
                 .unwrap();
-            let next = wait_picker(&mut harness.snapshots, |picker| {
-                !picker.busy && picker.generation != first.generation
-            })
-            .await;
-            assert_eq!(next.generation, first.generation + 1);
-            assert!(next.listing.is_none());
-            assert!(harness.snapshots.borrow().history.listed.is_empty());
+            let first = wait_failed(&mut harness.snapshots).await;
+            assert!(first.listing.is_none());
+            harness
+                .requests
+                .send(Request::OpenMachineFolder(target.clone()))
+                .await
+                .unwrap();
+            // A folder action without a reached machine does nothing.
+            harness
+                .requests
+                .send(Request::MachineFolder(
+                    first.generation,
+                    MachineFolderAction::Open("/".into()),
+                ))
+                .await
+                .unwrap();
+            let next = harness
+                .snapshots
+                .wait_for(|state| {
+                    state.machine_folder.as_deref().is_some_and(|folder| {
+                        folder.generation > first.generation
+                            && matches!(folder.step, MachineFolderStep::Failed(_))
+                    })
+                })
+                .await
+                .unwrap()
+                .machine_folder
+                .clone()
+                .unwrap();
+            assert_eq!(next.target, target);
+            assert!(matches!(harness.snapshots.borrow().screen, Screen::Welcome));
 
-            harness.requests.send(Request::Back).await.unwrap();
+            harness
+                .requests
+                .send(Request::CloseMachineFolder)
+                .await
+                .unwrap();
             harness
                 .snapshots
-                .wait_for(|state| matches!(state.screen, Screen::Welcome))
+                .wait_for(|state| state.machine_folder.is_none())
                 .await
                 .unwrap();
-            assert!(harness.snapshots.borrow().history.recent.is_empty());
+            let state = harness.snapshots.borrow().clone();
+            assert!(matches!(state.screen, Screen::Welcome));
+            assert!(state.history.recent.is_empty() && state.history.listed.is_empty());
+            assert!(state.history.machines.is_empty());
             harness.shutdown.send_replace(true);
         };
         let (result, ()) = tokio::join!(owner.drive(device.workspaces()), actions);
@@ -118,11 +144,10 @@ async fn opening_the_remote_picker_twice_keeps_the_existing_page_picker() {
         assert!(device.finish_exit().await.unwrap().is_empty());
     })
     .await
-    .expect("the native picker must retain one page and return to Welcome");
+    .expect("the machine folder dialog must stay single and close to Welcome");
 }
 
 #[tokio::test]
-#[ignore = "gap: desktop-remote-folders-restore-open-picker"]
 async fn cancelling_the_remote_folder_choice_restores_the_machine_picker() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let fixture = RemoteFixture::open();
@@ -142,50 +167,46 @@ async fn cancelling_the_remote_folder_choice_restores_the_machine_picker() {
         ) = picker_worker(root, launcher);
         let target: SshTarget = "fixture".parse().unwrap();
         let actions = async {
-            requests.send(Request::RemotePicker).await.unwrap();
-            let chooser = wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
-            assert!(chooser.targets.is_empty());
             requests
-                .send(Request::Picker(
-                    chooser.generation,
-                    PickerAction::Connect(target.clone()),
-                ))
+                .send(Request::OpenMachineFolder(target.clone()))
                 .await
                 .unwrap();
-            let folders = wait_picker(&mut snapshots, |picker| picker.listing.is_some()).await;
-            assert_eq!(Path::new(&folders.listing.as_ref().unwrap().path), root);
-            assert_ne!(chooser.generation, folders.generation);
-            requests.send(Request::Back).await.unwrap();
-            let returned = snapshots
-                .wait_for(|state| match &state.screen {
-                    Screen::Welcome => true,
-                    Screen::RemotePicker(picker) => picker.listing.is_none() && !picker.busy,
-                    _ => false,
+            let folders = snapshots
+                .wait_for(|state| {
+                    state
+                        .machine_folder
+                        .as_deref()
+                        .is_some_and(|folder| !folder.busy && folder.listing.is_some())
                 })
                 .await
+                .unwrap()
+                .machine_folder
+                .clone()
                 .unwrap();
-            assert!(returned.history.listed.is_empty());
+            assert_eq!(Path::new(&folders.listing.as_ref().unwrap().path), root);
+            requests.send(Request::CloseMachineFolder).await.unwrap();
+            let returned = snapshots
+                .wait_for(|state| state.machine_folder.is_none())
+                .await
+                .unwrap()
+                .clone();
             shutdown.send_replace(true);
-            (returned.screen.clone(), folders.generation)
+            returned
         };
-        let (result, (returned, folder_generation)) =
-            tokio::join!(owner.drive(device.workspaces()), actions);
+        let (result, returned) = tokio::join!(owner.drive(device.workspaces()), actions);
         result.unwrap();
         device.finish_exit().await.unwrap();
-        let Screen::RemotePicker(picker) = returned else {
-            panic!(
-                "Cancel left the machine folder step for Welcome without restoring the Open picker"
-            );
-        };
-        assert_ne!(picker.generation, folder_generation);
-        assert_eq!(picker.targets.as_ref(), std::slice::from_ref(&target));
+        // Cancel opens nothing; the Open Workspace picker lists the machine
+        // that answered, as legacy `WorkspacePicker` does.
+        assert!(matches!(returned.screen, Screen::Welcome));
+        assert!(returned.history.listed.is_empty());
+        assert_eq!(returned.history.machines, std::slice::from_ref(&target));
     })
     .await
     .expect("private Remote folder picker did not settle");
 }
 
 #[tokio::test]
-#[ignore = "gap: desktop-open-remote-picker-preserves-workspace"]
 async fn open_workspace_menu_request_keeps_the_current_workspace_visible() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let fixture = RemoteFixture::open();
@@ -196,26 +217,25 @@ async fn open_workspace_menu_request_keeps_the_current_workspace_visible() {
         let location = DesktopWorkspace::Local(project.clone());
         let mut device = lifecycle_test::fixture_device(root, root.join("d")).await;
         let (mut owner, PickerHarness { requests, mut snapshots, shutdown, _canvas, _presence, _drafts }) = picker_worker(root, root.join("unused-ssh"));
+        let target: SshTarget = "fixture".parse().unwrap();
         let actions = async {
             requests.send(Request::Open(project)).await.unwrap();
             trust_workspace(&requests, &mut snapshots, &location).await;
-            let snapping = snapshots.borrow().canvas_snapping;
-            // File > Open Workspace… and Cmd-O dispatch BackToWorkspaces.
-            requests.send(Request::Back).await.unwrap();
-            // An acknowledged later request distinguishes preserved state from
-            // a Back request that is still waiting in the worker queue.
-            requests.send(Request::ToggleCanvasSnapping).await.unwrap();
-            let shown = snapshots
-                .wait_for(|state| {
-                    matches!(state.screen, Screen::Welcome) || state.canvas_snapping != snapping
-                })
-                .await
-                .unwrap();
+            // Open Workspace… is a popover over the workspace; its SSH
+            // machine opens the folder dialog over the same workspace.
+            requests.send(Request::OpenMachineFolder(target)).await.unwrap();
+            wait_failed(&mut snapshots).await;
+            let visible = |state: &Snapshot| {
+                matches!(&state.screen, Screen::Workspace { folder, document: Some(_), .. } if folder == &location)
+            };
+            assert!(visible(&snapshots.borrow()));
+            requests.send(Request::CloseMachineFolder).await.unwrap();
+            let shown = snapshots.wait_for(|state| state.machine_folder.is_none()).await.unwrap().clone();
             assert_eq!(shown.history.listed, [location.clone()]);
             shutdown.send_replace(true);
-            shown.screen.clone()
+            visible(&shown)
         };
-        let (result, shown) = tokio::join!(owner.drive(device.workspaces()), actions);
+        let (result, visible) = tokio::join!(owner.drive(device.workspaces()), actions);
         result.unwrap();
         for mut child in device.finish_exit().await.unwrap() {
             if child.try_wait().unwrap().is_none() {
@@ -223,48 +243,49 @@ async fn open_workspace_menu_request_keeps_the_current_workspace_visible() {
                 child.wait().unwrap();
             }
         }
-        assert!(
-            matches!(&shown, Screen::Workspace { folder, document: Some(_), .. } if folder == &location),
-            "Open Workspace replaced the synchronized workspace with Welcome instead of keeping it visible under the picker"
-        );
+        assert!(visible, "the machine folder dialog replaced the synchronized workspace");
     }).await.expect("private Open Workspace request did not settle");
 }
 
 #[tokio::test]
-#[ignore = "gap: desktop-open-picker-join-action"]
 async fn the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let fixture = RemoteFixture::open();
         let root = &fixture.0;
         let mut device = lifecycle_test::fixture_device(root, root.join("d")).await;
         let (mut owner, PickerHarness { requests, mut snapshots, shutdown, _canvas, _presence, _drafts }) = picker_worker(root, root.join("unused-ssh"));
+        let target: SshTarget = "fixture".parse().unwrap();
         let actions = async {
-            requests.send(Request::RemotePicker).await.unwrap();
-            wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
-            requests.send(Request::ShowJoin).await.unwrap();
-            let switched = matches!(tokio::time::timeout(
-                Duration::from_secs(1),
-                snapshots.wait_for(|state| matches!(state.screen, Screen::Join)),
-            ).await, Ok(Ok(_)));
-
-            if !switched {
-                // Confirm the same Join action and input are live from Welcome.
-                requests.send(Request::Back).await.unwrap();
-                snapshots.wait_for(|state| matches!(state.screen, Screen::Welcome)).await.unwrap();
-                requests.send(Request::ShowJoin).await.unwrap();
-                snapshots.wait_for(|state| matches!(state.screen, Screen::Join)).await.unwrap();
-            }
+            requests.send(Request::OpenMachineFolder(target)).await.unwrap();
+            wait_failed(&mut snapshots).await;
+            requests.send(Request::CloseMachineFolder).await.unwrap();
+            // The picker's Join form sends its code; a code that does not
+            // parse shows its error in the form and opens nothing.
             requests.send(Request::JoinWorkspace(zeroize::Zeroizing::new("invalid fixture code".into()))).await.unwrap();
-            let rejected = snapshots.wait_for(|state| matches!(state.screen, Screen::Join) && state.notice.is_some()).await.unwrap();
+            let rejected = snapshots.wait_for(|state| state.join_error.is_some()).await.unwrap().clone();
+            assert!(rejected.machine_folder.is_none());
+            assert!(matches!(rejected.screen, Screen::Welcome));
             assert!(rejected.history.listed.is_empty());
             shutdown.send_replace(true);
-            switched
         };
-        let (result, switched) = tokio::join!(owner.drive(device.workspaces()), actions);
+        let (result, ()) = tokio::join!(owner.drive(device.workspaces()), actions);
         result.unwrap();
         device.finish_exit().await.unwrap();
-        assert!(switched, "the Join action was ignored in the active SSH picker but reached the pairing-code input from Welcome");
-    }).await.expect("private Remote picker Join transition did not settle");
+    }).await.expect("private Open picker Join transition did not settle");
+}
+
+/// Waits for the machine folder dialog to show that its machine failed.
+async fn wait_failed(snapshots: &mut watch::Receiver<Snapshot>) -> Arc<MachineFolderScreen> {
+    let state = snapshots
+        .wait_for(|state| {
+            state
+                .machine_folder
+                .as_deref()
+                .is_some_and(|folder| matches!(folder.step, MachineFolderStep::Failed(_)))
+        })
+        .await
+        .unwrap();
+    Arc::clone(state.machine_folder.as_ref().unwrap())
 }
 
 #[tokio::test]
@@ -324,7 +345,7 @@ printf '%s\n' '{"status":"listed","path":"/fixture","folders":["project"],"incom
         let (
             mut owner,
             PickerHarness {
-                requests,
+                requests: _,
                 mut snapshots,
                 shutdown,
                 _canvas,
@@ -333,23 +354,16 @@ printf '%s\n' '{"status":"listed","path":"/fixture","folders":["project"],"incom
             },
         ) = picker_worker(root, launcher);
         let actions = async {
-            for _ in 0..2 {
-                snapshots
-                    .wait_for(|state| matches!(state.screen, Screen::Welcome))
-                    .await
-                    .unwrap();
-                assert!(snapshots.borrow().history.listed.is_empty());
-                requests.send(Request::RemotePicker).await.unwrap();
-                let picker = wait_picker(&mut snapshots, |picker| picker.listing.is_none()).await;
-                assert_eq!(picker.targets.as_ref(), std::slice::from_ref(&target));
-                assert!(picker.accepts(picker.generation));
-                assert!(snapshots.borrow().history.listed.is_empty());
-                requests.send(Request::Back).await.unwrap();
-            }
-            snapshots
-                .wait_for(|state| matches!(state.screen, Screen::Welcome))
+            // The Open Workspace picker's "Other computers" lists it.
+            let shown = snapshots
+                .wait_for(|state| {
+                    matches!(state.screen, Screen::Welcome) && !state.history.machines.is_empty()
+                })
                 .await
-                .unwrap();
+                .unwrap()
+                .clone();
+            assert_eq!(shown.history.machines, std::slice::from_ref(&target));
+            assert!(shown.history.listed.is_empty());
             shutdown.send_replace(true);
         };
         let (served, ()) = tokio::join!(owner.drive(device.workspaces()), actions);
