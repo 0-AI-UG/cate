@@ -1,7 +1,7 @@
 use cate_protocol::Message;
 use std::{collections::BTreeMap, io};
 
-const MAX_PENDING: usize = 16;
+const MAX_PENDING: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestOrigin<Owner> {
     pub owner: Owner,
@@ -195,7 +195,7 @@ mod tests {
                 .unwrap(),
         );
         assert!(requests.response(queued).is_err());
-        for id in 2..=17 {
+        for id in 2..=MAX_PENDING as u64 + 1 {
             requests
                 .outbound(RequestOwner::Document, request(id))
                 .unwrap();

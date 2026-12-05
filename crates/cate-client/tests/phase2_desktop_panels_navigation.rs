@@ -1,4 +1,4 @@
-use cate_client::DirectoryConnection;
+use cate_client::{DirectoryConnection, DirectoryListingIds};
 use cate_protocol::{
     Message, Reply,
     file_rpc::{self, FileEntry, FileEntryKind, FileListPage, FilePath},
@@ -43,9 +43,10 @@ fn listing(id: u64, filename: &str) -> FileListPage {
 #[test]
 fn explorer_root_replacement_retires_old_watch_and_shows_only_the_new_listing() {
     let mut directories = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = directories.attach().unwrap();
     directories.set_watch_enabled(true);
-    let first = directories.open(path("checkout-one")).unwrap();
+    let first = directories.open(&mut ids, path("checkout-one")).unwrap();
     let first_requests = directories.take_requests().unwrap();
     let (list, params) = request(&first_requests[0].message, file_rpc::LIST);
     assert_eq!(
@@ -61,7 +62,7 @@ fn explorer_root_replacement_retires_old_watch_and_shows_only_the_new_listing() 
     let (watch, params) = request(&first_watch[0].message, file_rpc::WATCH_LISTING);
     assert_eq!(params["listing"], first_wire);
 
-    let second = directories.open(path("checkout-two")).unwrap();
+    let second = directories.open(&mut ids, path("checkout-two")).unwrap();
     let transition = directories.take_requests().unwrap();
     assert_eq!(transition.len(), 2);
     assert_eq!(transition[0].message, Message::Cancel { id: watch });

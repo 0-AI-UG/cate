@@ -1,6 +1,6 @@
 use cate_client::{
     WorkspaceSearchAttachment, WorkspaceSearchConnection as Core,
-    WorkspaceSearchFailure as Failure, WorkspaceSearchIssue as Issue,
+    WorkspaceSearchFailure as Failure, WorkspaceSearchIds, WorkspaceSearchIssue as Issue,
 };
 use cate_protocol::{
     Message, Reply, RpcError, RpcErrorCode, RpcMethod,
@@ -53,8 +53,12 @@ fn row(line: u32) -> SearchMatch {
     }
 }
 
-fn start(core: &mut Core, attachment: WorkspaceSearchAttachment) -> u64 {
-    core.search(query()).unwrap();
+fn start(
+    core: &mut Core,
+    ids: &mut WorkspaceSearchIds,
+    attachment: WorkspaceSearchAttachment,
+) -> u64 {
+    core.search(ids, query()).unwrap();
     let (rpc, call) = next(core);
     let rpc::Call::SearchStart(start) = call else {
         panic!("expected search start");
@@ -80,8 +84,9 @@ fn poll(core: &mut Core, search: u64, after: u16) -> u64 {
 #[test]
 fn search_stream_backpressures_rows_and_retires_the_final_page() {
     let mut core = Core::default();
+    let mut ids = WorkspaceSearchIds::default();
     let attachment = core.attach().unwrap();
-    let search = start(&mut core, attachment);
+    let search = start(&mut core, &mut ids, attachment);
     let rpc = poll(&mut core, search, 0);
     let idle = Batch {
         search,
@@ -141,8 +146,9 @@ fn search_stream_backpressures_rows_and_retires_the_final_page() {
 #[test]
 fn empty_search_poll_preserves_the_displayed_page_without_publishing_an_update() {
     let mut core = Core::default();
+    let mut ids = WorkspaceSearchIds::default();
     let attachment = core.attach().unwrap();
-    let search = start(&mut core, attachment);
+    let search = start(&mut core, &mut ids, attachment);
     let first = Batch {
         search,
         next: 1,
@@ -191,8 +197,9 @@ fn empty_search_poll_preserves_the_displayed_page_without_publishing_an_update()
 #[test]
 fn replayed_search_page_cannot_replace_the_first_file_or_block_a_new_file() {
     let mut core = Core::default();
+    let mut ids = WorkspaceSearchIds::default();
     let attachment = core.attach().unwrap();
-    let search = start(&mut core, attachment);
+    let search = start(&mut core, &mut ids, attachment);
     let first_rpc = poll(&mut core, search, 0);
     let first = Batch {
         search,
@@ -244,14 +251,15 @@ fn replayed_search_page_cannot_replace_the_first_file_or_block_a_new_file() {
 #[test]
 fn replacement_and_reconnect_fence_old_result_generations() {
     let mut core = Core::default();
+    let mut ids = WorkspaceSearchIds::default();
     let attachment = core.attach().unwrap();
-    let original = start(&mut core, attachment);
+    let original = start(&mut core, &mut ids, attachment);
     let old_poll = poll(&mut core, original, 0);
     for _ in 0..100 {
-        core.search(query()).unwrap();
+        core.search(&mut ids, query()).unwrap();
         assert!(core.cancel());
     }
-    let replacement = core.search(query()).unwrap();
+    let replacement = core.search(&mut ids, query()).unwrap();
     let effects = core.take_requests().unwrap();
     assert_eq!(effects.len(), 2);
     assert!(matches!(effects[0].message, Message::Cancel { id } if id == old_poll));
@@ -305,15 +313,16 @@ fn replacement_and_reconnect_fence_old_result_generations() {
     assert_eq!(update.attachment, attachment);
     assert!(matches!(update.result, Err(Failure::Disconnected)));
     assert!(core.take_requests().unwrap().is_empty());
-    assert!(start(&mut core, current) > new_start.search);
+    assert!(start(&mut core, &mut ids, current) > new_start.search);
 }
 
 #[test]
 fn search_distinguishes_remote_denials_and_retries_poll_at_the_same_offset() {
     let mut core = Core::default();
-    assert_eq!(core.search(query()), Err(Issue::NotConnected));
+    let mut ids = WorkspaceSearchIds::default();
+    assert_eq!(core.search(&mut ids, query()), Err(Issue::NotConnected));
     let attachment = core.attach().unwrap();
-    let search = start(&mut core, attachment);
+    let search = start(&mut core, &mut ids, attachment);
     let rpc = poll(&mut core, search, 0);
     core.request_expired(attachment, rpc).unwrap();
     let effects = core.take_requests().unwrap();
@@ -345,13 +354,14 @@ fn search_distinguishes_remote_denials_and_retries_poll_at_the_same_offset() {
 #[test]
 fn search_rejects_malformed_rows_before_publication() {
     let mut core = Core::default();
+    let mut ids = WorkspaceSearchIds::default();
     let attachment = core.attach().unwrap();
     let mut wrong_scope = row(1);
     wrong_scope.path = FilePath::UnixBytes(b"src-other/raw-\xff.txt".to_vec());
     let mut wrong_offset = row(1);
     wrong_offset.content.as_mut().unwrap().match_start = 1;
     for row in [wrong_scope, wrong_offset] {
-        let search = start(&mut core, attachment);
+        let search = start(&mut core, &mut ids, attachment);
         let rpc = poll(&mut core, search, 0);
         let message = Message::Response {
             id: rpc,
@@ -384,8 +394,9 @@ fn search_rejects_malformed_rows_before_publication() {
 fn search_range_bounds_preserve_valid_previously_published_text() {
     for (start_offset, end_offset) in [(0, 999), (999, 1000)] {
         let mut core = Core::default();
+        let mut ids = WorkspaceSearchIds::default();
         let attachment = core.attach().unwrap();
-        let search = start(&mut core, attachment);
+        let search = start(&mut core, &mut ids, attachment);
         let rpc = poll(&mut core, search, 0);
         let valid = row(10);
         let prefix = Batch {
@@ -429,8 +440,9 @@ fn search_range_bounds_preserve_valid_previously_published_text() {
 #[ignore = "gap: workspace-search-context-lines"]
 fn search_context_rows_are_published_without_highlight_ranges() {
     let mut core = Core::default();
+    let mut ids = WorkspaceSearchIds::default();
     let attachment = core.attach().unwrap();
-    let search = start(&mut core, attachment);
+    let search = start(&mut core, &mut ids, attachment);
     let rpc = poll(&mut core, search, 0);
     let context = |line, text: &str| {
         let mut hit = row(line);

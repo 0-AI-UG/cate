@@ -1,5 +1,6 @@
 use cate_client::{
-    DirectoryConnection, DirectoryConnectionIssue as Issue, DirectoryFailureReason, DirectoryState,
+    DirectoryConnection, DirectoryConnectionIssue as Issue, DirectoryFailureReason,
+    DirectoryListingIds, DirectoryState,
 };
 use cate_protocol::{
     Message, Reply, RpcError, RpcErrorCode,
@@ -59,13 +60,17 @@ fn remote(id: u64, code: RpcErrorCode) -> Message {
 #[test]
 fn no_directory_watch_is_sent_without_a_live_connection_and_a_root() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     core.set_watch_enabled(true);
-    assert_eq!(core.open(path("project")), Err(Issue::NotConnected));
+    assert_eq!(
+        core.open(&mut ids, path("project")),
+        Err(Issue::NotConnected)
+    );
     assert!(core.take_requests().unwrap().is_empty());
 
     core.attach().unwrap();
     core.set_watch_enabled(true);
-    assert_eq!(core.open(path("")), Err(Issue::InvalidPath));
+    assert_eq!(core.open(&mut ids, path("")), Err(Issue::InvalidPath));
     assert!(core.take_requests().unwrap().is_empty());
     assert!(core.invalidated_listing().is_none());
 }
@@ -73,9 +78,10 @@ fn no_directory_watch_is_sent_without_a_live_connection_and_a_root() {
 #[test]
 fn remounting_the_same_directory_starts_a_fresh_listing_and_watch() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
     core.set_watch_enabled(true);
-    core.open(path("folder")).unwrap();
+    core.open(&mut ids, path("folder")).unwrap();
     let (list, params) = request(&mut core, rpc::LIST);
     let retired = params["listing"].as_u64().unwrap();
     core.receive(attachment, reply(list, page(retired, 1, true)))
@@ -95,7 +101,7 @@ fn remounting_the_same_directory_starts_a_fresh_listing_and_watch() {
     .unwrap();
     assert!(core.invalidated_listing().is_none());
 
-    core.open(path("folder")).unwrap();
+    core.open(&mut ids, path("folder")).unwrap();
     let (list, params) = request(&mut core, rpc::LIST);
     let mounted = params["listing"].as_u64().unwrap();
     assert_ne!(retired, mounted);
@@ -120,9 +126,10 @@ fn remounting_the_same_directory_starts_a_fresh_listing_and_watch() {
 #[test]
 fn completed_directory_watch_coalesces_changes_and_ignores_retired_polls() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
     core.set_watch_enabled(true);
-    let listing = core.open(path(".")).unwrap();
+    let listing = core.open(&mut ids, path(".")).unwrap();
     let (id, params) = request(&mut core, rpc::LIST);
     let wire_listing = params["listing"].as_u64().unwrap();
     core.receive(attachment, reply(id, page(wire_listing, 1, true)))
@@ -158,7 +165,7 @@ fn completed_directory_watch_coalesces_changes_and_ignores_retired_polls() {
     .unwrap();
     assert_eq!(core.invalidated_listing(), Some(listing));
     assert!(core.take_requests().unwrap().is_empty());
-    core.open(path(".")).unwrap();
+    core.open(&mut ids, path(".")).unwrap();
     assert_eq!(core.invalidated_listing(), None);
     request(&mut core, rpc::CLOSE_LISTING);
 }
@@ -166,9 +173,10 @@ fn completed_directory_watch_coalesces_changes_and_ignores_retired_polls() {
 #[test]
 fn capacity_refusal_pauses_only_the_exact_watch_and_keeps_directory_pagination() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
     core.set_watch_enabled(true);
-    let listing = core.open(path("folder")).unwrap();
+    let listing = core.open(&mut ids, path("folder")).unwrap();
     let (first, params) = request(&mut core, rpc::LIST);
     let wire_listing = params["listing"].as_u64().unwrap();
     core.receive(attachment, reply(first, page(wire_listing, 1, false)))
@@ -201,7 +209,7 @@ fn capacity_refusal_pauses_only_the_exact_watch_and_keeps_directory_pagination()
     assert_eq!(core.watch_retry(), Some(current));
     assert!(core.take_requests().unwrap().is_empty());
 
-    core.open(path("other")).unwrap();
+    core.open(&mut ids, path("other")).unwrap();
     assert!(core.watch_retry().is_none());
     core.retry_watch(current);
     let (close, params) = request(&mut core, rpc::CLOSE_LISTING);
@@ -216,9 +224,10 @@ fn capacity_refusal_pauses_only_the_exact_watch_and_keeps_directory_pagination()
 fn partial_directory_invalidates_in_flight_and_buffered_pages_before_refresh() {
     for page_arrived_first in [false, true] {
         let mut core = DirectoryConnection::default();
+        let mut ids = DirectoryListingIds::default();
         let attachment = core.attach().unwrap();
         core.set_watch_enabled(true);
-        let listing = core.open(path("folder")).unwrap();
+        let listing = core.open(&mut ids, path("folder")).unwrap();
         let (first, params) = request(&mut core, rpc::LIST);
         let wire_listing = params["listing"].as_u64().unwrap();
         core.receive(attachment, reply(first, page(wire_listing, 1, false)))
@@ -254,7 +263,7 @@ fn partial_directory_invalidates_in_flight_and_buffered_pages_before_refresh() {
             assert!(core.take_page().is_none());
         }
 
-        let fresh = core.open(path("folder")).unwrap();
+        let fresh = core.open(&mut ids, path("folder")).unwrap();
         assert_ne!(fresh, listing);
         let (close, params) = request(&mut core, rpc::CLOSE_LISTING);
         assert_eq!(params["listing"], wire_listing);
@@ -272,9 +281,10 @@ fn partial_directory_invalidates_in_flight_and_buffered_pages_before_refresh() {
 #[test]
 fn partial_directory_retries_expired_watches_and_recovers_page_contention() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
     core.set_watch_enabled(true);
-    let listing = core.open(path(".")).unwrap();
+    let listing = core.open(&mut ids, path(".")).unwrap();
     let (first, params) = request(&mut core, rpc::LIST);
     let wire_listing = params["listing"].as_u64().unwrap();
     core.receive(attachment, reply(first, page(wire_listing, 1, false)))
@@ -333,9 +343,10 @@ fn partial_directory_retries_expired_watches_and_recovers_page_contention() {
 #[test]
 fn partial_directory_close_cancels_both_requests_and_ignores_late_replies() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
     core.set_watch_enabled(true);
-    core.open(path(".")).unwrap();
+    core.open(&mut ids, path(".")).unwrap();
     let (id, params) = request(&mut core, rpc::LIST);
     let wire_listing = params["listing"].as_u64().unwrap();
     core.receive(attachment, reply(id, page(wire_listing, 1, false)))
@@ -373,9 +384,10 @@ fn partial_directory_close_cancels_both_requests_and_ignores_late_replies() {
 #[test]
 fn directory_pages_require_consumption_and_explicit_demand_without_accumulating_a_directory() {
     let mut core = DirectoryConnection::default();
-    assert_eq!(core.open(path(".")), Err(Issue::NotConnected));
+    let mut ids = DirectoryListingIds::default();
+    assert_eq!(core.open(&mut ids, path(".")), Err(Issue::NotConnected));
     let attachment = core.attach().unwrap();
-    let listing = core.open(path(".")).unwrap();
+    let listing = core.open(&mut ids, path(".")).unwrap();
     let (id, params) = request(&mut core, rpc::LIST);
     let wire = page(params["listing"].as_u64().unwrap(), 1, false);
     core.receive(attachment, reply(id, &wire)).unwrap();
@@ -407,11 +419,12 @@ fn directory_pages_require_consumption_and_explicit_demand_without_accumulating_
 #[test]
 fn rapid_navigation_cancels_old_requests_and_closes_their_ids_before_opening_latest_path() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
-    core.open(path("old")).unwrap();
+    core.open(&mut ids, path("old")).unwrap();
     let (old, first) = request(&mut core, rpc::LIST);
-    core.open(path("superseded")).unwrap();
-    let latest = core.open(path("latest")).unwrap();
+    core.open(&mut ids, path("superseded")).unwrap();
+    let latest = core.open(&mut ids, path("latest")).unwrap();
     let effects = core.take_requests().unwrap();
     assert!(matches!(effects[0].message,Message::Cancel {id} if id==old));
     let Message::Request {
@@ -440,7 +453,7 @@ fn rapid_navigation_cancels_old_requests_and_closes_their_ids_before_opening_lat
     )
     .unwrap();
     assert_eq!(core.take_page().unwrap().listing, latest);
-    core.open(path("never-sent")).unwrap();
+    core.open(&mut ids, path("never-sent")).unwrap();
     assert!(core.close());
     let (id, _) = request(&mut core, rpc::CLOSE_LISTING);
     core.receive(attachment, reply(id, true)).unwrap();
@@ -450,8 +463,9 @@ fn rapid_navigation_cancels_old_requests_and_closes_their_ids_before_opening_lat
 #[test]
 fn directory_retries_are_exact_bounded_and_remote_conflicts_require_explicit_refresh() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
-    core.open(path(".")).unwrap();
+    core.open(&mut ids, path(".")).unwrap();
     let (first, params) = request(&mut core, rpc::LIST);
     core.request_expired(attachment, first).unwrap();
     let (second, retry) = request(&mut core, rpc::LIST);
@@ -482,7 +496,7 @@ fn directory_retries_are_exact_bounded_and_remote_conflicts_require_explicit_ref
     core.receive(attachment, reply(close, true)).unwrap();
     assert_eq!(core.state(), DirectoryState::Idle);
     assert!(core.take_requests().unwrap().is_empty());
-    core.open(path(".")).unwrap();
+    core.open(&mut ids, path(".")).unwrap();
     for attempt in 0..3 {
         let (id, _) = request(&mut core, rpc::LIST);
         let expired = core.request_expired(attachment, id);
@@ -499,7 +513,7 @@ fn directory_retries_are_exact_bounded_and_remote_conflicts_require_explicit_ref
     core.connection_lost(attachment);
     let fresh = core.attach().unwrap();
     assert!(core.take_requests().unwrap().is_empty());
-    core.open(path(".")).unwrap();
+    core.open(&mut ids, path(".")).unwrap();
     let (id, params) = request(&mut core, rpc::LIST);
     core.receive(
         fresh,
@@ -521,8 +535,9 @@ fn directory_retries_are_exact_bounded_and_remote_conflicts_require_explicit_ref
 #[test]
 fn malformed_pages_and_stale_generations_cannot_restore_directory_views() {
     let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
-    core.open(path(".")).unwrap();
+    core.open(&mut ids, path(".")).unwrap();
     let (id, params) = request(&mut core, rpc::LIST);
     let mut invalid = page(params["listing"].as_u64().unwrap(), 2, false);
     assert_eq!(
@@ -537,7 +552,7 @@ fn malformed_pages_and_stale_generations_cannot_restore_directory_views() {
         .unwrap();
     assert!(core.take_page().is_none());
     assert!(core.take_requests().unwrap().is_empty());
-    core.open(path(".")).unwrap();
+    core.open(&mut ids, path(".")).unwrap();
     let (id, params) = request(&mut core, rpc::LIST);
     invalid = page(params["listing"].as_u64().unwrap(), 1, true);
     invalid.entries[0].name = path("../private");
@@ -548,7 +563,7 @@ fn malformed_pages_and_stale_generations_cannot_restore_directory_views() {
     assert!(core.take_page().is_none());
     core.connection_lost(fresh);
     let fresh = core.attach().unwrap();
-    core.open(path(".")).unwrap();
+    core.open(&mut ids, path(".")).unwrap();
     let (id, params) = request(&mut core, rpc::LIST);
     core.receive(
         fresh,

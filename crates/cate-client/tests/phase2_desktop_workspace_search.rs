@@ -1,4 +1,6 @@
-use cate_client::{WorkspaceSearchAttachment, WorkspaceSearchConnection, WorkspaceSearchId};
+use cate_client::{
+    WorkspaceSearchAttachment, WorkspaceSearchConnection, WorkspaceSearchId, WorkspaceSearchIds,
+};
 use cate_protocol::{
     Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     file_rpc::{
@@ -21,22 +23,26 @@ fn next(connection: &mut WorkspaceSearchConnection) -> (u64, rpc::Call) {
 
 fn start(
     connection: &mut WorkspaceSearchConnection,
+    ids: &mut WorkspaceSearchIds,
     attachment: WorkspaceSearchAttachment,
     search: &str,
 ) -> (WorkspaceSearchId, u64, u64) {
     let owner = connection
-        .search(Search {
-            query: search.into(),
-            mode: SearchMode::Content,
-            case_sensitive: true,
-            max_matches: 8,
-            scope: None,
-            excludes: Vec::new(),
-            respect_ignore: true,
-            is_regex: false,
-            whole_word: false,
-            includes: Vec::new(),
-        })
+        .search(
+            ids,
+            Search {
+                query: search.into(),
+                mode: SearchMode::Content,
+                case_sensitive: true,
+                max_matches: 8,
+                scope: None,
+                excludes: Vec::new(),
+                respect_ignore: true,
+                is_regex: false,
+                whole_word: false,
+                includes: Vec::new(),
+            },
+        )
         .unwrap();
     let (rpc, call) = next(connection);
     let rpc::Call::SearchStart(request) = call else {
@@ -62,8 +68,9 @@ fn start(
 #[ignore = "gap: files-search-terminal-truncation-and-error"]
 fn active_search_completion_preserves_both_truncation_and_terminal_error() {
     let mut connection = WorkspaceSearchConnection::default();
+    let mut ids = WorkspaceSearchIds::default();
     let attachment = connection.attach().unwrap();
-    let (_, old_search, old_poll) = start(&mut connection, attachment, "stale");
+    let (_, old_search, old_poll) = start(&mut connection, &mut ids, attachment, "stale");
     assert!(connection.cancel());
     let messages = connection.take_requests().unwrap();
     assert!(messages.iter().any(|effect| matches!(
@@ -94,7 +101,7 @@ fn active_search_completion_preserves_both_truncation_and_terminal_error() {
         )
         .unwrap();
 
-    let (owner, current, poll) = start(&mut connection, attachment, "current");
+    let (owner, current, poll) = start(&mut connection, &mut ids, attachment, "current");
     let retired_error = RpcError {
         code: RpcErrorCode::InvalidRequest,
         message: "old failure".into(),

@@ -8,6 +8,21 @@ use std::{error::Error, fmt};
 pub struct DirectoryAttachment(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirectoryListingId(u64);
+/// Listing IDs of one workspace connection. Its Files views each own a
+/// `DirectoryConnection` and draw their listing IDs from this one source.
+#[derive(Debug, Default)]
+pub struct DirectoryListingIds {
+    last: u64,
+}
+impl DirectoryListingIds {
+    fn next(&mut self) -> Result<DirectoryListingId, DirectoryConnectionIssue> {
+        self.last = self
+            .last
+            .checked_add(1)
+            .ok_or(DirectoryConnectionIssue::IdExhausted)?;
+        Ok(DirectoryListingId(self.last))
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirectoryWatchRetry {
     connection: DirectoryAttachment,
@@ -83,14 +98,14 @@ enum Pending {
     List,
     Close,
 }
-/// Pure paginated directory ownership. One page and one latest navigation intent
-/// are retained. Callers consume each page before requesting the next; no whole
-/// directory or reconnect replay is accumulated here. Fatal errors require detach.
+/// Pure paginated directory ownership for one Files view. One page and one
+/// latest navigation intent are retained. Callers consume each page before
+/// requesting the next; no whole directory or reconnect replay is
+/// accumulated here. Fatal errors require detach.
 #[derive(Default)]
 pub struct DirectoryConnection {
     generation: u64,
     attachment: Option<DirectoryAttachment>,
-    next_listing: u64,
     next_rpc: u64,
     desired: Option<Intent>,
     cursor: Option<Cursor>,
@@ -192,19 +207,18 @@ impl DirectoryConnection {
         self.cancellations.clear();
         self.page = None;
     }
-    pub fn open(&mut self, path: FilePath) -> Result<DirectoryListingId, DirectoryConnectionIssue> {
+    pub fn open(
+        &mut self,
+        ids: &mut DirectoryListingIds,
+        path: FilePath,
+    ) -> Result<DirectoryListingId, DirectoryConnectionIssue> {
         if self.attachment.is_none() {
             return Err(DirectoryConnectionIssue::NotConnected);
         }
         if !path.within_limit() {
             return Err(DirectoryConnectionIssue::InvalidPath);
         }
-        let id = DirectoryListingId(
-            self.next_listing
-                .checked_add(1)
-                .ok_or(DirectoryConnectionIssue::IdExhausted)?,
-        );
-        self.next_listing = id.0;
+        let id = ids.next()?;
         self.failure = None;
         self.retire();
         self.desired = Some(Intent { id, path });

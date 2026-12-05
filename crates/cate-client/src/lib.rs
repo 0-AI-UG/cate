@@ -72,8 +72,8 @@ mod directory_connection;
 mod file_connection;
 pub use directory_connection::{
     DirectoryAttachment, DirectoryConnection, DirectoryConnectionIssue, DirectoryFailure,
-    DirectoryFailureReason, DirectoryListingId, DirectoryOutbound, DirectoryPage, DirectoryState,
-    DirectoryWatchRetry,
+    DirectoryFailureReason, DirectoryListingId, DirectoryListingIds, DirectoryOutbound,
+    DirectoryPage, DirectoryState, DirectoryWatchRetry,
 };
 mod presence_connection;
 mod trust_connection;
@@ -148,7 +148,8 @@ pub use runtime_update::{
 mod workspace_search;
 pub use workspace_search::{
     WorkspaceSearchAttachment, WorkspaceSearchConnection, WorkspaceSearchFailure,
-    WorkspaceSearchId, WorkspaceSearchIssue, WorkspaceSearchOutbound, WorkspaceSearchUpdate,
+    WorkspaceSearchId, WorkspaceSearchIds, WorkspaceSearchIssue, WorkspaceSearchOutbound,
+    WorkspaceSearchUpdate,
 };
 
 mod repository_review;

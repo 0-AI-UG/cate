@@ -18,6 +18,23 @@ pub struct WorkspaceSearchAttachment(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceSearchId(u64);
 
+/// Search IDs of one workspace connection. Its Files views each own a
+/// `WorkspaceSearchConnection` and draw their search IDs from this source.
+#[derive(Debug, Default)]
+pub struct WorkspaceSearchIds {
+    last: u64,
+}
+
+impl WorkspaceSearchIds {
+    fn next(&mut self) -> Result<WorkspaceSearchId, WorkspaceSearchIssue> {
+        self.last = self
+            .last
+            .checked_add(1)
+            .ok_or(WorkspaceSearchIssue::IdExhausted)?;
+        Ok(WorkspaceSearchId(self.last))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspaceSearchIssue {
     NotConnected,
@@ -74,14 +91,14 @@ enum Pending {
     Cleanup,
 }
 
-/// A connection-scoped stream with one unconsumed update. Consuming each batch
-/// allows the next poll. Time, transport and result presentation belong to the
-/// adapter. An attachment change clears the stream and its readable contents.
+/// One Files view's search stream with one unconsumed update. Consuming each
+/// batch allows the next poll. Time, transport and result presentation belong
+/// to the adapter. An attachment change clears the stream and its readable
+/// contents.
 #[derive(Default)]
 pub struct WorkspaceSearchConnection {
     generation: u64,
     attachment: Option<WorkspaceSearchAttachment>,
-    last_search: u64,
     last_rpc: u64,
     active: Option<Active>,
     update: Option<WorkspaceSearchUpdate>,
@@ -128,20 +145,19 @@ impl WorkspaceSearchConnection {
         self.cleanup = None;
     }
 
-    pub fn search(&mut self, request: Search) -> Result<WorkspaceSearchId, WorkspaceSearchIssue> {
+    pub fn search(
+        &mut self,
+        ids: &mut WorkspaceSearchIds,
+        request: Search,
+    ) -> Result<WorkspaceSearchId, WorkspaceSearchIssue> {
         if self.attachment.is_none() {
             return Err(WorkspaceSearchIssue::NotConnected);
         }
         if !request.valid() {
             return Err(WorkspaceSearchIssue::InvalidRequest);
         }
-        let id = WorkspaceSearchId(
-            self.last_search
-                .checked_add(1)
-                .ok_or(WorkspaceSearchIssue::IdExhausted)?,
-        );
+        let id = ids.next()?;
         self.retire_active();
-        self.last_search = id.0;
         self.active = Some(Active {
             id,
             request,
@@ -161,6 +177,11 @@ impl WorkspaceSearchConnection {
 
     pub fn take_update(&mut self) -> Option<WorkspaceSearchUpdate> {
         self.update.take()
+    }
+
+    /// No search runs and no cancellation is outstanding.
+    pub fn idle(&self) -> bool {
+        self.active.is_none() && self.pending.is_none() && self.cleanup.is_none()
     }
 
     fn retire_active(&mut self) -> Option<WorkspaceSearchId> {
