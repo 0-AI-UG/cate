@@ -97,6 +97,23 @@ extension MacOSProbeInput {
             }
         }
 
+        func terminalTabs(in window: AXUIElement) throws -> Int {
+            var pending = [window]
+            var visited: [AXUIElement] = []
+            var count = 0
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) }) else { continue }
+                guard visited.count < 2048 else { throw ProbeError("the relation Canvas AX tree exceeded its bound") }
+                visited.append(element)
+                if attribute(element, kAXRoleAttribute) as? String == kAXRadioButtonRole,
+                   hasLabel(element, "Terminal") {
+                    count += 1
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            return count
+        }
+
         // Relations join panels that take part in them, so the Surfaces
         // become a Terminal and a Browser first.
         try await chooseRelationSurface("Left", kind: "Terminal", app: app, pid: pid, until: deadline)
@@ -139,6 +156,7 @@ extension MacOSProbeInput {
               let previous = CGEvent(source: nil)?.location else {
             throw ProbeError("the Canvas toolbar exposed no bounds")
         }
+        let originalTerminalCount = try terminalTabs(in: toolbar.window)
         let point = CGPoint(x: bar.minX + 8, y: bar.minY - 40)
         let system = AXUIElementCreateSystemWide()
         try boundMessaging(system)
@@ -164,14 +182,11 @@ extension MacOSProbeInput {
         let newTerminal = try await desktopControl("New Terminal", role: kAXMenuItemRole, app: app, pid: pid,
                                                    until: deadline)
         try press(newTerminal.element, until: deadline, name: "New Terminal")
-        // The fixture has no terminal, so the new one is the only Terminal
-        // tab (or, once its shell runs, the only terminal pane).
+        // The left relation endpoint already has a Terminal tab.
         let _: Bool = try await waitFor(until: deadline, failure: "the Canvas menu did not create a terminal") {
             try DisplayState().requireInputSession()
-            guard let window = focusedWindow(app, pid: pid) else { return nil }
-            let tab = try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "Terminal")
-            let pane = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal")
-            return tab != nil || pane != nil ? true : nil
+            guard let window = focusedWindow(app, pid: pid), CFEqual(window, toolbar.window) else { return nil }
+            return try terminalTabs(in: window) == originalTerminalCount + 1 ? true : nil
         }
         try MacOSWindowProbe.printJSON([
             "createdConnection": true, "refusedDuplicatePair": true, "undidAndRedidRemoval": true,
