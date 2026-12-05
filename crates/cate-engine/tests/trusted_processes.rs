@@ -10120,8 +10120,13 @@ fn a_restarted_runtime_reopens_a_panel_shell_in_its_last_directory() {
 #[test]
 fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close() {
     use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalShellProfile};
-    use cate_model::{Batch, Operation, PanelId};
-    use cate_protocol::{DocumentRpcResult, Reply, RpcMethod, terminal_rpc as terminal};
+    use cate_model::{
+        Batch, CanvasId, DockId, NodeId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
+        Rect,
+    };
+    use cate_protocol::{
+        DocumentCommandError, DocumentRpcResult, Reply, RpcMethod, terminal_rpc as terminal,
+    };
 
     run(async {
         let (fixture, config) = config();
@@ -10157,6 +10162,46 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
         }));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
         create_caller_panels(&mut peer, &epoch, &["shell", "sleeper"]).await;
+        let canvas = CanvasId::new("guarded-canvas").unwrap();
+        let canvas_panel = PanelId::new("canvas").unwrap();
+        let child = PanelId::new("child-shell").unwrap();
+        let mut batch = terminal_panel_batch(&child);
+        let Operation::CreatePanel { target, .. } = &mut batch.operations[0] else {
+            unreachable!();
+        };
+        *target = PlacementTarget::CanvasNode {
+            canvas: canvas.clone(),
+            node: NodeId::new("child").unwrap(),
+            stack: DockId::new("child-dock").unwrap(),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 300.0,
+            },
+        };
+        batch.operations.insert(
+            0,
+            Operation::CreatePanel {
+                id: canvas_panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Canvas,
+                    title: "Canvas".into(),
+                    canvas: Some(canvas.clone()),
+                    worktree: None,
+                    fields: BTreeMap::new(),
+                },
+                target: PlacementTarget::Tab {
+                    stack: DockId::new("main").unwrap(),
+                    index: 2,
+                },
+            },
+        );
+        let created = panel_change(&mut peer, &epoch, 2, 1, batch).await;
+        assert!(
+            matches!(created, DocumentRpcResult::Value(_)),
+            "{created:?}"
+        );
         let catalog = session_catalog(&mut peer).await;
         let launch = async |name: &str| {
             let session = catalog
@@ -10195,6 +10240,7 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
         };
         let terminal = launch("shell").await;
         let sleeper = launch("sleeper").await;
+        let child_terminal = launch("child-shell").await;
         let command = terminal::TerminalCommand {
             epoch: epoch.clone(),
             sequence: 1,
@@ -10263,18 +10309,17 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
         assert_eq!(resolve("../../outside.txt").await, None);
 
         // A running program needs an explicit discard to close.
-        let close = |name: &str, discard: bool| {
+        let close = |name: &str, discard: Option<&str>| {
             let id = PanelId::new(name).unwrap();
             Batch {
-                operations: vec![Operation::RemovePanel { id: id.clone() }],
-                discard: if discard {
-                    std::iter::once(id).collect()
-                } else {
-                    Default::default()
-                },
+                operations: vec![Operation::RemovePanel { id }],
+                discard: discard
+                    .into_iter()
+                    .map(|name| PanelId::new(name).unwrap())
+                    .collect(),
             }
         };
-        let guarded = panel_change(&mut peer, &epoch, 2, 1, close("shell", false)).await;
+        let guarded = panel_change(&mut peer, &epoch, 3, 2, close("shell", None)).await;
         assert!(
             matches!(
                 guarded,
@@ -10282,37 +10327,59 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
             ),
             "{guarded:?}"
         );
-        // The closer's discard (the desktop's "Close" answer) closes it.
-        let input = terminal::TerminalCommand {
-            epoch: epoch.clone(),
-            sequence: 2,
-            terminal: sleeper,
-            action: terminal::TerminalAction::Input {
-                bytes: b"/bin/sleep 30\n".to_vec(),
-            },
-        };
-        assert!(matches!(
-            terminal_command(&mut peer, &input).await,
-            Reply::Ok(_)
-        ));
-        foreground_of(sleeper, true).await;
-        let refused = panel_change(&mut peer, &epoch, 2, 1, close("sleeper", false)).await;
+        for (counter, terminal, target, discard) in [
+            (3, sleeper, "sleeper", "sleeper"),
+            (4, child_terminal, "canvas", "child-shell"),
+        ] {
+            let input = terminal::TerminalCommand {
+                epoch: epoch.clone(),
+                sequence: counter - 1,
+                terminal,
+                action: terminal::TerminalAction::Input {
+                    bytes: b"/bin/sleep 30\n".to_vec(),
+                },
+            };
+            assert!(matches!(
+                terminal_command(&mut peer, &input).await,
+                Reply::Ok(_)
+            ));
+            foreground_of(terminal, true).await;
+            let before = caption_snapshot(&mut peer).await;
+            let refused =
+                panel_change(&mut peer, &epoch, counter, counter - 1, close(target, None)).await;
+            assert!(
+                matches!(&refused, DocumentRpcResult::Rejected(DocumentCommandError::InvalidBatch(message)) if message == "document change rejected by a resource guard"),
+                "{refused:?}"
+            );
+            assert_eq!(caption_snapshot(&mut peer).await.document, before.document);
+
+            let discarded = panel_change(
+                &mut peer,
+                &epoch,
+                counter,
+                counter - 1,
+                close(target, Some(discard)),
+            )
+            .await;
+            assert!(
+                matches!(discarded, DocumentRpcResult::Value(_)),
+                "{discarded:?}"
+            );
+            let after = caption_snapshot(&mut peer).await.document;
+            assert!(!after.panels.contains_key(&PanelId::new(target).unwrap()));
+            assert!(!after.panels.contains_key(&PanelId::new(discard).unwrap()));
+        }
         assert!(
-            matches!(
-                refused,
-                DocumentRpcResult::Rejected(cate_protocol::DocumentCommandError::InvalidBatch(_))
-            ),
-            "{refused:?}"
-        );
-        let discarded = panel_change(&mut peer, &epoch, 2, 1, close("sleeper", true)).await;
-        assert!(
-            matches!(discarded, DocumentRpcResult::Value(_)),
-            "{discarded:?}"
+            !caption_snapshot(&mut peer)
+                .await
+                .document
+                .canvases
+                .contains_key(&canvas)
         );
         fs::write(workspace.join("sub/job-release"), b"").unwrap();
         foreground(false).await;
         // At its prompt the shell closes without one.
-        let closed = panel_change(&mut peer, &epoch, 3, 2, close("shell", false)).await;
+        let closed = panel_change(&mut peer, &epoch, 5, 4, close("shell", None)).await;
         assert!(matches!(closed, DocumentRpcResult::Value(_)), "{closed:?}");
         drop(peer);
         stop.send(()).unwrap();
