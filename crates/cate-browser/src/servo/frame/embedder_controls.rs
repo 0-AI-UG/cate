@@ -107,7 +107,7 @@ impl LivePage {
         Ok(renderer)
     }
 
-    pub(super) fn pointer(
+    pub(in super::super) fn pointer(
         &self,
         navigation: u64,
         x: u16,
@@ -141,7 +141,7 @@ impl LivePage {
         ProbeFrameStatus::Ok
     }
 
-    pub(super) fn controls(
+    pub(in super::super) fn controls(
         &self,
         navigation: u64,
         clear: bool,
@@ -155,7 +155,7 @@ impl LivePage {
             .to_string())
     }
 
-    pub(super) fn answer_dialog(
+    pub(in super::super) fn answer_dialog(
         &self,
         navigation: u64,
         accept: bool,
@@ -184,7 +184,7 @@ impl LivePage {
 
     /// Writes `files` below `folder` (replacing earlier answers) and gives
     /// their paths to the pending chooser; no files dismisses it.
-    pub(super) fn answer_files(
+    pub(in super::super) fn answer_files(
         &self,
         navigation: u64,
         folder: &Path,
