@@ -31,6 +31,13 @@ available in Git history and the sibling checkout.
   270 to 345 MiB for Electron. The panel workloads are not valid yet: the
   console was locked, so no panel drew and no shell or browser host started.
   The rerun is queued; see reports/perf/native-vs-electron-2026-12-04.md.
+- Lane E round 3 (2026-12-05). `cargo xtask test` preserves its fixture
+  engine and CLI so shared-target rebuilds cannot strip the build identity,
+  and runs binary unit tests via `--bin` and `--features` (32ad985c). Delete
+  and canvas close ask Save / Don't Save / Cancel for the live unsaved
+  Editor (26e408a1). Reopening Source Control shows the last review while it
+  refreshes (ac0e0b2b). Agent edit records keep the source panel title
+  (dbfc947d).
 - Lane E round 2 (2026-12-04). Closing the last Editor of an unsaved file
   needs explicit discard in the runtime (34ab01f0), and tab close, middle
   click, Command-W and Close Tabs ask Save / Don't Save / Cancel for the live
