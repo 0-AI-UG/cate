@@ -148,7 +148,8 @@ impl AgentNotificationActivity {
                         if previous
                             .is_none_or(|previous| previous.entry.status != entry.status) =>
                     {
-                        // What the agent asks to do, when its CLI said.
+                        // What the agent asks to do, when its CLI said;
+                        // legacy `permissionBody` fallback otherwise.
                         let asked = activity.permissions.iter().find(|permission| {
                             permission.terminal.terminal == entry.terminal
                                 && permission.terminal.session == entry.session
@@ -157,7 +158,7 @@ impl AgentNotificationActivity {
                             panel: entry.session.panel.clone(),
                             title: format!("{name} needs permission"),
                             body: asked.map_or_else(
-                                || format!("{name} is waiting for approval in its terminal."),
+                                || "Waiting for your approval.".to_owned(),
                                 |permission| permission.detail.clone(),
                             ),
                         })
