@@ -127,6 +127,14 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         // while a Browser has the keyboard.
         KeyBinding::new("cmd-r", canvas(CanvasCommand::RenamePanel), None),
         KeyBinding::new("shift-cmd-f", RunCommand(ShellCommand::FindInFiles), None),
+        // Like legacy Monaco, Shift-Command-F stays Find in Files inside a
+        // file editor, whose Replace moves to Option-Command-F.
+        KeyBinding::new(
+            "shift-cmd-f",
+            RunCommand(ShellCommand::FindInFiles),
+            Some("Input"),
+        ),
+        KeyBinding::new("alt-cmd-f", input::Replace, Some("Input")),
     ]
 }
 

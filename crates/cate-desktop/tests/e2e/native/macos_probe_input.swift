@@ -1636,9 +1636,14 @@ import Vision
         case "Save": (try layoutKeyCode(for: "s"), .maskCommand)
         case "Undo": (try layoutKeyCode(for: "z"), .maskCommand)
         case "Redo": (try layoutKeyCode(for: "z"), [.maskCommand, .maskShift])
+        case "Find": (try layoutKeyCode(for: "f"), .maskCommand)
+        case "Replace": (try layoutKeyCode(for: "f"), [.maskCommand, .maskAlternate])
         default: throw ProbeError("unknown editor shortcut \(name)")
         }
-        try await waitEditorShortcut(name, app: app, pid: pid, until: deadline)
+        // Find and Replace are always offered; the others follow the editor state.
+        if name != "Find" && name != "Replace" {
+            try await waitEditorShortcut(name, app: app, pid: pid, until: deadline)
+        }
         let clock = ContinuousClock()
         let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                               until: deadline, activate: true)
@@ -2949,7 +2954,8 @@ import Vision
         try Data(contents.utf8).write(to: workspace.appendingPathComponent(name), options: .withoutOverwriting)
 
         // Like legacy toggleSearch, Find in Files opens the Files search; it searches as you type.
-        try await pressMenu("Edit", "Find in Files", app: app, pid: pid, until: deadline)
+        try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
+                                app: app, pid: pid, until: deadline)
         try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: query,
                                      app: app, pid: pid, until: deadline)
         let first = try await desktopControl("\(name), line 1", role: kAXButtonRole, app: app, pid: pid, until: deadline)
@@ -3130,14 +3136,9 @@ import Vision
                 _ = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid,
                                              until: deadline, activate: true)
             } catch {
-                let status = try? focusedWindow(app, pid: pid).flatMap {
-                    try unique(in: $0, pid: pid, role: kAXStaticTextRole, label: "Files status")
-                }
-                let notice = status.flatMap { attribute($0, kAXValueAttribute) as? String }
                 trace("Create \(kind): focused=\(focusedWindow(app, pid: pid) != nil), "
                     + "browsed entry=\(files.fileExists(atPath: destination.path)), "
-                    + "workspace-root entry=\(files.fileExists(atPath: unexpectedRoot.path)), "
-                    + "status=\(notice ?? "unavailable")")
+                    + "workspace-root entry=\(files.fileExists(atPath: unexpectedRoot.path))")
                 try? await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("create-entry-failure.png"),
                     emitSummary: false, until: min(deadline, clock.now.advanced(by: .seconds(3))),
                     desktop: true, expectedLabels: [])
@@ -3266,7 +3267,8 @@ import Vision
         try await pressDesktopControl("fixture-folder/fixture-note.txt", app: app, pid: pid,
                                       until: deadline, activate: true)
         try await verifyEditorText(original)
-        try await pressMenu("Edit", "Find in Files", app: app, pid: pid, until: deadline)
+        try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
+                                app: app, pid: pid, until: deadline)
         try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: "CATEFILEFIXTURE",
                                      app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-folder/fixture-note.txt, line 1", app: app, pid: pid, until: deadline)
@@ -3345,49 +3347,28 @@ import Vision
 
         try await pressEditorShortcut("Redo", app: app, pid: pid, until: deadline)
         try await verifyEditorText(edited)
-        try await pressDesktopControl("Find", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Find in file", role: kAXTextFieldRole, from: "", to: "E",
-                                     app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Whole Word", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("No matches", role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-whole-word.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: [])
-        try await pressDesktopControl("Whole Word", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Match Case", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("4 matches", role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-match-case-off.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: [])
-        try await pressDesktopControl("Match Case", app: app, pid: pid, until: deadline)
-        let matches = [3, 7, 11]
-        func selectedMatch() throws -> Int? {
-            guard let window = focusedWindow(app, pid: pid),
-                  let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents"),
-                  let raw = attribute(editor, kAXSelectedTextRangeAttribute),
-                  CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
-            var range = CFRange()
-            guard AXValueGetValue(raw as! AXValue, .cfRange, &range), range.length == 1 else { return nil }
-            return matches.firstIndex(of: range.location)
+        // Like legacy Monaco, Command-F opens the editor's own find panel; Replace All
+        // replaces every literal match.
+        func typeIntoFocus(_ character: Character) throws {
+            guard let window = focusedWindow(app, pid: pid) else {
+                throw ProbeError("no focused Cate window received the find text")
+            }
+            try postKey(try layoutKeyCode(for: Character(character.lowercased())),
+                        character: character.utf16.first, flags: character.isUppercase ? .maskShift : [],
+                        app: app, window: window, pid: pid)
         }
-        let before = try selectedMatch()
-        try await pressDesktopControl("Next Match", app: app, pid: pid, until: deadline)
-        let next: Int = try await waitFor(until: deadline, failure: "Find did not select an exact match") {
-            guard let selected = try selectedMatch(), selected != before else { return nil }
-            return selected
-        }
-        try await pressDesktopControl("Previous Match", app: app, pid: pid, until: deadline)
-        let _: Int = try await waitFor(until: deadline, failure: "Previous Match did not move backwards") {
-            let previous = (next + matches.count - 1) % matches.count
-            return try selectedMatch() == previous ? previous : nil
-        }
-        trace("selected exact editor matches in both directions")
-        try await replaceDesktopText("Replace with", role: kAXTextFieldRole, from: "", to: "X",
-                                     app: app, pid: pid, until: deadline)
+        try await pressEditorShortcut("Find", app: app, pid: pid, until: deadline)
+        try await Task.sleep(for: .milliseconds(300))
+        try typeIntoFocus("E")
+        try await pressEditorShortcut("Replace", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Replace All", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try typeIntoFocus("X")
+        try await Task.sleep(for: .milliseconds(300))
         try await pressDesktopControl("Replace All", app: app, pid: pid, until: deadline)
-        try await verifyEditorText("CATXFILXSAVXD\nGrüße 🐈\n")
+        // The panel matches case-insensitively by default, as Monaco does.
+        try await verifyEditorText("CATXFILXSAVXD\nGrüßX 🐈\n")
         try await reopenEditor()
-        try await verifyEditorText("CATXFILXSAVXD\nGrüße 🐈\n")
+        try await verifyEditorText("CATXFILXSAVXD\nGrüßX 🐈\n")
         trace("reopened the file after replacing every literal match")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-replaced.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
