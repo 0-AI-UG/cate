@@ -1,27 +1,36 @@
-//! What an agent adds to its terminal's tab: the agent's logo in place of
-//! the type icon, a pulsing title while it works and the attention color
-//! while it waits for the user (legacy `useAgentPanelDecorations`), and the
-//! changes button.
+//! What an agent adds to its terminal: on the tab, the agent's logo in place
+//! of the type icon, a pulsing title while it works and the attention color
+//! while it waits for the user (legacy `useAgentPanelDecorations`); inside
+//! the terminal, the agent overlay with the lines it changed (legacy
+//! `AgentOverlay`).
 
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     agent_spawn::agent_logo,
     bind_button_action,
-    design::{self, ActiveCateTheme, Glyph},
+    design::{self, ActiveCateTheme, Glyph, ui_px},
     review_session::{ReviewAction, ReviewScreens},
 };
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{AgentProvider, AgentStatus, PanelId, PanelKind, Placement};
 use cate_protocol::terminal_rpc::SessionId;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, IntoElement, Role, Window, component::Sizable,
-    div, img, prelude::*, pulsating_between, px,
+    Animation, AnimationExt, AnyElement, Context, IntoElement, Role, Window,
+    component::{
+        Selectable, Sizable,
+        button::{Button, ButtonVariants},
+    },
+    div, img,
+    prelude::*,
+    pulsating_between, px,
 };
 use std::{sync::Arc, time::Duration};
 
 /// How long Review may take to list an agent's session before opening its
 /// changes counts as failed.
 const REVIEW_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The overlay card's alert when Review never lists the agent's session.
+const CHANGES_FAILED: &str = "Could not open agent changes";
 
 /// The provider and status of the agent in a panel's current terminal. An
 /// entry for a replaced terminal or retired session is not this panel's agent.
@@ -50,7 +59,7 @@ enum PendingReview {
         panel: PanelId,
         selected: bool,
     },
-    /// The Review's read failed (legacy `AgentChangesPill` alert).
+    /// The Review's read failed (legacy `AgentOverlay` changes alert).
     Failed,
     Waiting,
 }
@@ -82,8 +91,10 @@ fn pending_review(
 }
 
 impl WorkspaceCanvas {
-    /// The tab bar's agent changes button: opens Review on this agent's edits.
-    pub(super) fn agent_changes_button(
+    /// The agent overlay over a terminal's output (legacy `AgentOverlay`): a
+    /// pill with the lines the panel's agent changed, which opens a card
+    /// whose Review changes row opens Review on this agent's edits.
+    pub(super) fn agent_overlay(
         &self,
         panel: &PanelId,
         cx: &mut Context<Self>,
@@ -96,47 +107,146 @@ impl WorkspaceCanvas {
             .iter()
             .find(|entry| &entry.session.panel == panel)?;
         let session = entry.session.clone();
-        // The lines its agent changed (legacy `AgentChangesPill`).
-        let lines = self
-            .agents
-            .changed_lines(&session)
-            .map(|lines| (lines.additions, lines.deletions));
-        let label = match lines {
-            Some((added, removed)) => {
-                format!("{added} added, {removed} removed. Review changes from this panel")
-            }
-            None => "Review changes from this panel".into(),
-        };
+        let lines = self.agents.changed_lines(&session)?;
+        let (added, removed) = (lines.additions, lines.deletions);
         let theme = cx.cate().app.clone();
-        Some(
-            bind_button_action(
-                design::icon_button(
-                    format!("agent-changes-{}", panel.as_str()),
-                    Glyph::GitCompare,
-                    label,
+        let changed = move || {
+            div()
+                .flex()
+                .gap_1()
+                .text_size(ui_px(10.0))
+                .child(div().text_color(theme.git_added).child(format!("+{added}")))
+                .child(
+                    div()
+                        .text_color(theme.git_deleted)
+                        .child(format!("\u{2212}{removed}")),
                 )
+        };
+        let open = self.agent_overlay_open.as_ref() == Some(panel);
+        let pill = bind_button_action(
+            Button::new(format!("agent-overlay-{}", panel.as_str()))
+                .ghost()
                 .xsmall()
-                .when_some(lines, |button, (added, removed)| {
-                    button.child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .text_xs()
-                            .child(div().text_color(theme.git_added).child(format!("+{added}")))
-                            .child(
-                                div()
-                                    .text_color(theme.git_deleted)
-                                    .child(format!("\u{2212}{removed}")),
-                            ),
-                    )
-                }),
-                cx,
-                move |view, window, cx| {
-                    view.open_agent_changes(session.clone(), window, cx);
+                .selected(open)
+                .accessibility_label(format!("Agent overlay: {added} added, {removed} removed"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(ui_px(6.0))
+                        .text_size(ui_px(10.5))
+                        .text_color(theme.text_secondary)
+                        .child(
+                            design::icon(Glyph::GitCompare)
+                                .size(ui_px(11.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(changed()),
+                ),
+            cx,
+            {
+                let panel = panel.clone();
+                move |view, _, cx| {
+                    view.agent_overlay_open =
+                        (view.agent_overlay_open.as_ref() != Some(&panel)).then(|| panel.clone());
+                    view.agent_changes_failed = None;
                     cx.stop_propagation();
-                },
-            )
-            .into_any_element(),
+                    cx.notify();
+                }
+            },
+        );
+        let card = open.then(|| {
+            let failed = self.agent_changes_failed.as_ref() == Some(panel);
+            div()
+                .id(format!("agent-overlay-card-{}", panel.as_str()))
+                .role(Role::Dialog)
+                .aria_label("Agent details")
+                .w(ui_px(280.0))
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .p(ui_px(5.0))
+                .rounded(ui_px(10.0))
+                .border_1()
+                .border_color(design::dialog_border())
+                .bg(theme.surface[2])
+                .text_size(ui_px(11.5))
+                .text_color(theme.text_secondary)
+                .child(bind_button_action(
+                    Button::new(format!("agent-overlay-changes-{}", panel.as_str()))
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .accessibility_label("Open agent changes")
+                        .tooltip(format!(
+                            "{added} added, {removed} removed. Review changes from this panel"
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    design::icon(Glyph::GitCompare)
+                                        .size(ui_px(12.0))
+                                        .text_color(theme.text_muted),
+                                )
+                                .child(div().flex_1().child("Review changes"))
+                                .child(changed())
+                                .child(
+                                    design::icon(Glyph::ChevronRight)
+                                        .size(ui_px(12.0))
+                                        .text_color(theme.text_muted),
+                                ),
+                        ),
+                    cx,
+                    move |view, window, cx| {
+                        view.agent_changes_failed = None;
+                        view.open_agent_changes(session.clone(), window, cx);
+                        cx.stop_propagation();
+                    },
+                ))
+                .when(failed, |card| {
+                    card.child(
+                        div()
+                            .id(format!("agent-overlay-alert-{}", panel.as_str()))
+                            .role(Role::Alert)
+                            .px_2()
+                            .pb_1()
+                            .text_size(ui_px(11.0))
+                            .text_color(theme.git_deleted)
+                            .child(CHANGES_FAILED),
+                    )
+                })
+        });
+        Some(
+            div()
+                .absolute()
+                .top(ui_px(8.0))
+                .right(ui_px(14.0))
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(ui_px(6.0))
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation()
+                })
+                .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+                    if view.agent_overlay_open.take().is_some() {
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .rounded(ui_px(9.0))
+                        .border_1()
+                        .border_color(design::dialog_border())
+                        .bg(theme.surface[2].opacity(0.94))
+                        .child(pill),
+                )
+                .children(card)
+                .into_any_element(),
         )
     }
 
@@ -212,10 +322,13 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Review could not be created or never listed the agent's session.
+    /// Review could not be created or never listed the agent's session: the
+    /// overlay card of the agent's panel shows the alert.
     fn fail_pending_review_source(&mut self) {
         self.pending_review_deadline = None;
-        self.pending_review_source = None;
+        if let Some((_, source)) = self.pending_review_source.take() {
+            self.agent_changes_failed = Some(source.panel);
+        }
     }
 
     pub fn update_agent_activity(
@@ -364,7 +477,7 @@ mod tests {
             pending_review(&waiting, Some(&target), &agent),
             PendingReview::Waiting
         );
-        // Its read failed: the button shows the alert.
+        // Its read failed: the overlay card shows the alert.
         let failed = screens(vec![review("review", vec![], Some("read failed"))]);
         assert_eq!(
             pending_review(&failed, Some(&target), &agent),

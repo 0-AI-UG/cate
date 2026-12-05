@@ -24,7 +24,7 @@ fn a_signed_terminal_agent_changes_click_opens_its_filtered_review() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("Agent Changes did not show only the selected terminal session")
-            && stderr.contains("visible Review files: []; terminal Agent Changes controls: 1"),
+            && stderr.contains("visible Review files: []; terminal agent overlays: 1"),
         "the signed fixture failed before the expected Review observation\n{stdout}{stderr}"
     );
     panic!(
