@@ -6,6 +6,14 @@ available in Git history and the sibling checkout.
 
 ## Implemented
 
+- Lane D round 3 (2026-12-05, protocol compatibility 237). `cate browser
+  snapshot [ID] [--observation-id] [--screenshot]`, `find`, `click ID|[X,Y]|
+  --role/--name [--exact]`, `fill`, `attr`, `wait`, `select-text` and
+  `screenshot` route through the workspace page operation (d52d05a0). The
+  desktop runs them in the page through host script evaluation and host
+  input, and screenshots use the new CAPTURE_PAGE opcode (daea4fc5). The
+  current-source stage (host 1bfcc491) is restaged; signed acceptance is
+  queued.
 - Lane F round 2 (2026-12-04, protocol compatibility 235). Direct pairing
   invites warn when the network keeps devices apart or the machine has no
   local address, and an unreachable pairing explains "Anywhere" (e22ad25f).
