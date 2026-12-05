@@ -117,7 +117,6 @@ async fn native_claude_turn_end_after_a_denied_permission_stays_silent() {
 }
 
 #[tokio::test]
-#[ignore = "gap: legacy-agent-session-end-prompt-fence"]
 async fn native_claude_session_end_is_silent_and_still_admits_a_prompt() {
     check_status_notifications(StatusCase::SessionEnd).await;
 }
