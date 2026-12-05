@@ -1,11 +1,12 @@
 use super::{
-    OpenReviewFile, ReviewAction, ReviewScreen, ReviewSession, ReviewSource, source_label,
+    OpenReviewFile, ReviewAction, ReviewScreen, ReviewSession, ReviewSource,
+    phase2_shared_review::{observe_sequence, open, start_engine, stop_engine, workspace},
 };
 use cate_client::ReviewDiffRows;
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_model::{
-    AgentProvider, Batch, ClientId, DockId, Document, EpochId, Operation, Panel, PanelId,
-    PanelKind, PlacementTarget, WindowId,
+    AgentProvider, Batch, ClientId, DockId, EpochId, Operation, Panel, PanelId, PanelKind,
+    PlacementTarget, WindowId,
 };
 use cate_protocol::{
     ClientDeclaration, Message, RpcMethod,
@@ -17,6 +18,7 @@ use cate_protocol::{
     repository_rpc::{ChangeKind, ChangedFile, DiffHunk, DiffSide, FileDiff},
     terminal_rpc::SessionId,
 };
+use cate_test_support::TestRun;
 use std::{path::PathBuf, sync::Arc};
 
 fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
@@ -244,54 +246,132 @@ fn review_can_request_a_terminal_source_without_recorded_edits() {
     );
 }
 
-#[test]
+#[tokio::test]
 #[ignore = "gap: review-closed-source-titles"]
-fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
-    let source = SessionId {
-        epoch: EpochId::new("closed-source").unwrap(),
-        panel: PanelId::new("terminal").unwrap(),
-        generation: 1,
-    };
+async fn review_closed_source_uses_the_terminal_title_after_panel_removal() {
+    let fixture = TestRun::new_in(std::path::Path::new("/tmp")).unwrap();
+    let paths = workspace(&fixture);
+    let runtime = start_engine(&fixture, &paths).await;
+    let mut client = open(&paths, "review-closed-title", 110, true).await;
+    let (review_panel, _, _, mut record) = review();
+    let terminal = record.source.panel.clone();
     let title = "Fix checkout races";
-    let mut document = Document::default();
-    document
-        .apply_batch(
-            &Batch {
-                operations: vec![Operation::CreatePanel {
-                    id: source.panel.clone(),
-                    panel: Panel {
-                        kind: PanelKind::Terminal,
-                        title: title.into(),
-                        canvas: None,
-                        worktree: None,
-                        fields: Default::default(),
-                    },
-                    target: PlacementTarget::Window {
+    let create = |id, kind, title: &str, target| Operation::CreatePanel {
+        id,
+        panel: Panel {
+            kind,
+            title: title.into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        },
+        target,
+    };
+    let stack = DockId::new("main-stack").unwrap();
+    client
+        .submit(Batch {
+            operations: vec![
+                create(
+                    review_panel.clone(),
+                    PanelKind::Review,
+                    "Agent changes",
+                    PlacementTarget::Window {
                         window: WindowId::main(),
-                        stack: DockId::new("terminal-stack").unwrap(),
+                        stack: stack.clone(),
                     },
-                }],
-                discard: Default::default(),
-            },
-            |_| Ok(()),
-        )
+                ),
+                create(
+                    terminal.clone(),
+                    PanelKind::Terminal,
+                    title,
+                    PlacementTarget::Tab { stack, index: 1 },
+                ),
+            ],
+            discard: Default::default(),
+        })
         .unwrap();
-    assert_eq!(source_label(&document, &source, false), title);
-    document
-        .apply_batch(
-            &Batch {
-                operations: vec![Operation::RemovePanel {
-                    id: source.panel.clone(),
-                }],
-                discard: Default::default(),
-            },
-            |_| Ok(()),
-        )
+    observe_sequence(&mut client, 1).await;
+    client
+        .submit(Batch {
+            operations: vec![Operation::RemovePanel {
+                id: terminal.clone(),
+            }],
+            discard: Default::default(),
+        })
         .unwrap();
-    assert!(!document.panels.contains_key(&source.panel));
+    observe_sequence(&mut client, 2).await;
+    let snapshot = client.session().core().projection().unwrap().confirmed();
+    assert!(!snapshot.document.panels.contains_key(&terminal));
+    let epoch = snapshot.epoch.clone();
 
-    assert!(
-        source_label(&document, &source, true).contains(title),
-        "the closed source falls back to its panel ID instead of preserving the recorded title"
+    record.source.epoch = epoch.clone();
+    record.source_title = Some(title.into());
+    record.files.truncate(1);
+    let closed = record.source.clone();
+    let other = SessionId {
+        panel: PanelId::new("other").unwrap(),
+        ..closed.clone()
+    };
+    let history = |revision, records| {
+        EditHistory::reply(&EditHistoryPage {
+            cursor: EditHistoryCursor {
+                epoch: epoch.clone(),
+                revision,
+            },
+            records,
+            next: None,
+            truncated: false,
+            lines: Vec::new(),
+        })
+        .unwrap()
+    };
+    let take_history = |client: &mut LocalReconnectSession, source| {
+        let Some(Message::Request { id, method, params }) = client.agent_review().take_request()
+        else {
+            panic!("expected Review history request");
+        };
+        assert_eq!(method, EditHistory::SPEC.name);
+        assert_eq!(EditHistory::decode_params(params).unwrap().source, source);
+        id
+    };
+
+    let mut review = ReviewSession::default();
+    review.reconcile(Some(&mut client), &review_panel, true);
+    let initial = take_history(&mut client, None);
+    let other_record = RecordedEdit {
+        id: 2,
+        source: other.clone(),
+        source_title: Some("Other edits".into()),
+        ..record.clone()
+    };
+    client
+        .agent_review()
+        .receive(initial, history(2, vec![other_record, record]));
+    review.reconcile(Some(&mut client), &review_panel, true);
+
+    review.act(
+        &mut client,
+        &review_panel,
+        ReviewAction::Source(Some(other.clone())),
     );
+    let filtered = take_history(&mut client, Some(other.clone()));
+    client
+        .agent_review()
+        .receive(filtered, history(2, Vec::new()));
+    review.reconcile(Some(&mut client), &review_panel, true);
+    let screen = review.screen();
+    assert_eq!(screen.source.as_ref(), Some(&other));
+    assert!(screen.page.as_ref().unwrap().records.is_empty());
+    let row = screen.sources.iter().find(|row| row.id == closed).unwrap();
+    assert_eq!(row.label, "Fix checkout races (closed)");
+    let selected = row.id.clone();
+    review.act(
+        &mut client,
+        &review_panel,
+        ReviewAction::Source(Some(selected)),
+    );
+    take_history(&mut client, Some(closed));
+
+    client.stop();
+    stop_engine(runtime).await;
 }

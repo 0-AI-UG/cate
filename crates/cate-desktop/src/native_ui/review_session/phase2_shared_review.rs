@@ -18,13 +18,13 @@ use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(8);
 
-fn workspace(fixture: &TestRun) -> WorkspacePaths {
+pub(super) fn workspace(fixture: &TestRun) -> WorkspacePaths {
     let root = fixture.root().join("Canvas Fixture");
     fs::create_dir(&root).unwrap();
     WorkspacePaths::new(&root, &DataPaths::new(&fixture.root().join("d")).unwrap()).unwrap()
 }
 
-async fn start_engine(fixture: &TestRun, paths: &WorkspacePaths) -> FixtureProcess {
+pub(super) async fn start_engine(fixture: &TestRun, paths: &WorkspacePaths) -> FixtureProcess {
     let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a compatible fixture engine");
     let mut runtime = FixtureProcess::spawn(
         Command::new(engine)
@@ -41,13 +41,18 @@ async fn start_engine(fixture: &TestRun, paths: &WorkspacePaths) -> FixtureProce
     runtime
 }
 
-async fn stop_engine(mut runtime: FixtureProcess) {
+pub(super) async fn stop_engine(mut runtime: FixtureProcess) {
     let pid = Pid::from_raw(runtime.id().try_into().unwrap()).unwrap();
     kill_process(pid, Signal::TERM).unwrap();
     assert!(runtime.wait().await.unwrap().success());
 }
 
-async fn open(paths: &WorkspacePaths, name: &str, key: u8, grant: bool) -> LocalReconnectSession {
+pub(super) async fn open(
+    paths: &WorkspacePaths,
+    name: &str,
+    key: u8,
+    grant: bool,
+) -> LocalReconnectSession {
     open_with_trust(paths, name, key, grant.then_some(true), TrustState::Trusted).await
 }
 
@@ -89,7 +94,7 @@ async fn open_with_trust(
     client
 }
 
-async fn observe_sequence(client: &mut LocalReconnectSession, sequence: u64) {
+pub(super) async fn observe_sequence(client: &mut LocalReconnectSession, sequence: u64) {
     timeout(WAIT, async {
         loop {
             let core = client.session().core();
