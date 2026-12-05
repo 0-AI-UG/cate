@@ -1188,7 +1188,6 @@ impl WorkspacesView {
             });
             return;
         }
-        self.canvas_demand.send_replace(CanvasDemand::default());
         let requests = self.requests.clone();
         let workspace = folder.clone();
         let pane = cx.new(|_| {
@@ -1933,7 +1932,7 @@ impl Render for WorkspacesView {
             if (self.files_mount.is_some()
                 || !matches!(files, FilesScreen::Browse(_) | FilesScreen::Editor(..) | FilesScreen::Image(_) | FilesScreen::Pdf(_)))
                 && (browser_placing || !matches!(browser, BrowserScreen::Open(_)))
-        ) && self.repository.is_none();
+        );
         presence_chrome::observe_window(
             &self.presence,
             presence.map(|screen| screen.attachment),
@@ -2100,6 +2099,25 @@ impl Render for WorkspacesView {
                     },
                     None,
                     panel,
+                    cx,
+                ))
+            } else if let Some((_, pane)) = &self.repository {
+                let folder = folder.clone();
+                Some(self.overlay(
+                    "repository-overlay",
+                    "Repository".into(),
+                    "Hide Repository",
+                    move |view, cx| {
+                        view.request(
+                            Request::Repository {
+                                folder: folder.clone(),
+                                intent: RepositoryIntent::Close,
+                            },
+                            cx,
+                        )
+                    },
+                    None,
+                    pane.clone().into_any_element(),
                     cx,
                 ))
             } else if usage.open {
@@ -2351,9 +2369,6 @@ impl Render for WorkspacesView {
                         )
                     },
                 )
-                .when_some(self.repository.as_ref(), |view, (_, pane)| {
-                    view.child(pane.clone())
-                })
                 .when_some(
                     self.files.as_ref().filter(|_| self.files_mount.is_none()),
                     |view, (_, pane)| view.child(pane.clone()),
