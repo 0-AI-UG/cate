@@ -1,7 +1,6 @@
 use super::*;
 
 #[test]
-#[ignore = "gap: files-folder-context-menu-paste"]
 fn destination_folder_context_menu_offers_paste_for_cross_workspace_clipboard() {
     let path = |value: &str| FilePath::Utf8(value.into());
     let root = path(".");

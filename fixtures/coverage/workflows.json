@@ -53976,8 +53976,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_drop_menu.rs",
-          "test": "destination_folder_context_menu_offers_paste_for_cross_workspace_clipboard",
-          "gap": "files-folder-context-menu-paste"
+          "test": "destination_folder_context_menu_offers_paste_for_cross_workspace_clipboard"
         },
         {
           "source": {
