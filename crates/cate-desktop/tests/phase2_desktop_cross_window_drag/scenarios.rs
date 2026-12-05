@@ -12,7 +12,10 @@ fn signed_claimed_cross_window_drop_commits_one_destination_edit() {
 }
 
 #[test]
-#[ignore = "gap: signed-cross-window-unrelated-button-release"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn signed_cross_window_terminal_drag_survives_an_unrelated_button_release() {
     let result = run(
         "canvas-move-cross-window-unrelated-release",

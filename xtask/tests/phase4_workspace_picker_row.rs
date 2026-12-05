@@ -3,7 +3,10 @@
 use std::{env, fs, path::Path, process::Command};
 
 #[test]
-#[ignore = "gap: native-workspace-picker-recent-row-forget-layout"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn mounted_forget_action_is_beside_its_recent_workspace_below_the_heading() {
     let app = env::var_os("CATE_TEST_SIGNED_DESKTOP")
         .expect("provide a signed desktop and use the native console lock");
