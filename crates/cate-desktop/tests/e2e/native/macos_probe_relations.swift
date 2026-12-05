@@ -454,9 +454,7 @@ extension MacOSProbeInput {
 
         try await chooseRelationSurface("Left", kind: "Terminal", app: app, pid: pid, until: deadline)
         try await chooseRelationSurface("Right", kind: "Browser", app: app, pid: pid, until: deadline)
-        try await button("Edit Address")
-        try await input("", origin.address, label: "Web address")
-        try await button("Go")
+        try await openBrowserAddress(origin.address, from: "", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-browser-before.png"),
             emitSummary: false, until: min(deadline, clock.now.advanced(by: .seconds(15))), desktop: true,
             expectedLabels: [origin.title], windowID: windowID)
@@ -508,7 +506,7 @@ extension MacOSProbeInput {
               CFEqual(try hit(overlap), browserHit) else {
             throw ProbeError("dismissing the relation editor did not restore the Browser hit target and Canvas chip")
         }
-        _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+        _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                      until: deadline, expectedValue: origin.address)
         try MacOSWindowProbe.printJSON([
             "relationMenuAboveBrowser": true, "relationChipKeptCanvasPosition": true,
