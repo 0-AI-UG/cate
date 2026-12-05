@@ -2365,10 +2365,6 @@ impl Render for WorkspacesView {
                 .bg(theme.canvas)
                 .children(self.tour.track_main())
                 .child(header)
-                .when_some(
-                    presence.and_then(|screen| presence_chrome::render(screen, cx)),
-                    |view, collaborators| view.child(collaborators),
-                )
                 .children(notices)
                 .when_some(
                     self.canvas

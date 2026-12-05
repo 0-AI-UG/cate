@@ -1,9 +1,13 @@
+use super::design::{ActiveCateTheme, ui_px};
 use super::worker::{PresenceInput, PresenceScreen};
 use cate_client::PresenceView;
 use cate_model::PanelId;
 use cate_protocol::presence_rpc::{Attention, MAX_VIEWED_PANELS};
-use gpui_kit::{AnyElement, App, IntoElement, Role, component::ActiveTheme, div, prelude::*};
-use std::collections::{BTreeMap, BTreeSet};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, FontWeight, IntoElement, Role, SharedString, Window,
+    component::tooltip::Tooltip, div, prelude::*,
+};
+use std::collections::BTreeSet;
 use tokio::sync::watch;
 
 pub(super) fn observe_window(
@@ -97,39 +101,93 @@ pub(super) fn observe_canvas(
     });
 }
 
-pub(super) fn render(screen: &PresenceScreen, cx: &App) -> Option<AnyElement> {
+/// Legacy `MAX_SHOWN`: more clients collapse into "+N".
+const MAX_SHOWN: usize = 3;
+
+/// Legacy `initials`: the first letters of a device name's first two words.
+fn initials(name: &str) -> String {
+    let letters: String = name
+        .split(|c: char| c.is_whitespace() || matches!(c, '\'' | '’' | '-'))
+        .filter(|word| !word.is_empty())
+        .take(2)
+        .filter_map(|word| word.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect();
+    if letters.is_empty() {
+        "?".to_owned()
+    } else {
+        letters
+    }
+}
+
+/// A workspace row's sharing spot (legacy `ShareSlot`): one small avatar per
+/// other client with its device's initials, dimmed while away; a click opens
+/// Share. `None` while nobody else is here.
+pub(super) fn share_slot(
+    screen: &PresenceScreen,
+    share: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
     if screen.collaborators.is_empty() {
         return None;
     }
-    let mut devices = BTreeMap::new();
-    for entry in &screen.collaborators {
-        let device = devices
-            .entry(entry.device.as_str())
-            .or_insert((entry.name.as_str(), false));
-        device.1 |= entry.attention == Attention::Active;
-    }
-    let theme = cx.theme();
+    let theme = cx.cate().app.clone();
+    let label = format!(
+        "Also here: {}",
+        screen
+            .collaborators
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let avatar = |text: String| {
+        div()
+            .size(ui_px(16.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border_subtle)
+            .bg(theme.surface[3])
+            .text_size(ui_px(8.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(text)
+    };
+    let extra = screen.collaborators.len().saturating_sub(MAX_SHOWN);
     Some(
         div()
-            .id("workspace-collaborators")
-            .role(Role::Group)
-            .aria_label("Collaborators")
-            .flex()
+            .id("workspace-share-slot")
+            .role(Role::Button)
+            .aria_label(SharedString::from(label.clone()))
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .flex_none()
-            .gap_3()
-            .px_4()
-            .py_1()
-            .overflow_x_scroll()
-            .text_sm()
-            .text_color(theme.muted_foreground)
-            .children(devices.into_values().map(|(name, active)| {
-                let label = if active {
-                    name.to_owned()
-                } else {
-                    format!("{name} (away)")
-                };
-                div().flex_none().child(label)
-            }))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                share(event, window, cx)
+            })
+            .children(screen.collaborators.iter().take(MAX_SHOWN).enumerate().map(
+                |(index, entry)| {
+                    avatar(initials(&entry.name))
+                        .when(index > 0, |avatar| avatar.ml(ui_px(-4.0)))
+                        .text_color(theme.text_secondary)
+                        .when(entry.attention != Attention::Active, |avatar| {
+                            avatar.opacity(0.6)
+                        })
+                },
+            ))
+            .when(extra > 0, |slot| {
+                slot.child(
+                    avatar(format!("+{extra}"))
+                        .ml(ui_px(-4.0))
+                        .text_color(theme.text_muted),
+                )
+            })
             .into_any_element(),
     )
 }
@@ -137,6 +195,14 @@ pub(super) fn render(screen: &PresenceScreen, cx: &App) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initials_take_the_first_letters_of_two_words() {
+        assert_eq!(initials("Anna's MacBook Pro"), "AS");
+        assert_eq!(initials("work-laptop"), "WL");
+        assert_eq!(initials("iPad"), "I");
+        assert_eq!(initials("  "), "?");
+    }
 
     #[test]
     fn native_presence_publishes_changes_once_and_retires_closed_windows() {

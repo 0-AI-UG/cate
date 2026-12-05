@@ -42,19 +42,19 @@ struct DevicesPageProbe {
             initial = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(12))),
                                      "the owner did not open its seeded workspace") {
                 if window(hostPID) == nil { _ = NSRunningApplication(processIdentifier: hostPID)?.activate() }
-                return ["Keep Restricted", "Share"].first { control($0, pid: hostPID) != nil }
+                return ["Keep Restricted", "Open Workspace…"].first { control($0, pid: hostPID) != nil }
             }
         } catch {
             let visible = try await screenshot(hostPID).map { try readText($0) } ?? "no private window"
             throw DevicesProbeError("\(error): \(visible)")
         }
         if initial == "Keep Restricted" { try await press(initial, pid: hostPID, until: deadline) }
-        try await press("Share", pid: hostPID, until: deadline)
+        try await openShare(hostPID, until: deadline)
         _ = try await control("Turn On Direct Access", pid: hostPID, until: deadline)
         let off = try await paint("Direct access is off on the host", pid: hostPID, until: deadline)
         let createRequiresListener = control("Create and Copy Invitation", pid: hostPID) == nil
         try await press("Hide Share", pid: hostPID, until: deadline)
-        try await press("Share", pid: hostPID, until: deadline)
+        try await openShare(hostPID, until: deadline)
         _ = try await control("Turn On Direct Access", pid: hostPID, until: deadline)
         let offAfterCancel = try await paint("Direct access is off on the host", pid: hostPID, until: deadline)
         let bind = try await control("Direct listen address and port", role: kAXTextFieldRole,
@@ -176,6 +176,30 @@ struct DevicesPageProbe {
         process.standardError = output
         try process.run()
         return process
+    }
+
+    /// Runs File > Share Workspace… (Share has no sidebar button).
+    private static func openShare(_ pid: Int32, until deadline: ContinuousClock.Instant) async throws {
+        let app = AXUIElementCreateApplication(pid)
+        let item: AXUIElement = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                                               "File > Share Workspace… is missing") {
+            guard let raw = attribute(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+                return nil
+            }
+            for top in children(raw as! AXUIElement) where attribute(top, kAXTitleAttribute) as? String == "File" {
+                for list in children(top) {
+                    for entry in children(list) where attribute(entry, kAXTitleAttribute) as? String == "Share Workspace…"
+                        && attribute(entry, kAXEnabledAttribute) as? Bool != false {
+                        return entry
+                    }
+                }
+            }
+            return nil
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+            throw DevicesProbeError("private desktop did not run Share Workspace…")
+        }
     }
 
     private static func stop(_ process: Process) {

@@ -66,10 +66,10 @@ struct AvailabilitySettingsProbe {
         try await activate(pid, until: deadline)
         let initial: String = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(8))),
                                              "the private workspace did not mount") {
-            ["Keep Restricted", "Share"].first { control($0, pid: pid) != nil }
+            ["Keep Restricted", "Open Workspace…"].first { control($0, pid: pid) != nil }
         }
         if initial == "Keep Restricted" { try await press(initial, pid: pid, until: deadline) }
-        try await press("Share", pid: pid, until: deadline)
+        try await openShare(pid, until: deadline)
         _ = try await control("Hide Share", pid: pid, until: deadline)
         do {
             _ = try await control("Revoke", pid: pid, until: deadline)
@@ -103,7 +103,7 @@ struct AvailabilitySettingsProbe {
         try await press("Hide Power", pid: pid, until: deadline)
 
         try Data().write(to: root.appendingPathComponent("empty-device-roster"), options: .atomic)
-        try await press("Share", pid: pid, until: deadline)
+        try await openShare(pid, until: deadline)
         _ = try await paint("No devices have Direct access", pid: pid, until: deadline)
         try await press("Hide Share", pid: pid, until: deadline)
         try await openAvailability(pid, until: deadline)
@@ -145,6 +145,30 @@ struct AvailabilitySettingsProbe {
     private static func openAvailability(_ pid: Int32, until deadline: ContinuousClock.Instant) async throws {
         for label in ["Settings", "Runtime settings", "Power"] {
             try await press(label, pid: pid, until: deadline)
+        }
+    }
+
+    /// Runs File > Share Workspace… (Share has no sidebar button).
+    private static func openShare(_ pid: Int32, until deadline: ContinuousClock.Instant) async throws {
+        let app = AXUIElementCreateApplication(pid)
+        let item: AXUIElement = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                                               "File > Share Workspace… is missing") {
+            guard let raw = attribute(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+                return nil
+            }
+            for top in children(raw as! AXUIElement) where attribute(top, kAXTitleAttribute) as? String == "File" {
+                for list in children(top) {
+                    for entry in children(list) where attribute(entry, kAXTitleAttribute) as? String == "Share Workspace…"
+                        && attribute(entry, kAXEnabledAttribute) as? Bool != false {
+                        return entry
+                    }
+                }
+            }
+            return nil
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+            throw AvailabilityProbeError("private desktop did not run Share Workspace…")
         }
     }
 

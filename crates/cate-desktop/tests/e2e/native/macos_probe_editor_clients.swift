@@ -42,7 +42,27 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true)
         let key = try await copyPairingValue("Copy Device Key for Host", prefix: "cate-device-v1.",
                                              app: guest, pid: guestPID, until: deadline)
-        try await pressDesktopControl("Share", app: host, pid: pid, until: deadline, activate: true)
+        // Share has no sidebar button: File > Share Workspace… opens it.
+        _ = try await desktopControl("Open Workspace…", role: kAXButtonRole, app: host, pid: pid,
+                                     until: deadline, activate: true)
+        let share: AXUIElement = try await waitFor(until: deadline, failure: "the host has no File > Share Workspace…") {
+            guard let raw = attribute(host, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+                return nil
+            }
+            for top in attribute(raw as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            where attribute(top, kAXTitleAttribute) as? String == "File" {
+                for list in attribute(top, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+                    for entry in attribute(list, kAXChildrenAttribute) as? [AXUIElement] ?? []
+                    where attribute(entry, kAXTitleAttribute) as? String == "Share Workspace…" {
+                        return entry
+                    }
+                }
+            }
+            return nil
+        }
+        guard AXUIElementPerformAction(share, kAXPressAction as CFString) == .success else {
+            throw ProbeError("the host did not run File > Share Workspace…")
+        }
         try await replaceDesktopText("Direct listen address and port", role: kAXTextFieldRole, from: "", to: bind,
                                      app: host, pid: pid, until: deadline)
         try await pressDesktopControl("Turn On Direct Access", app: host, pid: pid, until: deadline)

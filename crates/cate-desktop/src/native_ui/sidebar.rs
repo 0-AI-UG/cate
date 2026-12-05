@@ -612,21 +612,31 @@ impl WorkspacesView {
     /// The left sidebar of a workspace window.
     pub(super) fn sidebar(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
-        let share = {
-            let folder = folder.clone();
-            bind_button_action(
-                design::icon_button("workspace-share", Glyph::Share, "Share"),
-                cx,
-                move |view, _, cx| {
-                    view.request(
-                        Request::Share {
-                            folder: folder.clone(),
-                            intent: ShareIntent::Toggle,
-                        },
-                        cx,
-                    )
-                },
-            )
+        // Who else is in the shown workspace (legacy `ShareSlot`).
+        let share = match &self.snapshot.screen {
+            Screen::Workspace {
+                presence: Some(presence),
+                ..
+            } => {
+                let entity = cx.entity().downgrade();
+                let folder = folder.clone();
+                super::presence_chrome::share_slot(
+                    presence,
+                    move |_, _, cx| {
+                        let _ = entity.update(cx, |view, cx| {
+                            view.request(
+                                Request::Share {
+                                    folder: folder.clone(),
+                                    intent: ShareIntent::Toggle,
+                                },
+                                cx,
+                            )
+                        });
+                    },
+                    cx,
+                )
+            }
+            _ => None,
         };
         // Legacy `DEFAULT_OVERLAY_BUTTONS`: Repository, then Usage.
         let repository = matches!(
@@ -772,7 +782,7 @@ impl WorkspacesView {
         let listed = &self.snapshot.history.listed;
         let mut workspaces: Vec<AnyElement> = Vec::new();
         let mut current_shown = false;
-        let mut share = Some(share.into_any_element());
+        let mut share = share;
         for (index, workspace) in listed.iter().enumerate() {
             let current = workspace == folder;
             workspaces.push(self.workspace_row(
