@@ -1625,7 +1625,7 @@ pub(super) fn notice_with_actions(
 pub(super) type ToastClick = Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App)>;
 
 /// A floating toast at the bottom right of the main area. With `open`, its
-/// text is a button that runs it; Dismiss beside it only dismisses.
+/// text is a button that runs it; the X beside it only dismisses.
 pub(super) fn toast(
     id: SharedString,
     title: String,

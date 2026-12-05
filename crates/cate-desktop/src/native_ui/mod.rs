@@ -2275,10 +2275,8 @@ impl Render for WorkspacesView {
                 );
                 let displayed = banner.clone();
                 let dismiss = bind_button_action(
-                    Button::new(SharedString::from(format!("dismiss-{id}")))
-                        .ghost()
-                        .xsmall()
-                        .label("Dismiss"),
+                    design::icon_button(format!("dismiss-{id}"), design::Glyph::Close, "Dismiss")
+                        .xsmall(),
                     cx,
                     move |view, _, cx| {
                         if view.notifications.dismiss_banner(&displayed) {
