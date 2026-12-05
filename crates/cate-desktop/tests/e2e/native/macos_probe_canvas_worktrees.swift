@@ -48,6 +48,7 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(50))
         let app = AXUIElementCreateApplication(pid)
         let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_WORKTREE_TOOLBAR_CASE"]
+        let fromPalette = mode == "palette-selection"
         try boundMessaging(app)
         func pressControl(_ label: String, activate: Bool = false) async throws {
             try await pressDesktopControl(label, app: app, pid: pid, until: deadline, activate: activate)
@@ -55,53 +56,30 @@ extension MacOSProbeInput {
         try await pressControl("Repository", activate: true)
         try await pressControl("Worktrees")
         try await pressControl("Adopt Worktree fixture-integrate")
-        if mode != "toolbar-selection" {
+        if mode != "toolbar-selection" && !fromPalette {
             try await pressControl("Adopt Worktree fixture-conflict")
         }
         // The worktree button is on the canvas toolbar; adopting leaves the
         // Repository view shown.
         try await pressControl("Show Canvas")
 
-        do {
-            try await pressControl("New Terminal in Worktree", activate: true)
-        } catch {
-            try? await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("native-canvas-worktrees-missing.png"),
-                until: clock.now.advanced(by: .seconds(3)), desktop: true, expectedLabels: [],
-                windowID: ownedWindowIDs(pid: pid).first
-            )
-            throw error
+        if !fromPalette {
+            do {
+                try await pressControl("New Terminal in Worktree", activate: true)
+            } catch {
+                try? await MacOSWindowProbe.capture(
+                    pid: pid, to: report.appendingPathComponent("native-canvas-worktrees-missing.png"),
+                    until: clock.now.advanced(by: .seconds(3)), desktop: true, expectedLabels: [],
+                    windowID: ownedWindowIDs(pid: pid).first
+                )
+                throw error
+            }
         }
         if mode == "toolbar-selection" {
             try await verifyWorktreeToolbarSelection(app: app, pid: pid, workspace: workspace, report: report,
                                                      until: deadline)
             return
         }
-        var rows: [String] = []
-        var linkedRows: [AXUIElement] = []
-        for name in ["fixture-integrate", "fixture-conflict"] {
-            let label = "New Terminal in \(name)"
-            let row = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
-            linkedRows.append(row.element)
-            rows.append(label)
-        }
-        // The workspace folder is listed first as the primary checkout
-        // (legacy `WorktreeToolbarMenu`), without a worktree record.
-        let primaryLabel = "New Terminal in \(workspace.lastPathComponent) (primary)"
-        let primaryRow = try focusedWindow(app, pid: pid).flatMap {
-            try unique(in: $0, pid: pid, role: kAXMenuItemRole, label: primaryLabel, nodeBudget: 8192)
-        }
-        let primaryMarked = primaryRow != nil
-        trace("canvas worktree rows \(rows); primary row present: \(primaryMarked)")
-        guard primaryMarked else {
-            throw ProbeError("the worktree menu has no \"\(primaryLabel)\" row")
-        }
-        guard let primaryRow, let primaryBounds = screenBounds(primaryRow),
-              linkedRows.allSatisfy({ (screenBounds($0)?.minY ?? 0) > primaryBounds.minY }) else {
-            throw ProbeError("the primary checkout did not precede the linked worktrees in the mounted menu")
-        }
-        rows.insert(primaryLabel, at: 0)
-
         let ready = try JSONDecoder().decode(WorktreeToolbarFixture.Engine.self,
             from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
         let documentURL = URL(fileURLWithPath: ready.socket).deletingLastPathComponent()
@@ -111,9 +89,28 @@ extension MacOSProbeInput {
         }
         let beforeDocument = try snapshot()
         let before = try tabCount(app: app, pid: pid)
-        let pick = try await desktopControl("New Terminal in fixture-integrate", role: kAXMenuItemRole,
-                                            app: app, pid: pid, until: deadline)
-        try press(pick.element, until: deadline, name: "New Terminal in fixture-integrate")
+        let label = "New Terminal in fixture-integrate"
+        let rows: [String]
+        if fromPalette {
+            try await pressShortcut(try layoutKeyCode(for: "k"), app: app, pid: pid, until: deadline)
+            _ = try await desktopControl("Command palette", role: kAXWindowRole, app: app, pid: pid, until: deadline)
+            for letter in label.lowercased() {
+                let key: CGKeyCode = letter == " " ? 49 : try layoutKeyCode(for: letter)
+                try await pressShortcut(key, flags: [], app: app, pid: pid, until: deadline)
+            }
+            let _: AXUIElement = try await waitFor(until: deadline, failure: "the palette did not select the linked checkout command") {
+                guard let window = focusedWindow(app, pid: pid),
+                      let row = try unique(in: window, pid: pid, role: kAXStaticTextRole, label: label),
+                      attribute(row, kAXSelectedAttribute) as? Bool == true else { return nil }
+                return row
+            }
+            rows = [label]
+            try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+        } else {
+            rows = try await worktreeMenuRows(app: app, pid: pid, workspace: workspace, until: deadline)
+            let pick = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+            try press(pick.element, until: deadline, name: label)
+        }
         // A canvas with nodes asks where the terminal goes.
         if let spot = try? await desktopControl("Create new terminal at position 1", role: kAXButtonRole,
                                                 app: app, pid: pid, until: deadline,
@@ -127,16 +124,17 @@ extension MacOSProbeInput {
         }
         trace("the worktree pick added a terminal tab (\(before) -> \(after))")
         let checkout = "fixture-integrate"
+        let checkoutPath = workspace.deletingLastPathComponent().appendingPathComponent(checkout).path
         let opened = try await waitFor(until: deadline, failure: "the worktree menu did not durably bind exactly one new terminal on this Canvas") {
             let afterDocument = try snapshot()
             let new = afterDocument.panels.filter { beforeDocument.panels[$0.key] == nil }
             guard new.count == 1, let panel = new.first, panel.value.kind == "terminal",
                   let id = panel.value.worktree, let target = afterDocument.worktrees[id],
-                  URL(fileURLWithPath: target.path).lastPathComponent == checkout,
+                  target.path == checkoutPath,
                   afterDocument.canvases.values.contains(where: { $0.contains(panel.key) }) else { return nil as String? }
             return panel.key
         }
-        trace("the worktree menu durably bound terminal \(opened) to \(checkout) on this Canvas")
+        trace("the \(fromPalette ? "palette" : "worktree menu") durably bound terminal \(opened) to \(checkout) on this Canvas")
         if mode == "toolbar-count" {
             try await pressControl("New Terminal in Worktree")
             let label = "New Terminal in fixture-integrate (1 open panel)"
@@ -183,9 +181,27 @@ extension MacOSProbeInput {
             expectedLabels: [], windowID: windowID
         )
         try MacOSWindowProbe.printJSON(CanvasWorktreesEvidence(
-            worktreeRows: rows, primaryMarked: primaryMarked, tabsBefore: before, tabsAfter: after,
+            worktreeRows: rows, primaryMarked: !fromPalette, tabsBefore: before, tabsAfter: after,
             terminalPanel: opened, terminalCheckout: checkout
         ))
+    }
+
+    private static func worktreeMenuRows(app: AXUIElement, pid: Int32, workspace: URL,
+                                         until deadline: ContinuousClock.Instant) async throws -> [String] {
+        let linkedLabels = ["New Terminal in fixture-integrate", "New Terminal in fixture-conflict"]
+        var linkedRows: [AXUIElement] = []
+        for label in linkedLabels {
+            let row = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+            linkedRows.append(row.element)
+        }
+        let primaryLabel = "New Terminal in \(workspace.lastPathComponent) (primary)"
+        guard let window = focusedWindow(app, pid: pid),
+              let primary = try unique(in: window, pid: pid, role: kAXMenuItemRole, label: primaryLabel, nodeBudget: 8192),
+              let primaryBounds = screenBounds(primary),
+              linkedRows.allSatisfy({ (screenBounds($0)?.minY ?? 0) > primaryBounds.minY }) else {
+            throw ProbeError("the primary checkout did not precede the linked worktrees in the mounted menu")
+        }
+        return [primaryLabel] + linkedLabels
     }
 
     private static func verifyWorktreeToolbarSelection(app: AXUIElement, pid: Int32, workspace: URL, report: URL,

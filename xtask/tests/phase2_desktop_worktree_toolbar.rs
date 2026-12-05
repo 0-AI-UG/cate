@@ -32,6 +32,12 @@ fn worktree_menu_shows_the_open_panel_count_for_the_linked_checkout() {
 }
 
 #[test]
+#[ignore = "gap: native-palette-worktree-selection"]
+fn the_palette_query_creates_a_terminal_in_the_selected_checkout() {
+    verify_worktree_ui("palette-selection", "desktop-canvas-worktrees");
+}
+
+#[test]
 #[ignore = "gap: canvas-worktree-toolbar-shift-selection"]
 fn worktree_menu_shift_extends_row_selection_and_preserves_normal_controls() {
     verify_worktree_ui(

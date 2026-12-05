@@ -37969,15 +37969,6 @@
           },
           "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
           "test": "postponed_beta_restart_reuses_exact_stage_and_a_spawn_failure_rolls_it_back"
-        },
-        {
-          "source": {
-            "line": 114,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/app_updates.rs",
-          "test": "staged_update_waits_for_confirmation_while_client_local_work_is_held",
-          "gap": "desktop-update-restart-client-local-work-confirmation"
         }
       ],
       "targets": [
@@ -40932,21 +40923,20 @@
         },
         {
           "source": {
-            "line": 58,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/notifications.rs",
-          "test": "an_unfocused_agent_alert_falls_back_to_a_toast_without_system_delivery",
-          "gap": "desktop-notifications-without-system-adapter"
-        },
-        {
-          "source": {
             "line": 109,
             "column": 3
           },
           "path": "xtask/tests/phase4_native_notification_focus.rs",
           "test": "clicking_a_native_agent_toast_activates_and_focuses_its_inactive_terminal_tab",
           "gap": "native-notification-toast-focus-verification"
+        },
+        {
+          "source": {
+            "line": 44,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/notifications.rs",
+          "test": "an_unfocused_agent_alert_uses_only_the_installed_system_adapter"
         }
       ],
       "targets": [
@@ -41528,6 +41518,15 @@
           },
           "path": "crates/cate-desktop/src/native_ui/browser_tabs.rs",
           "test": "address_and_reload_shortcuts_are_bound_only_inside_the_browser_panel"
+        },
+        {
+          "source": {
+            "line": 62,
+            "column": 3
+          },
+          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
+          "test": "the_palette_query_creates_a_terminal_in_the_selected_checkout",
+          "gap": "native-palette-worktree-selection"
         }
       ],
       "targets": [
