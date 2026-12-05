@@ -78,6 +78,8 @@ enum Input {
     Current,
     Change(Option<String>),
     Inspect(api::TerminalResolve),
+    Read(api::TerminalReadRequest),
+    EditorOpen(api::EditorOpenRequest),
     ControlCursor,
     Send {
         selector: Option<String>,
@@ -116,6 +118,8 @@ enum Output {
     Current(api::TargetState),
     Changed(api::TargetChanged),
     Terminal(api::TerminalInspection),
+    TerminalText(api::TerminalReadReply),
+    EditorOpened(api::EditorOpened),
     ControlCursor(api::ControlCursor),
     Control(api::ControlReply),
     Sent(SendResult),
@@ -185,6 +189,7 @@ impl Output {
                     api::PanelResolution::Resolved { .. }
                 );
             }
+            Self::TerminalText(r) => return r.text.is_some(),
             _ => {}
         }
         !matches!(
@@ -239,6 +244,8 @@ impl Output {
             Self::Current(r) => serde_json::to_string(r),
             Self::Changed(r) => serde_json::to_string(r),
             Self::Terminal(r) => serde_json::to_string(r),
+            Self::TerminalText(r) => serde_json::to_string(r),
+            Self::EditorOpened(r) => serde_json::to_string(r),
             Self::ControlCursor(r) => serde_json::to_string(r),
             Self::Control(r) => serde_json::to_string(r),
             Self::Sent(r) => serde_json::to_string(&serde_json::json!({"confirmed_cursor":r.cursor,"resource":r.resource,"accepted":r.accepted,"total":r.total,"complete":r.complete(),"uncertain":r.uncertain,"error":r.error})),
@@ -502,6 +509,12 @@ impl Output {
                     }
                 }
             },
+            Self::TerminalText(r) => match (&r.selection.resolution, &r.text) {
+                (api::PanelResolution::Rejected { rejection }, _) => rejected(rejection),
+                (_, Some(text)) => println!("{}", text.text),
+                (_, None) => {}
+            },
+            Self::EditorOpened(r) => println!("{}", r.panel.as_str()),
             Self::ControlCursor(r) => println!("{}", r.sequence),
             Self::Control(r) => match &r.outcome {
                 api::ControlOutcome::Completed {
@@ -1062,6 +1075,45 @@ fn commands() -> Command {
                             .num_args(1..=cate_protocol::terminal_rpc::MAX_SESSIONS),
                     );
             }
+            api::ApiArguments::TerminalRead => {
+                command = command
+                    .arg(
+                        Arg::new(api::TARGET_ARG)
+                            .long(api::TARGET_ARG)
+                            .visible_alias("panel")
+                            .value_name("ID_OR_PREFIX")
+                            .help("Target terminal panel (id or unique prefix)"),
+                    )
+                    .arg(
+                        Arg::new(api::LINES_ARG)
+                            .long(api::LINES_ARG)
+                            .value_name("LINES")
+                            .value_parser(clap::value_parser!(u32).range(1..))
+                            .help("Print only the last <LINES> lines"),
+                    );
+            }
+            api::ApiArguments::EditorOpen => {
+                let position = |name: &'static str, help: &'static str| {
+                    Arg::new(name)
+                        .long(name)
+                        .value_name(if name == api::EDITOR_LINE_ARG {
+                            "LINE"
+                        } else {
+                            "COLUMN"
+                        })
+                        .value_parser(clap::value_parser!(u32).range(1..))
+                        .help(help)
+                };
+                command = command
+                    .arg(
+                        Arg::new(api::EDITOR_PATH_ARG)
+                            .value_name("PATH[:LINE[:COLUMN]]")
+                            .required(true)
+                            .help("File to open, relative to this directory"),
+                    )
+                    .arg(position(api::EDITOR_LINE_ARG, "Reveal this line"))
+                    .arg(position(api::EDITOR_COLUMN_ARG, "Reveal this column"));
+            }
             api::ApiArguments::None | api::ApiArguments::AgentList => {}
             api::ApiArguments::TerminalCursor => {}
             api::ApiArguments::TerminalResolve
@@ -1577,6 +1629,36 @@ fn main() -> ExitCode {
             }
         }
         api::ApiArguments::None => Input::Current,
+        api::ApiArguments::TerminalRead => {
+            let request = api::TerminalReadRequest {
+                selector: args.get_one::<String>(api::TARGET_ARG).cloned(),
+                lines: args.get_one::<u32>(api::LINES_ARG).copied(),
+            };
+            if !request.valid() {
+                eprintln!("cate: invalid terminal selector");
+                return ExitCode::FAILURE;
+            }
+            Input::Read(request)
+        }
+        api::ApiArguments::EditorOpen => {
+            let written = args
+                .get_one::<String>(api::EDITOR_PATH_ARG)
+                .expect("required path");
+            let mut line = args.get_one::<u32>(api::EDITOR_LINE_ARG).copied();
+            let mut column = args.get_one::<u32>(api::EDITOR_COLUMN_ARG).copied();
+            let mut file = written.as_str();
+            if line.is_none() {
+                let (path, split_line, split_column) = api::split_file_target(written);
+                file = path;
+                line = split_line;
+                column = column.or(split_column);
+            }
+            let Some(request) = editor_request(file, line, column) else {
+                eprintln!("cate: specify a file path, and a line before a column");
+                return ExitCode::FAILURE;
+            };
+            Input::EditorOpen(request)
+        }
         api::ApiArguments::TerminalCursor => Input::ControlCursor,
         api::ApiArguments::TerminalResolve
         | api::ApiArguments::Send
@@ -1668,10 +1750,52 @@ fn main() -> ExitCode {
             }
         }
         Err(error) => {
-            eprintln!("cate: {error}");
+            if error
+                .get_ref()
+                .is_some_and(|inner| inner.is::<RejectedWithReason>())
+            {
+                eprintln!("cate: cate.{}.{}: {error}", spec.words[0], spec.words[1]);
+            } else {
+                eprintln!("cate: {error}");
+            }
             ExitCode::FAILURE
         }
     }
+}
+
+/// A runtime refusal that says why, printed after the command it refused
+/// (legacy `cate: cate.terminal.read: terminal-read-disabled: ...`).
+#[derive(Debug)]
+struct RejectedWithReason(String);
+impl std::fmt::Display for RejectedWithReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for RejectedWithReason {}
+
+/// `cate editor open`'s request: `file` resolved against this directory.
+fn editor_request(
+    file: &str,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> Option<api::EditorOpenRequest> {
+    if file.is_empty() {
+        return None;
+    }
+    let path = std::env::current_dir().ok()?.join(file);
+    let path = match path.to_str() {
+        Some(path) => cate_protocol::file_rpc::FilePath::Utf8(path.to_owned()),
+        #[cfg(unix)]
+        None => {
+            use std::os::unix::ffi::OsStrExt;
+            cate_protocol::file_rpc::FilePath::UnixBytes(path.as_os_str().as_bytes().to_vec())
+        }
+        #[cfg(not(unix))]
+        None => return None,
+    };
+    let request = api::EditorOpenRequest { path, line, column };
+    request.valid().then_some(request)
 }
 
 fn relay_agent_hook() -> std::io::Result<()> {
@@ -1792,10 +1916,21 @@ mod native {
                         {
                             tokio::time::sleep(Duration::from_millis(100)).await
                         }
-                        Reply::Error(e) => {
+                        Reply::Error(e)
+                            if e.message.is_empty() || e.message == api::UNAVAILABLE_MESSAGE =>
+                        {
                             return Err(io::Error::new(
                                 io::ErrorKind::PermissionDenied,
                                 format!("API request rejected ({:?})", e.code),
+                            ));
+                        }
+                        Reply::Error(e) => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                RejectedWithReason(format!(
+                                    "{} (API request rejected ({:?}))",
+                                    e.message, e.code
+                                )),
                             ));
                         }
                         Reply::Ok(value) => {
@@ -2267,6 +2402,8 @@ mod native {
                 Input::Launch(input) => launch(&mut read,&mut write,&mut next,input).await,
                 Input::Stop { selector, discard } => stop(&mut read,&mut write,&mut next,selector,discard).await,
                 Input::Inspect(request) => { let reply = call::<api::InspectTerminal>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid terminal inspection")); } Ok(Output::Terminal(reply)) },
+                Input::Read(request) => { let reply = call::<api::ReadTerminal>(&mut read,&mut write,&mut next,&request).await?; if !reply.matches(&request) { return Err(invalid("invalid terminal text")); } Ok(Output::TerminalText(reply)) },
+                Input::EditorOpen(request) => { let reply = call::<api::OpenEditorFile>(&mut read,&mut write,&mut next,&request).await?; Ok(Output::EditorOpened(reply)) },
                 Input::ControlCursor => { let reply = call::<api::TerminalCursor>(&mut read,&mut write,&mut next,&()).await?; if !reply.valid() { return Err(invalid("invalid terminal cursor")); } Ok(Output::ControlCursor(reply)) },
                 Input::Send { selector,bytes } => send(&mut read,&mut write,&mut next,selector,bytes).await,
                 Input::Resize { selector,size } => {

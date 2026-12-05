@@ -12,10 +12,14 @@ pub const LIMIT_ARG: &str = "limit";
 pub const TARGET_ARG: &str = "target";
 pub const KIND_ARG: &str = "kind";
 pub const CLEAR_ARG: &str = "clear";
+/// The message of a refusal that gives no further reason.
+pub const UNAVAILABLE_MESSAGE: &str = "API operation unavailable";
 mod agent;
 pub use agent::*;
 mod browser;
 pub use browser::*;
+mod editor;
+pub use editor::*;
 mod targeting;
 pub use targeting::*;
 mod terminal;
@@ -35,6 +39,8 @@ crate::rpc::methods! {
     LaunchTerminal, LAUNCH_TERMINAL, "api.terminal.launch", crate::terminal_rpc::LaunchRequest => crate::terminal_rpc::LaunchReply, ExternalApi, 10000;
     StopTerminal, STOP_TERMINAL, "api.terminal.stop", crate::terminal_rpc::StopRequest => crate::terminal_rpc::StopReply, ExternalApi, 5000;
     InspectTerminal, INSPECT_TERMINAL, "api.terminal.inspect", TerminalResolve => TerminalInspection, ExternalApi, 5000;
+    ReadTerminal, READ_TERMINAL, "api.terminal.read", TerminalReadRequest => TerminalReadReply, ExternalApi, 5000;
+    OpenEditorFile, OPEN_EDITOR_FILE, "api.editor.open", EditorOpenRequest => EditorOpened, ExternalApi, 5000;
     TerminalCursor, TERMINAL_CURSOR, "api.terminal.cursor", () => ControlCursor, ExternalApi, 5000;
     ControlTerminal, CONTROL_TERMINAL, "api.terminal.control", ControlRequest => ControlReply, ExternalApi, 5000;
     ListAgents, LIST_AGENTS, "api.agent.list", () => Vec<AgentRun>, ExternalApi, 5000;
@@ -119,6 +125,8 @@ pub enum ApiFormat {
     Target,
     TargetChanged,
     Terminal,
+    TerminalText,
+    EditorOpened,
     ControlCursor,
     Preparation,
     ShellProfile,
@@ -148,6 +156,8 @@ pub enum ApiArguments {
     None,
     TargetChange,
     TerminalResolve,
+    TerminalRead,
+    EditorOpen,
     TerminalCursor,
     Prepare,
     ShellProfile,
@@ -254,6 +264,28 @@ pub const TERMINAL_INSPECT: ApiCommand = ApiCommand {
     target: ApiTarget::Terminal,
     format: ApiFormat::Terminal,
     arguments: ApiArguments::TerminalResolve,
+};
+pub const TERMINAL_READ: ApiCommand = ApiCommand {
+    method: ReadTerminal::SPEC,
+    words: ["terminal", "read"],
+    help: "Print the rendered screen and scrollback",
+    area: ApiArea::Terminal,
+    access: ApiAccess::Read,
+    extra: ApiExtra::None,
+    target: ApiTarget::Terminal,
+    format: ApiFormat::TerminalText,
+    arguments: ApiArguments::TerminalRead,
+};
+pub const EDITOR_OPEN: ApiCommand = ApiCommand {
+    method: OpenEditorFile::SPEC,
+    words: ["editor", "open"],
+    help: "Open a file in the workspace, optionally at a line",
+    area: ApiArea::Editor,
+    access: ApiAccess::Control,
+    extra: ApiExtra::None,
+    target: ApiTarget::None,
+    format: ApiFormat::EditorOpened,
+    arguments: ApiArguments::EditorOpen,
 };
 pub const CONTROL_CURSOR: ApiCommand = ApiCommand {
     method: TerminalCursor::SPEC,
@@ -391,9 +423,11 @@ pub const COMMANDS: &[ApiCommand] = &[
     TERMINAL_LAUNCH,
     TERMINAL_STOP,
     TERMINAL_INSPECT,
+    TERMINAL_READ,
     CONTROL_CURSOR,
     TERMINAL_SEND,
     TERMINAL_RESIZE,
+    EDITOR_OPEN,
     AGENT_START,
     AGENT_TYPES,
     AGENT_SEND,

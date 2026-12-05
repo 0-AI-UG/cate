@@ -125,6 +125,11 @@ impl TrustHandle {
         self.inner.settings.default_shell_path()
     }
 
+    /// The Cate API policy callers are admitted under now.
+    pub(crate) fn cli_policy(&self) -> cate_protocol::cli_rpc::CliPolicy {
+        self.inner.settings.cli_policy()
+    }
+
     /// Agents observe the Cate API policy; tell them it moved.
     pub(crate) fn cli_policy_changed(&self) {
         self.inner.agent_changes.send_replace(());

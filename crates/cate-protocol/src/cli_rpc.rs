@@ -122,4 +122,103 @@ impl CliPolicy {
                 ApiExtra::Skills => self.skills,
             }
     }
+
+    /// Why this policy refuses a command, naming the setting that would
+    /// allow it (legacy `cliAccessDenied`), or `None` when it is allowed.
+    pub fn denial(&self, area: ApiArea, access: ApiAccess, extra: ApiExtra) -> Option<String> {
+        if !self.enabled {
+            return Some(CLI_DISABLED_MESSAGE.into());
+        }
+        if self.allows(area, access, ApiExtra::None) {
+            return match extra {
+                ApiExtra::None => None,
+                ApiExtra::Passwords if self.passwords => None,
+                ApiExtra::Skills if self.skills => None,
+                ApiExtra::Passwords => {
+                    Some(opt_in("browser-passwords", "Browser passwords", access))
+                }
+                ApiExtra::Skills => Some(opt_in("skill-install", "Skills", access)),
+            };
+        }
+        let (code, label) = match area {
+            ApiArea::Panels => ("panel", "Panels"),
+            ApiArea::Canvas => ("canvas", "Canvas"),
+            ApiArea::Terminal => ("terminal", "Terminal"),
+            ApiArea::Browser => ("browser", "Browser"),
+            ApiArea::Editor => ("editor", "Files"),
+            ApiArea::Agent => ("agent", "Agents & reviews"),
+            ApiArea::Notification => ("notification", "Notifications"),
+        };
+        Some(denied(code, label, access))
+    }
+}
+
+/// The denial when the master Command-line control setting is off.
+pub const CLI_DISABLED_MESSAGE: &str =
+    "cli-disabled: enable Command-line control (cate CLI) in Cate Settings → CLI";
+
+fn denied(area: &str, label: &str, access: ApiAccess) -> String {
+    let cell = match access {
+        ApiAccess::Control if area == "terminal" => "input",
+        ApiAccess::Control => "control",
+        ApiAccess::Read | ApiAccess::ReadOrControl => "read",
+    };
+    opt_in(&format!("{area}-{cell}"), label, access)
+}
+
+fn opt_in(code: &str, label: &str, access: ApiAccess) -> String {
+    let setting = match access {
+        ApiAccess::Control => "Control",
+        ApiAccess::Read | ApiAccess::ReadOrControl => "Read",
+    };
+    format!("{code}-disabled: enable {label} → {setting} in Cate Settings → CLI")
+}
+
+#[cfg(test)]
+mod denial_tests {
+    use super::*;
+
+    #[test]
+    fn denials_name_the_legacy_code_and_setting() {
+        let mut policy = CliPolicy {
+            enabled: true,
+            ..CliPolicy::default()
+        };
+        assert_eq!(
+            policy
+                .denial(ApiArea::Terminal, ApiAccess::Read, ApiExtra::None)
+                .unwrap(),
+            "terminal-read-disabled: enable Terminal → Read in Cate Settings → CLI"
+        );
+        assert!(
+            policy
+                .denial(ApiArea::Terminal, ApiAccess::Control, ApiExtra::None)
+                .unwrap()
+                .starts_with("terminal-input-disabled: ")
+        );
+        assert!(
+            policy
+                .denial(ApiArea::Editor, ApiAccess::Control, ApiExtra::None)
+                .unwrap()
+                .starts_with("editor-control-disabled: enable Files → Control")
+        );
+        policy.browser.control = true;
+        assert!(
+            policy
+                .denial(ApiArea::Browser, ApiAccess::Control, ApiExtra::Passwords)
+                .unwrap()
+                .starts_with("browser-passwords-disabled: ")
+        );
+        assert_eq!(
+            policy.denial(ApiArea::Browser, ApiAccess::Control, ApiExtra::None),
+            None
+        );
+        policy.enabled = false;
+        assert_eq!(
+            policy
+                .denial(ApiArea::Browser, ApiAccess::Control, ApiExtra::None)
+                .unwrap(),
+            CLI_DISABLED_MESSAGE
+        );
+    }
 }

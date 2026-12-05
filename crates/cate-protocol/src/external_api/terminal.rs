@@ -220,3 +220,57 @@ impl SessionPreparation {
             }
     }
 }
+
+pub const LINES_ARG: &str = "lines";
+/// The most rendered text one `cate terminal read` returns; a longer read
+/// keeps its last lines.
+pub const MAX_TERMINAL_READ_BYTES: usize = 512 * 1024;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalReadRequest {
+    pub selector: Option<String>,
+    /// Only the last `lines` lines.
+    pub lines: Option<u32>,
+}
+impl TerminalReadRequest {
+    pub fn valid(&self) -> bool {
+        self.selector.as_ref().is_none_or(|s| valid_selector(s))
+            && self.lines.is_none_or(|lines| lines > 0)
+    }
+}
+/// The screen and scrollback of the active buffer as text: soft-wrapped rows
+/// join the line they continue and trailing empty rows are dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalText {
+    /// The alternate screen of a full-screen program, which has no scrollback.
+    pub alternate: bool,
+    pub text: String,
+    /// Earlier lines were left out to fit the reply.
+    pub truncated: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalReadReply {
+    pub selection: PanelReply,
+    pub text: Option<TerminalText>,
+}
+impl TerminalReadReply {
+    pub fn matches(&self, request: &TerminalReadRequest) -> bool {
+        request.valid()
+            && self.selection.matches(&PanelRequest {
+                target: request.selector.clone(),
+                kind: Some(PanelKind::Terminal),
+            })
+            && match (&self.selection.resolution, &self.text) {
+                (PanelResolution::Rejected { .. }, None) => true,
+                (PanelResolution::Resolved { .. }, Some(text)) => {
+                    text.text.len() <= MAX_TERMINAL_READ_BYTES
+                        && request
+                            .lines
+                            .is_none_or(|lines| text.text.split('\n').count() <= lines as usize)
+                }
+                _ => false,
+            }
+    }
+}

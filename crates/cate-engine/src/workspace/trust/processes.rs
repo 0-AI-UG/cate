@@ -34,6 +34,7 @@ mod prompt_attachments;
 pub(crate) use prompt_attachments::cleanup_prompt_attachment_stages;
 mod prompts;
 mod resume;
+mod terminal_read;
 pub(crate) use caller::CallerScope;
 use caller::Credential;
 pub(crate) use capture::{

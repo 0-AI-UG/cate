@@ -4,9 +4,9 @@
 //! for the agent and launches the CLI with the prompt as argv.
 use super::CallerService;
 use cate_model::{
-    AgentProvider, CanvasId, DockId, Document, NodeId, Operation, Panel, PanelId, PanelKind,
-    Placement, PlacementTarget, Rect, TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, WorktreeId,
-    WorktreeStatus,
+    AgentProvider, CanvasId, DockId, Document, EDITOR_DEFINITION, NodeId, Operation, Panel,
+    PanelId, PanelKind, Placement, PlacementTarget, Rect, TERMINAL_DEFINITION,
+    TERMINAL_TITLE_OVERRIDE, WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{
     DocumentCommandError as CommandError, RpcError, RpcErrorCode as Code, external_api as api,
@@ -184,7 +184,8 @@ fn invalid(message: &str) -> CommandError {
 /// The new terminal panel: on `canvas` (a canvas panel ID or unique prefix)
 /// beside its last node, else next to the caller — beside it on its canvas,
 /// or as the next tab of its dock. It runs in `worktree`, else the caller's
-/// checkout.
+/// checkout. A Files panel (`cate editor open`) is planned the same way but
+/// shows a file of the workspace root when no worktree is given.
 pub(super) fn plan_agent_panel(
     document: &Document,
     caller: &PanelId,
@@ -193,9 +194,13 @@ pub(super) fn plan_agent_panel(
     mut panel: Panel,
     counter: u64,
 ) -> Result<(PanelId, Operation), CommandError> {
-    let id = PanelId::new(format!("agent-{counter}")).map_err(|_| invalid("panel ID"))?;
-    let node = NodeId::new(format!("agent-{counter}-node")).map_err(|_| invalid("node ID"))?;
-    let stack = DockId::new(format!("agent-{counter}-stack")).map_err(|_| invalid("dock ID"))?;
+    let (prefix, size) = match panel.kind {
+        PanelKind::Editor => ("editor", EDITOR_DEFINITION.default_size),
+        _ => ("agent", TERMINAL_DEFINITION.default_size),
+    };
+    let id = PanelId::new(format!("{prefix}-{counter}")).map_err(|_| invalid("panel ID"))?;
+    let node = NodeId::new(format!("{prefix}-{counter}-node")).map_err(|_| invalid("node ID"))?;
+    let stack = DockId::new(format!("{prefix}-{counter}-stack")).map_err(|_| invalid("dock ID"))?;
     if document.panels.contains_key(&id) {
         return Err(invalid("the new agent panel ID is taken"));
     }
@@ -214,12 +219,12 @@ pub(super) fn plan_agent_panel(
             }
             Some(worktree)
         }
+        None if panel.kind == PanelKind::Editor => None,
         None => caller_panel.worktree.clone(),
     };
     let placements = document
         .placements()
         .map_err(|_| invalid("the workspace layout is invalid"))?;
-    let size = TERMINAL_DEFINITION.default_size;
     let target = if let Some(selector) = canvas {
         let canvas = resolve_canvas(document, selector)?;
         let nodes = &document.canvases.get(&canvas).map(|c| &c.nodes);

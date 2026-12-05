@@ -1,3 +1,4 @@
+mod read;
 mod search;
 use alacritty_terminal::{
     Term,

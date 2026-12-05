@@ -6,6 +6,8 @@ mod agent_start;
 mod agent_wait;
 mod browser_drive;
 mod browser_edit;
+mod editor_open;
+mod terminal_read;
 
 #[derive(Clone)]
 pub(crate) struct CallerAdmission {
@@ -193,8 +195,21 @@ impl CallerService {
 fn error(code: RpcErrorCode) -> Reply {
     Reply::Error(RpcError {
         code,
-        message: "API operation unavailable".into(),
+        message: api::UNAVAILABLE_MESSAGE.into(),
     })
+}
+/// The refusal naming the setting that would allow `command`, when the
+/// current Cate API policy refuses it.
+fn policy_denial(trust: &TrustHandle, command: api::ApiCommand) -> Option<Reply> {
+    trust
+        .cli_policy()
+        .denial(command.area, command.access, command.extra)
+        .map(|message| {
+            Reply::Error(RpcError {
+                code: RpcErrorCode::Unauthorized,
+                message,
+            })
+        })
 }
 fn auth_error(cause: TrustedProcessError) -> Reply {
     error(match cause {
@@ -657,6 +672,8 @@ impl RpcService for CallerService {
                     }
                 }
             }
+            api::Call::ReadTerminal(request) => self.read_terminal(request).await,
+            api::Call::OpenEditorFile(request) => self.open_editor_file(request).await,
             api::Call::InspectTerminal(request) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);
