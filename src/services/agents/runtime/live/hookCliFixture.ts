@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentId } from '../../contract'
 import { codexTrustedHash } from './codexTrust'
@@ -111,16 +111,28 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       } } }))
       return { args: ['--provider', 'fixture', '--model', 'cate-mock', '--tools', 'read,bash,edit,write', initialPrompt] }
     }
-    case 'opencode':
+    case 'opencode': {
       env.OPENCODE_DISABLE_AUTOUPDATE = '1'
       // The fixture declares its model locally. A public catalog fetch can block startup.
       env.OPENCODE_DISABLE_MODELS_FETCH = '1'
       env.XDG_CONFIG_HOME = path.join(directory, 'config')
       env.XDG_DATA_HOME = path.join(directory, 'data')
       env.XDG_STATE_HOME = path.join(directory, 'state')
+      // OpenCode waits for dependency installation before loading local plugins.
+      // CI installs the matching SDK once so each isolated fixture can start immediately.
+      const dependencies = process.env.CATE_OPENCODE_HOOK_DEPS
+      if (dependencies) {
+        for (const config of [path.join(env.XDG_CONFIG_HOME, 'opencode'), path.join(cwd, '.opencode')]) {
+          await mkdir(config, { recursive: true })
+          await copyFile(path.join(dependencies, 'package.json'), path.join(config, 'package.json'))
+          await copyFile(path.join(dependencies, 'package-lock.json'), path.join(config, 'package-lock.json'))
+          await symlink(path.join(dependencies, 'node_modules'), path.join(config, 'node_modules'), 'dir')
+        }
+      }
       await writeFile(path.join(cwd, 'opencode.json'), JSON.stringify({
         provider: { cate: { npm: '@ai-sdk/openai-compatible', name: 'Cate mock', options: { baseURL: `${mockUrl}/v1`, apiKey: 'cate-fake-key' }, models: { 'cate-mock': { name: 'Cate mock' } } } },
       }))
       return { args: ['--model', 'cate/cate-mock', '--prompt', initialPrompt] }
+    }
   }
 }
