@@ -1,6 +1,6 @@
 use super::{DocumentProjection, EditState, LocalEditId, ProjectionError};
 use cate_model::{
-    Batch, CanvasId, CanvasRectChange, Document, EpochId, Operation, ResizeAnchors,
+    Batch, CanvasId, CanvasRectChange, Document, EpochId, Operation, Panel, ResizeAnchors,
     TerminalCloseReceipt,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -475,10 +475,11 @@ fn invert(
     Some(inverse.operations)
 }
 
-/// Inverses for panel record replacements and worktree metadata edits, as
-/// conditional operations. `None` when the batch holds other operations; an
-/// empty inverse when a record owns a session or a worktree's lifecycle
-/// moved, because undo never stops a session or rewrites a checkout.
+/// Inverses for panel record replacements, panel worktree bindings and
+/// worktree metadata edits, as conditional operations. `None` when the batch
+/// holds other operations; an empty inverse when a record owns a session or
+/// a worktree's lifecycle moved, because undo never stops a session or
+/// rewrites a checkout.
 fn invert_records(
     before: &Document,
     after: &Document,
@@ -489,7 +490,9 @@ fn invert_records(
     let mut worktrees = BTreeSet::new();
     for operation in operations {
         match operation {
-            Operation::ReplacePanel { id, .. } if direction.is_none() => {
+            Operation::ReplacePanel { id, .. } | Operation::SetPanelWorktree { id, .. }
+                if direction.is_none() =>
+            {
                 panels.insert(id);
             }
             Operation::ComparePanelRecord { id, .. } if direction.is_some() => {
@@ -608,11 +611,91 @@ impl DocumentProjection {
         }
         .cloned()
         .ok_or(ProjectionError::NoHistory)?;
+        let batch = rebase_panel_records(&self.confirmed.document, batch);
         let id = self.submit(batch)?;
         self.journal
             .back_mut()
             .expect("submitted layout inverse")
             .layout_direction = Some(direction);
         Ok(id)
+    }
+}
+
+/// Restores only the panel record fields a peer left alone (legacy
+/// field-level undo). A recorded `ComparePanelRecord` expects the whole
+/// record this client wrote; when a peer has since changed some of its
+/// fields, it is rebased on the current record so the peer's fields stay and
+/// the rest still revert. A replacement by another kind of panel stays whole:
+/// its guard skips it once a peer edits the new panel. A batch left with
+/// nothing to restore is sent as recorded, where its guards skip it.
+fn rebase_panel_records(document: &Document, batch: Batch) -> Batch {
+    let mut rebased = Vec::with_capacity(batch.operations.len());
+    for operation in &batch.operations {
+        match operation {
+            Operation::ComparePanelRecord {
+                id,
+                expected,
+                replacement,
+            } if document.panels.get(id).is_some_and(|current| {
+                current != &**expected
+                    && current.kind == expected.kind
+                    && current.kind == replacement.kind
+            }) =>
+            {
+                let current = &document.panels[id];
+                let merged = merge_panel(expected, replacement, current);
+                if merged != *current {
+                    rebased.push(Operation::ComparePanelRecord {
+                        id: id.clone(),
+                        expected: Box::new(current.clone()),
+                        replacement: Box::new(merged),
+                    });
+                }
+            }
+            operation => rebased.push(operation.clone()),
+        }
+    }
+    if rebased.is_empty() {
+        return batch;
+    }
+    Batch {
+        operations: rebased,
+        discard: batch.discard,
+    }
+}
+
+/// A three-way merge of one panel record of an unchanged kind: each field
+/// takes `replacement` where `current` still equals `base`, and keeps
+/// `current` otherwise.
+fn merge_panel(base: &Panel, replacement: &Panel, current: &Panel) -> Panel {
+    fn pick<T: Clone + PartialEq>(base: &T, replacement: &T, current: &T) -> T {
+        if current == base {
+            replacement.clone()
+        } else {
+            current.clone()
+        }
+    }
+    let mut fields = current.fields.clone();
+    let keys: BTreeSet<_> = base
+        .fields
+        .keys()
+        .chain(replacement.fields.keys())
+        .cloned()
+        .collect();
+    for key in keys {
+        if current.fields.get(&key) != base.fields.get(&key) {
+            continue;
+        }
+        match replacement.fields.get(&key) {
+            Some(value) => fields.insert(key, value.clone()),
+            None => fields.remove(&key),
+        };
+    }
+    Panel {
+        kind: current.kind,
+        title: pick(&base.title, &replacement.title, &current.title),
+        canvas: pick(&base.canvas, &replacement.canvas, &current.canvas),
+        worktree: pick(&base.worktree, &replacement.worktree, &current.worktree),
+        fields,
     }
 }
