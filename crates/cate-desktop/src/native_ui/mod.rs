@@ -2471,7 +2471,8 @@ impl Render for WorkspacesView {
                 )
             }
             Screen::Workspace { .. } => unreachable!(),
-            Screen::Unavailable => (Some("Desktop Setup"), div().into_any_element()),
+            // The worker's notice says why the desktop could not start.
+            Screen::Unavailable => (None, div().into_any_element()),
         };
         // Device settings stay available on Welcome.
         let settings = match (&self.snapshot.screen, self.settings_page) {
