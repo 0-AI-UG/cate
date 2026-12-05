@@ -41041,15 +41041,6 @@
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
           "test": "the_onboarding_tour_waits_for_loaded_device_state"
-        },
-        {
-          "source": {
-            "line": 39,
-            "column": 3
-          },
-          "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_onboarding.rs",
-          "test": "a_fresh_device_holds_the_tour_until_the_welcome_notice_is_acknowledged",
-          "gap": "desktop-onboarding-welcome-acknowledgment"
         }
       ],
       "targets": [
