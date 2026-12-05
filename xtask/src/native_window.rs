@@ -721,6 +721,8 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                 };
             let mut launch = tokio::process::Command::new(executable);
             let mut guest = None;
+            // The host's Nearby only listener, on loopback for the fixture.
+            let mut same_network_bind = None;
             match mode {
                 WindowMode::Probe | WindowMode::ProbeInput => {
                     launch.env("CATE_NATIVE_FRAME_PROBE", "1");
@@ -796,6 +798,11 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                         }
                     }
                     if matches!(mode, WindowMode::DesktopEditorClients) {
+                        let bind = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
+                            .local_addr()?
+                            .to_string();
+                        launch.env("CATE_DESKTOP_SAME_NETWORK_BIND", &bind);
+                        same_network_bind = Some(bind);
                         let data = scratch.join("guest-data");
                         let engines = scratch.join("guest-engines");
                         cate_foundation::prepare_private_directory(&data)?;
@@ -1007,8 +1014,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                     .ok_or("native editor conflict requires its fixture")?;
                 probe.arg(fixture.editor_peer_harness());
             }
-            if let Some(guest) = &guest {
-                let bind = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+            if let (Some(guest), Some(bind)) = (&guest, &same_network_bind) {
                 probe
                     .arg(
                         guest
@@ -1016,7 +1022,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                             .ok_or("the signed editor guest did not start")?
                             .to_string(),
                     )
-                    .arg(bind.local_addr()?.to_string());
+                    .arg(bind);
             }
             let deadline = match mode {
                 WindowMode::DesktopRepository(RepositoryMode::Review) => Duration::from_secs(105),

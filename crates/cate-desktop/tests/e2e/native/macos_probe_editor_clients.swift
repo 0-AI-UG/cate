@@ -68,10 +68,10 @@ extension MacOSProbeInput {
         guard AXUIElementPerformAction(share, kAXPressAction as CFString) == .success else {
             throw ProbeError("the host did not run File > Share Workspace…")
         }
-        try await replaceDesktopText("Direct listen address and port", role: kAXTextFieldRole, from: "", to: bind,
-                                     app: host, pid: pid, until: deadline)
-        try await pressDesktopControl("Turn On Direct Access", app: host, pid: pid, until: deadline)
-        let invitation = try await copyPairingValue("Create and Copy Invitation", prefix: "cate-direct-v2.",
+        // Access is off: Create Invite turns on Nearby only (on `bind`, which
+        // the fixture gives the host) and shows the code.
+        try await pressDesktopControl("Create Invite", app: host, pid: pid, until: deadline)
+        let invitation = try await copyPairingValue("Copy pairing code", prefix: "cate-direct-v2.",
                                                     app: host, pid: pid, until: deadline)
         try await pressDesktopControl("Hide Share", app: host, pid: pid, until: deadline)
         try await pressDesktopControl("Join Workspace…", app: guest, pid: guestPID, until: deadline, activate: true)

@@ -263,7 +263,7 @@ fn help() {
   test-update --scenario engine-feed-recovery  Verify an interrupted signed engine update and retry\n\
   test-update --scenario engine-activation-recovery  Verify explicit recovery after a failed runtime replacement\n\
   test-update --scenario packaged-app-recovery      Verify recovery after a signed app candidate cannot relaunch\n\
-  test-update --scenario welcome-restart <previous.app> <candidate.app>  Press Restart to Update on an unlocked macOS console\n\
+  test-update --scenario welcome-restart <previous.app> <candidate.app>  Press the update dialog's Restart now on an unlocked macOS console\n\
   test-native --bonjour        Verify macOS DNS-SD publication and pinned Direct on LocalOnly\n\
   test-native --gpui-probe <app> Verify an isolated GPUI window on a macOS graphical runner\n\
   test-native --gpui-input <app> Verify an Accessibility press in an isolated macOS GPUI probe\n\

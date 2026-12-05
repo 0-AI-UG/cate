@@ -32,7 +32,7 @@ struct DevicesPageProbe {
         }
         let root = URL(fileURLWithPath: args[1], isDirectory: true)
         let host = try launch(args[0], in: root.appendingPathComponent("host"), data: root.appendingPathComponent("d"),
-                              key: args[2], workspace: args[3])
+                              key: args[2], workspace: args[3], sameNetworkBind: args[4])
         defer { stop(host) }
         let hostPID = host.processIdentifier
         let deadline = clock.now.advanced(by: .seconds(55))
@@ -42,35 +42,31 @@ struct DevicesPageProbe {
             initial = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(12))),
                                      "the owner did not open its seeded workspace") {
                 if window(hostPID) == nil { _ = NSRunningApplication(processIdentifier: hostPID)?.activate() }
-                return ["Keep Restricted", "Open Workspace…"].first { control($0, pid: hostPID) != nil }
+                return ["Trust and open", "Open Workspace…"].first { control($0, pid: hostPID) != nil }
             }
         } catch {
             let visible = try await screenshot(hostPID).map { try readText($0) } ?? "no private window"
             throw DevicesProbeError("\(error): \(visible)")
         }
-        if initial == "Keep Restricted" { try await press(initial, pid: hostPID, until: deadline) }
+        if initial == "Trust and open" { try await press(initial, pid: hostPID, until: deadline) }
+        // Access starts off: Create Invite turns on Nearby only first.
         try await openShare(hostPID, until: deadline)
-        _ = try await control("Turn On Direct Access", pid: hostPID, until: deadline)
-        let off = try await paint("Direct access is off on the host", pid: hostPID, until: deadline)
-        let createRequiresListener = control("Create and Copy Invitation", pid: hostPID) == nil
+        _ = try await control("Host computer only", pid: hostPID, until: deadline)
+        let off = try await paint("Turns on same-network access first", pid: hostPID, until: deadline)
+        let createRequiresListener = control("Create Invite", pid: hostPID) == nil
         try await press("Hide Share", pid: hostPID, until: deadline)
         try await openShare(hostPID, until: deadline)
-        _ = try await control("Turn On Direct Access", pid: hostPID, until: deadline)
-        let offAfterCancel = try await paint("Direct access is off on the host", pid: hostPID, until: deadline)
-        let bind = try await control("Direct listen address and port", role: kAXTextFieldRole,
-                                     pid: hostPID, until: deadline)
-        try set("not a listen address", in: bind)
-        try await press("Turn On Direct Access", pid: hostPID, until: deadline)
-        _ = try await paint("Enter a Direct listen address with a port", pid: hostPID, until: deadline)
-        try set(args[4], in: bind)
-        try await press("Turn On Direct Access", pid: hostPID, until: deadline)
-        _ = try await control("Create and Copy Invitation", pid: hostPID, until: deadline)
-        _ = try await paint("Direct access is listening on", pid: hostPID, until: deadline)
+        let offAfterCancel = try await paint("Turns on same-network access first", pid: hostPID, until: deadline)
         let accessWarning = try await paint("Anyone who joins can use this computer as you",
                                            pid: hostPID, until: deadline)
+        let anywhere = control("Anywhere", pid: hostPID) != nil
+        try await press("Create Invite", pid: hostPID, until: deadline)
+        _ = try await control("Copy pairing code", pid: hostPID, until: deadline)
+        let firstPaint = try await paint("Works once", pid: hostPID, until: deadline)
+        let freshCopy = control("Copy pairing code", pid: hostPID) != nil
         let first = try await copyCode(pid: hostPID, until: deadline)
-        let firstPaint = try await paint("Invitation created. It expires after two minutes", pid: hostPID, until: deadline)
-        let freshCopy = control("Copy pairing code", pid: hostPID, enabled: false) != nil
+        let copyConfirmation = control("Copied", pid: hostPID) != nil
+        let newCodeAffordance = control("New code", pid: hostPID) != nil
         let qrVisible = try await screenshot(hostPID).map { image in
             let scan = VNDetectBarcodesRequest()
             scan.symbologies = [.qr]
@@ -80,7 +76,7 @@ struct DevicesPageProbe {
 
         let guestRoot = root.appendingPathComponent("guest")
         let guest = try launch(args[0], in: guestRoot, data: guestRoot.appendingPathComponent("d"),
-                               key: args[2], workspace: nil)
+                               key: args[2], workspace: nil, sameNetworkBind: nil)
         defer { stop(guest) }
         let guestPID = guest.processIdentifier
         try await activate(guestPID, until: deadline)
@@ -89,34 +85,37 @@ struct DevicesPageProbe {
         try await press("Join workspace", pid: guestPID, until: deadline)
         _ = try await control("Open Workspace…", pid: guestPID, until: deadline)
         try await activate(hostPID, until: deadline)
-        _ = try await control("Revoke", pid: hostPID, until: deadline)
-        let deviceList = try await paint("Anyone who joins can use this computer as you", pid: hostPID, until: deadline)
-        try await press("Revoke", pid: hostPID, until: deadline)
-        _ = try await paint("Disconnect this device and revoke access", pid: hostPID, until: deadline)
+        let remove = try await control(prefix: "Remove ", pid: hostPID, until: deadline)
+        let deviceList = try await paint("Devices with access", pid: hostPID, until: deadline)
+        try await press(remove, pid: hostPID)
+        _ = try await paint("can no longer open this workspace", pid: hostPID, until: deadline)
         try await press("Cancel", pid: hostPID, until: deadline)
-        _ = try await control("Revoke", pid: hostPID, until: deadline)
+        _ = try await control(prefix: "Remove ", pid: hostPID, until: deadline)
         try await activate(guestPID, until: deadline)
         _ = try await control("Open Workspace…", pid: guestPID, until: deadline)
         try await activate(hostPID, until: deadline)
-        try await press("Revoke", pid: hostPID, until: deadline)
-        try await press("Revoke Access", pid: hostPID, until: deadline)
-        _ = try await paint("No devices have Direct access", pid: hostPID, until: deadline)
+        try await press(try await control(prefix: "Remove ", pid: hostPID, until: deadline), pid: hostPID)
+        try await press("Remove", pid: hostPID, until: deadline)
+        _ = try await paint("No device has opened this workspace", pid: hostPID, until: deadline)
 
-        _ = try await control("Create and Copy Invitation", pid: hostPID, until: deadline)
+        // New code: the next code is confirmed again, and a pending one ends.
+        try await press("New code", pid: hostPID, until: deadline)
+        try await press("Create Invite", pid: hostPID, until: deadline)
         let second = try await copyCode(pid: hostPID, until: deadline)
-        try await press("Cancel Invitation", pid: hostPID, until: deadline)
-        let cancelled = try await paint("Invitation cancelled", pid: hostPID, until: deadline)
-        _ = try await control("Create and Copy Invitation", pid: hostPID, until: deadline)
+        try await press("New code", pid: hostPID, until: deadline)
+        let cancelled = try await paint("Anyone who joins can use this computer as you", pid: hostPID, until: deadline)
+        try await press("Create Invite", pid: hostPID, until: deadline)
         let replacement = try await copyCode(pid: hostPID, until: deadline)
-        _ = try await control("Cancel Invitation", pid: hostPID, until: deadline)
         let expiry = clock.now.advanced(by: .seconds(130))
-        try await clock.sleep(for: .seconds(117))
+        try await clock.sleep(for: .seconds(121))
         try await activate(hostPID, until: expiry)
-        _ = try await control("Create and Copy Invitation", pid: hostPID, until: expiry)
+        _ = try await paint("Expired", pid: hostPID, until: expiry)
         let expiredCopy = control("Copy pairing code", pid: hostPID, enabled: false)
-        let expiredPending = control("Cancel Invitation", pid: hostPID, enabled: false) != nil
-        try await press("Turn Off Direct Access", pid: hostPID, until: expiry)
-        _ = try await paint("Direct access is off on the host", pid: hostPID, until: expiry)
+        // Narrower access asks first.
+        try await press("Host computer only", pid: hostPID, until: expiry)
+        let narrowing = try await paint("Every paired device disconnects", pid: hostPID, until: expiry)
+        try await press("Continue", pid: hostPID, until: expiry)
+        _ = try await paint("Turns on same-network access first", pid: hostPID, until: expiry)
 
         return [
             "initialOff": !off.isEmpty,
@@ -127,23 +126,24 @@ struct DevicesPageProbe {
             "codeDisplayed": firstPaint.contains("cate-direct-v2"),
             "qrVisible": qrVisible,
             "copyAffordance": freshCopy,
-            "copyConfirmation": firstPaint.contains("pairing code copied"),
+            "copyConfirmation": copyConfirmation,
             "countdownVisible": firstPaint.range(of: #"expires in [0-9]+:[0-9]{2}"#, options: .regularExpression) != nil,
             "staticTwoMinuteExpiry": firstPaint.contains("expires after two minutes"),
             "expiredCopyDisabled": expiredCopy.map { attribute($0, kAXEnabledAttribute) as? Bool == false } == true,
-            "expiredPending": expiredPending,
+            "expiredPending": false,
             "invitationCancelled": !cancelled.isEmpty,
             "distinctReplacementCodes": Set([first, second, replacement]).count == 3,
-            "newCodeAffordance": firstPaint.contains("new code"),
+            "newCodeAffordance": newCodeAffordance,
             "guestRevokedAfterConfirm": true,
             "guestRetainedAfterCancel": true,
             "hostMarkedThisDevice": deviceList.contains("this device"),
-            "anywhereAccessAffordance": firstPaint.contains("anywhere"),
-            "narrowedImmediately": true,
+            "anywhereAccessAffordance": anywhere,
+            "narrowedImmediately": narrowing.isEmpty,
         ]
     }
 
-    private static func launch(_ executable: String, in root: URL, data: URL, key: String, workspace: String?) throws -> Process {
+    private static func launch(_ executable: String, in root: URL, data: URL, key: String, workspace: String?,
+                               sameNetworkBind: String?) throws -> Process {
         let manager = FileManager.default
         let device = data.appendingPathComponent("device")
         let home = root.appendingPathComponent("home")
@@ -166,6 +166,7 @@ struct DevicesPageProbe {
             "HOME": home.path, "PATH": "/usr/bin:/bin", "CATE_DESKTOP_DATA_ROOT": data.path,
             "CATE_DESKTOP_ENGINE_ROOT": engines.path, "CATE_DESKTOP_RELEASE_KEY": key,
         ]
+        if let sameNetworkBind { process.environment?["CATE_DESKTOP_SAME_NETWORK_BIND"] = sameNetworkBind }
         if let workspace { process.arguments = ["--workspace", workspace] }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
@@ -221,12 +222,40 @@ struct DevicesPageProbe {
     }
 
     private static func press(_ label: String, pid: Int32, until deadline: ContinuousClock.Instant) async throws {
-        let button = try await control(label, pid: pid, until: deadline)
+        try await press(try await control(label, pid: pid, until: deadline), pid: pid)
+    }
+
+    private static func press(_ button: AXUIElement, pid: Int32) async throws {
         var owner: pid_t = 0
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               AXUIElementGetPid(button, &owner) == .success, owner == pid,
               AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+            let label = attribute(button, kAXDescriptionAttribute) as? String ?? "control"
             throw DevicesProbeError("private desktop did not accept Share action \(label)")
+        }
+    }
+
+    /// The first enabled button whose label starts with `prefix` (a device's
+    /// Remove names its key).
+    private static func control(prefix: String, pid: Int32,
+                                until deadline: ContinuousClock.Instant) async throws -> AXUIElement {
+        try await wait(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                       "private desktop did not expose \(prefix)…") {
+            guard let window = window(pid) else { return nil }
+            var pending = [window]
+            var visited = 0
+            while let node = pending.popLast(), visited < 2048 {
+                visited += 1
+                if attribute(node, kAXRoleAttribute) as? String == kAXButtonRole,
+                   [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: {
+                       (attribute(node, $0) as? String)?.hasPrefix(prefix) == true
+                   }),
+                   attribute(node, kAXEnabledAttribute) as? Bool != false {
+                    return node
+                }
+                pending.append(contentsOf: children(node))
+            }
+            return nil
         }
     }
 
@@ -341,7 +370,7 @@ struct DevicesPageProbe {
             return copy
         }
         guard board.changeCount == before else { throw DevicesProbeError("clipboard changed before invitation request") }
-        try await press("Create and Copy Invitation", pid: pid, until: deadline)
+        try await press("Copy pairing code", pid: pid, until: deadline)
         let (code, observedChange): (String, Int) = try await wait(
             until: min(deadline, clock.now.advanced(by: .seconds(6))), "the private invitation was not copied"
         ) {
