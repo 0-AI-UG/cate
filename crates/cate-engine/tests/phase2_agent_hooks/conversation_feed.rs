@@ -348,7 +348,6 @@ async fn a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta() {
 }
 
 #[tokio::test]
-#[ignore = "gap: live-conversation-has-no-grace-period-after-the-last-tool-step"]
 async fn a_turn_with_an_unanswered_last_step_defers_ready_then_settles_without_a_reply() {
     timeout(Duration::from_secs(12), async {
         let mut run = Fixture::start().await;
