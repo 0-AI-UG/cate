@@ -11,7 +11,10 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{net::UnixStream, time::Instant};
+use tokio::{net::UnixStream, task::JoinSet, time::Instant};
+
+// Exercise the idle reply several times within the signed probe's deadline.
+const IDLE_POLL_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Change {
@@ -89,6 +92,16 @@ impl AvailabilityPeer {
                 ))
                 .unwrap()
             }
+            document::POLL => {
+                let request = document::Poll::decode_params(params).unwrap();
+                latency = IDLE_POLL_WAIT;
+                document::Poll::reply(&document::DocumentPollReply {
+                    subscription: request.subscription,
+                    cursor: request.after,
+                    item: document::DocumentFeedItem::Idle,
+                })
+                .unwrap()
+            }
             trust::SNAPSHOT => trust::Snapshot::reply(&trust::TrustSnapshot {
                 cursor: trust::TrustCursor {
                     epoch: self.epoch.clone(),
@@ -105,7 +118,7 @@ impl AvailabilityPeer {
                     .after
                     .is_some_and(|cursor| cursor.revision == self.presence_revision)
                 {
-                    return None;
+                    latency = IDLE_POLL_WAIT;
                 }
                 presence::Poll::reply(&presence::PresenceSnapshot {
                     cursor: presence::PresenceCursor {
@@ -216,8 +229,7 @@ impl AvailabilityPeer {
                 })
                 .unwrap()
             }
-            document::POLL
-            | trust::POLL
+            trust::POLL
             | notification::POLL
             | runtime::POLL_POWER_STATUS
             | runtime::POLL_LIFETIME_POLICY => return None,
@@ -231,7 +243,7 @@ impl AvailabilityPeer {
 }
 
 pub(super) async fn serve(listener: LocalListener, peer: Arc<Mutex<AvailabilityPeer>>) {
-    let mut connections = tokio::task::JoinSet::new();
+    let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             result = listener.accept() => {
@@ -261,24 +273,27 @@ async fn connection(stream: UnixStream, peer: Arc<Mutex<AvailabilityPeer>>) {
     };
     let device = cate_foundation::device_id(&client.public_key);
     let (mut read, mut write) = connection.into_parts();
-    while let Some(frame) = read
-        .next_frame()
-        .await
-        .expect("private Availability control read")
-    {
-        let Frame::Control(Message::Request { id, method, params }) = frame else {
-            continue;
-        };
-        let response = peer.lock().unwrap().respond(&method, params, &device);
-        if let Some((reply, latency)) = response {
-            if !latency.is_zero() {
-                tokio::time::sleep(latency).await;
+    let mut replies = JoinSet::new();
+    loop {
+        tokio::select! {
+            frame = read.next_frame() => {
+                let Some(frame) = frame.expect("private Availability control read") else { return };
+                let Frame::Control(Message::Request { id, method, params }) = frame else { continue };
+                let response = peer.lock().unwrap().respond(&method, params, &device);
+                if let Some((reply, latency)) = response {
+                    replies.spawn(async move {
+                        if !latency.is_zero() {
+                            tokio::time::sleep(latency).await;
+                        }
+                        Frame::Control(Message::Response { id, reply })
+                    });
+                }
             }
-            write
-                .enqueue(&Frame::Control(Message::Response { id, reply }))
-                .unwrap();
-            if write.flush().await.is_err() {
-                return;
+            response = replies.join_next(), if !replies.is_empty() => {
+                write.enqueue(&response.unwrap().unwrap()).unwrap();
+                if write.flush().await.is_err() {
+                    return;
+                }
             }
         }
     }
