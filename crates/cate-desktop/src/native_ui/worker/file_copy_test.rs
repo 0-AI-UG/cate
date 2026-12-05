@@ -1,6 +1,7 @@
 use super::{lifecycle_test::fixture_device, *};
 use crate::native_ui::files_session::FilesScreen;
-use cate_protocol::file_rpc::{FileListPage, FilePath};
+use cate_client::ListedDirectory;
+use cate_protocol::file_rpc::FilePath;
 use cate_test_support::TestRun;
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
@@ -44,7 +45,7 @@ async fn displayed(
     snapshots: &mut watch::Receiver<Snapshot>,
     owner: &DesktopWorkspace,
     ready: impl Fn(&super::super::files::FilesSnapshot) -> bool,
-) -> (Arc<FileListPage>, Option<(u64, Vec<FilePath>)>) {
+) -> (Arc<ListedDirectory>, Option<(u64, Vec<FilePath>)>) {
     let shown = snapshots
         .wait_for(|state| {
             matches!(&state.screen, Screen::Workspace { folder, .. } if folder == owner)

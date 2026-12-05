@@ -34,14 +34,17 @@ pub enum DirectoryState {
     Idle,
     Loading,
     Closing,
-    Ready { complete: bool },
+    /// `complete` is false when the folder holds more entries than
+    /// `MAX_DIRECTORY_PAGES` pages list.
+    Ready {
+        complete: bool,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectoryConnectionIssue {
     NotConnected,
     InvalidPath,
     Busy,
-    PageNotConsumed,
     IdExhausted,
     MalformedReply,
     DeadlineExceeded,
@@ -66,12 +69,23 @@ pub struct DirectoryFailure {
     pub path: FilePath,
     pub reason: DirectoryFailureReason,
 }
+/// A folder's entries across every page the runtime listed for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedDirectory {
+    pub listing: u64,
+    /// The last page's number: observed entry actions cite it.
+    pub page: u64,
+    pub entries: Vec<rpc::FileEntry>,
+    /// False when the folder holds more entries than `MAX_DIRECTORY_PAGES`
+    /// pages list; the entries past them are not shown.
+    pub complete: bool,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryPage {
     pub attachment: DirectoryAttachment,
     pub listing: DirectoryListingId,
     pub path: FilePath,
-    pub page: rpc::FileListPage,
+    pub page: ListedDirectory,
 }
 pub struct DirectoryOutbound {
     pub connection: DirectoryAttachment,
@@ -84,6 +98,8 @@ struct Intent {
 struct Cursor {
     intent: Intent,
     after: Option<u64>,
+    /// Entries of the pages received so far.
+    entries: Vec<rpc::FileEntry>,
     complete: bool,
     queued: bool,
     started: bool,
@@ -98,10 +114,10 @@ enum Pending {
     List,
     Close,
 }
-/// Pure paginated directory ownership for one Files view. One page and one
-/// latest navigation intent are retained. Callers consume each page before
-/// requesting the next; no whole directory or reconnect replay is
-/// accumulated here. Fatal errors require detach.
+/// Pure directory ownership for one Files view. A listing asks page after
+/// page and hands the caller the whole folder once, up to
+/// `MAX_DIRECTORY_PAGES` pages; one latest navigation intent is retained and
+/// nothing is replayed after a reconnect. Fatal errors require detach.
 #[derive(Default)]
 pub struct DirectoryConnection {
     generation: u64,
@@ -260,30 +276,6 @@ impl DirectoryConnection {
         self.retire();
         owned
     }
-    pub fn next_page(&mut self) -> Result<bool, DirectoryConnectionIssue> {
-        if self.attachment.is_none() {
-            return Err(DirectoryConnectionIssue::NotConnected);
-        }
-        if self.invalidated
-            || self.pending.is_some()
-            || self.desired.is_some()
-            || self.cleanup.is_some()
-        {
-            return Err(DirectoryConnectionIssue::Busy);
-        }
-        if self.page.is_some() {
-            return Err(DirectoryConnectionIssue::PageNotConsumed);
-        }
-        let cursor = self.cursor.as_mut().ok_or(DirectoryConnectionIssue::Busy)?;
-        if cursor.queued {
-            return Err(DirectoryConnectionIssue::Busy);
-        }
-        if cursor.complete {
-            return Ok(false);
-        }
-        cursor.queued = true;
-        Ok(true)
-    }
     pub fn take_requests(&mut self) -> Result<Vec<DirectoryOutbound>, DirectoryConnectionIssue> {
         let Some(connection) = self.attachment else {
             return Ok(vec![]);
@@ -301,6 +293,7 @@ impl DirectoryConnection {
                 self.cursor = Some(Cursor {
                     intent,
                     after: None,
+                    entries: Vec::new(),
                     complete: false,
                     queued: true,
                     started: false,
@@ -550,13 +543,24 @@ impl DirectoryConnection {
                     return Err(DirectoryConnectionIssue::MalformedReply);
                 }
                 cursor.after = Some(page.page);
-                cursor.complete = page.complete;
                 cursor.attempts = 0;
+                cursor.entries.extend(page.entries);
+                if !page.complete && page.page < rpc::MAX_DIRECTORY_PAGES {
+                    // The view shows the whole folder: list the next page.
+                    cursor.queued = true;
+                    return Ok(());
+                }
+                cursor.complete = page.complete;
                 self.page = Some(DirectoryPage {
                     attachment: connection,
                     listing: cursor.intent.id,
                     path: cursor.intent.path.clone(),
-                    page,
+                    page: ListedDirectory {
+                        listing: page.listing,
+                        page: page.page,
+                        entries: std::mem::take(&mut cursor.entries),
+                        complete: page.complete,
+                    },
                 });
             }
         }

@@ -3,11 +3,11 @@ use super::{
     file_drop::MAX_DROP_FILES,
     repository::file_path_label,
 };
-use cate_client::WorkspaceSearchId;
+use cate_client::{ListedDirectory, WorkspaceSearchId};
 use cate_desktop::is_pdf_path;
 use cate_protocol::file_rpc::{
-    CreateEntryRequest, FileEntry, FileEntryKind, FileListPage, FilePath, MAX_DIRECTORY_ENTRIES,
-    MoveEntryRequest, RemoveEntryRequest, RenameEntryRequest,
+    CreateEntryRequest, FileEntry, FileEntryKind, FilePath, MoveEntryRequest, RemoveEntryRequest,
+    RenameEntryRequest,
     search::{
         ContentMatch, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Search, SearchMatch, SearchMode,
     },
@@ -90,7 +90,7 @@ fn tree_key_bindings() -> [KeyBinding; 6] {
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct TreeRow {
     parent: FilePath,
-    page: Arc<FileListPage>,
+    page: Arc<ListedDirectory>,
     path: FilePath,
     kind: FileEntryKind,
 }
@@ -190,11 +190,10 @@ fn tree_nav(
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct FilesSnapshot {
     pub directory: FilePath,
-    pub page: Option<Arc<FileListPage>>,
+    pub page: Option<Arc<ListedDirectory>>,
     pub listing_pending: bool,
     pub listing_error: Option<String>,
     pub entry_actions_allowed: bool,
-    pub repository_review_allowed: bool,
     pub entry_error: Option<String>,
     /// The clipboard revision and names another workspace's Copy holds.
     pub paste_file: Option<(u64, Vec<FilePath>)>,
@@ -207,7 +206,7 @@ pub(super) struct FilesSnapshot {
     /// The runtime lists one folder at a time: `directory` is the live,
     /// watched one and `cached` keeps the last page of every other.
     pub expanded: BTreeMap<FilePath, FilePath>,
-    pub cached: BTreeMap<FilePath, Arc<FileListPage>>,
+    pub cached: BTreeMap<FilePath, Arc<ListedDirectory>>,
     /// The workspace folder as text, when the client knows it (legacy
     /// "Copy Path"). Paired workspaces opened by scope have none.
     pub root_path: Option<String>,
@@ -221,7 +220,6 @@ impl Default for FilesSnapshot {
             listing_pending: true,
             listing_error: None,
             entry_actions_allowed: false,
-            repository_review_allowed: false,
             entry_error: None,
             paste_file: None,
             export_pending: false,
@@ -237,7 +235,11 @@ impl Default for FilesSnapshot {
 }
 
 impl FilesSnapshot {
-    pub(super) fn observes_entry_page(&self, parent: &FilePath, page: &Arc<FileListPage>) -> bool {
+    pub(super) fn observes_entry_page(
+        &self,
+        parent: &FilePath,
+        page: &Arc<ListedDirectory>,
+    ) -> bool {
         self.entry_actions_allowed
             && !self.listing_pending
             && &self.directory == parent
@@ -250,7 +252,7 @@ impl FilesSnapshot {
 
     /// The entries shown under `folder`: the live page while it is listed,
     /// otherwise the last page Cate saw.
-    pub(super) fn folder_page(&self, folder: &FilePath) -> Option<&Arc<FileListPage>> {
+    pub(super) fn folder_page(&self, folder: &FilePath) -> Option<&Arc<ListedDirectory>> {
         self.page
             .as_ref()
             .filter(|_| &self.directory == folder)
@@ -292,7 +294,7 @@ impl FilesSnapshot {
             let Some(page) = snapshot.folder_page(folder) else {
                 return;
             };
-            for entry in page.entries.iter().take(MAX_DIRECTORY_ENTRIES) {
+            for entry in page.entries.iter() {
                 let Some(path) = folder.join_name(&entry.name) else {
                     continue;
                 };
@@ -386,55 +388,47 @@ pub(super) enum FilesAction {
     CreateEntry {
         kind: CreateKind,
         request: CreateEntryRequest,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
     },
     RenameEntry {
         kind: FileEntryKind,
         request: RenameEntryRequest,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
     },
     MoveEntry {
         kind: FileEntryKind,
         request: MoveEntryRequest,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
     },
     RemoveEntry {
         kind: FileEntryKind,
         request: RemoveEntryRequest,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
     },
     CopyFiles {
         parent: FilePath,
         names: Vec<FilePath>,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
     },
     PasteFile {
         parent: FilePath,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
         revision: u64,
     },
     ImportDropped {
         parent: FilePath,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
         paths: Vec<PathBuf>,
-    },
-    NextPage {
-        listing: u64,
-        page: u64,
     },
     Search(Search),
     CancelSearch,
     OpenFile(FilePath),
-    ReviewFile {
-        page: Arc<FileListPage>,
-        path: FilePath,
-    },
     OpenListedPdf {
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
         path: FilePath,
     },
     PreviewListedPdf {
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
         path: FilePath,
     },
     OpenSearchMatch {
@@ -591,6 +585,16 @@ fn canvas_files(menu: &RowMenu) -> Option<Vec<FilePath>> {
     .flatten()
 }
 
+/// The folder a row menu's Paste copies into (legacy `FileTreeNode`): the
+/// folder itself, or a file's folder.
+fn paste_folder(menu: &RowMenu) -> Option<FilePath> {
+    match menu.kind {
+        FileEntryKind::Directory => menu.parent.join_name(&menu.name),
+        FileEntryKind::File => Some(menu.parent.clone()),
+        _ => None,
+    }
+}
+
 /// Delete removes files and folders, and unlinks a symlink without following it.
 fn removable(kind: FileEntryKind) -> bool {
     matches!(
@@ -645,7 +649,7 @@ struct EntryQueue {
     /// Each entry with the folder it moves into; none deletes it.
     entries: VecDeque<(EntryTarget, Option<FilePath>)>,
     /// The page the last action was bound to.
-    used: Option<Arc<FileListPage>>,
+    used: Option<Arc<ListedDirectory>>,
     /// The folder last asked to be listed live.
     focused: Option<FilePath>,
 }
@@ -653,7 +657,7 @@ struct EntryQueue {
 #[derive(Debug, PartialEq, Eq)]
 enum QueueStep {
     Focus(FilePath),
-    Run(EntryTarget, Option<FilePath>, Arc<FileListPage>),
+    Run(EntryTarget, Option<FilePath>, Arc<ListedDirectory>),
 }
 
 impl EntryQueue {
@@ -755,11 +759,9 @@ struct RowMenu {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum RowMenuItem {
     OpenOnCanvas,
-    Rename,
-    Move,
     Copy,
-    Review,
-    PreviewPdf,
+    Paste,
+    Rename,
     CopyPath,
     CopyRelativePath,
     CopyName,
@@ -775,11 +777,9 @@ impl RowMenuItem {
     fn label(self) -> &'static str {
         match self {
             Self::OpenOnCanvas => "Open on Canvas",
-            Self::Rename => "Rename…",
-            Self::Move => "Move…",
             Self::Copy => "Copy",
-            Self::Review => "Review Changes",
-            Self::PreviewPdf => "Preview PDF",
+            Self::Paste => "Paste",
+            Self::Rename => "Rename…",
             Self::CopyPath => "Copy Path",
             Self::CopyRelativePath => "Copy Relative Path",
             Self::CopyName => "Copy Name",
@@ -827,7 +827,6 @@ fn absolute_path(root: &str, relative: &str) -> String {
 enum EntryPromptAction {
     Create(CreateKind),
     Rename { name: FilePath, kind: FileEntryKind },
-    Move { name: FilePath, kind: FileEntryKind },
 }
 
 impl EntryPromptAction {
@@ -835,14 +834,14 @@ impl EntryPromptAction {
         &self,
         snapshot: &FilesSnapshot,
         parent: &FilePath,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
     ) -> bool {
         if !snapshot.observes_entry_page(parent, page) {
             return false;
         }
         match self {
             Self::Create(_) => true,
-            Self::Rename { name, kind } | Self::Move { name, kind } => {
+            Self::Rename { name, kind } => {
                 matches!(kind, FileEntryKind::File | FileEntryKind::Directory)
                     && page
                         .entries
@@ -856,7 +855,7 @@ impl EntryPromptAction {
 struct EntryPrompt {
     action: EntryPromptAction,
     parent: FilePath,
-    page: Arc<FileListPage>,
+    page: Arc<ListedDirectory>,
     name: Entity<InputState>,
     _events: Subscription,
     error: Option<String>,
@@ -998,7 +997,7 @@ impl FilesPane {
             entry.kind == FileEntryKind::File && parent.join_name(&entry.name) == Some(path.clone())
         });
         if listed {
-            (self.on_action)(FilesAction::OpenListedPdf { page, path });
+            (self.on_action)(self.open_pdf(page, path));
         }
     }
 
@@ -1006,7 +1005,7 @@ impl FilesPane {
         &mut self,
         action: EntryPromptAction,
         parent: FilePath,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1030,7 +1029,6 @@ impl FilesPane {
                 "New name".into(),
                 editable_entry_name(name).unwrap_or_default(),
             ),
-            EntryPromptAction::Move { .. } => ("Destination folder".into(), String::new()),
         };
         let name = cx.new(|cx| {
             InputState::new(window, cx)
@@ -1091,15 +1089,6 @@ impl FilesPane {
                     }
                 })
             }
-            EntryPromptAction::Move { name, kind } => {
-                move_entry_request(&prompt.parent, name, input).map(|request| {
-                    FilesAction::MoveEntry {
-                        kind: *kind,
-                        request,
-                        page: Arc::clone(&prompt.page),
-                    }
-                })
-            }
         };
         match action {
             Ok(action) => {
@@ -1129,13 +1118,6 @@ impl FilesPane {
                 "Rename".into(),
                 "Cancel Rename".into(),
                 Some(format!("Rename {}", file_path_label(name))),
-            ),
-            EntryPromptAction::Move { name, .. } => (
-                "move",
-                "Destination folder relative to workspace".into(),
-                "Move".into(),
-                "Cancel Move".into(),
-                Some(format!("Move {}", file_path_label(name))),
             ),
         };
         div()
@@ -1230,7 +1212,7 @@ impl FilesPane {
     fn import_drop(
         &self,
         parent: &FilePath,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
         destination: &FilePath,
         drop: &ExternalPaths,
     ) {
@@ -1410,39 +1392,6 @@ impl FilesPane {
             .flex()
             .items_center()
             .gap_1()
-            .when_some(
-                self.snapshot.paste_file.as_ref().zip(live_page.as_ref()),
-                |bar, ((revision, names), page)| {
-                    let parent = directory.clone();
-                    let page = Arc::clone(page);
-                    let revision = *revision;
-                    let (label, accessible) = match names.as_slice() {
-                        [name] => (
-                            "Paste File".into(),
-                            format!("Paste {}", file_path_label(name)),
-                        ),
-                        names => (
-                            format!("Paste {} Files", names.len()),
-                            format!("Paste {} files", names.len()),
-                        ),
-                    };
-                    bar.child(
-                        Button::new("workspace-files-paste")
-                            .ghost()
-                            .small()
-                            .label(label)
-                            .accessibility_label(accessible)
-                            .on_click(cx.listener(move |view, _, _, _| {
-                                (view.on_action)(FilesAction::PasteFile {
-                                    parent: parent.clone(),
-                                    page: Arc::clone(&page),
-                                    revision,
-                                });
-                            })),
-                    )
-                },
-            )
-            .children(self.pager(cx))
             .child(div().flex_1())
             .child(
                 design::icon_button("workspace-files-refresh", Glyph::RotateCw, "Refresh")
@@ -1465,30 +1414,6 @@ impl FilesPane {
             .children(self.status(cx))
             .child(listing)
             .child(bar)
-    }
-
-    /// The runtime lists a large folder a page at a time: Next Page loads
-    /// the live folder's next page.
-    fn pager(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let live_page =
-            self.snapshot.page.as_ref().filter(|page| {
-                !page.complete && self.snapshot.is_expanded(&self.snapshot.directory)
-            })?;
-        let (listing, number) = (live_page.listing, live_page.page);
-        Some(
-            Button::new(format!("workspace-files-next-page-{listing}-{number}"))
-                .ghost()
-                .small()
-                .label("Next Page")
-                .disabled(self.snapshot.listing_pending)
-                .on_click(cx.listener(move |view, _, _, _| {
-                    (view.on_action)(FilesAction::NextPage {
-                        listing,
-                        page: number,
-                    });
-                }))
-                .into_any_element(),
-        )
     }
 
     /// The rows of `folder` and, below each expanded folder, its own rows.
@@ -1518,7 +1443,7 @@ impl FilesPane {
             }
             return;
         };
-        for entry in page.entries.iter().take(MAX_DIRECTORY_ENTRIES) {
+        for entry in page.entries.iter() {
             rows.push((
                 folder.join_name(&entry.name),
                 self.entry(folder, &page, entry, depth, cx),
@@ -1531,12 +1456,27 @@ impl FilesPane {
                 self.tree_rows(&path, depth + 1, rows, cx);
             }
         }
+        // The runtime lists a folder up to its page limit; say what is left out.
+        if !page.complete {
+            rows.push((
+                None,
+                div()
+                    .pl(indent(depth))
+                    .h(design::ui_px(ROW_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(format!("Showing the first {} entries", page.entries.len()))
+                    .into_any_element(),
+            ));
+        }
     }
 
     fn entry(
         &self,
         parent: &FilePath,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
         entry: &FileEntry,
         depth: usize,
         cx: &Context<Self>,
@@ -1582,9 +1522,10 @@ impl FilesPane {
         };
         let kind = entry.kind;
         let live = self.snapshot.observes_entry_page(parent, page);
-        let external =
-            kind == FileEntryKind::File && super::file_export::extension(&path).is_some();
         let pdf = kind == FileEntryKind::File && is_pdf_path(&path);
+        let external = kind == FileEntryKind::File
+            && super::file_export::extension(&path).is_some()
+            && !(pdf && self.snapshot.shows_listed_pdf_preview());
         let selected = match &self.cursor {
             Some(cursor) => cursor == &path,
             None => kind == FileEntryKind::Directory && path == self.snapshot.directory,
@@ -1742,7 +1683,7 @@ impl FilesPane {
     fn activate(
         &mut self,
         parent: FilePath,
-        page: Arc<FileListPage>,
+        page: Arc<ListedDirectory>,
         path: FilePath,
         kind: FileEntryKind,
     ) {
@@ -1753,7 +1694,7 @@ impl FilesPane {
             }
             FileEntryKind::Directory => FilesAction::Expand(path),
             _ if pdf && self.snapshot.observes_entry_page(&parent, &page) => {
-                FilesAction::OpenListedPdf { page, path }
+                self.open_pdf(page, path)
             }
             _ if pdf => {
                 // A PDF opens from its live listing: list its folder first.
@@ -1763,6 +1704,16 @@ impl FilesPane {
             _ => FilesAction::OpenFile(path),
         };
         (self.on_action)(action);
+    }
+
+    /// Like legacy's editor, a listed PDF opens in the PDF preview; without
+    /// the browser host it opens a local copy in the default app.
+    fn open_pdf(&self, page: Arc<ListedDirectory>, path: FilePath) -> FilesAction {
+        if self.snapshot.shows_listed_pdf_preview() {
+            FilesAction::PreviewListedPdf { page, path }
+        } else {
+            FilesAction::OpenListedPdf { page, path }
+        }
     }
 
     fn navigate(&mut self, key: TreeKey, cx: &mut Context<Self>) {
@@ -1941,7 +1892,7 @@ impl FilesPane {
     }
 
     /// The live page the open menu's row is listed on, if it is settled.
-    fn menu_page(&self, menu: &RowMenu) -> Option<Arc<FileListPage>> {
+    fn menu_page(&self, menu: &RowMenu) -> Option<Arc<ListedDirectory>> {
         self.live_entry_page(&menu.parent, &menu.name, menu.kind)
     }
 
@@ -1951,7 +1902,7 @@ impl FilesPane {
         parent: &FilePath,
         name: &FilePath,
         kind: FileEntryKind,
-    ) -> Option<Arc<FileListPage>> {
+    ) -> Option<Arc<ListedDirectory>> {
         self.snapshot
             .page
             .as_ref()
@@ -2107,23 +2058,14 @@ impl FilesPane {
         if self.open_on_canvas.is_some() && canvas_files(menu).is_some() {
             items.push(RowMenuItem::OpenOnCanvas);
         }
-        if matches!(menu.kind, FileEntryKind::File | FileEntryKind::Directory) {
-            items.extend([RowMenuItem::Rename, RowMenuItem::Move]);
-        }
         if copy_names(menu).is_some() {
             items.push(RowMenuItem::Copy);
         }
-        if menu.kind == FileEntryKind::File {
-            if self.snapshot.repository_review_allowed {
-                items.push(RowMenuItem::Review);
-            }
-            let pdf = menu
-                .parent
-                .join_name(&menu.name)
-                .is_some_and(|path| is_pdf_path(&path));
-            if pdf && self.snapshot.shows_listed_pdf_preview() {
-                items.push(RowMenuItem::PreviewPdf);
-            }
+        if self.snapshot.paste_file.is_some() && paste_folder(menu).is_some() {
+            items.push(RowMenuItem::Paste);
+        }
+        if matches!(menu.kind, FileEntryKind::File | FileEntryKind::Directory) {
+            items.push(RowMenuItem::Rename);
         }
         let root = self.snapshot.root_path.as_deref();
         for item in [
@@ -2149,8 +2091,7 @@ impl FilesPane {
         if !self.menu_items(&menu).contains(&item) {
             return;
         }
-        let (Some(page), Some(path)) = (self.menu_page(&menu), menu.parent.join_name(&menu.name))
-        else {
+        let Some(page) = self.menu_page(&menu) else {
             return;
         };
         if let Some(text) = clipboard_text(
@@ -2164,6 +2105,7 @@ impl FilesPane {
         }
         let copy = copy_names(&menu);
         let canvas = canvas_files(&menu);
+        let paste = paste_folder(&menu);
         let RowMenu {
             parent,
             name,
@@ -2182,10 +2124,6 @@ impl FilesPane {
                 let action = EntryPromptAction::Rename { name, kind };
                 return self.begin_entry_prompt(action, parent, page, window, cx);
             }
-            RowMenuItem::Move => {
-                let action = EntryPromptAction::Move { name, kind };
-                return self.begin_entry_prompt(action, parent, page, window, cx);
-            }
             RowMenuItem::Copy => {
                 let Some(names) = copy else {
                     return;
@@ -2196,8 +2134,16 @@ impl FilesPane {
                     page,
                 }
             }
-            RowMenuItem::Review => FilesAction::ReviewFile { page, path },
-            RowMenuItem::PreviewPdf => FilesAction::PreviewListedPdf { page, path },
+            RowMenuItem::Paste => {
+                let (Some((revision, _)), Some(parent)) = (&self.snapshot.paste_file, paste) else {
+                    return;
+                };
+                FilesAction::PasteFile {
+                    parent,
+                    page,
+                    revision: *revision,
+                }
+            }
             RowMenuItem::Delete => return self.begin_delete(targets, cx),
             _ => return,
         };
@@ -2220,7 +2166,7 @@ impl FilesPane {
     }
 
     /// The live root page, if it is settled.
-    fn root_page(&self) -> Option<Arc<FileListPage>> {
+    fn root_page(&self) -> Option<Arc<ListedDirectory>> {
         let directory = &self.snapshot.directory;
         self.snapshot
             .page
@@ -2236,6 +2182,9 @@ impl FilesPane {
         }
         if self.open_terminal.is_some() {
             items.push(RowMenuItem::OpenTerminal);
+        }
+        if self.snapshot.paste_file.is_some() && self.root_page().is_some() {
+            items.push(RowMenuItem::Paste);
         }
         items.push(RowMenuItem::FindInFolder);
         if self.snapshot.root_path.is_some() {
@@ -2260,6 +2209,18 @@ impl FilesPane {
                 return;
             }
             RowMenuItem::FindInFolder => return self.focus_search(cx),
+            RowMenuItem::Paste => {
+                if let (Some((revision, _)), Some(page)) =
+                    (&self.snapshot.paste_file, self.root_page())
+                {
+                    (self.on_action)(FilesAction::PasteFile {
+                        parent: self.snapshot.directory.clone(),
+                        page,
+                        revision: *revision,
+                    });
+                }
+                return;
+            }
             RowMenuItem::CopyPath => {
                 if let Some(root) = &self.snapshot.root_path {
                     cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
@@ -2411,14 +2372,6 @@ impl FilesPane {
                     .flex_col()
                     .items_start()
                     .child(div().w_full().text_ellipsis_middle().child(label))
-                    .when(external, |row| {
-                        row.child(
-                            div()
-                                .text_sm()
-                                .text_color(muted)
-                                .child("Open in Default App"),
-                        )
-                    })
                     .when_some(result.content.as_ref(), |row, content| {
                         row.child(
                             div()
@@ -2629,8 +2582,6 @@ impl FilesPane {
             .or(search.error.as_ref())
         {
             Some(error.as_str())
-        } else if self.snapshot.export_pending {
-            Some("Preparing a local copy…")
         } else if search.pending {
             Some("Searching…")
         } else if search.truncated {
@@ -2852,36 +2803,6 @@ fn rename_entry_request(
     };
     if request.paths().is_none() {
         return Err("This name is not valid for the current path".into());
-    }
-    Ok(request)
-}
-
-fn move_entry_request(
-    parent: &FilePath,
-    name: &FilePath,
-    destination: String,
-) -> Result<MoveEntryRequest, String> {
-    if destination != "."
-        && destination
-            .split('/')
-            .any(|part| matches!(part, "" | "." | "..") || part.chars().any(char::is_control))
-    {
-        return Err("Enter a workspace folder path, or . for the workspace root".into());
-    }
-    let destination = FilePath::Utf8(destination);
-    let request = MoveEntryRequest {
-        source: CreateEntryRequest {
-            parent: parent.clone(),
-            name: name.clone(),
-        },
-        destination: CreateEntryRequest {
-            parent: destination,
-            name: name.clone(),
-        },
-        observed: None,
-    };
-    if request.paths().is_none() {
-        return Err("Choose a different workspace folder".into());
     }
     Ok(request)
 }
@@ -3212,38 +3133,6 @@ mod tests {
     }
 
     #[test]
-    fn move_keeps_native_entry_name_and_requires_a_relative_destination_folder() {
-        let parent = FilePath::UnixBytes(b"from".to_vec());
-        let name = FilePath::UnixBytes(b"note-\xff".to_vec());
-        let request = move_entry_request(&parent, &name, "other/folder".into()).unwrap();
-        assert_eq!(
-            request.paths().unwrap(),
-            (
-                FilePath::UnixBytes(b"from/note-\xff".to_vec()),
-                FilePath::UnixBytes(b"other/folder/note-\xff".to_vec()),
-            )
-        );
-        assert_eq!(
-            move_entry_request(&parent, &name, ".".into())
-                .unwrap()
-                .paths()
-                .unwrap()
-                .1,
-            name,
-        );
-        for invalid in [
-            "",
-            "/absolute",
-            "from",
-            "../escape",
-            "other//folder",
-            "other/./folder",
-        ] {
-            assert!(move_entry_request(&parent, &name, invalid.into()).is_err());
-        }
-    }
-
-    #[test]
     fn rename_prompt_requires_the_original_page_browsed_parent_and_live_entry_kind() {
         let parent = FilePath::Utf8("folder".into());
         let name = FilePath::Utf8("note.txt".into());
@@ -3251,7 +3140,7 @@ mod tests {
             name: name.clone(),
             kind: FileEntryKind::File,
         };
-        let page = Arc::new(FileListPage {
+        let page = Arc::new(ListedDirectory {
             listing: 1,
             page: 1,
             entries: vec![FileEntry {
@@ -3290,7 +3179,7 @@ mod tests {
         let a = FilePath::Utf8("a".into());
         let ab = FilePath::Utf8("a/b".into());
         let page = |listing, name: &str, kind| {
-            Arc::new(FileListPage {
+            Arc::new(ListedDirectory {
                 listing,
                 page: 1,
                 entries: vec![FileEntry {
@@ -3337,7 +3226,7 @@ mod tests {
     fn keyboard_navigation_follows_the_visible_tree_like_legacy() {
         let utf8 = |text: &str| FilePath::Utf8(text.into());
         let page = |listing, entries: &[(&str, FileEntryKind)]| {
-            Arc::new(FileListPage {
+            Arc::new(ListedDirectory {
                 listing,
                 page: 1,
                 entries: entries
@@ -3395,8 +3284,8 @@ mod tests {
         assert_eq!(tree_nav(TreeKey::Next, &[], None, expanded), None);
     }
 
-    fn listed(listing: u64, entries: &[(&str, FileEntryKind)]) -> Arc<FileListPage> {
-        Arc::new(FileListPage {
+    fn listed(listing: u64, entries: &[(&str, FileEntryKind)]) -> Arc<ListedDirectory> {
+        Arc::new(ListedDirectory {
             listing,
             page: 1,
             entries: entries

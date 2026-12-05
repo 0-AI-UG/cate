@@ -1075,58 +1075,22 @@ fn actual_engine_client_browses_native_pages_with_file_document_presence_and_rec
         client
             .open_directory(cate_desktop::FilesView::new(1), folder.clone())
             .unwrap();
-        let mut names = BTreeSet::new();
-        let mut pages = 0;
-        loop {
-            let page = loop {
-                if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
-                    break page;
-                }
-                client.step().await.unwrap();
-            };
-            pages += 1;
-            for entry in page.page.entries {
-                assert!(names.insert(entry.name));
-            }
-            if page.page.complete {
-                break;
-            }
-            assert!(
-                client
-                    .next_directory_page(cate_desktop::FilesView::new(1))
-                    .unwrap()
-            );
-        }
-        assert_eq!(pages, 3);
-        assert_eq!(names.len(), 325);
-        assert!(
-            !client
-                .next_directory_page(cate_desktop::FilesView::new(1))
-                .unwrap()
-        );
-        client
-            .open_directory(cate_desktop::FilesView::new(1), folder.clone())
-            .unwrap();
+        // The folder's three runtime pages arrive as one listing.
         let page = loop {
             if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                 break page;
             }
             client.step().await.unwrap();
         };
-        assert!(!page.page.complete);
-        std::fs::write(workspace.join("folder/new"), []).unwrap();
-        client
-            .next_directory_page(cate_desktop::FilesView::new(1))
-            .unwrap();
-        let failure = loop {
-            if let Some(failure) = client.take_directory_failure(cate_desktop::FilesView::new(1)) {
-                break failure;
-            }
-            client.step().await.unwrap();
-        };
-        assert!(
-            matches!(failure.reason,DirectoryFailureReason::Remote(ref error)if error.code==cate_protocol::RpcErrorCode::Conflict)
-        );
+        assert!(page.page.complete);
+        assert_eq!(page.page.page, 3);
+        let names: BTreeSet<_> = page
+            .page
+            .entries
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names.len(), 325);
         assert!(
             client
                 .take_directory_page(cate_desktop::FilesView::new(1))

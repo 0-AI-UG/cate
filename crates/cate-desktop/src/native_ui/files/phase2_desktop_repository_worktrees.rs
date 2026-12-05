@@ -126,7 +126,7 @@ async fn files_sidebar_replaces_its_listing_when_mounted_in_a_linked_checkout() 
 
     let primary = FilePath::UnixBytes(b"primary-only.ts".to_vec());
     let linked_only = FilePath::UnixBytes(b"linked-only.ts".to_vec());
-    let has_file = |page: &cate_protocol::file_rpc::FileListPage, path: &FilePath| {
+    let has_file = |page: &cate_client::ListedDirectory, path: &FilePath| {
         page.entries.iter().any(|entry| &entry.name == path)
     };
     let initial = advance(&mut files, &mut client, |view| {

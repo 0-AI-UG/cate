@@ -40,6 +40,15 @@ fn page(listing: u64, number: u64, complete: bool) -> FileListPage {
         complete,
     }
 }
+fn named_page(listing: u64, number: u64, name: &str, complete: bool) -> FileListPage {
+    FileListPage {
+        entries: vec![FileEntry {
+            name: path(name),
+            kind: FileEntryKind::File,
+        }],
+        ..page(listing, number, complete)
+    }
+}
 fn reply(id: u64, value: impl serde::Serialize) -> Message {
     Message::Response {
         id,
@@ -171,7 +180,7 @@ fn completed_directory_watch_coalesces_changes_and_ignores_retired_polls() {
 }
 
 #[test]
-fn capacity_refusal_pauses_only_the_exact_watch_and_keeps_directory_pagination() {
+fn capacity_refusal_pauses_only_the_exact_watch() {
     let mut core = DirectoryConnection::default();
     let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
@@ -179,7 +188,7 @@ fn capacity_refusal_pauses_only_the_exact_watch_and_keeps_directory_pagination()
     let listing = core.open(&mut ids, path("folder")).unwrap();
     let (first, params) = request(&mut core, rpc::LIST);
     let wire_listing = params["listing"].as_u64().unwrap();
-    core.receive(attachment, reply(first, page(wire_listing, 1, false)))
+    core.receive(attachment, reply(first, page(wire_listing, 1, true)))
         .unwrap();
     assert_eq!(core.take_page().unwrap().listing, listing);
     let (watch, _) = request(&mut core, rpc::WATCH_LISTING);
@@ -187,16 +196,7 @@ fn capacity_refusal_pauses_only_the_exact_watch_and_keeps_directory_pagination()
         .unwrap();
     let retry = core.watch_retry().unwrap();
     assert!(core.take_failure().is_none());
-    assert_eq!(core.state(), DirectoryState::Ready { complete: false });
-    assert!(core.take_requests().unwrap().is_empty());
-
-    assert!(core.next_page().unwrap());
-    let (second, params) = request(&mut core, rpc::LIST);
-    assert_eq!(params["listing"], wire_listing);
-    assert_eq!(params["after"], 1);
-    core.receive(attachment, reply(second, page(wire_listing, 2, true)))
-        .unwrap();
-    assert_eq!(core.take_page().unwrap().page.page, 2);
+    assert_eq!(core.state(), DirectoryState::Ready { complete: true });
     assert!(core.take_requests().unwrap().is_empty());
 
     core.retry_watch(retry);
@@ -221,73 +221,96 @@ fn capacity_refusal_pauses_only_the_exact_watch_and_keeps_directory_pagination()
 }
 
 #[test]
-fn partial_directory_invalidates_in_flight_and_buffered_pages_before_refresh() {
-    for page_arrived_first in [false, true] {
-        let mut core = DirectoryConnection::default();
-        let mut ids = DirectoryListingIds::default();
-        let attachment = core.attach().unwrap();
-        core.set_watch_enabled(true);
-        let listing = core.open(&mut ids, path("folder")).unwrap();
-        let (first, params) = request(&mut core, rpc::LIST);
-        let wire_listing = params["listing"].as_u64().unwrap();
-        core.receive(attachment, reply(first, page(wire_listing, 1, false)))
-            .unwrap();
-        assert!(core.take_requests().unwrap().is_empty());
-        core.take_page().unwrap();
-        let (watch, params) = request(&mut core, rpc::WATCH_LISTING);
-        assert_eq!(params["listing"], wire_listing);
-
-        assert!(core.next_page().unwrap());
-        let (next, params) = request(&mut core, rpc::LIST);
-        assert_eq!(params["after"], 1);
-        if page_arrived_first {
-            core.receive(attachment, reply(next, page(wire_listing, 2, false)))
-                .unwrap();
-        }
-        core.receive(
-            attachment,
-            reply(watch, rpc::FileListingNotice { changed: true }),
-        )
-        .unwrap();
-        assert_eq!(core.invalidated_listing(), Some(listing));
-        assert!(core.take_page().is_none());
-        assert_eq!(core.next_page(), Err(Issue::Busy));
-        let effects = core.take_requests().unwrap();
-        if page_arrived_first {
-            assert!(effects.is_empty());
-        } else {
-            assert_eq!(effects.len(), 1);
-            assert!(matches!(effects[0].message, Message::Cancel { id } if id == next));
-            core.receive(attachment, reply(next, page(wire_listing, 2, false)))
-                .unwrap();
-            assert!(core.take_page().is_none());
-        }
-
-        let fresh = core.open(&mut ids, path("folder")).unwrap();
-        assert_ne!(fresh, listing);
-        let (close, params) = request(&mut core, rpc::CLOSE_LISTING);
-        assert_eq!(params["listing"], wire_listing);
-        core.receive(attachment, reply(close, true)).unwrap();
-        let (id, params) = request(&mut core, rpc::LIST);
-        let fresh_wire = params["listing"].as_u64().unwrap();
-        assert!(fresh_wire > wire_listing);
-        assert!(params["after"].is_null());
-        core.receive(attachment, reply(id, page(fresh_wire, 1, false)))
-            .unwrap();
-        assert_eq!(core.take_page().unwrap().listing, fresh);
-    }
-}
-
-#[test]
-fn partial_directory_retries_expired_watches_and_recovers_page_contention() {
+fn a_listing_asks_every_page_before_watching_and_hands_over_the_whole_folder() {
     let mut core = DirectoryConnection::default();
     let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
     core.set_watch_enabled(true);
-    let listing = core.open(&mut ids, path(".")).unwrap();
+    let listing = core.open(&mut ids, path("folder")).unwrap();
     let (first, params) = request(&mut core, rpc::LIST);
     let wire_listing = params["listing"].as_u64().unwrap();
-    core.receive(attachment, reply(first, page(wire_listing, 1, false)))
+    core.receive(
+        attachment,
+        reply(first, named_page(wire_listing, 1, "a", false)),
+    )
+    .unwrap();
+    assert!(core.take_page().is_none(), "half a folder is not shown");
+    assert_eq!(core.state(), DirectoryState::Loading);
+    // The next page goes out at once; no watch runs while the folder lists.
+    let (second, params) = request(&mut core, rpc::LIST);
+    assert_eq!(params["listing"], wire_listing);
+    assert_eq!(params["after"], 1);
+    core.receive(
+        attachment,
+        reply(second, named_page(wire_listing, 2, "b", true)),
+    )
+    .unwrap();
+    assert_eq!(core.state(), DirectoryState::Ready { complete: true });
+    let shown = core.take_page().unwrap();
+    assert_eq!(shown.listing, listing);
+    assert_eq!(shown.page.listing, wire_listing);
+    assert_eq!(shown.page.page, 2);
+    assert!(shown.page.complete);
+    assert_eq!(
+        shown
+            .page
+            .entries
+            .iter()
+            .map(|entry| &entry.name)
+            .collect::<Vec<_>>(),
+        [&path("a"), &path("b")]
+    );
+    let (watch, params) = request(&mut core, rpc::WATCH_LISTING);
+    assert_eq!(params["listing"], wire_listing);
+    core.receive(
+        attachment,
+        reply(watch, rpc::FileListingNotice { changed: true }),
+    )
+    .unwrap();
+    assert_eq!(core.invalidated_listing(), Some(listing));
+}
+
+#[test]
+fn a_folder_past_the_page_limit_stops_there_and_shows_as_incomplete() {
+    let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
+    let attachment = core.attach().unwrap();
+    core.open(&mut ids, path(".")).unwrap();
+    let mut wire_listing = 0;
+    for number in 1..=rpc::MAX_DIRECTORY_PAGES {
+        let (id, params) = request(&mut core, rpc::LIST);
+        wire_listing = params["listing"].as_u64().unwrap();
+        core.receive(
+            attachment,
+            reply(
+                id,
+                named_page(wire_listing, number, &format!("entry-{number}"), false),
+            ),
+        )
+        .unwrap();
+    }
+    assert!(
+        core.take_requests().unwrap().is_empty(),
+        "no page past the limit"
+    );
+    assert_eq!(core.state(), DirectoryState::Ready { complete: false });
+    let shown = core.take_page().unwrap().page;
+    assert_eq!(shown.listing, wire_listing);
+    assert_eq!(shown.page, rpc::MAX_DIRECTORY_PAGES);
+    assert!(!shown.complete);
+    assert_eq!(shown.entries.len(), rpc::MAX_DIRECTORY_PAGES as usize);
+}
+
+#[test]
+fn directory_watches_retry_after_expiry_and_contention() {
+    let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
+    let attachment = core.attach().unwrap();
+    core.set_watch_enabled(true);
+    core.open(&mut ids, path(".")).unwrap();
+    let (first, params) = request(&mut core, rpc::LIST);
+    let wire_listing = params["listing"].as_u64().unwrap();
+    core.receive(attachment, reply(first, page(wire_listing, 1, true)))
         .unwrap();
     core.take_page().unwrap();
     let (expired, _) = request(&mut core, rpc::WATCH_LISTING);
@@ -314,8 +337,22 @@ fn partial_directory_retries_expired_watches_and_recovers_page_contention() {
         .unwrap();
     assert_eq!(core.invalidated_listing(), None);
     let (watch, _) = request(&mut core, rpc::WATCH_LISTING);
+    assert!(core.close());
+    let effects = core.take_requests().unwrap();
+    assert!(matches!(effects[0].message, Message::Cancel { id } if id == watch));
+}
 
-    assert!(core.next_page().unwrap());
+#[test]
+fn a_contended_page_retries_and_a_stale_listing_invalidates() {
+    let mut core = DirectoryConnection::default();
+    let mut ids = DirectoryListingIds::default();
+    let attachment = core.attach().unwrap();
+    core.set_watch_enabled(true);
+    let listing = core.open(&mut ids, path(".")).unwrap();
+    let (first, params) = request(&mut core, rpc::LIST);
+    let wire_listing = params["listing"].as_u64().unwrap();
+    core.receive(attachment, reply(first, page(wire_listing, 1, false)))
+        .unwrap();
     let (next, params) = request(&mut core, rpc::LIST);
     core.receive(attachment, remote(next, RpcErrorCode::Conflict))
         .unwrap();
@@ -325,23 +362,17 @@ fn partial_directory_retries_expired_watches_and_recovers_page_contention() {
         .unwrap();
     assert_eq!(core.invalidated_listing(), Some(listing));
     assert!(core.take_failure().is_none());
-    let effects = core.take_requests().unwrap();
-    assert_eq!(effects.len(), 1);
-    assert!(matches!(effects[0].message, Message::Cancel { id } if id == watch));
+    assert!(core.take_page().is_none());
+    assert!(core.take_requests().unwrap().is_empty());
     assert!(core.close());
     let (close, _) = request(&mut core, rpc::CLOSE_LISTING);
-    core.receive(
-        attachment,
-        reply(watch, rpc::FileListingNotice { changed: true }),
-    )
-    .unwrap();
     core.receive(attachment, reply(close, true)).unwrap();
     assert_eq!(core.state(), DirectoryState::Idle);
     assert_eq!(core.invalidated_listing(), None);
 }
 
 #[test]
-fn partial_directory_close_cancels_both_requests_and_ignores_late_replies() {
+fn closing_a_listing_mid_folder_cancels_its_page_and_ignores_late_replies() {
     let mut core = DirectoryConnection::default();
     let mut ids = DirectoryListingIds::default();
     let attachment = core.attach().unwrap();
@@ -351,30 +382,21 @@ fn partial_directory_close_cancels_both_requests_and_ignores_late_replies() {
     let wire_listing = params["listing"].as_u64().unwrap();
     core.receive(attachment, reply(id, page(wire_listing, 1, false)))
         .unwrap();
-    core.take_page().unwrap();
-    let (watch, _) = request(&mut core, rpc::WATCH_LISTING);
-    assert!(core.next_page().unwrap());
     let (next, _) = request(&mut core, rpc::LIST);
     assert!(core.close());
     let effects = core.take_requests().unwrap();
-    assert_eq!(effects.len(), 3);
-    assert!(matches!(effects[0].message, Message::Cancel { id } if id == watch));
-    assert!(matches!(effects[1].message, Message::Cancel { id } if id == next));
+    assert_eq!(effects.len(), 2);
+    assert!(matches!(effects[0].message, Message::Cancel { id } if id == next));
     let Message::Request {
         id: close,
         ref method,
         ..
-    } = effects[2].message
+    } = effects[1].message
     else {
         panic!("listing close expected");
     };
     assert_eq!(method, rpc::CLOSE_LISTING);
-    core.receive(
-        attachment,
-        reply(watch, rpc::FileListingNotice { changed: true }),
-    )
-    .unwrap();
-    core.receive(attachment, reply(next, page(wire_listing, 2, false)))
+    core.receive(attachment, reply(next, page(wire_listing, 2, true)))
         .unwrap();
     core.receive(attachment, reply(close, true)).unwrap();
     assert!(core.take_page().is_none());
@@ -382,17 +404,16 @@ fn partial_directory_close_cancels_both_requests_and_ignores_late_replies() {
     assert_eq!(core.state(), DirectoryState::Idle);
 }
 #[test]
-fn directory_pages_require_consumption_and_explicit_demand_without_accumulating_a_directory() {
+fn a_listed_folder_is_handed_over_once_and_closes() {
     let mut core = DirectoryConnection::default();
     let mut ids = DirectoryListingIds::default();
     assert_eq!(core.open(&mut ids, path(".")), Err(Issue::NotConnected));
     let attachment = core.attach().unwrap();
     let listing = core.open(&mut ids, path(".")).unwrap();
     let (id, params) = request(&mut core, rpc::LIST);
-    let wire = page(params["listing"].as_u64().unwrap(), 1, false);
+    let wire = page(params["listing"].as_u64().unwrap(), 1, true);
     core.receive(attachment, reply(id, &wire)).unwrap();
-    assert_eq!(core.state(), DirectoryState::Ready { complete: false });
-    assert_eq!(core.next_page(), Err(Issue::PageNotConsumed));
+    assert_eq!(core.state(), DirectoryState::Ready { complete: true });
     assert!(core.take_requests().unwrap().is_empty());
     let first = core.take_page().unwrap();
     assert_eq!(first.listing, listing);
@@ -401,15 +422,7 @@ fn directory_pages_require_consumption_and_explicit_demand_without_accumulating_
         first.path.join_name(&first.page.entries[0].name),
         Some(FilePath::UnixBytes(b"name".to_vec()))
     );
-    assert!(core.next_page().unwrap());
-    let (id, next) = request(&mut core, rpc::LIST);
-    assert_eq!(next["after"], 1);
-    assert_eq!(next["listing"], params["listing"]);
-    core.receive(attachment, reply(id, page(wire.listing, 2, true)))
-        .unwrap();
-    assert_eq!(core.take_page().unwrap().page.page, 2);
-    assert!(!core.next_page().unwrap());
-    assert!(core.take_requests().unwrap().is_empty());
+    assert!(core.take_page().is_none());
     assert!(core.close());
     let (id, close) = request(&mut core, rpc::CLOSE_LISTING);
     assert_eq!(close["listing"], params["listing"]);

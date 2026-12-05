@@ -1013,7 +1013,7 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
 }
 
 #[test]
-fn native_directory_watch_refreshes_a_partial_cursor_after_an_external_create() {
+fn native_directory_watch_refreshes_a_multi_page_listing_after_an_external_create() {
     use cate_protocol::file_rpc::{FilePath, MAX_DIRECTORY_ENTRIES};
 
     async fn page(client: &mut LocalDocumentSession) -> cate_client::DirectoryPage {
@@ -1048,7 +1048,9 @@ fn native_directory_watch_refreshes_a_partial_cursor_after_an_external_create() 
             .unwrap();
         let first_page = page(&mut client).await;
         assert_eq!(first_page.listing, first);
-        assert!(!first_page.page.complete);
+        assert!(first_page.page.complete);
+        assert_eq!(first_page.page.page, 2);
+        assert_eq!(first_page.page.entries.len(), MAX_DIRECTORY_ENTRIES + 1);
 
         std::fs::write(
             paths.workspace().join("external.txt"),
@@ -1072,24 +1074,16 @@ fn native_directory_watch_refreshes_a_partial_cursor_after_an_external_create() 
             .open_directory(cate_desktop::FilesView::new(1), folder)
             .unwrap();
         let external = FilePath::UnixBytes(b"external.txt".to_vec());
-        loop {
-            let refreshed = page(&mut client).await;
-            assert_eq!(refreshed.listing, second);
-            if refreshed
+        let refreshed = page(&mut client).await;
+        assert_eq!(refreshed.listing, second);
+        assert!(
+            refreshed
                 .page
                 .entries
                 .iter()
-                .any(|entry| entry.name == external)
-            {
-                break;
-            }
-            assert!(
-                client
-                    .next_directory_page(cate_desktop::FilesView::new(1))
-                    .unwrap(),
-                "external file missing"
-            );
-        }
+                .any(|entry| entry.name == external),
+            "external file missing"
+        );
         assert_eq!(
             client
                 .directories(cate_desktop::FilesView::new(1))

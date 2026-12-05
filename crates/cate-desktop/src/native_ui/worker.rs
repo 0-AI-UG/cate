@@ -1871,11 +1871,7 @@ impl Owner {
         let mut canvas_file_open: Option<CanvasFileOpen> = None;
         let mut handoff_proof: Option<FileHandoff> = None;
         // A listed PDF a Files panel asked to preview.
-        let mut pending_pdf: Option<(
-            PanelId,
-            Arc<cate_protocol::file_rpc::FileListPage>,
-            FilePath,
-        )> = None;
+        let mut pending_pdf: Option<(PanelId, Arc<cate_client::ListedDirectory>, FilePath)> = None;
         let mut published_files = FilesScreens::default();
         let mut browser = BrowserSession::default();
         let mut opened_browser_tabs = browser_tabs::BrowserOpenFocus::default();
@@ -3587,11 +3583,6 @@ impl Owner {
                                 workspaces, connection, id, &scope, block,
                             ))
                             .await;
-                        }
-                        FilesIntent::Action(FilesAction::ReviewFile { page, path }) => {
-                            if session.admits_repository_file(client, &page, &path) {
-                                repository.open_focused(path);
-                            }
                         }
                         FilesIntent::Action(FilesAction::CreateEntry {
                             kind,

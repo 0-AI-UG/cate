@@ -103,8 +103,9 @@ in Git history and the sibling checkout.
   verify a signed manifest under a pinned release key.
 - PDF and diagram hosts run under a deny-by-default Seatbelt policy.
   Browser routes deny private addresses and DNS rebinding.
-- Saved Browser passwords live in the Keychain. Only host clients reveal
-  or save them; agents and `cate` never see them.
+- Saved Browser passwords live in the Keychain. Only host clients read
+  or save them; agents and `cate` never see them. The Passwords tab lists
+  origins and usernames and never shows a password, as in Electron.
 - A repository-scoped GitHub credential file is used only for its trusted
   origin.
 
@@ -200,12 +201,16 @@ in Git history and the sibling checkout.
   toggles show the tree and search; Find in Files (Shift-Command-F) opens
   search in a Files panel. Repository's Open File and workspace handoffs
   open the file in a Files panel.
-- Files: watched paged listings, an expandable tree, multi-selection,
-  New File, New Folder, Rename, drag Move, permanent Delete and Copy Path.
+- Files: watched listings that load a folder whole, an expandable tree,
+  multi-selection, New File, New Folder, Rename, drag Move, permanent
+  Delete and Copy Path. Row menus offer Open on Canvas, Copy, Paste,
+  Rename, Copy Path, Copy Relative Path, Copy Name and Delete.
   Linked and adopted worktree files open through their own owners.
-- OS drops of up to 16 files (8 MiB each), Copy N Items and Paste N Files
-  across workspaces, Open on Canvas, and Open in Default App for Office
-  documents and PDFs.
+- OS drops of up to 16 files (8 MiB each), Copy N Items and Paste across
+  workspaces, and Open on Canvas. Clicking a PDF opens the PDF preview.
+  Office documents, and PDFs without the browser host, open a local copy
+  in the default app (Electron renders DOCX in the editor; Rust has no
+  DOCX renderer).
 - Image previews decode PNG, JPEG, static WebP and SVG.
 - Search covers names and content with regex, whole words and include
   globs, and respects ignore rules. Restricted workspaces search names
@@ -277,7 +282,8 @@ in Git history and the sibling checkout.
 
 ### Markdown, images and diagrams
 
-- Split Markdown preview follows unsaved edits, renders local images
+- The Markdown preview takes the source's place, as in Electron (Preview
+  and Source toggle). It follows unsaved edits, renders local images
   (PNG, JPEG, WebP within bounds), keeps long code lines scrollable and
   copies fenced code exactly.
 - Markdown links open workspace files through Files and web links in a
@@ -515,10 +521,10 @@ in Git history and the sibling checkout.
 - A restricted workspace cannot create Files panels (document edits need
   trust); its existing Files panels still open.
 - `cate editor open` does not reveal the line yet.
-- A folder with more entries than one listing page shows Next Page in the
-  Files tree; Electron reads the whole folder. The runtime accepts entry
-  actions only on a listing's latest page, so a pagerless tree needs the
-  runtime to keep every observed page of a listing within a memory bound.
+- A folder lists at most 80 runtime pages (10,240 entries); a larger one
+  shows "Showing the first N entries" where Electron reads the whole
+  folder.
+- Electron's Files row menu also has Open, New File and New Folder.
 - A non-live expanded folder misses external changes.
 - Option-drag copy, drag between workspaces, folder copy in Copy N Items
   and the Editor's tree-only Files options. Legacy Shift-arrow selection

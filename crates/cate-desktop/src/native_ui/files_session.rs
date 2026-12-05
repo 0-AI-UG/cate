@@ -16,7 +16,8 @@ use super::{
 use cate_client::{
     DirectoryAttachment, DirectoryConnection, DirectoryListingId, DirectoryState,
     DocumentConnectionState, EditorCommand, EditorFailure, EditorIssue, EditorResult, EditorValue,
-    FileAttachment, FileConnectionIssue, FileReadId, FileReadResult, TrustState, WorkspaceSearchId,
+    FileAttachment, FileConnectionIssue, FileReadId, FileReadResult, ListedDirectory, TrustState,
+    WorkspaceSearchId,
 };
 use cate_desktop::{
     DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces, DocumentTransportError,
@@ -26,7 +27,7 @@ use cate_model::{EpochId, MAX_BROWSER_VIEWPORT_SIDE, PanelId};
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::{
-        CreateEntryRequest, FileEntryKind, FileHandoff, FileListPage, FilePath, FileSourcePage,
+        CreateEntryRequest, FileEntryKind, FileHandoff, FilePath, FileSourcePage,
         MAX_FILE_READ_BYTES, MoveEntryRequest, RemoveEntryRequest, RenameEntryRequest,
         search::{Search, SearchMatch, SearchMode},
         text as wire,
@@ -395,7 +396,7 @@ impl FilesSession {
     pub fn admit_listed_pdf(
         &self,
         client: &LocalReconnectSession,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
         path: &FilePath,
     ) -> Option<FileSourcePage> {
         let browser = self.browser.as_ref()?;
@@ -408,27 +409,6 @@ impl FilesSession {
             && browser.shows_listed_pdf_preview()
             && matches_pdf_page(browser, page, path))
         .then(|| source_page(page))
-    }
-
-    pub fn admits_repository_file(
-        &self,
-        client: &LocalReconnectSession,
-        page: &Arc<FileListPage>,
-        path: &FilePath,
-    ) -> bool {
-        let Some(browser) = &self.browser else {
-            return false;
-        };
-        client
-            .repository_connection()
-            .is_some_and(|(_, epoch)| Some(&epoch) == self.epoch.as_ref())
-            && self.page_attachment
-                == client
-                    .session()
-                    .directories(self.view)
-                    .and_then(|directories| directories.attachment())
-            && self.allows_transfer(client, &browser.directory, page)
-            && listed_live(browser, path, FileEntryKind::File)
     }
 
     pub fn close(&mut self, client: &mut LocalReconnectSession) -> bool {
@@ -643,7 +623,7 @@ impl FilesSession {
         client: &mut LocalReconnectSession,
         kind: CreateKind,
         request: CreateEntryRequest,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
     ) {
         if !self.allows_entry_edit(client, &request.parent, page) || request.destination().is_none()
         {
@@ -670,7 +650,7 @@ impl FilesSession {
         client: &mut LocalReconnectSession,
         kind: FileEntryKind,
         mut request: RenameEntryRequest,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
     ) {
         if !self.allows_entry_edit(client, &request.parent, page)
             || !relocatable_entry(page, &request.name, kind)
@@ -695,7 +675,7 @@ impl FilesSession {
         client: &mut LocalReconnectSession,
         kind: FileEntryKind,
         mut request: MoveEntryRequest,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
     ) {
         if !self.allows_entry_edit(client, &request.source.parent, page)
             || !relocatable_entry(page, &request.source.name, kind)
@@ -719,7 +699,7 @@ impl FilesSession {
         client: &mut LocalReconnectSession,
         kind: FileEntryKind,
         mut request: RemoveEntryRequest,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
     ) {
         if !self.allows_entry_edit(client, &request.entry.parent, page)
             || !removable_entry(page, &request.entry.name, kind)
@@ -785,7 +765,7 @@ impl FilesSession {
         workspace: &DesktopWorkspace,
         parent: &FilePath,
         names: Vec<FilePath>,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
         clipboard: &mut FileClipboard,
     ) -> Option<usize> {
         if names.is_empty()
@@ -845,11 +825,11 @@ impl FilesSession {
         client: &mut LocalReconnectSession,
         workspace: &DesktopWorkspace,
         parent: FilePath,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
         revision: u64,
         clipboard: &mut FileClipboard,
     ) -> usize {
-        if !self.allows_transfer(client, &parent, page) || clipboard.revision != revision {
+        if !self.allows_transfer_into(client, &parent, page) || clipboard.revision != revision {
             return 0;
         }
         let Some(copied) = clipboard.available_in(workspace, self.epoch.as_ref()) else {
@@ -897,18 +877,10 @@ impl FilesSession {
         &mut self,
         client: &mut LocalReconnectSession,
         parent: FilePath,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
         paths: Vec<PathBuf>,
     ) -> Option<(String, Vec<FilePath>)> {
-        let directory = &self.browser.as_ref()?.directory;
-        if paths.is_empty()
-            || !self.allows_transfer(client, directory, page)
-            || (directory != &parent
-                && !page.entries.iter().any(|entry| {
-                    entry.kind == FileEntryKind::Directory
-                        && directory.join_name(&entry.name).as_ref() == Some(&parent)
-                }))
-        {
+        if paths.is_empty() || !self.allows_transfer_into(client, &parent, page) {
             return None;
         }
         let epoch = self.epoch.clone()?;
@@ -922,11 +894,30 @@ impl FilesSession {
         imported
     }
 
+    /// Copies land in the live folder or a folder listed on its page.
+    fn allows_transfer_into(
+        &self,
+        client: &LocalReconnectSession,
+        parent: &FilePath,
+        page: &Arc<ListedDirectory>,
+    ) -> bool {
+        let Some(browser) = &self.browser else {
+            return false;
+        };
+        let directory = &browser.directory;
+        self.allows_transfer(client, directory, page)
+            && (directory == parent
+                || page.entries.iter().any(|entry| {
+                    entry.kind == FileEntryKind::Directory
+                        && directory.join_name(&entry.name).as_ref() == Some(parent)
+                }))
+    }
+
     fn allows_transfer(
         &self,
         client: &LocalReconnectSession,
         parent: &FilePath,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
     ) -> bool {
         self.allows_entry_edit(client, parent, page) && listing_current(client, self.view)
     }
@@ -935,7 +926,7 @@ impl FilesSession {
         &self,
         client: &LocalReconnectSession,
         parent: &FilePath,
-        page: &Arc<FileListPage>,
+        page: &Arc<ListedDirectory>,
     ) -> bool {
         self.epoch.is_some()
             && connected_epoch(client) == self.epoch.as_ref()
@@ -1006,21 +997,6 @@ impl FilesSession {
                 self.load_directory(client);
             }
             FilesAction::Refresh => self.load_directory(client),
-            FilesAction::NextPage { listing, page }
-                if self.listing.is_some()
-                    && listing_current(client, self.view)
-                    && can_advance(browser, listing, page) =>
-            {
-                match client.next_directory_page(self.view) {
-                    Ok(true) => {
-                        browser.listing_pending = true;
-                        browser.listing_error = None;
-                        self.retire_export(client);
-                    }
-                    Ok(false) => {}
-                    Err(error) => browser.listing_error = Some(error.to_string()),
-                }
-            }
             FilesAction::Search(request)
                 if request.scope.as_ref() == search_scope(&browser.directory) =>
             {
@@ -1310,7 +1286,6 @@ impl FilesSession {
         }
         self.epoch = epoch.cloned();
         let allow_contents = ready && trusted(client);
-        let allow_repository_review = client.repository_connection().is_some();
         if std::mem::take(&mut self.restore_search)
             && let Some((_, request)) = self.saved_search.clone()
         {
@@ -1322,13 +1297,11 @@ impl FilesSession {
             });
             if browser.content_search_allowed != allow_contents
                 || browser.entry_actions_allowed != ready
-                || browser.repository_review_allowed != allow_repository_review
                 || retire_search
             {
                 let browser = Arc::make_mut(browser);
                 browser.content_search_allowed = allow_contents;
                 browser.entry_actions_allowed = ready;
-                browser.repository_review_allowed = allow_repository_review;
                 if retire_search {
                     client.cancel_workspace_search(self.view);
                     self.search = None;
@@ -1658,16 +1631,7 @@ fn connected_epoch(client: &LocalReconnectSession) -> Option<&EpochId> {
         .map(|projection| &projection.confirmed().epoch)
 }
 
-fn can_advance(browser: &FilesSnapshot, listing: u64, page: u64) -> bool {
-    !browser.listing_pending
-        && browser.search.is_none()
-        && browser
-            .page
-            .as_ref()
-            .is_some_and(|shown| !shown.complete && shown.listing == listing && shown.page == page)
-}
-
-fn relocatable_entry(page: &FileListPage, name: &FilePath, kind: FileEntryKind) -> bool {
+fn relocatable_entry(page: &ListedDirectory, name: &FilePath, kind: FileEntryKind) -> bool {
     matches!(kind, FileEntryKind::File | FileEntryKind::Directory)
         && page
             .entries
@@ -1676,7 +1640,7 @@ fn relocatable_entry(page: &FileListPage, name: &FilePath, kind: FileEntryKind) 
 }
 
 /// Delete also unlinks a listed symlink (never its target).
-fn removable_entry(page: &FileListPage, name: &FilePath, kind: FileEntryKind) -> bool {
+fn removable_entry(page: &ListedDirectory, name: &FilePath, kind: FileEntryKind) -> bool {
     kind == FileEntryKind::Symlink
         && page
             .entries
@@ -1743,14 +1707,14 @@ fn next_reveal(browser: &FilesSnapshot, target: &FilePath) -> Option<FilePath> {
     }
 }
 
-fn source_page(page: &FileListPage) -> FileSourcePage {
+fn source_page(page: &ListedDirectory) -> FileSourcePage {
     FileSourcePage {
         listing: page.listing,
         page: page.page,
     }
 }
 
-fn matches_pdf_page(browser: &FilesSnapshot, page: &Arc<FileListPage>, path: &FilePath) -> bool {
+fn matches_pdf_page(browser: &FilesSnapshot, page: &Arc<ListedDirectory>, path: &FilePath) -> bool {
     is_pdf_path(path)
         && !browser.listing_pending
         && browser
@@ -2018,7 +1982,7 @@ mod tests {
         let mut files = FilesSession {
             epoch: Some(EpochId::new("fixture").unwrap()),
             browser: Some(Arc::new(FilesSnapshot {
-                page: Some(Arc::new(FileListPage {
+                page: Some(Arc::new(ListedDirectory {
                     listing: 1,
                     page: 1,
                     entries: vec![FileEntry {
@@ -2061,7 +2025,7 @@ mod tests {
         let mut files = FilesSession {
             epoch: Some(EpochId::new("fixture").unwrap()),
             browser: Some(Arc::new(FilesSnapshot {
-                page: Some(Arc::new(FileListPage {
+                page: Some(Arc::new(ListedDirectory {
                     listing: 1,
                     page: 1,
                     entries: vec![FileEntry {
@@ -2094,7 +2058,7 @@ mod tests {
             name: FilePath::Utf8(name.into()),
             kind,
         };
-        let page = FileListPage {
+        let page = ListedDirectory {
             listing: 1,
             page: 1,
             entries: vec![
@@ -2119,7 +2083,7 @@ mod tests {
         let readme = FilePath::Utf8("README.MD".into());
         let guide = FilePath::Utf8("guide.md".into());
         let plain = FilePath::Utf8("notes.txt".into());
-        let page = Arc::new(FileListPage {
+        let page = Arc::new(ListedDirectory {
             listing: 1,
             page: 1,
             entries: [&readme, &guide, &plain]
@@ -2178,7 +2142,7 @@ mod tests {
     #[test]
     fn listed_pdf_export_requires_the_exact_displayed_page() {
         let path = FilePath::UnixBytes(b"report.PDF".to_vec());
-        let page = Arc::new(FileListPage {
+        let page = Arc::new(ListedDirectory {
             listing: 2,
             page: 1,
             entries: vec![FileEntry {
@@ -2298,7 +2262,7 @@ mod tests {
         let mut files = FilesSession {
             epoch: Some(EpochId::new("fixture").unwrap()),
             browser: Some(Arc::new(FilesSnapshot {
-                page: Some(Arc::new(FileListPage {
+                page: Some(Arc::new(ListedDirectory {
                     listing: 1,
                     page: 1,
                     entries: vec![FileEntry {
@@ -2336,44 +2300,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn next_page_action_is_bound_to_the_visible_idle_listing_and_page() {
-        let mut browser = FilesSnapshot {
-            page: Some(Arc::new(FileListPage {
-                listing: 12,
-                page: 1,
-                entries: vec![FileEntry {
-                    name: FilePath::Utf8("note.txt".into()),
-                    kind: FileEntryKind::File,
-                }],
-                complete: false,
-            })),
-            listing_pending: false,
-            ..FilesSnapshot::default()
-        };
-        assert!(can_advance(&browser, 12, 1));
-        browser.listing_pending = true;
-        assert!(!can_advance(&browser, 12, 1));
-        browser.listing_pending = false;
-        let shown = Arc::make_mut(browser.page.as_mut().unwrap());
-        shown.page = 2;
-        assert!(!can_advance(&browser, 12, 1));
-        assert!(can_advance(&browser, 12, 2));
-
-        let shown = Arc::make_mut(browser.page.as_mut().unwrap());
-        shown.listing = 13;
-        shown.page = 1;
-        assert!(!can_advance(&browser, 12, 1));
-        assert!(can_advance(&browser, 13, 1));
-        browser.search = Some(FilesSearchSnapshot::new(SearchMode::Path, None, None));
-        assert!(!can_advance(&browser, 13, 1));
-        browser.search = None;
-        Arc::make_mut(browser.page.as_mut().unwrap()).complete = true;
-        assert!(!can_advance(&browser, 13, 1));
-    }
-
-    fn tree_page(listing: u64, entries: &[(&[u8], FileEntryKind)]) -> Arc<FileListPage> {
-        Arc::new(FileListPage {
+    fn tree_page(listing: u64, entries: &[(&[u8], FileEntryKind)]) -> Arc<ListedDirectory> {
+        Arc::new(ListedDirectory {
             listing,
             page: 1,
             entries: entries
@@ -2535,7 +2463,7 @@ mod tests {
     fn ignores_a_click_from_a_previous_directory_with_the_same_entry_name() {
         let browser = FilesSnapshot {
             directory: FilePath::Utf8("selected".into()),
-            page: Some(Arc::new(FileListPage {
+            page: Some(Arc::new(ListedDirectory {
                 listing: 2,
                 page: 1,
                 entries: vec![FileEntry {

@@ -736,12 +736,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_client::DirectoryListingId, cate_client::DirectoryConnectionIssue> {
         self.session.open_directory(view, path)
     }
-    pub fn next_directory_page(
-        &mut self,
-        view: crate::FilesView,
-    ) -> Result<bool, cate_client::DirectoryConnectionIssue> {
-        self.session.next_directory_page(view)
-    }
     pub fn close_directory(&mut self, view: crate::FilesView) -> bool {
         self.session.close_directory(view)
     }

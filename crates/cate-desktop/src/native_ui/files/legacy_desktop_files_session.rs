@@ -42,7 +42,7 @@ fn clearing_search_returns_to_the_same_directory_and_retires_its_result() {
         kind: FileEntryKind::File,
         content: None,
     });
-    let listing = Arc::new(FileListPage {
+    let listing = Arc::new(ListedDirectory {
         listing: 1,
         page: 1,
         entries: vec![],

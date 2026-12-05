@@ -5,8 +5,8 @@ fn path(relative: &str) -> FilePath {
     FilePath::Utf8(relative.into())
 }
 
-fn page(listing: u64, entries: &[(&str, FileEntryKind)]) -> Arc<FileListPage> {
-    Arc::new(FileListPage {
+fn page(listing: u64, entries: &[(&str, FileEntryKind)]) -> Arc<ListedDirectory> {
+    Arc::new(ListedDirectory {
         listing,
         page: 1,
         entries: entries

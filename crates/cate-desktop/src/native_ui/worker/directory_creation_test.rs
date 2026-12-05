@@ -1,14 +1,15 @@
 use super::{lifecycle_test::fixture_device, *};
 use crate::native_ui::files::CreateKind;
 use crate::native_ui::files_session::FilesScreen;
+use cate_client::ListedDirectory;
 use cate_protocol::file_rpc::{
-    CreateEntryRequest, FileEntryKind, FileListPage, FilePath, MoveEntryRequest,
-    RemoveEntryRequest, RenameEntryRequest,
+    CreateEntryRequest, FileEntryKind, FilePath, MoveEntryRequest, RemoveEntryRequest,
+    RenameEntryRequest,
 };
 use cate_test_support::TestRun;
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
-fn displayed_page(state: &Snapshot) -> Arc<FileListPage> {
+fn displayed_page(state: &Snapshot) -> Arc<ListedDirectory> {
     let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&state.screen) else {
         panic!("expected a Files listing");
     };

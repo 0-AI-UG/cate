@@ -73,7 +73,7 @@ mod file_connection;
 pub use directory_connection::{
     DirectoryAttachment, DirectoryConnection, DirectoryConnectionIssue, DirectoryFailure,
     DirectoryFailureReason, DirectoryListingId, DirectoryListingIds, DirectoryOutbound,
-    DirectoryPage, DirectoryState, DirectoryWatchRetry,
+    DirectoryPage, DirectoryState, DirectoryWatchRetry, ListedDirectory,
 };
 mod presence_connection;
 mod trust_connection;

@@ -253,33 +253,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 snapshots.wait_for(|snapshot| matches!(
                 &snapshot.screen, Screen::Workspace { folder: opened, .. } if opened == &folder
             )).await.unwrap();
-                let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
-
                 let path = FilePath::Utf8("tracked.txt".into());
-                let (page, listed, unrelated) = {
-                    let shown = snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(files))
-                            if !files.listing_pending && files.page.as_ref().is_some_and(|page|
-                                page.entries.iter().any(|entry| entry.name == FilePath::UnixBytes(b"tracked.txt".to_vec())))
-                    )).await.unwrap();
-                    let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
-                        unreachable!();
-                    };
-                    let page = files.page.as_ref().unwrap();
-                    let listed_path = |name: &[u8]| {
-                        let entry = page.entries.iter().find(|entry| {
-                            matches!(&entry.name, FilePath::UnixBytes(bytes) if bytes == name)
-                        }).unwrap();
-                        files.directory.join_name(&entry.name).unwrap()
-                    };
-                    (Arc::clone(page), listed_path(b"tracked.txt"), listed_path(b"unrelated.txt"))
-                };
-                for (observed, listed) in [(Arc::new((*page).clone()), unrelated), (page, listed)] {
-                    requests.send(Request::CanvasFiles {
-                        folder: folder.clone(),
-                        panel: files_panel.clone(),
-                        intent: FilesIntent::Action(FilesAction::ReviewFile { page: observed, path: listed }),
-                    }).await.unwrap();
-                }
                 let send = async |action| {
                     requests
                         .send(Request::Repository {
@@ -289,10 +263,25 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                         .await
                         .unwrap();
                 };
-                // Review opens on the file; the Files panel keeps its tree.
-                snapshots.wait_for(|snapshot| matches!(
-                    files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(_))
-                ) && matches!(&snapshot.screen,
+                requests
+                    .send(Request::Repository { folder: folder.clone(), intent: RepositoryIntent::Open })
+                    .await
+                    .unwrap();
+                // The overlay opens on Changes; clicking the row selects it.
+                let select = {
+                    let shown = snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view|
+                        view.inventory_ready
+                            && view.combined.as_ref().is_some_and(|combined| combined.rows.contains_key(&path))
+                    )).await.unwrap();
+                    let view = review(&shown).unwrap();
+                    RepositoryAction::SelectCombined {
+                        checkout: view.checkout.clone(),
+                        key: path.clone(),
+                        row: Arc::clone(&view.combined.as_ref().unwrap().rows[&path]),
+                    }
+                };
+                send(select).await;
+                snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
                     Screen::Workspace { repository: RepositoryScreen::Open(view), .. }
                         if view.selected.as_ref() == Some(&path) && view.expanded.len() == 1
                             && matches!(view.expanded.get(&path), Some(ExpandedRepositoryFile::Combined(diff))

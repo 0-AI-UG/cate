@@ -581,14 +581,15 @@ async fn native_files_rows_keep_real_ignored_and_clean_nodes_and_retire_deleted_
 #[test]
 fn files_rows_match_normalized_windows_wire_entries_but_not_raw_absolute_paths() {
     use crate::native_ui::files::FilesSnapshot;
-    use cate_protocol::file_rpc::{FileEntry, FileListPage};
+    use cate_client::ListedDirectory;
+    use cate_protocol::file_rpc::FileEntry;
     use std::sync::Arc;
 
     let windows = |name: &str| FilePath::WindowsUtf16(name.encode_utf16().collect());
     let root = FilePath::Utf8(".".into());
     let dir = windows("src");
     let page = |listing, name, kind| {
-        Arc::new(FileListPage {
+        Arc::new(ListedDirectory {
             listing,
             page: 1,
             entries: vec![FileEntry {
@@ -600,7 +601,13 @@ fn files_rows_match_normalized_windows_wire_entries_but_not_raw_absolute_paths()
     };
     let directory = page(1, "src", FileEntryKind::Directory);
     let children = page(2, "a.ts", FileEntryKind::File);
-    assert!(directory.valid() && children.valid());
+    assert!(
+        directory
+            .entries
+            .iter()
+            .chain(&children.entries)
+            .all(|entry| entry.name.is_name())
+    );
     let listing = FilesSnapshot {
         page: Some(directory),
         cached: [(dir.clone(), children)].into(),

@@ -564,8 +564,10 @@ within those capabilities rather than reopening a checked ambient path. Reads
 require workspace admission and run as bounded native work. Captured content is
 immutable, connection-owned and explicitly releasable; cancellation retains
 worker accounting until actual filesystem work ends.
-Directory browsing uses bounded pages and explicitly owned cursors. Listing an
-entry does not follow its symlink. A changed directory requires reconciliation;
+Directory browsing uses bounded pages and explicitly owned cursors. A client
+lists a folder page after page and shows it whole; a listing keeps every page
+it served, up to a fixed page limit, and entry actions cite its last page.
+Listing an entry does not follow its symlink. A changed directory requires reconciliation;
 pagination must not claim an atomic filesystem snapshot. Closing a cursor ID
 permanently retires that ID and older listing work within its control session,
 including work queued before the close that has not reached native iteration.
@@ -576,10 +578,11 @@ unavailable, the current poll uses its bounded fallback and the next poll
 can register again for the same listing.
 A temporary capacity refusal delays the background watch while preserving
 the listing and its pagination cursor.
-An explicit Open in Default App action for a listed PDF uses the desktop's
-bounded, owner-private document export. The workspace original stays in
-place. The action is scoped to the observed directory page or search result.
-A private PDF preview opened from a directory page uses that page's file
+Opening a listed PDF without the browser host, or an Office document, uses the
+desktop's bounded, owner-private document export into the default app. The
+workspace original stays in place. The action is scoped to the observed
+directory listing or search result.
+A private PDF preview opened from a directory listing uses that listing's file
 observation on the current admitted connection before publishing bytes to the
 browser host.
 

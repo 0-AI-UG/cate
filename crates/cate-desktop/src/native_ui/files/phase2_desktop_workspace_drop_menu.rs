@@ -20,7 +20,7 @@ fn destination_folder_context_menu_offers_paste_for_cross_workspace_clipboard() 
     let snapshot = FilesSnapshot {
         listing_pending: false,
         entry_actions_allowed: true,
-        page: Some(Arc::new(FileListPage {
+        page: Some(Arc::new(ListedDirectory {
             listing: 1,
             page: 1,
             entries: vec![FileEntry {
@@ -34,7 +34,7 @@ fn destination_folder_context_menu_offers_paste_for_cross_workspace_clipboard() 
     let without_clipboard = FilesPane::new(Arc::new(snapshot.clone()), |_| {});
     let offered = without_clipboard.menu_items(&row);
     assert!(
-        offered.contains(&RowMenuItem::Move),
+        offered.contains(&RowMenuItem::Rename),
         "the destination row is live"
     );
     assert!(!offered.iter().any(|item| item.label().starts_with("Paste")));

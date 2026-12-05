@@ -1037,16 +1037,6 @@ impl LocalDocumentSession {
             })?;
         lane.directories.open(ids, path)
     }
-    pub fn next_directory_page(
-        &mut self,
-        view: FilesView,
-    ) -> Result<bool, DirectoryConnectionIssue> {
-        self.files_lanes
-            .get_mut(view)
-            .ok_or(DirectoryConnectionIssue::NotConnected)?
-            .directories
-            .next_page()
-    }
     pub fn close_directory(&mut self, view: FilesView) -> bool {
         self.files_lanes
             .get_mut(view)

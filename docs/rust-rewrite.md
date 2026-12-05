@@ -591,6 +591,10 @@ reconcile (not an atomic snapshot). Symlink entries may be shown even when
 their targets cannot be opened.
 
 - Page numbers increase; only the latest exact request and page are retryable.
+- A listing keeps the entries of every page it served for observed entry
+  actions, which cite its last page. It holds at most `MAX_DIRECTORY_PAGES`
+  (80) pages: the cursor closes there and a further page is refused as
+  resource exhausted.
 - Listings are keyed by ID and live side by side; opening one never retires
   another. A start beyond the bound is refused as resource exhausted. Failed
   starts consume no ID and leave other cursors alone.
@@ -610,11 +614,14 @@ serialization is bounded against the control frame.
 
 #### Directory client
 
-`DirectoryConnection` is one view's listing: one current page, one active
-cursor and one latest navigation intent. Views on a connection draw listing IDs
-from one `DirectoryListingIds` source, so their IDs never collide. Callers consume and request pages explicitly; no hidden
-whole-directory allocation or prefetch. Pages must match the listing ID and next
-page number, carry bounded unique names and a valid completion marker. Views get
+`DirectoryConnection` is one view's listing: one active cursor and one latest
+navigation intent. Views on a connection draw listing IDs from one
+`DirectoryListingIds` source, so their IDs never collide. A listing asks page
+after page without a watch and hands the caller the whole folder once as a
+`ListedDirectory` (entries of every page, the last page number, and whether
+the folder ended before `MAX_DIRECTORY_PAGES`); the watch starts after it.
+Pages must match the listing ID and next page number, carry bounded unique
+names and a valid completion marker. Views get
 their runtime path and attachment generation, so names can be joined and opened
 through the same runtime. Obsolete responses cannot restore a retired view.
 Navigation cancels the previous list RPC, orders close of its listing and starts
@@ -622,7 +629,7 @@ only the latest path after acknowledgement. List and close allow three attempts
 with exact parameters; close may retry Conflict while a worker runs. Exhausted
 deadlines or uncertain cleanup disconnect. Ordinary rejections retire the cursor
 without losing the document projection. A changed directory needs a fresh open;
-old pages are never appended. Disconnect clears pages, cursors and intent;
+a stale listing is never extended. Disconnect clears pages, cursors and intent;
 reconnect revisits nothing. Directory, file, document and presence controllers
 share the router and writer, directory deadlines are separate from document
 liveness, and the passive controller adds no socket or task.
@@ -3286,10 +3293,10 @@ Resource route:
   owns the lane until the next presentation or capture close. The host keeps a
   published surface alive until its sequence is released.
 
-Files Preview PDF:
+Files PDF preview (clicking a listed PDF):
 
 - `files.pdf.capture` on the admitted control connection requires the current
-  directory page, an exact regular PDF entry and a valid header. The runtime
+  directory listing, an exact regular PDF entry and a valid header. The runtime
   keeps the capture in an unlinked file and publishes it over the backpressured
   bulk protocol. One capture of up to 32 MiB per control session, under a
   shared 64 MiB runtime limit and the resource-count limit. Other read, upload
@@ -3359,8 +3366,8 @@ Cate's integration a narrow adapter to its pinned engine version.
   `com.cate.app.browser-passwords`); tests use a memory vault or a private
   keychain file. Logins match the exact origin. Workspace clients list,
   look up and delete origins and usernames. Only a client on the runtime's
-  host may reveal a password, after the person confirms, or save one from a
-  page it drives. No caller method exists.
+  host may reveal a password, to fill a page it drives, or save one from a
+  page it drives; the Passwords tab shows none. No caller method exists.
 
 #### Logical tabs
 
@@ -4211,8 +4218,6 @@ GitHub credentials:
   destination checks both in its capture. Local paths keep native bytes. SSH
   uses the same machine and supported UTF-8 folder paths. Opening an external
   checkout from Direct requires separate access to its workspace.
-- Review Changes on a regular file in Files opens the Changes view and expands
-  the matching row after the runtime confirms it in the current inventory.
 
 ### Commits
 
