@@ -1,7 +1,7 @@
 //! The left sidebar (legacy `app/sidebar`): resizable and hideable, with the
 //! Cate header, the agent threads, the workspace list with the shown
-//! workspace expanded into its views and panel tree, and the utilities bar
-//! (Usage, Settings, Keep Awake, What's New, update) at the bottom.
+//! workspace expanded into its panel tree, and the utilities bar
+//! (Repository, Usage, Settings, Keep Awake, What's New, update) at the bottom.
 
 use super::{
     WorkspacesView, agent_threads, app_updates, bind_button_action,
@@ -293,18 +293,6 @@ impl PanelTree {
     }
 }
 
-/// A workspace view row (Canvas, Files, ...): a navigation row whose icon
-/// lines up with the panel rows' icons.
-fn view_row(
-    id: &'static str,
-    glyph: Glyph,
-    label: &'static str,
-    selected: bool,
-) -> gpui_kit::component::button::Button {
-    // Its icon centers over the panel rows' 11 pt icons (28 pt in).
-    design::nav_item(id, glyph, label, selected).pl(ui_px(26.0))
-}
-
 fn kind_glyph(kind: PanelKind) -> Glyph {
     match kind {
         PanelKind::Terminal => Glyph::Terminal,
@@ -379,147 +367,6 @@ impl WorkspacesView {
             Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
             cx,
         );
-    }
-
-    fn view_rows(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Screen::Workspace {
-            repository,
-            files,
-            browser,
-            ..
-        } = &self.snapshot.screen
-        else {
-            return Vec::new();
-        };
-        let repository_open = matches!(repository, RepositoryScreen::Open(_));
-        let browser_open = matches!(browser, BrowserScreen::Open(_));
-        let files_open = self.files_mount.is_none()
-            && matches!(
-                files,
-                FilesScreen::Browse(_)
-                    | FilesScreen::Editor(..)
-                    | FilesScreen::Image(_)
-                    | FilesScreen::Pdf(_)
-            );
-        let canvas_open = !repository_open && !browser_open && !files_open;
-        let mut rows: Vec<AnyElement> = Vec::new();
-        {
-            let folder = folder.clone();
-            rows.push(
-                bind_button_action(
-                    view_row(
-                        "workspace-canvas",
-                        Glyph::LayoutDashboard,
-                        "Canvas",
-                        canvas_open,
-                    )
-                    // Surface pickers and Settings also offer "Canvas".
-                    .accessibility_label("Show Canvas"),
-                    cx,
-                    move |view, _, cx| view.show_canvas(&folder, cx),
-                )
-                .into_any_element(),
-            );
-        }
-        if !matches!(files, FilesScreen::Unavailable) {
-            // While a canvas Files panel holds the Files view, this row takes
-            // it back to the main area.
-            let mounted = self.files_mount.is_some();
-            let editing = !mounted
-                && matches!(
-                    files,
-                    FilesScreen::Editor(..) | FilesScreen::Image(_) | FilesScreen::Pdf(_)
-                );
-            let browsing = !mounted && matches!(files, FilesScreen::Browse(_));
-            let folder = folder.clone();
-            rows.push(
-                bind_button_action(
-                    view_row(
-                        "workspace-files",
-                        Glyph::Files,
-                        if editing { "Browse Files" } else { "Files" },
-                        files_open,
-                    )
-                    // Surface pickers also offer "Files".
-                    .accessibility_label(if editing {
-                        "Browse Files"
-                    } else {
-                        "Show Files"
-                    }),
-                    cx,
-                    move |view, _, cx| {
-                        let intent = if editing {
-                            FilesIntent::Browse
-                        } else if browsing {
-                            return;
-                        } else {
-                            FilesIntent::Open
-                        };
-                        view.request(
-                            Request::Files {
-                                folder: folder.clone(),
-                                intent,
-                            },
-                            cx,
-                        );
-                    },
-                )
-                .into_any_element(),
-            );
-        }
-        if !matches!(repository, RepositoryScreen::Unavailable) {
-            let folder = folder.clone();
-            rows.push(
-                bind_button_action(
-                    view_row(
-                        "workspace-repository",
-                        Glyph::GitPullRequest,
-                        "Repository",
-                        repository_open,
-                    ),
-                    cx,
-                    move |view, _, cx| {
-                        if !repository_open {
-                            view.request(
-                                Request::Repository {
-                                    folder: folder.clone(),
-                                    intent: RepositoryIntent::Open,
-                                },
-                                cx,
-                            );
-                        }
-                    },
-                )
-                .into_any_element(),
-            );
-        }
-        if !matches!(browser, BrowserScreen::Unavailable) {
-            let folder = folder.clone();
-            rows.push(
-                bind_button_action(
-                    view_row(
-                        "workspace-browser-library",
-                        Glyph::Library,
-                        "Browser Library",
-                        browser_open,
-                    ),
-                    cx,
-                    move |view, _, cx| {
-                        if !browser_open {
-                            view.request(
-                                Request::Browser {
-                                    folder: folder.clone(),
-                                    intent: BrowserIntent::Open,
-                                },
-                                cx,
-                            );
-                        }
-                    },
-                )
-                .into_any_element(),
-            );
-        }
-        rows
     }
 
     fn tree_rows(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -781,6 +628,27 @@ impl WorkspacesView {
                 },
             )
         };
+        // Legacy `DEFAULT_OVERLAY_BUTTONS`: Repository, then Usage.
+        let repository = matches!(
+            &self.snapshot.screen,
+            Screen::Workspace { repository, .. } if !matches!(repository, RepositoryScreen::Unavailable)
+        )
+        .then(|| {
+            let folder = folder.clone();
+            bind_button_action(
+                design::icon_button("workspace-repository", Glyph::GitPullRequest, "Repository"),
+                cx,
+                move |view, _, cx| {
+                    view.request(
+                        Request::Repository {
+                            folder: folder.clone(),
+                            intent: RepositoryIntent::Open,
+                        },
+                        cx,
+                    )
+                },
+            )
+        });
         let usage = {
             let folder = folder.clone();
             bind_button_action(
@@ -971,15 +839,32 @@ impl WorkspacesView {
                             drag_window(event, window)
                         }),
                     ))
-                    .child(bind_button_action(
-                        design::icon_button(
-                            "back-to-workspaces",
-                            Glyph::House,
-                            "Back to Workspaces",
-                        ),
-                        cx,
-                        |view, _, cx| view.request(Request::Back, cx),
-                    )),
+                    // Legacy `openWorkspace` plus: toggles the picker below it.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .relative()
+                                    .child(bind_button_action(
+                                        design::icon_button(
+                                            "open-workspace",
+                                            Glyph::Plus,
+                                            "Open Workspace…",
+                                        )
+                                        .selected(self.workspace_picker_open),
+                                        cx,
+                                        |view, _, cx| {
+                                            view.workspace_picker_open =
+                                                !view.workspace_picker_open;
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .child(self.track_workspace_picker_trigger()),
+                            )
+                            .children(self.workspace_picker_popover(cx)),
+                    ),
             )
             .child(
                 div()
@@ -1008,6 +893,7 @@ impl WorkspacesView {
                     .px_2()
                     .pt_1()
                     .pb_2()
+                    .children(repository)
                     .child(usage)
                     .child(settings)
                     .child(keep_awake)
@@ -1031,25 +917,15 @@ impl WorkspacesView {
             .into_any_element()
     }
 
-    /// The shown workspace's views and panel tree, under its row.
+    /// The shown workspace's panel tree, under its row.
     fn expanded(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
-        let tree = self.tree_rows(folder, cx);
         // Legacy rows hang directly under the workspace row, without a
-        // heading; the view rows share the panel rows' indent.
+        // heading.
         div()
             .pb_1()
             .flex()
             .flex_col()
-            .children(self.view_rows(folder, cx).into_iter().map(|row| {
-                div()
-                    .mx(ui_px(6.0))
-                    .my(ui_px(2.0))
-                    .child(row)
-                    .into_any_element()
-            }))
-            .when(!tree.is_empty(), |list| {
-                list.child(div().h_1()).children(tree)
-            })
+            .children(self.tree_rows(folder, cx))
             .into_any_element()
     }
 
