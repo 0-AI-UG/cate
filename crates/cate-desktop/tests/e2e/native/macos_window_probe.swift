@@ -289,7 +289,7 @@ struct MacOSWindowProbe {
                     let app = AXUIElementCreateApplication(pid)
                     try MacOSProbeInput.boundMessaging(app)
                     let warning = try await MacOSProbeInput.desktopControl(
-                        "Cate preserved the damaged workspace document for recovery. Layout saving is paused.",
+                        "Workspace document quarantined",
                         role: kAXStaticTextRole, app: app, pid: pid, until: deadline)
                     // The empty window's chooser stays read-only.
                     guard let openTerminal = try MacOSProbeInput.unique(
