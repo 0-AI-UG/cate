@@ -274,23 +274,18 @@ async fn two_worktree_search_owners_receive_only_their_rows_and_cancel_independe
 }
 
 #[tokio::test]
-#[ignore = "gap: files-search-independent-scopes"]
 async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
     let workspace = search_worktrees().await;
     let mut client = workspace.connect("two-search-scopes", 1).await;
+    let first_view = cate_desktop::FilesView::new(1);
+    let second_view = cate_desktop::FilesView::new(2);
     let first = client
-        .start_workspace_search(
-            cate_desktop::FilesView::new(1),
-            scoped_content_search("checkout-a", "needle"),
-        )
+        .start_workspace_search(first_view, scoped_content_search("checkout-a", "needle"))
         .unwrap();
     await_search_control_reply(&mut client).await;
 
     let second = client
-        .start_workspace_search(
-            cate_desktop::FilesView::new(1),
-            scoped_content_search("checkout-b", "other"),
-        )
+        .start_workspace_search(second_view, scoped_content_search("checkout-b", "other"))
         .unwrap();
     let mut first_rows = Vec::new();
     let mut second_rows = Vec::new();
@@ -299,23 +294,21 @@ async fn two_scoped_searches_keep_independent_streams_on_one_workspace() {
     let received = timeout(Duration::from_secs(3), async {
         while !(first_done && second_done) {
             client.step().await.unwrap();
-            if let Some(update) =
-                client.take_workspace_search_update(cate_desktop::FilesView::new(1))
-            {
-                let batch = update.result.expect("both searches must be admitted");
-                let (rows, done) = if update.search == first {
-                    (&mut first_rows, &mut first_done)
-                } else {
-                    assert_eq!(update.search, second);
-                    (&mut second_rows, &mut second_done)
-                };
-                rows.extend(batch.matches.into_iter().map(|matched| {
-                    let content = matched
-                        .content
-                        .expect("content search must return a snippet");
-                    (matched.path, content.snippet)
-                }));
-                *done = batch.done;
+            for (view, search, rows, done) in [
+                (first_view, first, &mut first_rows, &mut first_done),
+                (second_view, second, &mut second_rows, &mut second_done),
+            ] {
+                if let Some(update) = client.take_workspace_search_update(view) {
+                    assert_eq!(update.search, search);
+                    let batch = update.result.expect("both searches must be admitted");
+                    rows.extend(batch.matches.into_iter().map(|matched| {
+                        let content = matched
+                            .content
+                            .expect("content search must return a snippet");
+                        (matched.path, content.snippet)
+                    }));
+                    *done = batch.done;
+                }
             }
         }
     })

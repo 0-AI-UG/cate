@@ -10719,9 +10719,9 @@ fn worktree_skill_sync_checks_registration_and_preserves_local_edits() {
 
         fs::create_dir_all(&dest).unwrap();
         fs::write(dest.join("SKILL.md"), b"local checkout install").unwrap();
-        rejected(
-            peer.call::<skill::SyncWorktree>(&request).await,
-            RpcErrorCode::Conflict,
+        assert_eq!(
+            sync(&mut peer, &request).await,
+            skill::WorktreeSkillSync::Unchanged
         );
         assert_eq!(
             fs::read(dest.join("SKILL.md")).unwrap(),
@@ -10761,9 +10761,9 @@ fn worktree_skill_sync_checks_registration_and_preserves_local_edits() {
         let source_record = source.join(".cate-skill.json");
         let record = fs::read(&source_record).unwrap();
         fs::remove_file(&source_record).unwrap();
-        rejected(
-            peer.call::<skill::SyncWorktree>(&request).await,
-            RpcErrorCode::Gone,
+        assert_eq!(
+            sync(&mut peer, &request).await,
+            skill::WorktreeSkillSync::Unchanged
         );
         assert!(dest.join(".cate-skill-mirror.json").exists());
         fs::write(source_record, record).unwrap();
@@ -14138,7 +14138,7 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
         let edit = Command::Edit(text::Edit {
             buffer: opened.buffer,
             edit: TextEdit {
-                expected: opened.version,
+                expected: opened.version.clone(),
                 start: 7,
                 delete_bytes: 0,
                 insert: "🙂".into(),
@@ -14182,7 +14182,7 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
             recreate: false,
             buffer: buffer.buffer,
             operation: 1,
-            expected: edited.version,
+            expected: edited.version.clone(),
             baseline: edited.baseline,
         });
         session
@@ -14221,19 +14221,36 @@ fn desktop_editor_session_shares_control_and_bulk_and_recovers_an_explicit_save(
         };
         assert_eq!(saved.info.status, text::SaveStatus::Saved);
         assert_eq!(fs::read_to_string(root.join("code")).unwrap(), "text界🙂");
+        // A different actor's delayed splice can merge from the original frontier.
+        let mut other = Peer::open(&config, Some(76), false).await;
+        let merged = ok::<rpc::EditText>(
+            &mut other,
+            &text::Edit {
+                buffer: buffer.buffer,
+                edit: TextEdit {
+                    expected: opened.version,
+                    start: 0,
+                    delete_bytes: 0,
+                    insert: "prefix ".into(),
+                },
+            },
+        )
+        .await;
+        assert_eq!(merged.buffer, buffer.buffer);
+        assert_ne!(merged.version, edited.version);
+        assert!(merged.dirty);
+        let capture = Command::Capture(buffer);
         session
-            .submit_editor(cate_desktop::FilesView::new(1), edit)
+            .submit_editor(cate_desktop::FilesView::new(1), capture.clone())
             .unwrap();
-        loop {
-            if let Some(reply) = session.take_editor_result(cate_desktop::FilesView::new(1)) {
-                assert!(
-                    matches!(reply.outcome, Err(EditorFailure::Remote(error)) if error.code == RpcErrorCode::Conflict)
-                );
-                break;
-            }
-            session.step().await.unwrap();
-        }
+        let EditorValue::Capture(capture) = result(&mut session, &capture).await else {
+            panic!("expected merged capture")
+        };
+        assert_eq!(capture.head, merged);
+        assert_eq!(capture.text, "prefix text界🙂");
+        assert_eq!(fs::read_to_string(root.join("code")).unwrap(), "text界🙂");
         assert_eq!(session.core().state(), DocumentConnectionState::Live);
+        drop(other);
         session.disconnect();
         stop.send(()).unwrap();
         task.await.unwrap();

@@ -3786,8 +3786,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
-          "test": "a_live_search_file_dropped_on_canvas_mounts_a_floating_editor",
-          "gap": "search-drop-editor-with-source-open"
+          "test": "a_live_search_file_dropped_on_canvas_mounts_a_floating_editor"
         },
         {
           "source": {
@@ -3795,8 +3794,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/image_preview_test.rs",
-          "test": "a_live_search_file_dropped_on_dock_mounts_an_editor_tab",
-          "gap": "search-drop-editor-with-source-open"
+          "test": "a_live_search_file_dropped_on_dock_mounts_an_editor_tab"
         }
       ],
       "targets": [
@@ -10262,7 +10260,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         },
         {
           "source": {
@@ -10270,7 +10268,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         }
       ],
       "targets": [
@@ -49868,7 +49866,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         },
         {
           "source": {
@@ -50578,7 +50576,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         },
         {
           "source": {
@@ -50732,7 +50730,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         },
         {
           "source": {
@@ -50740,7 +50738,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         },
         {
           "source": {
@@ -50748,7 +50746,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         },
         {
           "source": {
@@ -50756,7 +50754,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         }
       ],
       "targets": [
@@ -50832,7 +50830,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         }
       ]
     },
@@ -54550,7 +54548,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
-          "test": "picked_files_panel_mounts_browse_once_its_edit_is_confirmed"
+          "test": "picked_files_panel_browses_once_its_edit_is_confirmed"
         }
       ],
       "targets": [
@@ -54583,7 +54581,7 @@
     {
       "id": "src/shells/desktop/ui/workspace/files/SearchView.isolation.test.tsx",
       "source_sha256": "30365ab858c841f009ac168ee3d65575a1328c2ab7465d1ac0252d806f36420e",
-      "status": "pending",
+      "status": "covered",
       "owner": "cate-desktop",
       "suite": "unit",
       "scenarios": [
@@ -54593,8 +54591,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
-          "test": "two_scoped_searches_keep_independent_streams_on_one_workspace",
-          "gap": "files-search-independent-scopes"
+          "test": "two_scoped_searches_keep_independent_streams_on_one_workspace"
         },
         {
           "source": {
@@ -55589,6 +55586,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_files_presentation.rs",
           "test": "reopening_the_same_files_session_keeps_search_until_the_folder_changes"
+        },
+        {
+          "source": {
+            "line": 18,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/canvas_editor_test.rs",
+          "test": "two_files_panels_browse_search_and_edit_independently"
         },
         {
           "source": {

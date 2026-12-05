@@ -219,13 +219,11 @@ enum SearchDropTarget {
 }
 
 #[tokio::test]
-#[ignore = "gap: search-drop-editor-with-source-open"]
 async fn a_live_search_file_dropped_on_canvas_mounts_a_floating_editor() {
     run_live_search_result(Some(SearchDropTarget::Canvas)).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: search-drop-editor-with-source-open"]
 async fn a_live_search_file_dropped_on_dock_mounts_an_editor_tab() {
     run_live_search_result(Some(SearchDropTarget::Dock)).await;
 }
