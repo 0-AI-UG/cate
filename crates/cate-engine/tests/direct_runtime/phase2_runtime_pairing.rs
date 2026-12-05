@@ -358,6 +358,14 @@ async fn a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_id
         assert_eq!(remote_access.epoch, local_access.epoch);
         assert_eq!(remote_access.bound, Some(address));
         assert!(!remote_access.can_manage);
+        assert_eq!(guest.snapshot().await, owner.snapshot().await);
+        assert_eq!(
+            guest
+                .call::<runtime_rpc::WorkspaceLocation>(&())
+                .await
+                .as_deref(),
+            hosted.config.runtime.workspace().to_str(),
+        );
         let phone_key = format_direct_device_key(phone.public_key()).unwrap();
         let approved = owner.call::<DirectAccess>(&()).await;
         assert_eq!(approved.approved_devices, [phone_key]);
@@ -407,6 +415,41 @@ async fn a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_id
                 ]
             );
         }
+        let before = owner.snapshot().await;
+        let panel_id = PanelId::new("local-terminal").unwrap();
+        let mutation = DocumentMutation {
+            epoch: before.epoch,
+            base_sequence: before.sequence,
+            key: OperationKey {
+                client: ClientId::new("local-editor").unwrap(),
+                counter: 1,
+            },
+            batch: Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel_id.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "Local terminal".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("local-terminal-stack").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            },
+        };
+        assert!(matches!(
+            owner.call::<document::Apply>(&mutation).await,
+            document::DocumentRpcResult::Value(_)
+        ));
+        assert_eq!(
+            guest.snapshot().await.document.panels[&panel_id].kind,
+            PanelKind::Terminal
+        );
         drop(guest);
         drop(owner);
         hosted.finish().await;

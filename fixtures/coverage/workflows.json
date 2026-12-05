@@ -38680,6 +38680,14 @@
           },
           "path": "crates/cate-desktop/src/native_ui/design/theme/legacy_desktop_main.rs",
           "test": "saving_and_reopening_device_appearance_projects_the_selected_light_chrome"
+        },
+        {
+          "source": {
+            "line": 26,
+            "column": 3
+          },
+          "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
+          "test": "saving_appearance_publishes_the_new_selection_and_restores_it_on_worker_restart"
         }
       ],
       "targets": [
@@ -60561,6 +60569,23 @@
           },
           "path": "crates/cate-engine/tests/runtime_lifetime/phase2_shared_connection.rs",
           "test": "two_native_peers_automatically_reconnect_after_an_actual_runtime_crash"
+        },
+        {
+          "source": {
+            "line": 20,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/direct_runtime/phase2_runtime_pairing.rs",
+          "test": "a_portable_invitation_opens_the_exact_runtime_with_the_paired_device_identity"
+        },
+        {
+          "source": {
+            "line": 41,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/runtime_lifetime/phase2_shared_connection.rs",
+          "test": "a_local_and_paired_peer_reconnect_after_a_runtime_crash",
+          "gap": "shared-direct-reconnect-after-runtime-crash"
         }
       ],
       "targets": [

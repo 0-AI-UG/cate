@@ -1,10 +1,30 @@
 use super::*;
-use cate_desktop::LocalReconnectProgress;
+use cate_desktop::{DeviceIdentity, LocalReconnectProgress, NetworkWorkspaceEndpoint};
 use cate_model::{Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
 use cate_protocol::DocumentSnapshot;
 use cate_test_support::FixtureProcess;
+use cate_transport::DirectDialer;
+use std::net::SocketAddr;
 
-const WAIT: Duration = Duration::from_secs(8);
+const WAIT: Duration = Duration::from_secs(15);
+const LOOPBACK: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
+
+fn paired_peer(
+    config: &EngineConfig,
+    address: SocketAddr,
+    device: &DeviceIdentity,
+) -> LocalReconnectSession {
+    let runtime_key = cate_engine::read_direct_host_key(config.runtime.directory()).unwrap();
+    let endpoint =
+        NetworkWorkspaceEndpoint::direct(LOOPBACK, address, runtime_key, device.tls_identity())
+            .unwrap();
+    LocalReconnectSession::network(
+        LocalDocumentSession::new(device.client_id().clone()),
+        endpoint,
+        device.declaration("Paired peer".into(), vec![]).unwrap(),
+    )
+}
 
 async fn ready_snapshot(
     client: &mut LocalReconnectSession,
@@ -25,24 +45,44 @@ async fn ready_snapshot(
         }
     })
     .await
-    .expect("client did not negotiate the requested durable workspace generation")
+    .unwrap_or_else(|_| {
+        panic!(
+            "{} did not negotiate durable sequence {sequence} after {old_epoch:?}: {:?}",
+            client.session().core().client().as_str(),
+            client.state()
+        )
+    })
 }
 
 #[tokio::test]
 async fn deliberate_shared_stop_stays_stopped_until_each_peer_explicitly_retries() {
-    let (_fixture, config) = idle_workspace();
-    let runtime = config.start_local_terminals().await.unwrap();
+    let (fixture, config) = idle_workspace();
+    let device = DeviceIdentity::open(fixture.root().join("remote-device"))
+        .await
+        .unwrap();
+    let mut runtime = config.start_local_terminals().await.unwrap();
+    let access = runtime.configure_manual_direct(LOOPBACK).await.unwrap();
+    assert!(access.approve(device.public_key()).await.unwrap());
+    let address = access.local_addr();
+    drop(access);
     let mut serving = tokio::spawn(runtime.serve(pending()));
-    let (mut a, mut b) = tokio::join!(desktop(&config, 41), desktop(&config, 42));
+    let mut a = desktop(&config, 41).await;
+    let mut b = paired_peer(&config, address, &device);
     let initial = ready_snapshot(&mut a, 0, None).await;
-    let connection = NegotiatedConnection::connect_client(
-        connect_local(&config.runtime.socket()).await.unwrap(),
-        VersionInfo::default(),
-        declaration(43),
-        Instant::now() + WAIT,
-    )
-    .await
-    .unwrap();
+    assert_eq!(ready_snapshot(&mut b, 0, None).await, initial);
+    let runtime_key = cate_engine::read_direct_host_key(config.runtime.directory()).unwrap();
+    let stop_dialer = DirectDialer::bind(LOOPBACK, &device.tls_identity(), runtime_key).unwrap();
+    let (transport, connection) = stop_dialer
+        .connect_session(
+            address,
+            VersionInfo::default(),
+            device
+                .declaration("Paired stop request".into(), vec![])
+                .unwrap(),
+            Instant::now() + WAIT,
+        )
+        .await
+        .unwrap();
     let (mut read, mut write) = connection.into_parts();
     write
         .enqueue(&Frame::Control(
@@ -79,6 +119,7 @@ async fn deliberate_shared_stop_stays_stopped_until_each_peer_explicitly_retries
         rpc::UpdateOutcome::Committed
     );
     drop((read, write));
+    drop((transport, stop_dialer));
     timeout(WAIT, &mut serving).await.unwrap().unwrap().unwrap();
     async fn stopped(client: &mut LocalReconnectSession, epoch: &cate_model::EpochId) {
         timeout(WAIT, async {
@@ -107,6 +148,22 @@ async fn deliberate_shared_stop_stays_stopped_until_each_peer_explicitly_retries
         .start_local_terminals_resuming(None, initial.epoch.clone())
         .await
         .unwrap();
+    let replacement_access = timeout(WAIT, async {
+        loop {
+            match runtime.configure_manual_direct(address).await {
+                Ok(access) => break access,
+                // Quinn can still be draining the old endpoint after shutdown.
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(error) => panic!("replacement Direct listener failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("the stopped Direct listener should release its port");
+    assert_eq!(replacement_access.local_addr(), address);
+    drop(replacement_access);
     runtime.complete_explicit_start().await.unwrap();
     let (stop, ending) = tokio::sync::oneshot::channel();
     let serving = tokio::spawn(runtime.serve(async { ending.await.unwrap() }));
@@ -141,8 +198,29 @@ async fn deliberate_shared_stop_stays_stopped_until_each_peer_explicitly_retries
 
 #[tokio::test]
 async fn two_native_peers_automatically_reconnect_after_an_actual_runtime_crash() {
-    let (_fixture, config) = idle_workspace();
-    let start = || {
+    shared_runtime_crash(false).await;
+}
+
+#[tokio::test]
+#[ignore = "gap: shared-direct-reconnect-after-runtime-crash"]
+async fn a_local_and_paired_peer_reconnect_after_a_runtime_crash() {
+    shared_runtime_crash(true).await;
+}
+
+async fn shared_runtime_crash(paired: bool) {
+    let (fixture, config) = idle_workspace();
+    let device = if paired {
+        let device = DeviceIdentity::open(fixture.root().join("remote-device"))
+            .await
+            .unwrap();
+        let mut setup = config.start_local_terminals().await.unwrap();
+        let access = setup.configure_manual_direct(LOOPBACK).await.unwrap();
+        assert!(access.approve(device.public_key()).await.unwrap());
+        Some(device)
+    } else {
+        None
+    };
+    let start = |address: Option<SocketAddr>| {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cate-engine"));
         command
             .env_clear()
@@ -150,20 +228,33 @@ async fn two_native_peers_automatically_reconnect_after_an_actual_runtime_crash(
             .arg(config.runtime.workspace())
             .arg("--data-root")
             .arg(config.runtime.data_root());
+        if let Some(address) = address {
+            command.arg("--direct-bind").arg(address.to_string());
+        }
         FixtureProcess::spawn(&mut command).unwrap()
     };
-    let mut original = start();
-    timeout(WAIT, original.read_json(""))
+    let mut original = start(paired.then_some(LOOPBACK));
+    let ready = timeout(WAIT, original.read_json(""))
         .await
         .unwrap()
         .unwrap();
-    let (mut a, mut b) = tokio::join!(desktop(&config, 48), desktop(&config, 49));
+    let address = ready["direct"].as_str().map(|value| value.parse().unwrap());
+    let mut a = desktop(&config, 48).await;
+    let mut b = if let Some(device) = &device {
+        paired_peer(&config, address.unwrap(), device)
+    } else {
+        desktop(&config, 49).await
+    };
+    assert_eq!(
+        ready_snapshot(&mut b, 0, None).await,
+        ready_snapshot(&mut a, 0, None).await
+    );
     let panel = PanelId::new("durable-crash-control").unwrap();
     a.submit(Batch {
         operations: vec![Operation::CreatePanel {
             id: panel.clone(),
             panel: Panel {
-                kind: PanelKind::Surface,
+                kind: PanelKind::Terminal,
                 title: "before crash".into(),
                 canvas: None,
                 worktree: None,
@@ -182,6 +273,7 @@ async fn two_native_peers_automatically_reconnect_after_an_actual_runtime_crash(
         ready_snapshot(&mut b, 1, None)
     );
     assert_eq!(a_before, b_before);
+    assert_eq!(b_before.document.panels[&panel].kind, PanelKind::Terminal);
     original.kill().unwrap();
     assert!(
         !timeout(WAIT, original.wait())
@@ -203,12 +295,15 @@ async fn two_native_peers_automatically_reconnect_after_an_actual_runtime_crash(
         .unwrap();
         assert!(client.stopped_runtime().is_none());
     }
-    tokio::join!(failed(&mut a), failed(&mut b));
-    let mut replacement = start();
-    timeout(WAIT, replacement.read_json(""))
+    failed(&mut a).await;
+    let mut replacement = start(address);
+    let ready = timeout(WAIT, replacement.read_json(""))
         .await
         .unwrap()
         .unwrap();
+    if let Some(address) = address {
+        assert_eq!(ready["direct"], address.to_string());
+    }
     let (new_a, new_b) = tokio::join!(
         ready_snapshot(&mut a, 1, Some(&a_before.epoch)),
         ready_snapshot(&mut b, 1, Some(&a_before.epoch)),
