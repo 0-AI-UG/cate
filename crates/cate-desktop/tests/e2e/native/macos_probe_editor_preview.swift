@@ -428,8 +428,7 @@ extension MacOSProbeInput {
         try await pressDesktopControl("Close Preview", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Preview", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         trace("verified the saved Markdown preview appeared by default and closed locally")
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
     }
 }
 

@@ -158,7 +158,7 @@ extension MacOSProbeInput {
         trace("the directory showed the external entry after the old pages disappeared")
         // Capturing the owned window can succeed while Cate is inactive.
         try await pressDesktopControl(
-            "Show Canvas", app: app, pid: pid,
+            "Reveal Canvas", app: app, pid: pid,
             until: clock.now.advanced(by: .seconds(6)), activate: true
         )
     }
@@ -373,7 +373,7 @@ extension MacOSProbeInput {
                 throw ProbeError("a 5000-file tree left too many rows mounted during keyboard reveal or rename")
             }
             trace("keyboard reveal and the offscreen rename kept a bounded Files viewport")
-            try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
             return
         }
 
