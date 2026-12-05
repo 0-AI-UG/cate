@@ -255,8 +255,8 @@ private struct CanvasIdleWorkoutProbe {
             readiness["verifiedTerminalProcess"] = true
         }
         if panels.contains("editor") {
-            let open = try await wait(.seconds(4), "the Canvas Editor open control") {
-                self.button("Open File") ?? self.button("Browse Files")
+            let open = try await wait(.seconds(4), "the Canvas Editor Files sidebar toggle") {
+                self.button("Files sidebar")
             }
             try press(open)
             do {

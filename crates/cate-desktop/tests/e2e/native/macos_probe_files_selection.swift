@@ -20,7 +20,7 @@ extension MacOSProbeInput {
         try FileManager.default.createDirectory(at: workspace.appendingPathComponent("src"),
                                                 withIntermediateDirectories: false)
 
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("notes.md", app: app, pid: pid, until: deadline)
 
         func filename(_ value: String) async throws -> (window: AXUIElement, element: AXUIElement) {
@@ -212,7 +212,7 @@ extension MacOSProbeInput {
                 FileManager.default.fileExists(atPath: root.appendingPathComponent("files-terminal-ready").path)
                     ? true : nil
             }
-            try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline, activate: true)
+            try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline, activate: true)
             // The Files panel opens at its legacy default size and the canvas
             // frames it; zoom out so the bottom of the terminal above shows.
             for _ in 0..<2 {

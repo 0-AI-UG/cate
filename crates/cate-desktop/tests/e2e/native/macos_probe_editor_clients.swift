@@ -91,9 +91,9 @@ extension MacOSProbeInput {
         }
 
         func openFile(_ app: AXUIElement, pid: Int32) async throws {
-            let files = try await desktopControl("Show Files", role: kAXButtonRole, app: app, pid: pid,
+            let files = try await desktopControl("Add Files Panel", role: kAXButtonRole, app: app, pid: pid,
                                                  until: deadline, activate: true, maximumWait: .seconds(12))
-            try press(files.element, until: deadline, name: "Show Files")
+            try press(files.element, until: deadline, name: "Add Files Panel")
             try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
             try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
             _ = try await expectText(original, app: app, pid: pid)
@@ -234,11 +234,11 @@ extension MacOSProbeInput {
                 })
         }
 
-        try await pressButton("Show Files")
+        try await pressButton("Add Files Panel")
         try await pressButton("fixture-folder")
         try await clickFilesRow(names[0], flags: [], app: app, pid: pid, until: deadline)
         let singleWidth = try await widths([texts[0]], name: "editor-first-font.png")[0]
-        try await pressButton("Browse Files")
+        try await pressButton("Files sidebar")
         for name in names {
             try await clickFilesRow(name, flags: .maskCommand, app: app, pid: pid, until: deadline)
         }
@@ -248,7 +248,7 @@ extension MacOSProbeInput {
         for _ in 0..<3 { try await pressButton("Zoom Out") }
         _ = try await editor(texts[1])
         trace("the second Canvas editor opened with the expected source bytes")
-        try await pressButton("Open File")
+        try await pressButton("Files sidebar")
         let first = try await editor(texts[0])
         trace("opening the first Canvas editor loaded its expected source bytes")
         do {
@@ -300,7 +300,7 @@ extension MacOSProbeInput {
         let contents = "<!doctype html><p>private workspace fixture</p>\n"
         let file = workspace.appendingPathComponent("fixture-folder", isDirectory: true).appendingPathComponent(filename)
         try Data(contents.utf8).write(to: file, options: .withoutOverwriting)
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(filename, app: app, pid: pid, until: deadline)
         let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,

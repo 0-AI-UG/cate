@@ -3657,10 +3657,10 @@ extension MacOSProbeInput {
     }
 
     private static func editorWheelTarget(in window: AXUIElement, pid: Int32) throws -> CGRect? {
-        guard let browse = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Browse Files"),
-              let bounds = screenBounds(browse) else { return nil }
-        // Click the empty Editor body above its button, keeping Files closed.
-        return bounds.offsetBy(dx: 0, dy: -bounds.height)
+        guard let toggle = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Files sidebar"),
+              let bounds = screenBounds(toggle) else { return nil }
+        // Click the Editor body below its header toggle.
+        return bounds.offsetBy(dx: 0, dy: 2 * bounds.height)
     }
 
     private static func browserPeerBounds(in image: CGImage, window: CGRect) throws -> CGRect? {

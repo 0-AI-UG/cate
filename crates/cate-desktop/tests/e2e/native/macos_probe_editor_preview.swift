@@ -26,7 +26,7 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(45))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        try await pressDesktopControl("Open File", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline, activate: true)
         let preview = try await desktopControl("Close Preview", role: kAXButtonRole, app: app, pid: pid,
                                                  until: deadline)
         let window = preview.window
@@ -394,7 +394,7 @@ extension MacOSProbeInput {
         let deadline = ContinuousClock().now.advanced(by: .seconds(12))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-preview.md", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Close Preview", role: kAXButtonRole, app: app,
@@ -678,12 +678,12 @@ extension MacOSProbeInput {
         try await open(jpeg)
         try await verifyRaster(.jpeg, pid: pid, report: report, filename: "standalone-jpeg.png",
                                until: min(deadline, clock.now.advanced(by: .seconds(7))))
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline)
 
         try await open(webp)
         try await verifyRaster(.webp, pid: pid, report: report, filename: "standalone-webp.png",
                                until: min(deadline, clock.now.advanced(by: .seconds(7))))
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline)
 
         try await open(png)
         try await verifyRaster(.replaced, pid: pid, report: report, filename: "standalone-png.png",
@@ -720,7 +720,7 @@ extension MacOSProbeInput {
                                },
                                until: min(deadline, clock.now.advanced(by: .seconds(7))))
 
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline)
         _ = try await desktopControl(png.lastPathComponent, role: kAXButtonRole,
                                      app: app, pid: pid, until: deadline)
         let closed = report.appendingPathComponent("standalone-closed.png")

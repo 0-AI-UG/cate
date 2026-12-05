@@ -221,7 +221,7 @@ struct MacOSWindowProbe {
                     let app = AXUIElementCreateApplication(pid)
                     try MacOSProbeInput.boundMessaging(app)
                     try await MacOSProbeInput.pressDesktopControl(
-                        "Show Files", app: app, pid: pid, until: deadline, activate: true)
+                        "Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
                     try await MacOSProbeInput.verifyFileDrop(
                         pid: pid, report: report, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-canvas-drop" {

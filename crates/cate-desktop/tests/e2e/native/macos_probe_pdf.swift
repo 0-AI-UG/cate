@@ -42,42 +42,8 @@ extension MacOSProbeInput {
             throw ProbeError("the signed app changed the seeded PDF before preview")
         }
 
-        func pressSidebarFiles(_ label: String) async throws {
-            let sidebar = try await desktopControl("Open Workspace…", role: kAXButtonRole,
-                                                   app: app, pid: pid, until: deadline, activate: true)
-            let button: AXUIElement = try await waitFor(
-                until: min(deadline, clock.now.advanced(by: .seconds(6))),
-                failure: "the workspace sidebar did not expose one \(label) control"
-            ) {
-                try DisplayState().requireInputSession()
-                guard let window = focusedWindow(app, pid: pid), CFEqual(window, sidebar.window),
-                      let header = screenBounds(sidebar.element), let bounds = screenBounds(window),
-                      ownedWindowIDs(pid: pid).count == 1 else { return nil }
-                var pending = [window]
-                var visited: [AXUIElement] = []
-                var matches: [AXUIElement] = []
-                while let element = pending.popLast() {
-                    guard owns(element, pid: pid), !visited.contains(where: { CFEqual($0, element) })
-                    else { continue }
-                    guard visited.count < 1024, pending.count < 1024 else {
-                        throw ProbeError("the PDF sidebar search exceeded its Accessibility node budget")
-                    }
-                    visited.append(element)
-                    if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
-                       hasLabel(element, label), attribute(element, kAXEnabledAttribute) as? Bool == true,
-                       let row = screenBounds(element), bounds.contains(row),
-                       row.minY >= header.maxY, row.maxX <= header.maxX + 16 {
-                        matches.append(element)
-                    }
-                    pending.append(contentsOf: elements(element, kAXChildrenAttribute))
-                }
-                return matches.count == 1 ? matches.first : nil
-            }
-            try press(button, until: deadline, name: label)
-        }
-
         do {
-            try await pressSidebarFiles("Show Files")
+            try await pressDesktopControl("Add Files Panel", app: app, pid: pid, until: deadline, activate: true)
         } catch {
             tracePDFOpenState("Files sidebar", app: app, pid: pid)
             throw error
@@ -267,13 +233,13 @@ extension MacOSProbeInput {
                                    until: min(deadline, clock.now.advanced(by: .seconds(3))))
         }
         func returnToFiles() async throws {
-            try await pressSidebarFiles("Browse Files")
+            try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline)
             let returned = try await desktopControl("Open a copy of \(filename) in the default app",
                                                     role: kAXButtonRole, app: app, pid: pid, until: deadline)
             guard CFEqual(returned.window, surface.window),
                   try unique(in: returned.window, pid: pid, role: kAXGroupRole, label: "PDF document") == nil,
                   try Data(contentsOf: file) == fixture else {
-                throw ProbeError("Browse Files did not retire the preview and preserve the original PDF")
+                throw ProbeError("the Files sidebar toggle did not retire the preview and preserve the original PDF")
             }
             try await sample("pdf-closed.png", first: false, last: false, timeout: .seconds(4))
         }
