@@ -265,7 +265,7 @@ struct WindowMaterialProbe {
 
     private func hasCanvasAndSidebar(_ window: AXUIElement) -> Bool {
         var pending = [window]
-        var wanted: Set<String> = ["Hide Sidebar", "Set Canvas Zoom"]
+        var wanted: Set<String> = ["Hide Sidebar", "Reset Zoom"]
         while let element = pending.popLast(), !wanted.isEmpty {
             if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole {
                 for name in [kAXTitleAttribute, kAXDescriptionAttribute] {

@@ -162,7 +162,7 @@ extension MacOSProbeInput {
         try await waitForTab("Canvas", failure: "the split's picker key did not open a canvas")
         // The split canvas is narrow: its tools fold behind one Toolbar button.
         do {
-            _ = try await desktopControl("Set Canvas Zoom", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid,
                                          until: deadline, activate: true)
             try await pressDesktopControl("Toolbar", app: app, pid: pid, until: deadline, activate: true)
             _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
@@ -1078,7 +1078,7 @@ extension MacOSProbeInput {
                     if mode == "nested-reject-canvas" {
                         return try bars().filter { !$0.outer }.count == 1 ? true : nil
                     }
-                    return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Set Canvas Zoom") != nil
+                    return try unique(in: window, pid: pid, role: kAXButtonRole, label: "Reset Zoom") != nil
                         ? true : nil
                 }
                 trace("the original Canvas mounted while the source tab drag was still held")

@@ -199,7 +199,7 @@ private struct CanvasIdleWorkoutProbe {
                 _ = NSRunningApplication(processIdentifier: pid)?.activate()
                 retry = probe.clock.now.advanced(by: .milliseconds(500))
             }
-            return probe.foreground ? probe.button("Set Canvas Zoom") : nil
+            return probe.foreground ? probe.button("Reset Zoom") : nil
         }
         return try await measure(probe)
     }

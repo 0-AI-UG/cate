@@ -304,7 +304,7 @@ extension MacOSProbeInput {
             attribute(search, kAXValueAttribute) as? String == "q" ? true : nil
         }
         try await pressMenu("View", "Show Canvas", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Set Canvas Zoom", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         step("Edit > Find in Files")
 
         // New panels from the File menu and the keys; Close Panel both ways.
@@ -535,7 +535,7 @@ extension MacOSProbeInput {
         try await waitZoom("100", app: app, pid: pid, until: deadline)
         try await pressMenu("View", "Zoom In", app: app, pid: pid, until: deadline)
         try await waitZoom("125", app: app, pid: pid, until: deadline)
-        let canvas = try await desktopControl("Set Canvas Zoom", role: kAXButtonRole, app: app, pid: pid,
+        let canvas = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid,
                                               until: deadline)
         if try unique(in: canvas.window, pid: pid, role: kAXGroupRole, label: "Canvas Toolbar") == nil {
             try await pressDesktopControl("Toolbar", app: app, pid: pid, until: deadline)

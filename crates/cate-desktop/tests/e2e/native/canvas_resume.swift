@@ -462,7 +462,7 @@ struct CanvasResumeProbe {
             return nil
         }
         let window = raw as! AXUIElement
-        guard let bounds = rect(window), let control = button("Set Canvas Zoom"),
+        guard let bounds = rect(window), let control = button("Reset Zoom"),
               let toolbar = rect(control), let title = controlNamed("Left Fixture Panel", role: kAXRadioButtonRole),
               let anchor = rect(title), bounds.contains(anchor) else { return nil }
         return (window, bounds, anchor, toolbar)

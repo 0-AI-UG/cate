@@ -87,7 +87,7 @@ struct WorktreeTerritoryProbe {
                 _ = NSRunningApplication(processIdentifier: self.pid)?.activate()
                 nextActivation = self.clock.now.advanced(by: .milliseconds(500))
             }
-            return self.foreground && self.control("Set Canvas Zoom", role: kAXButtonRole) != nil ? true : nil
+            return self.foreground && self.control("Reset Zoom", role: kAXButtonRole) != nil ? true : nil
         }
         if control("Hide Sidebar", role: kAXButtonRole) != nil { try press("Hide Sidebar") }
         try key(18, flags: .maskCommand) // Zoom to Fit
