@@ -621,6 +621,32 @@ impl WorkspaceCanvas {
         self.layout.as_ref().map(|layout| &layout.epoch)
     }
 
+    /// Redraws once the camera settles, so nodes lingering after a pan or
+    /// zoom unmount then.
+    fn schedule_mount_settle(
+        &mut self,
+        now: std::time::Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.dock_state.mount_linger.settles_at() else {
+            return;
+        };
+        if self.dock_state.mount_settle.is_some() {
+            return;
+        }
+        let timer = cx
+            .background_executor()
+            .timer(at.saturating_duration_since(now));
+        self.dock_state.mount_settle = Some(cx.spawn_in(window, async move |view, cx| {
+            timer.await;
+            let _ = view.update(cx, |view, cx| {
+                view.dock_state.mount_settle = None;
+                cx.notify();
+            });
+        }));
+    }
+
     fn viewport(&self, window: &Window) -> Option<CanvasViewport> {
         let (width, height) = self.scene_dimensions(window);
         CanvasViewport::new(self.origin, self.zoom, width, height)
@@ -1569,8 +1595,19 @@ impl WorkspaceCanvas {
                 })
                 .map(|(id, _)| id)
                 .collect();
+            let lingering = self.dock_state.mount_linger.observe(
+                self.canvas.as_ref(),
+                viewport,
+                viewport
+                    .mounted_node_rects(canvas, preview, |id, _| kept.contains(id))
+                    .map(|(id, _, _)| id),
+                now,
+            );
+            self.schedule_mount_settle(now, window, cx);
             let offscreen: Vec<_> = viewport
-                .mounted_node_rects(canvas, preview, |id, _| kept.contains(id))
+                .mounted_node_rects(canvas, preview, |id, _| {
+                    kept.contains(id) || lingering.contains(id)
+                })
                 .filter(|(id, _, rect)| {
                     self.node_scene_rect(id, viewport, *rect, width, height)
                         .is_none()

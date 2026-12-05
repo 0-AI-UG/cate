@@ -1,11 +1,13 @@
 use cate_model::{Canvas, CanvasNode, NodeId, Point, Rect};
 
 mod arrange;
+mod mount_linger;
 mod relations;
 mod resize;
 mod shared_resize;
 mod snap;
 pub use arrange::{ArrangedNode, CanvasArrangement};
+pub use mount_linger::MountLinger;
 pub use relations::{CanvasRelation, ConnectionCurve};
 pub use resize::ResizeEdge;
 pub use shared_resize::{SharedBorderResize, SharedResizeMember};

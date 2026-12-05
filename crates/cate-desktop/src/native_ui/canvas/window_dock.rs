@@ -56,6 +56,10 @@ pub(super) struct DockState {
     pub pan_samples: super::camera::PanSamples,
     /// New nodes fading in and closed nodes' frames leaving.
     pub node_motion: super::node_motion::NodeMotion,
+    /// Nodes that left the mount margin mid-gesture stay mounted until the
+    /// camera settles, and the redraw that then unmounts them.
+    pub mount_linger: cate_desktop::MountLinger,
+    pub mount_settle: Option<Task<()>>,
     /// The canvas menu's "New Terminal" worktree list is open, and the
     /// checkout picked for a terminal created from a menu (`Some(None)` is
     /// the primary checkout, which binds no worktree).
