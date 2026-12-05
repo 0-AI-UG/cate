@@ -707,6 +707,7 @@ mod tests {
         let mut drag = single_node_drag();
         let panel = PanelId::new("shown-panel").unwrap();
         let original = CanvasNode {
+            creation: 0,
             rect: drag.expected,
             dock: Dock::Stack {
                 id: DockId::new("source-stack").unwrap(),

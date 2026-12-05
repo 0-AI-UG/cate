@@ -60,6 +60,7 @@ mod node_motion;
 mod panel_creation;
 mod panel_drag;
 mod placement_picker;
+mod relation_drop;
 mod relation_editor;
 mod relations;
 mod reveal;
@@ -94,7 +95,6 @@ mod window_dock;
 mod worktree_tint;
 mod zoom;
 pub(super) use menu_commands::CanvasCommand;
-pub(super) use worktree_tint::terminal_choices;
 use terminal_find::TerminalFindInput;
 pub(super) use terminal_ime::CompositionReset;
 pub(super) use terminal_links::LinkResolver;
@@ -102,6 +102,7 @@ use terminal_links::{LinkHover, LinkPress};
 use terminal_navigation::{LINK_FAILURE, PendingLink};
 use terminal_prompt_queue::PromptQueueInput;
 use terminal_selection::Selection;
+pub(super) use worktree_tint::terminal_choices;
 
 const MARGIN: f64 = 24.0;
 const MIN_ZOOM: f64 = 0.05;
@@ -543,7 +544,11 @@ impl WorkspaceCanvas {
             self.fit_rect(window, rect);
         }
         if plan.focus_terminal {
-            let node = self.dock_state.revealed.as_ref().map(|(node, _)| node.clone());
+            let node = self
+                .dock_state
+                .revealed
+                .as_ref()
+                .map(|(node, _)| node.clone());
             self.focus_terminal(panel, &node, window, cx);
         }
         if let Some(Some(handle)) = plan
@@ -699,6 +704,7 @@ impl WorkspaceCanvas {
             && self.terminal_focus.is_none()
             && (self.close_terminal_caption(window, cx)
                 || self.close_relation_editor(window, cx)
+                || self.close_relation_drop(cx)
                 || self.close_arrangement_menu(cx))
         {
             cx.stop_propagation();
@@ -1483,6 +1489,7 @@ impl WorkspaceCanvas {
             ))
             .child(self.scene_wheel_capture(cx))
             .on_drop(Self::file_drop_listener(cx))
+            .on_drop(cx.listener(Self::drop_relation_grip_on_canvas))
             // Legacy: a right or middle drag pans; a right click in place
             // opens the canvas menu on release.
             .on_mouse_down(MouseButton::Right, cx.listener(Self::button_pan_press))
@@ -1532,7 +1539,9 @@ impl WorkspaceCanvas {
                 .collect();
             let preview = |id: &NodeId| previews.get(id).copied();
             let (relation_paths, relation_labels) = relations::render(
-                viewport.projected_relations(canvas, &self.document, preview),
+                viewport.projected_relations(canvas, &self.document, preview, |stack| {
+                    self.active_tabs.get(stack)
+                }),
                 width,
                 height,
                 self.editable_epoch().is_some(),
@@ -1732,8 +1741,7 @@ impl WorkspaceCanvas {
             // On-screen terminals come first when screens run out.
             for node in offscreen {
                 for panel in self.shown_panels_of_kind(&node.dock, PanelKind::Terminal) {
-                    if demanded.len() < cate_client::MAX_CLIENT_SCREENS
-                        && !demanded.contains(panel)
+                    if demanded.len() < cate_client::MAX_CLIENT_SCREENS && !demanded.contains(panel)
                     {
                         demanded.push(panel.clone());
                     }
@@ -1747,6 +1755,7 @@ impl WorkspaceCanvas {
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.render_relation_editor(cx));
         scene = scene.children(self.render_arrangement_menu(cx));
+        scene = scene.children(self.render_relation_drop(cx));
         scene = scene.children(self.render_node_menu(cx));
         scene = scene.children(self.render_terminal_caption(cx));
         scene = scene.children(self.render_zoom_edit(cx));

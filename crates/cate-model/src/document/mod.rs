@@ -248,6 +248,10 @@ impl Rect {
 pub struct CanvasNode {
     pub rect: Rect,
     pub dock: Dock,
+    /// Creation index on its canvas, assigned by the document when the node
+    /// is created. Older documents without it read 0; ties order by node ID.
+    #[serde(default)]
+    pub creation: u64,
 }
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +260,22 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// The nodes from oldest to newest (creation index, then node ID).
+    pub fn nodes_by_creation(&self) -> Vec<(&NodeId, &CanvasNode)> {
+        let mut nodes: Vec<_> = self.nodes.iter().collect();
+        nodes.sort_by_key(|(id, node)| (node.creation, *id));
+        nodes
+    }
+
+    /// The creation index for the next node on this canvas.
+    pub fn next_creation(&self) -> u64 {
+        self.nodes
+            .values()
+            .map(|node| node.creation)
+            .max()
+            .map_or(1, |newest| newest + 1)
+    }
+
     pub fn arrangement_is_current(
         &self,
         panels: &BTreeMap<PanelId, Panel>,
@@ -264,10 +284,13 @@ impl Canvas {
     ) -> bool {
         !changes.is_empty()
             && (!entire_canvas
-                || self
-                    .nodes
-                    .keys()
-                    .eq(changes.iter().map(|change| &change.node)))
+                || (changes.len() == self.nodes.len()
+                    && changes
+                        .iter()
+                        .map(|change| &change.node)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == changes.len()))
             && changes.iter().all(|change| {
                 self.nodes.get(&change.node).is_some_and(|node| {
                     node.rect == change.expected
@@ -397,4 +420,87 @@ pub enum Placement {
         stack: DockId,
         index: usize,
     },
+}
+
+#[cfg(test)]
+mod creation_tests {
+    use super::*;
+
+    fn panel(kind: PanelKind, canvas: Option<CanvasId>) -> Panel {
+        Panel {
+            kind,
+            title: String::new(),
+            canvas,
+            worktree: None,
+            fields: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn nodes_order_by_creation_index_not_by_identifier() {
+        let canvas = CanvasId::new("canvas").unwrap();
+        let mut operations = vec![Operation::CreatePanel {
+            id: PanelId::new("canvas-panel").unwrap(),
+            panel: panel(PanelKind::Canvas, Some(canvas.clone())),
+            target: PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: DockId::new("root").unwrap(),
+            },
+        }];
+        for (index, id) in ["z", "m", "a"].into_iter().enumerate() {
+            operations.push(Operation::CreatePanel {
+                id: PanelId::new(id).unwrap(),
+                panel: panel(PanelKind::Surface, None),
+                target: PlacementTarget::CanvasNode {
+                    canvas: canvas.clone(),
+                    node: NodeId::new(id).unwrap(),
+                    stack: DockId::new(id).unwrap(),
+                    rect: Rect {
+                        x: index as f64 * 300.0,
+                        y: 0.0,
+                        width: 200.0,
+                        height: 100.0,
+                    },
+                },
+            });
+        }
+        let mut document = Document::default();
+        document
+            .apply_batch(
+                &Batch {
+                    operations,
+                    discard: Default::default(),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        let canvas = &document.canvases[&canvas];
+        let ordered: Vec<_> = canvas
+            .nodes_by_creation()
+            .into_iter()
+            .map(|(id, node)| (id.as_str(), node.creation))
+            .collect();
+        assert_eq!(ordered, [("z", 1), ("m", 2), ("a", 3)]);
+        assert_eq!(canvas.next_creation(), 4);
+    }
+
+    #[test]
+    fn a_stored_node_without_an_index_reads_zero_and_orders_by_identifier() {
+        let canvas: Canvas = serde_json::from_value(serde_json::json!({
+            "nodes": {
+                "b": {"rect": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
+                      "dock": {"kind": "stack", "id": "b", "panels": ["b"]}},
+                "a": {"rect": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
+                      "dock": {"kind": "stack", "id": "a", "panels": ["a"]}, "creation": 0}
+            }
+        }))
+        .unwrap();
+        let ordered: Vec<_> = canvas
+            .nodes_by_creation()
+            .into_iter()
+            .map(|(id, node)| (id.as_str(), node.creation))
+            .collect();
+        assert_eq!(ordered, [("a", 0), ("b", 0)]);
+        assert_eq!(canvas.next_creation(), 1);
+    }
 }

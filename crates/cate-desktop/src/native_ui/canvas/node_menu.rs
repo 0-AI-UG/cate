@@ -72,8 +72,8 @@ pub(super) struct NodeMenu {
 /// A relation grip being dragged: its node and shown panel.
 #[derive(Clone)]
 pub(super) struct RelationGrip {
-    node: NodeId,
-    panel: PanelId,
+    pub(super) node: NodeId,
+    pub(super) panel: PanelId,
 }
 
 impl Render for RelationGrip {
@@ -139,6 +139,8 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The canvas behind does not also take the drop.
+        cx.stop_propagation();
         if &grip.node == node {
             return;
         }

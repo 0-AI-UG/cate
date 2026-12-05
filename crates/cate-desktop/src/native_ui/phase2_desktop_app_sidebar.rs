@@ -37,6 +37,7 @@ fn node(id: &str, stack_id: &str, panel: &str) -> (NodeId, CanvasNode) {
     (
         NodeId::new(id).unwrap(),
         CanvasNode {
+            creation: 0,
             rect: Rect {
                 x: 0.0,
                 y: 0.0,

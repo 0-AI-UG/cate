@@ -254,6 +254,7 @@ fn one_hundred_editors_and_a_terminal_keep_exact_visible_docks_through_120_zoom_
         canvas.nodes.insert(
             id,
             CanvasNode {
+                creation: 0,
                 rect: Rect {
                     x,
                     y,
@@ -296,7 +297,7 @@ fn one_hundred_editors_and_a_terminal_keep_exact_visible_docks_through_120_zoom_
         assert!(projected.len() - 1 <= 25, "too many visible Editor docks");
         counts.insert(projected.len());
         for (id, (frame, panel)) in projected {
-            let CanvasNode { rect, dock } = &original.nodes[id];
+            let CanvasNode { rect, dock, .. } = &original.nodes[id];
             let Dock::Stack { panels, .. } = dock else {
                 panic!("fixture dock is a single stack");
             };
@@ -404,6 +405,7 @@ fn the_canvas_projection_keeps_common_nodes_through_a_same_size_visibility_swap(
             (
                 NodeId::new(name).unwrap(),
                 CanvasNode {
+                    creation: 0,
                     rect: Rect {
                         x,
                         y,

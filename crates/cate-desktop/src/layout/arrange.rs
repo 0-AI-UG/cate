@@ -37,9 +37,10 @@ impl CanvasViewport {
         if selection.is_some_and(|ids| ids.iter().any(|id| !canvas.nodes.contains_key(id))) {
             return None;
         }
+        // Creation order, so Auto Layout and coordinate ties read oldest first.
         let mut nodes: Vec<_> = canvas
-            .nodes
-            .iter()
+            .nodes_by_creation()
+            .into_iter()
             .filter(|(id, _)| selection.is_none_or(|ids| ids.contains(*id)))
             .collect();
         if nodes.is_empty() || (arrangement != CanvasArrangement::AutoLayout && nodes.len() < 2) {
@@ -115,7 +116,7 @@ fn auto_layout(document: &Document, nodes: Vec<Node<'_>>, area: Rect) -> Option<
 }
 
 fn stack(mut nodes: Vec<Node<'_>>, mut next: Point, row: bool) -> Option<Vec<ArrangedNode>> {
-    // Stable sorting retains node ID order when coordinates tie.
+    // Stable sorting retains creation order when coordinates tie.
     nodes.sort_by(|(_, a), (_, b)| {
         if row {
             a.rect.x.total_cmp(&b.rect.x)
@@ -203,6 +204,7 @@ mod tests {
                     (
                         NodeId::new(name).unwrap(),
                         CanvasNode {
+                            creation: 0,
                             rect,
                             dock: Dock::Stack {
                                 id: DockId::new(name).unwrap(),

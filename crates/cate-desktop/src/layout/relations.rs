@@ -1,6 +1,7 @@
 use super::{CanvasViewport, center};
 use cate_model::{
-    Canvas, Dock, Document, NodeId, PanelId, Point, Rect, Relation, RelationId, Side,
+    Canvas, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect, Relation, RelationId,
+    Side, canvas::PLACEMENT_GAP,
 };
 use std::collections::BTreeMap;
 
@@ -32,23 +33,32 @@ impl CanvasViewport {
         document: &'a Document,
         preview: Option<(&'a NodeId, Rect)>,
     ) -> impl Iterator<Item = CanvasRelation<'a>> {
-        self.projected_relations(canvas, document, move |id| {
-            preview
-                .filter(|(moved, _)| *moved == id)
-                .map(|(_, rect)| rect)
-        })
+        self.projected_relations(
+            canvas,
+            document,
+            move |id| {
+                preview
+                    .filter(|(moved, _)| *moved == id)
+                    .map(|(_, rect)| rect)
+            },
+            |_| None,
+        )
     }
 
+    /// The relations between shown tabs of distinct visible nodes. `shown`
+    /// is this client's tab choice for a stack; without one its first tab
+    /// shows. A relation addressed to a covered tab has no visible end.
     pub fn projected_relations<'a>(
         self,
         canvas: &'a Canvas,
         document: &'a Document,
         preview: impl Fn(&NodeId) -> Option<Rect> + 'a,
+        shown: impl Fn(&DockId) -> Option<&'a PanelId>,
     ) -> impl Iterator<Item = CanvasRelation<'a>> {
         let mut panels = BTreeMap::new();
         if !document.relations.is_empty() && canvas.nodes.len() > 1 {
             for (id, node, rect) in self.projected_node_rects(canvas, preview) {
-                index_panels(&node.dock, id, rect, &mut panels);
+                index_panels(&node.dock, id, rect, &shown, &mut panels);
             }
         }
         document.relations.iter().filter_map(move |(id, relation)| {
@@ -82,7 +92,13 @@ impl CanvasViewport {
                 y: point.y.clamp(-self.height, 2.0 * self.height),
             })
         };
-        let gap = |side: Option<Side>| if side.is_some() { 12.0 } else { 7.0 };
+        let gap = |side: Option<Side>| {
+            if side.is_some() {
+                DECLARED_PORT_GAP
+            } else {
+                7.0
+            }
+        };
         let start = project(offset(source.at, source.normal, gap(relation.from_side)))?;
         let end = project(offset(target.at, target.normal, gap(relation.to_side)))?;
         let bend = (distance(start, end) * 0.25).min(80.0 * self.zoom);
@@ -112,19 +128,105 @@ impl CanvasViewport {
     }
 }
 
+/// How far beyond the edge a relation's end sits on a declared side.
+const DECLARED_PORT_GAP: f64 = 12.0;
+
+/// The side of `from` that faces `to` (a point is an empty rect): the axis
+/// on which they are further apart relative to their sizes (legacy
+/// `facingSide`).
+pub fn facing_side(from: Rect, to: Rect) -> Side {
+    let (a, b) = (center(from), center(to));
+    let dx = (b.x - a.x) / ((from.width + to.width) / 2.0).max(1.0);
+    let dy = (b.y - a.y) / ((from.height + to.height) / 2.0).max(1.0);
+    if dx.abs() >= dy.abs() {
+        if dx >= 0.0 { Side::Right } else { Side::Left }
+    } else if dy >= 0.0 {
+        Side::Bottom
+    } else {
+        Side::Top
+    }
+}
+
+/// Where a new node of `size` goes so a relation ending on one of its sides
+/// ends exactly at `end`, and that side (legacy
+/// `panelPlacementAtConnectionEnd`). `preferred` wins when space is equal;
+/// overlap with `obstacles`, area outside `visible` and lost clearance make
+/// another side the better choice, in that order.
+pub fn placement_at_connection_end(
+    end: Point,
+    size: PanelSize,
+    obstacles: &[Rect],
+    preferred: Side,
+    visible: Option<Rect>,
+) -> (Rect, Side) {
+    let at = |side: Side| {
+        let (x, y) = match side {
+            Side::Left => (end.x + DECLARED_PORT_GAP, end.y - size.height / 2.0),
+            Side::Right => (
+                end.x - size.width - DECLARED_PORT_GAP,
+                end.y - size.height / 2.0,
+            ),
+            Side::Top => (end.x - size.width / 2.0, end.y + DECLARED_PORT_GAP),
+            Side::Bottom => (
+                end.x - size.width / 2.0,
+                end.y - size.height - DECLARED_PORT_GAP,
+            ),
+        };
+        Rect {
+            x,
+            y,
+            width: size.width,
+            height: size.height,
+        }
+    };
+    let score = |rect: Rect| {
+        let overlap: f64 = obstacles.iter().map(|o| overlap_area(rect, *o, 0.0)).sum();
+        let padded: f64 = obstacles
+            .iter()
+            .map(|o| overlap_area(rect, *o, PLACEMENT_GAP))
+            .sum();
+        let outside = visible.map_or(0.0, |visible| {
+            size.width * size.height - overlap_area(rect, visible, 0.0)
+        });
+        overlap * 1_000_000.0 + outside * 1_000.0 + (padded - overlap)
+    };
+    let mut best = (at(preferred), preferred, f64::INFINITY);
+    for side in [preferred, Side::Top, Side::Right, Side::Bottom, Side::Left] {
+        let rect = at(side);
+        let score = score(rect);
+        if score < best.2 {
+            best = (rect, side, score);
+        }
+    }
+    (best.0, best.1)
+}
+
+/// The area `a` shares with `b` grown by `padding` on every side.
+fn overlap_area(a: Rect, b: Rect, padding: f64) -> f64 {
+    let left = a.x.max(b.x - padding);
+    let top = a.y.max(b.y - padding);
+    let right = (a.x + a.width).min(b.x + b.width + padding);
+    let bottom = (a.y + a.height).min(b.y + b.height + padding);
+    (right - left).max(0.0) * (bottom - top).max(0.0)
+}
+
 fn index_panels<'a>(
     dock: &'a Dock,
     node: &'a NodeId,
     rect: Rect,
+    shown: &impl Fn(&DockId) -> Option<&'a PanelId>,
     panels: &mut BTreeMap<&'a PanelId, (&'a NodeId, Rect)>,
 ) {
     match dock {
-        Dock::Stack { panels: ids, .. } => {
-            panels.extend(ids.iter().map(|id| (id, (node, rect))));
+        Dock::Stack { id, panels: ids } => {
+            let tab = shown(id)
+                .and_then(|chosen| ids.iter().find(|panel| *panel == chosen))
+                .or_else(|| ids.first());
+            panels.extend(tab.map(|id| (id, (node, rect))));
         }
         Dock::Split { children, .. } => {
             for child in children {
-                index_panels(child, node, rect, panels);
+                index_panels(child, node, rect, shown, panels);
             }
         }
     }
@@ -186,6 +288,7 @@ mod tests {
         (
             NodeId::new(id).unwrap(),
             CanvasNode {
+                creation: 0,
                 rect: Rect {
                     x,
                     y: 0.0,
@@ -207,6 +310,60 @@ mod tests {
             to_side: None,
             waypoint: None,
         }
+    }
+
+    #[test]
+    fn a_dropped_connection_end_places_the_port_there_and_avoids_obstacles_and_edges() {
+        let end = Point { x: 300.0, y: 300.0 };
+        let size = PanelSize {
+            width: 100.0,
+            height: 80.0,
+        };
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let open = placement_at_connection_end(end, size, &[], Side::Left, None);
+        assert_eq!(open, (rect(312.0, 260.0, 100.0, 80.0), Side::Left));
+        let obstacle = rect(300.0, 200.0, 200.0, 200.0);
+        let obstructed = placement_at_connection_end(end, size, &[obstacle], Side::Left, None);
+        assert_eq!(obstructed, (rect(188.0, 260.0, 100.0, 80.0), Side::Right));
+        let visible = rect(0.0, 0.0, 340.0, 600.0);
+        let edge = placement_at_connection_end(end, size, &[], Side::Left, Some(visible));
+        assert_eq!(edge, (rect(188.0, 260.0, 100.0, 80.0), Side::Right));
+        // The port lands on the drop point once the relation is drawn.
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 800.0, 600.0).unwrap();
+        let relation = Relation {
+            from_side: Some(Side::Right),
+            to_side: Some(open.1),
+            ..relation("b")
+        };
+        let curve = viewport
+            .connection(rect(0.0, 260.0, 100.0, 80.0), open.0, &relation)
+            .unwrap();
+        assert_eq!(curve.segments[1][2], end);
+    }
+
+    #[test]
+    fn the_facing_side_follows_the_wider_relative_gap() {
+        let source = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        let point = |x, y| Rect {
+            x,
+            y,
+            width: 0.0,
+            height: 0.0,
+        };
+        assert_eq!(facing_side(source, point(300.0, 60.0)), Side::Right);
+        assert_eq!(facing_side(source, point(-200.0, 40.0)), Side::Left);
+        assert_eq!(facing_side(source, point(60.0, 400.0)), Side::Bottom);
+        assert_eq!(facing_side(source, point(40.0, -300.0)), Side::Top);
     }
 
     #[test]

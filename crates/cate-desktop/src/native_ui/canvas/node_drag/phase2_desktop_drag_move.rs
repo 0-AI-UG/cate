@@ -133,6 +133,7 @@ fn a_native_group_drag_commits_both_selected_nodes_in_one_arrangement() {
         canvas.nodes.insert(
             node.clone(),
             CanvasNode {
+                creation: 0,
                 rect: expected,
                 dock,
             },
@@ -149,6 +150,7 @@ fn a_native_group_drag_commits_both_selected_nodes_in_one_arrangement() {
     other.nodes.insert(
         other_node.clone(),
         CanvasNode {
+            creation: 0,
             rect: rect(0.0, 0.0),
             dock: Dock::Stack {
                 id: DockId::new("other-stack").unwrap(),

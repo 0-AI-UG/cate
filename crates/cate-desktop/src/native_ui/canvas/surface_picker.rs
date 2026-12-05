@@ -241,6 +241,9 @@ impl WorkspaceCanvas {
     /// A choice key typed while a surface has the picker keys picks that
     /// type, like legacy SurfaceChoiceList.
     pub(super) fn surface_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.relation_drop_key(event, cx) {
+            return true;
+        }
         let modifiers = &event.keystroke.modifiers;
         if modifiers.platform || modifiers.control || modifiers.alt || modifiers.function {
             return false;
@@ -387,7 +390,7 @@ impl WorkspaceCanvas {
 
     /// "Open a surface": one compact row per choice with its key, each a
     /// button that is disabled while the layout is read-only.
-    fn choice_list(
+    pub(super) fn choice_list(
         &self,
         id: &str,
         choices: Vec<&'static PanelDefinition>,
@@ -575,7 +578,7 @@ fn creatable_surfaces(on_canvas: bool, review_editable: bool) -> Vec<&'static Pa
         .collect()
 }
 
-fn fresh_panel(
+pub(super) fn fresh_panel(
     definition: &'static PanelDefinition,
     worktree: Option<cate_model::WorktreeId>,
 ) -> Option<Panel> {

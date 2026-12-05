@@ -497,6 +497,12 @@ removal set. A record edit never restarts a resource or switches an open file.
 When moving a panel causes its chosen split target to collapse, placement
 follows the surviving dock node in that same operation. If that dock merges
 into a same-axis parent, placement follows the parent.
+Each canvas node carries a creation index. The document assigns it when the
+node is created: one more than the highest index on that canvas. It is
+persisted and sent with the node. Ties, including older documents without the
+index (read as 0), order by node ID. Planners that need recency (placement next
+to the newest node, Auto Layout, node cycling, equal-depth drawing) read that
+order rather than the ID order of the node map.
 
 Presence reports device identity, declared features, viewed/focused panels,
 attention and recent activity. Clients use the same stream for collaborator

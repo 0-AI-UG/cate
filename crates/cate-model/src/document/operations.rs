@@ -854,6 +854,7 @@ impl Document {
                 if canvas.nodes.contains_key(node) {
                     return Err(invalid("canvas node already exists"));
                 }
+                let creation = canvas.next_creation();
                 canvas.nodes.insert(
                     node.clone(),
                     CanvasNode {
@@ -862,6 +863,7 @@ impl Document {
                             id: stack.clone(),
                             panels: vec![id.clone()],
                         },
+                        creation,
                     },
                 );
             }

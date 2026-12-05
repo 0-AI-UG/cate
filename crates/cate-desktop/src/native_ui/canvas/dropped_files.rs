@@ -126,7 +126,13 @@ impl WorkspaceCanvas {
     ) {
         let mut taken: Vec<Rect> = self
             .canvas()
-            .map(|canvas| canvas.nodes.values().map(|node| node.rect).collect())
+            .map(|canvas| {
+                canvas
+                    .nodes_by_creation()
+                    .into_iter()
+                    .map(|(_, node)| node.rect)
+                    .collect()
+            })
             .unwrap_or_default();
         let spots = drop_spots(
             &mut taken,

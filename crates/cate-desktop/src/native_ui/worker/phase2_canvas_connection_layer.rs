@@ -19,6 +19,7 @@ fn a_declared_connection_disappears_off_canvas_and_returns_with_the_drag_preview
     let source = PanelId::new("terminal").unwrap();
     let target = PanelId::new("browser").unwrap();
     let node = |name, panel, rect| CanvasNode {
+        creation: 0,
         rect,
         dock: Dock::Stack {
             id: DockId::new(name).unwrap(),

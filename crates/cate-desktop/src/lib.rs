@@ -3,8 +3,8 @@
 mod layout;
 pub use layout::{
     ArrangedNode, CanvasArrangement, CanvasDirection, CanvasRelation, CanvasViewport,
-    ConnectionCurve, MountLinger, ResizeEdge, SharedBorderResize, SharedResizeMember,
-    snap_node_origin,
+    ConnectionCurve, MountLinger, ResizeEdge, SharedBorderResize, SharedResizeMember, facing_side,
+    placement_at_connection_end, snap_node_origin,
 };
 
 #[cfg(all(unix, feature = "e2e"))]

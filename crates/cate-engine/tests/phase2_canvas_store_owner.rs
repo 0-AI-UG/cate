@@ -81,6 +81,7 @@ fn viewport_projection_reuses_visible_node_records_after_pan_and_zoom() {
         (
             NodeId::new(name).unwrap(),
             CanvasNode {
+                creation: 0,
                 rect: Rect {
                     x,
                     y: 145.0,

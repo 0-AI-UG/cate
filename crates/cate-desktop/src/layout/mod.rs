@@ -8,7 +8,7 @@ mod shared_resize;
 mod snap;
 pub use arrange::{ArrangedNode, CanvasArrangement};
 pub use mount_linger::MountLinger;
-pub use relations::{CanvasRelation, ConnectionCurve};
+pub use relations::{CanvasRelation, ConnectionCurve, facing_side, placement_at_connection_end};
 pub use resize::ResizeEdge;
 pub use shared_resize::{SharedBorderResize, SharedResizeMember};
 pub use snap::snap_node_origin;
@@ -119,14 +119,17 @@ impl CanvasViewport {
         preview: impl Fn(&NodeId) -> Option<Rect> + 'a,
     ) -> impl Iterator<Item = (&'a NodeId, &'a CanvasNode, Rect)> {
         let bounds = self.canvas_bounds();
-        canvas.nodes.iter().filter_map(move |(id, node)| {
-            let rect = preview(id).unwrap_or(node.rect);
-            (rect.x < bounds.x + bounds.width
-                && rect.x + rect.width > bounds.x
-                && rect.y < bounds.y + bounds.height
-                && rect.y + rect.height > bounds.y)
-                .then_some((id, node, rect))
-        })
+        canvas
+            .nodes_by_creation()
+            .into_iter()
+            .filter_map(move |(id, node)| {
+                let rect = preview(id).unwrap_or(node.rect);
+                (rect.x < bounds.x + bounds.width
+                    && rect.x + rect.width > bounds.x
+                    && rect.y < bounds.y + bounds.height
+                    && rect.y + rect.height > bounds.y)
+                    .then_some((id, node, rect))
+            })
     }
 
     /// The nodes whose panels stay mounted, a superset of the projected
@@ -234,6 +237,7 @@ mod tests {
             canvas.nodes.insert(
                 NodeId::new(name).unwrap(),
                 CanvasNode {
+                    creation: 0,
                     rect: Rect {
                         x,
                         y,

@@ -18,6 +18,7 @@ fn the_canvas_scene_keeps_both_nodes_and_projects_the_legacy_zoom_and_offset() {
                 (
                     NodeId::new(node).unwrap(),
                     CanvasNode {
+                        creation: 0,
                         rect: Rect {
                             x,
                             y: 0.0,
@@ -83,6 +84,7 @@ fn terminal_canvas(count: u32) -> Canvas {
                 (
                     NodeId::new(format!("stress-node-{index}")).unwrap(),
                     CanvasNode {
+                        creation: 0,
                         rect: Rect {
                             x: offset + f64::from(index % columns) * step_x,
                             y: offset + f64::from(index / columns) * step_y,

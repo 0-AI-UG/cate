@@ -34,6 +34,9 @@ const KEPT_SAMPLES: usize = 5;
 const AVERAGED_SAMPLES: usize = 3;
 /// A frame step never covers more than this (legacy clamps `dt` to 32 ms).
 const MAX_STEP_MS: f64 = 32.0;
+/// A motion whose first frame comes this late was never shown; the camera
+/// may have been panned since, so it ends instead of overriding that.
+const STALE_FIRST_FRAME_MS: f64 = 250.0;
 
 /// The canvas camera: the canvas point at the scene's top-left and the zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,6 +97,9 @@ impl CameraMotion {
             return (camera, false);
         }
         let elapsed = now.saturating_duration_since(self.last).as_secs_f64() * 1000.0;
+        if self.produced.is_none() && elapsed > STALE_FIRST_FRAME_MS {
+            return (camera, false);
+        }
         let frames = elapsed.min(MAX_STEP_MS) / FRAME_MS;
         self.last = now;
         let (next, running) = match &mut self.motion {
@@ -482,6 +488,7 @@ mod tests {
             canvas.nodes.insert(
                 id.clone(),
                 CanvasNode {
+                    creation: 0,
                     rect: Rect {
                         x,
                         y: 400.0,

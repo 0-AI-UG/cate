@@ -58,6 +58,7 @@ fn forward_delete_targets_every_tab_of_the_selected_canvas_nodes() {
         (
             NodeId::new(id).unwrap(),
             CanvasNode {
+                creation: 0,
                 rect: Rect {
                     x: 0.0,
                     y: 0.0,

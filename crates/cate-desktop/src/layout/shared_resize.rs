@@ -178,6 +178,7 @@ mod tests {
         (
             NodeId::new(id).unwrap(),
             CanvasNode {
+                creation: 0,
                 rect: Rect {
                     x,
                     y,

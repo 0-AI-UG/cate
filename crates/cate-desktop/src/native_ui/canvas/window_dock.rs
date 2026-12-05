@@ -80,6 +80,8 @@ pub(super) struct DockState {
     pub node_menu: Option<super::node_menu::NodeMenu>,
     /// A new panel waiting in the placement picker.
     pub placement: Option<super::placement_picker::PendingPlacement>,
+    /// The panel picker of a relation grip dropped on empty canvas.
+    pub relation_drop: Option<super::relation_drop::RelationDrop>,
     /// A dragged new-panel button does not also click.
     pub suppress_spawn_click: bool,
     pub minimap_corner: super::tools::MinimapCorner,

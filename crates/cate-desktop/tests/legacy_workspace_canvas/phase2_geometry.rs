@@ -8,6 +8,7 @@ fn canvas(nodes: &[(&str, Rect)]) -> Canvas {
             .iter()
             .map(|&(id, rect)| {
                 let node = CanvasNode {
+                    creation: 0,
                     rect,
                     dock: Dock::Stack {
                         id: DockId::new(id).unwrap(),

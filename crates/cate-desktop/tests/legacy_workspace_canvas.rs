@@ -37,6 +37,7 @@ fn projected_connection(
             (
                 NodeId::new(id).unwrap(),
                 CanvasNode {
+                    creation: 0,
                     rect,
                     dock: Dock::Stack {
                         id: DockId::new(id).unwrap(),
@@ -198,6 +199,7 @@ fn canvas_pan_mount_fixture() -> Canvas {
                 (
                     NodeId::new(&name).unwrap(),
                     CanvasNode {
+                        creation: 0,
                         rect: rect(x, 0.0, 200.0, 200.0),
                         dock: Dock::Stack {
                             id: DockId::new(&name).unwrap(),

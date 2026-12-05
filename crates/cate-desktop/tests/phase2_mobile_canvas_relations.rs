@@ -6,6 +6,7 @@ use cate_model::{
 
 fn node(panel: &str, x: f64, y: f64) -> CanvasNode {
     CanvasNode {
+        creation: 0,
         rect: Rect {
             x,
             y,

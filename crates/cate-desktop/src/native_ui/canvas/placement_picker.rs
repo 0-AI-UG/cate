@@ -66,7 +66,12 @@ impl WorkspaceCanvas {
     ) -> Option<PlacementPlan> {
         let size = definition.default_size;
         let canvas = self.canvas()?;
-        let nodes: Vec<Rect> = canvas.nodes.values().map(|node| node.rect).collect();
+        // Oldest first: with nothing focused, placement packs around the newest.
+        let nodes: Vec<Rect> = canvas
+            .nodes_by_creation()
+            .into_iter()
+            .map(|(_, node)| node.rect)
+            .collect();
         let focused = match self.selection.iter().collect::<Vec<_>>()[..] {
             [node] => canvas.nodes.get(node).map(|node| node.rect),
             _ => None,

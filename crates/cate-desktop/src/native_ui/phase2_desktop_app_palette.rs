@@ -178,6 +178,7 @@ fn document_with_detached_canvas() -> Document {
                 nodes: [(
                     NodeId::new("node").unwrap(),
                     CanvasNode {
+                        creation: 0,
                         rect: Rect {
                             x: 0.0,
                             y: 0.0,

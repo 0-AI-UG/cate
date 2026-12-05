@@ -201,6 +201,7 @@ mod tests {
             canvas.nodes.insert(
                 NodeId::new(*node).unwrap(),
                 CanvasNode {
+                    creation: 0,
                     rect: rect(),
                     dock: Dock::Stack {
                         id: DockId::new(format!("{node}-stack")).unwrap(),

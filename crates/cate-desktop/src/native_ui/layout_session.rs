@@ -5,7 +5,8 @@ use cate_client::{
 use cate_desktop::LocalReconnectSession;
 use cate_model::{
     Batch, BrowserTabOperation, CanvasId, CanvasRectChange, Document, EpochId, NodeId, Operation,
-    PanelKind, PanelSize, Rect, ResizeAnchors, Side, node_minimum,
+    PanelKind, PanelSize, Placement, PlacementTarget, Rect, Relation, RelationId, ResizeAnchors,
+    Side, node_minimum,
 };
 use cate_protocol::DocumentWarning;
 
@@ -284,6 +285,80 @@ pub(super) fn edit_dock(
         .map_err(|_| "The layout change could not be queued.")
 }
 
+/// Creates the panel picked for a relation grip dropped on empty canvas and
+/// relates the grip's panel to it, in one batch so one undo removes both.
+pub(super) fn create_related_panel(
+    client: Option<&mut LocalReconnectSession>,
+    epoch: &EpochId,
+    create: Operation,
+    relation: (RelationId, Relation),
+) -> Result<LocalEditId, &'static str> {
+    let client = client
+        .filter(|client| editable_epoch(client) == Some(epoch))
+        .ok_or("The workspace cannot change its layout right now.")?;
+    let document = client
+        .session()
+        .core()
+        .projection()
+        .ok_or("The workspace document is unavailable.")?
+        .visible();
+    let batch = related_panel_batch(document, create, relation)?;
+    client
+        .submit(batch)
+        .map_err(|_| "The panel could not be queued.")
+}
+
+/// The batch `create_related_panel` submits: a fresh panel on a new node of
+/// the canvas holding the relation's source, then the new relation to it.
+fn related_panel_batch(
+    document: &Document,
+    create: Operation,
+    (id, relation): (RelationId, Relation),
+) -> Result<Batch, &'static str> {
+    let Operation::CreatePanel {
+        id: panel,
+        panel: record,
+        target: PlacementTarget::CanvasNode { canvas, .. },
+    } = &create
+    else {
+        return Err("The panel could not be placed on the canvas.");
+    };
+    if !dock_edit_allowed(document, &create) {
+        return Err("That panel layout changed before the edit could be applied.");
+    }
+    let source = document.panels.get(&relation.from);
+    if relation.to != *panel
+        || !record.kind.takes_part_in_relations()
+        || !source.is_some_and(|source| source.kind.takes_part_in_relations())
+    {
+        return Err("Only Terminal, Files, Browser and Review panels can be related.");
+    }
+    let on_canvas = document
+        .placements()
+        .ok()
+        .and_then(|mut placements| placements.remove(&relation.from))
+        .is_some_and(|placement| {
+            matches!(placement, Placement::Canvas { canvas: shown, .. } if shown == *canvas)
+        });
+    if !on_canvas || document.relations.contains_key(&id) {
+        return Err("The relation source left this canvas.");
+    }
+    let relation = relation
+        .normalized()
+        .map_err(|_| "A custom relation label cannot be blank.")?;
+    Ok(Batch {
+        operations: vec![
+            create,
+            Operation::CompareRelation {
+                id,
+                expected: None,
+                replacement: Some(Box::new(relation)),
+            },
+        ],
+        discard: Default::default(),
+    })
+}
+
 /// Removes a live terminal or Editor panel, or a canvas panel with everything
 /// on it. The runtime closes a shell at its prompt freely and requires
 /// `discard` while it runs a program, or for an Editor's unsaved edits.
@@ -375,6 +450,8 @@ fn remove_panel(
 mod phase2_desktop_dock_rename;
 #[cfg(test)]
 mod phase2_desktop_panels_surface;
+#[cfg(test)]
+mod related_panel_tests;
 
 fn dock_edit_allowed(document: &Document, operation: &Operation) -> bool {
     let kind = |id| {

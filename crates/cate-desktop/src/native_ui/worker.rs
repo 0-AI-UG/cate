@@ -22,7 +22,8 @@ use super::{
     files_session::{FileClipboard, FilesScreen, FilesSession},
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
-        LayoutWrites, arrange_canvas, change_canvas_geometry, change_shared_border, edit_dock,
+        LayoutWrites, arrange_canvas, change_canvas_geometry, change_shared_border,
+        create_related_panel, edit_dock,
     },
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
@@ -308,6 +309,14 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         epoch: EpochId,
         operation: Box<cate_model::Operation>,
+    },
+    /// A relation grip dropped on empty canvas: the picked panel and the
+    /// relation to it.
+    CreateRelatedPanel {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        create: Box<cate_model::Operation>,
+        relation: Box<(cate_model::RelationId, cate_model::Relation)>,
     },
     Review {
         folder: DesktopWorkspace,
@@ -2929,6 +2938,17 @@ impl Owner {
                     notice = layout_edits.track(
                         edit_dock(connection.client_mut(), &epoch, *operation),
                         "The panel layout could not be changed.",
+                    );
+                }
+                Some(Request::CreateRelatedPanel {
+                    folder: requested,
+                    epoch,
+                    create,
+                    relation,
+                }) if requested == folder => {
+                    notice = layout_edits.track(
+                        create_related_panel(connection.client_mut(), &epoch, *create, *relation),
+                        "The panel could not be created.",
                     );
                 }
                 Some(Request::ArrangeCanvas {

@@ -242,12 +242,16 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    /// Selects the next or previous node in ID order and centers it.
+    /// Selects the next or previous node in creation order and centers it.
     fn cycle_node(&mut self, forward: bool, window: &Window, cx: &mut Context<Self>) {
         let Some(canvas) = self.canvas() else {
             return;
         };
-        let ids: Vec<_> = canvas.nodes.keys().collect();
+        let ids: Vec<_> = canvas
+            .nodes_by_creation()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
         if ids.is_empty() {
             return;
         }
