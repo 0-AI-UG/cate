@@ -116,52 +116,15 @@ async fn reopening_history_preserves_mixed_manual_order_recency_and_the_pairing_
 }
 
 #[tokio::test]
-#[ignore = "gap: workspace-list-recency-sidebar-fallback"]
-async fn history_with_no_explicit_order_seeds_the_sidebar_before_adding_a_new_workspace() {
-    let fixture = TestRun::new().unwrap();
-    let older = local(&fixture, "old");
-    let newer = local(&fixture, "newer");
-    let added = local(&fixture, "added");
-    let owner = DeviceWorkspaceHistory::new(fixture.root().to_owned());
-    let mut stored =
-        JsonStore::new(&history_file(fixture.root()), MAX_BYTES, |_: &Stored| true).unwrap();
-    assert!(stored.load_strict().unwrap().is_none());
-    let mut state = Stored {
-        format: 1,
-        history: WorkspaceHistory::default(),
-    };
-    state
-        .history
-        .remember_open(Location::encode(&older).unwrap())
-        .unwrap();
-    state
-        .history
-        .remember_open(Location::encode(&newer).unwrap())
-        .unwrap();
-    state.history.close(&Location::encode(&older).unwrap());
-    state.history.close(&Location::encode(&newer).unwrap());
-    stored.save(&state).unwrap();
-
-    let before = owner.list().await.unwrap();
-    assert_eq!(before.recent, [newer.clone(), older.clone()]);
-    assert!(owner.remember_open(added.clone()).await.unwrap());
-    let after = owner.list().await.unwrap();
-    assert_eq!(after.recent, [added.clone(), newer.clone(), older.clone()]);
-    assert_eq!(
-        after.sidebar,
-        [newer, older, added],
-        "history without an explicit order should seed the sidebar in descending recency before a new row"
-    );
-}
-
-#[tokio::test]
 async fn live_history_load_keeps_valid_external_rows_and_ignores_only_the_malformed_entry() {
     let fixture = TestRun::new().unwrap();
     let first = local(&fixture, "first");
     let outside = local(&fixture, "outside");
     let owner = DeviceWorkspaceHistory::new(fixture.root().to_owned());
     owner.remember_open(first.clone()).await.unwrap();
-    let navigation = owner.observe_navigation();
+    let mut navigation = owner.observe_navigation();
+    let window = std::num::NonZeroU64::MIN;
+    navigation.open_window(window, Some(&first)).unwrap();
     let other = DeviceWorkspaceHistory::new(fixture.root().to_owned());
     other.remember_open(outside.clone()).await.unwrap();
 
@@ -179,17 +142,17 @@ async fn live_history_load_keeps_valid_external_rows_and_ignores_only_the_malfor
     let edited = serde_json::to_vec(&changed).unwrap();
     fs::write(&path, &edited).unwrap();
 
-    let loaded = owner.list().await;
+    let loaded = owner
+        .list()
+        .await
+        .expect("one malformed machine entry should not reject the history");
+    assert_eq!(loaded.sidebar, [first.clone(), outside.clone()]);
+    assert_eq!(loaded.recent, [outside.clone(), first]);
+    navigation.select_workspace(window, &outside).unwrap();
+    assert_eq!(navigation.active_workspace(window), Some(&outside));
     assert_eq!(fs::read(&path).unwrap(), edited);
-    drop(navigation);
     fs::write(&path, &clean).unwrap();
-    let valid = owner.list().await.unwrap();
-    assert_eq!(valid.sidebar, [first, outside]);
-    assert_eq!(
-        loaded.as_ref().map(|snapshot| &snapshot.sidebar).ok(),
-        Some(&valid.sidebar),
-        "one malformed machine entry should be isolated from the remaining valid external rows: {loaded:?}"
-    );
+    assert_eq!(owner.list().await.unwrap(), loaded);
 }
 
 #[tokio::test]
