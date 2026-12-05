@@ -84,7 +84,12 @@ struct AvailabilitySettingsProbe {
         let retry = control("Retry", pid: pid, enabled: false) != nil
         try Data().write(to: root.appendingPathComponent("release-lifetime-observation"), options: .atomic)
         let finish = "After closing: Finish running work"
-        _ = try await control(finish, pid: pid, until: deadline)
+        do {
+            _ = try await control(finish, pid: pid, until: deadline)
+        } catch {
+            let view = try await screenshot(pid).map { try readText($0) } ?? "no private window"
+            throw AvailabilityProbeError("could not observe the recovered policy: \(error): \(view)")
+        }
         let initialPolicy = try await paint("After closing", pid: pid, until: deadline)
         try await click(finish, pid: pid, until: deadline)
         let presets = ["Stop it", "Finish running work", "Keep available"]
