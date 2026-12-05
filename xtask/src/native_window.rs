@@ -515,6 +515,90 @@ fn seed_completed_onboarding(data: &Path) -> Result {
     }
 }
 
+fn prepare_capture_helper(scratch: &Path, helper: &Path) -> Result {
+    use sha2::{Digest, Sha256};
+
+    let source = root().join("crates/cate-desktop/tests/e2e/native");
+    let snapshot = scratch.join("swift");
+    fs::create_dir(&snapshot)?;
+    let mut compile = Command::new("/usr/bin/xcrun");
+    compile
+        .args([
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-parse-as-library",
+            "-warnings-as-errors",
+            "-module-cache-path",
+        ])
+        .arg(scratch.join("modules"));
+    let cache = std::env::var_os("CATE_NATIVE_FIXTURE_SWIFT_CACHE");
+    let mut digest = Sha256::new();
+    if cache.is_some() {
+        let toolchain = Command::new("/usr/bin/xcrun")
+            .args(["--sdk", "macosx", "swiftc", "--version"])
+            .output()?;
+        if !toolchain.status.success() {
+            return Err("could not identify the native probe Swift compiler".into());
+        }
+        digest.update(toolchain.stdout);
+    }
+    // Keep Swift's inputs stable while other lanes edit their probes.
+    for name in [
+        "macos_window_probe.swift",
+        "macos_probe_input.swift",
+        "macos_probe_files_pagination.swift",
+        "macos_probe_files_selection.swift",
+        "macos_probe_pdf.swift",
+        "macos_probe_file_drop.swift",
+        "macos_probe_canvas_drop.swift",
+        "macos_probe_canvas_worktrees.swift",
+        "macos_probe_editor_preview.swift",
+        "macos_probe_editor_clients.swift",
+        "macos_probe_engine_recovery.swift",
+        "macos_probe_workspace_power.swift",
+        "macos_probe_skill_sources.swift",
+        "macos_probe_review.swift",
+        "macos_probe_relations.swift",
+        "macos_probe_dock.swift",
+        "macos_probe_shell.swift",
+        "macos_probe_app_shell.swift",
+        "macos_probe_onboarding.swift",
+        "macos_probe_sidebar_settings.swift",
+        "macos_probe_runtime_mismatch.swift",
+        "macos_probe_browser_panel.swift",
+        "macos_probe_browser_drag.swift",
+        "macos_probe_browser_tabs.swift",
+    ] {
+        let input = snapshot.join(name);
+        fs::copy(source.join(name), &input)?;
+        if cache.is_some() {
+            digest.update(name);
+            digest.update(Sha256::digest(fs::read(&input)?));
+        }
+        compile.arg(input);
+    }
+    let cached = cache.map(|path| {
+        let fingerprint = cate_foundation::sha256_hex_digest(digest.finalize().into());
+        Path::new(&path).join(format!("capture-v1-{fingerprint}"))
+    });
+    if let Some(path) = &cached
+        && path.is_file()
+    {
+        fs::copy(path, helper)?;
+        return Ok(());
+    }
+    crate::run(compile.arg("-o").arg(helper))?;
+    if let Some(path) = cached {
+        let directory = path.parent().expect("cache file has a parent");
+        cate_foundation::prepare_private_directory(directory)?;
+        let temporary = directory.join(scratch.file_name().expect("native probe scratch name"));
+        fs::copy(helper, &temporary)?;
+        fs::rename(temporary, path)?;
+    }
+    Ok(())
+}
+
 fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowMode) -> Result {
     let fixture = match mode {
         WindowMode::DesktopBrowserPanel(BrowserPanelMode::EditorWheelRouting) => {
@@ -574,52 +658,7 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
         .map(|kind| workspace::Fixture::prepare(report, kind))
         .transpose()?;
     let helper = scratch.join("capture-window");
-    let source = root().join("crates/cate-desktop/tests/e2e/native");
-    let snapshot = scratch.join("swift");
-    fs::create_dir(&snapshot)?;
-    let mut compile = Command::new("/usr/bin/xcrun");
-    compile
-        .args([
-            "--sdk",
-            "macosx",
-            "swiftc",
-            "-parse-as-library",
-            "-warnings-as-errors",
-            "-module-cache-path",
-        ])
-        .arg(scratch.join("modules"));
-    // Keep Swift's inputs stable while other lanes edit their probes.
-    for name in [
-        "macos_window_probe.swift",
-        "macos_probe_input.swift",
-        "macos_probe_files_pagination.swift",
-        "macos_probe_files_selection.swift",
-        "macos_probe_pdf.swift",
-        "macos_probe_file_drop.swift",
-        "macos_probe_canvas_drop.swift",
-        "macos_probe_canvas_worktrees.swift",
-        "macos_probe_editor_preview.swift",
-        "macos_probe_editor_clients.swift",
-        "macos_probe_engine_recovery.swift",
-        "macos_probe_workspace_power.swift",
-        "macos_probe_skill_sources.swift",
-        "macos_probe_review.swift",
-        "macos_probe_relations.swift",
-        "macos_probe_dock.swift",
-        "macos_probe_shell.swift",
-        "macos_probe_app_shell.swift",
-        "macos_probe_onboarding.swift",
-        "macos_probe_sidebar_settings.swift",
-        "macos_probe_runtime_mismatch.swift",
-        "macos_probe_browser_panel.swift",
-        "macos_probe_browser_drag.swift",
-        "macos_probe_browser_tabs.swift",
-    ] {
-        let input = snapshot.join(name);
-        fs::copy(source.join(name), &input)?;
-        compile.arg(input);
-    }
-    crate::run(compile.arg("-o").arg(&helper))?;
+    prepare_capture_helper(scratch, &helper)?;
     let pdf_fixture = if matches!(mode, WindowMode::DesktopPdf) {
         let path = workspace
             .as_ref()
