@@ -349,6 +349,28 @@ fn rolled_back_patch_is_retained_until_its_last_branch_reference_disappears() {
 }
 
 #[test]
+fn a_clean_checkout_keeps_an_unattributed_edit_without_matching_commit_bytes() {
+    run(async {
+        let mut fixture = History::start_with_git("patch-add", false).await;
+        assert!(!fixture.root().join(".git").exists());
+        let original = fixture.assert_pending("one.txt", ChangeKind::Added).await;
+
+        init_git(fixture.root());
+        fs::write(fixture.root().join("one.txt"), b"different contents\n").unwrap();
+        fixture.commit_addition();
+        assert_eq!(
+            git(fixture.root(), &["show", "HEAD:one.txt"]),
+            "different contents"
+        );
+        assert!(git(fixture.root(), &["status", "--porcelain"]).is_empty());
+
+        let records = fixture.reconciled_records().await;
+        fixture.close().await;
+        assert_eq!(records, [original]);
+    });
+}
+
+#[test]
 #[ignore = "gap: patch-history-missing-git-baseline"]
 fn a_capture_without_a_git_baseline_can_find_its_later_matching_commit() {
     run(async {
