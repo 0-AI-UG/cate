@@ -47,19 +47,19 @@ fn worktree_menu_shift_extends_row_selection_and_preserves_normal_controls() {
 }
 
 #[test]
-#[ignore = "gap: canvas-worktree-terminal-pill"]
-fn a_worktree_pill_switches_the_existing_terminal_to_another_checkout() {
+#[ignore = "gap: canvas-worktree-tab-switch"]
+fn a_terminal_tab_worktree_switch_moves_the_existing_terminal_to_another_checkout() {
     verify_worktree_ui(
-        "pill-switch",
-        "the mounted worktree-bound Terminal did not expose a Worktree pill",
+        "tab-switch",
+        "the mounted worktree-bound Terminal tab did not expose a Worktree switch",
     );
 }
 
 #[test]
-#[ignore = "gap: canvas-worktree-pill-hover-focus"]
-fn a_worktree_pill_highlights_and_focuses_its_checkout_until_the_pointer_leaves() {
+#[ignore = "gap: canvas-worktree-tab-switch-hover-focus"]
+fn a_terminal_tab_worktree_switch_highlights_and_focuses_its_checkout() {
     verify_worktree_ui(
-        "pill-hover-focus",
-        "the mounted worktree-bound Terminal did not expose a Worktree pill",
+        "tab-switch-hover-focus",
+        "the mounted worktree-bound Terminal tab did not expose a Worktree switch",
     );
 }

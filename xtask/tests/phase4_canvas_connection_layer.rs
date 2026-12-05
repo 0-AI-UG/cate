@@ -33,7 +33,10 @@ fn a_mounted_connection_menu_receives_hits_above_the_browser_and_leaves_its_cont
 }
 
 #[test]
-#[ignore = "gap: canvas-relation-distinct-terminal-flow-colors"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires a signed Relations bundle and an unlocked macOS console"
+)]
 fn mounted_relation_curves_share_one_neutral_stroke() {
     verify_signed_relation_layer("CATE_NATIVE_RELATION_FLOW_COLORS");
 }

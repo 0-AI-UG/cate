@@ -5,7 +5,8 @@
   "rewrite_base": "4ccb5120f4e92b869bfad79887470033a30c3a4b",
   "source_snapshots": [
     "97315bf67446bbf2e7afd82debdb44a673ae2218",
-    "4ccb5120f4e92b869bfad79887470033a30c3a4b"
+    "4ccb5120f4e92b869bfad79887470033a30c3a4b",
+    "c4990dfe3e89a73e0542b0c63e246696f64c11b5"
   ],
   "note": "Source scenarios record static declarations, including repeated and dynamic cases that need review. Replacement references and product-scope exclusions are tracked independently.",
   "workflows": [
@@ -44779,8 +44780,7 @@
             "column": 3
           },
           "path": "xtask/tests/phase4_canvas_connection_layer.rs",
-          "test": "mounted_relation_curves_share_one_neutral_stroke",
-          "gap": "canvas-relation-distinct-terminal-flow-colors"
+          "test": "mounted_relation_curves_share_one_neutral_stroke"
         },
         {
           "source": {
@@ -51536,6 +51536,110 @@
       "foundation_tests": []
     },
     {
+      "id": "src/shells/desktop/ui/panels/terminal/AgentOverlay.test.tsx",
+      "source_sha256": "e8fa17d5dfd5a45aa6bc7015be9283196fd46144d080a49c3b42b058e2d79ae4",
+      "status": "pending",
+      "owner": "cate-desktop agent changes and Review routing",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 70,
+            "column": 1
+          },
+          "path": "xtask/tests/legacy_agent_matrix.rs",
+          "test": "a_signed_terminal_warns_when_its_live_agent_runs_with_hooks_off",
+          "gap": "native-hooks-off-launcher-warning"
+        },
+        {
+          "source": {
+            "line": 79,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_agent_changes.rs",
+          "test": "a_signed_terminal_agent_changes_click_opens_its_filtered_review",
+          "gap": "signed-agent-changes-button-does-not-open-filtered-review"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
+      "source_ref": "c4990dfe3e89a73e0542b0c63e246696f64c11b5",
+      "source_archived": true,
+      "source_scenarios": [
+        {
+          "line": 65,
+          "column": 1,
+          "title": "shows nothing until the agent has something to say",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 70,
+          "column": 1,
+          "title": "warns while hooks are off and opens the agent settings from the details",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 79,
+          "column": 1,
+          "title": "shows the changed lines and opens the agent changes",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 88,
+          "column": 1,
+          "title": "counts connected panels, says when context goes next, inserts references and sets the mode",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 100,
+          "column": 1,
+          "title": "opens on click only, and closes on a press elsewhere or Escape",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 113,
+          "column": 1,
+          "title": "draws connected panels with the shared title and disconnects one",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 123,
+          "column": 1,
+          "title": "lands in the corner it is dragged to",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 138,
+          "column": 1,
+          "title": "fades and lets clicks through while the user types in the view",
+          "suites": [],
+          "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "panel_agent_follows_only_the_current_terminal"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "opening_agent_changes_fails_only_on_the_targeted_review_error"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/review_session/phase2_agent_review_live.rs",
+          "test": "desktop_review_updates_from_an_agent_hook_while_git_status_stays_identical"
+        }
+      ]
+    },
+    {
       "id": "src/shells/desktop/ui/panels/terminal/TerminalView.test.tsx",
       "source_sha256": "4a6b4d3a7d83864630feeca779a1f2eb481b2882492845812a262176689f3c2d",
       "status": "pending",
@@ -52966,20 +53070,18 @@
         },
         {
           "source": {
-            "line": 53,
-            "column": 1
-          },
-          "path": "xtask/tests/phase4_agent_changes_pill.rs",
-          "test": "mounted_agent_changes_pill_reserves_label_space_only_on_hover",
-          "gap": "native-agent-changes-pill-hover-spacing"
-        },
-        {
-          "source": {
             "line": 68,
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
           "test": "opening_agent_changes_fails_only_on_the_targeted_review_error"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 1
+          },
+          "exclusion": "The Electron redesign removed the old tab pill and its collapsed hover spacing. Agent changes are now shown in the overlay over terminal output (docs/setup-status.md#terminal)."
         }
       ],
       "targets": [
@@ -57284,7 +57386,7 @@
     {
       "id": "src/shells/desktop/ui/workspace/repository/WorktreePill.test.tsx",
       "source_sha256": "b31f4c5e464402191e56bd304d8d80f7f317bc0419caa3b2b03277f4f692e265",
-      "status": "pending",
+      "status": "excluded",
       "owner": "cate-desktop Canvas and cate-client layout",
       "suite": "unit",
       "scenarios": [
@@ -57293,34 +57395,21 @@
             "line": 29,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "a_worktree_pill_switches_the_existing_terminal_to_another_checkout",
-          "gap": "canvas-worktree-terminal-pill"
+          "exclusion": "The Electron redesign replaced the worktree pill with WorktreeTabSwitch. The replacement is tracked in WorktreeTabSwitch.test.tsx (docs/setup-status.md#workspace-document-and-canvas)."
         },
         {
           "source": {
             "line": 36,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
-          "test": "fresh_panels_have_no_state_and_only_terminals_keep_a_checkout"
-        },
-        {
-          "source": {
-            "line": 36,
-            "column": 1
-          },
-          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu.rs",
-          "test": "tab_menus_follow_the_legacy_order_and_scope"
+          "exclusion": "The Electron redesign replaced the worktree pill with WorktreeTabSwitch. The replacement is tracked in WorktreeTabSwitch.test.tsx (docs/setup-status.md#workspace-document-and-canvas)."
         },
         {
           "source": {
             "line": 41,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "a_worktree_pill_highlights_and_focuses_its_checkout_until_the_pointer_leaves",
-          "gap": "canvas-worktree-pill-hover-focus"
+          "exclusion": "The Electron redesign replaced the worktree pill with WorktreeTabSwitch. The replacement is tracked in WorktreeTabSwitch.test.tsx (docs/setup-status.md#workspace-document-and-canvas)."
         }
       ],
       "targets": [
@@ -57350,7 +57439,87 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [],
+      "reason": "The Electron redesign replaced the worktree pill with WorktreeTabSwitch. The replacement is tracked in WorktreeTabSwitch.test.tsx (docs/setup-status.md#workspace-document-and-canvas)."
+    },
+    {
+      "id": "src/shells/desktop/ui/workspace/repository/WorktreeTabSwitch.test.tsx",
+      "source_sha256": "d73035345622dbe4b15a628dafdebaa58450b56b54e5be1bb146f1f1fa890a7c",
+      "status": "pending",
+      "owner": "cate-desktop Canvas and cate-client layout",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 32,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
+          "test": "a_terminal_tab_worktree_switch_moves_the_existing_terminal_to_another_checkout",
+          "gap": "canvas-worktree-tab-switch"
+        },
+        {
+          "source": {
+            "line": 53,
+            "column": 1
+          },
+          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
+          "test": "a_terminal_tab_worktree_switch_highlights_and_focuses_its_checkout",
+          "gap": "canvas-worktree-tab-switch-hover-focus"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
+      "source_ref": "c4990dfe3e89a73e0542b0c63e246696f64c11b5",
+      "source_archived": true,
+      "source_scenarios": [
+        {
+          "line": 32,
+          "column": 1,
+          "title": "switches the panel to the picked worktree through the client",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 39,
+          "column": 1,
+          "title": "stays hidden for panel types that do not bind a worktree",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 44,
+          "column": 1,
+          "title": "selects the working path for an unbound panel and waits for a second ready checkout",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 53,
+          "column": 1,
+          "title": "keeps canvas focus and hover highlighting on the tab",
+          "suites": [],
+          "registration": "it"
+        },
+        {
+          "line": 66,
+          "column": 1,
+          "title": "previews the highlighted worktree while the menu is open",
+          "suites": [],
+          "registration": "it"
+        }
+      ],
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/surface_picker.rs",
+          "test": "fresh_panels_have_no_state_and_only_terminals_keep_a_checkout"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/canvas/tab_menu.rs",
+          "test": "tab_menus_follow_the_legacy_order_and_scope"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/WorktreeToolbarMenu.test.tsx",
