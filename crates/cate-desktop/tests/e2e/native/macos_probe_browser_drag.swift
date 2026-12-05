@@ -110,18 +110,18 @@ extension MacOSProbeInput {
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
-        let control = try await desktopControl("Edit Address", role: kAXButtonRole, app: app,
+        let control = try await desktopControl("Web address", role: kAXTextFieldRole, app: app,
                                               pid: pid, until: deadline)
         let window = control.window
         guard ownedWindowIDs(pid: pid).count == 1, let id = ownedWindowIDs(pid: pid).first else {
             throw ProbeError("the blank Browser drag requires one on-screen Cate window")
         }
         func requiresBlankUnfocusedAddress() throws {
-            let address = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address")
-            let field = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address")
+            let address = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address")
             let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
             guard let address, attribute(address, kAXValueAttribute) as? String == "",
-                  field == nil, focused.map({ !hasLabel($0, "Web address") }) ?? true else {
+                  attribute(address, kAXFocusedAttribute) as? Bool != true,
+                  focused.map({ !hasLabel($0, "Web address") }) ?? true else {
                 throw ProbeError("the blank Browser edited or focused its address during a title bar drag")
             }
         }
