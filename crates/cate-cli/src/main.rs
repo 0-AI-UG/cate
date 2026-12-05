@@ -3,6 +3,8 @@ use clap::{Arg, ArgAction, ArgGroup, Command};
 use std::{collections::BTreeMap, process::ExitCode};
 
 mod browser_page;
+#[cfg(unix)]
+mod serve;
 
 const AGENT_HOOK_COMMAND: &str = "agent-hook";
 const BROWSER_TAB_ARG: &str = "tab";
@@ -244,6 +246,11 @@ impl Output {
             Self::Current(r) => serde_json::to_string(r),
             Self::Changed(r) => serde_json::to_string(r),
             Self::Terminal(r) => serde_json::to_string(r),
+            // Legacy prints only the text; a reply without text keeps its
+            // selection so the refusal stays visible.
+            Self::TerminalText(api::TerminalReadReply {
+                text: Some(text), ..
+            }) => serde_json::to_string(&serde_json::json!({ "text": text.text })),
             Self::TerminalText(r) => serde_json::to_string(r),
             Self::EditorOpened(r) => serde_json::to_string(r),
             Self::ControlCursor(r) => serde_json::to_string(r),
@@ -688,6 +695,15 @@ fn help_width(root: Command) -> Command {
     }
 }
 
+#[cfg(unix)]
+fn serve_command() -> Command {
+    serve::command()
+}
+#[cfg(not(unix))]
+fn serve_command() -> Command {
+    Command::new("serve").about("Serve a workspace (not available on this platform)")
+}
+
 fn commands() -> Command {
     let mut root = Command::new("cate")
         .version(cate_model::PRODUCT_VERSION)
@@ -699,15 +715,7 @@ fn commands() -> Command {
                 .about("Show versions without connecting")
                 .arg(json_arg()),
         )
-        .subcommand(
-            Command::new("serve")
-                .about("Launch and share a workspace (pending)")
-                .arg(
-                    Arg::new("root")
-                        .value_parser(clap::value_parser!(std::path::PathBuf))
-                        .required(true),
-                ),
-        );
+        .subcommand(serve_command());
     let mut groups = BTreeMap::new();
     for spec in api::COMMANDS {
         let group = groups
@@ -1187,6 +1195,39 @@ fn grouped_browser_tab_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::
     argv
 }
 
+/// Legacy `cate panel create editor --file <path>` as `cate editor open
+/// <path>`. Other legacy panel types have no native command yet.
+fn panel_create_editor_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let word = |index: usize| argv.get(index).and_then(|word| word.to_str());
+    if word(1) != Some("panel") || word(2) != Some("create") || word(3) != Some("editor") {
+        return argv;
+    }
+    let Some(flag) = (4..argv.len()).find(|&index| {
+        argv[index].to_str().is_some_and(|word| {
+            ["--file", "--path"].contains(&word)
+                || word.starts_with("--file=")
+                || word.starts_with("--path=")
+        })
+    }) else {
+        return argv;
+    };
+    let file = match argv[flag].to_str().and_then(|word| word.split_once('=')) {
+        Some((_, value)) => {
+            let value = std::ffi::OsString::from(value);
+            argv.remove(flag);
+            value
+        }
+        None if flag + 1 < argv.len() => {
+            let value = argv.remove(flag + 1);
+            argv.remove(flag);
+            value
+        }
+        None => return argv,
+    };
+    argv.splice(1..4, ["editor".into(), "open".into(), file]);
+    argv
+}
+
 /// A tab as `tab list` prints it (`t2`) or its bare number.
 fn browser_tab_handle(value: &str) -> Result<u64, String> {
     value
@@ -1199,8 +1240,9 @@ fn browser_tab_handle(value: &str) -> Result<u64, String> {
 }
 
 fn main() -> ExitCode {
-    let args =
-        commands().get_matches_from(grouped_browser_tab_arguments(std::env::args_os().collect()));
+    let args = commands().get_matches_from(panel_create_editor_arguments(
+        grouped_browser_tab_arguments(std::env::args_os().collect()),
+    ));
     let (name, matches) = args.subcommand().expect("required command");
     if name == AGENT_HOOK_COMMAND {
         return match relay_agent_hook() {
@@ -1227,14 +1269,13 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if name == "serve" {
-        if std::env::var_os("CATE_TOKEN").is_some() || std::env::var_os("CATE_SOCKET").is_some() {
-            eprintln!("cate: serve cannot share the host from a Cate terminal");
-        } else {
-            eprintln!(
-                "cate: workspace launch/sharing is not implemented in the bootstrap scaffold"
-            );
+        #[cfg(unix)]
+        return serve::run(matches);
+        #[cfg(not(unix))]
+        {
+            eprintln!("cate serve: serving a workspace is not available on this platform");
+            return ExitCode::FAILURE;
         }
-        return ExitCode::FAILURE;
     }
     let (action, args) = matches.subcommand().expect("required action");
     let spec = api::COMMANDS
@@ -1821,11 +1862,20 @@ fn main() -> ExitCode {
             }
         }
         Err(error) => {
-            if error
-                .get_ref()
-                .is_some_and(|inner| inner.is::<RejectedWithReason>())
-            {
+            let inner = error.get_ref();
+            if inner.is_some_and(|inner| inner.is::<RejectedWithReason>()) {
                 eprintln!("cate: cate.{}.{}: {error}", spec.words[0], spec.words[1]);
+            } else if inner.is_some_and(|inner| inner.is::<Refused>()) {
+                // Legacy EXIT_ENV: the connection, not the request, failed.
+                let socket = std::env::var_os("CATE_SOCKET").unwrap_or_default();
+                eprintln!(
+                    "cate: cannot reach the workspace runtime at {}: unknown or revoked cate token",
+                    std::path::Path::new(&socket).display()
+                );
+                return ExitCode::from(EXIT_ENVIRONMENT);
+            } else if inner.is_some_and(|inner| inner.is::<Unreachable>()) {
+                eprintln!("cate: {error}");
+                return ExitCode::from(EXIT_ENVIRONMENT);
             } else {
                 eprintln!("cate: {error}");
             }
@@ -1833,6 +1883,27 @@ fn main() -> ExitCode {
         }
     }
 }
+
+/// The runtime closed the caller connection before its first reply: it
+/// does not admit this token.
+#[derive(Debug)]
+struct Refused;
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("runtime refused caller admission or closed the API connection")
+    }
+}
+impl std::error::Error for Refused {}
+
+/// No workspace runtime answers at the caller socket.
+#[derive(Debug)]
+struct Unreachable(String);
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unreachable {}
 
 /// A runtime refusal that says why, printed after the command it refused
 /// (legacy `cate: cate.terminal.read: terminal-read-disabled: ...`).
@@ -1967,16 +2038,27 @@ mod native {
                     *next = next
                         .checked_add(1)
                         .ok_or_else(|| invalid("request IDs exhausted"))?;
+                    // The runtime closes a connection whose token it does
+                    // not admit before answering the first request.
+                    let refused = |error: io::Error| {
+                        if *next == 1 {
+                            io::Error::new(io::ErrorKind::PermissionDenied, Refused)
+                        } else {
+                            error
+                        }
+                    };
                     write.enqueue(&Frame::Control(
                         M::request(*next, params).map_err(|_| invalid("invalid API request"))?,
                     ))?;
-                    write.flush().await?;
+                    write.flush().await.map_err(refused)?;
                     let Some(Frame::Control(Message::Response { id, reply })) =
-                        read.next_frame().await?
+                        read.next_frame().await.map_err(refused)?
                     else {
-                        return Err(invalid(
-                            "runtime refused caller admission or closed the API connection",
-                        ));
+                        return Err(if *next == 1 {
+                            io::Error::new(io::ErrorKind::PermissionDenied, Refused)
+                        } else {
+                            invalid("runtime closed the API connection")
+                        });
                     };
                     if id != *next {
                         return Err(invalid("invalid API response identity"));
@@ -2414,7 +2496,8 @@ mod native {
             .ok_or_else(|| invalid("CATE_TOKEN is missing or invalid"))?;
         tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
             let deadline = Instant::now()+Duration::from_secs(5);
-            let connection = timeout_at(deadline,async { NegotiatedConnection::connect_caller(connect_local(&endpoint).await?,VersionInfo::default(),token,deadline).await }).await.map_err(|_|io::Error::new(io::ErrorKind::TimedOut,"caller connection deadline"))??;
+            let unreachable = |error: io::Error| io::Error::new(error.kind(), Unreachable(format!("cannot reach the workspace runtime at {}: {error}", endpoint.display())));
+            let connection = timeout_at(deadline,async { NegotiatedConnection::connect_caller(connect_local(&endpoint).await.map_err(unreachable)?,VersionInfo::default(),token,deadline).await.map_err(unreachable) }).await.map_err(|_|io::Error::new(io::ErrorKind::TimedOut,"caller connection deadline"))??;
             if connection.compatibility() != Compatibility::Compatible { return Err(invalid("runtime compatibility requires update")); }
             let (mut read,mut write) = connection.into_parts(); let mut next = 0;
             read.restrict_limits(FrameLimits::new(cate_protocol::MAX_CONTROL_BYTES,1).map_err(|_|invalid("invalid control limits"))?)?;
