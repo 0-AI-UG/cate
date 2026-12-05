@@ -1,7 +1,6 @@
 //! The Browser's Passwords tab: the logins the shown workspace's runtime
-//! keeps. Rows show origins and usernames. Reveal asks first and fetches the
-//! one password only after the person confirms; hiding, another action or
-//! closing the tab drops it. Saving and filling from pages are not here.
+//! keeps. Rows show origins and usernames. Saving and filling from pages are
+//! not here.
 
 use super::{design, worker::Request};
 use cate_client::{BrowserDataFailure, SavedLogins, SavedPasswords};
@@ -26,10 +25,6 @@ pub(super) enum SavedPasswordsIntent {
     /// Whether a Passwords tab shows.
     SetOpen(bool),
     Refresh,
-    AskReveal(SavedLogin),
-    ConfirmReveal,
-    CancelReveal,
-    Hide,
     Delete(SavedLogin),
 }
 
@@ -37,8 +32,6 @@ pub(super) enum SavedPasswordsIntent {
 pub(super) struct SavedPasswordsScreen {
     pub(super) open: bool,
     logins: SavedLogins,
-    confirming: Option<SavedLogin>,
-    revealed: Option<(SavedLogin, String)>,
     failure: Option<BrowserDataFailure>,
     busy: bool,
 }
@@ -48,8 +41,6 @@ impl Default for SavedPasswordsScreen {
         Self {
             open: false,
             logins: SavedLogins::Loading,
-            confirming: None,
-            revealed: None,
             failure: None,
             busy: false,
         }
@@ -103,10 +94,6 @@ impl SavedPasswordsOwner {
             Some(saved) => SavedPasswordsScreen {
                 open,
                 logins: saved.logins().clone(),
-                confirming: saved.confirming().cloned(),
-                revealed: saved
-                    .revealed()
-                    .map(|(login, password)| (login.clone(), password.to_owned())),
                 failure: saved.failure().cloned(),
                 busy: saved.busy(),
             },
@@ -124,14 +111,6 @@ fn apply(saved: &mut SavedPasswords, intent: SavedPasswordsIntent) {
         SavedPasswordsIntent::Refresh => {
             saved.refresh();
         }
-        SavedPasswordsIntent::AskReveal(login) => {
-            saved.ask_reveal(login);
-        }
-        SavedPasswordsIntent::ConfirmReveal => {
-            saved.confirm_reveal();
-        }
-        SavedPasswordsIntent::CancelReveal => saved.cancel_reveal(),
-        SavedPasswordsIntent::Hide => saved.hide(),
         SavedPasswordsIntent::Delete(login) => {
             saved.delete(login);
         }
@@ -223,53 +202,7 @@ pub(super) fn render(
             page.child(div().text_sm().child(EMPTY))
         });
     let rows = logins.iter().enumerate().map(|(index, login)| {
-        let revealed = screen
-            .revealed
-            .as_ref()
-            .filter(|(shown, _)| shown == login)
-            .map(|(_, password)| password.clone());
-        let confirming = screen.confirming.as_ref() == Some(login);
         let controls = div().flex().items_center().gap_2();
-        let controls = if confirming {
-            controls
-                .child(div().text_sm().child("Show this password?"))
-                .child(action(
-                    ("saved-password-confirm", index),
-                    "Show Password",
-                    screen.busy,
-                    requests,
-                    folder,
-                    SavedPasswordsIntent::ConfirmReveal,
-                ))
-                .child(action(
-                    ("saved-password-cancel", index),
-                    "Cancel",
-                    false,
-                    requests,
-                    folder,
-                    SavedPasswordsIntent::CancelReveal,
-                ))
-        } else if let Some(password) = revealed {
-            controls
-                .child(div().text_sm().child(password))
-                .child(action(
-                    ("saved-password-hide", index),
-                    "Hide",
-                    false,
-                    requests,
-                    folder,
-                    SavedPasswordsIntent::Hide,
-                ))
-        } else {
-            controls.child(action(
-                ("saved-password-reveal", index),
-                "Reveal",
-                screen.busy,
-                requests,
-                folder,
-                SavedPasswordsIntent::AskReveal(login.clone()),
-            ))
-        };
         let controls = controls.child(action(
             ("saved-password-delete", index),
             "Delete",
@@ -292,8 +225,7 @@ pub(super) fn render(
 mod tests {
     use super::*;
     use cate_protocol::{
-        Message, Reply, RpcError, RpcErrorCode, RpcMethod,
-        browser_password_rpc::{self as rpc, RevealedPassword},
+        Message, Reply, RpcError, RpcErrorCode, RpcMethod, browser_password_rpc as rpc,
     };
 
     fn login(username: &str) -> SavedLogin {
@@ -323,62 +255,15 @@ mod tests {
     }
 
     #[test]
-    fn the_page_shows_a_password_only_after_the_reveal_is_confirmed() {
-        let (mut owner, mut saved) = page(&[login("me"), login("you")]);
+    fn the_page_lists_logins_and_closing_it_drops_them() {
+        let (mut owner, _saved) = page(&[login("me"), login("you")]);
         assert_eq!(
             owner.screen().logins,
             SavedLogins::Ready(vec![login("me"), login("you")])
         );
-
-        apply(&mut saved, SavedPasswordsIntent::AskReveal(login("me")));
-        owner.publish(Some(&saved));
-        assert_eq!(owner.screen().confirming, Some(login("me")));
-        assert!(saved.take_request().is_none(), "nothing before confirming");
-        apply(&mut saved, SavedPasswordsIntent::CancelReveal);
-        apply(&mut saved, SavedPasswordsIntent::ConfirmReveal);
-        assert!(
-            saved.take_request().is_none(),
-            "a cancelled prompt asks nothing"
-        );
-
-        apply(&mut saved, SavedPasswordsIntent::AskReveal(login("me")));
-        apply(&mut saved, SavedPasswordsIntent::ConfirmReveal);
-        let (id, call) = next(&mut saved);
-        assert!(matches!(call, rpc::Call::Reveal(target) if target == login("me")));
-        owner.publish(Some(&saved));
-        assert!(owner.screen().busy);
-        assert!(owner.screen().revealed.is_none());
-        saved.receive(
-            id,
-            rpc::Reveal::reply(&Some(RevealedPassword {
-                password: "fixture".into(),
-            }))
-            .unwrap(),
-        );
-        owner.publish(Some(&saved));
-        assert_eq!(
-            owner.screen().revealed,
-            Some((login("me"), "fixture".into()))
-        );
-
-        apply(&mut saved, SavedPasswordsIntent::Hide);
-        owner.publish(Some(&saved));
-        assert!(owner.screen().revealed.is_none());
-
-        // Closing the page (the session drops its passwords) shows nothing.
-        apply(&mut saved, SavedPasswordsIntent::AskReveal(login("you")));
-        apply(&mut saved, SavedPasswordsIntent::ConfirmReveal);
-        let (id, _) = next(&mut saved);
-        saved.receive(
-            id,
-            rpc::Reveal::reply(&Some(RevealedPassword {
-                password: "other".into(),
-            }))
-            .unwrap(),
-        );
+        // Closing the page (the session drops its list) shows nothing.
         owner.screen.open = false;
         owner.publish(None);
-        assert!(owner.screen().revealed.is_none());
         assert_eq!(owner.screen().logins, SavedLogins::Loading);
     }
 
@@ -434,7 +319,6 @@ mod tests {
         );
         owner.publish(Some(&saved));
         assert!(matches!(owner.screen().logins, SavedLogins::Failed(_)));
-        assert!(owner.screen().revealed.is_none());
 
         apply(&mut saved, SavedPasswordsIntent::Refresh);
         let (retry_id, retry) = next(&mut saved);
@@ -465,7 +349,5 @@ mod tests {
         );
         owner.publish(Some(&saved));
         assert_eq!(owner.screen().logins, SavedLogins::Unavailable);
-        apply(&mut saved, SavedPasswordsIntent::AskReveal(login("me")));
-        assert!(saved.confirming().is_none(), "nothing listed to reveal");
     }
 }
