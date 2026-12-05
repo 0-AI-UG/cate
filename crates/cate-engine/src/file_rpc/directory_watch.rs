@@ -12,8 +12,8 @@ impl FileService {
         if request.listing == 0 {
             return error(RpcErrorCode::InvalidRequest, "invalid directory listing ID");
         }
-        let Ok(_slot) = self.directory_watch.try_lock() else {
-            return error(RpcErrorCode::Conflict, "another directory watch is pending");
+        let Ok(_slot) = self.directory_watch.try_acquire() else {
+            return error(RpcErrorCode::Conflict, "too many pending directory watches");
         };
         match self.directory_changes(request).await {
             Ok(changed) => output::<rpc::WatchListing>(&rpc::FileListingNotice { changed }),

@@ -2,7 +2,7 @@ use crate::{BulkCapture, BulkPublication, BulkResourceError, BulkSession, worksp
 use cate_protocol::{BulkHandle, Reply, RpcError, RpcErrorCode, RpcMethod, file_rpc as rpc};
 use cate_transport::{RpcRequest, RpcService};
 use std::{io, os::unix::fs::FileExt, path::Path, sync::Arc};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 mod directory_watch;
 mod import;
 mod listings;
@@ -17,11 +17,11 @@ pub(crate) struct FileService {
     reads: Mutex<Reads>,
     imports: Arc<Mutex<Option<import::ImportGrant>>>,
     text_capture: Mutex<Option<BulkPublication>>,
-    text_watch: Mutex<()>,
+    text_watch: Semaphore,
     text_actor: Option<cate_model::TextActorId>,
     listings: Arc<listings::Listings>,
-    directory_watch: Mutex<()>,
-    path_watch: Mutex<()>,
+    directory_watch: Semaphore,
+    path_watch: Semaphore,
     searches: search::Streams,
 }
 #[derive(Default)]
@@ -78,11 +78,11 @@ impl FileService {
             reads: Mutex::new(Reads::default()),
             imports: Arc::default(),
             text_capture: Mutex::new(None),
-            text_watch: Mutex::new(()),
+            text_watch: Semaphore::new(rpc::MAX_FILE_VIEWS),
             text_actor: client.and_then(text::actor),
             listings: Arc::new(listings::Listings::new()),
-            directory_watch: Mutex::new(()),
-            path_watch: Mutex::new(()),
+            directory_watch: Semaphore::new(rpc::MAX_FILE_VIEWS),
+            path_watch: Semaphore::new(rpc::MAX_FILE_VIEWS),
             searches: search::Streams::default(),
         }
     }

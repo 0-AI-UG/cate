@@ -311,8 +311,8 @@ impl FileService {
         {
             return invalid();
         }
-        let Ok(_slot) = self.text_watch.try_lock() else {
-            return error(RpcErrorCode::Conflict, "another text watch is pending");
+        let Ok(_slot) = self.text_watch.try_acquire() else {
+            return error(RpcErrorCode::Conflict, "too many pending text watches");
         };
         let mut heads = self.owner.text_buffers().heads();
         let change = async {

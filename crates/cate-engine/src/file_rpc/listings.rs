@@ -5,7 +5,7 @@ use cate_foundation::{DirectoryEntryKind, DirectoryListing, DirectoryObservation
 use cate_protocol::{Message, Reply, RpcErrorCode, file_rpc as rpc};
 use cate_transport::{Frame, encode};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs::File,
     io::{self, Read, Seek},
@@ -17,14 +17,28 @@ use std::{
 };
 use tokio::sync::watch;
 
+/// Closed listing IDs fenced exactly; older ones fall below the floor.
+const MAX_FENCED_LISTINGS: usize = 2 * rpc::MAX_FILE_VIEWS;
+
+/// The connection's directory listings: up to `MAX_FILE_VIEWS` live at once,
+/// each with its own cursor, cached page and watch.
 pub(super) struct Listings {
+    open: AtomicBool,
+    registry: Mutex<Registry>,
+}
+#[derive(Default)]
+struct Registry {
+    listings: BTreeMap<u64, Arc<Listing>>,
+    fenced: BTreeSet<u64>,
+    floor: u64,
+}
+struct Listing {
     open: AtomicBool,
     state: Mutex<State>,
     retired: watch::Sender<()>,
 }
 #[derive(Default)]
 struct State {
-    high_water: u64,
     cursor: Option<DirectoryListing>,
     last: Option<(rpc::FileListRequest, rpc::FileListPage)>,
     observed_entries: BTreeMap<rpc::FilePath, (DirectoryEntryKind, (u64, u64))>,
@@ -39,15 +53,29 @@ pub(super) struct WatchSignals {
     pub events: Option<watch::Receiver<bool>>,
     pub retired: watch::Receiver<()>,
 }
-impl Listings {
-    pub(super) fn new() -> Self {
+impl Registry {
+    /// A closed ID never reopens, even when its queued start runs later.
+    fn fence(&mut self, listing: u64) {
+        self.fenced.insert(listing);
+        if self.fenced.len() > MAX_FENCED_LISTINGS
+            && let Some(oldest) = self.fenced.pop_first()
+        {
+            self.floor = self.floor.max(oldest);
+        }
+    }
+    fn is_fenced(&self, listing: u64) -> bool {
+        listing <= self.floor || self.fenced.contains(&listing)
+    }
+}
+impl Listing {
+    fn new() -> Self {
         Self {
             open: AtomicBool::new(true),
             state: Mutex::new(State::default()),
             retired: watch::channel(()).0,
         }
     }
-    pub(super) fn close(&self) {
+    fn retire(&self) {
         self.open.store(false, Ordering::Release);
         self.retired.send_replace(());
     }
@@ -56,7 +84,7 @@ impl Listings {
             .state
             .lock()
             .map_err(|_| error(RpcErrorCode::Internal, "directory listing unavailable"))?;
-        if !self.open.load(Ordering::Acquire) || observed.listing != state.high_water {
+        if !self.open.load(Ordering::Acquire) {
             return Err(error(RpcErrorCode::Gone, "directory listing retired"));
         }
         let Some((_, page)) = &state.last else {
@@ -79,12 +107,59 @@ impl Listings {
         Ok(state)
     }
 
+    fn watched_state(&self) -> Result<MutexGuard<'_, State>, Reply> {
+        let state = self
+            .state
+            .try_lock()
+            .map_err(|_| error(RpcErrorCode::Conflict, "directory listing is busy"))?;
+        if !self.open.load(Ordering::Acquire) || state.watch.is_none() {
+            return Err(error(RpcErrorCode::Gone, "directory listing retired"));
+        }
+        Ok(state)
+    }
+}
+impl Listings {
+    pub(super) fn new() -> Self {
+        Self {
+            open: AtomicBool::new(true),
+            registry: Mutex::new(Registry::default()),
+        }
+    }
+    pub(super) fn close(&self) {
+        self.open.store(false, Ordering::Release);
+        let listings = match self.registry.lock() {
+            Ok(mut registry) => std::mem::take(&mut registry.listings),
+            Err(_) => return,
+        };
+        for listing in listings.into_values() {
+            listing.retire();
+        }
+    }
+    fn registry(&self) -> Result<MutexGuard<'_, Registry>, Reply> {
+        let registry = self
+            .registry
+            .lock()
+            .map_err(|_| error(RpcErrorCode::Internal, "directory listing unavailable"))?;
+        if !self.open.load(Ordering::Acquire) {
+            return Err(error(RpcErrorCode::Gone, "directory listing closed"));
+        }
+        Ok(registry)
+    }
+    fn listing(&self, listing: u64) -> Result<Arc<Listing>, Reply> {
+        self.registry()?
+            .listings
+            .get(&listing)
+            .cloned()
+            .ok_or_else(|| error(RpcErrorCode::Gone, "directory listing retired"))
+    }
+
     pub(super) fn import_destination_identity(
         &self,
         parent: &rpc::FilePath,
         observed: rpc::FileSourcePage,
     ) -> Result<(u64, u64), Reply> {
-        let state = self.page_state(observed)?;
+        let listing = self.listing(observed.listing)?;
+        let state = listing.page_state(observed)?;
         let (request, _) = state.last.as_ref().expect("checked observed page");
         if &request.path == parent {
             // Remaining uploads in a batch can use this page after an import
@@ -121,7 +196,8 @@ impl Listings {
         observed: rpc::FileSourcePage,
         symlink: bool,
     ) -> Result<RelocationSource, Reply> {
-        let state = self.observed_state(observed)?;
+        let listing = self.listing(observed.listing)?;
+        let state = listing.observed_state(observed)?;
         let (request, _) = state.last.as_ref().expect("checked observed page");
         if &request.path == parent
             && let Some((kind, identity)) = state.observed_entries.get(name)
@@ -155,8 +231,9 @@ impl Listings {
         source: rpc::FileSourcePage,
         max_bytes: usize,
     ) -> Result<(File, u64, [u8; 32]), Reply> {
+        let listing = self.listing(source.listing)?;
         let (name, identity, observation) = {
-            let state = self.observed_state(source)?;
+            let state = listing.observed_state(source)?;
             let (request, _) = state.last.as_ref().expect("checked observed page");
             let Some((rpc::FilePath::UnixBytes(name), (_, identity))) =
                 state.observed_entries.iter().find(|(name, (kind, _))| {
@@ -190,70 +267,138 @@ impl Listings {
         if hashed_length != length {
             return Err(error(RpcErrorCode::Internal, "file capture size changed"));
         }
-        drop(self.observed_state(source)?);
+        drop(listing.observed_state(source)?);
         Ok((file, length, digest))
     }
 
     /// All native iteration and cache publication happen in the same bounded
     /// worker. Canceling a waiter cannot lose an already-advanced page.
     pub(super) fn list(&self, owner: &FileOwner, request: rpc::FileListRequest) -> Reply {
-        let Ok(mut state) = self.state.try_lock() else {
-            return error(RpcErrorCode::Conflict, "directory listing is busy");
+        let listing = {
+            let mut registry = match self.registry() {
+                Ok(registry) => registry,
+                Err(failure) => return failure,
+            };
+            if let Some(listing) = registry.listings.get(&request.listing) {
+                listing.clone()
+            } else if registry.is_fenced(request.listing) {
+                return error(RpcErrorCode::Gone, "directory listing retired");
+            } else if registry.listings.len() >= rpc::MAX_FILE_VIEWS {
+                return error(
+                    RpcErrorCode::ResourceExhausted,
+                    "too many open directory listings",
+                );
+            } else {
+                // Reserved while its first page runs; a failed start
+                // consumes no ID.
+                let listing = Arc::new(Listing::new());
+                registry.listings.insert(request.listing, listing.clone());
+                listing
+            }
         };
-        if !self.open.load(Ordering::Acquire) {
-            return error(RpcErrorCode::Gone, "directory listing closed");
+        let (reply, abandoned) = Self::list_page(&listing, owner, request.clone());
+        if abandoned {
+            self.abandon_start(request.listing, &listing);
         }
-        if request.listing == state.high_water
-            && state.watch.as_ref().is_some_and(|watch| watch.changed)
+        reply
+    }
+
+    /// Drops the reservation of a start that produced no page.
+    fn abandon_start(&self, id: u64, listing: &Arc<Listing>) {
+        let Ok(mut registry) = self.registry.lock() else {
+            return;
+        };
+        if registry
+            .listings
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, listing))
+            && listing
+                .state
+                .try_lock()
+                .is_ok_and(|state| state.last.is_none())
         {
-            return error(RpcErrorCode::Gone, "directory listing invalidated");
+            registry.listings.remove(&id);
+        }
+    }
+
+    /// The page for `request` and whether a start left its listing unused.
+    fn list_page(
+        listing: &Listing,
+        owner: &FileOwner,
+        request: rpc::FileListRequest,
+    ) -> (Reply, bool) {
+        let Ok(mut state) = listing.state.try_lock() else {
+            return (
+                error(RpcErrorCode::Conflict, "directory listing is busy"),
+                false,
+            );
+        };
+        if !listing.open.load(Ordering::Acquire) {
+            return (error(RpcErrorCode::Gone, "directory listing closed"), false);
+        }
+        let starting = state.last.is_none();
+        if !starting && state.watch.as_ref().is_some_and(|watch| watch.changed) {
+            return (
+                error(RpcErrorCode::Gone, "directory listing invalidated"),
+                false,
+            );
         }
         if let Some((previous, page)) = &state.last
             && previous == &request
         {
-            return output::<rpc::List>(page);
+            return (output::<rpc::List>(page), false);
         }
         let page_number;
-        let starting = request.listing > state.high_water;
         let mut candidate = None;
         let cursor = if starting {
             if request.after.is_some() {
-                return error(
-                    RpcErrorCode::Conflict,
-                    "directory listing must start without a cursor",
+                return (
+                    error(
+                        RpcErrorCode::Conflict,
+                        "directory listing must start without a cursor",
+                    ),
+                    true,
                 );
             }
             candidate = Some(match owner.list(request.path.clone()) {
                 Ok(cursor) => cursor,
-                Err(failure) => return read_error(failure),
+                Err(failure) => return (read_error(failure), true),
             });
             page_number = 1;
             candidate.as_mut().expect("opened candidate")
         } else {
             let Some((previous, page)) = &state.last else {
-                return error(RpcErrorCode::Gone, "directory listing retired");
+                return (
+                    error(RpcErrorCode::Gone, "directory listing retired"),
+                    false,
+                );
             };
-            if request.listing != state.high_water
-                || previous.path != request.path
-                || request.after != Some(page.page)
-                || page.complete
-            {
-                return error(
-                    RpcErrorCode::Conflict,
-                    "directory listing cursor does not match",
+            if previous.path != request.path || request.after != Some(page.page) || page.complete {
+                return (
+                    error(
+                        RpcErrorCode::Conflict,
+                        "directory listing cursor does not match",
+                    ),
+                    false,
                 );
             }
             page_number = match page.page.checked_add(1) {
                 Some(page) => page,
                 None => {
-                    return error(
-                        RpcErrorCode::ResourceExhausted,
-                        "directory page IDs exhausted",
+                    return (
+                        error(
+                            RpcErrorCode::ResourceExhausted,
+                            "directory page IDs exhausted",
+                        ),
+                        false,
                     );
                 }
             };
             let Some(cursor) = &mut state.cursor else {
-                return error(RpcErrorCode::Gone, "directory listing invalidated");
+                return (
+                    error(RpcErrorCode::Gone, "directory listing invalidated"),
+                    false,
+                );
             };
             cursor
         };
@@ -288,14 +433,12 @@ impl Listings {
                 if !starting {
                     state.cursor = None;
                 }
-                return read_error(failure);
+                return (read_error(failure), starting);
             }
         };
-        if !self.open.load(Ordering::Acquire) {
-            state.cursor = None;
-            state.last = None;
-            state.observed_entries.clear();
-            return error(RpcErrorCode::Gone, "directory listing closed");
+        if !listing.open.load(Ordering::Acquire) {
+            *state = State::default();
+            return (error(RpcErrorCode::Gone, "directory listing closed"), false);
         }
         let reply = output::<rpc::List>(&page);
         if !page.valid()
@@ -308,9 +451,12 @@ impl Listings {
             if !starting {
                 state.cursor = None;
             }
-            return error(
-                RpcErrorCode::ResourceExhausted,
-                "directory page exceeds response bounds",
+            return (
+                error(
+                    RpcErrorCode::ResourceExhausted,
+                    "directory page exceeds response bounds",
+                ),
+                starting,
             );
         }
         if starting {
@@ -320,51 +466,37 @@ impl Listings {
                 changed: false,
             });
             state.cursor = candidate;
-            self.retired.send_replace(());
         }
         if page.complete {
             state.cursor = None;
         }
-        state.high_water = request.listing;
         state.last = Some((request, page));
         state.observed_entries = observed_entries;
-        reply
+        (reply, false)
     }
     pub(super) fn close_listing(&self, request: rpc::FileListingId) -> Reply {
-        // The close runs on the file worker. Wait for an in-flight watch
-        // probe or registration so cleanup can fence the listing ID.
-        let Ok(mut state) = self.state.lock() else {
-            return error(RpcErrorCode::Internal, "directory listing unavailable");
-        };
-        if !self.open.load(Ordering::Acquire) {
-            return error(RpcErrorCode::Gone, "directory listing closed");
-        }
-        let owned = request.listing == state.high_water && state.last.is_some();
-        if request.listing >= state.high_water {
+        let removed = {
+            let mut registry = match self.registry() {
+                Ok(registry) => registry,
+                Err(failure) => return failure,
+            };
             // Fence queued workers as well as the currently visible cursor.
             // A false result still retires this ID before delayed work starts.
-            state.high_water = request.listing;
-            state.cursor = None;
-            state.last = None;
-            state.observed_entries.clear();
-            state.watch = None;
-            self.retired.send_replace(());
-        }
+            registry.fence(request.listing);
+            registry.listings.remove(&request.listing)
+        };
+        let owned = removed.is_some_and(|listing| {
+            listing.retire();
+            // The close runs on the file worker. Wait for an in-flight watch
+            // probe or registration so cleanup retires the listing.
+            let Ok(mut state) = listing.state.lock() else {
+                return false;
+            };
+            let owned = state.last.is_some();
+            *state = State::default();
+            owned
+        });
         output::<rpc::CloseListing>(&owned)
-    }
-
-    fn watched_state(&self, request: rpc::FileListingId) -> Result<MutexGuard<'_, State>, Reply> {
-        let state = self
-            .state
-            .try_lock()
-            .map_err(|_| error(RpcErrorCode::Conflict, "directory listing is busy"))?;
-        if !self.open.load(Ordering::Acquire)
-            || request.listing != state.high_water
-            || state.watch.is_none()
-        {
-            return Err(error(RpcErrorCode::Gone, "directory listing retired"));
-        }
-        Ok(state)
     }
 
     pub(super) fn watch_signals(
@@ -372,7 +504,8 @@ impl Listings {
         request: rpc::FileListingId,
         open_registration: impl FnOnce(rpc::FilePath) -> Option<Arc<DirectoryEvents>>,
     ) -> Result<WatchSignals, Reply> {
-        let mut state = self.watched_state(request)?;
+        let listing = self.listing(request.listing)?;
+        let mut state = listing.watched_state()?;
         let path = state
             .last
             .as_ref()
@@ -395,12 +528,13 @@ impl Listings {
         };
         Ok(WatchSignals {
             events,
-            retired: self.retired.subscribe(),
+            retired: listing.retired.subscribe(),
         })
     }
 
     pub(super) fn probe_watch(&self, request: rpc::FileListingId) -> Result<bool, Reply> {
-        let mut state = self.watched_state(request)?;
+        let listing = self.listing(request.listing)?;
+        let mut state = listing.watched_state()?;
         let watch = state.watch.as_mut().expect("checked live watch");
         if watch.changed {
             return Ok(true);
@@ -416,11 +550,8 @@ impl Listings {
                 true
             }
             Err(failure) => {
-                state.watch = None;
-                state.cursor = None;
-                state.last = None;
-                state.observed_entries.clear();
-                self.retired.send_replace(());
+                *state = State::default();
+                listing.retire();
                 return Err(read_error(failure));
             }
         };
@@ -597,8 +728,9 @@ mod tests {
 
         left.close();
         right.close();
-        assert!(left_signals.retired.has_changed().unwrap());
-        assert!(right_signals.retired.has_changed().unwrap());
+        // A retired listing signals, or drops its sender once released.
+        assert!(left_signals.retired.has_changed().unwrap_or(true));
+        assert!(right_signals.retired.has_changed().unwrap_or(true));
         left_registration.simulate_lost_events();
         right_registration.simulate_lost_events();
         assert!(
@@ -711,5 +843,71 @@ mod tests {
                 .await
                 .expect("directory cache cancellation deadline");
             });
+    }
+
+    #[tokio::test]
+    async fn listings_stay_live_side_by_side_until_each_is_closed() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        for name in ["left", "right"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+            fs::write(root.join(name).join("entry"), []).unwrap();
+        }
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let owner = FileOwner::open(
+            Arc::new(config.acquire_local_endpoint().unwrap()),
+            crate::TextBufferOptions::default(),
+        )
+        .await
+        .unwrap();
+        let state = Listings::new();
+        let open = |listing: u64, path: &str| {
+            state.list(
+                &owner,
+                rpc::FileListRequest {
+                    listing,
+                    path: rpc::FilePath::Utf8(path.into()),
+                    after: None,
+                },
+            )
+        };
+        assert!(matches!(open(2, "right"), Reply::Ok(_)));
+        // A lower ID that never started still opens beside the newer one.
+        assert!(matches!(open(1, "left"), Reply::Ok(_)));
+        let page = |listing| rpc::FileSourcePage { listing, page: 1 };
+        let entry = rpc::FilePath::UnixBytes(b"entry".to_vec());
+        for (listing, parent) in [(1, "left"), (2, "right")] {
+            assert!(
+                state
+                    .relocation_source(
+                        &rpc::FilePath::Utf8(parent.into()),
+                        &entry,
+                        page(listing),
+                        false
+                    )
+                    .is_ok(),
+                "listing {listing} lost its observed page"
+            );
+        }
+        assert_eq!(
+            state.close_listing(rpc::FileListingId { listing: 1 }),
+            Reply::Ok(serde_json::json!(true))
+        );
+        assert!(
+            matches!(open(1, "left"), Reply::Error(ref failure) if failure.code == RpcErrorCode::Gone)
+        );
+        assert!(
+            state
+                .relocation_source(&rpc::FilePath::Utf8("right".into()), &entry, page(2), false)
+                .is_ok(),
+            "closing one listing retired another"
+        );
+        for listing in 3..=rpc::MAX_FILE_VIEWS as u64 + 1 {
+            assert!(matches!(open(listing, "left"), Reply::Ok(_)));
+        }
+        assert!(matches!(
+            open(rpc::MAX_FILE_VIEWS as u64 + 2, "left"),
+            Reply::Error(ref failure) if failure.code == RpcErrorCode::ResourceExhausted
+        ));
     }
 }

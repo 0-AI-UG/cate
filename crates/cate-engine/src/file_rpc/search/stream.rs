@@ -10,6 +10,7 @@ use cate_protocol::{
     },
 };
 use std::{
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -20,6 +21,10 @@ use tokio::sync::watch;
 
 const POLL_WAIT: Duration = Duration::from_millis(250);
 
+/// Closed search IDs fenced exactly; older ones fall below the floor.
+const MAX_FENCED_SEARCHES: usize = 2 * rpc::MAX_FILE_VIEWS;
+
+/// Up to `MAX_FILE_VIEWS` searches of one connection run side by side.
 #[derive(Default)]
 pub(in crate::file_rpc) struct Streams {
     state: Mutex<State>,
@@ -27,41 +32,53 @@ pub(in crate::file_rpc) struct Streams {
 
 #[derive(Default)]
 struct State {
-    high_water: u64,
-    slot: Option<Arc<Slot>>,
+    slots: BTreeMap<u64, Arc<Slot>>,
+    fenced: BTreeSet<u64>,
+    floor: u64,
 }
 
 impl State {
     fn repeat(&self, start: &Start, trust: &Option<TrustCursor>) -> Result<bool, Reply> {
-        if start.search > self.high_water {
-            return Ok(false);
+        if let Some(slot) = self.slots.get(&start.search) {
+            if slot.request == start.request && &slot.trust == trust {
+                return Ok(true);
+            }
+            return Err(error(RpcErrorCode::Gone, "search ID is unavailable"));
         }
-        if self.slot.as_ref().is_some_and(|slot| {
-            slot.search == start.search && slot.request == start.request && &slot.trust == trust
-        }) {
-            return Ok(true);
+        if start.search <= self.floor || self.fenced.contains(&start.search) {
+            return Err(error(RpcErrorCode::Gone, "search ID is unavailable"));
         }
-        Err(error(RpcErrorCode::Gone, "search ID is unavailable"))
+        if self.slots.len() >= rpc::MAX_FILE_VIEWS {
+            return Err(error(
+                RpcErrorCode::ResourceExhausted,
+                "too many active searches",
+            ));
+        }
+        Ok(false)
     }
 
+    /// A retired ID never restarts, even when its start arrives later.
     fn retire(&mut self, search: u64) -> bool {
-        let owned = self.slot.as_ref().is_some_and(|slot| slot.search == search);
-        if search >= self.high_water {
-            self.high_water = search;
-            if let Some(slot) = self.slot.take() {
-                slot.abort(closed());
-            }
+        self.fenced.insert(search);
+        if self.fenced.len() > MAX_FENCED_SEARCHES
+            && let Some(oldest) = self.fenced.pop_first()
+        {
+            self.floor = self.floor.max(oldest);
         }
-        owned
+        let Some(slot) = self.slots.remove(&search) else {
+            return false;
+        };
+        slot.abort(closed());
+        true
     }
 }
 
 impl Drop for Streams {
     fn drop(&mut self) {
-        self.state
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retire(u64::MAX);
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        for slot in std::mem::take(&mut state.slots).into_values() {
+            slot.abort(closed());
+        }
     }
 }
 
@@ -98,8 +115,7 @@ impl FileService {
         };
         let search = start.search;
         let slot = Arc::new(Slot::new(start, trust));
-        state.retire(search);
-        state.slot = Some(slot.clone());
+        state.slots.insert(search, slot.clone());
         drop(state);
 
         let worker = slot.clone();
@@ -135,11 +151,7 @@ impl FileService {
             let Ok(state) = self.searches.state.lock() else {
                 return poisoned();
             };
-            let Some(slot) = state
-                .slot
-                .as_ref()
-                .filter(|slot| slot.search == request.search)
-            else {
+            let Some(slot) = state.slots.get(&request.search) else {
                 return closed();
             };
             slot.clone()
@@ -459,26 +471,45 @@ mod tests {
         let first = start(2);
         let delayed = start(3);
         let slot = Arc::new(Slot::new(first.clone(), None));
-        let mut state = State {
-            high_water: 2,
-            slot: Some(slot.clone()),
-        };
+        let mut state = State::default();
+        state.slots.insert(first.search, slot.clone());
         assert_eq!(state.repeat(&first, &None), Ok(true));
         slot.found(SearchMatch {
             path: FilePath::Utf8("notes.txt".into()),
             kind: FileEntryKind::File,
             content: None,
         });
+        // Retiring another ID fences its queued start and leaves this one.
         assert!(!state.retire(delayed.search));
         assert_eq!(
             state.repeat(&delayed, &None),
             Err(error(RpcErrorCode::Gone, "search ID is unavailable"))
         );
+        assert!(!slot.stopped.load(Ordering::Acquire));
         assert_eq!(state.repeat(&start(4), &None), Ok(false));
+        assert_eq!(state.repeat(&start(1), &None), Ok(false));
+        assert!(state.retire(first.search));
         assert!(slot.stopped.load(Ordering::Acquire));
         slot.finish(Err(Halt::Cancelled.reply()));
         let progress = slot.progress.borrow();
         assert!(progress.matches.is_empty());
         assert_eq!(slot.batch(0, &progress), Err(closed()));
+    }
+
+    #[test]
+    fn searches_run_side_by_side_up_to_the_view_bound() {
+        let mut state = State::default();
+        for search in 1..=rpc::MAX_FILE_VIEWS as u64 {
+            let start = start(search);
+            assert_eq!(state.repeat(&start, &None), Ok(false));
+            state.slots.insert(search, Arc::new(Slot::new(start, None)));
+        }
+        let extra = start(rpc::MAX_FILE_VIEWS as u64 + 1);
+        assert!(matches!(
+            state.repeat(&extra, &None),
+            Err(Reply::Error(ref failure)) if failure.code == RpcErrorCode::ResourceExhausted
+        ));
+        assert!(state.retire(1));
+        assert_eq!(state.repeat(&extra, &None), Ok(false));
     }
 }

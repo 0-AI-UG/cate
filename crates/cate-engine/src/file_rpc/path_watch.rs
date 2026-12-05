@@ -13,8 +13,8 @@ impl FileService {
         if !request.valid() {
             return error(RpcErrorCode::InvalidRequest, "invalid watched file paths");
         }
-        let Ok(_slot) = self.path_watch.try_lock() else {
-            return error(RpcErrorCode::Conflict, "another file path watch is pending");
+        let Ok(_slot) = self.path_watch.try_acquire() else {
+            return error(RpcErrorCode::Conflict, "too many pending file path watches");
         };
         match self.observe_paths(request).await {
             Ok(snapshot) => output::<rpc::WatchPaths>(&snapshot),

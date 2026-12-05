@@ -100,10 +100,11 @@ async fn a_root_only_native_hint_revalidates_the_listing_without_a_child_event()
     fs::set_permissions(&watched, fs::Permissions::from_mode(permission ^ 0o020)).unwrap();
     native_change(&mut signals).await;
     assert!(state.probe_watch(id(1)).unwrap());
+    state.close_listing(id(1));
+    assert!(signals.retired.has_changed().unwrap_or(true));
     let fresh = list(&owner, &state, 2, "watched");
     assert_eq!(fresh.entries, before.entries);
     assert_eq!(fs::read(child).unwrap(), b"steady child");
-    assert!(signals.retired.has_changed().unwrap());
 }
 
 #[tokio::test]
@@ -212,9 +213,10 @@ async fn refreshing_to_another_directory_fences_the_superseded_registration() {
     let state = Listings::new();
     list(&owner, &state, 1, "old");
     let (_old, mut old_signals) = register(&owner, &state, 1, "old");
+    state.close_listing(id(1));
     list(&owner, &state, 2, "new");
     let (_new, mut new_signals) = register(&owner, &state, 2, "new");
-    assert!(old_signals.retired.has_changed().unwrap());
+    assert!(old_signals.retired.has_changed().unwrap_or(true));
     fs::write(root.join("old/stale.ts"), b"late private hint").unwrap();
     native_change(&mut old_signals).await;
     assert!(
