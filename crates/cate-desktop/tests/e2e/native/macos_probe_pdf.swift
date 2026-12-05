@@ -625,7 +625,7 @@ extension MacOSProbeInput {
             if let spot = try unique(in: window, pid: pid, role: kAXButtonRole, label: placementLabel) {
                 return .picker(spot)
             }
-            if try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address",
+            if try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address",
                           expectedValue: pdfExternalLinkAddress) != nil {
                 return .opened
             }
@@ -634,7 +634,7 @@ extension MacOSProbeInput {
         if case .picker(let spot) = opening {
             try press(spot, until: deadline, name: placementLabel)
         }
-        let browser = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+        let browser = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                                until: deadline, expectedValue: pdfExternalLinkAddress)
         guard CFEqual(browser.window, window),
               try unique(in: window, pid: pid, role: kAXGroupRole, label: "PDF document") == nil else {

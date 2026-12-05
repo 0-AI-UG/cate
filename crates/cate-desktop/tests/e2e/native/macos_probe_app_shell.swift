@@ -547,7 +547,7 @@ extension MacOSProbeInput {
             failure: "the Canvas neither offered a Browser placement nor showed the new address"
         ) {
             if try unique(in: first, pid: pid, role: kAXButtonRole, label: position) != nil { return true }
-            if try unique(in: first, pid: pid, role: kAXButtonRole, label: "Edit Address",
+            if try unique(in: first, pid: pid, role: kAXTextFieldRole, label: "Web address",
                           expectedValue: "") != nil { return false }
             return nil
         }
@@ -555,10 +555,7 @@ extension MacOSProbeInput {
             try await pressDesktopControl(position, app: app, pid: pid, until: deadline)
         }
         try await zoomCanvasToFit(app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: address,
-                                     app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
+        try await openBrowserAddress(address, from: "", app: app, pid: pid, until: deadline)
         try await captureAppShellPage("browser-window-a.png", window: first, address: address, changed: false,
                                       origin: origin, pid: pid, report: report,
                                       until: min(deadline, clock.now.advanced(by: .seconds(20))))
@@ -578,7 +575,7 @@ extension MacOSProbeInput {
         }
         try press(row, until: deadline, name: "the open workspace row")
         _ = try await waitFor(until: deadline, failure: "window B did not show the Browser panel") {
-            try unique(in: second, pid: pid, role: kAXButtonRole, label: "Edit Address",
+            try unique(in: second, pid: pid, role: kAXTextFieldRole, label: "Web address",
                        expectedValue: address) != nil ? true : nil
         }
         // Command-1 fits window B's own canvas around the Browser.
@@ -642,7 +639,7 @@ extension MacOSProbeInput {
                 return true
             }
         ) { image, frame in
-            guard try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address",
+            guard try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address",
                              expectedValue: address) != nil,
                   let element = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
                   let page = screenBounds(element), page.width > 40, page.height > 40,
