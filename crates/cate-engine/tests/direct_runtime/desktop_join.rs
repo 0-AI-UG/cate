@@ -51,9 +51,7 @@ async fn desktop_join_selects_reopens_and_forgets_a_paired_workspace() {
         let device_config = || desktop_config(scratch.root(), *release.public_key());
         let mut desktop = DesktopDevice::open(device_config()).await.unwrap();
         let workspaces = desktop.workspaces();
-        let invite = access
-            .invite_portable(None)
-            .unwrap();
+        let invite = access.invite_portable(None).unwrap();
         let location = DesktopWorkspace::Direct {
             scope: invite.workspace,
         };
@@ -144,9 +142,7 @@ async fn open_invited_desktop(
     workspaces: &DesktopWorkspaces,
     access: &DirectRuntimeAccess,
 ) -> DesktopWorkspaceConnection {
-    let offered = access
-        .invite_portable(None)
-        .unwrap();
+    let offered = access.invite_portable(None).unwrap();
     let code = cate_desktop::format_direct_invitation(&offered).unwrap();
     let invitation = cate_desktop::parse_direct_invitation(&code).unwrap();
     let mut navigation = workspaces.navigation().await.unwrap();

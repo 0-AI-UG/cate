@@ -250,7 +250,10 @@ async fn tool_result(listener: &TcpListener, expected: &str) -> (TcpStream, Valu
         .filter(|block| block["type"] == "tool_result");
     let result = results.next().expect("native tool result block");
     assert!(results.next().is_none());
-    assert_eq!(result["tool_use_id"], expected, "unexpected tool result: {result}");
+    assert_eq!(
+        result["tool_use_id"], expected,
+        "unexpected tool result: {result}"
+    );
     assert_ne!(result["is_error"], true, "Claude tool failed: {result:?}");
     (client, result.clone())
 }

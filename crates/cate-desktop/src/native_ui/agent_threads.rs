@@ -372,7 +372,9 @@ pub(super) fn render(
         let phase = match thread.phase {
             ThreadPhase::Running => Some((
                 theme.accent,
-                Spinner::new().with_size(gpui_kit::px(11.0)).into_any_element(),
+                Spinner::new()
+                    .with_size(gpui_kit::px(11.0))
+                    .into_any_element(),
                 "Working".to_owned(),
             )),
             ThreadPhase::Blocked => Some((

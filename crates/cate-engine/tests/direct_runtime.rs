@@ -1095,19 +1095,54 @@ async fn direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_c
         let prove = |binding: &[u8; 32]| hmac_sha256(&invite.secret, binding);
         // A wrong code is refused and consumes nothing.
         let guesser = DirectDialer::bind(loopback(), &stranger, invite.runtime_key).unwrap();
-        assert!(guesser.pair(invite.address, |binding| hmac_sha256(&[9; 32], binding), deadline()).await.is_err());
-        let wrong_runtime = DirectDialer::bind(loopback(), &invited, *stranger.public_key()).unwrap();
-        assert!(wrong_runtime.pair(invite.address, prove, deadline()).await.is_err());
+        assert!(
+            guesser
+                .pair(
+                    invite.address,
+                    |binding| hmac_sha256(&[9; 32], binding),
+                    deadline()
+                )
+                .await
+                .is_err()
+        );
+        let wrong_runtime =
+            DirectDialer::bind(loopback(), &invited, *stranger.public_key()).unwrap();
+        assert!(
+            wrong_runtime
+                .pair(invite.address, prove, deadline())
+                .await
+                .is_err()
+        );
         let recipient = DirectDialer::bind(loopback(), &invited, invite.runtime_key).unwrap();
         let mut replay = None;
-        assert!(recipient.pair(invite.address, |binding| {
-            replay = Some(prove(binding));
-            [0; 32]
-        }, deadline()).await.is_err());
-        assert!(recipient.pair(invite.address, |_| replay.unwrap(), deadline()).await.is_err());
+        assert!(
+            recipient
+                .pair(
+                    invite.address,
+                    |binding| {
+                        replay = Some(prove(binding));
+                        [0; 32]
+                    },
+                    deadline()
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            recipient
+                .pair(invite.address, |_| replay.unwrap(), deadline())
+                .await
+                .is_err()
+        );
         assert!(direct(invite.address, &host, &invited).await.is_err());
         assert!(direct(access.local_addr(), &host, &invited).await.is_err());
-        assert!(!config.runtime.directory().join("direct-devices.json").exists());
+        assert!(
+            !config
+                .runtime
+                .directory()
+                .join("direct-devices.json")
+                .exists()
+        );
 
         let other_workspace = fixture.root().join("other");
         fs::create_dir(&other_workspace).unwrap();
@@ -1115,28 +1150,75 @@ async fn direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_c
         let mut other = other_config.start_local_terminals().await.unwrap();
         let other_access = other.configure_direct(loopback(), &host).await.unwrap();
         let other_invite = other_access.invite().unwrap();
-        assert!(recipient.pair(other_invite.address, prove, deadline()).await.is_err());
-        assert!(!other_config.runtime.directory().join("direct-devices.json").exists());
+        assert!(
+            recipient
+                .pair(other_invite.address, prove, deadline())
+                .await
+                .is_err()
+        );
+        assert!(
+            !other_config
+                .runtime
+                .directory()
+                .join("direct-devices.json")
+                .exists()
+        );
         other.serve(async {}).await.unwrap();
 
-        recipient.pair(invite.address, prove, deadline()).await.unwrap();
+        recipient
+            .pair(invite.address, prove, deadline())
+            .await
+            .unwrap();
         // The grant binds only the key that redeemed the code.
         assert!(direct(access.local_addr(), &host, &stranger).await.is_err());
         let (_dialer, mut paired) = direct(access.local_addr(), &host, &invited).await.unwrap();
         assert_eq!(
-            paired.call::<runtime_rpc::WorkspaceLocation>(&()).await.as_deref(),
+            paired
+                .call::<runtime_rpc::WorkspaceLocation>(&())
+                .await
+                .as_deref(),
             config.runtime.workspace().to_str()
         );
-        assert_eq!(paired.snapshot().await, local(&config, &host).await.snapshot().await);
+        assert_eq!(
+            paired.snapshot().await,
+            local(&config, &host).await.snapshot().await
+        );
         // The code works once, for any device.
-        assert!(recipient.pair(invite.address, prove, Instant::now() + Duration::from_millis(300)).await.is_err());
+        assert!(
+            recipient
+                .pair(
+                    invite.address,
+                    prove,
+                    Instant::now() + Duration::from_millis(300)
+                )
+                .await
+                .is_err()
+        );
         let dialer = DirectDialer::bind(loopback(), &stranger, invite.runtime_key).unwrap();
-        assert!(dialer.pair(invite.address, prove, Instant::now() + Duration::from_millis(300)).await.is_err());
+        assert!(
+            dialer
+                .pair(
+                    invite.address,
+                    prove,
+                    Instant::now() + Duration::from_millis(300)
+                )
+                .await
+                .is_err()
+        );
         assert!(direct(access.local_addr(), &host, &stranger).await.is_err());
 
         // An approved device cannot spend a fresh local invitation.
         let unspent = access.invite().unwrap();
-        assert!(recipient.pair(unspent.address, |binding| hmac_sha256(&unspent.secret, binding), Instant::now() + Duration::from_millis(300)).await.is_err());
+        assert!(
+            recipient
+                .pair(
+                    unspent.address,
+                    |binding| hmac_sha256(&unspent.secret, binding),
+                    Instant::now() + Duration::from_millis(300)
+                )
+                .await
+                .is_err()
+        );
         assert!(matches!(access.invite(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
 
         stop.send(()).unwrap();
@@ -1146,20 +1228,45 @@ async fn direct_invitation_binds_the_key_that_proves_the_secret_on_the_current_c
         let restarted_access = restarted.configure_direct(loopback(), &host).await.unwrap();
         let (stop, stopped) = oneshot::channel();
         let serving = tokio::spawn(restarted.serve(async { stopped.await.unwrap() }));
-        let (_dialer, mut retained) = direct(restarted_access.local_addr(), &host, &invited).await.unwrap();
+        let (_dialer, mut retained) = direct(restarted_access.local_addr(), &host, &invited)
+            .await
+            .unwrap();
         assert!(retained.snapshot().await.document.panels.is_empty());
-        assert!(direct(restarted_access.local_addr(), &host, &stranger).await.is_err());
+        assert!(
+            direct(restarted_access.local_addr(), &host, &stranger)
+                .await
+                .is_err()
+        );
 
         let uncommitted = restarted_access.invite().unwrap();
         let registry = config.runtime.directory().join("direct-devices.json");
         fs::write(&registry, b"damaged registry").unwrap();
-        assert!(dialer.pair(uncommitted.address, |binding| hmac_sha256(&uncommitted.secret, binding), deadline()).await.is_err());
+        assert!(
+            dialer
+                .pair(
+                    uncommitted.address,
+                    |binding| hmac_sha256(&uncommitted.secret, binding),
+                    deadline()
+                )
+                .await
+                .is_err()
+        );
         retained.closed().await;
         assert_eq!(fs::read(registry).unwrap(), b"damaged registry");
-        assert!(local(&config, &host).await.snapshot().await.document.panels.is_empty());
+        assert!(
+            local(&config, &host)
+                .await
+                .snapshot()
+                .await
+                .document
+                .panels
+                .is_empty()
+        );
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

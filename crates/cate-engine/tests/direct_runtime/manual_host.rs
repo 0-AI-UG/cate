@@ -159,8 +159,7 @@ async fn engine_process_exports_a_private_invitation_and_reuses_its_host_pin() {
             .unwrap();
         let mut previous = None;
         for _ in 0..2 {
-            let mut child =
-                FixtureProcess::spawn(&mut host(&workspace, &data, &output)).unwrap();
+            let mut child = FixtureProcess::spawn(&mut host(&workspace, &data, &output)).unwrap();
             let readiness = child.read_json("").await.unwrap();
             assert_eq!(readiness["local_only"], false);
             assert!(!readiness.to_string().contains("cate-direct-v2."));
@@ -305,9 +304,7 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
             ..invitation()
         };
         rejects::<_, InviteDirectDevice>(&mut owner, &unrelated_target, InvalidRequest).await;
-        let issued = owner
-            .call::<InviteDirectDevice>(&invitation())
-            .await;
+        let issued = owner.call::<InviteDirectDevice>(&invitation()).await;
         let invite = parse_direct_invitation(&issued.code).unwrap();
         let dialer =
             DirectDialer::bind(loopback(), &guest.tls_identity(), invite.runtime_key).unwrap();
@@ -364,9 +361,7 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
                 },
             })),
         );
-        let first = owner
-            .call::<InviteDirectDevice>(&invitation())
-            .await;
+        let first = owner.call::<InviteDirectDevice>(&invitation()).await;
         let withdrawn = parse_direct_invitation(&first.code).unwrap();
         let off = owner.call::<SetDirectNetwork>(&disable).await;
         assert_eq!(off.mode, DirectNetworkMode::Off);
@@ -408,9 +403,7 @@ async fn managed_direct_mode_restores_and_disconnects_only_network_sessions() {
         rejects::<_, SetDirectNetwork>(&mut owner, &enable, Conflict).await;
 
         let enabled = owner.call::<SetDirectNetwork>(&change(&off, direct)).await;
-        let fresh = owner
-            .call::<InviteDirectDevice>(&invitation())
-            .await;
+        let fresh = owner.call::<InviteDirectDevice>(&invitation()).await;
         assert_ne!(fresh.id, first.id);
         assert!(
             !owner

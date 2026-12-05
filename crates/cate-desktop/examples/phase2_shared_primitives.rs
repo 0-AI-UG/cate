@@ -31,7 +31,11 @@ mod native {
                 (width.half(), height - px(24.0), Placement::Bottom),
                 (px(210.0), px(105.0), Placement::Right),
                 (
-                    if width > px(400.0) { width - px(24.0) } else { px(0.0) },
+                    if width > px(400.0) {
+                        width - px(24.0)
+                    } else {
+                        px(0.0)
+                    },
                     px(105.0),
                     Placement::Right,
                 ),

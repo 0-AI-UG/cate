@@ -1681,7 +1681,11 @@ async fn mobile_portable_invitation_admits_the_redeeming_device_once() {
             .is_err()
         );
     }
-    assert!(connect_mobile(paired.endpoint, &host, &wrong_device).await.is_err());
+    assert!(
+        connect_mobile(paired.endpoint, &host, &wrong_device)
+            .await
+            .is_err()
+    );
     let location = connect_mobile(paired.endpoint, &host, &device)
         .await
         .unwrap()
