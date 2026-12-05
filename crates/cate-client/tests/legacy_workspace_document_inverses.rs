@@ -377,7 +377,6 @@ fn confirmed_inverse_preserves_later_peer_changes_and_restores_independent_geome
 }
 
 #[test]
-#[ignore = "gap: workspace-document-conditional-field-history"]
 fn confirmed_undo_restores_only_fields_unchanged_by_a_peer() {
     let mut client = fixture();
     let panel = panel_id("y");
@@ -626,7 +625,6 @@ fn seeded_layout_history_round_trips_mixed_confirmed_operation_types() {
 }
 
 #[test]
-#[ignore = "gap: workspace-document-panel-worktree-history"]
 fn confirmed_undo_restores_a_panel_worktree_binding() {
     let panel = panel_id("tab");
     let checkout = WorktreeId::new("checkout").unwrap();
