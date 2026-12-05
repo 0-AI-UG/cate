@@ -85,14 +85,6 @@ function frameGeometry() {
   const styles = new Map<Element, GeometryStyle>()
   const sizes = new Map<HTMLElement, { width: number; height: number }>()
   const layers = new Map<Element, Array<{ element: HTMLElement; z: number }>>()
-  const overlays = new Map<string, HTMLElement[]>()
-  for (const element of document.querySelectorAll<HTMLElement>('[data-browser-surface-overlay]')) {
-    const panelId = element.dataset.browserSurfaceOverlay
-    if (!panelId) continue
-    const entries = overlays.get(panelId)
-    if (entries) entries.push(element)
-    else overlays.set(panelId, [element])
-  }
   const rect = (element: Element): DOMRect => {
     if (!rects.has(element)) {
       perfCount('browserGeometryRect')
@@ -151,7 +143,7 @@ function frameGeometry() {
     }
     return moved
   }
-  return { rect, style, nodes, overlays, size, move }
+  return { rect, style, nodes, size, move }
 }
 type FrameGeometry = ReturnType<typeof frameGeometry>
 
@@ -277,12 +269,6 @@ function surfaceClipPath(
     occluders.push(...remaining)
   }
   nodeOccluders.forEach(addOccluder)
-  // Dock chrome lives in the slot's stacking context, outside the guest host.
-  for (const overlay of geometry.overlays.get(panelId) ?? []) {
-    if (geometry.style(overlay).visibility === 'hidden') continue
-    const hole = intersectRects(visible, geometry.rect(overlay))
-    if (hole) addOccluder(local(hole))
-  }
 
   if (occluders.length === 0) {
     return `inset(${cssNumber(outer.top)}px ${cssNumber(logicalWidth - outer.right)}px ${cssNumber(logicalHeight - outer.bottom)}px ${cssNumber(outer.left)}px)`
@@ -408,20 +394,18 @@ const geometryAnimations = new Map<Element, Animation[]>()
 
 // Color, shadow and activity-pulse animations must never start a geometry loop.
 const GEOMETRY_PROPERTIES = /^(transform|translate|rotate|scale|perspective|offsetPath|offsetDistance|offsetRotate|left|top|right|bottom|width|height|minWidth|maxWidth|minHeight|maxHeight|margin|padding|border.*Width|inset|flex|gap|rowGap|columnGap|grid|fontSize|lineHeight|display|visibility|opacity|clipPath|zIndex)/
+// Only CSS animations and transitions are discovered (by their events):
+// scanning document.getAnimations() every frame cost more than the pass.
+function movesGeometry(target: Element): boolean {
+  const properties = (target.getAnimations?.() ?? []).flatMap(animation => (
+    (animation.effect as KeyframeEffect | null)?.getKeyframes() ?? []
+  )).flatMap(keyframe => Object.keys(keyframe)).filter(property => GEOMETRY_PROPERTIES.test(property))
+  if (!properties.length) return false
+  const affectsLayout = properties.some(property => !/^(transform|translate|rotate|scale|perspective|offset|visibility|opacity|clipPath|zIndex)/.test(property))
+  return affectsLayout || [...tracked].some(element => target.contains(element))
+}
+
 function refreshAnimations(): void {
-  // WAAPI animations do not emit CSS animation events. Discover relevant ones
-  // before reusing geometry, including ones started between input events.
-  for (const animation of document.getAnimations?.() ?? []) {
-    const effect = animation.effect as KeyframeEffect | null
-    const target = effect?.target
-    if (!(target instanceof Element) || animation.playState !== 'running') continue
-    const keyframes = effect?.getKeyframes() ?? []
-    const properties = keyframes.flatMap(keyframe => Object.keys(keyframe)).filter(property => GEOMETRY_PROPERTIES.test(property))
-    const affectsLayout = properties.some(property => !/^(transform|translate|rotate|scale|perspective|offset|visibility|opacity|clipPath|zIndex)/.test(property))
-    if (properties.length && (affectsLayout || [...tracked].some(element => target === element || target.contains(element)))) {
-      animatedElements.add(target)
-    }
-  }
   for (const element of animatedElements) {
     const animations = (element.getAnimations?.() ?? []).filter((animation) => (
       animation.playState === 'running'
@@ -535,12 +519,8 @@ function watchSurfaces(): void {
   const activeIds = [...slots.entries()]
     .filter(([id, slot]) => surfaces.has(id) && slot.isConnected)
     .map(([id]) => id)
-  const sources = [
-    ...activeIds.map(id => slots.get(id)!),
-    ...document.querySelectorAll<HTMLElement>('[data-browser-surface-overlay]'),
-  ]
-  for (const source of sources) {
-    for (let element: HTMLElement | null = source; element; element = element.parentElement) {
+  for (const id of activeIds) {
+    for (let element: HTMLElement | null = slots.get(id)!; element; element = element.parentElement) {
       if (ancestors.has(element)) break
       ancestors.add(element)
     }
@@ -561,21 +541,10 @@ function watchSurfaces(): void {
       if (sibling instanceof HTMLElement && !outputs.some((output) => sibling.contains(output))) observe(sibling, false)
     }
   }
-  // Portals can appear deep in a branch that did not contain a slot when
-  // tracking was built. Ignore ordinary terminal/editor content mutations.
-  const onStructure = (records: MutationRecord[]) => {
-    const relevant = records.some(record => record.type === 'attributes' || [...record.addedNodes, ...record.removedNodes].some(node => (
-      node instanceof Element && (node.matches('[data-browser-surface-overlay]') || node.querySelector('[data-browser-surface-overlay]'))
-    )))
-    if (relevant) { rebuildTracking = true; invalidate() }
-  }
-  const structure = typeof MutationObserver === 'undefined' ? null : new MutationObserver(onStructure)
-  structure?.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-browser-surface-overlay'] })
   const stylesheet = typeof MutationObserver === 'undefined' ? null : new MutationObserver(invalidate)
   stylesheet?.observe(document.head, { subtree: true, childList: true, characterData: true, attributes: true })
   drainMutations = () => {
     if (mutation) onMutation(mutation.takeRecords())
-    if (structure) onStructure(structure.takeRecords())
     if (stylesheet?.takeRecords().length) invalidate()
   }
   const onStylesheetLoad = (event: Event): void => {
@@ -588,9 +557,12 @@ function watchSurfaces(): void {
     if (event.target instanceof Element) invalidate()
   }
   for (const event of interactionEvents) window.addEventListener(event, onInteraction, true)
+  // CSS animations and transitions announce themselves; an untracked one
+  // matters when it moves a tracked element or changes layout.
   const onAnimation = (event: Event): void => {
-    const element = event.target as HTMLElement
-    if (!tracked.has(element)) return
+    const element = event.target
+    if (!(element instanceof Element)) return
+    if (!tracked.has(element as HTMLElement) && !movesGeometry(element)) return
     animatedElements.add(element)
     invalidate()
   }
@@ -601,7 +573,6 @@ function watchSurfaces(): void {
   cleanupTracking = () => {
     resize?.disconnect()
     mutation?.disconnect()
-    structure?.disconnect()
     stylesheet?.disconnect()
     window.removeEventListener('load', onStylesheetLoad, true)
     for (const event of interactionEvents) window.removeEventListener(event, onInteraction, true)

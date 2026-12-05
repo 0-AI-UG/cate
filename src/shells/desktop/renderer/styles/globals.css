@@ -495,22 +495,6 @@
   .cate-shimmer-band { display: none; }
 }
 
-/* Awaiting-input indicator — static dot. Used for terminals whose agent has
-   stopped and is waiting for the user. Intentionally not animated: a perpetual
-   transform/opacity animation here is composited every frame and (when layered
-   over a backdrop-filter) forces a per-frame blur recompute — a large, sustained
-   WindowServer/GPU cost for a tiny indicator. */
-.cate-await-indicator {
-  position: relative;
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-}
-.cate-await-dot {
-  position: absolute;
-  inset: 1px;
-  border-radius: 9999px;
-}
 /* Second-level bars (panel toolbars) take their size from the bar above them:
    docked tab bars are 36px, canvas nodes' compact mini docks 26px. */
 :root { --bar-h: 36px; --bar-pad: 6px; --ctl-h: 24px; }

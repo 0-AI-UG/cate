@@ -7,6 +7,7 @@ export {
 } from './connection'
 export { WorkspaceConnections, watchForWake, type WorkspaceConnectionsOptions } from './registry'
 export { eachConnection } from './eachConnection'
+export { cachedWorkspaceRoot, readWorkspaceRoot } from './workspaceRoot'
 export {
   createClientIdentity,
   installClientIdentity,
@@ -21,6 +22,7 @@ export type {
   ConnectionTarget,
   ConnectionKind,
   PairedRuntime,
+  RunningLocalRuntime,
 } from './transports'
 export {
   createRuntimeUpdates,
@@ -32,6 +34,7 @@ export {
 } from './runtimeUpdate'
 export {
   connectionStatus,
+  folderName,
   missingFolderOf,
   relativeTime,
   type ConnectionRemedy,

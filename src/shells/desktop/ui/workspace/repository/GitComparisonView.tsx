@@ -113,7 +113,7 @@ export function GitComparisonView({ workspaceId, request, onBack, onOpenFile }: 
           {file.staged && <span className="rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-secondary">{file.working ? 'Partly staged' : 'Staged'}</span>}
           {file.untracked && <span className="text-[10px] text-muted">New</span>}
           <span className="text-diff-add">+{file.additions ?? '–'}</span><span className="text-diff-del">−{file.deletions ?? '–'}</span>
-          <Button variant="ghost" size="sm" aria-label={`Open ${file.path}`} title="Open working file" disabled={file.status === 'deleted'} onClick={() => { filesHost.openFiles(workspaceId, [absolutePath(request.repoPath, file.path)], 'dock'); onOpenFile?.() }}><FileSearch size={14} /></Button>
+          <Button variant="ghost" size="sm" aria-label={`Open ${file.path}`} title="Open working file" disabled={file.status === 'deleted'} onClick={() => { onOpenFile?.(); void filesHost.openFileFrom(workspaceId, absolutePath(request.repoPath, file.path)) }}><FileSearch size={14} /></Button>
           {working && file.working && <>
             <Button variant="ghost" size="sm" aria-label={`Stage ${file.path}`} title="Stage file" disabled={busy || loading} onClick={() => void mutate(file, 'stage')}><Plus size={14} /></Button>
             <Button variant="ghost" size="sm" aria-label={`Discard ${file.path}`} title="Discard working changes" disabled={busy || loading} onClick={() => void mutate(file, 'discard')}><Trash size={14} /></Button>

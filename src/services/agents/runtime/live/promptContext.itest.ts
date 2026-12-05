@@ -30,7 +30,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
       const document: AgentsDocument = {
         panel: (id) => [source, resource].find((panel) => panel.id === id),
         panels: () => [source, resource],
-        relations: () => [{ id: 'relation', fromPanelId: source.id, toPanelId: resource.id, kind: 'use' }],
+        relations: () => [{ id: 'relation', fromPanelId: source.id, toPanelId: resource.id }],
         worktreePath: () => undefined,
         setRelationContextMode: (_id, mode) => { source.fields.relationContextMode = mode },
         setTitleFromAgent: () => {},
@@ -46,7 +46,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
       const steps: Array<{ mode: RelationContextMode; revision: number; sent: boolean; reset?: boolean }> = [
         { mode: 'auto', revision: 0, sent: true },
         { mode: 'auto', revision: 0, sent: false }, // Unchanged follow-up.
-        { mode: 'auto', revision: 1, sent: true }, // Changed routing.
+        { mode: 'auto', revision: 1, sent: true }, // Changed panel reference.
         { mode: 'off', revision: 2, sent: false },
         { mode: 'once', revision: 3, sent: true },
         { mode: 'off', revision: 4, sent: false }, // Once became Off.
@@ -65,7 +65,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
       const deliveries: Array<{ step: number; text: string | null }> = []
       hooks.setPromptContext(terminalId, (id, sessionId) => {
         if (sessionId) resets.observe(terminalId, { agentId: id, sessionId })
-        const text = context.consume(source.id, id)
+        const text = context.consume(source.id)
         deliveries.push({ step, text })
         return text
       })

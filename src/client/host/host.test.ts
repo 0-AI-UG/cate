@@ -219,10 +219,10 @@ describe('actions', () => {
 
 describe('creation menus', () => {
   const worktrees = worktreeChoices({
-    a: { id: 'a', path: '/repo', color: '#fff', status: 'ready' },
     b: { id: 'b', path: '/repo/.cate/worktrees/feat', color: '#000', label: 'feat', status: 'ready' },
+    a: { id: 'a', path: '/repo', color: '#fff', status: 'ready' },
     c: { id: 'c', path: '/repo/.cate/worktrees/new', color: '#000', status: 'creating' },
-  })
+  }, '/repo')
 
   it('offers each ready worktree for a type created in a checkout', () => {
     expect(worktrees.map((w) => w.label)).toEqual(['repo (primary)', 'feat'])

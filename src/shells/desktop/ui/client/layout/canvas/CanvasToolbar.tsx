@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Hand, Map as MapTrifold, Minus, MousePointer2 as Cursor, Plus } from 'lucide-react'
-import { AttachedFlyout, Icon, Tooltip, useHoverIntent } from '../../../kernel/interaction'
+import { AttachedFlyout, FloatingLayer, Icon, Tooltip, useHoverIntent } from '../../../kernel/interaction'
 import { isIconName } from '@kernel/interaction/contract'
 import { newPanelActionId } from '@client/host'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
@@ -136,16 +136,15 @@ function SpawnButton({ definition, workspaceId, canvasId, placement }: {
           <flyout.Component workspaceId={workspaceId} canvasId={canvasId} side="right" onClose={closeFlyout} onShown={setFlyoutShown} />
         </AttachedFlyout>
       )}
-      {flyout && !attached && flyoutAnchor && createPortal(
-        <div
-          className="fixed z-[90]"
+      {flyout && !attached && flyoutAnchor && (
+        <FloatingLayer
+          zIndex={90}
           style={{ right: window.innerWidth - flyoutAnchor.left, bottom: window.innerHeight - flyoutAnchor.bottom, paddingRight: 10 }}
           onMouseEnter={hover.cancel}
           onMouseLeave={hover.leave}
         >
           <flyout.Component workspaceId={workspaceId} canvasId={canvasId} side="left" onClose={closeFlyout} onShown={setFlyoutShown} />
-        </div>,
-        document.body,
+        </FloatingLayer>
       )}
       {ghost && createPortal(
         <div

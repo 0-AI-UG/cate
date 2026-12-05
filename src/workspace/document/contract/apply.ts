@@ -23,6 +23,7 @@ import { opChanges } from './ops'
 import { docIndex, dockOf, isCanvasDock, placementOf, sameDockRef } from './placement'
 import { canvasPanelOf } from './selectors'
 import {
+  copyRelation,
   MAIN_WINDOW,
   type DocWindow,
   type PanelId,
@@ -363,17 +364,18 @@ function addRelation(doc: Doc, change: Extract<DocChange, { kind: 'addRelation' 
   if (!doc.panels[relation.fromPanelId]) gone(`panel ${relation.fromPanelId}`)
   if (!doc.panels[relation.toPanelId]) gone(`panel ${relation.toPanelId}`)
   if (relation.fromPanelId === relation.toPanelId) rejected('a panel cannot relate to itself')
-  if (Object.values(doc.relations).some((r) => r.fromPanelId === relation.fromPanelId && r.toPanelId === relation.toPanelId)) {
+  if (Object.values(doc.relations).some((r) => (r.fromPanelId === relation.fromPanelId && r.toPanelId === relation.toPanelId)
+      || (r.fromPanelId === relation.toPanelId && r.toPanelId === relation.fromPanelId))) {
     rejected('these panels are already related')
   }
-  return { ...doc, relations: { ...doc.relations, [relation.id]: { ...relation } } }
+  return { ...doc, relations: { ...doc.relations, [relation.id]: copyRelation(relation) } }
 }
 
 function updateRelation(doc: Doc, change: Extract<DocChange, { kind: 'updateRelation' }>): Doc {
   const old = doc.relations[change.id]
   if (!old) gone(`relation ${change.id}`)
   const relation = { ...old }
-  for (const key of ['kind', 'label', 'fromSide', 'toSide', 'waypoint'] as const) {
+  for (const key of ['fromSide', 'toSide', 'waypoint'] as const) {
     const value = change.patch[key]
     if (value === null) delete relation[key]
     else if (value !== undefined) (relation as Record<string, unknown>)[key] = value

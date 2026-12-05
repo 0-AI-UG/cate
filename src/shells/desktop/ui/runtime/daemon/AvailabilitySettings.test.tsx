@@ -50,25 +50,32 @@ async function render(run: (host: HTMLElement) => Promise<void>, props: { onAddD
   }
 }
 
-const select = (host: HTMLElement) => host.querySelector('select')!
-const options = (host: HTMLElement) => [...select(host).options].map((o) => o.textContent)
-const pick = (host: HTMLElement, value: string) => act(() => {
-  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select(host), value)
-  select(host).dispatchEvent(new Event('change', { bubbles: true }))
-})
+// The choice is a DropdownSelect: its trigger shows the label, its options open in a popover.
+const trigger = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!
+const shown = (host: HTMLElement) => trigger(host).textContent
+const options = async (host: HTMLElement) => {
+  await act(async () => trigger(host).click())
+  const labels = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
+  await act(async () => trigger(host).click())
+  return labels
+}
+const pick = async (host: HTMLElement, label: string) => {
+  await act(async () => trigger(host).click())
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((o) => o.textContent === label)!.click())
+}
 
 it('on a laptop: finish comes first, picks store triggers, the toggle drops commands', async () => {
   h.info.mockResolvedValue(laptop)
   await render(async (host) => {
     expect(host.textContent).toContain('Running on MacBook')
-    expect(options(host)).toEqual(['Finish running work', 'Keep available', 'Stop with Cate'])
-    expect(select(host).value).toBe('finish')
+    expect(await options(host)).toEqual(['Stop it', 'Finish running work', 'Keep available'])
+    expect(shown(host)).toBe('Finish running work')
     expect(host.textContent).toContain('MacBook stays awake')
 
     await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
     expect(h.set).toHaveBeenLastCalledWith('ws', 'keepRunningWhile', ['agents', 'clients'])
 
-    await pick(host, 'stop')
+    await pick(host, 'Stop it')
     expect(h.set).toHaveBeenLastCalledWith('ws', 'keepRunningWhile', ['clients'])
   })
 })
@@ -77,7 +84,7 @@ it('on a server: always comes first and is recommended, with no talk of sleep', 
   h.info.mockResolvedValue(server)
   await render(async (host) => {
     expect(host.textContent).toContain('Running on vps-1 (server)')
-    expect(options(host)[0]).toBe('Keep available (recommended)')
+    expect((await options(host))[0]).toBe('Keep available (recommended)')
     expect(host.textContent).not.toMatch(/awake|battery/)
   })
 })
@@ -98,7 +105,7 @@ it('offers adding a device when none is paired, and names a custom list', async 
   h.triggers = ['commands']
   const onAddDevice = vi.fn()
   await render(async (host) => {
-    expect(select(host).value).toBe('custom')
+    expect(shown(host)).toBe('Custom')
     expect(host.textContent).toContain('Set by hand in this workspace\'s settings.json')
     const add = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Share workspace…')!
     await act(async () => add.click())

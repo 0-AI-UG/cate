@@ -6,7 +6,7 @@ import { useDocument } from '../../client/document'
 import type { AgentId } from '@services/agents/contract'
 import type { PanelRecord } from '@workspace/document/contract'
 import type { ReviewSnapshot } from '@panels/review/contract'
-import { pickPanelPlace, revealPanel } from '@client/host'
+import { agentHostType, hostsAgent, pickPanelPlace, revealPanel } from '@client/host'
 import { PanelTitle, usePanelTitles } from '../../client/host'
 import { pickReviewTerminal } from './parts/pickTerminal'
 import { ReviewToolbar } from './ReviewToolbar'
@@ -69,7 +69,8 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
     finally { setPending(false) }
   }
   const selectPanel = async () => {
-    const place = await pickPanelPlace({ workspaceId, panelType: 'terminal', availability: 'existing', sourcePanelId: panelId })
+    const panelType = agentHostType()
+    const place = panelType ? await pickPanelPlace({ workspaceId, panelType, availability: 'existing', sourcePanelId: panelId }) : null
     if (place?.kind === 'existing') await setPanelScope(place.panelId)
   }
   const view = useReviewView(workspaceId, panelId, snapshot)
@@ -77,7 +78,7 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
   const query = fileFilter.trim().toLowerCase()
   const terminals = useMemo(() => {
     const entries = new Map<string, ReviewTerminal>(recorded.panels.map(({ id, title }, index) => [id, { title, index }]))
-    for (const panel of panels) if (panel.type === 'terminal') {
+    for (const panel of panels) if (hostsAgent(panel.type)) {
       entries.set(panel.id, { title: titles.label(panel), index: entries.get(panel.id)?.index ?? Infinity, panel })
     }
     return entries
@@ -91,7 +92,7 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
   const panelScope = !scope.sessionId && !scope.turnId ? scope.panelId : undefined
   const scopedPanel = scope.panelId ? terminals.get(scope.panelId)?.panel : undefined
   const scopeTitle = panelScope && scopeLabel
-    ? <PanelTitle {...(scopedPanel ? titles.props(scopedPanel) : { record: { type: 'terminal', title: scopeLabel } })} iconSize={13} />
+    ? <PanelTitle {...(scopedPanel ? titles.props(scopedPanel) : { record: { type: agentHostType() ?? '', title: scopeLabel } })} iconSize={13} />
     : <span className="truncate">{scopeLabel ?? 'All terminals'}</span>
   const summary = useMemo(() => {
     const paths = new Set<string>()
@@ -113,10 +114,10 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
     else if (choice === 'split' || choice === 'wordDiff' || choice === 'wrap') updateDisplay({ [choice]: !display[choice] })
   }
   return <div className="flex w-full min-w-0 h-full min-h-0 flex-col overflow-hidden bg-surface-0 text-primary">
-    <ReviewToolbar panelId={panelId} review={review} busy={loading} send={send}
+    <ReviewToolbar busy={loading}
       scope={<div className="flex h-[var(--ctl-h)] min-w-0 max-w-full items-center rounded-[var(--node-tab-radius,6px)] border border-subtle bg-surface-2 text-xs text-secondary">
         <Tooltip label="Select source panel on canvas">
-          <button type="button" aria-label="Select source panel on canvas" disabled={loading || !panels.some((panel) => panel.type === 'terminal')}
+          <button type="button" aria-label="Select source panel on canvas" disabled={loading || !panels.some((panel) => hostsAgent(panel.type))}
             onClick={() => void selectPanel()} className={`${scopeIconClass} rounded-l-[var(--node-tab-radius,6px)] border-r`}>
             <Crosshair size={13} aria-hidden="true" />
           </button>

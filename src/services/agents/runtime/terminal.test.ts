@@ -137,7 +137,7 @@ beforeEach(() => {
   doc = fakeDocument([
     { id: 'term', type: 'terminal', title: 'Terminal', fields: {} },
     { id: 'browser', type: 'browser', title: 'Browser', fields: {} },
-  ], [{ id: 'r', fromPanelId: 'term', toPanelId: 'browser', kind: 'use' }])
+  ], [{ id: 'r', fromPanelId: 'term', toPanelId: 'browser' }])
   agents = createAgentsCore({
     root,
     agentsDir: tmp('agents'),
@@ -323,7 +323,7 @@ describe('terminal agents', () => {
     expect(await restore()).toEqual({})
   })
 
-  it('restores Codex readiness after a runtime restart without requiring another prompt', async () => {
+  it('displays a restored Codex session and waits for a hook before sending to the PTY', async () => {
     const first = await terminal.spawn({ terminalId: 'old-pty', panelId: 'term', cwd: root })
     await post(first, 'codex', { hook_event_name: 'SessionStart', session_id: 'saved-session', cwd: root })
     agentTerminals.dispose()
@@ -333,9 +333,14 @@ describe('terminal agents', () => {
     procTree.nameByPid.set(1, 'codex')
     terminal.scan('restored-pty', 'term', 'codex')
     await vi.waitFor(() => expect(agentTerminals.state('term')).toMatchObject({
-      status: 'waitingForInput', canReceivePrompt: true, session: { sessionId: 'saved-session' },
+      status: 'waitingForInput', resumeObserved: true, canReceivePrompt: false, session: { sessionId: 'saved-session' },
     }))
     expect(notifications).toEqual([])
+    await expect(agentTerminals.send('term', '/compact')).resolves.toEqual({ ok: false, error: 'agent-busy' })
+    expect(terminal.writes).toEqual([])
+    await post(env, 'codex', { hook_event_name: 'SessionStart', session_id: 'saved-session', cwd: root })
+    expect(agentTerminals.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+    expect(agentTerminals.state('term')?.resumeObserved).toBeUndefined()
     // The next turn is hook-driven; rediscovery cannot turn it idle again.
     await post(env, 'codex', { hook_event_name: 'UserPromptSubmit', session_id: 'saved-session', cwd: root })
     terminal.scan('restored-pty', 'term', 'codex')
@@ -343,7 +348,7 @@ describe('terminal agents', () => {
     identify.mockRestore()
   })
 
-  it.each(['different-session', 'changed-checkout'])('does not seed readiness when resume identity does not match: %s', async (mismatch) => {
+  it.each(['different-session', 'changed-checkout'])('does not show the resume hint when identity does not match: %s', async (mismatch) => {
     const first = await terminal.spawn({ terminalId: 'old-pty', panelId: 'term', cwd: root })
     await post(first, 'codex', { hook_event_name: 'SessionStart', session_id: 'saved-session', cwd: root })
     agentTerminals.dispose()
@@ -581,7 +586,7 @@ describe('terminal agents', () => {
       }
       expect(await submit('a')).toContain('Browser')
       expect(doc.modes.size).toBe(0)
-      expect(agents.promptContext.peek('term', agentId)).toBeNull()
+      expect(agents.promptContext.peek('term')).toBeNull()
       expect(await submit('a')).toBe('')
       // The very first submit carrying the new identity must get the context.
       expect(await submit('b')).toContain('Browser')
@@ -620,7 +625,7 @@ describe('terminal agents', () => {
   it('keeps context pending when a send is refused before a submit hook', async () => {
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     await expect(agentTerminals.send('term', 'hello')).resolves.toMatchObject({ ok: false })
-    expect(agents.promptContext.peek('term', 'claude-code')).toContain('Browser')
+    expect(agents.promptContext.peek('term')).toContain('Browser')
     expect(agents.promptContext.sentAt('term')).toBeUndefined()
   })
 

@@ -24,6 +24,7 @@ export interface RelationUiPort {
   useContextTransport(workspaceId: string, panel: PanelRecord): RelationContextTransport | null
   /** The context the panel's next prompt would take, exactly as sent. */
   previewContext(workspaceId: string, panelId: string): Promise<string | null>
+  pasteReference(workspaceId: string, panelId: string, text: string): void
   openTextPreview(request: { workspaceId: string; sourcePanelId: string; title: string; content: string }): Promise<unknown>
 }
 
@@ -33,6 +34,7 @@ const DEFAULT_PORT: RelationUiPort = {
   showMenu: async () => null,
   useContextTransport: () => PASS_THROUGH,
   previewContext: async () => null,
+  pasteReference: () => {},
   openTextPreview: async () => null,
 }
 

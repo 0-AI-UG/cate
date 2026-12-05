@@ -91,6 +91,9 @@ const RECOVERY: Record<string, string> = {
   'browser-target-or-locator': 'Name the element by an id or by --role/--name, not both.',
   'browser-locator-required': 'Pass --role, --name or both.',
   'browser-login-field-not-found': 'The page has no visible username or password field. Open the sign-in form, observe, then retry (or pass the field id).',
+  'browser-login-ambiguous-frame': 'More than one embedded frame has a sign-in field. Pass the field id from a snapshot.',
+  'browser-login-target-changed': 'The sign-in field is no longer available. Take a fresh snapshot and retry.',
+  'browser-login-origin-mismatch': 'The sign-in field is outside the origin selected for this credential.',
   'browser-signup-field-not-found': 'The page has no visible empty password field. Open the sign-up form, observe, then retry (or pass the field id).',
 }
 

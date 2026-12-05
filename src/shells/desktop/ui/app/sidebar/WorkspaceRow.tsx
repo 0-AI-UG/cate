@@ -3,21 +3,21 @@
 // panels, top-level panels, the panels of its other windows, and its skills.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight as CaretRight, Copy, Folder, Ellipsis as DotsThree, Globe, LogOut, PanelsTopLeft, Pencil, Puzzle, Server, Settings2, UserPlus } from 'lucide-react'
-import { Tooltip } from '../../kernel/interaction'
-import { clientUi } from '@kernel/interaction'
+import { ChevronRight as CaretRight, Folder, Ellipsis as DotsThree, Globe, Server } from 'lucide-react'
+import { Icon, Tooltip } from '../../kernel/interaction'
+import { declaredActions } from '@kernel/interaction'
 import { useClientSetting } from '../../kernel/settings'
 import { useConnectionState, useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
-import { focusedLeafPanelId, panelRowLabel } from '@client/host'
+import { actionDetail, actionSupported, canRunAction, panelRowLabel, runAction } from '@client/host'
 import { machineOf, type WorkspaceEntry } from '@client/workspaces'
 import type { PanelRecord } from '@workspace/document/contract'
 import { InlineEditInput, canvasKey, toggleCollapsed, useTreeCollapseStore } from '../../workspace/files'
 import { WorkspaceSkillsTree } from '../../workspace/skills'
 import { PanelIcon, PanelTitle, panelTitleLabel, usePanelTitles, type PanelDecoration } from '../../client/host'
 import { clientApp } from '../app'
-import { closePanels, closeWorkspace, detachPanel, renamePanel, revealPanel, selectWorkspace } from '../navigation'
-import { panelsWithPorts, terminalCwd } from '@services/terminal/client'
+import { closePanels, detachPanel, renamePanel, revealPanel, selectWorkspace } from '../navigation'
+import { panelsWithPorts } from '@services/terminal/client'
 import { useTerminalStatuses } from '../state/statusStore'
 import { useUIStore } from '../state/uiStore'
 import { useWindowId } from '../state/windowContext'
@@ -100,32 +100,30 @@ export function WorkspaceRow({
     setRenamingWorkspace(null)
   }
 
-  const allPanelIds = (): string[] => Object.keys(doc.panels)
+  // A rename asked for elsewhere (the workspace actions, the palette).
+  const renameRequested = useUIStore((s) => s.renamingWorkspaceId === workspaceId)
+  useEffect(() => {
+    if (!renameRequested) return
+    useUIStore.getState().renameWorkspace(null)
+    beginRename()
+  }, [renameRequested, beginRename])
 
-  // Opens the workspace first when it is closed.
-  const share = async () => {
-    if (await selectWorkspace(workspaceId)) useUIStore.getState().openShare(workspaceId)
-  }
-
-  const workspaceCwd = (): string | undefined =>
-    terminalCwd(statuses, isOpen ? focusedLeafPanelId(workspaceId) : null) ?? rootPath
-
-  /** What the workspace can do; the native menu and the actions dialog list the same. */
+  /** The declared workspace actions, for this row's workspace; destructive
+   *  ones last. The native menu and the actions dialog list the same. */
   const workspaceActions = (): WorkspaceAction[] => {
-    const cwd = workspaceCwd()
-    return [
-      { id: 'share', label: 'Invite to Workspace…', icon: <UserPlus size={15} />, run: () => void share() },
-      { id: 'rename', label: 'Rename Workspace', icon: <Pencil size={15} />, run: beginRename },
-      { id: 'settings', label: 'Workspace Settings…', icon: <Settings2 size={15} />, enabled: isOpen,
-        run: () => { void selectWorkspace(workspaceId).then(() => useUIStore.getState().openSettings('runtime')) } },
-      { id: 'skills', label: 'Skills…', icon: <Puzzle size={15} />, enabled: isOpen,
-        run: () => { void selectWorkspace(workspaceId).then((ok) => { if (ok) useUIStore.getState().openOverlay({ view: 'skills' }) }) } },
-      { id: 'copy-cwd', label: 'Copy Working Directory', icon: <Copy size={15} />, enabled: !!cwd, detail: cwd,
-        run: () => { if (cwd) void clientUi().writeClipboard?.(cwd) } },
-      { id: 'close-panels', label: 'Close All Panels', icon: <PanelsTopLeft size={15} />, enabled: isOpen && tree.count > 0,
-        run: () => void closePanels(workspaceId, allPanelIds()) },
-      { id: 'close', label: 'Close Workspace', icon: <LogOut size={15} />, danger: true, run: () => void closeWorkspace(workspaceId) },
-    ]
+    const context = { workspaceId }
+    const actions = declaredActions()
+      .filter(({ id, spec }) => spec.contextMenus?.includes('workspace') && actionSupported(id))
+      .map(({ id, spec }): WorkspaceAction => ({
+        id,
+        label: spec.title,
+        icon: spec.icon ? <Icon name={spec.icon} size={15} /> : null,
+        detail: actionDetail(id, context),
+        enabled: canRunAction(id, context),
+        danger: spec.danger,
+        run: () => void runAction(id, context),
+      }))
+    return [...actions.filter((action) => !action.danger), ...actions.filter((action) => action.danger)]
   }
 
   const handleContextMenu = async (e: React.MouseEvent) => {
@@ -134,14 +132,13 @@ export function WorkspaceRow({
     e.stopPropagation()
     const actions = workspaceActions()
     const byId = new Map(actions.map((action) => [action.id, action]))
-    const item = (id: string): MenuItem => ({ id, label: byId.get(id)!.label, enabled: byId.get(id)!.enabled })
+    const item = (action: WorkspaceAction): MenuItem => ({ id: action.id, label: action.label, enabled: action.enabled })
     const items: MenuItem[] = [
       { id: 'select', label: 'Select Workspace', enabled: !isSelected },
-      item('share'), item('rename'), item('settings'),
       { type: 'separator' },
-      item('copy-cwd'), item('close-panels'),
+      ...actions.filter((action) => !action.danger).map(item),
       { type: 'separator' },
-      item('close'),
+      ...actions.filter((action) => action.danger).map(item),
     ]
     setMenuOpen(true)
     const id = await showMenu(items)
@@ -180,7 +177,7 @@ export function WorkspaceRow({
       indent={indent}
       decoration={titles.decorations[record.id]}
       hasPorts={ports.has(record.id)}
-      worktreeKey={Object.keys(doc.worktrees).length >= 2 && record.worktreeId ? doc.worktrees[record.worktreeId]?.color : undefined}
+      worktreeKey={titles.props(record).worktreeKey}
       onClick={(e) => { e.stopPropagation(); void revealPanel(workspaceId, record.id) }}
       onClose={() => void closePanels(workspaceId, [record.id])}
       onContextMenu={(e) => void handlePanelMenu(e, record)}
@@ -284,7 +281,7 @@ export function WorkspaceRow({
             <span className="truncate">{'label' in location ? location.label ?? 'Remote computer' : ''}</span>
           </span>
         )}
-        <ShareSlot workspaceId={workspaceId} isOpen={isOpen} isSelected={isSelected} onShare={() => void share()} />
+        <ShareSlot workspaceId={workspaceId} isOpen={isOpen} isSelected={isSelected} onShare={() => void runAction('shareWorkspace', { workspaceId })} />
         <Tooltip label="Workspace actions">
           <button
             className="flex-shrink-0 w-0 -ml-1.5 overflow-hidden opacity-0 group-hover:w-5 group-hover:ml-0 group-hover:opacity-80 focus-visible:w-5 focus-visible:ml-0 focus-visible:opacity-100 hover:!opacity-100 h-5 flex items-center justify-center text-secondary hover:text-primary transition-opacity focus:outline-none"
@@ -384,7 +381,7 @@ export function WorkspacePanelRow({
 }: WorkspacePanelRowProps): JSX.Element {
   const label = panelTitleLabel(record, decoration)
   const running = !!decoration?.busy
-  const awaiting = !!decoration?.status
+  const awaiting = !!decoration?.attention
   const inputRef = useRef<HTMLInputElement>(null)
   const renaming = !!rename
   useEffect(() => {

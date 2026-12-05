@@ -9,7 +9,7 @@ const fakeVcs = () => ({ prContext: vi.fn(), worktreeCreate: vi.fn() })
 const fakeHost = (patch: Partial<RepositoryHost> = {}) => ({
   worktrees: [],
   panels: [],
-  launchTypes: [{ type: 'terminal', label: 'Terminal', icon: 'terminal', switches: true }],
+  launchTypes: [{ type: 'terminal', label: 'Terminal', icon: 'terminal', onPullRequest: true }],
   launchInWorktree: vi.fn().mockResolvedValue(true),
   openReview: vi.fn().mockResolvedValue(undefined),
   ...patch,

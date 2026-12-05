@@ -90,6 +90,8 @@ export interface PanelCreation {
   toolbar?: boolean
   /** Created in a checkout: menus offer each ready worktree. */
   inWorktree?: boolean
+  /** Opening a pull request in its checkout opens one of these. */
+  onPullRequest?: boolean
 }
 
 /** A generic "open" action a panel type serves (`opens`). */
@@ -116,9 +118,13 @@ export interface PanelDefinition<
   // --- Flags -----------------------------------------------------------------
   /** False for containers that only live in docks (a canvas). */
   canLiveOnCanvas: boolean
-  /** A live panel switches checkout through its session (`switchWorktree`
-   *  op); other types just rebind the record. */
+  /** The panel moves between checkouts through its session (`switchWorktree`
+   *  op, which may refuse with `dirty`); clients offer the switch (the
+   *  desktop on its tab). Other types stay in the checkout they started in. */
   switchesWorktree?: boolean
+  /** Coding agents run in it: agent changes are recorded per panel of the
+   *  type, and review agents start in one. At most one type sets it. */
+  hostsAgent?: boolean
   /** Offered as a destination in the command palette. */
   navigable?: boolean
   /** People create it from menus; omitted for types only code creates. */
@@ -158,13 +164,11 @@ export interface PanelDefinition<
   commands?: readonly PanelCommand<Op>[]
   /** Secondary line in the palette's panel list (default: the label). */
   describe?: (record: PanelRecord) => string | undefined
-  /** Dock chrome: `flushTabBar` drops the tab bar divider; `worktreeChip`
-   *  shows the checkout chip; `floatingTabBar` floats the tab bar over the
+  /** Dock chrome: `flushTabBar` drops the tab bar divider; `floatingTabBar` floats the tab bar over the
    *  view (a canvas, whose grid shows behind it; its tab also springs open
    *  sooner during a drag, since it is a drop surface). */
-  chrome?: { flushTabBar?: boolean; worktreeChip?: boolean; floatingTabBar?: boolean }
-  /** How the type takes part in relation flows (prompt context, connected
-   *  editors, the intents offered when connecting panels). */
+  chrome?: { flushTabBar?: boolean; floatingTabBar?: boolean }
+  /** Enables connections and supplies this panel type’s context and file-sharing capabilities. */
   relation?: RelationRole
 }
 

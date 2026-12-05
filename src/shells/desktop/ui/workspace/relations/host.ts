@@ -1,5 +1,5 @@
 // What the relation UI reads and writes, installed by the client
-// (ui/client/layout/canvas): the workspace documents, the two settings it
+// (ui/client/layout/canvas): the workspace documents, the setting it
 // uses, the panel kinds it offers and panel creation. This module sits below
 // the client layer, so everything arrives through here.
 
@@ -22,6 +22,8 @@ export interface RelationPanelKind {
   defaultSize: Size
   canLiveOnCanvas: boolean
   relation?: RelationRole
+  /** A placeholder type (the surface) that becomes the type the user picks. */
+  placeholder?: boolean
 }
 
 export interface RelationUiHost {
@@ -29,18 +31,9 @@ export interface RelationUiHost {
   document(workspaceId: string): RelationDocument | null
   /** Fires when documents open or close. */
   subscribeDocuments(listener: () => void): () => void
-  /** Client setting `savedPanelRelationLabels`. */
-  savedLabels: {
-    get(): string[]
-    set(labels: string[]): void
-    subscribe(listener: () => void): () => void
-  }
   /** Workspace setting `panelRelationsEnabled`; null while not open. */
   relationsEnabled(workspaceId: string): { get(): boolean; subscribe(listener: () => void): () => void } | null
   definitions(): readonly RelationPanelKind[]
-  /** The kinds people can create on a canvas on this client, in creation
-   *  order: what a relation drag into empty space offers. */
-  creatable(): readonly RelationPanelKind[]
   /** Creates a panel of `type` placed at `at`; returns its id or null. */
   createPanel(workspaceId: string, type: string, options: { at: PlaceTarget; worktreeId?: string }): string | null
 }
@@ -50,10 +43,8 @@ const noSubscribe = () => () => {}
 const NO_HOST: RelationUiHost = {
   document: () => null,
   subscribeDocuments: noSubscribe,
-  savedLabels: { get: () => [], set: () => {}, subscribe: noSubscribe },
   relationsEnabled: () => null,
   definitions: () => [],
-  creatable: () => [],
   createPanel: () => null,
 }
 
@@ -139,20 +130,6 @@ export function useRelationsEnabled(workspaceId: string): boolean {
   return useSyncExternalStore(subscribe, () => relationsEnabled(workspaceId))
 }
 
-const subscribeLabels = (listener: () => void) => {
-  let stop = host.savedLabels.subscribe(listener)
-  const stopHost = subscribeHost(() => {
-    stop()
-    stop = host.savedLabels.subscribe(listener)
-    listener()
-  })
-  return () => { stopHost(); stop() }
-}
-
-export function useSavedRelationLabels(): string[] {
-  return useSyncExternalStore(subscribeLabels, () => host.savedLabels.get())
-}
-
 // --- The canvas the UI is drawn on --------------------------------------------
 
 /** What the relation UI reads from the canvas it is drawn on (the canvas
@@ -164,24 +141,16 @@ export interface RelationCanvas {
     nodeForPanel(panelId: string): string | null
     placeTarget(size: Size, options?: { position?: Point; exact?: boolean }): PlaceTarget
     selectNodes(ids: readonly string[], additive?: boolean): void
-    zoomToSelection(): void
     focusNode(nodeId: string): void
   }
 }
 
-export interface RelationCanvasValue {
-  canvas: RelationCanvas | null
-  /** The layer relation menus portal into, above browser surfaces.
-   *  `undefined`: no canvas (tests); `null`: not mounted yet. */
-  overlayTarget: HTMLElement | null | undefined
+const RelationCanvasContext = createContext<RelationCanvas | null>(null)
+
+export function RelationCanvasProvider({ canvas, children }: { canvas: RelationCanvas | null; children?: ReactNode }) {
+  return createElement(RelationCanvasContext.Provider, { value: canvas }, children)
 }
 
-const RelationCanvasContext = createContext<RelationCanvasValue>({ canvas: null, overlayTarget: undefined })
-
-export function RelationCanvasProvider({ canvas, overlayTarget, children }: RelationCanvasValue & { children?: ReactNode }) {
-  return createElement(RelationCanvasContext.Provider, { value: { canvas, overlayTarget } }, children)
-}
-
-export function useRelationCanvas(): RelationCanvasValue {
+export function useRelationCanvas(): RelationCanvas | null {
   return useContext(RelationCanvasContext)
 }

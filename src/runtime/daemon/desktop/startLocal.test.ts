@@ -9,7 +9,7 @@ import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { RUNTIME_VERSION, runtimeCapability } from '../contract'
 import { processCapability } from '@services/terminal/contract'
 import { workspaceCapability } from '@workspace/lifecycle/contract'
-import { startLocalRuntime } from './startLocal'
+import { attachLocalRuntime, startLocalRuntime } from './startLocal'
 
 const repoRoot = path.resolve(__dirname, '../../../..')
 // Inside the repo so the bundle's external native modules still resolve.
@@ -34,6 +34,9 @@ it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers
   fs.mkdirSync(root)
   const options = { root, home, launch: { node: process.execPath, bundle }, env: { ...process.env, HOME: home } }
 
+  await expect(attachLocalRuntime(root, home)).rejects.toThrow()
+  expect(fs.existsSync(path.join(home, '.cate', 'workspaces'))).toBe(false)
+
   const first = await startLocalRuntime(options)
   expect(first.started).toBe(true)
   const client = new RpcClient({ version: RUNTIME_VERSION, identity: { client: { clientId: 'c', device: { name: 'd', publicKey: 'f' }, features: [] } } })
@@ -54,6 +57,8 @@ it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers
     await waitFor(async () => !(await terminal.list()).find((entry) => entry.id === missing.id)?.alive)
     expect((await runtime.info()).pid).toBe(info.pid)
 
+    const observed = await attachLocalRuntime(root, home)
+    observed.close()
     const second = await startLocalRuntime(options)
     expect(second.started).toBe(false)
     second.duplex.close()

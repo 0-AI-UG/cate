@@ -264,8 +264,8 @@ describe('updatePanel', () => {
 describe('removePanels', () => {
   it('removes records and placements, cleaning up emptied containers and relations', () => {
     let doc = ok(threeTabs(), add('d', split('s1', 'right', 's2', 'p1')), add('w', win('w1')),
-      { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'd', kind: 'use' } },
-      { kind: 'addRelation', relation: { id: 'r2', fromPanelId: 'a', toPanelId: 'b', kind: 'use' } })
+      { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'd' } },
+      { kind: 'addRelation', relation: { id: 'r2', fromPanelId: 'a', toPanelId: 'b' } })
     doc = ok(doc, { kind: 'removePanels', ids: ['d', 'w'] })
     expect(mainDock(doc)).toEqual(stack('s1', 'a', 'b', 'c'))
     expect(doc.windows.w1).toBeUndefined()
@@ -325,14 +325,14 @@ describe('containers', () => {
 })
 
 describe('relations', () => {
-  const rel = (id: string, from: string, to: string) => ({ kind: 'addRelation' as const, relation: { id, fromPanelId: from, toPanelId: to, kind: 'use' as const } })
+  const rel = (id: string, from: string, to: string) => ({ kind: 'addRelation' as const, relation: { id, fromPanelId: from, toPanelId: to } })
 
   it('adds, updates and removes', () => {
     let doc = ok(threeTabs(), rel('r1', 'a', 'b'))
-    doc = ok(doc, { kind: 'updateRelation', id: 'r1', patch: { kind: 'verify', label: 'L', waypoint: { x: 1, y: 2 } } })
-    expect(doc.relations.r1).toEqual({ id: 'r1', fromPanelId: 'a', toPanelId: 'b', kind: 'verify', label: 'L', waypoint: { x: 1, y: 2 } })
-    doc = ok(doc, { kind: 'updateRelation', id: 'r1', patch: { label: null, waypoint: null } })
-    expect(doc.relations.r1).toEqual({ id: 'r1', fromPanelId: 'a', toPanelId: 'b', kind: 'verify' })
+    doc = ok(doc, { kind: 'updateRelation', id: 'r1', patch: { fromSide: 'right', waypoint: { x: 1, y: 2 } } })
+    expect(doc.relations.r1).toEqual({ id: 'r1', fromPanelId: 'a', toPanelId: 'b', fromSide: 'right', waypoint: { x: 1, y: 2 } })
+    doc = ok(doc, { kind: 'updateRelation', id: 'r1', patch: { waypoint: null } })
+    expect(doc.relations.r1).toEqual({ id: 'r1', fromPanelId: 'a', toPanelId: 'b', fromSide: 'right' })
     doc = ok(doc, { kind: 'removeRelation', id: 'r1' })
     expect(doc.relations).toEqual({})
   })
@@ -342,10 +342,11 @@ describe('relations', () => {
     fails(doc, rel('r2', 'a', 'nope'), 'gone')
     fails(doc, rel('r2', 'a', 'a'), 'rejected')
     fails(doc, rel('r2', 'a', 'b'), 'rejected')
+    fails(doc, rel('r2', 'b', 'a'), 'rejected')
     fails(doc, rel('r1', 'b', 'c'), 'rejected')
     fails(doc, { kind: 'updateRelation', id: 'nope', patch: {} }, 'gone')
     fails(doc, { kind: 'removeRelation', id: 'nope' }, 'gone')
-    fails(doc, { kind: 'updateRelation', id: 'r1', patch: { kind: 'bogus' as never } }, 'rejected')
+    fails(doc, { kind: 'updateRelation', id: 'r1', patch: { fromSide: 'bogus' as never } }, 'rejected')
   })
 })
 

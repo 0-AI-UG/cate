@@ -45,6 +45,8 @@ test('runtime startup, keystroke round trip and relaunch', async () => {
     const echoP90 = echo[Math.floor(echo.length * 0.9)]!
 
     // Relaunch twice: with the runtime still running, then after it stopped.
+    // Quitting stops a workspace by default; this one stays available.
+    await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'keepRunningWhile', value: ['always'] }))
     const relaunch: Record<string, number> = {}
     for (const kind of ['runtimeRunning', 'runtimeStopped'] as const) {
       await closeApp(electronApp, { home, keepRuntimes: true })

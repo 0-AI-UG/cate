@@ -1,20 +1,17 @@
 // The settings window: a nav (search, grouped pages, scroll-spy) beside a
-// scrollable column of pages. One list holds two sections: Device (client
-// settings) and, while a workspace is active, Workspace (that workspace's
-// settings, for everyone in it), each under its own heading. With no
+// scrollable column of pages. One list holds two sections: while a workspace
+// is active, Workspace (that workspace's settings, for everyone in it, agents
+// first), then Device (client settings), each under its own heading. With no
 // workspace only the device pages exist. A search spans both.
 //
 // The search box filters rows across every page (SettingsSearchContext from
 // kernel/interaction); empty pages collapse and the nav lists only pages with matches.
-// The nav renders into the sidebar's `overlay-sidebar-slot` and the content
-// into the shell's `settings-content-slot` when both exist, else the window
-// takes the whole screen.
+// It is a modal over the workspace: the nav on the left of the card, the
+// pages beside it.
 
-import { DropdownSelect, SearchField, useDialogLayer } from '../../kernel/interaction'
+import { DropdownSelect, SearchField } from '../../kernel/interaction'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { createPortal } from 'react-dom'
 import {
-  ArrowLeft,
   Braces as BracketsCurly,
   FolderOpen,
   GitBranch,
@@ -32,8 +29,7 @@ import { SettingsSearchContext } from '../../kernel/interaction'
 import { clientSettingsTable } from '../../../settings'
 import { clientSettings } from '../../kernel/settings'
 import { createLogger } from '@kernel/log/contract'
-import { LeftSidebarReopen, OverlayHeader } from '../chrome/chrome'
-import { UpdateButton } from '../chrome/UpdateButton'
+import { OverlayHeader, OverlayModal } from '../chrome/chrome'
 import { useDesktopPort } from '../desktop'
 import { tryClientApp } from '../app'
 import { SETTINGS_GROUPS, SETTINGS_SCOPES, resolveSectionId, useSettingsPages, visiblePages, type SettingsGroup, type SettingsPage, type SettingsScope } from './registry'
@@ -92,7 +88,6 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
     return `${where ? `${where}. ` : ''}Saved with the workspace. Applies for everyone connected to it.`
   }
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [slots, setSlots] = useState<{ sidebar: HTMLElement; content: HTMLElement } | null>(null)
   const [rawQuery, setRawQuery] = useState('')
   const [confirmingReset, setConfirmingReset] = useState(false)
   const [activeIds, setActiveIds] = useState<Set<string>>(() => new Set())
@@ -102,12 +97,6 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
   // Both scopes share one list, each under its own heading.
   const shownScopes = SETTINGS_SCOPES
   const shownPages = pages
-
-  useLayoutEffect(() => {
-    const sidebar = document.getElementById('overlay-sidebar-slot')
-    const content = document.getElementById('settings-content-slot')
-    if (sidebar && content) setSlots({ sidebar, content })
-  }, [])
 
   // Scroll to the requested page on open.
   useEffect(() => {
@@ -121,7 +110,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
     })
     // Only when the request changes, not on every page registration.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section, slots])
+  }, [section])
 
   // Which pages still have visible rows for the query.
   useLayoutEffect(() => {
@@ -133,7 +122,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
       else if (root.querySelector(`#${sectionDomId(page.id)} [data-srow]`)) next.add(page.id)
     }
     setVisible(next)
-  }, [query, shownPages, slots])
+  }, [query, shownPages])
 
   // Scroll-spy: every page overlapping the viewport is active.
   useEffect(() => {
@@ -156,15 +145,8 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
     onScroll()
     root.addEventListener('scroll', onScroll, { passive: true })
     return () => root.removeEventListener('scroll', onScroll)
-  }, [visible, shownPages, slots])
+  }, [visible, shownPages])
 
-  // Escape clears the search first, then closes.
-  const dialogOrder = useDialogLayer((event) => {
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    if (rawQuery) setRawQuery('')
-    else onClose()
-  })
 
   const openSettingsFile = async (): Promise<void> => {
     try {
@@ -185,7 +167,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
   }
 
   const jumpTo = (id: string): void => {
-    scrollRef.current?.querySelector(`#${sectionDomId(id)}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    scrollRef.current?.querySelector(`#${sectionDomId(id)}`)?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
     setActiveIds(new Set([id]))
   }
 
@@ -223,13 +205,14 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
               {workspaceId && (shown === 'workspace' && openEntries.length > 1 ? (
                 <DropdownSelect
                   quiet
+                  matchTriggerWidth
                   label="Project"
                   title={scopeDescription(shown)}
                   value={workspaceId}
                   onChange={setPicked}
                   options={openEntries.map((entry) => ({ value: entry.id, label: entry.name }))}
                   icon={<ScopeIcon size={13} className="shrink-0" />}
-                  className="mb-1 flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
+                  className="mb-1 flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] text-secondary hover:bg-hover hover:text-primary"
                 />
               ) : (
                 <div title={scopeDescription(shown)} className="flex h-7 items-center gap-2 px-2 mb-1 text-[13px] text-muted">
@@ -249,7 +232,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
                       type="button"
                       onClick={() => jumpTo(children[0].id)}
                       aria-current={groupActive ? 'true' : undefined}
-                      className={`w-full h-[30px] px-2 flex items-center gap-2 rounded-md text-[13px] font-medium transition-colors ${
+                      className={`w-full h-[30px] px-2 flex items-center gap-2 rounded-md text-[13px] font-medium ${
                         groupActive ? 'bg-surface-3 text-primary' : 'text-secondary hover:bg-hover hover:text-primary'
                       }`}
                     >
@@ -264,7 +247,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
                             key={page.id}
                             onClick={() => jumpTo(page.id)}
                             aria-current={activeIds.has(page.id) ? 'page' : undefined}
-                            className={`text-left px-2 py-1 rounded-md text-xs transition-colors ${
+                            className={`text-left px-2 py-1 rounded-md text-xs ${
                               activeIds.has(page.id) ? 'text-primary' : 'text-muted hover:text-secondary'
                             }`}
                           >
@@ -281,23 +264,11 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
         })}
         {navPages.length === 0 && <span className="block px-3 py-2 text-xs text-muted">No matches</span>}
       </nav>
-      <div className="shrink-0 flex items-center gap-1 p-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex-1 h-8 px-2 flex items-center gap-2 rounded-md text-[13px] text-secondary hover:bg-hover hover:text-primary transition-colors"
-        >
-          <ArrowLeft size={16} />
-          Back
-        </button>
-        <UpdateButton />
-      </div>
     </div>
   )
 
   const content = (
-    <main className="relative h-full min-w-0 flex-1 flex flex-col bg-canvas-bg text-primary pointer-events-auto">
-      <LeftSidebarReopen />
+    <main className="relative h-full min-w-0 flex-1 flex flex-col text-primary">
       <OverlayHeader title="Settings">
         {desktop && (
           <button
@@ -344,12 +315,13 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
     </main>
   )
 
-  if (slots) return <>{createPortal(navigation, slots.sidebar)}{createPortal(content, slots.content)}</>
-  return createPortal(
-    <div className="fixed inset-0 flex bg-surface-1 text-primary" style={{ zIndex: dialogOrder }}>
-      <aside className="w-[220px] shrink-0 flex flex-col pt-3">{navigation}</aside>
-      {content}
-    </div>,
-    document.body,
+  return (
+    // Escape clears the search first, then closes.
+    <OverlayModal onClose={onClose} label="Settings" onEscape={() => (rawQuery ? setRawQuery('') : onClose())}>
+      <div className="flex min-h-0 flex-1 flex-row">
+        <aside className="flex w-[220px] shrink-0 flex-col border-r border-subtle bg-surface-0/40 pt-3">{navigation}</aside>
+        {content}
+      </div>
+    </OverlayModal>
   )
 }

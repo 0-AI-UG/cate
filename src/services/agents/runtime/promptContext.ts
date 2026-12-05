@@ -2,9 +2,8 @@
 // connected to it, compiled at the last moment so relation edits made right
 // before a submit are honored.
 
-import { compileRelationContext, relationContextMode, relationPanels, type RelationContextMode, type RelationRoleOf } from '@workspace/relations/contract'
+import { connectedPanelIds, panelReference, relationContextMode, type RelationContextMode, type RelationRoleOf } from '@workspace/relations/contract'
 import type { PanelRecord, PanelRelation } from '@workspace/document/contract'
-import { AGENT_DEFS, type AgentId } from '../contract'
 
 /** The document as the agents service reads and writes it. */
 export interface AgentsDocument {
@@ -32,10 +31,10 @@ export interface PromptContextDeps {
 
 export interface PromptContext {
   /** The armed context for the panel's next prompt, or null. */
-  peek(panelId: string, agentId: AgentId | null): string | null
+  peek(panelId: string): string | null
   /** The armed context, disarming a `once` context. Called at a real prompt
    *  submit boundary so short follow-ups do not pay for it again. */
-  consume(panelId: string, agentId: AgentId | null): string | null
+  consume(panelId: string): string | null
   /** A conversation boundary invalidates automatic delivery, not the user policy. */
   reset(panelId: string): void
   /** Flush connected editors so the agent reads what is on screen. */
@@ -45,32 +44,30 @@ export interface PromptContext {
   onSent(listener: (panelId: string) => void): () => void
 }
 
-export function addAgentPromptGuidance(context: string, agentId: AgentId | null): string {
-  const guidance = agentId ? AGENT_DEFS[agentId].promptGuidance : null
-  return guidance ? `${context}\n\n${guidance}` : context
-}
-
 export function createPromptContext(deps: PromptContextDeps): PromptContext {
   const delivered = new Map<string, string>()
-  const peek = (panelId: string, agentId: AgentId | null): string | null => {
+  const peek = (panelId: string): string | null => {
     if (!deps.relationsEnabled()) return null
     const record = deps.document.panel(panelId)
     if (!record || relationContextMode(record.fields) === 'off') return null
-    const panels = relationPanels(deps.document.panels(), deps.relationRole)
-    const relations = [...deps.document.relations()].sort((a, b) => a.id.localeCompare(b.id))
-    const compiled = compileRelationContext(panelId, panels, relations)?.text
-    // Removing the last connection also invalidates previously sent routing.
-    const context = compiled ?? (delivered.has(panelId)
-      ? '<cate-connected-panels>\nNo connected panels remain. Previous routing instructions no longer apply.\n</cate-connected-panels>'
-      : null)
-    if (!context) return null
-    const text = addAgentPromptGuidance(context, agentId)
+    if (!deps.relationRole(record.type)?.execution) return null
+    const ids = connectedPanelIds(panelId, deps.document.relations()).sort()
+    const references = ids.flatMap((id) => {
+      const connected = deps.document.panel(id)
+      return connected ? [`- ${panelReference(connected, deps.relationRole)}`] : []
+    })
+    if (!references.length && !delivered.has(panelId)) return null
+    const text = [
+      '<cate-connected-panels>',
+      ...(references.length ? references : ['No panels are connected.']),
+      '</cate-connected-panels>',
+    ].join('\n')
     return relationContextMode(record.fields) === 'auto' && delivered.get(panelId) === text ? null : text
   }
   const sent = new Map<string, number>()
   const sentListeners = new Set<(panelId: string) => void>()
-  const consume = (panelId: string, agentId: AgentId | null): string | null => {
-    const context = peek(panelId, agentId)
+  const consume = (panelId: string): string | null => {
+    const context = peek(panelId)
     if (!context) return null
     delivered.set(panelId, context)
     const record = deps.document.panel(panelId)

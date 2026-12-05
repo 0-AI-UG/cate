@@ -12,6 +12,7 @@ export interface KeepRunningClient {
   /** Its app has the person's attention. */
   attentive: boolean
   lastActiveAt: number
+  device: { publicKey: string }
 }
 
 export interface KeepRunningDeps {
@@ -27,17 +28,18 @@ export function clientInUse(client: KeepRunningClient, now: number): boolean {
   return client.attentive && now - client.lastActiveAt < IN_USE_MS
 }
 
-/** True while a picked trigger holds. */
-export function createKeepRunning(deps: KeepRunningDeps): () => boolean {
+/** True while a picked trigger holds; with `withoutDevice`, as it would
+ *  once that device's clients are gone (`runtime.whenLeft`). */
+export function createKeepRunning(deps: KeepRunningDeps): (withoutDevice?: string) => boolean {
   const now = deps.now ?? Date.now
-  return () => {
+  return (withoutDevice) => {
     const triggers = deps.triggers()
     if (triggers.includes('always')) return true
     const work = triggers.filter((t): t is 'agents' | 'commands' => t === 'agents' || t === 'commands')
     if (work.length > 0 && deps.work.busy(work)) return true
     if (triggers.includes('clients')) {
       const at = now()
-      if (deps.clients().some((client) => clientInUse(client, at))) return true
+      if (deps.clients().some((client) => client.device.publicKey !== withoutDevice && clientInUse(client, at))) return true
     }
     return false
   }

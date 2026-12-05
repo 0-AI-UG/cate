@@ -1,8 +1,23 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { popoverLayer } from './dialogLayers'
 
 type DismissEvent = 'mousedown' | 'click'
+
+/** The one way floating UI (menus, flyouts, popovers, tooltips, notes) is
+ *  drawn over the app: portaled to the body, fixed, and stacked above any open
+ *  dialog (`popoverLayer`) unless the caller pins its own `zIndex`. Position it
+ *  with `style`. Structural portals (canvas layers, dock hosts, drag overlays)
+ *  are not floating UI and portal on their own. */
+export const FloatingLayer = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { zIndex?: number }>(
+  function FloatingLayer({ zIndex, className = '', style, ...rest }, ref) {
+    if (typeof document === 'undefined') return null
+    return createPortal(
+      <div ref={ref} {...rest} className={`fixed ${className}`} style={{ zIndex: zIndex ?? popoverLayer(), ...style }} />,
+      document.body,
+    )
+  },
+)
 const NO_TRIGGER_REFS: ReadonlyArray<RefObject<HTMLElement | null>> = []
 
 export function useDismissableLayer({
@@ -161,14 +176,13 @@ export function PopoverSurface({
   children: ReactNode
 }) {
   if (!pos || !portalTarget) return null
-  return createPortal(
-    <div
+  return (
+    <FloatingLayer
       ref={popoverRef}
-      className={`fixed ${POPOVER_SURFACE} z-[9999] ${className}`}
+      className={`${POPOVER_SURFACE} ${className}`}
       data-placement={pos.placement}
       data-popover-owner={ownerId}
       style={{
-        zIndex: popoverLayer(),
         top: pos.top,
         left: pos.left,
         width,
@@ -180,8 +194,7 @@ export function PopoverSurface({
       }}
     >
       {children}
-    </div>,
-    portalTarget,
+    </FloatingLayer>
   )
 }
 

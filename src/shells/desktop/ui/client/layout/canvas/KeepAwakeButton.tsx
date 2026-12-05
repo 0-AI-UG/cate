@@ -3,11 +3,10 @@
 // A click toggles it (unlimited or off); resting on it shows the durations.
 
 import React, { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { Coffee } from 'lucide-react'
 import { mirrorChannel } from '@kernel/rpc/client'
 import { useRuntime } from '../../../kernel/rpc'
-import { AttachedFlyout, MENU_ROW, useDismissableLayer, useMenuNumbers } from '../../../kernel/interaction'
+import { AttachedFlyout, FloatingLayer, MENU_ROW, useDismissableLayer, useMenuNumbers } from '../../../kernel/interaction'
 import type { KeepAwakeDuration, PowerState } from '@runtime/power/contract/capability'
 import { CanvasToolbarButton } from './CanvasToolbarButton'
 
@@ -168,17 +167,16 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
             <div ref={popoverRef} className="flex justify-center">{menu}</div>
           </AttachedFlyout>
         )
-        : anchor && createPortal(
-          <div
+        : anchor && (
+          <FloatingLayer
             ref={popoverRef}
-            className="fixed z-[90]"
+            zIndex={90}
             onMouseEnter={clearHoverTimer}
             onMouseLeave={hoverOut}
             style={{ right: window.innerWidth - anchor.left, bottom: window.innerHeight - anchor.bottom, paddingRight: 10 }}
           >
             <div className="cate-spawn-flyout rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)]" style={{ transformOrigin: 'bottom right' }}>{menu}</div>
-          </div>,
-          document.body,
+          </FloatingLayer>
         )}
     </div>
   )

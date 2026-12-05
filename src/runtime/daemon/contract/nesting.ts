@@ -1,16 +1,19 @@
 // Why a workspace's runtime refuses every client: its folder overlaps one that
-// is already open (workspaces never nest). Travels as the hello refusal's
-// `data`, so a client can offer the open workspace instead.
+// is already running on the same machine (workspaces never nest). Travels as
+// the hello refusal's `data`, so a client can offer to stop the running one,
+// or to open it instead.
 
 export interface NestedRefusal {
   nested: {
-    /** The root of the open workspace it overlaps. */
+    /** The root of the running workspace it overlaps. */
     root: string
+    /** This folder lies inside that one (else it contains it). */
+    inside: boolean
   }
 }
 
-/** The overlapping root of a refusal, or null when it is another refusal. */
-export function nestedRefusalRoot(data: unknown): string | null {
+/** The overlap of a refusal, or null when it is another refusal. */
+export function nestedRefusalOf(data: unknown): NestedRefusal['nested'] | null {
   const nested = (data as Partial<NestedRefusal> | null | undefined)?.nested
-  return typeof nested?.root === 'string' ? nested.root : null
+  return typeof nested?.root === 'string' ? { root: nested.root, inside: nested.inside !== false } : null
 }

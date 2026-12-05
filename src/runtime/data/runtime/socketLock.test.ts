@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { acquireRuntimeSocket, socketAnswers, type SocketAcquire } from './socketLock'
+import { acquireRuntimeSocket, type SocketAcquire } from './socketLock'
+import { socketAnswers } from '../node'
 import { writeRuntimeInfo } from './runtimeInfo'
 
 let dir: string

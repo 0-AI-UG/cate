@@ -9,7 +9,7 @@ import { trustStore, type PairedWorkspace } from '@client/workspaces'
 import { panelCheckoutHooks } from '@client/host'
 import { panelDefinition } from '@panels/definitions'
 import { canvasOf, dockPanels, type WorkspaceDocument, type WorktreeMeta } from '@workspace/document/contract'
-import { panelCheckout } from '@workspace/repository/contract'
+import { mainWorktree, panelCheckout, parallelWorktrees } from '@workspace/repository/contract'
 import type { MobileCanvas, MobileConnection, MobileConnectionAction, MobileCoreState, MobilePanel, MobileWorkspace, MobileWorktree } from '../contract'
 import type { MobileClient } from './boot'
 import type { MobileAgents } from './agents'
@@ -42,27 +42,17 @@ function canvasOfDoc(doc: WorkspaceDocument, canvasId: string | undefined): Mobi
   }
 }
 
-/** The ready checkouts, the main one (the shortest path) first; none unless
- *  two or more, as the desktop's territories and worktree chips. */
-function readyWorktrees(doc: WorkspaceDocument): WorktreeMeta[] {
-  const ready = Object.values(doc.worktrees).filter((w) => w.status === 'ready')
-  return ready.length < 2 ? [] : ready.sort((a, b) => a.path.length - b.path.length)
-}
-
-function worktreesOf(doc: WorkspaceDocument): MobileWorktree[] {
-  return readyWorktrees(doc).map((w, index) => ({
+function worktreesOf(worktrees: WorktreeMeta[], root: string): MobileWorktree[] {
+  const primary = root ? mainWorktree(worktrees, root) : undefined
+  return worktrees.sort((a, b) => Number(b === primary) - Number(a === primary)).map((w) => ({
     id: w.id,
-    label: w.label || (index === 0 ? 'main' : w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.path),
+    label: w.label || (w === primary ? 'main' : w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.path),
     color: w.color,
-    isPrimary: index === 0,
+    isPrimary: w === primary,
   }))
 }
 
-function panelsOf(workspaceId: string): MobilePanel[] | null {
-  const store = documentStoreFor(workspaceId)
-  if (!store?.isSynced()) return null
-  const doc = store.getSnapshot()
-  const worktrees = readyWorktrees(doc)
+function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], root: string): MobilePanel[] {
   return Object.values(doc.panels).map((panel) => {
     const definition = panelDefinition(panel.type)
     const typeLabel = definition?.label ?? panel.type
@@ -76,7 +66,7 @@ function panelsOf(workspaceId: string): MobilePanel[] | null {
       canvas: canvasOfDoc(doc, panel.canvasId),
       ...relationFieldsOf(panel),
       detail: definition?.describe?.(panel) ?? null,
-      worktreeId: panelCheckout(panel, worktrees, panelCheckoutHooks)?.id ?? null,
+      worktreeId: panelCheckout(panel, worktrees, root, panelCheckoutHooks)?.id ?? null,
       switchesWorktree: !!definition?.switchesWorktree,
     }
   })
@@ -88,15 +78,18 @@ export function snapshotOf(client: MobileClient, agents: MobileAgents, relations
     .map((entry) => {
       const connection = client.connections.get(entry.id)
       const store = connection ? documentStoreFor(entry.id) : null
+      const doc = store?.isSynced() ? store.getSnapshot() : null
+      const root = connection?.workspaceRoot ?? ''
+      const worktrees = doc ? parallelWorktrees(doc.worktrees) : []
       const relationsEnabled = relations.enabled(entry.id)
       return {
         id: entry.id,
         name: entry.name,
         runtimeId: entry.runtimeId,
         connection: connectionOf(connection?.getState() ?? { kind: 'closed' }, client.version, connection?.startsRuntime, !!connection && client.runtimeUpdates.run(connection) !== null, connection ? client.runtimeUpdates.required(connection) : null),
-        panels: connection ? panelsOf(entry.id) : null,
-        worktrees: store?.isSynced() ? worktreesOf(store.getSnapshot()) : [],
-        relations: relationsEnabled && store?.isSynced() ? relationsOf(store.getSnapshot()) : [],
+        panels: doc ? panelsOf(doc, worktrees, root) : null,
+        worktrees: worktreesOf(worktrees, root),
+        relations: relationsEnabled && doc ? relationsOf(doc) : [],
         relationsEnabled,
         agents: agents.agents(entry.id),
         power: agents.power(entry.id),
@@ -105,11 +98,15 @@ export function snapshotOf(client: MobileClient, agents: MobileAgents, relations
         others: connection ? otherClientsOf(entry.id).map((client) => ({ clientId: client.clientId, name: client.device.name, attentive: client.attentive })) : [],
       }
     })
+  const listed = new Set(workspaces.map((w) => w.id))
+  const closed = client.workspaces.getRecentSnapshot()
+    .filter((entry) => entry.kind === 'paired' && !listed.has(entry.id))
+    .map((entry) => ({ id: entry.id, name: entry.name }))
   return {
     clientId: clientIdentity().clientId,
     workspaces,
+    closed,
     trustPrompt: trustStore.current(),
-    savedRelationLabels: relations.savedLabels(),
     linkOpenTarget: client.settings.get('linkOpenTarget'),
     linkPrompt: links.prompt(),
   }

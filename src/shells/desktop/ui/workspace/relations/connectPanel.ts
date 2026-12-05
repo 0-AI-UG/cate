@@ -1,8 +1,6 @@
 // A keyboard-friendly alternative to dragging a connection handle: pick the
-// target panel, then the meaning.
+// target panel.
 
-import type { RelationKind } from '@workspace/document/contract'
-import { panelRelationOptions, relationPanelOf } from '@workspace/relations/contract'
 import { relationTargets } from '@workspace/relations/client'
 import { addRelation } from './actions'
 import { relationRoleOf, relationUiHost, relationsEnabled } from './host'
@@ -24,11 +22,5 @@ export async function connectPanelToExisting(workspaceId: string, sourcePanelId:
   const target = targetChoice?.startsWith('target:') ? doc.panels[targetChoice.slice('target:'.length)] : undefined
   if (!target) return
 
-  const options = panelRelationOptions(relationPanelOf(source, relationRoleOf), relationPanelOf(target, relationRoleOf))
-  const meaningChoice = await menu(options.map((option, index) => ({
-    id: `kind:${option.kind}`,
-    label: `${option.label}: ${option.description}${index === 0 ? ' · Recommended' : ''}`,
-  })))
-  if (!meaningChoice?.startsWith('kind:')) return
-  addRelation(workspaceId, sourcePanelId, target.id, meaningChoice.slice('kind:'.length) as RelationKind)
+  addRelation(workspaceId, sourcePanelId, target.id)
 }

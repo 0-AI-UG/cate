@@ -24,6 +24,8 @@ export interface ActionBinding {
   requires?: readonly ClientFeature[]
   /** Hidden from the palette and menus, and not run, while this is false. */
   enabled?: (context: ActionContext) => boolean
+  /** A short value shown beside the title in context menus (the path it copies). */
+  detail?: (context: ActionContext) => string | undefined
 }
 
 const bindings = new Map<ActionId, ActionBinding>()
@@ -71,6 +73,10 @@ export async function runAction(id: ActionId, context: ActionContext): Promise<b
     clientUi().showError(errorMessage(err, 'The action failed.'))
   }
   return true
+}
+
+export function actionDetail(id: ActionId, context: ActionContext): string | undefined {
+  return bindings.get(id)?.detail?.(context)
 }
 
 /** Declared actions that can run for `context`, in declaration order. */

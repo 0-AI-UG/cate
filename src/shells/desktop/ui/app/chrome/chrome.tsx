@@ -1,9 +1,10 @@
 // Window chrome pieces ui/app draws: the reopen-sidebar button and the
-// header of application overlays. The space window controls take (macOS
+// modal and header of application overlays. The space window controls take (macOS
 // traffic lights) comes from the desktop port; other shells report none.
 
-import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import { Tooltip } from '../../kernel/interaction'
+import { createContext, useContext, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { X } from 'lucide-react'
+import { Modal, Tooltip } from '../../kernel/interaction'
 import { desktopPort, subscribeDesktopPort } from '../desktop'
 import { useUIStore } from '../state/uiStore'
 
@@ -68,21 +69,55 @@ export function LeftSidebarReopen(): JSX.Element | null {
   )
 }
 
-/** Fixed chrome of an application overlay. */
+/** Application overlays (settings, What's New, repository, usage) are
+ *  modals: one large card over the workspace. The view draws its own
+ *  `OverlayHeader`, which carries the close button. */
+const OverlayCloseContext = createContext<(() => void) | null>(null)
+
+export function OverlayModal({ onClose, label, width = 'min(1040px, 92vw)', height = 'min(820px, 76vh)', onEscape, children }: {
+  onClose: () => void
+  /** Accessible name of the dialog. */
+  label: string
+  width?: number | string
+  height?: number | string
+  /** Runs on Escape instead of closing (settings clears its search first). */
+  onEscape?: () => void
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <Modal onClose={onClose} width={width} height={height} onEscape={onEscape} hints={[]} ariaLabel={label} bodyClassName="relative flex min-h-0 flex-1 flex-col text-primary">
+      <OverlayCloseContext.Provider value={onClose}>{children}</OverlayCloseContext.Provider>
+    </Modal>
+  )
+}
+
+/** The header of an application overlay: its title, actions and close. */
 export function OverlayHeader({ title, children, toolbar, fade = true }: {
   title: string
   children?: ReactNode
   toolbar?: ReactNode
   fade?: boolean
 }): JSX.Element {
-  const inset = useLeftChromeInset()
+  const close = useContext(OverlayCloseContext)
   return (
     <header
-      className={`relative z-10 shrink-0 bg-canvas-bg text-primary ${fade ? 'after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-gradient-to-b after:from-canvas-bg after:to-transparent' : ''}`}
+      className={`relative z-10 shrink-0 bg-surface-1 text-primary ${fade ? 'after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-4 after:bg-gradient-to-b after:from-surface-1 after:to-transparent' : ''}`}
     >
-      <div className="flex h-9 items-center gap-2 pl-6 pr-2" style={{ paddingLeft: Math.max(24, inset) }}>
-        <h1 className="min-w-0 flex-1 truncate text-[13px] font-medium">{title}</h1>
+      <div className="flex h-11 items-center gap-2 pl-5 pr-3">
+        <h1 className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{title}</h1>
         {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+        {close && (
+          <Tooltip label="Close (Esc)">
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={close}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-primary"
+            >
+              <X size={14} />
+            </button>
+          </Tooltip>
+        )}
       </div>
       {toolbar}
     </header>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findChangelogRelease, groupChangelog, parseChangelog } from './changelog'
+import { findChangelogRelease, parseChangelog, releasesSince } from './changelog'
 
 const markdown = `# Changelog
 
@@ -75,11 +75,20 @@ describe('parseChangelog', () => {
   })
 })
 
-describe('groupChangelog', () => {
-  it('groups releases by major version, then by release line', () => {
-    const groups = groupChangelog(parseChangelog(markdown))
-    expect(groups.map((g) => ({ major: g.major, minors: g.minors.map((m) => [m.line, m.releases.map((r) => r.version)]) }))).toEqual([
-      { major: '1', minors: [['1.2', ['1.2.0-beta.2']], ['1.1', ['1.1.1', '1.1.0']]] },
-    ])
+describe('releasesSince', () => {
+  const releases = parseChangelog(markdown)
+  const versions = (list: { version: string }[]) => list.map((r) => r.version)
+
+  it('lists every release newer than the one last seen, newest first', () => {
+    expect(versions(releasesSince(releases, '1.2.0-beta.2', '1.1.0'))).toEqual(['1.2.0-beta.2', '1.1.1'])
+  })
+
+  it('shows only this version when nothing older was seen', () => {
+    expect(versions(releasesSince(releases, '1.1.1', ''))).toEqual(['1.1.1'])
+    expect(versions(releasesSince(releases, '1.1.1', '1.2.0-beta.2'))).toEqual(['1.1.1'])
+  })
+
+  it('has nothing for a version the changelog does not list', () => {
+    expect(releasesSince(releases, '9.9.9', '1.1.0')).toEqual([])
   })
 })

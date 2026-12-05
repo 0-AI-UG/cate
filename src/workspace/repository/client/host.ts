@@ -13,9 +13,8 @@ export interface WorktreeLaunchType {
   type: string
   label: string
   icon: IconName
-  /** Runs live in the checkout (`switchesWorktree`): a checked-out pull
-   *  request opens one of each. */
-  switches: boolean
+  /** A checked-out pull request opens one of each (`creation.onPullRequest`). */
+  onPullRequest: boolean
 }
 
 export interface ReviewRequest {
@@ -47,9 +46,6 @@ export interface RepositoryHost {
   /** Asks about unsaved work in the worktree's panels before removal. False
    *  cancels. */
   prepareWorktreeClose(worktreeId: string): Promise<boolean>
-  /** Whether the panel's type switches checkouts live (its definition's
-   *  `switchesWorktree`): only those show the worktree switcher. */
-  switchesWorktree(panel: PanelRecord): boolean
   /** Rebinds a panel to another checkout (asks about a running process first). */
   switchPanelWorktree(panelId: string, worktreeId: string): Promise<void>
   openReview(request: ReviewRequest): Promise<void>

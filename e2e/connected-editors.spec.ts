@@ -4,7 +4,7 @@
 
 import { test, expect } from '@playwright/test'
 import type { ElectronApplication, Page } from 'playwright'
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { closeApp, launchApp, seedOnCanvas } from './fixtures/electron-app'
 
@@ -28,7 +28,8 @@ for (const untitled of [true, false]) {
     writeFileSync(existing, 'Original text')
     const source = await seedOnCanvas(page, 'terminal', { x: 40, y: 40 })
     const editor = await seedOnCanvas(page, 'editor', { x: 800, y: 40 }, untitled ? {} : { filePath: existing })
-    const monaco = page.locator(`[data-node-id="${editor.nodeId}"] .monaco-editor`)
+    const editorNode = page.locator(`[data-node-id="${editor.nodeId}"]`)
+    const monaco = editorNode.locator('.monaco-editor')
     await monaco.waitFor({ timeout: 30_000 })
     if (!untitled) await expect(monaco).toContainText('Original text')
     await monaco.locator('textarea').first().focus()
@@ -38,12 +39,12 @@ for (const untitled of [true, false]) {
 
     await page.evaluate(({ from, to }) => window.__cateE2E!.propose({
       kind: 'addRelation',
-      relation: { id: crypto.randomUUID(), fromPanelId: from, toPanelId: to, kind: 'context' },
+      relation: { id: crypto.randomUUID(), fromPanelId: from, toPanelId: to },
     }), { from: source.panelId, to: editor.panelId })
-    await expect(page.getByText('Shared with agent', { exact: true })).toBeVisible({ timeout: 15_000 })
+    await expect.poll(async () => (await snapshot(editor.panelId))?.connectedDraft, { timeout: 15_000 }).toBeTruthy()
     await expect.poll(async () => (await snapshot(editor.panelId))?.filePath).toBeTruthy()
     const workingPath = (await snapshot(editor.panelId))!.filePath!
-    await expect.poll(() => readFileSync(workingPath, 'utf8')).toBe('User draft')
+    await expect.poll(() => existsSync(workingPath) ? readFileSync(workingPath, 'utf8') : null).toBe('User draft')
     if (untitled) expect(workingPath).toContain(`${path.sep}.cate${path.sep}tmp${path.sep}`)
     else expect(workingPath).toBe(existing)
 
@@ -58,14 +59,14 @@ for (const untitled of [true, false]) {
     if (untitled) {
       const promoted = path.join(project, 'saved.md')
       // The toolbar can run past the window edge on the canvas.
-      await page.locator(`[data-node-id="${editor.nodeId}"]`).getByRole('button', { name: 'Save As…', exact: true }).dispatchEvent('click')
+      await editorNode.getByRole('button', { name: 'Save As…', exact: true }).dispatchEvent('click')
       // The in-app save dialog opens in the draft's checkout.
       await page.getByRole('textbox', { name: 'File name' }).fill('saved.md')
       await page.getByRole('button', { name: 'Save', exact: true }).click()
       await expect.poll(async () => (await snapshot(editor.panelId))?.filePath).toBe(promoted)
       expect(readFileSync(promoted, 'utf8')).toBe('User updated this')
       writeFileSync(promoted, 'Agent updated saved file')
-      await expect(monaco).toContainText('Agent updated saved file', { timeout: 15_000 })
+      await expect(editorNode.getByText('Agent updated saved file', { exact: true })).toBeVisible({ timeout: 15_000 })
     }
   })
 }

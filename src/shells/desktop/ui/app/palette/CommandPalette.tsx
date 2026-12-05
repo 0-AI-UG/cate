@@ -7,6 +7,7 @@ import { flushSync } from 'react-dom'
 import { FileText, Search as MagnifyingGlass } from 'lucide-react'
 import { DialogFooter, Icon, Kbd, LIST_ROW_HIGHLIGHT, LoadingState, PaletteDialogShell, PaletteTextInput, useResolvedShortcuts } from '../../kernel/interaction'
 import { tryRuntimeFor } from '@kernel/rpc/client'
+import { useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
 import { PanelTitle, usePanelTitles, type PanelTitleProps } from '../../client/host'
 import { useWorkspaceList } from '../../client/workspaces'
@@ -37,6 +38,7 @@ function OpenPalette(): JSX.Element {
   useActionsVersion()
   const list = useWorkspaceList(clientApp().workspaces)
   const doc = useDocument(workspaceId, (d) => d)
+  const root = useWorkspaceRoot(workspaceId)
   const titles = usePanelTitles(workspaceId)
 
   const [searchText, setSearchText] = useState('')
@@ -53,7 +55,7 @@ function OpenPalette(): JSX.Element {
     shortcuts,
     runAction: (action) => { runWindowAction(action) },
     inWorktree: workspaceId ? creatableDefinitions().filter((definition) => definition.creation?.inWorktree) : [],
-    worktrees: worktreeChoices(doc.worktrees),
+    worktrees: worktreeChoices(doc.worktrees, root),
     create: (type, options) => {
       if (workspaceId) createPanel(workspaceId, type, { ...options, near: focusedPanelId(workspaceId) ?? undefined })
     },

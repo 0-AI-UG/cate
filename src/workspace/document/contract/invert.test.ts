@@ -48,7 +48,7 @@ function sample(): Doc {
     add('y', tab('sn1', { canvasId: 'canvas-cv', nodeId: 'n1' })),
     add('z', { to: 'canvas', canvasId: 'canvas-cv', nodeId: 'n2', stackId: 'sn2', rect: rect(500, 0, 300, 200) }),
     add('w', { to: 'window', windowId: 'w1', stackId: 'sw' }),
-    { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'x', kind: 'context', label: 'L' } },
+    { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'x', fromSide: 'left' } },
     { kind: 'setWorktree', worktree: { id: 'wt', path: '/r/wt', color: '#fff', status: 'ready' } },
   )
 }
@@ -90,8 +90,8 @@ describe('invertOp', () => {
 
   it('undoes relation and worktree ops', () => {
     const doc = sample()
-    roundTrip(doc, { kind: 'addRelation', relation: { id: 'r2', fromPanelId: 'b', toPanelId: 'c', kind: 'use' } })
-    roundTrip(doc, { kind: 'updateRelation', id: 'r1', patch: { label: null, kind: 'use', waypoint: { x: 1, y: 1 } } })
+    roundTrip(doc, { kind: 'addRelation', relation: { id: 'r2', fromPanelId: 'b', toPanelId: 'c' } })
+    roundTrip(doc, { kind: 'updateRelation', id: 'r1', patch: { fromSide: null, waypoint: { x: 1, y: 1 } } })
     roundTrip(doc, { kind: 'removeRelation', id: 'r1' })
     roundTrip(doc, { kind: 'setWorktree', worktree: { id: 'wt2', path: '/r/2', color: '#000', status: 'creating' } })
     roundTrip(doc, { kind: 'setWorktree', worktree: { id: 'wt', path: '/r/wt', color: '#000', status: 'removing' } })
@@ -129,7 +129,7 @@ describe('applicable', () => {
       changes: [
         { kind: 'updatePanel', id: 'c', patch: { title: 'T', fields: { k: 1, j: 2 } } },
         { kind: 'setNodeRects', canvasId: 'canvas-cv', rects: [{ nodeId: 'n1', rect: rect(1, 1, 10, 10) }, { nodeId: 'n2', rect: rect(2, 2, 10, 10) }] },
-        { kind: 'updateRelation', id: 'r1', patch: { label: 'M' } },
+        { kind: 'updateRelation', id: 'r1', patch: { fromSide: 'right' } },
       ],
     }
     const after = applyOp(before, change).doc
@@ -141,7 +141,7 @@ describe('applicable', () => {
       changes: [
         { kind: 'updatePanel', id: 'c', patch: { title: 'B', fields: { k: 9 } } },
         { kind: 'setNodeRects', canvasId: 'canvas-cv', rects: [{ nodeId: 'n2', rect: rect(3, 3, 10, 10) }] },
-        { kind: 'updateRelation', id: 'r1', patch: { label: 'B' } },
+        { kind: 'updateRelation', id: 'r1', patch: { fromSide: 'bottom' } },
       ],
     }).doc
     const undone = applyOp(later, { kind: 'batch', changes: applicable(later, inverse, after) }).doc
@@ -149,7 +149,7 @@ describe('applicable', () => {
     expect(undone.panels.c.fields).toEqual({ k: 9 })
     expect(undone.canvases['canvas-cv'].nodes.n1.rect).toEqual(R)
     expect(undone.canvases['canvas-cv'].nodes.n2.rect).toEqual(rect(3, 3, 10, 10))
-    expect(undone.relations.r1.label).toBe('B')
+    expect(undone.relations.r1.fromSide).toBe('bottom')
   })
 
   it('does not put back a replaced record that changed since', () => {

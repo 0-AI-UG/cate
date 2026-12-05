@@ -22,8 +22,14 @@ export function relativeTime(then: number, now: number = Date.now()): string {
 /** What the person can do: update a runtime of an older version to this
  *  client's, update this app to a newer runtime's version, try again, start
  *  a stopped runtime, close the workspace (drop it from the list), pair
- *  again, or open the workspace a folder is nested in. */
-export type ConnectionRemedy = 'updateRuntime' | 'updateApp' | 'retry' | 'start' | 'close' | 'pair' | 'openNested'
+ *  again, stop the running workspace a folder overlaps, or open that one
+ *  instead (when the folder lies inside it). */
+export type ConnectionRemedy = 'updateRuntime' | 'updateApp' | 'retry' | 'start' | 'close' | 'pair' | 'stopOverlapping' | 'openOverlapping'
+
+/** The last part of a path: what people call a folder. */
+export function folderName(root: string): string {
+  return root.split(/[\\/]/).filter(Boolean).pop() ?? root
+}
 
 export interface ConnectionStatus {
   /** A short heading. */
@@ -95,7 +101,12 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
         ? { title: 'Update Cate', message: `The workspace runs Cate ${state.runtimeVersion}, newer than this app (${version}). Update Cate to use it.`, remedies: ['updateApp'] }
         : { title: 'Runtime update needed', message: `The workspace runs Cate ${state.runtimeVersion}. Update it to ${version} to use it; that ends its terminals and running agents.`, remedies: ['updateRuntime'] }
     case 'refused':
-      if (state.nestedIn) return { title: 'Already open', message: state.message, remedies: ['openNested', 'retry', 'close'] }
+      if (state.overlaps) {
+        const other = folderName(state.overlaps.root)
+        return state.overlaps.inside
+          ? { title: `${other} is still running`, message: `This folder is inside ${other}, which is still running. Workspaces can't overlap: stop ${other} to open this folder, or open ${other} instead. This opens by itself once ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'openOverlapping', 'close'] }
+          : { title: `${other} is still running`, message: `This folder contains ${other}, which is still running. Workspaces can't overlap: stop ${other} to open this folder. This opens by itself once ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'close'] }
+      }
       if (state.unpaired) {
         return { title: 'Not paired', message: 'Pair again with a new code.', remedies: ['pair', 'close'] }
       }

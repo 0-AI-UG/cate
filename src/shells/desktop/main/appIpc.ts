@@ -13,6 +13,7 @@ import {
   type DragPayload,
   type MenuModel,
   type NativeAction,
+  type QuitStopping,
 } from '../contract'
 import type { Analytics } from './analytics/analytics'
 import { createCrossWindowDrag } from './crossWindowDrag'
@@ -61,7 +62,7 @@ function onRendererGone(contents: WebContents, seen: WeakSet<WebContents>, clean
   contents.on('render-process-gone', () => cleanup(id))
 }
 
-export function registerAppIpc(deps: AppIpcDeps): { blockers(): string[] } {
+export function registerAppIpc(deps: AppIpcDeps): { blockers(): string[]; quitStopping(): Promise<QuitStopping[]>; quitLeave(): Promise<void> } {
   const { registry, factory } = deps
   const windowOf = (event: IpcMainInvokeEvent | Electron.IpcMainEvent) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -173,5 +174,34 @@ export function registerAppIpc(deps: AppIpcDeps): { blockers(): string[] } {
 
   handle(C.perfGet, () => deps.perf())
 
-  return { blockers: () => [...blockers.values()].flat() }
+  // Questions to every main window before quitting, each answered on
+  // `quitReply` with its token; a window that does not answer in time
+  // counts as having nothing to say.
+  const replies = new Map<string, (value: unknown) => void>()
+  listen(C.quitReply, (_event, token: unknown, result: unknown) => { replies.get(String(token))?.(result) })
+  const askMainWindows = (channel: typeof C.quitPrepare | typeof C.quitLeave, timeoutMs: number): Promise<unknown[]> =>
+    Promise.all(deps.registry.list().filter((entry) => entry.kind === 'main' && !entry.win.isDestroyed()).map((entry) => new Promise<unknown>((resolve) => {
+      const token = randomUUID()
+      const done = (value: unknown) => { clearTimeout(timer); replies.delete(token); resolve(value) }
+      const timer = setTimeout(() => done(null), timeoutMs)
+      replies.set(token, done)
+      entry.win.webContents.send(channel, token)
+    })))
+
+  return {
+    blockers: () => [...blockers.values()].flat(),
+    /** The workspaces quitting would stop, of every main window, once each. */
+    async quitStopping(): Promise<QuitStopping[]> {
+      const byId = new Map<string, QuitStopping>()
+      for (const answer of await askMainWindows(C.quitPrepare, 3000)) {
+        if (!Array.isArray(answer)) continue
+        for (const w of answer as QuitStopping[]) if (w && typeof w.workspaceId === 'string' && !byId.has(w.workspaceId)) byId.set(w.workspaceId, w)
+      }
+      return [...byId.values()]
+    },
+    /** Every main window leaves its workspaces on purpose. */
+    async quitLeave(): Promise<void> {
+      await askMainWindows(C.quitLeave, 3000)
+    },
+  }
 }

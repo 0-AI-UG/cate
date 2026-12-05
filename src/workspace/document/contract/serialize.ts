@@ -1,8 +1,8 @@
 // document.json: the persisted document. Parsing is strict: a malformed file
-// or any other format is rejected, never repaired or migrated.
+// or any other format is rejected. Connections are read using their stored geometry fields.
 
 import { dockPanels, findStack, visitDock, type DockNode } from './dock'
-import { MAIN_WINDOW, type WorkspaceDocument } from './schema'
+import { copyRelation, MAIN_WINDOW, type WorkspaceDocument } from './schema'
 import { checkDock, checkRecord, checkRelation, checkWorktree, isId, isObject, isRect } from './validate'
 
 export const DOCUMENT_FILE_VERSION = 1
@@ -24,7 +24,10 @@ export function parseDocument(text: string): ParseResult {
   }
   if (!isObject(value) || value.version !== DOCUMENT_FILE_VERSION) return { ok: false, error: 'not a version 1 document file' }
   const error = validateDocument(value.document)
-  return error ? { ok: false, error } : { ok: true, doc: value.document as WorkspaceDocument }
+  if (error) return { ok: false, error }
+  const doc = value.document as WorkspaceDocument
+  doc.relations = Object.fromEntries(Object.values(doc.relations).map((relation) => [relation.id, copyRelation(relation)]))
+  return { ok: true, doc }
 }
 
 /** Every invariant applyOp keeps. Null when `value` is a valid document. */
@@ -111,7 +114,7 @@ export function validateDocument(value: unknown): string | null {
     if (relation.id !== id) return `relation ${id} is filed under the wrong key`
     if (!doc.panels[relation.fromPanelId] || !doc.panels[relation.toPanelId]) return `relation ${id} names a missing panel`
     if (relation.fromPanelId === relation.toPanelId) return `relation ${id} relates a panel to itself`
-    const pair = `${relation.fromPanelId}\n${relation.toPanelId}`
+    const pair = JSON.stringify([relation.fromPanelId, relation.toPanelId].sort())
     if (pairs.has(pair)) return `relation ${id} repeats a pair`
     pairs.add(pair)
   }

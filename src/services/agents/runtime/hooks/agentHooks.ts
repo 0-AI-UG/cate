@@ -63,6 +63,7 @@ import {
 } from '../../contract'
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024
+const CLI_CONFIG_ENV = ['PATH', 'HOME', 'USERPROFILE', 'CODEX_HOME']
 
 export interface AgentHooks {
   cachedChanges(cwd: string): StoredChangesSnapshot | undefined
@@ -113,7 +114,7 @@ export interface AgentHooks {
   /** Whether Cate's hooks for one agent are installed for a checkout (its
    *  `injected` in inspectWorkspace), without inspecting the others. */
   hooksInstalled(cwd: string, agentId: AgentId): Promise<boolean>
-  hookTrust(cwd: string, agentId: AgentId): Promise<AgentHookTrust>
+  hookTrust(cwd: string, agentId: AgentId, terminalId: string): Promise<AgentHookTrust>
   /** Best-effort identity from one exact process's open transcript files.
    *  Supplies no lifecycle state and never scans for a recent session. */
   identifyProcessSession(agentId: AgentId, pid: number): Promise<AgentSessionLocator | null>
@@ -170,6 +171,8 @@ export interface AgentHooksDeps {
   sessionStores?: AgentSessionStores
   /** Runtime-host home containing each CLI's session store. */
   homeDir?: string
+  /** CLI-backed inspection requires the workspace to remain trusted. */
+  isTrusted?: () => boolean
   /** Tests shorten the bounded post-hook metadata retry window. */
   titleRetryDelaysMs?: readonly number[]
   /** A reported edit could not be saved. */
@@ -322,9 +325,21 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   /** Terminals with a hook-proven turn in flight (and its id, when known). */
   const activeTurns = new Map<string, string | undefined>()
   const promptContexts = new Map<string, string | ((agentId: AgentId, sessionId?: string) => string | null)>()
-  /** The env each PTY's CLI resolves its config with (approval inspection). */
-  const approvalEnvs = new Map<string, NodeJS.ProcessEnv>()
+  /** The env each PTY's CLI resolves its config with. */
+  const cliEnvs = new Map<string, NodeJS.ProcessEnv>()
   const approvalCache = new Map<string, { time: number; value: Promise<AgentApprovalDetection> }>()
+  const hookTrustReads = new Map<string, Promise<AgentHookTrust>>()
+  const inspectCodexHookTrust = (cwd: string, env?: NodeJS.ProcessEnv): Promise<AgentHookTrust> => {
+    if (disposed || deps.isTrusted?.() === false) return Promise.resolve('unknown')
+    const key = JSON.stringify([cwd, ...CLI_CONFIG_ENV.map((name) => env?.[name] ?? process.env[name])])
+    const pending = hookTrustReads.get(key)
+    if (pending) return pending
+    const read = readCodexHookTrust(cwd, env)
+      .catch((): AgentHookTrust => 'unknown')
+      .finally(() => { hookTrustReads.delete(key) })
+    hookTrustReads.set(key, read)
+    return read
+  }
   /** Per-terminal delivery chain: an approval config read is asynchronous,
    *  and neither later hooks nor PTY input may overtake the event awaiting it. */
   const deliveries = new Map<string, Promise<void>>()
@@ -588,7 +603,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               // told apart by config carries that config's mode.
               if (event?.kind === 'permission-check' && AGENT_APPROVAL_DETECTION[event.agentId].source === 'config') {
                 event.approvalMode = event.cwd && path.isAbsolute(event.cwd)
-                  ? (await approvalConfig(event.agentId, event.cwd, approvalEnvs.get(terminalId))).mode : 'unknown'
+                  ? (await approvalConfig(event.agentId, event.cwd, cliEnvs.get(terminalId))).mode : 'unknown'
               }
               if (disposed) return
               const spec = AGENT_HOOK_SPECS[agentId as AgentId]
@@ -735,7 +750,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       inputSessions.delete(terminalId)
       activeTurns.delete(terminalId)
       promptContexts.delete(terminalId)
-      approvalEnvs.delete(terminalId)
+      cliEnvs.delete(terminalId)
     },
     noteAgentExited(terminalId) {
       activeTurns.delete(terminalId)
@@ -752,8 +767,8 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     readChanges: (cwd, knownRevision) => changes.readChanges(cwd, knownRevision),
     async envForPty(ptyId, env, config, cwd, baseCwd, launchedAgentId) {
       if (disposed) return env
-      approvalEnvs.set(ptyId, Object.fromEntries(
-        ['PATH', 'HOME', 'USERPROFILE', 'CODEX_HOME'].filter((key) => env[key] !== undefined).map((key) => [key, env[key]]),
+      cliEnvs.set(ptyId, Object.fromEntries(
+        CLI_CONFIG_ENV.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]),
       ))
       let state: HookState
       try {
@@ -881,7 +896,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         const approval = AGENT_APPROVAL_DETECTION[agent.id]
         states.push({
           agentId: agent.id, displayName: agent.displayName, folderPresent, injected,
-          ...(agent.id === 'codex' && injected ? { hookTrust: await readCodexHookTrust(cwd) } : {}),
+          ...(agent.id === 'codex' && injected && options.approvals ? { hookTrust: await inspectCodexHookTrust(cwd) } : {}),
           approvalDetection: approval.source === 'config' && repoLocal && options.approvals ? await approvalConfig(agent.id, cwd, undefined, true) : approval,
         })
       }
@@ -900,8 +915,10 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       return isRepoLocalCwd(cwd, homeDir) && await injectedIn(agentId, cwd)
     },
 
-    async hookTrust(cwd, agentId) {
-      return agentId === 'codex' && isRepoLocalCwd(cwd, homeDir) ? readCodexHookTrust(cwd) : 'unknown'
+    async hookTrust(cwd, agentId, terminalId) {
+      const env = cliEnvs.get(terminalId)
+      return agentId === 'codex' && env && isRepoLocalCwd(cwd, homeDir)
+        ? inspectCodexHookTrust(cwd, env) : 'unknown'
     },
 
     subscribe(onEvent) {
@@ -930,8 +947,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       listeners.clear()
       inputSessions.clear()
       activeTurns.clear()
-      approvalEnvs.clear()
+      cliEnvs.clear()
       approvalCache.clear()
+      hookTrustReads.clear()
       interruptWatches.clear()
       if (interruptTimer) {
         clearInterval(interruptTimer)

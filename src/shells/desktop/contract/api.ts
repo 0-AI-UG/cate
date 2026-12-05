@@ -8,7 +8,7 @@ import type { DeviceStore } from '@kernel/state/contract'
 import type { ActionId, ContextMenuItem } from '@kernel/interaction/contract'
 import type { MenuModel } from './menu'
 import type { FileRef } from '@workspace/files/contract'
-import type { Machine, MachineSetup, RuntimeInstallProgress } from '@runtime/daemon/contract'
+import type { Machine, MachineSetup, RunningWork, RuntimeInstallProgress } from '@runtime/daemon/contract'
 import type { PipeMessage } from './pipe'
 import type { CanvasBackgroundData } from './canvasBackgrounds'
 
@@ -29,6 +29,15 @@ export interface DesktopAppInfo {
 }
 
 export interface Bounds { x: number; y: number; width: number; height: number }
+
+/** A workspace quitting would stop, with the work that ends
+ *  (client/workspaces `StoppingWorkspace`). */
+export interface QuitStopping {
+  workspaceId: string
+  name: string
+  work: RunningWork[]
+  startsAgain: boolean
+}
 
 /** A detached window of a workspace document (`DocWindow` id). */
 export interface DetachedWindowRef { workspaceId: string; windowId: string }
@@ -160,6 +169,11 @@ export interface DesktopApi {
     /** Blocks quitting while client-local work runs (a file drop importing).
      *  Empty clears this window's blockers. */
     setQuitBlockers(labels: string[]): void
+    /** Answers main before it quits: the workspaces of this window that stop
+     *  once this device leaves them while work runs (`stoppingWorkspaces`). */
+    onQuitPrepare(handler: () => Promise<QuitStopping[]>): () => void
+    /** Quitting is confirmed: leave every workspace on purpose (7.4). */
+    onQuitLeave(handler: () => Promise<void>): () => void
     /** A path opened with the app (Finder, dock, argv): add and open it as a
      *  local workspace. Delivered once the renderer called `openRequestsReady`. */
     onOpenPath(listener: (path: string) => void): () => void
@@ -259,7 +273,9 @@ export interface DesktopApi {
   }
   transports: {
     /** Pipe ids; bytes flow through `pipes`. */
-    dialLocal(root: string): Promise<string>
+    dialLocal(root: string, attachOnly?: boolean): Promise<string>
+    /** The workspaces whose runtimes run on this machine now. */
+    listLocal(): Promise<{ root: string }[]>
     dialMachine(machine: Machine, root: string): Promise<string>
     dialNetwork(target: DesktopNetworkTarget): Promise<string>
     dialLoopbackTcp(port: number): Promise<string>

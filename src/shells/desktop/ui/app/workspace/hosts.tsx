@@ -34,7 +34,7 @@ const selectPanels = (doc: { panels: Record<string, PanelRecord> }) => Object.va
 function worktreeLaunchTypes(): WorktreeLaunchType[] {
   return creatableDefinitions()
     .filter((d) => d.creation?.inWorktree)
-    .map((d) => ({ type: d.type, label: d.label, icon: isIconName(d.icon) ? d.icon : 'grid', switches: !!d.switchesWorktree }))
+    .map((d) => ({ type: d.type, label: d.label, icon: isIconName(d.icon) ? d.icon : 'grid', onPullRequest: !!d.creation?.onPullRequest }))
 }
 
 export function RepositoryHost({ workspaceId, children }: { workspaceId: string; children: ReactNode }) {
@@ -69,7 +69,6 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
       if (!doc) return false
       return (await confirmClose(workspaceId, panelsBoundTo(doc, worktreeId).map((p) => p.id))) !== null
     },
-    switchesWorktree: (panel) => panelDefinition(panel.type)?.switchesWorktree === true,
     async switchPanelWorktree(panelId, picked) {
       const record = documentStoreFor(workspaceId)?.getSnapshot().panels[panelId]
       const runtime = tryRuntimeFor(workspaceId)

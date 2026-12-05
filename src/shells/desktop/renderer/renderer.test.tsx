@@ -13,7 +13,7 @@ import { documentStoreFor } from '@client/document'
 import { PanelHost } from '../ui/client/host/PanelHost'
 import { declaredActions } from '@kernel/interaction'
 import { WorkspaceScope, selectWorkspace } from '../ui/app'
-import { localWorkspaceId } from '@client/workspaces'
+import { localWorkspaceId, WORKSPACES_DOCUMENT } from '@client/workspaces'
 import { App } from './App'
 import { bootDesktopClient, type DesktopClient } from './boot'
 import os from 'node:os'
@@ -117,6 +117,7 @@ let client: DesktopClient
 let host: HTMLDivElement
 let root: Root
 let workspaceId: string
+const localDials: Array<[root: string, attachOnly?: boolean]> = []
 const errors: unknown[] = []
 const onError = (e: ErrorEvent) => { errors.push(e.error ?? e.message) }
 
@@ -134,6 +135,12 @@ beforeAll(async () => {
   }
   workspaceId = localWorkspaceId(runtime.root)
   const desktop = createFakeDesktop({ features: [], runtime: runtime.server })
+  const dialLocal = desktop.api.transports.dialLocal
+  desktop.api.transports.dialLocal = (...args) => {
+    localDials.push(args)
+    return dialLocal(...args)
+  }
+  await desktop.device.set(WORKSPACES_DOCUMENT, { local: [{ root: runtime.root, name: 'test', lastOpenedAt: 1 }] })
   client = await bootDesktopClient(desktop.api, { logSink: () => {} })
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -149,10 +156,16 @@ afterAll(() => {
 })
 
 describe('desktop renderer', () => {
-  it('boots every install and renders the welcome page without a workspace', async () => {
+  it('boots every install and renders the welcome page without a selected workspace', async () => {
     await act(async () => root.render(<App client={client} />))
     expect(host.textContent).toContain('An infinite canvas for your terminals')
     expect(client.window).toEqual({ kind: 'main' })
+  })
+
+  it('observes a remembered running workspace at startup without updating its recency', async () => {
+    await until(() => client.connections.get(workspaceId)?.observing === true)
+    expect(localDials).toEqual([[runtime.root, true]])
+    expect(client.workspaces.get(workspaceId)?.lastOpenedAt).toBe(1)
   })
 
   it('declares a new-panel action per creatable type and builds the menu bar from the actions', () => {

@@ -1,6 +1,6 @@
-// Application overlays: full-content views over the workspace (settings,
-// what's new, skills, pull requests, usage). ui/app renders settings; modules register
-// their own views here, and `openOverlay({ view })` shows one.
+// Application overlays: modals over the workspace (settings, what's new,
+// skills, pull requests, usage). ui/app renders settings and What's New;
+// modules register their own views here, and `openOverlay({ view })` shows one.
 //
 // `ClientOverlays` is what a window mounts once: the overlay on screen, the
 // command palette, the dialogs that open, join and share workspaces (and
@@ -44,14 +44,6 @@ export function registerOverlay(view: string, component: ComponentType<OverlayVi
     version++
     for (const l of [...listeners]) l()
   }
-}
-
-/** Overlays that put their own navigation in the sidebar (its
- *  `overlay-sidebar-slot`) in place of the workspace list. */
-const SIDEBAR_VIEWS = new Set(['settings', WHATS_NEW_VIEW])
-
-export function overlayOwnsSidebar(view: string | undefined): boolean {
-  return !!view && SIDEBAR_VIEWS.has(view)
 }
 
 export function hasOverlay(view: string): boolean {

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, X } from 'lucide-react'
 import { track } from '../desktop'
-import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../state/uiState'
+import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../../kernel/state'
 import { useUIStore } from '../state/uiStore'
 import { ONBOARDING_STEPS, type OnboardingStep } from './steps'
 import doneHeader from '../assets/done-header.jpg'

@@ -5,7 +5,7 @@
 // `+` adds a panel to the dock, or on a canvas at a spot picked on its map. On a
 // canvas the bottom bar lists the workspace's agents and starts a new one
 // there; elsewhere the title menu does. The workspace's own screen shows who
-// else is here, the computer it runs on and disconnecting.
+// else is here, the computer it runs on, and closing or stopping it.
 
 import SwiftUI
 import UIKit
@@ -258,12 +258,13 @@ struct SettingsRoute: Hashable {
 }
 
 /// A workspace's settings: its connection, who else is here, the computer it
-/// runs on and disconnecting. This device's own are on the home screen
+/// runs on, and closing or stopping it. This device's own are on the home screen
 /// (`DeviceSettingsView`).
 struct SettingsView: View {
     @Environment(CoreHost.self) private var core
     let workspaceId: String
-    @State private var disconnecting: String?
+    @State private var closing: String?
+    @State private var confirmingStop = false
 
     var body: some View {
         let workspace = core.workspace(workspaceId)
@@ -288,15 +289,22 @@ struct SettingsView: View {
                 if workspace.power != nil || workspace.push != nil {
                     ComputerSection(workspace: workspace)
                 }
-                if workspace.connection.kind != .closed {
-                    Section {
-                        Button("Disconnect", systemImage: "bolt.horizontal", role: .destructive) { disconnecting = workspaceId }
+                Section {
+                    Button("Close Workspace", systemImage: "xmark.circle") { closing = workspaceId }
+                    if workspace.connection.kind == .connected {
+                        Button("Stop Workspace", systemImage: "stop.circle", role: .destructive) { confirmingStop = true }
                     }
                 }
             }
         }
         .navigationTitle("Settings")
-        .disconnectDialog($disconnecting)
+        .closeDialog($closing)
+        .alert("Stop this workspace?", isPresented: $confirmingStop) {
+            Button("Stop", role: .destructive) { Task { await core.stop(workspaceId) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its terminals and agents end for everyone. Only its own computer can start it again.")
+        }
     }
 }
 
@@ -345,9 +353,9 @@ private struct PresenceRow: View {
     }
 }
 
-/// What happens to the workspace when the person closes Cate, as the
+/// What happens to the workspace once it is closed, as the
 /// desktop's Availability page offers it: finish what's running, always stay
-/// available or stop with Cate, worded for the machine (one that sleeps, or a
+/// available or stop it (the default), worded for the machine (one that sleeps, or a
 /// server). This phone reaches it only while it runs.
 private struct AvailabilitySection: View {
     @Environment(CoreHost.self) private var core
@@ -362,9 +370,9 @@ private struct AvailabilitySection: View {
         let always = (value: "always", label: server ? "Always stay available (recommended)" : "Always stay available")
         // A server is meant to stay available: that comes first.
         var list = server ? [always] : []
+        list.append((value: "stop", label: "Stop it"))
         list.append((value: "finish", label: "Finish what's running, then stop"))
         if !server { list.append(always) }
-        list.append((value: "stop", label: "Stop with Cate"))
         if whenClosed.choice == "custom" { list.append((value: "custom", label: "Custom")) }
         return list
     }
@@ -381,7 +389,7 @@ private struct AvailabilitySection: View {
                 ? "Keeps running so you can connect from any device at any time."
                 : "Keeps running and keeps \(machine) awake, so this phone can connect at any time. Uses more battery."
         case "stop":
-            return "Everything stops 5 minutes after the last window closes."
+            return "Stops once no device uses it: closing it in Cate stops it."
         default:
             return "Set by hand in the workspace's settings.json. Picking another option replaces it."
         }
@@ -389,7 +397,7 @@ private struct AvailabilitySection: View {
 
     var body: some View {
         Section {
-            Picker("When you close Cate", selection: Binding(
+            Picker("After closing", selection: Binding(
                 get: { whenClosed.choice },
                 set: { choice in if choice != "custom" { set(choice, commands: true) } }
             )) {

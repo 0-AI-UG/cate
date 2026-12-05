@@ -74,7 +74,6 @@ vi.mock('@xterm/xterm', () => ({
 }))
 vi.mock('@xterm/addon-search', () => ({ SearchAddon: class { findNext = vi.fn(); findPrevious = vi.fn(); clearDecorations = vi.fn() } }))
 // The host's chrome context is the host's concern; the view only claims a corner.
-vi.mock('../../client/host/panelChrome', () => ({ useClaimPanelCorner: () => {} }))
 const files = vi.hoisted(() => ({ localize: vi.fn(async (refs: Array<{ path: string }>) => refs.map((ref) => ref.path)) }))
 vi.mock('@workspace/files/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@workspace/files/client')>()),
@@ -83,6 +82,7 @@ vi.mock('@workspace/files/client', async (importOriginal) => ({
 vi.mock('@xterm/addon-webgl', () => { throw new Error('no WebGL in jsdom') })
 
 import TerminalView from './TerminalView'
+import { pasteIntoTerminal } from './tabMenu'
 import { createTerminalXterm } from './parts/xterm'
 import { applyTheme, getActiveTheme } from '../../kernel/interaction'
 
@@ -153,6 +153,16 @@ afterEach(() => {
 })
 
 describe('TerminalView', () => {
+  it('pastes a connection reference into the addressed terminal and restores focus', () => {
+    render(<TerminalView {...props(snapshotOf())} />)
+    const reference = '"Docs" (browser, panel docs) '
+    pasteIntoTerminal('another-workspace', 'p1', reference)
+    pasteIntoTerminal(WS, 'other-panel', reference)
+    pasteIntoTerminal(WS, 'p1', reference)
+    expect(xterms[0].pasted).toEqual([reference])
+    expect(xterms[0].focus).toHaveBeenCalled()
+  })
+
   it('matches workspace scrollback and reattaches when its limit changes', () => {
     render(<TerminalView {...props(snapshotOf())} />)
     expect(xterms[0].options.scrollback).toBe(2000)

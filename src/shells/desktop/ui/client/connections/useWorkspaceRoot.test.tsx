@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { RuntimeProxy } from '@kernel/rpc/contract'
@@ -19,12 +19,14 @@ describe('useWorkspaceRoot', () => {
   it('reports the runtime canonical root once its runtime appears', async () => {
     const host = document.createElement('div')
     root = createRoot(host)
-    await act(async () => root!.render(<Probe id="local:/tmp/p" />))
-    expect(host.textContent).toBe('unknown')
-    const runtime = { workspace: { info: async () => ({ root: '/private/tmp/p' }) } } as unknown as RuntimeProxy
+    await act(async () => root!.render(<><Probe id="local:/tmp/p" /><Probe id="local:/tmp/p" /></>))
+    expect(host.textContent).toBe('unknownunknown')
+    const info = vi.fn(async () => ({ root: '/private/tmp/p' }))
+    const runtime = { workspace: { info } } as unknown as RuntimeProxy
     const uninstall = setRuntimeResolver(() => runtime)
     await act(async () => { await Promise.resolve() })
-    expect(host.textContent).toBe('/private/tmp/p')
+    expect(host.textContent).toBe('/private/tmp/p/private/tmp/p')
+    expect(info).toHaveBeenCalledOnce()
     uninstall()
   })
 })

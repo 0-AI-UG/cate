@@ -12,7 +12,7 @@ export function threadKey(workspaceId: string, panelId: string): string {
  *  that a command stopped, but cannot identify arbitrary TUI questions. */
 export function threadActivity(agent: PanelAgentState | undefined, terminal: TerminalStatus | undefined, ran: boolean): { phase: ThreadPhase; label: string } | null {
   if (agent?.status === 'running') return { phase: 'running', label: 'Working' }
-  if (agent?.status === 'waitingForInput') return agent.canReceivePrompt
+  if (agent?.status === 'waitingForInput') return agent.canReceivePrompt || agent.resumeObserved
     ? { phase: 'ready', label: 'Ready for your next prompt' }
     : { phase: 'blocked', label: 'Needs your response' }
   if (agent?.status === 'finished') return { phase: 'settled', label: 'Agent exited' }

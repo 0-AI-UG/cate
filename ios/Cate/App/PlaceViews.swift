@@ -80,7 +80,6 @@ enum TileMetrics {
     static let corner: CGFloat = menu / 2 + padding / 2
     /// A connection's chip: its words, their inset, and the dot a short
     /// line gets in their place.
-    static let chipText: CGFloat = 26
     static let chipPadding = CGSize(width: 20, height: 10)
     static let chipDot: CGFloat = 22
 }
@@ -312,8 +311,6 @@ struct CanvasPlace: View {
     @AppStorage(MapGrid.key) private var grid = MapGrid.lines
     @State private var touch = MapTouch()
     /// A connection getting its own label, and the words typed so far.
-    @State private var labeling: Relation?
-    @State private var labelDraft = ""
     /// The part of the canvas on screen, in canvas units.
     @State private var visible: CGRect?
     /// The spots the placing panel can take, best first, in canvas units.
@@ -345,7 +342,7 @@ struct CanvasPlace: View {
             ContentUnavailableView("Empty canvas", systemImage: "square.grid.3x3", description: Text("Add a panel with +, or start an agent here."))
         } else {
             let linkable = { (node: CanvasModel.Node, layout: MapLayout) -> Bool in
-                relationsEnabled && node.panels.first.flatMap { panels[$0] }.map { $0.type != "canvas" } == true
+                relationsEnabled && node.panels.first.flatMap { panels[$0]?.relatable } == true
             }
             MapScroll(
                 nodes: nodes,
@@ -368,7 +365,7 @@ struct CanvasPlace: View {
                 },
                 moved: { node, by, layout in move(node, by: by, scale: layout.scale) },
                 linked: { node, point, layout in
-                    guard let from = node.panels.first, let target = layout.node(at: point), target.id != node.id, let to = target.panels.first else { return }
+                    guard let from = node.panels.first, let target = layout.node(at: point), target.id != node.id, linkable(target, layout), let to = target.panels.first else { return }
                     connect(from: from, to: to)
                 },
                 settled: { rect in
@@ -388,14 +385,7 @@ struct CanvasPlace: View {
                     // Chips sit with the lines, under the cards; their menus
                     // are system popovers over everything.
                     ForEach(relations) { relation in
-                        RelationChip(layout: layout, relation: relation, touch: touch, saved: core.savedRelationLabels) { kind in
-                            call("relations.setKind", ["relationId": relation.id, "kind": kind])
-                        } setLabel: { label in
-                            call("relations.setLabel", ["relationId": relation.id, "label": label, "remember": false])
-                        } custom: {
-                            labelDraft = relation.custom ?? ""
-                            labeling = relation
-                        } remove: {
+                        RelationChip(layout: layout, relation: relation, touch: touch) {
                             call("relations.remove", ["relationId": relation.id])
                         }
                     }
@@ -456,16 +446,7 @@ struct CanvasPlace: View {
         }
         // On the empty canvas too, which places the panel straight away.
         .onChange(of: placing, initial: true) { suggest() }
-        .alert("Custom Connection", isPresented: Binding(get: { labeling != nil }, set: { if !$0 { labeling = nil } }), presenting: labeling) { relation in
-            TextField("e.g. summarizes for", text: $labelDraft)
-            Button("Save") {
-                call("relations.setLabel", ["relationId": relation.id, "label": labelDraft, "remember": true])
-            }
-            .disabled(labelDraft.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Its own words in place of the meaning's. Saved for reuse on this device.")
-        }
+
     }
 
     /// The core's plan for the placing panel (`planPlacement`, as on every
@@ -515,18 +496,8 @@ struct CanvasPlace: View {
         }
     }
 
-    /// A connection dropped on a card, when it can be made: with the
-    /// recommended meaning, which its chip's menu changes.
     private func connect(from: String, to: String) {
-        Task {
-            let allowed = (try? await core.call("relations.targets", ["workspaceId": workspaceId, "panelId": from], as: [String].self)) ?? []
-            guard allowed.contains(to) else { return }
-            let options = (try? await core.call("relations.options", [
-                "workspaceId": workspaceId, "fromPanelId": from, "toPanelId": to,
-            ], as: [RelationOption].self)) ?? []
-            guard let kind = options.first?.kind else { return }
-            call("relations.connect", ["fromPanelId": from, "toPanelId": to, "kind": kind])
-        }
+        call("relations.connect", ["fromPanelId": from, "toPanelId": to])
     }
 
     private func call(_ method: String, _ params: [String: Any]) {
@@ -1259,8 +1230,6 @@ struct MapCurve {
         let end: CGPoint
     }
 
-    var end: CGPoint { segments.last?.end ?? start }
-
     var points: [CGPoint] { [start] + segments.flatMap { [$0.c1, $0.c2, $0.end] } }
 
     var path: Path {
@@ -1269,35 +1238,9 @@ struct MapCurve {
         for segment in segments { path.addCurve(to: segment.end, control1: segment.c1, control2: segment.c2) }
         return path
     }
-
-    /// Where it arrives from, for the arrowhead's direction.
-    var arrival: CGPoint {
-        points.dropLast().last { $0 != end } ?? start
-    }
 }
 
-/// A relation's color, the same on the map and in lists: one per flow, as
-/// on the desktop (a golden-angle hue step), the accent outside any flow.
-enum RelationStyle {
-    static func color(_ relation: Relation) -> Color {
-        guard let flow = relation.flow else { return .accentColor }
-        let hue = (211 + Double(flow) * 137.508).truncatingRemainder(dividingBy: 360).rounded() / 360
-        return Color(hue: hue, saturation: 0.72, lightness: 0.58)
-    }
-}
-
-private extension Color {
-    /// From HSL, the way the desktop writes its flow colors.
-    init(hue: Double, saturation: Double, lightness: Double) {
-        let value = lightness + saturation * min(lightness, 1 - lightness)
-        let hsbSaturation = value == 0 ? 0 : 2 * (1 - lightness / value)
-        self.init(hue: hue, saturation: hsbSaturation, brightness: value)
-    }
-}
-
-/// A connection as an arrow from node to node, drawn like the desktop's: a
-/// dashed line in its flow's color ending in a small triangle. Drawn in its
-/// own small box, so the map holds no map-sized drawing.
+/// A connection curve in a small drawing box.
 private struct RelationLine: View {
     let layout: MapLayout
     let relation: Relation
@@ -1305,27 +1248,10 @@ private struct RelationLine: View {
 
     var body: some View {
         if let line = layout.line(relation, touch: touch) {
-            let color = RelationStyle.color(relation)
-            Arrow(points: line.points) { context in
-                context.stroke(line.path, with: .color(color), style: StrokeStyle(lineWidth: 2.25, lineCap: .round, dash: [10, 8]))
-                context.fill(Self.arrowhead(at: line.end, from: line.arrival), with: .color(color))
+            MapStroke(points: line.points) { context in
+                context.stroke(line.path, with: .color(.secondary), style: StrokeStyle(lineWidth: 2.25, lineCap: .round))
             }
         }
-    }
-
-    /// The desktop's 8 by 8 triangle, its tip a point past the line's end.
-    private static func arrowhead(at end: CGPoint, from start: CGPoint) -> Path {
-        let angle = atan2(end.y - start.y, end.x - start.x)
-        let along = CGPoint(x: cos(angle), y: sin(angle))
-        let across = CGPoint(x: -along.y, y: along.x)
-        let tip = CGPoint(x: end.x + along.x, y: end.y + along.y)
-        let base = CGPoint(x: tip.x - along.x * 8, y: tip.y - along.y * 8)
-        var path = Path()
-        path.move(to: tip)
-        path.addLine(to: CGPoint(x: base.x + across.x * 4, y: base.y + across.y * 4))
-        path.addLine(to: CGPoint(x: base.x - across.x * 4, y: base.y - across.y * 4))
-        path.closeSubpath()
-        return path
     }
 }
 
@@ -1338,7 +1264,7 @@ private struct DraftLine: View {
         if let link = touch.linking, let node = layout.nodes.first(where: { $0.id == link.fromNode }) {
             let from = layout.edge(of: layout.frame(node), toward: link.point)
             let to = link.point
-            Arrow(points: [from, to]) { context in
+            MapStroke(points: [from, to]) { context in
                 var path = Path()
                 path.move(to: from)
                 path.addLine(to: to)
@@ -1351,7 +1277,7 @@ private struct DraftLine: View {
 
 /// Draws in map points, in a box just around `points` (a curve's controls
 /// included).
-private struct Arrow: View {
+private struct MapStroke: View {
     let points: [CGPoint]
     let draw: (inout GraphicsContext) -> Void
 
@@ -1367,85 +1293,27 @@ private struct Arrow: View {
     }
 }
 
-/// A connection's meaning at the middle of its line, as a menu that changes
-/// the meaning (a kind, a saved label or new words of its own) or removes
-/// it. A line too short for its words gets a dot in its color.
+/// A connection's midpoint menu.
 private struct RelationChip: View {
     let layout: MapLayout
     let relation: Relation
     let touch: MapTouch
-    /// This device's saved labels.
-    let saved: [String]
-    let setKind: (String) -> Void
-    let setLabel: (String) -> Void
-    /// Asks for words of its own.
-    let custom: () -> Void
     let remove: () -> Void
 
     var body: some View {
         if let line = layout.line(relation, touch: touch) {
-            // Sized in canvas units, so it zooms with the map like the cards;
-            // the words fit or not whatever the zoom.
-            let s = layout.scale
-            let roomy = hypot(line.end.x - line.start.x, line.end.y - line.start.y) / s >= CGFloat(relation.label.count) * TileMetrics.chipText * 0.6 + TileMetrics.chipPadding.width * 4
-            // Drawn at `draw` and shrunk whole below it, as the cards are.
-            let draw = max(s, 0.5)
+            let scale = layout.scale
             Menu {
-                Section("Meaning") {
-                    ForEach(relation.options) { option in
-                        Button { setKind(option.kind) } label: {
-                            if relation.custom == nil, option.kind == relation.kind {
-                                Label(option.label, systemImage: "checkmark")
-                            } else {
-                                Text(option.label)
-                            }
-                            Text(option.description)
-                        }
-                    }
-                }
-                if !saved.isEmpty {
-                    Section("Saved") {
-                        ForEach(saved, id: \.self) { label in
-                            Button { setLabel(label) } label: {
-                                if relation.custom == label {
-                                    Label(label, systemImage: "checkmark")
-                                } else {
-                                    Text(label)
-                                }
-                            }
-                        }
-                    }
-                }
-                Section {
-                    Button("Custom…", systemImage: "pencil", action: custom)
-                    Button("Remove Connection", systemImage: "trash", role: .destructive, action: remove)
-                }
+                Button("Remove Connection", systemImage: "trash", role: .destructive, action: remove)
             } label: {
-                chip(roomy: roomy, scale: draw)
-                    .scaleEffect(s / draw)
+                Image(systemName: "link")
+                    .font(.system(size: max(8, TileMetrics.chipDot * scale)))
+                    .foregroundStyle(.secondary)
+                    .padding(max(4, TileMetrics.chipDot * scale / 3))
+                    .background(.regularMaterial, in: .circle)
             }
+            .accessibilityLabel("Connection options")
             .position(line.middle)
-        }
-    }
-
-    @ViewBuilder
-    private func chip(roomy: Bool, scale: CGFloat) -> some View {
-        let color = RelationStyle.color(relation)
-        if roomy {
-            Text(relation.label)
-                .font(.system(size: TileMetrics.chipText * scale, weight: .semibold))
-                .foregroundStyle(color)
-                .padding(.horizontal, TileMetrics.chipPadding.width * scale)
-                .padding(.vertical, TileMetrics.chipPadding.height * scale)
-                .background(.regularMaterial, in: .capsule)
-                .fixedSize()
-        } else {
-            Circle()
-                .fill(color)
-                .frame(width: TileMetrics.chipDot * scale, height: TileMetrics.chipDot * scale)
-                .padding(TileMetrics.chipPadding.height * 1.5 * scale)
-                .background(.regularMaterial, in: .circle)
-                .accessibilityLabel(relation.label)
         }
     }
 }

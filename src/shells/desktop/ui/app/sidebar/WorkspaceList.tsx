@@ -12,8 +12,8 @@ import { closeWorkspaces, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { showMenu } from './menu'
 import { WorkspaceRow } from './WorkspaceRow'
+import { BackgroundWorkspaces } from './BackgroundWorkspaces'
 import { ThreadList } from './ThreadList'
-import { openTrusted } from '@client/workspaces'
 
 /** The ids in their new order after moving `from` to insertion slot `to`
  *  (0..n, n is after the last). */
@@ -42,19 +42,6 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     if (ui.openDialogOpen) ui.closeWorkspacePicker()
     else ui.openWorkspacePicker()
   }
-  const observed = useRef(new Set<string>())
-  const mountedAt = useRef(Date.now())
-  useEffect(() => {
-    for (const entry of entries) {
-      // Remembered, non-closed local projects can still have running agents
-      // after a restart. Observe them without selecting or granting trust.
-      if (entry.kind !== 'local' || entry.lastOpenedAt >= mountedAt.current || open.includes(entry.id) || observed.current.has(entry.id)) continue
-      observed.current.add(entry.id)
-      const app = clientApp()
-      void openTrusted({ workspaces: list, connections: app.connections, prompt: false }, entry.id)
-        .then(({ trusted }) => trusted).catch(() => {})
-    }
-  }, [entries, open, list])
   const [query, setQuery] = useState('')
   const [multiSelected, setMultiSelected] = useState<Set<string>>(new Set())
   // Workspaces show their panels unless collapsed here.
@@ -161,6 +148,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
       {entries.length === 0 ? (
         <div className="flex-1 overflow-y-auto pb-20" role="tree" aria-label="Workspaces">
           <p className="px-4 py-8 text-center text-xs text-muted">No workspaces yet</p>
+          <BackgroundWorkspaces />
         </div>
       ) : (
         <ThreadList entries={entries} open={open} query={query}>
@@ -217,6 +205,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
               </div>
             ))}
           </div>
+          <BackgroundWorkspaces />
         </ThreadList>
       )}
     </div>

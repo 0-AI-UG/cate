@@ -108,15 +108,7 @@ const twoNodes = () => canvasDocument([
 ])
 
 describe('CanvasNode', () => {
-  it('shows connection ports on the focused node', () => {
-    const store = open(twoNodes())
-    act(() => store.getState().focusNode('n1'))
-    render(store, ['n1'])
-    expect(container.querySelector('[data-panel-connection-handles-for="n1"]')).not.toBeNull()
-    expect(container.querySelector<HTMLElement>('[data-node-id="n1"]')!.dataset.activePanelId).toBe('p1')
-  })
-
-  it('hides the drag source and its ports while the ghost stands in', () => {
+  it('hides the drag source while the ghost stands in', () => {
     const store = open(twoNodes())
     act(() => store.getState().focusNode('n1'))
     render(store, ['n1'])
@@ -125,10 +117,9 @@ describe('CanvasNode', () => {
     expect(node.style.left).toBe('100px')
     expect(node.style.visibility).toBe('hidden')
     expect(node.querySelector('[data-panel-surface]')).not.toBeNull()
-    expect(container.querySelector('[data-panel-connection-handles-for="n1"]')).toBeNull()
     expect(container.querySelector('[data-resize-frame-for="n1"]')).toBeNull()
     act(() => drag.set({ dragging: false, sourceNodeId: null }))
-    expect(container.querySelector('[data-panel-connection-handles-for="n1"]')).not.toBeNull()
+    expect(container.querySelector('[data-resize-frame-for="n1"]')).not.toBeNull()
   })
 
   it('a tab bar press on a single node drags the node', () => {

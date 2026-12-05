@@ -38,7 +38,7 @@ async function start(): Promise<void> {
   const views = createMobileViews(bridge)
   const agents = createMobileAgents(client, bridge)
   const workspaceSettings = createMobileWorkspaceSettings(client)
-  const relations = createMobileRelations(client, workspaceSettings)
+  const relations = createMobileRelations(workspaceSettings)
   const availability = createMobileAvailability(client, workspaceSettings)
   const api = createCoreApi(client, {
     terminals: createMobileTerminals(client, bridge),

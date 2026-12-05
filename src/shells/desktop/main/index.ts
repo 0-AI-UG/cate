@@ -226,6 +226,9 @@ const partitions = createWebPartitions({
 const quit = createQuitController({
   warnBeforeQuit: () => settings().warnBeforeQuit,
   blockers: () => appIpc?.blockers() ?? [],
+  // Nobody answers a native dialog in e2e: quitting there leaves without asking.
+  stopping: async () => (IS_E2E ? [] : appIpc?.quitStopping() ?? []),
+  leave: async () => { await appIpc?.quitLeave() },
   parentWindow: () => registry.focused()?.win ?? registry.activeMain()?.win,
   beforeExit: async () => {
     device.flushSync()

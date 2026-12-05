@@ -7,7 +7,7 @@
 import type { ByteDuplex } from '@kernel/rpc/contract'
 import { createLogger } from '@kernel/log/contract'
 import type { Machine } from '@runtime/daemon/contract'
-import type { LocalRuntime } from '@runtime/daemon/desktop'
+import { attachLocalRuntime, listLocalRuntimes, type LocalRuntime } from '@runtime/daemon/desktop'
 import type { KnownRuntimes } from '@runtime/pairing/client'
 import type { KeyPair, MessagePortLike } from '@runtime/security/contract'
 import { createNetworkDialer, type SameNetworkDialer } from '@runtime/transports/client'
@@ -32,7 +32,9 @@ export interface ShellTransportDeps {
 }
 
 export interface ShellTransportHost {
-  dialLocal(root: string): Promise<ByteDuplex>
+  dialLocal(root: string, attachOnly?: boolean): Promise<ByteDuplex>
+  /** The workspaces running on this machine now. */
+  listLocal(): Promise<{ root: string }[]>
   dialMachine(machine: Machine, root: string): Promise<ByteDuplex>
   /** Starts the workspace's runtime ahead of the first dial (app launch). */
   prestartLocal(root: string): void
@@ -79,9 +81,11 @@ export function createShellTransportHost(deps: ShellTransportDeps): ShellTranspo
   }
 
   return {
-    async dialLocal(root) {
+    async dialLocal(root, attachOnly) {
+      if (attachOnly) return attachLocalRuntime(root)
       return (await startLocal(root)).duplex
     },
+    listLocal: () => listLocalRuntimes(),
     prestartLocal(root) {
       startLocal(root).then(
         (local) => local.duplex.close(),

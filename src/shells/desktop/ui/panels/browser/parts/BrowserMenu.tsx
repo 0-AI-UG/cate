@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Bookmark as BookmarkSimple, ChevronLeft as CaretLeft, History as ClockCounterClockwise, Minus, Plus, Settings as Gear, Key } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { POPOVER_SURFACE, useDismissableLayer, useMenuNumbers } from '../../../kernel/interaction'
+import { DropdownSelect, POPOVER_SURFACE, useDismissableLayer, useMenuNumbers } from '../../../kernel/interaction'
 import type { BrowserBookmark } from '@services/browser/contract'
 import type { BrowserViewport } from '@panels/browser/contract'
 import { BrowserFavicon } from './BrowserFavicon'
@@ -23,6 +23,13 @@ interface Props {
   onClose: () => void
   triggerRef: RefObject<HTMLElement | null>
 }
+
+const VIEWPORT_OPTIONS = [
+  { value: 'compact', label: 'Fit panel' },
+  { value: 'desktop', label: 'Desktop' },
+  { value: 'mobile', label: 'Mobile' },
+  { value: 'custom', label: 'Custom' },
+]
 
 export function BrowserMenu({
   bookmarks,
@@ -150,14 +157,14 @@ export function BrowserMenu({
           </button>
         </div>
       </div>
-      <label className="flex h-8 items-center gap-3 px-2 text-[13px] text-primary">
+      <div className="flex h-8 items-center gap-3 px-2 text-[13px] text-primary">
         <span className="flex-1">Viewport</span>
-        <select
-          aria-label="Viewport"
-          className="h-7 min-w-0 rounded-md border border-subtle bg-surface-2 px-1.5 text-xs text-primary"
+        <DropdownSelect
+          label="Viewport"
+          className="inline-flex h-7 min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface-2 px-2 text-left text-xs text-primary"
           value={viewport.preset}
-          onChange={(event) => {
-            const preset = event.target.value
+          options={VIEWPORT_OPTIONS}
+          onChange={(preset) => {
             if (preset === 'compact') onViewportChange({ preset: 'compact' })
             else if (preset === 'mobile' || preset === 'desktop') onViewportChange({ preset, ...BROWSER_VIEWPORT_PRESETS[preset] })
             else onViewportChange({
@@ -166,13 +173,8 @@ export function BrowserMenu({
               height: viewport.preset === 'compact' ? 800 : viewport.height,
             })
           }}
-        >
-          <option value="compact">Fit panel</option>
-          <option value="desktop">Desktop</option>
-          <option value="mobile">Mobile</option>
-          <option value="custom">Custom</option>
-        </select>
-      </label>
+        />
+      </div>
       {viewport.preset !== 'compact' && (
         <form
           className="flex items-end gap-1.5 px-2.5 py-1.5"

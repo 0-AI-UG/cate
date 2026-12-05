@@ -149,20 +149,22 @@ export function createPageControl(panel: PageControlPanel, deps: PageControlDeps
   }
 
   /** An agent's `login` (gated by `cliBrowserPasswordsEnabled`, like `signup`): the one saved
-   *  login for the page the driving client shows. The password goes to the
+   *  login for the document containing the sign-in field. The password goes to the
    *  page driver, never back to the caller. */
   const login = async (args: Record<string, unknown>, ctx: ApiSessionContext): Promise<unknown> => {
-    const { credential: _credential, ...rest } = args
-    const tabId = boundTab(rest.tabId).id
+    const { credential: _credential, loginToken: _loginToken, ...rest } = args
+    const { id: tabId, nav } = boundTab(rest.tabId)
     const call = pageCall(ctx)
     panel.showCursor({ kind: 'type', label: 'login' })
-    const { url } = await panel.surface('page.ready', { tabId, nav: panel.tab(tabId).nav }, call)
+    await panel.surface('page.ready', { tabId, nav }, call)
     still(tabId)
-    let host = ''
-    try { host = new URL(url).hostname } catch { /* no page */ }
-    if (!host) throw new RpcError('rejected', 'browser-login-no-saved-password: the tab shows no web page')
+    const target = await execute(tabId, 'resolveLogin', { ...rest, tabId }, false, call) as { origin?: string; token?: string } | undefined
+    still(tabId)
+    const origin = typeof target?.origin === 'string' ? credentialOrigin(target.origin) : null
+    if (!origin || typeof target?.token !== 'string') throw new RpcError('rejected', 'browser-login-target-changed')
+    const host = new URL(origin).hostname
     const passwords = await deps.passwords()
-    const saved = passwords.suggestions(url)
+    const saved = passwords.suggestions(origin)
     const names = saved.map((entry) => entry.username || '(no username)').join(', ')
     const matching = typeof rest.username === 'string' ? saved.filter((entry) => entry.username === rest.username) : saved
     if (!matching.length) {
@@ -174,11 +176,12 @@ export function createPageControl(panel: PageControlPanel, deps: PageControlDeps
       throw new RpcError('rejected', `browser-login-ambiguous: ${host} has several saved logins (${names}); pick one with --user <name>`)
     }
     const [chosen] = matching
-    const fill = passwords.forFill(chosen.id, url)
+    const fill = passwords.forFill(chosen.id, origin)
     if (!fill) throw new RpcError('rejected', `browser-login-no-saved-password: there is no saved password for ${host}`)
-    // The driver fills it only while the page still shows `origin`.
-    const credential = { username: fill.username, password: fill.password, origin: credentialOrigin(url)! }
-    return execute(tabId, 'login', { ...rest, tabId, credential }, false, call)
+    still(tabId)
+    if (panel.tab(tabId).nav !== nav) throw new RpcError('rejected', 'browser-login-target-changed')
+    const credential = { username: fill.username, password: fill.password, origin }
+    return execute(tabId, 'login', { tabId, loginToken: target.token, credential }, false, call)
   }
 
   /** An agent's `signup` (gated like `login`): a supplied or generated password filled

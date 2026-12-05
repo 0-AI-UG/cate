@@ -22,12 +22,12 @@ function docWith(onCanvas: boolean): WorkspaceDocument {
           },
         }
       : {},
-    relations: { r: { id: 'r', fromPanelId: 'a', toPanelId: 'b', kind: 'use', fromSide: 'right', label: ' feeds ' } },
+    relations: { r: { id: 'r', fromPanelId: 'a', toPanelId: 'b', fromSide: 'right' } },
   } as WorkspaceDocument
 }
 
 describe('relations as the app shows them', () => {
-  it('carries the curve the desktop draws, in canvas units, and its own label', () => {
+  it('carries the curve the desktop draws, in canvas units', () => {
     const [relation] = relationsOf(docWith(true))
     const curve = panelConnectionCurve(
       { origin: { x: 0, y: 0 }, size: { width: 400, height: 300 } },
@@ -35,7 +35,6 @@ describe('relations as the app shows them', () => {
       'right',
     )
     expect(relation.curve).toEqual({ canvasId: 'c', fromNodeId: 'n1', toNodeId: 'n2', ...curve })
-    expect(relation.custom).toBe('feeds')
   })
 
   it('has no curve when its panels share no canvas', () => {

@@ -1,55 +1,40 @@
-// Relation edits on a workspace's document mirror, the same for every client.
-// Relations are document data: each edit is one op proposed on the mirror.
-
 import type { Point } from '@workspace/canvas/contract'
-import type { DocBatch, DocChange, PanelRecord, RelationKind, RelationSide, WorkspaceDocument } from '@workspace/document/contract'
-import {
-  RELATION_CONTEXT_MODE_FIELD,
-  newRelationProblem,
-  type RelationContextMode,
-  type RelationRoleOf,
-} from '../contract'
+import type { DocBatch, DocChange, PanelRecord, RelationSide, WorkspaceDocument } from '@workspace/document/contract'
+import { RELATION_CONTEXT_MODE_FIELD, connectedPanelIds, newRelationProblem, type IsPlaceholderType, type RelationContextMode, type RelationRoleOf } from '../contract'
 
-/** The part of a document mirror the edits use (`documentStoreFor` fits). */
+/** The part of a document mirror the edits use (documentStoreFor fits). */
 export interface RelationDocument {
   getSnapshot(): WorkspaceDocument
   propose(change: DocChange | DocBatch): { ok: boolean }
 }
 
-/** Adds a relation, or re-points the existing one for the same pair. Returns
- *  its id, or null when the relation may not be made (`newRelationProblem`)
- *  or the op failed. */
+/** Connects the pair or updates the sides of an existing connection. */
 export function addRelation(
   store: RelationDocument,
   roleOf: RelationRoleOf,
   fromPanelId: string,
   toPanelId: string,
-  kind: RelationKind,
   fromSide?: RelationSide,
   toSide?: RelationSide,
+  isPlaceholder?: IsPlaceholderType,
 ): string | null {
   const doc = store.getSnapshot()
-  if (newRelationProblem(doc, roleOf, fromPanelId, toPanelId)) return null
-  const existing = Object.values(doc.relations).find((r) => r.fromPanelId === fromPanelId && r.toPanelId === toPanelId)
+  if (newRelationProblem(doc, roleOf, fromPanelId, toPanelId, isPlaceholder)) return null
+  const existing = Object.values(doc.relations).find((r) =>
+    (r.fromPanelId === fromPanelId && r.toPanelId === toPanelId)
+    || (r.fromPanelId === toPanelId && r.toPanelId === fromPanelId))
   if (existing) {
-    const result = store.propose({
-      kind: 'updateRelation',
-      id: existing.id,
-      patch: { kind, fromSide: fromSide ?? null, toSide: toSide ?? null },
-    })
-    return result.ok ? existing.id : null
+    if (!fromSide && !toSide) return existing.id
+    const reversed = existing.fromPanelId !== fromPanelId
+    const patch = {
+      fromSide: (reversed ? toSide : fromSide) ?? null,
+      toSide: (reversed ? fromSide : toSide) ?? null,
+    }
+    return store.propose({ kind: 'updateRelation', id: existing.id, patch }).ok ? existing.id : null
   }
   const id = globalThis.crypto.randomUUID()
-  const result = store.propose({
-    kind: 'addRelation',
-    relation: { id, fromPanelId, toPanelId, kind, ...(fromSide ? { fromSide } : {}), ...(toSide ? { toSide } : {}) },
-  })
-  return result.ok ? id : null
-}
-
-/** Sets the meaning; no label falls back to the kind's wording. */
-export function updateRelationMeaning(store: RelationDocument, relationId: string, kind: RelationKind, label?: string): boolean {
-  return store.propose({ kind: 'updateRelation', id: relationId, patch: { kind, label: label?.trim() || null } }).ok
+  const relation = { id, fromPanelId, toPanelId, ...(fromSide ? { fromSide } : {}), ...(toSide ? { toSide } : {}) }
+  return store.propose({ kind: 'addRelation', relation }).ok ? id : null
 }
 
 export function moveRelation(store: RelationDocument, relationId: string, waypoint: Point): void {
@@ -64,8 +49,7 @@ export function setRelationContextMode(store: RelationDocument, panelId: string,
   return store.propose({ kind: 'updatePanel', id: panelId, patch: { fields: { [RELATION_CONTEXT_MODE_FIELD]: mode } } }).ok
 }
 
-/** The panels `sourcePanelId` can connect to: every other panel a relation
- *  to may be made to (`newRelationProblem`). */
 export function relationTargets(doc: WorkspaceDocument, sourcePanelId: string, roleOf: RelationRoleOf): PanelRecord[] {
-  return Object.values(doc.panels).filter((panel) => !newRelationProblem(doc, roleOf, sourcePanelId, panel.id))
+  const connected = new Set(connectedPanelIds(sourcePanelId, Object.values(doc.relations)))
+  return Object.values(doc.panels).filter((panel) => !connected.has(panel.id) && !newRelationProblem(doc, roleOf, sourcePanelId, panel.id))
 }

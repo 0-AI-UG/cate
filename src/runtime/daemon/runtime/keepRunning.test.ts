@@ -3,6 +3,8 @@ import type { KeepRunningTrigger } from '../contract'
 import { createBusyRegistry } from './busy'
 import { createKeepRunning, IN_USE_MS, type KeepRunningClient } from './keepRunning'
 
+const device = { publicKey: 'd1' }
+
 function setup(triggers: KeepRunningTrigger[]) {
   const state = { agents: false, commands: false, clients: [] as KeepRunningClient[], now: 1_000_000 }
   const work = createBusyRegistry()
@@ -28,12 +30,15 @@ it('holds only for the work the triggers pick', () => {
 
 it('holds while a client is attentive and acted lately, whatever client it is', () => {
   const t = setup(['clients'])
-  t.state.clients = [{ attentive: true, lastActiveAt: t.state.now - IN_USE_MS }]
+  t.state.clients = [{ attentive: true, lastActiveAt: t.state.now - IN_USE_MS, device }]
   expect(t.held()).toBe(false)
-  t.state.clients = [{ attentive: false, lastActiveAt: t.state.now }]
+  t.state.clients = [{ attentive: false, lastActiveAt: t.state.now, device }]
   expect(t.held()).toBe(false)
-  t.state.clients = [{ attentive: true, lastActiveAt: t.state.now - IN_USE_MS + 1 }]
+  t.state.clients = [{ attentive: true, lastActiveAt: t.state.now - IN_USE_MS + 1, device }]
   expect(t.held()).toBe(true)
+  // As it would be once that device left.
+  expect(t.held('d1')).toBe(false)
+  expect(t.held('d2')).toBe(true)
   expect(setup([]).held()).toBe(false)
 })
 
@@ -42,6 +47,6 @@ it('always holds with `always`, never with no trigger', () => {
   const none = setup([])
   none.state.agents = true
   none.state.commands = true
-  none.state.clients = [{ attentive: true, lastActiveAt: none.state.now }]
+  none.state.clients = [{ attentive: true, lastActiveAt: none.state.now, device }]
   expect(none.held()).toBe(false)
 })

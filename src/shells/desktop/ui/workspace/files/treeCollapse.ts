@@ -8,7 +8,7 @@
 // =============================================================================
 
 import { create } from 'zustand'
-import { setUiState, subscribeUiState, uiState } from '../../app/state/uiState'
+import { setUiState, subscribeUiState, uiState } from '../../kernel/state'
 
 /** Keys are workspace-scoped so two workspaces can't share a canvas/agent row. */
 export const canvasKey = (workspaceId: string, canvasId: string): string =>

@@ -5,7 +5,7 @@
 // =============================================================================
 
 import React, { cloneElement, isValidElement, useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { FloatingLayer } from './Popover'
 import type { ActionId } from '@kernel/interaction/contract'
 import { shortcutDisplay } from '@kernel/interaction'
 import { useResolvedShortcuts } from '../shortcuts/hooks'
@@ -119,12 +119,13 @@ export const Tooltip: React.FC<TooltipProps> = ({ label, content, action, placem
     <>
       {child}
       {anchor && !suppressed &&
-        createPortal(
-          <div
+        (
+          <FloatingLayer
+            zIndex={100}
             ref={tooltipRef}
             id={tooltipId}
             role="tooltip"
-            className={`fixed z-[100] pointer-events-none px-1.5 py-0.5 border border-subtle text-[11px] text-primary whitespace-normal shadow-lg ${content ? 'rounded-lg bg-surface-1' : 'rounded bg-surface-1'}`}
+            className={`pointer-events-none px-1.5 py-0.5 border border-subtle text-[11px] text-primary whitespace-normal shadow-lg ${content ? 'rounded-lg bg-surface-1' : 'rounded bg-surface-1'}`}
             style={{
               visibility: 'hidden',
               width: 'max-content',
@@ -133,8 +134,7 @@ export const Tooltip: React.FC<TooltipProps> = ({ label, content, action, placem
             }}
           >
             {content ?? text}
-          </div>,
-          document.body,
+          </FloatingLayer>
         )}
     </>
   )

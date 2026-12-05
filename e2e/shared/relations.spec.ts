@@ -9,9 +9,9 @@ import type { CanvasE2EHooks } from '../../src/shells/desktop/ui/app/e2e/e2eHarn
 
 /** Drags `nodeId`'s right connection handle `dx` px to the right and drops it on empty canvas. */
 async function dragHandleToEmpty(page: Page, nodeId: string, dx: number): Promise<void> {
-  // Handles show on the focused node, in a layer beside it.
+  // The focused node has a connect grip in its tab bar.
   await page.locator(`[data-node-id="${nodeId}"] [data-tab-panel-id]`).first().click()
-  const handle = page.locator(`[data-panel-connection-handles-for="${nodeId}"] [data-panel-connection-handle="right"]`)
+  const handle = page.locator(`[data-node-id="${nodeId}"] [data-panel-connection-handle]`)
   await expect(handle).toBeVisible({ timeout: 10_000 })
   const box = (await handle.boundingBox())!
   const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
@@ -51,7 +51,7 @@ describeShared('relations', (pair) => {
   async function linkNewTerminal(c: SharedClient, source: { panelId: string; nodeId: string }): Promise<string> {
     const known = new Set(Object.keys((await doc(c))!.panels))
     await dragHandleToEmpty(c.page, source.nodeId, 260)
-    const menuItem = c.page.getByRole('menu', { name: 'New linked panel' }).getByRole('menuitem', { name: /Terminal/ }).first()
+    const menuItem = c.page.getByRole('group', { name: 'Open a surface' }).getByRole('button', { name: /Terminal/ }).first()
     await expect(menuItem).toBeVisible({ timeout: 10_000 })
     await menuItem.click()
     await expect.poll(() => newTerminal(c, known), { timeout: 15_000 }).toBeTruthy()

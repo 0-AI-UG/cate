@@ -23,9 +23,12 @@ export {
 export {
   registerTabMenuItems,
   tabMenuContributions,
-  registerPanelChromeOverlay,
-  panelChromeOverlays,
+  registerTabAccessory,
+  tabAccessories,
+  registerTabBarStatus,
+  tabBarStatuses,
   type TabMenuContext,
   type TabMenuContribution,
-  type PanelChromeOverlay,
+  type TabAccessory,
+  type TabBarStatus,
 } from './decorations'

@@ -2,9 +2,8 @@
 // progress and restarts into a staged update. Only with a desktop port.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { Check, CircleAlert, Download, RefreshCw, RotateCw, X } from 'lucide-react'
-import { Spinner, Tooltip } from '../../kernel/interaction'
+import { FloatingLayer, Spinner, Tooltip } from '../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { useWhatsNewPending } from './WhatsNew'
 import { useDesktopPort, type DesktopPort, type UpdateStatus } from '../desktop'
@@ -122,12 +121,12 @@ function UpdateButtonWith({ port, className }: { port: DesktopPort; className: s
         {downloading && <span className="absolute bottom-0 left-0 h-0.5 rounded-full bg-focus-blue" style={{ width: `${status.percent ?? 0}%` }} />}
       </button>
     </Tooltip>
-    {feedback && createPortal(
-      <div ref={feedbackRef} role={failed ? 'alert' : 'status'} className="fixed z-[100004] flex w-max items-start gap-2 max-w-[min(320px,calc(100vw-16px))] rounded-lg border border-white/[0.08] bg-surface-1 p-3 text-xs text-primary shadow-lg"
+    {feedback && (
+      <FloatingLayer ref={feedbackRef} role={failed ? 'alert' : 'status'} className="flex w-max items-start gap-2 max-w-[min(320px,calc(100vw-16px))] rounded-lg border border-white/[0.08] bg-surface-1 p-3 text-xs text-primary shadow-lg"
         style={{ visibility: 'hidden' }}>
         <span className="min-w-0 break-words">{feedback}</span>
         <button type="button" aria-label="Dismiss update message" onClick={() => setFeedback(null)} className="shrink-0 text-muted hover:text-primary"><X size={14} /></button>
-      </div>, document.body,
+      </FloatingLayer>
     )}
   </>
 }

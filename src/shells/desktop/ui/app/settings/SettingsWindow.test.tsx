@@ -54,10 +54,10 @@ describe('settings page registry', () => {
     expect(visiblePages(pages, 'w').map((p) => p.id)).toEqual(['appearance', 'runtime', 'canvas'])
   })
 
-  it('orders device pages before workspace pages', () => {
+  it('orders workspace pages before device pages', () => {
     stops.push(registerSettingsPage(page({ id: 'runtime', title: 'Runtime', scope: 'workspace', order: 1 })))
     stops.push(registerSettingsPage(page({ id: 'shortcuts', title: 'Shortcuts', order: 99 })))
-    expect(settingsPages().map((p) => p.id)).toEqual(['shortcuts', 'runtime'])
+    expect(settingsPages().map((p) => p.id)).toEqual(['runtime', 'shortcuts'])
   })
 
   it('resolves a section by id or title, falling back to the first page', () => {

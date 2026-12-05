@@ -165,7 +165,7 @@ it('isolates backend identities by session and tolerates detached frames', async
     { backendNodeId: 1, frameId: 'main', sessionId: undefined }, { backendNodeId: 2, frameId: 'main', sessionId: undefined },
     { backendNodeId: 1, frameId: 'child', sessionId: 'oopif' },
   ])
-  expect(send).toHaveBeenCalledWith('Accessibility.getFullAXTree', {}, 'oopif')
+  expect(send).toHaveBeenCalledWith('Accessibility.getFullAXTree', { frameId: 'child' }, 'oopif')
 })
 
 it('prints each frame under its iframe, an out-of-process one included', async () => {

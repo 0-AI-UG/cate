@@ -6,16 +6,30 @@ struct CoreState: Decodable, Equatable {
     /// This client's id, as browser sessions name it.
     var clientId = ""
     var workspaces: [WorkspaceState] = []
+    /// Paired workspaces closed on this phone, newest first; opening one
+    /// brings it back.
+    var closed: [ClosedWorkspace] = []
     /// A workspace that must be trusted before it runs anything; nil when
     /// nothing asks.
     var trustPrompt: TrustPrompt?
-    /// This device's library of custom relation labels.
-    var savedRelationLabels: [String] = []
     /// Where a tapped web link opens on this device: `ask`, `cate` or
     /// `external`.
     var linkOpenTarget = "ask"
     /// A tapped web link waiting for where it opens; nil when nothing asks.
     var linkPrompt: LinkPrompt?
+}
+
+/// A workspace closed on this phone (`closed`).
+struct ClosedWorkspace: Decodable, Equatable, Hashable, Identifiable {
+    let id: String
+    let name: String
+}
+
+/// What to ask before closing a workspace stops running work
+/// (`workspaces.closeWarning`), worded by the core as every client words it.
+struct CloseWarning: Decodable, Equatable {
+    let message: String
+    let detail: String
 }
 
 /// Where a tapped web link opens (`linkPrompt`).
@@ -229,6 +243,7 @@ struct Panel: Decodable, Equatable, Identifiable, Hashable {
     let onCanvas: String?
     /// Canvas panels: the canvas they show.
     let canvas: CanvasModel?
+    let relatable: Bool
     /// It takes prompts (a terminal): its relations go with them as
     /// context.
     let execution: Bool
@@ -249,7 +264,7 @@ struct Worktree: Decodable, Equatable, Hashable, Identifiable {
     let id: String
     /// Its label, else its folder's name; the main checkout is `main`.
     let label: String
-    /// A theme palette key: `green`, `brightCyan`, ...
+    /// A theme palette key or a custom hex color.
     let color: String
     let isPrimary: Bool
 }
@@ -259,20 +274,7 @@ struct Relation: Decodable, Equatable, Hashable, Identifiable {
     let id: String
     let fromPanelId: String
     let toPanelId: String
-    /// `use`, `context`, `verify` or `trigger`.
-    let kind: String
-    /// Its flow, which picks its color; nil when no prompt-taking panel
-    /// reaches it.
-    let flow: Int?
-    /// Its words for its pair: "Reference", "Send findings to".
-    let label: String
-    /// Its own label, standing in for its kind's words; nil without.
-    let custom: String?
-    /// How it is drawn on the canvas both its panels sit on; nil when they
-    /// are on none together.
     let curve: RelationCurve?
-    /// The meanings it can take, the recommended one first.
-    let options: [RelationOption]
 }
 
 /// A relation's curve (`MobileRelationCurve`), exactly as the desktop draws
@@ -301,14 +303,6 @@ struct CanvasPoint: Decodable, Equatable, Hashable {
     var point: CGPoint { CGPoint(x: x, y: y) }
 }
 
-/// A meaning a new relation can take (`MobileRelationOption`), the
-/// recommended one first.
-struct RelationOption: Decodable, Hashable, Identifiable {
-    let kind: String
-    let label: String
-    let description: String
-    var id: String { kind }
-}
 
 struct CanvasModel: Decodable, Equatable, Hashable {
     struct Node: Decodable, Equatable, Hashable, Identifiable {

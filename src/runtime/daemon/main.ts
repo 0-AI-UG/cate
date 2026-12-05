@@ -19,7 +19,7 @@ import { canonicalRoot, cateHome, ensureLocalEndpoint, workspaceDataDir } from '
 import { ensureDataDir } from '@runtime/data/runtime'
 import { dialLocal, dialLocalRetrying } from '@runtime/transports/node'
 import type { ByteDuplex } from '@kernel/rpc/contract'
-import { BRIDGE_READY, installDirFromExecPath, installLayout, parseDaemonArgv, RUNTIME_BUILD, RUNTIME_RELEASE, START_LOCAL_BUDGET_MS, type ServeArgs } from './contract'
+import { BRIDGE_READY, installDirFromExecPath, installLayout, parseDaemonArgv, RUNTIME_BUILD, RUNTIME_RELEASE, RUNTIME_VERSION, START_LOCAL_BUDGET_MS, type ServeArgs } from './contract'
 import { prepareDaemonProcess, serveWorkspace } from './entry'
 import { pruneRuntimeInstalls, releaseRuntimeInUse, spawnDetachedDaemon } from './node'
 
@@ -89,6 +89,7 @@ async function serve(args: ServeArgs): Promise<number> {
   // (they are in the rotated daemon.log).
   const file = createFileSink({ file: path.join(dataDir, 'logs', 'daemon.log') })
   installLogSink(process.stdout.isTTY ? combineSinks(file, createConsoleSink('warn')) : file)
+  log.info('starting runtime %s for %s (pid %d)', RUNTIME_BUILD || RUNTIME_VERSION, root, process.pid)
 
   // The login shell environment is captured once the socket is bound, so a
   // slow shell profile does not hold up the client's start.
@@ -110,16 +111,19 @@ async function serve(args: ServeArgs): Promise<number> {
       .then((removed) => { if (removed.length) log.info('removed unused runtime installs: %s', removed.join(', ')) })
       .catch((err: Error) => log.warn('pruning runtime installs: %s', err.message))
   }
-  const onSignal = () => void daemon.stop({ kind: 'signal' })
+  const onSignal = (signal: NodeJS.Signals) => {
+    log.warn('runtime pid %d received %s', process.pid, signal)
+    void daemon.stop({ kind: 'signal' })
+  }
   process.once('SIGTERM', onSignal)
   process.once('SIGINT', onSignal)
   // A stray rejection must not end every terminal and agent of the
   // workspace. A thrown error leaves the process in an unknown state: stop
   // as on a signal (state files first), then exit.
-  process.on('unhandledRejection', (reason) => log.error('unhandledRejection: %O', reason))
+  process.on('unhandledRejection', (reason) => log.error('unhandledRejection in runtime pid %d: %O', process.pid, reason))
   let crashed = false
-  process.on('uncaughtException', (error) => {
-    log.error('uncaughtException: %O', error)
+  process.on('uncaughtException', (error, origin) => {
+    log.error('uncaughtException in runtime pid %d (origin %s): %O', process.pid, origin, error)
     crashed = true
     void daemon.stop({ kind: 'signal' })
   })
@@ -136,7 +140,9 @@ async function serve(args: ServeArgs): Promise<number> {
     })
     log.info('restarting into %s', reason.version)
   }
-  return crashed ? 1 : 0
+  const code = crashed ? 1 : 0
+  log.info('runtime pid %d exiting with code %d (shutdown reason: %s)', process.pid, code, crashed ? 'uncaughtException' : reason.kind)
+  return code
 }
 
 async function main(): Promise<void> {
@@ -154,7 +160,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  log.error('daemon failed: %s', err)
+  log.error('daemon pid %d failed: %O', process.pid, err)
   process.stderr.write(`cate runtime: ${err instanceof Error ? err.stack ?? err.message : String(err)}\n`)
   process.exit(1)
 })

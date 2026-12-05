@@ -16,6 +16,8 @@ export {
   keepsMounted,
   creatableDefinitions,
   panelTypeOpening,
+  agentHostType,
+  hostsAgent,
   MIN_PANE_SIZE,
 } from './definitions'
 export {
@@ -41,6 +43,7 @@ export {
   canRunAction,
   runAction,
   availableActions,
+  actionDetail,
   subscribeActions,
   actionsVersion,
   requestPanelRename,

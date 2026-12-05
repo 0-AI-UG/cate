@@ -4,8 +4,7 @@
 // overlaps it.
 
 import React, { useEffect, useLayoutEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { anchorScale } from './Popover'
+import { FloatingLayer, anchorScale } from './Popover'
 
 /** Length of the slide (kept in step with `.cate-slide-*` in globals.css). */
 const SLIDE_MS = 200
@@ -45,9 +44,9 @@ export function AttachedFlyout({ bar, open, children, onMouseEnter, onMouseLeave
   }, [open, bar])
 
   if (!mounted || !box) return null
-  return createPortal(
-    <div
-      className="fixed z-[1000]"
+  return (
+    <FloatingLayer
+      zIndex={1000}
       style={{
         left: box.left, bottom: box.bottom, width: box.width,
         // Clips only the bottom, so the shadow above and beside still shows. It
@@ -68,7 +67,6 @@ export function AttachedFlyout({ bar, open, children, onMouseEnter, onMouseLeave
         {/* The bar's shade falling on the card where it emerges. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2" style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.2), transparent)' }} />
       </div>
-    </div>,
-    document.body,
+    </FloatingLayer>
   )
 }

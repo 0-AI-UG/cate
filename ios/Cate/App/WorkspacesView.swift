@@ -9,13 +9,13 @@ struct WorkspacesView: View {
     @Environment(CoreHost.self) private var core
     @Environment(Notifier.self) private var notifier
     let join: () -> Void
-    @State private var disconnecting: String?
+    @State private var closing: String?
 
     var body: some View {
         Group {
-            if core.workspaces.isEmpty && !core.ready {
+            if core.workspaces.isEmpty && core.closed.isEmpty && !core.ready {
                 ProgressView()
-            } else if core.workspaces.isEmpty {
+            } else if core.workspaces.isEmpty && core.closed.isEmpty {
                 ContentUnavailableView {
                     Label("No workspaces", systemImage: "desktopcomputer")
                 } description: {
@@ -35,8 +35,16 @@ struct WorkspacesView: View {
                         }
                         .swipeActions {
                             Button("Forget", role: .destructive) { Task { await core.forget(workspace.id) } }
-                            if workspace.connection.kind != .closed {
-                                Button("Disconnect") { disconnecting = workspace.id }
+                            Button("Close") { closing = workspace.id }
+                        }
+                    }
+                    if !core.closed.isEmpty {
+                        Section("Closed") {
+                            ForEach(core.closed) { workspace in
+                                Button(workspace.name) { Task { await core.open(workspace.id) } }
+                                    .swipeActions {
+                                        Button("Forget", role: .destructive) { Task { await core.forget(workspace.id) } }
+                                    }
                             }
                         }
                     }
@@ -45,7 +53,7 @@ struct WorkspacesView: View {
             }
         }
         .navigationTitle("Cate")
-        .disconnectDialog($disconnecting)
+        .closeDialog($closing)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 NavigationLink(value: DeviceSettingsRoute()) {
@@ -86,15 +94,6 @@ struct DeviceSettingsView: View {
                 } label: {
                     Label("Open links", systemImage: "link")
                 }
-                NavigationLink {
-                    SavedRelationLabels()
-                } label: {
-                    LabeledContent {
-                        Text("\(core.savedRelationLabels.count)")
-                    } label: {
-                        Label("Saved connections", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                    }
-                }
             }
             Section("About Cate") {
                 Link("Privacy Policy", destination: URL(string: "https://cate.cero-ai.com/mobile/privacy")!)
@@ -105,69 +104,42 @@ struct DeviceSettingsView: View {
     }
 }
 
-/// This device's saved connection labels: renamed with a tap, removed with a
-/// swipe. Connections keep the labels they have.
-private struct SavedRelationLabels: View {
-    @Environment(CoreHost.self) private var core
-    @State private var renaming: String?
-    @State private var draft = ""
-
-    var body: some View {
-        List {
-            ForEach(core.savedRelationLabels, id: \.self) { label in
-                Button(label) {
-                    draft = label
-                    renaming = label
-                }
-                .foregroundStyle(.primary)
-            }
-            .onDelete { offsets in
-                for label in offsets.map({ core.savedRelationLabels[$0] }) {
-                    Task { await core.call("relations.forgetLabel", ["label": label]) }
-                }
-            }
-        }
-        .overlay {
-            if core.savedRelationLabels.isEmpty {
-                ContentUnavailableView("No saved connections", systemImage: "point.topleft.down.to.point.bottomright.curvepath", description: Text("Give a connection words of its own with Custom… in its menu."))
-            }
-        }
-        .navigationTitle("Saved Connections")
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { label in
-            TextField("Label", text: $draft)
-            Button("Save") {
-                Task { await core.call("relations.renameLabel", ["label": label, "to": draft]) }
-            }
-            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Cancel", role: .cancel) {}
-        }
-    }
-}
-
 extension View {
-    /// Asks whether to also stop the workspace's runtime when disconnecting.
-    /// A runtime with network access on keeps running without clients.
-    func disconnectDialog(_ workspaceId: Binding<String?>) -> some View {
-        modifier(DisconnectDialog(workspaceId: workspaceId))
+    /// Closes the workspace `workspaceId` names, asking first, in the core's
+    /// words, when that stops running work (as every client closes one).
+    func closeDialog(_ workspaceId: Binding<String?>) -> some View {
+        modifier(CloseDialog(workspaceId: workspaceId))
     }
 }
 
-private struct DisconnectDialog: ViewModifier {
+private struct CloseDialog: ViewModifier {
     @Environment(CoreHost.self) private var core
     @Binding var workspaceId: String?
+    @State private var warning: (id: String, warning: CloseWarning)?
 
     func body(content: Content) -> some View {
-        content.alert(
-            "Disconnect",
-            isPresented: Binding(get: { workspaceId != nil }, set: { if !$0 { workspaceId = nil } }),
-            presenting: workspaceId
-        ) { id in
-            Button("Disconnect") { Task { await core.close(id) } }
-            Button("Disconnect and Stop Runtime", role: .destructive) { Task { await core.stop(id) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The runtime keeps running for other devices. Stopping it ends every terminal and agent of this workspace for everyone.")
-        }
+        content
+            .onChange(of: workspaceId) { _, id in
+                guard let id else { return }
+                Task {
+                    if let found = await core.closeWarning(id) {
+                        warning = (id, found)
+                    } else {
+                        await core.close(id)
+                    }
+                    workspaceId = nil
+                }
+            }
+            .alert(
+                warning?.warning.message ?? "",
+                isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
+                presenting: warning
+            ) { pending in
+                Button("Stop and Close", role: .destructive) { Task { await core.close(pending.id) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text(pending.warning.detail)
+            }
     }
 }
 

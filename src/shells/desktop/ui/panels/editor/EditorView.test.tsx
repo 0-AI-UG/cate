@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   diffs: [] as any[],
   explorerOpen: null as null | ((paths: string[], mode?: 'dock' | 'canvas', reveal?: { line: number; column?: number }) => void),
   openFiles: null as any,
+  openFileFrom: null as any,
   fileWebUrl: vi.fn(),
   propose: vi.fn(),
   openDropped: vi.fn(),
@@ -94,12 +95,11 @@ vi.mock('../../workspace/files', () => ({
   SearchView: () => <div>Search</div>,
   panelSearchStore: () => ({}),
   releasePanelSearchStore: () => {},
-  useFileViewsHost: () => ({ openFiles: h.openFiles, openMatch: () => {}, openTerminal: () => {} }),
+  useFileViewsHost: () => ({ openFiles: h.openFiles, openFileFrom: h.openFileFrom, openMatch: () => {}, openTerminal: () => {} }),
 }))
 vi.mock('../../workspace/repository', () => ({
   useRepositoryUi: () => ({ root: '/work' }),
   useWorktrees: () => [{ id: 'main', path: '/work' }, { id: 'wt-2', path: '/work/.cate/worktrees/two' }],
-  WorktreeSelector: (props: any) => <button aria-label="Worktree" data-value={props.value} onClick={() => props.onChange('wt-2')} />,
 }))
 vi.mock('./FilePreview', () => ({ default: () => <div data-testid="file-preview" /> }))
 
@@ -158,6 +158,7 @@ beforeEach(() => {
   h.bindings = []
   h.diffs = []
   h.openFiles = vi.fn()
+  h.openFileFrom = vi.fn().mockResolvedValue(true)
   h.propose.mockReset()
   h.resetClientState()
   h.openDropped.mockReset()
@@ -324,30 +325,22 @@ describe('EditorView', () => {
     expect(h.propose).not.toHaveBeenCalled()
   })
 
-  it('switches the worktree, asking about unsaved edits first', async () => {
-    const ui = installMockClientUi({ confirmUnsavedChanges: vi.fn(async () => 'discard' as const) })
-    await show(snapshotOf({ dirty: true }))
-    expect(button('Worktree').dataset.value).toBe('main')
-    await act(async () => button('Worktree').click())
-    expect(ui.confirmUnsavedChanges).toHaveBeenCalled()
-    expect(sent).toEqual([{ kind: 'switchWorktree', worktreeId: 'wt-2', discard: true }])
-  })
-
-  it('carries a draft to another worktree without asking', async () => {
-    const ui = installMockClientUi()
-    await show(snapshotOf({ filePath: `${ROOT}/.cate/drafts/d.md`, draft: true, dirty: true }))
-    await act(async () => button('Worktree').click())
-    expect(ui.confirmUnsavedChanges).not.toHaveBeenCalled()
-    expect(sent).toEqual([{ kind: 'switchWorktree', worktreeId: 'wt-2', discard: true }])
-  })
-
   it('confirms unsaved edits before opening another file from the explorer', async () => {
     const ui = installMockClientUi({ confirmUnsavedChanges: vi.fn(async () => 'discard' as const) })
     await show(snapshotOf({ dirty: true }))
     await act(async () => h.explorerOpen!([`${ROOT}/b.ts`, `${ROOT}/c.ts`], 'dock', { line: 4 }))
     expect(ui.confirmUnsavedChanges).toHaveBeenCalledWith({ fileName: 'a.ts', filePath: `${ROOT}/a.ts` })
-    expect(h.openFiles).toHaveBeenCalledWith('ws', [`${ROOT}/c.ts`], 'dock')
+    expect(h.openFileFrom).toHaveBeenCalledWith('ws', `${ROOT}/c.ts`, 'p1')
     expect(sent).toEqual([{ kind: 'openFile', path: `${ROOT}/b.ts`, line: 4, discard: true }])
+  })
+
+  it('places the other selected files from this panel and stops at a cancelled placement', async () => {
+    h.openFileFrom.mockResolvedValueOnce(false)
+    await show(snapshotOf())
+    await act(async () => h.explorerOpen!([`${ROOT}/b.ts`, `${ROOT}/c.ts`, `${ROOT}/d.ts`], 'dock'))
+    expect(h.openFileFrom.mock.calls).toEqual([['ws', `${ROOT}/c.ts`, 'p1']])
+    expect(h.openFiles).not.toHaveBeenCalled()
+    expect(sent).toEqual([{ kind: 'openFile', path: `${ROOT}/b.ts` }])
   })
 
   it('does nothing when the person cancels leaving unsaved edits', async () => {

@@ -3,10 +3,11 @@
 
 import { registerBuiltinActions } from './actions/builtin'
 import { registerCanvasActions } from './actions/canvas'
+import { registerWorkspaceActions } from './actions/workspace'
 import { installNavigationHooks } from './navigation'
 import { registerDefaultSettingsPages } from './settings/defaultPages'
 
 export function startClientUi(): () => void {
-  const stops = [registerBuiltinActions(), registerCanvasActions(), registerDefaultSettingsPages(), installNavigationHooks()]
+  const stops = [registerBuiltinActions(), registerCanvasActions(), registerWorkspaceActions(), registerDefaultSettingsPages(), installNavigationHooks()]
   return () => { for (const stop of stops.splice(0)) stop() }
 }

@@ -69,9 +69,9 @@ export function RepositoryOverview({ tab, onTabChange, header, onOpenPullRequest
   const remote = remotes.find(r => r.name === remoteName) ?? remotes.find(r => r.name === 'origin') ?? remotes[0]
   const url = remote && githubRepositoryUrl(remote.fetchUrl)
   const openLink = (suffix = '') => { if (url) clientUi().openExternal(url + suffix) }
-  return <section aria-label="Repository" className="absolute inset-0 z-40 flex min-h-0 flex-col overflow-hidden bg-canvas-bg text-primary">
+  return <section aria-label="Repository" className="absolute inset-0 flex min-h-0 flex-col overflow-hidden text-primary">
     {header(<IconButton label="GitHub settings" onClick={() => clientUi().openSettings('github')}><Settings2 size={15} /></IconButton>)}
-    <div className="mx-auto flex min-h-0 w-full max-w-[1280px] flex-1 flex-col px-6 pt-3">
+    <div className="flex min-h-0 w-full flex-1 flex-col px-5 pt-2">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-[1_1_280px]">
           {repositories.length > 1 ? <DropdownSelect label="Local repository" value={root} onChange={setSelected} matchTriggerWidth

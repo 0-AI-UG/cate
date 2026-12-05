@@ -8,13 +8,12 @@
 // only while the menu is open.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
 import { Plus, Check, X, GitPullRequest } from 'lucide-react'
 import { Ellipsis as DotsThree, TriangleAlert as Warning } from 'lucide-react'
 import { Split as ArrowsSplit } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import { errorMessage } from '@kernel/interaction'
-import { Icon, Spinner, Tooltip, anchorScale, useDismissableLayer } from '../../kernel/interaction'
+import { FloatingLayer, Icon, Spinner, Tooltip, anchorScale, useDismissableLayer } from '../../kernel/interaction'
 import type { JoinedWorktree, PrStatusResult } from '@workspace/repository/contract'
 import type { WorktreeLaunchType } from '@workspace/repository/client'
 import { AttachedFlyout, useHoverIntent } from '../../kernel/interaction'
@@ -108,11 +107,10 @@ export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({
         {renderTrigger({ ref: btnRef, onClick: show, active, icon: <ArrowsSplit size={16} /> })}
       </span>
       {menuSide === 'right'
-        ? open && pos && createPortal(
-          <div onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>
+        ? open && pos && (
+          <FloatingLayer zIndex={1000} onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>
             <WorktreeMenuPopover pos={pos} triggerRef={btnRef} canvasPanelId={canvasPanelId} onClose={close} />
-          </div>,
-          document.body,
+          </FloatingLayer>
         )
         : (
           <AttachedFlyout bar={bar} open={open} onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>

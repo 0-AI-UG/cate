@@ -65,6 +65,7 @@ export const DESKTOP_CHANNELS = {
   dragEnded: 'cate-desktop:drag:ended',
 
   dialLocal: 'cate-desktop:transport:dial-local',
+  listLocal: 'cate-desktop:transport:list-local',
   dialMachine: 'cate-desktop:transport:dial-machine',
   dialNetwork: 'cate-desktop:transport:dial-network',
   dialLoopbackTcp: 'cate-desktop:transport:dial-loopback-tcp',
@@ -91,6 +92,11 @@ export const DESKTOP_CHANNELS = {
   webglRelease: 'cate-desktop:webgl:release',
 
   quitBlockers: 'cate-desktop:lifecycle:quit-blockers',
+  /** Main asks a window what quitting would stop; it answers on `quitReply`. */
+  quitPrepare: 'cate-desktop:lifecycle:quit-prepare',
+  /** Main tells a window to leave its workspaces; it answers on `quitReply`. */
+  quitLeave: 'cate-desktop:lifecycle:quit-leave',
+  quitReply: 'cate-desktop:lifecycle:quit-reply',
   openPath: 'cate-desktop:lifecycle:open-path',
   openUrl: 'cate-desktop:lifecycle:open-url',
   openRequestsReady: 'cate-desktop:lifecycle:open-requests-ready',

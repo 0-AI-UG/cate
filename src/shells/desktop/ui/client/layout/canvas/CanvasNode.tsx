@@ -3,20 +3,18 @@
 // layer renders. Moving the whole node or detaching a tab goes through the
 // drag layer.
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Lock, LockOpen, X } from 'lucide-react'
 import { Tooltip, actionAccelerator } from '../../../kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
 import { dockPanels, placementOf, stackOfPanel, findStack, type NodeId, type PanelId } from '@workspace/document/contract'
-import { panelCheckout } from '@workspace/repository/contract'
-import { PanelRelationHandle, connectPanelToExisting, relatable } from '../../../workspace/relations'
+import { connectPanelToExisting, relatable } from '../../../workspace/relations'
 import { canvasDrag, canvasHost, panelMinimumSize } from './ports'
 import { useWorkspaceSetting } from './settingsHooks'
 import { activeNodePanelId, type ViewNode } from './store'
 import { isGroupDragMember, isSelected as isNodeSelected } from './selection'
-import { panelCheckoutHooks } from '@client/host'
 import { useCanvasTopOverlayTarget, useCanvasView, useCanvasViewStore } from './context'
 import { useIsDragging, useIsDragSource } from './dragState'
 import { isFileDrag } from '../drag'
@@ -26,7 +24,7 @@ import { NodeResizeOverlay } from './NodeResizeOverlay'
 import { canvasSlots } from './slots'
 import { useCanvasUi } from './uiState'
 import { showContextMenu } from './contextMenu'
-import { useWorktreeColor } from '../../../workspace/repository'
+import { usePanelWorktrees, useWorktreeColor } from '../../../workspace/repository'
 import type { ResizeEdge } from './parts/resizeEdge'
 
 const GRAB_STRIP_HEIGHT = 22
@@ -36,8 +34,9 @@ const NODE_STYLES_MARKER = '/* cate-canvas-node */'
 const NODE_STYLES = `${NODE_STYLES_MARKER}
 /* The tab bar's bottom border matches the active tab so it reads as one surface. */
 [data-node-id] .dock-tab-bar { border-bottom-color: var(--surface-3) !important; }
-/* Tab bar actions are noise on an unfocused node. */
-[data-node-id][data-node-active="false"] .dock-tab-bar button,
+/* Tab bar actions are noise on an unfocused node; status that reports state
+   (data-tab-bar-state) stays. */
+[data-node-id][data-node-active="false"] .dock-tab-bar button:not([data-tab-bar-state]),
 [data-node-id][data-node-active="false"] .dock-tab-bar .group > span:last-child {
   opacity: 0 !important;
   pointer-events: none !important;
@@ -146,12 +145,8 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
 
   // --- Worktree identity follows the visible tab --------------------------------
   // Only with 2+ worktrees, so single-branch work shows no tint.
-  const worktreeMap = useDocument(workspaceId, (d) => d.worktrees)
-  const readyWorktrees = useMemo(() => Object.values(worktreeMap).filter((w) => w.status === 'ready'), [worktreeMap])
-  const activeWorktree = useMemo(() => {
-    if (readyWorktrees.length < 2) return undefined
-    return panelCheckout(activePanel, readyWorktrees, panelCheckoutHooks)
-  }, [readyWorktrees, activePanel])
+  const { worktreeOf } = usePanelWorktrees(workspaceId)
+  const activeWorktree = worktreeOf(activePanel)
   const activeWorktreeId = activeWorktree?.id ?? null
   const worktreeTint = useWorktreeColor(activeWorktree?.color)
   const hoveredWorktreeId = useCanvasUi((s) => s.hoveredWorktreeId)
@@ -526,23 +521,6 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
           </div>
         </div>
       </div>
-
-      {!isWholeNodeDragSource && isFocused && activePanelId && canConnect && (
-        <div
-          data-panel-connection-handles-for={nodeId}
-          style={{
-            position: 'absolute',
-            left: node.origin.x,
-            top: node.origin.y,
-            width: node.size.width,
-            height: node.size.height,
-            zIndex: 1200 + node.zOrder,
-            pointerEvents: 'none',
-          }}
-        >
-          <PanelRelationHandle workspaceId={workspaceId} sourcePanelId={activePanelId} />
-        </div>
-      )}
 
       {/* The resize band overhangs the border into the gutter, so it is a
           sibling of the clipped node box, positioned and stacked with it. */}

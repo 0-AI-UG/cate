@@ -7,7 +7,7 @@ import { composeSettings, type ComposedSettings, type SettingsTable } from '@ker
 import { appearanceSettings, shortcutSettings } from '@kernel/interaction/contract/settings'
 import { cateApiSettings } from '@kernel/api/contract/settings'
 import { runtimeSettings } from '@runtime/daemon/contract/settings'
-import { relationLabelSettings, relationSettings } from '@workspace/relations/contract/settings'
+import { relationSettings } from '@workspace/relations/contract/settings'
 import { repositoryClientSettings, repositorySettings } from '@workspace/repository/contract/settings'
 import { notificationSettings } from '@workspace/notifications/contract/settings'
 import { terminalClientSettings, terminalSettings } from '@services/terminal/contract/settings'
@@ -21,7 +21,6 @@ export const SHARED_SETTINGS_SLICES = [
   shortcutSettings,
   cateApiSettings,
   runtimeSettings,
-  relationLabelSettings,
   relationSettings,
   repositoryClientSettings,
   repositorySettings,

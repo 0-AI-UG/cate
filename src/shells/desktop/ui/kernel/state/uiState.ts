@@ -23,6 +23,8 @@ export interface UiStateValues {
   sidebarThreadSnoozes: Record<string, number>
   /** Corner the canvas minimap button sits in. */
   minimapButtonCorner: ScreenCorner
+  /** Corner of a panel the agent overlay sits in (dragged there). */
+  agentOverlayCorner: ScreenCorner
   /** Highest welcome/privacy notice version the person dismissed. */
   telemetryNoticeAcknowledgedVersion: number
   /** The first-run tour was finished or skipped. */
@@ -40,6 +42,7 @@ export const DEFAULT_UI_STATE: UiStateValues = {
   sidebarSettledOpen: false,
   sidebarThreadSnoozes: {},
   minimapButtonCorner: 'bottom-right',
+  agentOverlayCorner: 'top-right',
   telemetryNoticeAcknowledgedVersion: 0,
   onboardingCompleted: false,
   sidebarTreeCollapsed: [],
@@ -60,6 +63,9 @@ export function normalizeUiState(raw: unknown): UiStateValues {
     minimapButtonCorner: CORNERS.includes(o.minimapButtonCorner as ScreenCorner)
       ? (o.minimapButtonCorner as ScreenCorner)
       : DEFAULT_UI_STATE.minimapButtonCorner,
+    agentOverlayCorner: CORNERS.includes(o.agentOverlayCorner as ScreenCorner)
+      ? (o.agentOverlayCorner as ScreenCorner)
+      : DEFAULT_UI_STATE.agentOverlayCorner,
     telemetryNoticeAcknowledgedVersion: typeof version === 'number' && Number.isInteger(version) && version >= 0
       ? version
       : DEFAULT_UI_STATE.telemetryNoticeAcknowledgedVersion,

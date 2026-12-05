@@ -269,6 +269,10 @@ interface ModalProps extends Omit<ModalCardProps, 'onClose' | 'className'> {
   closeOnEscape?: boolean
   /** Rows marked `data-menu-item` get 1-9 badges and pick on the digit. */
   numbered?: boolean
+  /** Accessible name when the card has no title. */
+  ariaLabel?: string
+  /** Runs on Escape instead of closing (a search to clear first). */
+  onEscape?: () => void
 }
 
 /** Portaled, centered modal: dimmed blurred backdrop + entrance + the shared
@@ -282,6 +286,8 @@ export function Modal({
   bodyClassName,
   numbered = false,
   hints,
+  ariaLabel = 'Dialog',
+  onEscape,
   ...card
 }: ModalProps) {
   useRestoreFocusOnUnmount()
@@ -291,7 +297,8 @@ export function Modal({
   const order = useDialogLayer((event) => {
     event.preventDefault()
     event.stopImmediatePropagation()
-    if (escapeCloses) onClose()
+    if (onEscape) onEscape()
+    else if (escapeCloses) onClose()
   })
 
   useDialogFocus(dialogRef, order)
@@ -314,7 +321,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={card.title != null ? titleId : undefined}
-        aria-label={card.title == null ? 'Dialog' : undefined}
+        aria-label={card.title == null ? ariaLabel : undefined}
         tabIndex={-1}
         className="modal-card-in flex flex-col max-w-[92vw] max-h-[76vh]"
         style={size}

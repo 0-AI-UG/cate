@@ -154,18 +154,18 @@ describeShared('layout', (pair) => {
     await expect.poll(() => b.app.electronApp.windows().length, { timeout: 15_000 }).toBe(beforeB)
   })
 
-  test('relations added, labelled and removed from either client', async () => {
+  test('relations added, bent and removed from either client', async () => {
     const { a, b } = pair()
     const term = await seedShared(pair(), a, 'terminal', { x: 900, y: 2200 })
     const editor = await seedShared(pair(), b, 'editor', { x: 1700, y: 2200 })
     const id = crypto.randomUUID()
-    await propose(a, { kind: 'addRelation', relation: { id, fromPanelId: term.panelId, toPanelId: editor.panelId, kind: 'context' } })
-    await expect.poll(async () => (await doc(b))?.relations[id]?.kind).toBe('context')
+    await propose(a, { kind: 'addRelation', relation: { id, fromPanelId: term.panelId, toPanelId: editor.panelId } })
+    await expect.poll(async () => (await doc(b))?.relations[id]?.toPanelId).toBe(editor.panelId)
     // The editor is now shared with the agent in the terminal, for both.
     await expect.poll(async () => !!(await snapshot<{ connectedDraft: unknown }>(b, editor.panelId))?.connectedDraft, { timeout: 15_000 }).toBe(true)
 
-    await propose(b, { kind: 'updateRelation', id, patch: { label: 'spec', kind: 'use' } })
-    await expect.poll(async () => (await doc(a))?.relations[id]).toMatchObject({ label: 'spec', kind: 'use' })
+    await propose(b, { kind: 'updateRelation', id, patch: { waypoint: { x: 100, y: 200 } } })
+    await expect.poll(async () => (await doc(a))?.relations[id]).toMatchObject({ waypoint: { x: 100, y: 200 } })
     await propose(b, { kind: 'removeRelation', id })
     await expect.poll(async () => !!(await doc(a))?.relations[id]).toBe(false)
   })

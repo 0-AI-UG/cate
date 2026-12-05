@@ -12,7 +12,9 @@ export default function SurfaceView({ workspaceId, panelId, record }: PanelViewP
   const choose = (type: PanelType) => {
     const store = documentStoreFor(workspaceId)
     const replacement = store && surfaceReplacement(store.getSnapshot(), record.id, type)
-    if (replacement) store.propose({ kind: 'replacePanel', record: replacement })
+    if (!replacement) return
+    // Replacing the surface in place keeps its connection.
+    store.propose({ kind: 'replacePanel', record: replacement })
   }
   return <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-surface-0 p-4">
     <div className="m-auto w-full max-w-xs py-4">

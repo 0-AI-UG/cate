@@ -300,6 +300,8 @@ export function useCanvasInteraction(
         return
       }
 
+      if (target.closest('[data-panel-references]') && (e.deltaX !== 0 || e.shiftKey)) return
+
       // --- Plain scroll over a FOCUSED panel: let it scroll its own content ---
       // A scroll over the focused panel scrolls that panel (code in an editor,
       // scrollback in a terminal, the page in a browser): for both a trackpad

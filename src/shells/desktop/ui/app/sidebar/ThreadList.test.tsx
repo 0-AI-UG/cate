@@ -5,7 +5,7 @@ import { createMemoryDeviceStore } from '@kernel/state/contract'
 import type { PanelAgentState } from '@services/agents/contract'
 import type { TerminalStatus } from '@services/terminal/contract'
 import type { PanelRecord } from '@workspace/document/contract'
-import { createUiStateStore, installUiState, uiState } from '../state/uiState'
+import { createUiStateStore, installUiState, uiState } from '../../kernel/state'
 import { ThreadList, threadActivityText } from './ThreadList'
 import { revealPanel } from '../navigation'
 
@@ -138,6 +138,15 @@ it('prioritizes blocking questions over ready prompts and working agents', () =>
   expect(host.querySelector('[aria-label="In progress"]')?.textContent).toContain('Working')
   act(() => button('question').click())
   expect(revealPanel).toHaveBeenCalledWith('ws', 'question')
+})
+
+it('keeps an identified resume in the Ready section while delivery is gated', () => {
+  agent('restored', 'waitingForInput')
+  data.agents.restored.resumeObserved = true
+  render()
+  const ready = host.querySelector('[aria-label="Ready for review"] [data-thread-phase="ready"]')
+  expect(ready?.textContent).toContain('restored')
+  expect(ready?.textContent).toContain('Ready for your next prompt')
 })
 
 it('shows thread details on hover and keeps the settle action separate from navigation', () => {

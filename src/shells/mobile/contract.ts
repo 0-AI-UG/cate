@@ -14,7 +14,6 @@ import type { PowerState, KeepAwakeDuration } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
 import type { AgentId, AgentStatus, AgentStep, AgentTypeInfo } from '@services/agents/contract'
 import type { BrowserCredentialSuggestion, BrowserCredentialFill, BrowserCredentialSaveInput, BrowserCredentialSaveDisposition, BrowserCredentialSaveResult, LinkOpenTarget } from '@services/browser/contract'
-import type { RelationKind } from '@workspace/document/contract'
 import type { Point } from '@workspace/canvas/contract'
 import type { RelationContextMode } from '@workspace/relations/contract'
 
@@ -156,6 +155,8 @@ export interface MobilePanel {
   onCanvas: string | null
   /** Canvas panels: the canvas they show. */
   canvas: MobileCanvas | null
+  /** Whether it can take a connection on the map. */
+  relatable: boolean
   /** It takes prompts (a terminal): its relations go with them as
    *  context. */
   execution: boolean
@@ -196,20 +197,9 @@ export interface MobileRelation {
   id: string
   fromPanelId: string
   toPanelId: string
-  kind: RelationKind
-  /** Its flow (`relationFlows`), which picks its color; null when no
-   *  execution surface reaches it. */
-  flow: number | null
-  /** Its words for its pair: its own label, else the kind's ("Reference",
-   *  "Send findings to"). */
-  label: string
-  /** Its own label, which stands in for its kind's words; null without. */
-  custom: string | null
   /** How it is drawn on the canvas both its panels sit on; null when they
    *  are on none together, or share a node. */
   curve: MobileRelationCurve | null
-  /** The meanings it can take, the recommended one first. */
-  options: MobileRelationOption[]
 }
 
 /** A relation's curve (`panelConnectionCurve`, exactly as the desktop draws
@@ -223,13 +213,6 @@ export interface MobileRelationCurve {
   start: Point
   segments: Array<{ c1: Point; c2: Point; end: Point }>
   midpoint: Point
-}
-
-/** A meaning a new relation can take, the recommended one first. */
-export interface MobileRelationOption {
-  kind: RelationKind
-  label: string
-  description: string
 }
 
 export interface MobileCanvasNode {
@@ -298,7 +281,7 @@ export interface MobileWorkspace {
 
 /** The workspace setting `keepRunningWhile` as a close choice (the
  *  desktop's Availability page): finish what's running, always stay
- *  available, stop with Cate, or custom (set by hand). */
+ *  available, stop when closed (the default), or custom (set by hand). */
 export interface MobileWhenClosed {
   choice: CloseChoice | 'custom'
   /** Terminal commands count when finishing what's running. */
@@ -323,12 +306,12 @@ export interface MobileCoreState {
    *  navigations and tab selections. */
   clientId: string
   workspaces: MobileWorkspace[]
+  /** Paired workspaces closed on this phone, newest first: `workspaces.open`
+   *  brings one back. */
+  closed: { id: string; name: string }[]
   /** A workspace that must be trusted before it runs anything (9.2); the app
    *  asks and answers `workspaces.answerTrust`. Null when nothing asks. */
   trustPrompt: { workspaceId: string; label: string } | null
-  /** This device's library of custom relation labels, reused across
-   *  workspaces (`savedPanelRelationLabels`). */
-  savedRelationLabels: string[]
   /** Where a tapped web link opens on this device (`linkOpenTarget`). */
   linkOpenTarget: LinkOpenTarget
   /** A tapped web link waiting for the person to say where it opens; the
@@ -430,7 +413,12 @@ export interface MobileCoreMethods {
   'workspaces.open': { params: { workspaceId: string }; result: null }
   /** The person's answer to `trustPrompt`. */
   'workspaces.answerTrust': { params: { trusted: boolean }; result: { ok: boolean; message?: string } }
-  /** Disconnects; the workspace stays in the list. */
+  /** What to ask before closing it (client/workspaces `closeWarning`), or
+   *  null when closing stops no running work. */
+  'workspaces.closeWarning': { params: { workspaceId: string }; result: { message: string; detail: string } | null }
+  /** Closes it on this phone, as every client closes a workspace: leaves its
+   *  runtime on purpose (by default it stops once nobody else uses it, 7.4)
+   *  and drops it from the list. It stays in `closed`, to open again. */
   'workspaces.close': { params: { workspaceId: string }; result: null }
   /** Stops the workspace's runtime for everyone (`runtime.stop`), then closes it. */
   'workspaces.stop': { params: { workspaceId: string }; result: null }
@@ -567,28 +555,10 @@ export interface MobileCoreMethods {
    *  to it (reusing a review of its checkout); the review's id, or null. */
   'agents.review': { params: { workspaceId: string; panelId: string }; result: string | null }
 
-  /** The panels `panelId` can connect to (none that would close a cycle). */
-  'relations.targets': { params: { workspaceId: string; panelId: string }; result: string[] }
-  /** The meanings a relation from `fromPanelId` to `toPanelId` can take. */
-  'relations.options': { params: { workspaceId: string; fromPanelId: string; toPanelId: string }; result: MobileRelationOption[] }
-  /** Connects two panels, or gives their relation a new meaning; false when
-   *  the op failed. */
-  'relations.connect': { params: { workspaceId: string; fromPanelId: string; toPanelId: string; kind: RelationKind }; result: boolean }
-  /** Gives a relation another meaning, dropping its own label. */
-  'relations.setKind': { params: { workspaceId: string; relationId: string; kind: RelationKind }; result: boolean }
-  /** Gives a relation words of its own, its kind kept; `remember` puts them
-   *  first in the library (new words, not a saved label picked). */
-  'relations.setLabel': { params: { workspaceId: string; relationId: string; label: string; remember: boolean }; result: boolean }
-  /** Renames a saved label in the library. */
-  'relations.renameLabel': { params: { label: string; to: string }; result: null }
-  /** Removes a saved label from the library; relations keep theirs. */
-  'relations.forgetLabel': { params: { label: string }; result: null }
+  'relations.connect': { params: { workspaceId: string; fromPanelId: string; toPanelId: string }; result: boolean }
   'relations.remove': { params: { workspaceId: string; relationId: string }; result: boolean }
   /** When the panel's prompts take its relations' context. */
   'relations.setContextMode': { params: { workspaceId: string; panelId: string; mode: RelationContextMode }; result: boolean }
-  /** The context the panel's next prompt would take, as the runtime would
-   *  send it; null when none would go. */
-  'relations.preview': { params: { workspaceId: string; panelId: string }; result: string | null }
 
   /** A review view's agents that can review or take its findings, by name
    *  (`reviewAgents`). */

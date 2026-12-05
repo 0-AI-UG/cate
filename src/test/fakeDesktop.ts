@@ -61,6 +61,8 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
     app: {
       info: async () => info,
       setQuitBlockers: vi.fn(),
+      onQuitPrepare: off,
+      onQuitLeave: off,
       onOpenPath: off,
       onOpenUrl: off,
       onAttention: off,
@@ -134,6 +136,7 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
       onInstallProgress: () => off,
     },
     transports: {
+      listLocal: async () => [],
       async dialLocal() {
         if (!options.runtime) throw new Error('no runtime')
         const [client, server] = bytePipe()

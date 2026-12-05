@@ -21,6 +21,12 @@ export interface ShellTransports {
   /** Computes the runtimeId of `root`, connects to its local socket and
    *  starts the runtime when nothing answers (7.3). A stream pipe. */
   dialLocal(root: string): Promise<ByteDuplex>
+  /** Connects to an already running local runtime. Fails if it is absent. */
+  attachLocal?(root: string): Promise<ByteDuplex>
+  /** The runtimes running on this machine now (7.3: a live `runtime.json`
+   *  whose socket answers), whichever client started them. A shell with no
+   *  runtimes on its own machine leaves it out. */
+  listLocal?(): Promise<RunningLocalRuntime[]>
   /** Runs the bridge to the runtime of `root` on `machine`, installing this
    *  app's runtime there first when it is missing, and starting the runtime
    *  when nothing answers. A stream pipe. A shell that cannot run commands
@@ -47,4 +53,10 @@ export interface PairedRuntime {
   endpoints: NetworkEndpoint[]
   /** Its static key, pinned in `known-runtimes`. */
   publicKey: Uint8Array
+}
+
+/** A runtime running on this machine. */
+export interface RunningLocalRuntime {
+  /** Its workspace root, canonical (`realpath`). */
+  root: string
 }

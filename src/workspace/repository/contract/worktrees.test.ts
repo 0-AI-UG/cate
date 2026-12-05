@@ -3,6 +3,7 @@ import { createDocument, type PanelRecord, type WorktreeMeta } from '@workspace/
 import {
   inheritWorktree,
   panelCheckout,
+  parallelWorktrees,
   joinWorktrees,
   pickWorktreeColor,
   resolveWorktree,
@@ -58,9 +59,21 @@ describe('checkout of a path or panel', () => {
   })
 
   it('puts an untagged bound panel in the main checkout, and nothing else', () => {
-    expect(panelCheckout(panel('t', 'terminal'), worktrees, hooks)?.id).toBe('primary')
-    expect(panelCheckout(panel('t', 'terminal', { worktreeId: 'feature' }), worktrees, hooks)?.id).toBe('feature')
-    expect(panelCheckout(panel('b', 'browser'), worktrees, hooks)).toBeUndefined()
+    const shorter = { id: 'short', path: '/x' }
+    const checkouts = [shorter, ...worktrees]
+    expect(panelCheckout(panel('t', 'terminal'), checkouts, '/repo', hooks)?.id).toBe('primary')
+    expect(panelCheckout(panel('t', 'terminal'), [shorter], '/repo', hooks)).toBeUndefined()
+    expect(panelCheckout(panel('t', 'terminal', { worktreeId: 'feature' }), checkouts, '/repo', hooks)?.id).toBe('feature')
+    expect(panelCheckout(panel('t', 'terminal', { fields: { filePath: '/x/a' } }), checkouts, '/repo', hooks)?.id).toBe('short')
+    expect(panelCheckout(panel('b', 'browser'), checkouts, '/repo', hooks)).toBeUndefined()
+  })
+
+  it('shows parallel worktrees only when at least two are ready', () => {
+    const primary = meta('primary', '/repo')
+    const feature = meta('feature', '/x')
+    expect(parallelWorktrees({ primary, feature: { ...feature, status: 'creating' } })).toEqual([])
+    expect(parallelWorktrees({ primary, feature: { ...feature, status: 'removing' } })).toEqual([])
+    expect(parallelWorktrees({ primary, feature })).toEqual([primary, feature])
   })
 
   it('falls back to the primary live checkout when a saved selection is stale', () => {

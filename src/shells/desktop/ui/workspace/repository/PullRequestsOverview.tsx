@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDownUp, ListFilter, CheckCircle2, CircleX, GitPullRequest, Github, Settings2, ExternalLink, RefreshCw, Search } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
-import { Button, IconButton, LoadingState, Spinner, PaletteTextInput, PopoverSurface, useNodePopover } from '../../kernel/interaction'
+import { Button, DropdownSelect, IconButton, LoadingState, Spinner, PaletteTextInput, PopoverSurface, useNodePopover } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { PullRequestItem, GitHubLoginState, PullRequestsResult } from '@workspace/repository/contract'
 
@@ -15,6 +15,19 @@ export interface PullRequestsOverviewProps {
   /** "Open in Cate": rejects with a message to show. */
   onOpenPullRequest: (pr: PullRequestItem) => Promise<void>
 }
+
+const SORT_OPTIONS = [
+  { value: 'updated', label: 'Recently updated' },
+  { value: 'oldest', label: 'Oldest updated' },
+  { value: 'changes', label: 'Most changes' },
+]
+const FILTER_OPTIONS = [
+  { value: 'all', label: 'All open' },
+  { value: 'authored', label: 'Authored' },
+  { value: 'review', label: 'Review requested' },
+  { value: 'draft', label: 'Drafts' },
+]
+const FIELD_SELECT = 'inline-flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-subtle bg-surface-2 px-2 text-left text-xs text-primary'
 
 export function PullRequestsOverview({ workspaceId, initialRepository = '', onOpenPullRequest }: PullRequestsOverviewProps) {
   const runtime = useRuntime(workspaceId)
@@ -79,23 +92,18 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
         <div className="flex flex-wrap items-center gap-2 pb-4">
           <PaletteTextInput icon={<Search size={14} />} aria-label="Search pull requests" placeholder="Search pull requests, repository, or author" value={query} onChange={(e) => setQuery(e.target.value)} containerClassName="min-w-[180px] flex-1" />
           <ToolbarPopover label="Sort" icon={<ArrowDownUp size={14} />}>
-            <label className="flex flex-col gap-2 text-xs text-secondary">Sort pull requests
-              <select aria-label="Sort pull requests" value={sort} onChange={(e) => setSort(e.target.value)} className="h-8 rounded-md border border-subtle bg-surface-2 px-2 text-xs">
-                <option value="updated">Recently updated</option><option value="oldest">Oldest updated</option><option value="changes">Most changes</option>
-              </select>
-            </label>
+            <div className="flex flex-col gap-2 text-xs text-secondary">Sort pull requests
+              <DropdownSelect label="Sort pull requests" value={sort} onChange={setSort} options={SORT_OPTIONS} matchTriggerWidth className={FIELD_SELECT} />
+            </div>
           </ToolbarPopover>
           <ToolbarPopover label="Filters" icon={<ListFilter size={14} />} active={filter !== 'all' || !!repository}>
-            <label className="flex flex-col gap-2 text-xs text-secondary">Show
-              <select aria-label="Filter pull requests" value={filter} onChange={(e) => setFilter(e.target.value)} className="h-8 rounded-md border border-subtle bg-surface-2 px-2 text-xs">
-                <option value="all">All open</option><option value="authored">Authored</option><option value="review">Review requested</option><option value="draft">Drafts</option>
-              </select>
-            </label>
-            <label className="mt-4 flex flex-col gap-2 text-xs text-secondary">Repository
-              <select aria-label="Repository" value={repository} onChange={(e) => setRepository(e.target.value)} className="h-8 min-w-0 rounded-md border border-subtle bg-surface-2 px-2 text-xs">
-                <option value="">All repositories</option>{repositories.map((repo) => <option key={repo}>{repo}</option>)}
-              </select>
-            </label>
+            <div className="flex flex-col gap-2 text-xs text-secondary">Show
+              <DropdownSelect label="Filter pull requests" value={filter} onChange={setFilter} options={FILTER_OPTIONS} matchTriggerWidth className={FIELD_SELECT} />
+            </div>
+            <div className="mt-4 flex flex-col gap-2 text-xs text-secondary">Repository
+              <DropdownSelect label="Repository" value={repository} onChange={setRepository} searchable={repositories.length > 8} matchTriggerWidth className={FIELD_SELECT}
+                options={[{ value: '', label: 'All repositories' }, ...repositories.map((repo) => ({ value: repo, label: repo }))]} />
+            </div>
             {(filter !== 'all' || repository) && <Button variant="ghost" size="sm" className="mt-3" onClick={() => { setFilter('all'); setRepository('') }}>Reset filters</Button>}
           </ToolbarPopover>
           <IconButton label="GitHub settings" size={32} onClick={() => clientUi().openSettings('github')}><Settings2 size={14} /></IconButton>

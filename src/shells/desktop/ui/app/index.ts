@@ -26,21 +26,6 @@ export {
 // State.
 export { useUIStore, selectedWorkspaceId, type UIStore, type UIState, type OverlayRequest } from './state/uiStore'
 export { useShownWorkspaceId, useWindowContent } from './state/windowContent'
-export {
-  createUiStateStore,
-  installUiState,
-  uiState,
-  useUiState,
-  setUiState,
-  normalizeUiState,
-  UI_STATE_DOCUMENT,
-  TELEMETRY_NOTICE_VERSION,
-  DEFAULT_UI_STATE,
-  type UiStateStore,
-  type UiStateValues,
-  type UiStateSnapshot,
-  type ScreenCorner,
-} from './state/uiState'
 export { useTerminalStatuses } from './state/statusStore'
 export { WindowIdContext, useWindowId } from './state/windowContext'
 

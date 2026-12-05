@@ -1,50 +1,46 @@
-// Read-only text previews (the relation toggle's "Preview sent context"):
-// a modal over the window with the text and a copy button. Nothing is
-// written to the workspace.
+// Opens the relation context in a regular editor draft through panel placement.
 
-import { useState } from 'react'
-import { createRoot } from 'react-dom/client'
-import { Button, Modal } from '../../kernel/interaction'
-import { clientUi } from '@kernel/interaction'
+import { documentStoreFor } from '@client/document'
+import { createPanel, inheritedCheckout, newId, panelTypeOpening, pickNewPanelPlace, revealPanel } from '@client/host'
+import { clientUi, errorMessage } from '@kernel/interaction'
+import { tryRuntimeFor } from '@kernel/rpc/client'
+import { editorDraftPath } from '@panels/editor/contract'
+import { acquireBufferText } from '@workspace/files/client'
 
 interface TextPreviewRequest {
+  workspaceId: string
+  sourcePanelId: string
   title: string
   content: string
 }
 
-function TextPreview({ title, content, onClose }: TextPreviewRequest & { onClose(): void }) {
-  const [copied, setCopied] = useState(false)
-  const copy = clientUi().writeClipboard
-  return (
-    <Modal
-      title={title}
-      onClose={onClose}
-      width="min(760px, 90vw)"
-      height="min(640px, 80vh)"
-      headerActions={copy && (
-        <Button size="sm" variant="ghost" onClick={() => { void copy(content); setCopied(true) }}>
-          {copied ? 'Copied' : 'Copy'}
-        </Button>
-      )}
-    >
-      <pre data-testid="text-preview" className="m-0 whitespace-pre-wrap break-words p-4 font-mono text-[12px] leading-5 text-primary select-text">
-        {content}
-      </pre>
-    </Modal>
-  )
-}
+export async function openTextPreview({ workspaceId, sourcePanelId, title, content }: TextPreviewRequest): Promise<string | null> {
+  const type = panelTypeOpening('file')
+  const runtime = tryRuntimeFor(workspaceId)
+  if (!type || !runtime) return null
 
-/** Shows the preview; resolves once it is closed. */
-export function openTextPreview(request: TextPreviewRequest): Promise<void> {
-  const host = document.createElement('div')
-  document.body.appendChild(host)
-  const root = createRoot(host)
-  return new Promise((resolve) => {
-    const close = () => {
-      root.unmount()
-      host.remove()
-      resolve()
+  try {
+    const at = await pickNewPanelPlace(workspaceId, type, sourcePanelId)
+    if (!at) return null
+
+    const { worktreeId } = inheritedCheckout(workspaceId, sourcePanelId)
+    const doc = documentStoreFor(workspaceId)?.getSnapshot()
+    const worktreeRoot = worktreeId ? doc?.worktrees[worktreeId]?.path : undefined
+    const checkout = worktreeRoot ?? (await runtime.workspace.info()).root
+    const filePath = editorDraftPath(checkout, newId())
+    const buffer = acquireBufferText(workspaceId, filePath)
+    try {
+      await buffer.ready
+      const id = createPanel(workspaceId, type, { at, near: sourcePanelId, title, filePath })
+      if (!id) return null
+      buffer.text.insert(0, content)
+      void revealPanel(workspaceId, id)
+      return id
+    } finally {
+      buffer.release()
     }
-    root.render(<TextPreview title={request.title} content={request.content} onClose={close} />)
-  })
+  } catch (error) {
+    clientUi().showError(errorMessage(error, 'Could not open the sent context preview.'))
+    return null
+  }
 }

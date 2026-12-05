@@ -4,7 +4,7 @@
 
 import type { PanelPlacementOptions } from '@panels/framework/contract'
 import { tryRuntimeFor } from '@kernel/rpc/client'
-import { createPanel, createPanelFrom, focusedPanelId, panelShowingFile, panelTypeOpening, revealPanel } from '@client/host'
+import { createPanel, createPanelFrom, focusedPanelId, openLink, panelShowingFile, panelTypeOpening, revealPanel } from '@client/host'
 import { activeCanvasId, createPanelOnCanvas } from '../../client/layout/canvas'
 import type { FileLineLocation } from '@workspace/files/contract'
 import type { FileViewsHost } from '../../workspace/files'
@@ -57,6 +57,7 @@ export const fileViewsHost: FileViewsHost = {
   openFiles(workspaceId, paths, mode = 'dock') {
     for (const path of paths) openFile(workspaceId, path, { canvas: mode === 'canvas' })
   },
+  openFileFrom: (workspaceId, path, panelId) => openLink(workspaceId, { kind: 'file', path }, panelId ? { from: panelId } : {}),
   openMatch(workspaceId, path, line, column) {
     const panelId = openFile(workspaceId, path)
     if (panelId) revealLine(workspaceId, panelId, path, line, column)

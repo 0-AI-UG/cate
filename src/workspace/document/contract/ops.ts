@@ -13,7 +13,6 @@ import type {
   PanelRecord,
   PanelRelation,
   RelationId,
-  RelationKind,
   RelationSide,
   SplitId,
   StackId,
@@ -65,9 +64,6 @@ export function renamePanelChange(id: PanelId, title: string): DocChange {
 }
 
 export interface RelationPatch {
-  kind?: RelationKind
-  /** null removes. */
-  label?: string | null
   fromSide?: RelationSide | null
   toSide?: RelationSide | null
   waypoint?: Point | null

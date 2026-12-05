@@ -19,7 +19,7 @@ import {
 } from '@services/agents/contract'
 import { createUsageReports, type UsageReport } from '@services/agents/client'
 import { Menu, MenuItem, MenuSeparator } from './Menu'
-import { setUiState, useUiState, type UsageMetric, type UsageWindowDays } from '../../../app/state/uiState'
+import { setUiState, useUiState, type UsageMetric, type UsageWindowDays } from '../../../kernel/state'
 import { UsageChart } from './UsageChart'
 import { UsageLimitsSection } from './UsageLimits'
 import { UsagePriceOverrides } from './UsagePriceOverrides'
@@ -135,7 +135,7 @@ export function UsageOverview({ workspace, header }: {
   )
 
   return (
-    <section aria-label="Usage overview" className="flex min-h-0 flex-1 flex-col bg-canvas-bg text-primary">
+    <section aria-label="Usage overview" className="flex min-h-0 flex-1 flex-col text-primary">
       {header(toolbar, canScroll)}
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div ref={contentRef} className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 pb-10 pt-4">

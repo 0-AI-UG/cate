@@ -68,8 +68,7 @@ SwiftUI; the client core runs headless in a hidden `WKWebView`
   (relations) drawn between them; UIKit pans and pinches it natively and the
   map is laid out again at the new scale when a pinch ends. Tap a card to
   zoom into its panel, long-press it to move it, drag its `+` handle onto
-  another card to connect them (the meaning is picked right there), tap a
-  connection's label to change its meaning or remove it; a card's `…` menu
+  another card to connect them and tap the link control to remove a connection; a card's `…` menu
   moves the panel to another worktree (as its screen's toolbar does). A
   card shows an agent as the desktop's tabs do (its logo and status mark);
   agents themselves live only in the Agents screen. With two or more worktrees, each one's

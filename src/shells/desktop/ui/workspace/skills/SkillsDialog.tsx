@@ -10,13 +10,12 @@
 // Settings > Skills (gear).
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { ArrowLeft, ChevronRight, Folder, SlidersHorizontal, LayoutGrid, List, X, Check, ChevronDown as CaretDown, SquareArrowOutUpRight as ArrowSquareOut } from 'lucide-react'
 import { RefreshCw as ArrowsClockwise, Puzzle as PuzzlePiece } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { createLogger } from '@kernel/log/contract'
-import { IconButton, InlineNotice, ListDialog, LoadingState, Spinner, POPOVER_SURFACE, SearchField, Tooltip } from '../../kernel/interaction'
+import { FloatingLayer, IconButton, InlineNotice, ListDialog, LoadingState, Spinner, POPOVER_SURFACE, SearchField, Tooltip } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { groupSkillsByRepository, skillRows, skillSearchTerms, type InstalledSkill, type SkillEntry, type SkillTarget, type SkillTargetId } from '@workspace/skills/contract'
 
@@ -447,10 +446,10 @@ function AgentMenu({
     }
   }
 
-  return createPortal(
-    <div
+  return (
+    <FloatingLayer
       ref={rootRef}
-      className={`fixed z-[100003] w-[200px] ${POPOVER_SURFACE} p-1 text-xs`}
+      className={`w-[200px] ${POPOVER_SURFACE} p-1 text-xs`}
       style={{ top: anchor.top, left: anchor.left }}
       onMouseDown={(e) => e.stopPropagation()}
     >
@@ -474,8 +473,7 @@ function AgentMenu({
           </button>
         )
       })}
-    </div>,
-    document.body,
+    </FloatingLayer>
   )
 }
 

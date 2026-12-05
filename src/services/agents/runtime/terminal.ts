@@ -179,7 +179,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       const panelId = panelOf(terminalId)
       if (!panelId) return null
       if (sessionId) resets.observe(terminalId, { agentId, sessionId })
-      const relations = promptContext.consume(panelId, agentId)
+      const relations = promptContext.consume(panelId)
       const attachments = attachmentContext.get(terminalId)
       attachmentContext.delete(terminalId)
       return [relations, attachments].filter(Boolean).join('\n\n') || null
@@ -293,6 +293,10 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       visit(scan.pid)
       const candidate = candidates.length === 1 ? candidates[0] : null
       if (info.processPid !== candidate?.pid) {
+        if (info.processPid !== undefined) {
+          info.resumedSession = undefined
+          status.clearResumeObservation(scan.terminalId)
+        }
         info.processPid = candidate?.pid
         if (processSessions.delete(scan.terminalId)) changed(scan.terminalId)
       }
@@ -305,11 +309,11 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
             const next = { agentId: session.agentId, sessionId: session.sessionId, cwd: session.cwd ?? info.cwd }
             // Codex defers SessionStart until input even when Cate deliberately
             // resumed it. Confirm the requested session through this exact pid
-            // before seeding its prompt state. Hook events always win the race.
+            // for display. Only lifecycle events can allow prompt delivery.
             const resumed = info.resumedSession
             info.resumedSession = undefined
             if (resumed?.agentId === next.agentId && resumed.sessionId === next.sessionId && resumed.cwd === next.cwd) {
-              status.noteResumedSession(scan.terminalId, next.agentId!, next.sessionId)
+              status.noteResumedSession(scan.terminalId, resumed.agentId)
             }
             const previous = processSessions.get(scan.terminalId)
             if (previous?.sessionId !== next.sessionId || previous.agentId !== next.agentId || previous.cwd !== next.cwd) {
@@ -405,12 +409,13 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const entry = { agentId, installed: files?.installed ?? null, needsApproval: files?.needsApproval, checkedAt: Date.now() }
     hookFiles.set(terminalId, entry)
     void hooks.hooksInstalled(cwd, agentId).then(async (installed) => {
-      const trust = installed ? await hooks.hookTrust(cwd, agentId) : 'unknown'
+      if (hookFiles.get(terminalId) !== entry || hookAgent.get(terminalId) === agentId) return
+      const trust = installed ? await hooks.hookTrust(cwd, agentId, terminalId) : 'unknown'
       if (hookFiles.get(terminalId) !== entry) return
       entry.installed = installed
       entry.needsApproval = trust === 'approval-required'
       if (files?.installed !== installed || files?.needsApproval !== entry.needsApproval) changed(terminalId)
-    }, () => {})
+    }).catch(() => {})
     return false
   }
 
@@ -431,10 +436,11 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // the panel shows the terminal again, the status stays.
       label: agentName,
       contextPolicy: !def ? null : def.promptContextHook ? 'supported' : 'unsupported',
-      contextPending: present && !!def?.promptContextHook && !hooksMissing(terminalId, agentId!) && promptContext.peek(panelId, agentId) !== null,
+      contextPending: present && !!def?.promptContextHook && !hooksMissing(terminalId, agentId!) && promptContext.peek(panelId) !== null,
       status: current,
       present,
       canReceivePrompt: status.canReceivePrompt(terminalId),
+      ...(status.resumeObserved(terminalId) ? { resumeObserved: true as const } : {}),
       session: sessionOf(panelId, terminalId),
       ...(present && agentId && hooksMissing(terminalId, agentId) ? { hooksMissing: true as const } : {}),
       ...(present && agentId && hookAgent.get(terminalId) !== agentId && hookFiles.get(terminalId)?.needsApproval ? { hooksNeedApproval: true as const } : {}),

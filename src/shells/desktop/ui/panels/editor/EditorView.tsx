@@ -14,12 +14,10 @@ import { getClientSetting } from '../../kernel/settings'
 import { onPanelShortcut, panelTypeOpening } from '@client/host'
 import { type PanelViewProps } from '../../client/host/views'
 import { openDroppedFiles } from '../../app'
-import { pathDisplayName, pathKey, toRelativePath } from '@workspace/files/contract'
+import { pathDisplayName, toRelativePath } from '@workspace/files/contract'
 import { recordRecentFile } from '@workspace/files/client'
 import { useFileViewsHost } from '../../workspace/files'
 // Also brings the `vcs` capability into the runtime proxy's type.
-import { boundWorktreeId } from '@workspace/repository/contract'
-import { WorktreeSelector, useRepositoryUi, useWorktrees } from '../../workspace/repository'
 import { canPreview, editorModeOf, type EditorMode, type EditorModeChoice, type EditorOp, type EditorSnapshot } from '@panels/editor/contract'
 import { useBufferText, useTextContent } from './bufferText'
 import { CodeEditor, revealLine } from './CodeEditor'
@@ -148,7 +146,11 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
       return
     }
     const [next, ...rest] = paths
-    if (rest.length) fileViews.openFiles(workspaceId, rest, 'dock')
+    // The others go where this panel's placement flow puts them; a cancel
+    // stops the rest.
+    for (const path of rest) {
+      if (!await fileViews.openFileFrom(workspaceId, path, panelId)) break
+    }
     if (!next || !snapshot) return
     let discard = false
     if (next !== filePath) {
@@ -164,16 +166,6 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
       ...(discard ? { discard: true } : {}),
     }), 'Could not switch files.')
   }, [fileViews, workspaceId, panelId, snapshot, filePath, send, title, run, treeOnly, setTreeOnly])
-
-  const worktrees = useWorktrees()
-  const workspaceRoot = useRepositoryUi().root
-  const switchWorktree = useCallback(async (worktreeId: string) => {
-    if (!snapshot) return
-    // A draft's text moves with it; a file's unsaved edits stay behind.
-    const answer = snapshot.draft ? 'discard' : await confirmUnsaved(send, workspaceId, snapshot, title)
-    if (!answer) return
-    await run(() => send({ kind: 'switchWorktree', worktreeId: boundWorktreeId(worktreeId, workspaceRoot), ...(answer === 'discard' ? { discard: true } : {}) }), 'Could not switch the worktree.')
-  }, [workspaceId, workspaceRoot, snapshot, send, title, run])
 
   const onConflict = (action: ConflictAction) => {
     const resolve = (resolution: 'reload' | 'keep' | 'merge') => send({ kind: 'resolveConflict', resolution })
@@ -248,7 +240,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
     <div className="w-full h-full flex flex-col" onKeyDownCapture={onKeyDownCapture} data-dirty={dirty || undefined}>
       {conflict && <ConflictBanner kind={conflict} showDiff={mode === 'merge'} onAction={onConflict} />}
       <div className="relative h-[var(--bar-h)] shrink-0 border-b border-subtle" style={{ backgroundColor: 'var(--node-chrome-bg, var(--surface-1))' }}>
-        <div className="no-scrollbar h-full overflow-x-auto px-[var(--bar-pad)] flex items-center gap-1 text-xs" data-worktree-room>
+        <div className="no-scrollbar h-full overflow-x-auto px-[var(--bar-pad)] flex items-center gap-1 text-xs">
           <button
             onClick={() => copyPath(editorVisible ? filePath : root)}
             disabled={!(editorVisible ? filePath : root) || !ui.writeClipboard}
@@ -261,16 +253,6 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
             {ui.writeClipboard && <Copy size={12} className="shrink-0" />}
           </button>
           {editorVisible && draft && <button className="shrink-0 rounded px-2 py-1 text-primary hover:bg-hover" onClick={() => void run(() => saveAs(send, workspaceId, snapshot, title), 'Could not save the file.')}>Save As…</button>}
-          {root && (
-            <div className="shrink-0 flex">
-              <WorktreeSelector
-                worktrees={worktrees}
-                value={worktrees.find((worktree) => pathKey(worktree.path) === pathKey(root))?.id}
-                onChange={switchWorktree}
-                title="Files panel worktree"
-              />
-            </div>
-          )}
           {editorVisible && connectedDraft?.syncError &&<button className="shrink-0 text-error" title={connectedDraft.syncError} onClick={doSave}>Save failed · Retry</button>}
           {editorVisible && previewable && !draft && (
             <button

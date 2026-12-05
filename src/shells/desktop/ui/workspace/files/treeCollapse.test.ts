@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
-import { UI_STATE_DOCUMENT, createUiStateStore, installUiState } from '../../app/state/uiState'
+import { UI_STATE_DOCUMENT, createUiStateStore, installUiState } from '../../kernel/state'
 import { canvasKey, skillAgentKey, skillsKey, toggleCollapsed, useTreeCollapseStore } from './treeCollapse'
 
 describe('treeCollapse', () => {

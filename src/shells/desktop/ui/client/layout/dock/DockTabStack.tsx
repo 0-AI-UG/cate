@@ -15,14 +15,13 @@ import {
 import { Tooltip, useShortcutLabel } from '../../../kernel/interaction'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
-import { PanelChromeProvider, type PanelChromeApi } from '../../host/panelChrome'
 import { PanelPlacementContext } from '../../host/PanelHost'
 import { PanelVisibilityContext } from '../../host/PanelSessionBoundary'
 import { activeTabOf, keepsMounted, moveIntoDock, panelDefinition } from '@client/host'
 import { registerDropZone } from '../drag/registry'
 import { useDragStore } from '../drag/store'
 import { useDragOp } from '../drag/useDragOp'
-import { panelChromeOverlays } from './decorations'
+import { tabBarStatuses } from './decorations'
 import { DockTabBar } from './DockTabBar'
 import { NewTabButton } from './NewTabMenu'
 import { canSplitLayout, canSplitPane, layoutMinimum } from './sizing'
@@ -116,9 +115,6 @@ export function DockTabStack({
     return () => observer.disconnect()
   }, [canSplit])
 
-  // The worktree chip stands down while the view claims the corner.
-  const [cornerClaimed, setCornerClaimed] = useState(false)
-  const chromeApi = useMemo<PanelChromeApi>(() => ({ setCornerClaimed }), [])
   const placementLimits = useMemo(() => ({ onCanvas }), [onCanvas])
 
   const actions = useDockTabActions({ workspaceId, dock, stack, activePanelId, canSplit })
@@ -144,7 +140,6 @@ export function DockTabStack({
   // A floating tab bar (a canvas) lets the view show behind it.
   const floating = !compact && !!activeRecord && !!panelDefinition(activeRecord.type)?.chrome?.floatingTabBar
   const flush = !!activeRecord && !!panelDefinition(activeRecord.type)?.chrome?.flushTabBar
-  const worktreeChip = !!activeRecord && !!panelDefinition(activeRecord.type)?.chrome?.worktreeChip
   const buttonSize = compact ? 'w-[22px] h-[22px]' : 'w-6 h-6'
 
   return (
@@ -208,6 +203,12 @@ export function DockTabStack({
           onTabBarMouseDown={onTabBarMouseDown}
           newTabControl={newTabControl ?? <NewTabButton compact={compact} onNewTab={() => actions.addTabOfType('surface')} />}
         />
+
+        {activeRecord && tabBarStatuses().length > 0 && (
+          <div data-tab-bar-status className="flex min-w-0 max-w-[50%] shrink-0 items-center self-center gap-0.5 pl-1" onMouseDown={(e) => e.stopPropagation()}>
+            {tabBarStatuses().map((Status, i) => <Status key={i} workspaceId={workspaceId} record={activeRecord} compact={!!compact} />)}
+          </div>
+        )}
 
         {activePanelId && (
           <Tooltip label={splitAllowed ? 'Split right' : 'Not enough space to split'}>
@@ -275,21 +276,13 @@ export function DockTabStack({
                 aria-hidden={isActive ? undefined : true}
               >
                 <PanelVisibilityContext.Provider value={isActive}>
-                  <PanelChromeProvider api={chromeApi} enabled={isActive}>
-                    <PanelPlacementContext.Provider value={placementLimits}>{renderPanel(panelId)}</PanelPlacementContext.Provider>
-                  </PanelChromeProvider>
+                  <PanelPlacementContext.Provider value={placementLimits}>{renderPanel(panelId)}</PanelPlacementContext.Provider>
                 </PanelVisibilityContext.Provider>
               </div>
             )
           })
         ) : (
           <div className="flex items-center justify-center h-full text-muted text-sm">No panel</div>
-        )}
-        {activeRecord && worktreeChip && !cornerClaimed && panelChromeOverlays().length > 0 && (
-          // Clears the terminal's 6px scrollbar lane.
-          <div data-browser-surface-overlay={activeRecord.id} className="absolute top-1.5 right-3 z-10 flex items-center gap-1">
-            {panelChromeOverlays().map((Overlay, i) => <Overlay key={i} workspaceId={workspaceId} record={activeRecord} />)}
-          </div>
         )}
       </div>
     </div>

@@ -8,7 +8,7 @@ import { Mail as EnvelopeSimple } from 'lucide-react'
 import { CateLogo, Spinner } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { track } from '../desktop'
-import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../state/uiState'
+import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../../kernel/state'
 import headerImg from '../assets/welcome-header.jpg'
 import { AnimatedDotGrid } from './AnimatedDotGrid'
 

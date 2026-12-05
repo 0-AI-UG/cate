@@ -6,7 +6,7 @@ import { installClientApp, type ClientApp } from '../app'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { Sidebar } from './Sidebar'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
-import { createUiStateStore, installUiState, setUiState } from '../state/uiState'
+import { createUiStateStore, installUiState, setUiState } from '../../kernel/state'
 import { noRuntimeUpdates } from '@client/connections/testing'
 
 let host: HTMLDivElement
@@ -96,9 +96,9 @@ describe('Sidebar', () => {
     expect(host.querySelector('[aria-label="Open Workspace…"]')).not.toBeNull()
   })
 
-  it('reconnects remembered local projects for threads without selecting them or dialing remote projects', async () => {
+  it('leaves connection startup to the client when the sidebar mounts', async () => {
     await act(async () => { root.render(<Sidebar />) })
-    expect(list.open.mock.calls.map(([id]) => id)).toEqual(['local:/p/cate', 'local:/p/site'])
+    expect(list.open).not.toHaveBeenCalled()
     expect(useUIStore.getState().selectedWorkspaceId).toBeNull()
   })
 

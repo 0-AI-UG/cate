@@ -7,10 +7,8 @@
 // re-renders this hook.
 
 import { useMemo } from 'react'
-import { useDocument } from '../../../document'
-import type { WorkspaceDocument } from '@workspace/document/contract'
+import { useParallelWorktrees, useTheme, worktreeColor } from '../../../../workspace/repository'
 import { shallowArrayEqual, useCanvasView } from '../context'
-import { useTheme, worktreeColor } from '../../../../workspace/repository'
 
 export interface WorktreeGroup {
   worktreeId: string
@@ -26,10 +24,8 @@ export interface WorktreeMembership {
 }
 
 const EMPTY: WorktreeMembership = { groups: [], colorById: {} }
-const selectWorktrees = (d: WorkspaceDocument) => d.worktrees
-
 export function useWorktreeMembership(workspaceId: string): WorktreeMembership {
-  const worktrees = useDocument(workspaceId, selectWorktrees)
+  const worktrees = useParallelWorktrees(workspaceId)
   const theme = useTheme()
   // Identity changes only when a node publishes or clears its worktree.
   const nodeActive = useCanvasView((s) => s.nodeActiveWorktreeId)
@@ -37,13 +33,10 @@ export function useWorktreeMembership(workspaceId: string): WorktreeMembership {
   const nodeIds = useCanvasView((s) => Object.keys(s.nodes), shallowArrayEqual)
 
   return useMemo(() => {
-    // A worktree still being created or removed is not a parallel branch yet
-    // and must not count toward the 2+ gate.
-    const live = Object.values(worktrees).filter((w) => w.status === 'ready')
-    if (live.length < 2) return EMPTY
+    if (worktrees.length === 0) return EMPTY
 
     const colorById: Record<string, string> = {}
-    for (const worktree of live) {
+    for (const worktree of worktrees) {
       const color = worktreeColor(worktree.color, theme)
       if (color) colorById[worktree.id] = color
     }

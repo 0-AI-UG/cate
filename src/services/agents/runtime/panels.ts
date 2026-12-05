@@ -1,9 +1,9 @@
 // The agent state of every terminal panel, as the `agents.panels` stream and
 // `cate.agent.*` read it: each panel's state from the terminal agents, with
-// when relation context last went with its prompt, and a change stream that
-// publishes only real changes.
+// when relation context last went with its prompt and the lines its agent
+// changed, and a change stream that publishes only real changes.
 
-import type { AgentPanelStates, AgentPanelStatesChange, PanelAgentState } from '../contract'
+import type { AgentPanelStates, AgentPanelStatesChange, ChangedLines, PanelAgentState } from '../contract'
 
 /** Where panel states come from (the terminal agents). */
 export interface AgentPanelSource {
@@ -28,6 +28,8 @@ export interface AgentPanels {
 export interface AgentPanelsOptions {
   /** When relation context last went with the panel's prompt. */
   contextSentAt?(panelId: string): number | undefined
+  /** Lines the panel's agent changed (changes/lineTotals). */
+  changedLines?(panelId: string): ChangedLines | undefined
 }
 
 const same = (a: PanelAgentState | null | undefined, b: PanelAgentState | null | undefined): boolean =>
@@ -41,7 +43,12 @@ export function createAgentPanels(source: AgentPanelSource, options: AgentPanels
     const current = source.state(panelId)
     if (!current) return null
     const sentAt = options.contextSentAt?.(panelId)
-    return sentAt === undefined ? current : { ...current, contextSentAt: sentAt }
+    const changedLines = options.changedLines?.(panelId)
+    return {
+      ...current,
+      ...(sentAt === undefined ? {} : { contextSentAt: sentAt }),
+      ...(changedLines ? { changedLines } : {}),
+    }
   }
 
   const refresh = (panelId: string): void => {

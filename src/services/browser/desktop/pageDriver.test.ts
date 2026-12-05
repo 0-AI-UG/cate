@@ -202,12 +202,13 @@ it('fills a saved login into the page and never returns the password', async () 
     if (method !== 'Runtime.callFunctionOn') return
     const fn = String(params.functionDeclaration)
     if (fn.includes('this.form || this.ownerDocument.body')) return { result: { objectId: '20' } }
-    if (fn.includes('location.origin')) return { result: { value: 'https://example.test' } }
+    if (fn.includes('defaultView.origin')) return { result: { value: 'https://example.test' } }
     if (fn.includes('return this.value;')) return { result: { value: filled.at(-1) ?? '' } }
     const text = fn.match(/const text=(".*?");/)
     if (fn.includes('setter.call(this,text)') && text) { filled.push(JSON.parse(text[1])); return { result: { value: false } } }
   })
-  const result = await execute('login', { credential: { username: 'me@example.test', password: 'hunter2', origin: 'https://example.test' } })
+  const prepared = (await execute('resolveLogin')).result as { token: string }
+  const result = await execute('login', { loginToken: prepared.token, credential: { username: 'me@example.test', password: 'hunter2', origin: 'https://example.test' } })
   expect(result).toMatchObject({ result: { action: { method: 'login', status: 'verified' } } })
   expect(filled).toEqual(['me@example.test', 'hunter2'])
   expect(JSON.stringify(result)).not.toContain('hunter2')
@@ -241,20 +242,32 @@ it('refuses a new password for a page of another origin', async () => {
   expect(await execute('signup', { credential: { password: 'n3w-Pass', origin: 'https://bank.test' } })).toMatchObject({ error: 'browser-login-origin-mismatch' })
 })
 
-it('refuses a saved login for a field of another origin', async () => {
+it('refuses to fill a saved login when the selected field no longer has the same origin', async () => {
+  let origin = 'https://example.test'
   const { execute } = await setupGuest(async (method, params) => {
     if (method === 'Runtime.evaluate' && String(params.expression).includes("querySelectorAll('input[type=password]')")) return { result: { objectId: '21' } }
-    if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('location.origin')) return { result: { value: 'https://evil.test' } }
+    if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('defaultView.origin')) return { result: { value: origin } }
   })
-  expect(await execute('login', { credential: { username: 'me', password: 'hunter2', origin: 'https://example.test' } })).toMatchObject({ error: 'browser-login-origin-mismatch' })
+  const { result } = await execute('resolveLogin')
+  expect(result).toMatchObject({ origin, token: expect.any(String) })
+  origin = 'https://other.test'
+  const loginToken = (result as { token: string }).token
+  expect(await execute('login', { loginToken, credential: { username: 'me', password: 'hunter2', origin: 'https://example.test' } })).toMatchObject({ error: 'browser-login-origin-mismatch' })
 })
 
-it('refuses a saved login once the page left the origin it was chosen for', async () => {
-  const { execute } = await setupGuest(async (method, params) => {
-    if (method === 'Runtime.evaluate' && String(params.expression).includes("querySelectorAll('input[type=password]')")) return { result: { objectId: '21' } }
-    if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('location.origin')) return { result: { value: 'https://example.test' } }
+it('invalidates a pending login when the iframe navigates, even within the same origin', async () => {
+  const { execute, events } = await setupGuest(async (method, params, sessionId) => {
+    if (method === 'Page.getFrameTree' && sessionId === 'auth-session') return { frameTree: { frame: { id: 'auth', parentId: 'main' } } }
+    if (method === 'DOM.getFrameOwner') return { backendNodeId: 20 }
+    if (method === 'Runtime.evaluate' && sessionId === 'auth-session' && String(params.expression).includes("querySelectorAll('input[type=password]')")) return { result: { objectId: '21' } }
+    if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('defaultView.origin')) return { result: { value: 'https://identity.test' } }
   })
-  expect(await execute('login', { credential: { username: 'me', password: 'hunter2', origin: 'https://bank.test' } })).toMatchObject({ error: 'browser-login-origin-mismatch' })
+  events.emit('message', {}, 'Target.attachedToTarget', { sessionId: 'auth-session', targetInfo: { targetId: 'auth', type: 'iframe' } })
+  const { result } = await execute('resolveLogin')
+  expect(result).toMatchObject({ origin: 'https://identity.test', token: expect.any(String) })
+  events.emit('message', {}, 'Page.frameNavigated', { frame: { id: 'auth', parentId: 'main' } }, 'auth-session')
+  const loginToken = (result as { token: string }).token
+  expect(await execute('login', { loginToken, credential: { username: 'me', password: 'hunter2', origin: 'https://identity.test' } })).toMatchObject({ error: 'browser-login-target-changed' })
   expect(await execute('login', { credential: { username: 'me', password: 'hunter2' } })).toMatchObject({ error: 'browser-login-credential-required' })
 })
 

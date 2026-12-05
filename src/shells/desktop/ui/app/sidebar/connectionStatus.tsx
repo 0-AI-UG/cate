@@ -4,12 +4,15 @@
 // ConnectionBlocker), never in a dialog over the app (7.10).
 
 import { useConnectionState } from '../../client/connections'
-import { connectionStatus, type ConnectionRemedy, type ConnectionState, type ConnectionStatus, type WorkspaceConnection } from '@client/connections'
+import { connectionStatus, folderName, type ConnectionRemedy, type ConnectionState, type ConnectionStatus, type WorkspaceConnection } from '@client/connections'
+import { stopOverlapping } from '@client/workspaces'
+import { clientUi, errorMessage } from '@kernel/interaction'
 import { tryClientApp } from '../app'
 import { runWindowAction } from '../actions/run'
-import { closeWorkspace, openLocalFolder, selectWorkspace } from '../navigation'
+import { closeWorkspace, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { useRequiredRuntimeUpdate } from '../workspace/RuntimeMismatch'
+import { confirmStop } from '../workspace/stopWorkspace'
 
 /** The dot color of a connection state. It pulses only while connecting:
  *  an offline connection that keeps retrying is a steady amber, since it
@@ -51,11 +54,23 @@ function remedyAction(connection: WorkspaceConnection, state: ConnectionState, r
       const machine = entry?.kind === 'paired' ? entry.machineName : undefined
       return { label: 'Pair again…', run: () => useUIStore.getState().openJoinInput(machine ? { machine } : {}) }
     }
-    case 'openNested': {
-      if (state.kind !== 'refused' || !state.nestedIn) return null
-      const outer = state.nestedIn
-      const name = outer.split(/[\\/]/).filter(Boolean).pop() ?? outer
-      return { label: `Open ${name}`, run: () => void openLocalFolder(outer) }
+    case 'stopOverlapping': {
+      if (state.kind !== 'refused' || !state.overlaps || !workspaces) return null
+      const name = folderName(state.overlaps.root)
+      return {
+        label: `Stop ${name}`,
+        run: () => void stopOverlapping(tryClientApp()!.connections, connection, confirmStop(name))
+          .catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not stop ${name}`))),
+      }
+    }
+    case 'openOverlapping': {
+      if (state.kind !== 'refused' || !state.overlaps) return null
+      const { root } = state.overlaps
+      // The running workspace, on the same machine as this one.
+      return {
+        label: `Open ${folderName(root)}`,
+        run: () => void workspaces?.addBeside(id, root).then((entry) => { if (entry) void selectWorkspace(entry.id) }),
+      }
     }
   }
 }
