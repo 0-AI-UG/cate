@@ -3303,6 +3303,17 @@ impl Owner {
                         .and(self.refresh_history(workspaces).await)
                     {
                         notice = Some(error.to_string());
+                    } else if !self.updates.borrow().history.listed.contains(&folder) {
+                        // Another owner closed the shown workspace: one
+                        // missing from the committed sidebar returns the
+                        // window to Welcome (legacy windowContent).
+                        if let Some(client) = connection.client_mut() {
+                            if !files.leave_workspace(client).await {
+                                continue;
+                            }
+                            browser.close(client);
+                        }
+                        return Ok(None);
                     }
                 }
                 Some(Request::ReconnectWorkspace(requested)) if requested == folder => {
