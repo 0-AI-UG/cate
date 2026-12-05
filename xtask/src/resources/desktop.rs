@@ -114,6 +114,7 @@ pub(crate) fn run() -> Result {
     // Short: runtime sockets live under each data root (SUN_LEN).
     let scratch = Path::new("/tmp").join(format!("cate-pd-{}", &nonce[..8]));
     private_directory(&scratch)?;
+    let keep = std::env::var_os("CATE_PERF_KEEP").is_some();
     let result = (|| {
         let app = scratch.join("app");
         // Private copies: another lane may replace the Cargo artifacts.
@@ -127,18 +128,28 @@ pub(crate) fn run() -> Result {
             pdf_stage.as_deref(),
         )?);
         let page = PageServer::start()?;
+        // Diagnostics: CATE_PERF_ONLY names one scenario, CATE_PERF_KEEP
+        // keeps the scratch directory with its runtime and desktop logs.
+        let only = std::env::var("CATE_PERF_ONLY").ok();
         SCENARIOS
             .iter()
             .enumerate()
+            .filter(|(_, scenario)| only.as_deref().is_none_or(|name| name == scenario.name))
             .map(|(index, scenario)| {
                 let directory = scratch.join(format!("s{index}"));
                 let measured = measure(&engine_copy, &bundle, &directory, &page, scenario);
-                let _ = fs::remove_dir_all(&directory);
+                if !keep {
+                    let _ = fs::remove_dir_all(&directory);
+                }
                 measured
             })
             .collect::<Result<Vec<_>>>()
     })();
-    fs::remove_dir_all(&scratch)?;
+    if keep {
+        eprintln!("kept {}", scratch.display());
+    } else {
+        fs::remove_dir_all(&scratch)?;
+    }
     let measurements = result?;
     let reports = root().join("reports");
     fs::create_dir_all(&reports)?;
