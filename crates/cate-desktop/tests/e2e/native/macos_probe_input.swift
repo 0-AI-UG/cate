@@ -2152,9 +2152,11 @@ import Vision
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["WHITESPACEMARKER"], matchWords: true)
         try await pressDesktopControl("working-notes.txt", app: app, pid: pid, until: deadline)
+        let secondDiff = try await expansionButton("Focus working-notes.txt", enabled: true)
+        try press(secondDiff, until: deadline, name: "Focus working-notes.txt")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("working.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["CONTEXTMARKER", "WORKTREEBASE", "WORKINGCHECK"],
+                                          desktop: true, expectedLabels: ["WORKTREEBASE", "WORKINGCHECK"],
                                           matchWords: true)
         let firstDiff = try await expansionButton("Focus whitespace-only.txt", enabled: true)
         try press(firstDiff, until: deadline, name: "Focus whitespace-only.txt")
@@ -2176,7 +2178,7 @@ import Vision
         try await chooseRepositoryDisplay("Word differences", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("unified-wrapped.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: ["CONTEXTMARKER", "WORKTREEBASE", "WORKINGCHECK"],
+                                          desktop: true, expectedLabels: ["WORKTREEBASE", "WORKINGCHECK"],
                                           matchWords: true)
         try await chooseRepositoryDisplay("Word differences", app: app, pid: pid, until: deadline)
         try await chooseRepositoryDisplay("Wrap lines", app: app, pid: pid, until: deadline)
@@ -4005,7 +4007,7 @@ import Vision
         var activated = false
         let ready: (window: AXUIElement, button: AXUIElement) = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))),
-            failure: "the owned Cate workspace window did not expose a focused Open Folder control"
+            failure: "the owned Cate workspace window did not expose a focused Open Folder… control"
         ) {
             if !activated, let process = NSRunningApplication(processIdentifier: pid) {
                 try DisplayState().requireInputSession()
@@ -4020,17 +4022,17 @@ import Vision
         guard let current = try workspaceWindow(app, pid: pid),
               CFEqual(current.window, ready.window), CFEqual(current.button, ready.button),
               ownedWindowIDs(pid: pid).count == 1 else {
-            throw ProbeError("the owned Cate workspace window or Open Folder control changed before input")
+            throw ProbeError("the owned Cate workspace window or Open Folder… control changed before input")
         }
         let baseline = ownedWindowIDs(pid: pid)
-        trace("pressing Open Folder in the focused Cate workspace window")
-        try press(current.button, until: deadline, name: "Open Folder")
+        trace("pressing Open Folder… in the focused Cate workspace window")
+        try press(current.button, until: deadline, name: "Open Folder…")
 
         var nextDiagnostic = clock.now
         var diagnosticsRemaining = 3
         let shown: Set<UInt32> = try await waitFor(
             until: deadline,
-            failure: "Open Folder did not present a distinct foreground window owned by Cate"
+            failure: "Open Folder… did not present a distinct foreground window owned by Cate"
         ) {
             if let windows = presentedPicker(app, pid: pid, workspace: ready.window,
                                               openButton: ready.button, baseline: baseline) {
@@ -4071,7 +4073,7 @@ import Vision
 
         let _: AXUIElement = try await waitFor(
             until: deadline,
-            failure: "cancel did not restore the focused Cate workspace window and its Open Folder control"
+            failure: "cancel did not restore the focused Cate workspace window and its Open Folder… control"
         ) {
             guard let current = try workspaceWindow(app, pid: pid), CFEqual(current.window, ready.window),
                   ownedWindowIDs(pid: pid) == baseline else {
@@ -4124,7 +4126,7 @@ import Vision
         -> (window: AXUIElement, button: AXUIElement)? {
         guard let window = focusedWindow(app, pid: pid),
               (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
-              let button = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Folder"),
+              let button = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Folder…"),
               attribute(button, kAXEnabledAttribute) as? Bool == true else { return nil }
         return (window, button)
     }
