@@ -1184,7 +1184,7 @@ import Vision
         }
         func requireTerminalOnly() throws {
             guard ownsWindow(),
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address") == nil else {
+                  try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address") == nil else {
                 throw ProbeError("the stale Command-click left the initiating terminal or opened Browser")
             }
         }
@@ -1272,7 +1272,7 @@ import Vision
         // The canvas has nodes, so the new Browser waits in the legacy
         // placement picker; its best spot takes it.
         try await pressDesktopControl("Create new browser at position 1", app: app, pid: pid, until: deadline)
-        let browser = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+        let browser = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                                until: deadline, expectedValue: address)
         guard ownsWindow(), CFEqual(browser.window, window) else {
             throw ProbeError("the current link did not open in the original Cate window")
@@ -1353,7 +1353,7 @@ import Vision
         try await commandClickExternal()
         try await answerPrompt("Cancel")
         try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(500))))
-        guard try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address",
+        guard try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address",
                          expectedValue: external) == nil,
               try unique(in: window, pid: pid, role: kAXButtonRole,
                          label: "Create new browser at position 1") == nil else {
@@ -1362,7 +1362,7 @@ import Vision
         try await commandClickExternal()
         try await answerPrompt("In Cate")
         try await pressDesktopControl("Create new browser at position 1", app: app, pid: pid, until: deadline)
-        let externalBrowser = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+        let externalBrowser = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                                        until: deadline, expectedValue: external)
         guard CFEqual(externalBrowser.window, window) else {
             throw ProbeError("In Cate did not open the external link in the original Cate window")
@@ -4061,7 +4061,7 @@ import Vision
                     if let picker = try unique(in: window, pid: pid, role: kAXButtonRole, label: spot) {
                         return .picker(picker)
                     }
-                    if try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                    if try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address",
                                   expectedValue: address) != nil {
                         return .opened
                     }
@@ -4082,7 +4082,7 @@ import Vision
             } else if requirePicker {
                 throw ProbeError("a Library open beside the selected Browser bypassed its placement picker")
             }
-            let target = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            let target = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                                   until: deadline, activate: true, expectedValue: address)
             // AX reports the exact address even when the visible text is truncated.
             guard CFEqual(target.window, first.window), let bounds = screenBounds(target.element), !bounds.isEmpty,
@@ -4190,7 +4190,7 @@ import Vision
             try await chooseBrowserMenu("New Tab")
             let opened = try await after(initial, action: "open",
                                          expected: Tabs(tabs: [original, tab], activeTab: tab.id, lastTab: tab.id))
-            _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: "")
 
             try await pressDesktopControl("Pin", app: app, pid: pid, until: deadline)
@@ -4211,7 +4211,7 @@ import Vision
                 trace("Browser address edit failure: Cate foreground=\(foreground), owned windows=\(windows)")
                 if let window = ownedElement(app, kAXFocusedWindowAttribute, pid: pid),
                    attribute(window, kAXRoleAttribute) as? String == kAXWindowRole {
-                    let edit = try? unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address")
+                    let edit = try? unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address")
                     let go = try? unique(in: window, pid: pid, role: kAXButtonRole, label: "Go")
                     let field = try? unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address")
                     let blank = field.map { (attribute($0, kAXValueAttribute) as? String ?? "").isEmpty }
@@ -4233,7 +4233,7 @@ import Vision
             tab.navigation += 1
             let navigated = try await after(pinned, action: "navigate-address-enter",
                                             expected: Tabs(tabs: [tab, original], activeTab: tab.id, lastTab: tab.id))
-            _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: editedURL)
 
             try await pressDesktopControl("Unpin", app: app, pid: pid, until: deadline)
@@ -4245,10 +4245,10 @@ import Vision
             let openedOther = try await after(unpinned, action: "open-another",
                                               expected: Tabs(tabs: [tab, original, other], activeTab: other.id,
                                                              lastTab: other.id))
-            _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: "")
             try await pressDesktopControl("fixture.invalid", app: app, pid: pid, until: deadline)
-            _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: bookmarkURL)
             let inactiveClose = "Close tabs.fixture.invalid"
             let originalClose = "Close fixture.invalid"
@@ -4286,7 +4286,7 @@ import Vision
                     let inactive = try unique(in: window, pid: pid, role: kAXButtonRole, label: inactiveClose)
                     let original = try unique(in: window, pid: pid, role: kAXButtonRole, label: originalClose)
                     let blank = try unique(in: window, pid: pid, role: kAXButtonRole, label: blankClose)
-                    let address = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address")
+                    let address = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address")
                     let preservedAddress = address.flatMap { attribute($0, kAXValueAttribute) as? String } == bookmarkURL
                     closeState = "inactive tab=\(inactive != nil), bookmark tab=\(original != nil), blank tab=\(blank != nil), bookmark address=\(preservedAddress)"
                     guard inactive == nil, original != nil, blank != nil, preservedAddress else { return nil }
@@ -4299,14 +4299,14 @@ import Vision
             try await pressDesktopControl(originalClose, app: app, pid: pid, until: deadline, activate: true)
             let closedActive = try await after(closedInactive, action: "close-active",
                                                expected: Tabs(tabs: [other], activeTab: other.id, lastTab: other.id))
-            _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: "")
             try await pressDesktopControl(blankClose, app: app, pid: pid, until: deadline, activate: true)
             let replacement = Tab(id: other.id + 1, url: blank, navigation: 0, pinned: false, title: nil)
             let closedLast = try await after(closedActive, action: "close-last",
                                                expected: Tabs(tabs: [replacement], activeTab: replacement.id,
                                                               lastTab: replacement.id))
-            _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: "")
             var expected = closedLast.state
             expected.viewport = Tabs.Viewport(preset: "mobile")
@@ -4362,7 +4362,7 @@ import Vision
                 try storedURLs().isEmpty ? true : nil
             }
             try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
-            _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: bookmarkURL)
             try await chooseBrowserMenu("Bookmark This Page")
             let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
@@ -4395,7 +4395,7 @@ import Vision
             }
             try postKey(CGKeyCode(kVK_DownArrow), app: app, window: field.window, pid: pid)
             try postKey(CGKeyCode(kVK_Return), app: app, window: field.window, pid: pid)
-            _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                          until: deadline, expectedValue: otherHistoryURL)
             trace("the Browser address bar replaced the bookmark suggestion and opened the selected History URL")
         }
