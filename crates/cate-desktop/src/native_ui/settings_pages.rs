@@ -56,16 +56,20 @@ impl WorkspacesView {
     }
 
     /// One theme card: orbs and name, selected when it is the active choice.
+    /// An imported theme's card also offers Remove theme on hover, which asks
+    /// once more before it removes (legacy `ThemeCard`).
     fn theme_card(
+        &self,
         id: SharedString,
         name: SharedString,
         swatches: Div,
         active: bool,
         choose: impl Fn(&mut AppearancePreferences) + 'static,
+        removable: Option<String>,
         cx: &Context<Self>,
-    ) -> Button {
-        bind_button_action(
-            Button::new(id)
+    ) -> AnyElement {
+        let card = bind_button_action(
+            Button::new(id.clone())
                 .outline()
                 .small()
                 .w_full()
@@ -86,7 +90,55 @@ impl WorkspacesView {
                 choose(&mut choice);
                 view.choose_theme(choice, window, cx);
             },
-        )
+        );
+        let Some(theme) = removable else {
+            return card.into_any_element();
+        };
+        let confirming = self.theme_removal.as_deref() == Some(theme.as_str());
+        let label = if confirming {
+            "Confirm removal"
+        } else {
+            "Remove theme"
+        };
+        div()
+            .relative()
+            .group(id.clone())
+            .child(card)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_1()
+                    .flex()
+                    .items_center()
+                    .when(!confirming, |remove| {
+                        remove
+                            .opacity(0.0)
+                            .group_hover(id, |remove| remove.opacity(1.0))
+                    })
+                    .child(bind_button_action(
+                        design::icon_button(
+                            format!("remove-theme-{theme}"),
+                            design::Glyph::Close,
+                            label,
+                        )
+                        .xsmall(),
+                        cx,
+                        move |view, window, cx| {
+                            if view.theme_removal.as_deref() != Some(theme.as_str()) {
+                                view.theme_removal = Some(theme.clone());
+                                cx.notify();
+                                return;
+                            }
+                            view.theme_removal = None;
+                            let mut choice = design::selected(cx);
+                            design::remove_custom_theme(&mut choice, &theme);
+                            view.choose_theme(choice, window, cx);
+                        },
+                    )),
+            )
+            .into_any_element()
     }
 
     /// A menu of every theme for one side of the System choice.
@@ -211,17 +263,19 @@ impl WorkspacesView {
             find(&choice.system_dark).map_or(theme.surface[1], |t| t.app.surface[1]),
             theme.border_strong,
         );
-        let mut cards = vec![Self::theme_card(
+        let mut cards = vec![self.theme_card(
             "theme-system".into(),
             "System".into(),
             system_orbs,
             system,
             |choice| choice.active = design::SYSTEM.into(),
+            None,
             cx,
         )];
         for entry in catalog.iter().copied() {
             let id = entry.id.clone();
-            cards.push(Self::theme_card(
+            let removable = design::is_custom(&choice, &entry.id).then(|| entry.id.clone());
+            cards.push(self.theme_card(
                 SharedString::from(format!("theme-{}", entry.id)),
                 entry.name.clone().into(),
                 orbs(
@@ -231,6 +285,7 @@ impl WorkspacesView {
                 ),
                 !system && choice.active == entry.id,
                 move |choice| choice.active = id.clone(),
+                removable,
                 cx,
             ));
         }
@@ -270,30 +325,6 @@ impl WorkspacesView {
                     .gap_1p5()
                     .pb_3()
                     .children(cards),
-            )
-            .when(
-                !system && design::is_custom(&choice, &choice.active),
-                |page| {
-                    let id = choice.active.clone();
-                    page.child(design::setting_row(
-                        "Imported theme",
-                        Some("Remove it from this device.".into()),
-                        bind_button_action(
-                            Button::new("appearance-remove-theme")
-                                .outline()
-                                .small()
-                                .label("Remove")
-                                .accessibility_label("Remove imported theme"),
-                            cx,
-                            move |view, window, cx| {
-                                let mut choice = design::selected(cx);
-                                design::remove_custom_theme(&mut choice, &id);
-                                view.choose_theme(choice, window, cx);
-                            },
-                        ),
-                        cx,
-                    ))
-                },
             )
             .when(system, |page| {
                 page.child(

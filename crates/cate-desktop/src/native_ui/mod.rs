@@ -500,6 +500,8 @@ struct WorkspacesView {
     workspace_picker_open: bool,
     /// The blocking card's technical details are expanded.
     blocker_details_open: bool,
+    /// The imported theme whose Remove theme was pressed once (Appearance).
+    theme_removal: Option<String>,
     /// The notice whose toast the person dismissed.
     dismissed_notice: Option<String>,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
@@ -753,6 +755,7 @@ impl WorkspacesView {
             picker_open: false,
             workspace_picker_open: false,
             blocker_details_open: false,
+            theme_removal: None,
             dismissed_notice: None,
             workspace_picker_trigger: Default::default(),
             machine_form: None,

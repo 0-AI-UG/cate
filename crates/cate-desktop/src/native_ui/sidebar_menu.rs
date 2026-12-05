@@ -66,7 +66,7 @@ impl Item {
     fn label(self) -> &'static str {
         match self {
             Self::SelectWorkspace => "Select Workspace",
-            Self::Share => "Invite to Workspace…",
+            Self::Share => "Share Workspace…",
             Self::WorkspaceSettings => "Workspace Settings…",
             Self::CopyDirectory => "Copy Working Directory",
             Self::CloseAllPanels => "Close All Panels",
@@ -471,7 +471,7 @@ mod tests {
             [
                 vec![
                     "Select Workspace",
-                    "Invite to Workspace…",
+                    "Share Workspace…",
                     "Rename Workspace",
                     "Workspace Settings…"
                 ],
