@@ -39,9 +39,18 @@ extension MacOSProbeInput {
 
         // The host invites without knowing the guest; the guest's key is bound
         // when it redeems the code. Share has no sidebar button: File > Share Workspace… opens it.
+        // Let the guest window settle first so it cannot take focus from the host's menu command.
+        _ = try await desktopControl("Join Workspace…", role: kAXButtonRole, app: guest, pid: guestPID,
+                                     until: deadline, activate: true)
         _ = try await desktopControl("Open Workspace…", role: kAXButtonRole, app: host, pid: pid,
                                      until: deadline, activate: true)
         let share: AXUIElement = try await waitFor(until: deadline, failure: "the host has no File > Share Workspace…") {
+            // Menu commands go to the focused window, so the host must be frontmost.
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  focusedWindow(host, pid: pid) != nil else {
+                _ = NSRunningApplication(processIdentifier: pid)?.activate()
+                return nil
+            }
             guard let raw = attribute(host, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
                 return nil
             }
