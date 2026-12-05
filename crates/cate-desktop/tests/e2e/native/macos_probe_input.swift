@@ -1731,6 +1731,21 @@ import Vision
         )
     }
 
+    static func selectRepositoryWorktree(_ label: String, app: AXUIElement, pid: Int32,
+                                         until deadline: ContinuousClock.Instant) async throws {
+        let row = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid,
+                                           until: deadline, activate: true)
+        try press(row.element, until: deadline, name: label)
+        let _: Bool = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
+            failure: "the Repository did not finish selecting \(label)"
+        ) {
+            guard let window = focusedWindow(app, pid: pid), CFEqual(window, row.window),
+                  try unique(in: window, pid: pid, role: kAXButtonRole, label: label) == nil else { return nil }
+            return true
+        }
+    }
+
     static func verifyRepositoryHistory(pid: Int32, report: URL) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(36))
@@ -1746,7 +1761,7 @@ import Vision
                                        app: app, pid: pid, report: report, until: deadline)
 
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("fixture-adoptable", app: app, pid: pid, until: deadline, activate: true)
+        try await selectRepositoryWorktree("fixture-adoptable", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("History", app: app, pid: pid, until: deadline, activate: true)
         try await captureHistoryCommit("Fixture linked history", file: "linked-history.txt",
                                        labels: ["LINKEDHISTORYMARKER"], screenshot: "worktree-commit.png",
@@ -2005,10 +2020,9 @@ import Vision
 
         // Electron's Files menu has no Review Changes: the Repository overlay selects the file.
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl(path, app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Stage \(path)", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(path, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Stage \(path)", role: kAXButtonRole, app: app, pid: pid, until: deadline)
 
         func captureContext(_ screenshot: String, full: Bool) async throws {
             let near = ["CHANGEBEFORE", "CHANGEAFTER", "NEARCONTEXT"]
@@ -2171,8 +2185,7 @@ import Vision
             .appendingPathComponent("fixture-adoptable", isDirectory: true)
         let adoptedAdmin = workspace.appendingPathComponent(".git/worktrees/fixture-adoptable", isDirectory: true)
         let linkedNotes = adopted.appendingPathComponent("working-notes.txt")
-        try await pressDesktopControl("fixture-adoptable", app: app, pid: pid,
-                                      until: deadline, activate: true)
+        try await selectRepositoryWorktree("fixture-adoptable", app: app, pid: pid, until: deadline)
         do {
             try await pressDesktopControl("working-notes.txt", app: app, pid: pid, until: deadline, activate: true)
         } catch {
@@ -2317,7 +2330,7 @@ import Vision
             absentLabels: ["LINKEDHISTORYMARKER"]
         )
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Primary checkout", app: app, pid: pid, until: deadline)
+        try await selectRepositoryWorktree("Primary checkout", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("working-notes.txt", app: app, pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("worktree-review-primary.png"),
@@ -2374,7 +2387,7 @@ import Vision
 
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("fixture-adoptable", app: app, pid: pid, until: deadline)
+        try await selectRepositoryWorktree("fixture-adoptable", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Working Tree", app: app, pid: pid, until: deadline)
         try await pressDesktopControl(notesPath, app: app, pid: pid, until: deadline)
         let linkedIndex = adoptedAdmin.appendingPathComponent("index")

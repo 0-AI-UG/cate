@@ -55,10 +55,10 @@ extension MacOSProbeInput {
         }
         try await pressControl("Repository", activate: true)
         try await pressControl("Worktrees")
-        try await pressControl("fixture-integrate")
+        try await selectRepositoryWorktree("fixture-integrate", app: app, pid: pid, until: deadline)
         if mode != "toolbar-selection" && !fromPalette {
             try await pressControl("Worktrees")
-            try await pressControl("fixture-conflict")
+            try await selectRepositoryWorktree("fixture-conflict", app: app, pid: pid, until: deadline)
         }
         // The worktree button is on the canvas toolbar; adopting leaves the
         // Repository overlay shown.
