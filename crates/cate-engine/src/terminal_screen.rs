@@ -1392,17 +1392,12 @@ mod tests {
 
     #[test]
     fn legacy_headless_screen_read_joins_only_soft_wrapped_rows() {
-        use cate_protocol::terminal_rpc::TerminalSelectionKind as K;
         let mut size = size();
         size.cols = 10;
         size.rows = 5;
         let mut screen = TerminalScreen::new(size, options(100)).unwrap();
         screen.feed(b"abcde fghij klmno\r\nnext\r\n").unwrap();
-        let request = text_request(&screen, (0, 0), (2, 3), K::Linear);
-        assert_eq!(
-            screen.selected_text(&request).unwrap(),
-            b"abcde fghij klmno\nnext"
-        );
+        assert_eq!(screen.read_text(None).text, "abcde fghij klmno\nnext");
     }
 
     #[test]
