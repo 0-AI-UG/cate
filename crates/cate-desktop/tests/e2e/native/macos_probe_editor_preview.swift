@@ -27,7 +27,7 @@ extension MacOSProbeInput {
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         try await pressDesktopControl("Files sidebar", app: app, pid: pid, until: deadline, activate: true)
-        let preview = try await desktopControl("Close Preview", role: kAXButtonRole, app: app, pid: pid,
+        let preview = try await desktopControl("Source", role: kAXButtonRole, app: app, pid: pid,
                                                  until: deadline)
         let window = preview.window
         let windows = ownedWindowIDs(pid: pid)
@@ -254,14 +254,14 @@ extension MacOSProbeInput {
             let name = "markdown-\(container)-\(percent)"
             if percent == 64 {
                 let pane = try await control("Canvas Files", role: kAXGroupRole)
-                let previewButton = try await control("Close Preview", role: kAXButtonRole)
+                let previewButton = try await control("Source", role: kAXButtonRole)
                 guard let bounds = screenBounds(pane), let chrome = screenBounds(previewButton),
                       bounds.maxY > chrome.maxY + 24 else {
                     throw ProbeError("the narrow Canvas Editor did not expose its preview body")
                 }
                 // The native panel reflows at narrow zoom. Reveal the fence
-                // below its wrapped heading within the right preview pane.
-                let point = CGPoint(x: bounds.midX + bounds.width / 4,
+                // below its wrapped heading within the preview.
+                let point = CGPoint(x: bounds.midX,
                                     y: min(chrome.maxY + 44, bounds.maxY - 8))
                 let target = CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)
                 try await pointer(from: point, in: target, wheelLines: -6)
@@ -397,14 +397,14 @@ extension MacOSProbeInput {
         try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-preview.md", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Close Preview", role: kAXButtonRole, app: app,
+        _ = try await desktopControl("Source", role: kAXButtonRole, app: app,
                                      pid: pid, until: deadline)
         try await MacOSWindowProbe.capture(
             pid: pid, to: report.appendingPathComponent("markdown-default.png"), until: deadline,
             desktop: true, expectedLabels: ["CATEPREVIEWTITLE"],
-            textRegion: CGRect(x: 0.5, y: 0.0, width: 0.5, height: 1.0)
+            textRegion: CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
         )
-        try await pressDesktopControl("Close Preview", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Source", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Preview", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         trace("verified the saved Markdown preview appeared by default and closed locally")
         // The capture and preview check can finish as the owned window loses focus.
