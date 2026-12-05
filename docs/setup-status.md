@@ -603,8 +603,12 @@ in Git history and the sibling checkout.
   choices for a machine that sleeps (the runtime does not report its
   machine name or whether it is a server), shows no paired-device hint and
   does not list the running work before Stop Workspace.
-- The picker's in-place SSH and Join flows and removing Copy Device Key
-  for Host are not done.
+- SSH and Join from the picker leave the workspace for full-screen screens
+  instead of Electron's machine folder dialog and inline join form: the
+  worker runs both flows only between workspaces. Join still shows Copy
+  Device Key for Host because Direct invitations are bound to the guest's
+  device key; Electron's join path needs invitations a guest claims with its
+  own key.
 - Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).
