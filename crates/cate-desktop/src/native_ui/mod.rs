@@ -1343,8 +1343,6 @@ impl WorkspacesView {
     ) {
         let Screen::Workspace {
             folder: shown,
-            browser,
-            saved_passwords,
             document: Some(document),
             ..
         } = &self.snapshot.screen
@@ -1353,7 +1351,6 @@ impl WorkspacesView {
         };
         if shown != folder {
             return;
-                    canvas.update_browser_data(browser, saved_passwords, cx);
         }
         let worktree = from_panel
             .and_then(|panel| document.document.panels.get(panel))
@@ -1388,6 +1385,8 @@ impl WorkspacesView {
             review,
             presence,
             power,
+            browser,
+            saved_passwords,
             ..
         } = &self.snapshot.screen
         {
@@ -1396,6 +1395,7 @@ impl WorkspacesView {
             {
                 canvas.update(cx, |canvas, cx| {
                     canvas.update_keep_awake(power.keep_awake(), cx);
+                    canvas.update_browser_data(browser, saved_passwords, cx);
                     canvas.update_workspace(
                         document,
                         Arc::clone(terminals),
@@ -1411,7 +1411,6 @@ impl WorkspacesView {
                             .then(|| Arc::clone(document)),
                     );
                     canvas.update_review_display(review_display, cx);
-                    canvas.update_browser_data(browser, saved_passwords, cx);
                     canvas.update_agents(Arc::clone(&agents), cx);
                     canvas.update_agent_activity(agent_activity.clone(), cx);
                     canvas.set_presence_attachment(
@@ -1454,6 +1453,7 @@ impl WorkspacesView {
                         cx,
                     );
                     canvas.update_keep_awake(power.keep_awake(), cx);
+                    canvas.update_browser_data(browser, saved_passwords, cx);
                     canvas
                 });
                 self.canvas = Some((folder.clone(), canvas));
