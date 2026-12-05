@@ -297,7 +297,6 @@ fn seed_listed_workspace(data: &Path, folder: &Path) {
 }
 
 #[tokio::test]
-#[ignore = "gap: desktop-window-retains-removed-workspace"]
 async fn a_removed_workspace_returns_the_native_window_to_welcome_with_saved_rows_left() {
     tokio::time::timeout(
         Duration::from_secs(20),
@@ -336,23 +335,21 @@ async fn a_removed_workspace_returns_the_native_window_to_welcome_with_saved_row
                         assert!(snapshot.history.listed.contains(&saved));
                     }
                     assert!(history.close(&active).await.unwrap());
-                    // Force the window to consume the committed list edit, even if it
-                    // missed the original notification from the other owner.
+                    // Refresh the window from the committed sidebar after the close.
                     window
                         .requests
                         .send(Request::ReorderWorkspaces(vec![saved.clone()]))
                         .await
                         .unwrap();
-                    window
-                        .snapshots
-                        .wait_for(|snapshot| {
-                            snapshot.history.listed == std::slice::from_ref(&saved)
-                        })
-                        .await
-                        .unwrap();
-                    tokio::time::timeout(Duration::from_secs(2), window.welcome())
-                        .await
-                        .is_ok()
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        window.snapshots.wait_for(|snapshot| {
+                            matches!(snapshot.screen, Screen::Welcome)
+                                && snapshot.history.listed == std::slice::from_ref(&saved)
+                        }),
+                    )
+                    .await
+                    .is_ok_and(|result| result.is_ok())
                 },
             )
             .await;
