@@ -54,7 +54,7 @@ async fn trusted_repository_connection(
 }
 
 #[tokio::test]
-async fn repository_opens_the_requested_file_with_full_diff_context_available() {
+async fn a_selected_change_loads_its_full_diff_context() {
     tokio::time::timeout(
         Duration::from_secs(30),
         Box::pin(async {
@@ -90,15 +90,26 @@ async fn repository_opens_the_requested_file_with_full_diff_context_available() 
             let client = connection.client_mut().unwrap();
             let mut repository = RepositorySession::default();
             repository.reconcile(Some(client));
-            repository.open_focused(FilePath::UnixBytes(b"selected.ts".to_vec()));
+            repository.open();
+            repository.act(RepositoryAction::CompareCombined);
+            repository.reconcile(Some(client));
             let requested = FilePath::Utf8("selected.ts".into());
             let other = FilePath::Utf8("other.ts".into());
             repository.step(client).await;
             let RepositoryScreen::Open(view) = repository.screen() else {
-                panic!("the focused Repository comparison did not open");
+                panic!("the Repository Changes list did not open");
             };
             assert!(view.error.is_none(), "Repository error: {:?}", view.error);
             assert!(view.inventory_ready);
+            let row = view.combined.as_ref().unwrap().rows[&requested].clone();
+            repository.act(RepositoryAction::SelectCombined {
+                checkout: None,
+                key: requested.clone(),
+                row,
+            });
+            let RepositoryScreen::Open(view) = repository.screen() else {
+                panic!("the Repository Changes list closed");
+            };
             assert_eq!(view.selected.as_ref(), Some(&requested));
             assert!(view.files.iter().any(|change| change.path == other));
             assert_eq!(view.expanded.len(), 1);
@@ -253,6 +264,8 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 snapshots.wait_for(|snapshot| matches!(
                 &snapshot.screen, Screen::Workspace { folder: opened, .. } if opened == &folder
             )).await.unwrap();
+                // A Files panel shows the tree; a stale Open File must leave it browsing.
+                files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
                 let path = FilePath::Utf8("tracked.txt".into());
                 let send = async |action| {
                     requests
@@ -267,7 +280,8 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                     .send(Request::Repository { folder: folder.clone(), intent: RepositoryIntent::Open })
                     .await
                     .unwrap();
-                // The overlay opens on Changes; clicking the row selects it.
+                // Source Control's Changes list; clicking the row selects it.
+                send(RepositoryAction::CompareCombined).await;
                 let select = {
                     let shown = snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view|
                         view.inventory_ready

@@ -75,7 +75,7 @@ fn reopening_review_keeps_summaries_and_expanded_diff_visible_during_refresh() {
             Some(ExpandedRepositoryFile::Diff(value)) if value.as_ref() == &diff)));
 
     session.close();
-    session.open_focused(path.clone());
+    session.open();
     let RepositoryScreen::Open(snapshot) = session.screen() else {
         panic!("expected the reopened repository review");
     };

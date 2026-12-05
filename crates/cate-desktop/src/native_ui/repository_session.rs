@@ -51,7 +51,6 @@ pub(super) struct RepositorySession {
     worktree_cursor: Option<WorktreeWatchCursor>,
     pending: bool,
     selected_path: Option<FilePath>,
-    requested_file: Option<FilePath>,
     source_request: Option<SourceRequest>,
     source_retry: Option<SourceRequest>,
     branch_mutation: Option<BranchMutation>,
@@ -125,33 +124,6 @@ impl RepositorySession {
         }
     }
 
-    pub fn open_focused(&mut self, path: FilePath) {
-        if matches!(self.screen, RepositoryScreen::Closed) {
-            // Files preserves native bytes even when they are UTF-8. Git
-            // summaries use UTF-8 for those same paths.
-            let path = match path {
-                FilePath::UnixBytes(bytes) => match String::from_utf8(bytes) {
-                    Ok(path) => FilePath::Utf8(path),
-                    Err(error) => FilePath::UnixBytes(error.into_bytes()),
-                },
-                path => path,
-            };
-            if let Some(warm) = self.warm.take() {
-                if warm.files.iter().any(|file| file.path == path) {
-                    self.reopen_warm(warm);
-                    self.selected_path = Some(path.clone());
-                    self.review.expand(&path);
-                    return;
-                }
-                self.review.clear();
-                self.selected_path = None;
-            }
-            self.open();
-            self.compare_combined();
-            self.requested_file = Some(path);
-        }
-    }
-
     /// Close the view. A loaded primary review stays warm, so reopening shows
     /// its rows and expanded diffs while background checks refresh them.
     pub fn close(&mut self) {
@@ -204,7 +176,6 @@ impl RepositorySession {
         self.combined_expansions = CombinedExpansions::default();
         self.pending = false;
         self.selected_path = None;
-        self.requested_file = None;
         self.revision = None;
         self.worktree_cursor = None;
         self.source_request = None;
@@ -897,7 +868,6 @@ impl RepositorySession {
                 self.focus_file(Some(path));
             }
             RepositoryAction::CollapseAll => {
-                self.requested_file = None;
                 if snapshot.combined.is_some() {
                     self.combined_expansions.collapse_all();
                 } else {
@@ -1209,7 +1179,6 @@ impl RepositorySession {
             }
             self.pending |= self.review.set_comparison(comparison.clone());
             self.selected_path = None;
-            self.requested_file = None;
             *snapshot = Arc::new(RepositorySnapshot {
                 comparison,
                 checkout: snapshot.checkout.clone(),
@@ -1437,7 +1406,6 @@ impl RepositorySession {
         self.review.clear();
         self.combined_expansions = CombinedExpansions::default();
         self.selected_path = None;
-        self.requested_file = None;
         self.revision = None;
         self.worktree_cursor = None;
         self.source_request = None;
@@ -2357,17 +2325,6 @@ impl RepositorySession {
         {
             self.selected_path = None;
         }
-        if let Some(path) = self.requested_file.take()
-            && let Some((key, _)) = combined.rows.iter().find(|(_, row)| {
-                row.working
-                    .as_ref()
-                    .or(row.staged.as_ref())
-                    .is_some_and(|change| change.path == path)
-            })
-        {
-            self.combined_expansions.toggle(key.clone());
-            self.selected_path = Some(key.clone());
-        }
         snapshot.inventory_ready = true;
         snapshot.error = None;
         self.publish_combined_expansions();
@@ -2598,41 +2555,6 @@ mod tests {
             ChangeKind::Modified
         };
         text_selection(comparison, kind, previous_path)
-    }
-
-    #[test]
-    fn files_focus_expands_only_the_requested_staged_row() {
-        use cate_protocol::repository_rpc::{ChangeArea, CombinedStatusRow, FileStatus};
-
-        let mut session = RepositorySession {
-            screen: RepositoryScreen::Closed,
-            ..RepositorySession::default()
-        };
-        session.open_focused(FilePath::UnixBytes(b"staged.txt".to_vec()));
-        let path = FilePath::Utf8("staged.txt".into());
-        let row = |path: FilePath| CombinedStatusRow {
-            index_path: path.clone(),
-            staged: Some(FileStatus {
-                path,
-                area: ChangeArea::Staged,
-                kind: ChangeKind::Modified,
-                previous_path: None,
-            }),
-            working: None,
-            net: None,
-        };
-        session.accept_combined_status(CombinedRepositoryStatus {
-            repository_present: true,
-            head: None,
-            rows: vec![row(FilePath::Utf8("other.txt".into())), row(path.clone())],
-        });
-        let RepositoryScreen::Open(snapshot) = session.screen() else {
-            panic!("combined view");
-        };
-        assert_eq!(snapshot.selected.as_ref(), Some(&path));
-        assert_eq!(snapshot.expanded.len(), 1);
-        assert!(snapshot.expanded.contains_key(&path));
-        assert_eq!(session.combined_expansions.next(), Some(&path));
     }
 
     #[test]
