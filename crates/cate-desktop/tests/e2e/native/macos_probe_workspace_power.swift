@@ -8,6 +8,10 @@ extension MacOSProbeInput {
         let deadline = ContinuousClock().now.advanced(by: .seconds(canvas ? 95 : 32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_KEEP_AWAKE_SHORTCUT"] == "1" {
+            try await verifyKeepAwakeShortcut(app: app, pid: pid, enginePID: enginePID, until: deadline)
+            return
+        }
         if canvas {
             try await verifyCanvasKeepAwake(app: app, pid: pid, until: deadline)
             return
@@ -73,6 +77,34 @@ extension MacOSProbeInput {
             "workspaceAvailabilityObservedAfterReopening": true,
             "independentActivitySettingsObserved": true,
         ])
+    }
+
+    private static func verifyKeepAwakeShortcut(app: AXUIElement, pid: Int32, enginePID: Int32,
+                                                until deadline: ContinuousClock.Instant) async throws {
+        let settings = try await desktopControl("Settings", role: kAXButtonRole, app: app, pid: pid,
+                                                until: deadline, activate: true)
+        let key = try layoutKeyCode(for: "k")
+        func activeAssertion() throws -> Int32? {
+            let children = try powerTool("/usr/bin/pgrep", ["-P", String(enginePID), "-x", "caffeinate"])
+            return try children.split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }.first {
+                try hasSleepAssertion($0)
+            }
+        }
+        guard try activeAssertion() == nil else {
+            throw ProbeError("the private runtime started with an active keep-awake assertion")
+        }
+        try await pressShortcut(key, flags: [.maskAlternate, .maskCommand], app: app, pid: pid, until: deadline)
+        let assertion: Int32 = try await waitFor(until: deadline, failure: "Option-Command-K did not keep the runtime awake") {
+            try activeAssertion()
+        }
+        guard try unique(in: settings.window, pid: pid, role: kAXButtonRole, label: "Hide Power") == nil else {
+            throw ProbeError("the shortcut opened the Power popover")
+        }
+        try await pressShortcut(key, flags: [.maskAlternate, .maskCommand], app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(until: deadline, failure: "a second Option-Command-K did not release keep-awake") {
+            try hasSleepAssertion(assertion) || activeAssertion() != nil ? nil : true
+        }
+        try MacOSWindowProbe.printJSON(["keepAwakeShortcutToggledWithoutPopover": true])
     }
 
     private static func verifyCanvasKeepAwake(app: AXUIElement, pid: Int32,
