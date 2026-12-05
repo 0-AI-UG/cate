@@ -731,62 +731,92 @@ impl LocalReconnectSession {
     }
     pub fn open_directory(
         &mut self,
+        view: crate::FilesView,
         path: cate_protocol::file_rpc::FilePath,
     ) -> Result<cate_client::DirectoryListingId, cate_client::DirectoryConnectionIssue> {
-        self.session.open_directory(path)
+        self.session.open_directory(view, path)
     }
-    pub fn next_directory_page(&mut self) -> Result<bool, cate_client::DirectoryConnectionIssue> {
-        self.session.next_directory_page()
+    pub fn next_directory_page(
+        &mut self,
+        view: crate::FilesView,
+    ) -> Result<bool, cate_client::DirectoryConnectionIssue> {
+        self.session.next_directory_page(view)
     }
-    pub fn close_directory(&mut self) -> bool {
-        self.session.close_directory()
+    pub fn close_directory(&mut self, view: crate::FilesView) -> bool {
+        self.session.close_directory(view)
     }
-    pub fn set_directory_watch_enabled(&mut self, enabled: bool) {
-        self.session.set_directory_watch_enabled(enabled);
+    pub fn set_directory_watch_enabled(&mut self, view: crate::FilesView, enabled: bool) {
+        self.session.set_directory_watch_enabled(view, enabled);
     }
-    pub fn take_directory_page(&mut self) -> Option<cate_client::DirectoryPage> {
-        self.session.take_directory_page()
+    pub fn take_directory_page(
+        &mut self,
+        view: crate::FilesView,
+    ) -> Option<cate_client::DirectoryPage> {
+        self.session.take_directory_page(view)
     }
-    pub fn take_directory_failure(&mut self) -> Option<cate_client::DirectoryFailure> {
-        self.session.take_directory_failure()
+    pub fn take_directory_failure(
+        &mut self,
+        view: crate::FilesView,
+    ) -> Option<cate_client::DirectoryFailure> {
+        self.session.take_directory_failure(view)
+    }
+    /// The view's listing, search, editor and watches close and its lane
+    /// retires.
+    pub fn release_files_view(&mut self, view: crate::FilesView) {
+        self.session.release_files_view(view);
+    }
+    /// A Files view of its own for a new Files panel.
+    pub fn new_files_view(&mut self) -> crate::FilesView {
+        self.session.new_files_view()
     }
     pub fn watch_editor(
         &mut self,
+        view: crate::FilesView,
         buffer: cate_model::TextBufferId,
         after: Option<cate_protocol::file_rpc::text::Head>,
     ) -> Result<(), cate_client::EditorIssue> {
-        self.session.watch_editor(buffer, after)
+        self.session.watch_editor(view, buffer, after)
     }
 
-    pub fn stop_editor_watch(&mut self) -> bool {
-        self.session.stop_editor_watch()
+    pub fn stop_editor_watch(&mut self, view: crate::FilesView) -> bool {
+        self.session.stop_editor_watch(view)
     }
 
-    pub fn take_editor_update(&mut self) -> Option<cate_client::EditorWatchUpdate> {
-        self.session.take_editor_update()
+    pub fn take_editor_update(
+        &mut self,
+        view: crate::FilesView,
+    ) -> Option<cate_client::EditorWatchUpdate> {
+        self.session.take_editor_update(view)
     }
 
     pub fn submit_editor(
         &mut self,
+        view: crate::FilesView,
         command: cate_client::EditorCommand,
     ) -> Result<(), cate_client::EditorIssue> {
-        self.session.submit_editor(command)
+        self.session.submit_editor(view, command)
     }
-    pub fn take_editor_result(&mut self) -> Option<cate_client::EditorResult> {
-        self.session.take_editor_result()
+    pub fn take_editor_result(
+        &mut self,
+        view: crate::FilesView,
+    ) -> Option<cate_client::EditorResult> {
+        self.session.take_editor_result(view)
     }
     pub fn editor_history(
         &self,
+        view: crate::FilesView,
         buffer: cate_model::TextBufferId,
     ) -> cate_client::EditorHistoryState {
-        self.session.editor_history(buffer)
+        self.session.editor_history(view, buffer)
     }
     pub fn submit_editor_history(
         &mut self,
+        view: crate::FilesView,
         observed: &cate_protocol::file_rpc::text::Head,
         direction: cate_client::EditorHistoryDirection,
     ) -> Result<(), cate_client::EditorIssue> {
-        self.session.submit_editor_history(observed, direction)
+        self.session
+            .submit_editor_history(view, observed, direction)
     }
     pub fn read_file(
         &mut self,
@@ -900,16 +930,21 @@ impl LocalReconnectSession {
             .import_workspace_file(destination, bytes, observed)
             .await
     }
-    pub fn start_file_watch(&mut self, request: cate_protocol::file_rpc::watch::Request) -> bool {
-        self.session.start_file_watch(request)
+    pub fn start_file_watch(
+        &mut self,
+        view: crate::FilesView,
+        request: cate_protocol::file_rpc::watch::Request,
+    ) -> bool {
+        self.session.start_file_watch(view, request)
     }
     pub fn take_file_watch_result(
         &mut self,
+        view: crate::FilesView,
     ) -> Option<Result<cate_protocol::file_rpc::watch::Snapshot, cate_protocol::RpcError>> {
-        self.session.take_file_watch_result()
+        self.session.take_file_watch_result(view)
     }
-    pub fn cancel_file_watch(&mut self) {
-        self.session.cancel_file_watch();
+    pub fn cancel_file_watch(&mut self, view: crate::FilesView) {
+        self.session.cancel_file_watch(view);
     }
     pub async fn create_workspace_directory(
         &mut self,
@@ -1022,15 +1057,19 @@ impl LocalReconnectSession {
     }
     pub fn start_workspace_search(
         &mut self,
+        view: crate::FilesView,
         request: cate_protocol::file_rpc::search::Search,
     ) -> Result<cate_client::WorkspaceSearchId, cate_client::WorkspaceSearchIssue> {
-        self.session.start_workspace_search(request)
+        self.session.start_workspace_search(view, request)
     }
-    pub fn take_workspace_search_update(&mut self) -> Option<cate_client::WorkspaceSearchUpdate> {
-        self.session.take_workspace_search_update()
+    pub fn take_workspace_search_update(
+        &mut self,
+        view: crate::FilesView,
+    ) -> Option<cate_client::WorkspaceSearchUpdate> {
+        self.session.take_workspace_search_update(view)
     }
-    pub fn cancel_workspace_search(&mut self) -> bool {
-        self.session.cancel_workspace_search()
+    pub fn cancel_workspace_search(&mut self, view: crate::FilesView) -> bool {
+        self.session.cancel_workspace_search(view)
     }
     pub fn enable_presence(&mut self) -> Result<bool, DocumentTransportError> {
         let enabled = self.session.enable_presence()?;

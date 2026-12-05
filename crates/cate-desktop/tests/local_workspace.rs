@@ -235,9 +235,11 @@ fn browser_pdf_host_reads_an_admitted_workspace_snapshot() {
 
     async fn observe_page(workspace: &mut DesktopWorkspaceConnection) -> FileSourcePage {
         let client = workspace.client_mut().unwrap();
-        let listing = client.open_directory(FilePath::Utf8(".".into())).unwrap();
+        let listing = client
+            .open_directory(cate_desktop::FilesView::new(1), FilePath::Utf8(".".into()))
+            .unwrap();
         loop {
-            if let Some(page) = client.take_directory_page() {
+            if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                 assert_eq!(page.listing, listing);
                 assert!(
                     page.page

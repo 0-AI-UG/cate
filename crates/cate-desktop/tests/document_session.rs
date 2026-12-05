@@ -833,9 +833,11 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
 
     async fn command(client: &mut LocalDocumentSession, command: EditorCommand) -> EditorValue {
         loop {
-            client.submit_editor(command.clone()).unwrap();
+            client
+                .submit_editor(cate_desktop::FilesView::new(1), command.clone())
+                .unwrap();
             let result = loop {
-                if let Some(result) = client.take_editor_result() {
+                if let Some(result) = client.take_editor_result(cate_desktop::FilesView::new(1)) {
                     break result;
                 }
                 client.step().await.unwrap();
@@ -855,7 +857,7 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
 
     async fn watch_head(client: &mut LocalDocumentSession) -> text::Head {
         loop {
-            if let Some(update) = client.take_editor_update() {
+            if let Some(update) = client.take_editor_update(cate_desktop::FilesView::new(1)) {
                 let EditorWatchUpdate::Head(head) = update else {
                     panic!("editor watch ended before observing the edit");
                 };
@@ -908,10 +910,18 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
             panic!("right editor did not open");
         };
         assert_eq!(left_head, right_head);
-        left.watch_editor(left_head.buffer, Some(left_head.clone()))
-            .unwrap();
+        left.watch_editor(
+            cate_desktop::FilesView::new(1),
+            left_head.buffer,
+            Some(left_head.clone()),
+        )
+        .unwrap();
         right
-            .watch_editor(right_head.buffer, Some(right_head))
+            .watch_editor(
+                cate_desktop::FilesView::new(1),
+                right_head.buffer,
+                Some(right_head),
+            )
             .unwrap();
 
         let EditorValue::Head(edited) = command(&mut left, append(&left_head, " 界")).await else {
@@ -967,17 +977,21 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
         );
 
         while left.step().await.unwrap() != Progress::Sent {}
-        assert!(left.stop_editor_watch());
-        assert!(!left.stop_editor_watch());
+        assert!(left.stop_editor_watch(cate_desktop::FilesView::new(1)));
+        assert!(!left.stop_editor_watch(cate_desktop::FilesView::new(1)));
         let EditorValue::Head(next) = command(&mut right, append(&replaced, " 🙂")).await else {
             panic!("right editor did not keep its attachment");
         };
         assert_eq!(next.buffer, left_head.buffer);
         assert_eq!(watch_head(&mut right).await, next);
         while left.step().await.unwrap() != Progress::EditorReceived {}
-        assert!(left.take_editor_update().is_none());
+        assert!(
+            left.take_editor_update(cate_desktop::FilesView::new(1))
+                .is_none()
+        );
         assert_eq!(left.core().state(), State::Live);
-        left.watch_editor(next.buffer, None).unwrap();
+        left.watch_editor(cate_desktop::FilesView::new(1), next.buffer, None)
+            .unwrap();
         assert_eq!(watch_head(&mut left).await, next);
 
         left.disconnect();
@@ -1004,8 +1018,11 @@ fn native_directory_watch_refreshes_a_partial_cursor_after_an_external_create() 
 
     async fn page(client: &mut LocalDocumentSession) -> cate_client::DirectoryPage {
         loop {
-            assert_eq!(client.take_directory_failure(), None);
-            if let Some(page) = client.take_directory_page() {
+            assert_eq!(
+                client.take_directory_failure(cate_desktop::FilesView::new(1)),
+                None
+            );
+            if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                 return page;
             }
             client.step().await.unwrap();
@@ -1025,8 +1042,10 @@ fn native_directory_watch_refreshes_a_partial_cursor_after_an_external_create() 
             .unwrap();
         live(&mut client).await;
         let folder = FilePath::Utf8(".".into());
-        client.set_directory_watch_enabled(true);
-        let first = client.open_directory(folder.clone()).unwrap();
+        client.set_directory_watch_enabled(cate_desktop::FilesView::new(1), true);
+        let first = client
+            .open_directory(cate_desktop::FilesView::new(1), folder.clone())
+            .unwrap();
         let first_page = page(&mut client).await;
         assert_eq!(first_page.listing, first);
         assert!(!first_page.page.complete);
@@ -1036,12 +1055,22 @@ fn native_directory_watch_refreshes_a_partial_cursor_after_an_external_create() 
             b"created externally",
         )
         .unwrap();
-        while client.directories().invalidated_listing() != Some(first) {
-            assert_eq!(client.take_directory_failure(), None);
+        while client
+            .directories(cate_desktop::FilesView::new(1))
+            .unwrap()
+            .invalidated_listing()
+            != Some(first)
+        {
+            assert_eq!(
+                client.take_directory_failure(cate_desktop::FilesView::new(1)),
+                None
+            );
             client.step().await.unwrap();
         }
 
-        let second = client.open_directory(folder).unwrap();
+        let second = client
+            .open_directory(cate_desktop::FilesView::new(1), folder)
+            .unwrap();
         let external = FilePath::UnixBytes(b"external.txt".to_vec());
         loop {
             let refreshed = page(&mut client).await;
@@ -1055,12 +1084,20 @@ fn native_directory_watch_refreshes_a_partial_cursor_after_an_external_create() 
                 break;
             }
             assert!(
-                client.next_directory_page().unwrap(),
+                client
+                    .next_directory_page(cate_desktop::FilesView::new(1))
+                    .unwrap(),
                 "external file missing"
             );
         }
-        assert_eq!(client.directories().invalidated_listing(), None);
-        assert!(client.close_directory());
+        assert_eq!(
+            client
+                .directories(cate_desktop::FilesView::new(1))
+                .unwrap()
+                .invalidated_listing(),
+            None
+        );
+        assert!(client.close_directory(cate_desktop::FilesView::new(1)));
         stop_workspace_fixture(runtime).await;
     }));
 }
@@ -2111,10 +2148,12 @@ fn editor_watch_retries_capacity_through_the_native_control_timer() {
             .await
             .unwrap();
         live(&mut client).await;
-        client.watch_editor(buffer, None).unwrap();
+        client
+            .watch_editor(cate_desktop::FilesView::new(1), buffer, None)
+            .unwrap();
         loop {
             client.step().await.unwrap();
-            if let Some(update) = client.take_editor_update() {
+            if let Some(update) = client.take_editor_update(cate_desktop::FilesView::new(1)) {
                 assert!(matches!(update, EditorWatchUpdate::Head(head) if head.buffer == buffer));
                 break;
             }
@@ -3644,18 +3683,29 @@ fn directory_navigation_cancels_retired_pages_and_orders_close_before_latest_pat
             .await
             .unwrap();
         live(&mut client).await;
-        client.open_directory(FilePath::Utf8("old".into())).unwrap();
+        client
+            .open_directory(
+                cate_desktop::FilesView::new(1),
+                FilePath::Utf8("old".into()),
+            )
+            .unwrap();
         loop {
             tokio::select! {result=&mut observed=>{result.unwrap();break;},result=client.step()=>{result.unwrap();}}
         }
         client
-            .open_directory(FilePath::Utf8("superseded".into()))
+            .open_directory(
+                cate_desktop::FilesView::new(1),
+                FilePath::Utf8("superseded".into()),
+            )
             .unwrap();
         let latest = client
-            .open_directory(FilePath::Utf8("latest".into()))
+            .open_directory(
+                cate_desktop::FilesView::new(1),
+                FilePath::Utf8("latest".into()),
+            )
             .unwrap();
         let page = loop {
-            if let Some(page) = client.take_directory_page() {
+            if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                 break page;
             }
             client.step().await.unwrap();
@@ -3663,8 +3713,13 @@ fn directory_navigation_cancels_retired_pages_and_orders_close_before_latest_pat
         assert_eq!(page.listing, latest);
         assert_eq!(page.path, FilePath::Utf8("latest".into()));
         assert_eq!(client.core().state(), State::Live);
-        client.close_directory();
-        while client.directories().state() != DirectoryState::Idle {
+        client.close_directory(cate_desktop::FilesView::new(1));
+        while client
+            .directories(cate_desktop::FilesView::new(1))
+            .unwrap()
+            .state()
+            != DirectoryState::Idle
+        {
             client.step().await.unwrap();
         }
         client.disconnect();
@@ -3742,26 +3797,51 @@ fn directory_watch_capacity_retries_the_same_listing_through_the_control_timer()
             .await
             .unwrap();
         live(&mut client).await;
-        client.set_directory_watch_enabled(true);
-        let listing = client.open_directory(FilePath::Utf8(".".into())).unwrap();
+        client.set_directory_watch_enabled(cate_desktop::FilesView::new(1), true);
+        let listing = client
+            .open_directory(cate_desktop::FilesView::new(1), FilePath::Utf8(".".into()))
+            .unwrap();
         let mut paused = false;
-        while client.directories().invalidated_listing().is_none() {
+        while client
+            .directories(cate_desktop::FilesView::new(1))
+            .unwrap()
+            .invalidated_listing()
+            .is_none()
+        {
             client.step().await.unwrap();
-            assert!(client.take_directory_failure().is_none());
-            if let Some(page) = client.take_directory_page() {
+            assert!(
+                client
+                    .take_directory_failure(cate_desktop::FilesView::new(1))
+                    .is_none()
+            );
+            if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                 assert_eq!(page.listing, listing);
                 assert!(page.page.complete);
             }
-            if client.directories().watch_retry().is_some() {
+            if client
+                .directories(cate_desktop::FilesView::new(1))
+                .unwrap()
+                .watch_retry()
+                .is_some()
+            {
                 assert_eq!(
-                    client.directories().state(),
+                    client
+                        .directories(cate_desktop::FilesView::new(1))
+                        .unwrap()
+                        .state(),
                     DirectoryState::Ready { complete: true }
                 );
                 paused = true;
             }
         }
         assert!(paused);
-        assert_eq!(client.directories().invalidated_listing(), Some(listing));
+        assert_eq!(
+            client
+                .directories(cate_desktop::FilesView::new(1))
+                .unwrap()
+                .invalidated_listing(),
+            Some(listing)
+        );
         client.disconnect();
         server.await.unwrap();
     });
@@ -3820,7 +3900,9 @@ fn directory_deadline_retries_the_exact_page_without_expiring_the_shared_documen
             .await
             .unwrap();
         live(&mut client).await;
-        client.open_directory(FilePath::Utf8(".".into())).unwrap();
+        client
+            .open_directory(cate_desktop::FilesView::new(1), FilePath::Utf8(".".into()))
+            .unwrap();
         let mut sent = 0;
         while sent < 2 {
             if client.step().await.unwrap() == Progress::Sent {
@@ -3834,15 +3916,20 @@ fn directory_deadline_retries_the_exact_page_without_expiring_the_shared_documen
         tokio::time::resume();
         assert_eq!(client.core().state(), State::Live);
         let page = loop {
-            if let Some(page) = client.take_directory_page() {
+            if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                 break page;
             }
             client.step().await.unwrap();
         };
         assert!(page.page.complete);
         assert!(page.page.entries.is_empty());
-        client.close_directory();
-        while client.directories().state() != DirectoryState::Idle {
+        client.close_directory(cate_desktop::FilesView::new(1));
+        while client
+            .directories(cate_desktop::FilesView::new(1))
+            .unwrap()
+            .state()
+            != DirectoryState::Idle
+        {
             client.step().await.unwrap();
         }
         client.disconnect();

@@ -1014,7 +1014,9 @@ fn actual_engine_client_browses_native_pages_with_file_document_presence_and_rec
             .await
             .unwrap();
         live(&mut client).await;
-        client.open_directory(FilePath::Utf8(".".into())).unwrap();
+        client
+            .open_directory(cate_desktop::FilesView::new(1), FilePath::Utf8(".".into()))
+            .unwrap();
         client
             .read_file(FilePath::Utf8("preview".into()), 8)
             .unwrap();
@@ -1023,7 +1025,7 @@ fn actual_engine_client_browses_native_pages_with_file_document_presence_and_rec
         let mut file = None;
         loop {
             if root.is_none() {
-                root = client.take_directory_page();
+                root = client.take_directory_page(cate_desktop::FilesView::new(1));
             }
             if file.is_none() {
                 file = client.take_file_result();
@@ -1070,12 +1072,14 @@ fn actual_engine_client_browses_native_pages_with_file_document_presence_and_rec
                     .name,
             )
             .unwrap();
-        client.open_directory(folder.clone()).unwrap();
+        client
+            .open_directory(cate_desktop::FilesView::new(1), folder.clone())
+            .unwrap();
         let mut names = BTreeSet::new();
         let mut pages = 0;
         loop {
             let page = loop {
-                if let Some(page) = client.take_directory_page() {
+                if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                     break page;
                 }
                 client.step().await.unwrap();
@@ -1087,23 +1091,35 @@ fn actual_engine_client_browses_native_pages_with_file_document_presence_and_rec
             if page.page.complete {
                 break;
             }
-            assert!(client.next_directory_page().unwrap());
+            assert!(
+                client
+                    .next_directory_page(cate_desktop::FilesView::new(1))
+                    .unwrap()
+            );
         }
         assert_eq!(pages, 3);
         assert_eq!(names.len(), 325);
-        assert!(!client.next_directory_page().unwrap());
-        client.open_directory(folder.clone()).unwrap();
+        assert!(
+            !client
+                .next_directory_page(cate_desktop::FilesView::new(1))
+                .unwrap()
+        );
+        client
+            .open_directory(cate_desktop::FilesView::new(1), folder.clone())
+            .unwrap();
         let page = loop {
-            if let Some(page) = client.take_directory_page() {
+            if let Some(page) = client.take_directory_page(cate_desktop::FilesView::new(1)) {
                 break page;
             }
             client.step().await.unwrap();
         };
         assert!(!page.page.complete);
         std::fs::write(workspace.join("folder/new"), []).unwrap();
-        client.next_directory_page().unwrap();
+        client
+            .next_directory_page(cate_desktop::FilesView::new(1))
+            .unwrap();
         let failure = loop {
-            if let Some(failure) = client.take_directory_failure() {
+            if let Some(failure) = client.take_directory_failure(cate_desktop::FilesView::new(1)) {
                 break failure;
             }
             client.step().await.unwrap();
@@ -1111,12 +1127,21 @@ fn actual_engine_client_browses_native_pages_with_file_document_presence_and_rec
         assert!(
             matches!(failure.reason,DirectoryFailureReason::Remote(ref error)if error.code==cate_protocol::RpcErrorCode::Conflict)
         );
-        assert!(client.take_directory_page().is_none());
+        assert!(
+            client
+                .take_directory_page(cate_desktop::FilesView::new(1))
+                .is_none()
+        );
         assert_eq!(client.core().state(), State::Live);
-        client.open_directory(folder).unwrap();
+        client
+            .open_directory(cate_desktop::FilesView::new(1), folder)
+            .unwrap();
         client.disconnect();
         assert!(matches!(
-            client.take_directory_failure().unwrap().reason,
+            client
+                .take_directory_failure(cate_desktop::FilesView::new(1))
+                .unwrap()
+                .reason,
             DirectoryFailureReason::Disconnected
         ));
         client
@@ -1124,17 +1149,37 @@ fn actual_engine_client_browses_native_pages_with_file_document_presence_and_rec
             .await
             .unwrap();
         live(&mut client).await;
-        assert_eq!(client.directories().state(), DirectoryState::Idle);
-        assert!(client.take_directory_page().is_none());
-        client.open_directory(FilePath::Utf8(".".into())).unwrap();
+        assert_eq!(
+            client
+                .directories(cate_desktop::FilesView::new(1))
+                .unwrap()
+                .state(),
+            DirectoryState::Idle
+        );
+        assert!(
+            client
+                .take_directory_page(cate_desktop::FilesView::new(1))
+                .is_none()
+        );
+        client
+            .open_directory(cate_desktop::FilesView::new(1), FilePath::Utf8(".".into()))
+            .unwrap();
         loop {
-            if client.take_directory_page().is_some() {
+            if client
+                .take_directory_page(cate_desktop::FilesView::new(1))
+                .is_some()
+            {
                 break;
             }
             client.step().await.unwrap();
         }
-        client.close_directory();
-        while client.directories().state() != DirectoryState::Idle {
+        client.close_directory(cate_desktop::FilesView::new(1));
+        while client
+            .directories(cate_desktop::FilesView::new(1))
+            .unwrap()
+            .state()
+            != DirectoryState::Idle
+        {
             client.step().await.unwrap();
         }
         assert_eq!(client.core().projection().unwrap().confirmed().sequence, 1);
@@ -1196,7 +1241,9 @@ fn actual_engine_client_resolves_shared_trust_without_replaying_a_grant_after_re
         first.decide_trust(true).unwrap();
         first.submit(create()).unwrap();
         first.read_file(FilePath::Utf8("file".into()), 4).unwrap();
-        first.open_directory(FilePath::Utf8(".".into())).unwrap();
+        first
+            .open_directory(cate_desktop::FilesView::new(1), FilePath::Utf8(".".into()))
+            .unwrap();
         let mut file = None;
         let mut directory = None;
         loop {
@@ -1204,7 +1251,7 @@ fn actual_engine_client_resolves_shared_trust_without_replaying_a_grant_after_re
                 file = first.take_file_result();
             }
             if directory.is_none() {
-                directory = first.take_directory_page();
+                directory = first.take_directory_page(cate_desktop::FilesView::new(1));
             }
             let document = first.core().projection().unwrap();
             if first.trust().unwrap().state() == TrustState::Trusted

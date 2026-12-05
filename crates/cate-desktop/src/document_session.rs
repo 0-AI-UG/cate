@@ -13,6 +13,7 @@ mod agent_notification_requests;
 mod direct_access_requests;
 mod file_import;
 mod file_snapshot;
+mod files_lanes;
 mod historical_usage_requests;
 mod path_watch;
 mod power_requests;
@@ -23,18 +24,17 @@ use agent_launch_requests::AgentLaunchRequests;
 use agent_notification_requests::AgentNotificationRequests;
 pub use agent_notification_requests::AgentNotificationSnapshot;
 use cate_client::{
-    BookmarkChange, BookmarkConnection, BookmarkFailure, BrowserDataFailure, DirectoryAttachment,
-    DirectoryConnection, DirectoryConnectionIssue, DirectoryFailure, DirectoryListingId,
-    DirectoryPage, DirectoryWatchRetry, DocumentBulkFetch, DocumentBulkUpload, DocumentConnection,
-    DocumentConnectionId, DocumentConnectionIssue, FileAttachment, FileBulkFetch, FileConnection,
-    FileConnectionIssue, FileReadId, FileReadResult, LayoutHistoryDirection, LocalEditId,
-    PresenceAttachment, PresenceConnection, PresenceConnectionIssue, PresenceConnectionState,
-    PresenceView, SavedPasswords, ScreenBulkFetch, ScreenConnection, ScreenConnectionId,
-    ScreenConnectionIssue, ScreenRetry, ScreenViewId, SessionActionId, SessionActionOutcome,
-    SessionActionResult, SessionAttachment, SessionConnection, SessionRetry, TerminalAttachment,
-    TerminalConnection, TerminalConnectionIssue, TerminalIntentId, TerminalResult, TerminalRetry,
-    TerminalRetryKind, TrustAttachment, TrustConnection, TrustConnectionIssue, TrustDecisionResult,
-    TrustRetry,
+    BookmarkChange, BookmarkConnection, BookmarkFailure, BrowserDataFailure, DirectoryConnection,
+    DirectoryConnectionIssue, DirectoryFailure, DirectoryListingId, DirectoryPage,
+    DocumentBulkFetch, DocumentBulkUpload, DocumentConnection, DocumentConnectionId,
+    DocumentConnectionIssue, FileAttachment, FileBulkFetch, FileConnection, FileConnectionIssue,
+    FileReadId, FileReadResult, LayoutHistoryDirection, LocalEditId, PresenceAttachment,
+    PresenceConnection, PresenceConnectionIssue, PresenceConnectionState, PresenceView,
+    SavedPasswords, ScreenBulkFetch, ScreenConnection, ScreenConnectionId, ScreenConnectionIssue,
+    ScreenRetry, ScreenViewId, SessionActionId, SessionActionOutcome, SessionActionResult,
+    SessionAttachment, SessionConnection, SessionRetry, TerminalAttachment, TerminalConnection,
+    TerminalConnectionIssue, TerminalIntentId, TerminalResult, TerminalRetry, TerminalRetryKind,
+    TrustAttachment, TrustConnection, TrustConnectionIssue, TrustDecisionResult, TrustRetry,
 };
 use cate_client::{
     BrowserDownloadPayload, BrowserDownloadTransfer, DownloadConnection, HistoryChange,
@@ -42,8 +42,8 @@ use cate_client::{
     PageOperationConnection,
 };
 use cate_client::{
-    EditorCommand, EditorConnection, EditorHistoryDirection, EditorHistoryState, EditorIssue,
-    EditorResult, EditorWatch, EditorWatchUpdate,
+    EditorCommand, EditorHistoryDirection, EditorHistoryState, EditorIssue, EditorResult,
+    EditorWatchUpdate,
 };
 use cate_client::{
     TerminalSearchAttachment, TerminalSearchConnection, TerminalSearchId, TerminalSearchIssue,
@@ -54,8 +54,7 @@ use cate_client::{
     TerminalTextReadId, TerminalTextResult, TerminalTextRetry,
 };
 use cate_client::{
-    WorkspaceSearchAttachment, WorkspaceSearchConnection, WorkspaceSearchId, WorkspaceSearchIssue,
-    WorkspaceSearchUpdate, WorkspaceWarningRequests,
+    WorkspaceSearchId, WorkspaceSearchIssue, WorkspaceSearchUpdate, WorkspaceWarningRequests,
 };
 use cate_model::{Batch, ClientId, EpochId, Operation, PanelId};
 use cate_protocol::browser_data_rpc::{
@@ -73,8 +72,9 @@ use cate_transport::{
 use direct_access_requests::DirectAccessRequests;
 pub use direct_access_requests::{DirectAccessCommand, DirectAccessResponse};
 use file_snapshot::{FileDownload, FileSink};
+pub use files_lanes::FilesView;
+use files_lanes::{FilesLaneIssue, FilesLanes};
 use historical_usage_requests::HistoricalUsageRequests;
-use path_watch::PathWatch;
 use power_requests::{LifetimeRequests, PowerRequests, WorkspaceSettingsRequests};
 use skill_catalog_mutations::SkillCatalogMutations;
 pub use skill_catalog_mutations::{SkillCatalogMutation, SkillCatalogMutationResponse};
@@ -368,11 +368,8 @@ impl BrowserTransfer {
 pub struct LocalDocumentSession {
     core: DocumentConnection,
     files: FileConnection,
-    editor: Box<EditorConnection>,
+    files_lanes: FilesLanes,
     last_device_key: Option<Vec<u8>>,
-    editor_watch: EditorWatch,
-    editor_watch_retry: Option<Instant>,
-    file_path_watch: PathWatch,
     power_requests: PowerRequests,
     lifetime_requests: LifetimeRequests,
     workspace_settings_requests: WorkspaceSettingsRequests,
@@ -388,11 +385,9 @@ pub struct LocalDocumentSession {
     agent_conversation: cate_client::AgentConversationConnection,
     agent_thread_watches: cate_client::AgentThreadWatches,
     agent_prompt: cate_client::AgentPromptConnection,
-    editor_download: Option<Download>,
+    editor_download: Option<(FilesView, Download)>,
     search: TerminalSearchConnection,
     search_generation: Option<TerminalSearchAttachment>,
-    workspace_search: WorkspaceSearchConnection,
-    workspace_search_generation: Option<WorkspaceSearchAttachment>,
     text: TerminalTextConnection,
     text_generation: Option<TerminalTextAttachment>,
     text_download: Option<(TerminalTextBulkFetch, Download)>,
@@ -407,9 +402,6 @@ pub struct LocalDocumentSession {
     screen_generation: Option<ScreenConnectionId>,
     screen_download: Option<(ScreenBulkFetch, Download)>,
     screen_retries: BTreeMap<ScreenViewId, (ScreenRetry, Instant)>,
-    directories: DirectoryConnection,
-    directory_generation: Option<DirectoryAttachment>,
-    directory_watch_retry: Option<(DirectoryWatchRetry, Instant)>,
     file_generation: Option<FileAttachment>,
     file_download: Option<(FileBulkFetch, FileDownload)>,
     file_sink: Option<(FileReadId, FileSink)>,
@@ -540,11 +532,8 @@ impl LocalDocumentSession {
         Self {
             core,
             files: FileConnection::default(),
-            editor: Box::default(),
+            files_lanes: FilesLanes::default(),
             last_device_key: None,
-            editor_watch: EditorWatch::default(),
-            editor_watch_retry: None,
-            file_path_watch: PathWatch::default(),
             power_requests: PowerRequests::default(),
             lifetime_requests: LifetimeRequests::default(),
             workspace_settings_requests: WorkspaceSettingsRequests::default(),
@@ -563,8 +552,6 @@ impl LocalDocumentSession {
             editor_download: None,
             search: TerminalSearchConnection::default(),
             search_generation: None,
-            workspace_search: WorkspaceSearchConnection::default(),
-            workspace_search_generation: None,
             text: TerminalTextConnection::default(),
             text_generation: None,
             text_download: None,
@@ -579,9 +566,6 @@ impl LocalDocumentSession {
             screen_generation: None,
             screen_download: None,
             screen_retries: BTreeMap::new(),
-            directories: DirectoryConnection::default(),
-            directory_generation: None,
-            directory_watch_retry: None,
             file_generation: None,
             file_download: None,
             file_sink: None,
@@ -1035,55 +1019,113 @@ impl LocalDocumentSession {
         }
         closed
     }
-    pub fn directories(&self) -> &DirectoryConnection {
-        &self.directories
+    /// The view's directory listing, once the view has used one.
+    pub fn directories(&self, view: FilesView) -> Option<&DirectoryConnection> {
+        self.files_lanes.get(view).map(|lane| &lane.directories)
     }
     pub fn open_directory(
         &mut self,
+        view: FilesView,
         path: cate_protocol::file_rpc::FilePath,
     ) -> Result<DirectoryListingId, DirectoryConnectionIssue> {
-        self.directories.open(path)
+        let (lane, ids) = self
+            .files_lanes
+            .open_listing(view)
+            .map_err(|issue| match issue {
+                FilesLaneIssue::Directory(issue) => issue,
+                FilesLaneIssue::Search(_) => DirectoryConnectionIssue::NotConnected,
+            })?;
+        lane.directories.open(ids, path)
     }
-    pub fn next_directory_page(&mut self) -> Result<bool, DirectoryConnectionIssue> {
-        self.directories.next_page()
+    pub fn next_directory_page(
+        &mut self,
+        view: FilesView,
+    ) -> Result<bool, DirectoryConnectionIssue> {
+        self.files_lanes
+            .get_mut(view)
+            .ok_or(DirectoryConnectionIssue::NotConnected)?
+            .directories
+            .next_page()
     }
-    pub fn close_directory(&mut self) -> bool {
-        self.directories.close()
+    pub fn close_directory(&mut self, view: FilesView) -> bool {
+        self.files_lanes
+            .get_mut(view)
+            .is_some_and(|lane| lane.directories.close())
     }
-    pub fn set_directory_watch_enabled(&mut self, enabled: bool) {
-        self.directories.set_watch_enabled(enabled);
+    pub fn set_directory_watch_enabled(&mut self, view: FilesView, enabled: bool) {
+        if let Ok(lane) = self.files_lanes.open(view) {
+            lane.directories.set_watch_enabled(enabled);
+        }
     }
-    pub fn take_directory_page(&mut self) -> Option<DirectoryPage> {
-        self.directories.take_page()
+    pub fn take_directory_page(&mut self, view: FilesView) -> Option<DirectoryPage> {
+        self.files_lanes.get_mut(view)?.directories.take_page()
     }
-    pub fn take_directory_failure(&mut self) -> Option<DirectoryFailure> {
-        self.directories.take_failure()
+    pub fn take_directory_failure(&mut self, view: FilesView) -> Option<DirectoryFailure> {
+        self.files_lanes.get_mut(view)?.directories.take_failure()
     }
     pub fn start_workspace_search(
         &mut self,
+        view: FilesView,
         request: cate_protocol::file_rpc::search::Search,
     ) -> Result<WorkspaceSearchId, WorkspaceSearchIssue> {
-        self.workspace_search.search(request)
+        let (lane, ids) = self
+            .files_lanes
+            .open_search(view)
+            .map_err(|issue| match issue {
+                FilesLaneIssue::Search(issue) => issue,
+                FilesLaneIssue::Directory(_) => WorkspaceSearchIssue::NotConnected,
+            })?;
+        lane.search.search(ids, request)
     }
-    pub fn cancel_workspace_search(&mut self) -> bool {
-        self.workspace_search.cancel()
+    pub fn cancel_workspace_search(&mut self, view: FilesView) -> bool {
+        self.files_lanes
+            .get_mut(view)
+            .is_some_and(|lane| lane.search.cancel())
     }
-    pub fn take_workspace_search_update(&mut self) -> Option<WorkspaceSearchUpdate> {
-        self.workspace_search.take_update()
+    pub fn take_workspace_search_update(
+        &mut self,
+        view: FilesView,
+    ) -> Option<WorkspaceSearchUpdate> {
+        self.files_lanes.get_mut(view)?.search.take_update()
+    }
+    /// The view is gone: its listing and search close, then its lane goes.
+    pub fn release_files_view(&mut self, view: FilesView) {
+        if let Some(lane) = self.files_lanes.get_mut(view) {
+            lane.directories.close();
+            lane.search.cancel();
+            lane.editor_watch.cancel();
+            lane.path_watch.stop();
+        }
+        self.files_lanes.release(view);
+    }
+    /// A Files view of its own for a new Files panel.
+    pub fn new_files_view(&mut self) -> FilesView {
+        self.files_lanes.new_view()
     }
     pub fn files(&self) -> &FileConnection {
         &self.files
     }
-    pub fn start_file_watch(&mut self, request: cate_protocol::file_rpc::watch::Request) -> bool {
-        self.file_generation.is_some() && self.file_path_watch.start(request)
+    pub fn start_file_watch(
+        &mut self,
+        view: FilesView,
+        request: cate_protocol::file_rpc::watch::Request,
+    ) -> bool {
+        self.file_generation.is_some()
+            && self
+                .files_lanes
+                .open(view)
+                .is_ok_and(|lane| lane.path_watch.start(request))
     }
     pub fn take_file_watch_result(
         &mut self,
+        view: FilesView,
     ) -> Option<Result<cate_protocol::file_rpc::watch::Snapshot, cate_protocol::RpcError>> {
-        self.file_path_watch.take_result()
+        self.files_lanes.get_mut(view)?.path_watch.take_result()
     }
-    pub fn cancel_file_watch(&mut self) {
-        self.file_path_watch.stop();
+    pub fn cancel_file_watch(&mut self, view: FilesView) {
+        if let Some(lane) = self.files_lanes.get_mut(view) {
+            lane.path_watch.stop();
+        }
     }
     pub(crate) fn observe_power(
         &mut self,
@@ -1282,52 +1324,80 @@ impl LocalDocumentSession {
     }
     pub fn watch_editor(
         &mut self,
+        view: FilesView,
         buffer: cate_model::TextBufferId,
         after: Option<cate_protocol::file_rpc::text::Head>,
     ) -> Result<(), EditorIssue> {
         if self.core.state() != cate_client::DocumentConnectionState::Live {
             return Err(EditorIssue::NotReady);
         }
-        self.editor_watch.start(buffer, after)?;
-        self.editor_watch_retry = None;
+        let lane = self
+            .files_lanes
+            .open(view)
+            .map_err(|_| EditorIssue::NotReady)?;
+        lane.editor_watch.start(buffer, after)?;
+        lane.editor_watch_retry = None;
         Ok(())
     }
 
-    pub fn stop_editor_watch(&mut self) -> bool {
-        self.editor_watch_retry = None;
-        self.editor_watch.stop()
+    pub fn stop_editor_watch(&mut self, view: FilesView) -> bool {
+        self.files_lanes.get_mut(view).is_some_and(|lane| {
+            lane.editor_watch_retry = None;
+            lane.editor_watch.stop()
+        })
     }
 
-    pub fn take_editor_update(&mut self) -> Option<EditorWatchUpdate> {
-        self.editor_watch.take_update()
+    pub fn take_editor_update(&mut self, view: FilesView) -> Option<EditorWatchUpdate> {
+        self.files_lanes.get_mut(view)?.editor_watch.take_update()
     }
 
     /// While disconnected, an edit is journaled for replay after its buffer
     /// reopens (`EditorConnection::journal_offline`); other commands wait.
-    pub fn submit_editor(&mut self, command: EditorCommand) -> Result<(), EditorIssue> {
-        if self.core.state() != cate_client::DocumentConnectionState::Live {
-            return self.editor.journal_offline(&command);
+    pub fn submit_editor(
+        &mut self,
+        view: FilesView,
+        command: EditorCommand,
+    ) -> Result<(), EditorIssue> {
+        let live = self.core.state() == cate_client::DocumentConnectionState::Live;
+        let lane = self
+            .files_lanes
+            .open(view)
+            .map_err(|_| EditorIssue::NotReady)?;
+        if !live {
+            return lane.editor.journal_offline(&command);
         }
-        self.editor.submit(command)
+        lane.editor.submit(command)
     }
 
-    pub fn take_editor_result(&mut self) -> Option<EditorResult> {
-        self.editor.take_result()
+    pub fn take_editor_result(&mut self, view: FilesView) -> Option<EditorResult> {
+        self.files_lanes.get_mut(view)?.editor.take_result()
     }
 
-    pub fn editor_history(&self, buffer: cate_model::TextBufferId) -> EditorHistoryState {
-        self.editor.history(buffer)
+    pub fn editor_history(
+        &self,
+        view: FilesView,
+        buffer: cate_model::TextBufferId,
+    ) -> EditorHistoryState {
+        self.files_lanes
+            .get(view)
+            .map(|lane| lane.editor.history(buffer))
+            .unwrap_or_default()
     }
 
     pub fn submit_editor_history(
         &mut self,
+        view: FilesView,
         observed: &cate_protocol::file_rpc::text::Head,
         direction: EditorHistoryDirection,
     ) -> Result<(), EditorIssue> {
         if self.core.state() != cate_client::DocumentConnectionState::Live {
             return Err(EditorIssue::NotReady);
         }
-        self.editor.submit_history(observed, direction)
+        self.files_lanes
+            .get_mut(view)
+            .ok_or(EditorIssue::NotReady)?
+            .editor
+            .submit_history(observed, direction)
     }
 
     pub fn read_file(
@@ -2139,6 +2209,39 @@ impl LocalDocumentSession {
         }
         Ok(())
     }
+    /// Queues every Files view's requests, then retires released views
+    /// whose listing and search closed.
+    fn queue_files_lanes(&mut self) -> Result<(), DocumentTransportError> {
+        let mut queued = Vec::new();
+        for (view, lane) in self.files_lanes.lanes_mut() {
+            for effect in lane.directories.take_requests()? {
+                if Some(effect.connection) != lane.directory_generation {
+                    return Err(io::Error::other("directory generation mismatch").into());
+                }
+                queued.push((RequestOwner::Directories(view), effect.message));
+            }
+            for effect in lane.search.take_requests()? {
+                if Some(effect.connection) != lane.search_generation {
+                    return Err(io::Error::other("workspace search generation mismatch").into());
+                }
+                queued.push((RequestOwner::WorkspaceSearch(view), effect.message));
+            }
+            if let Some(message) = lane.editor_watch.take_request() {
+                queued.push((RequestOwner::EditorWatch(view), message));
+            }
+            if let Some(message) = lane.path_watch.take_request() {
+                queued.push((RequestOwner::FilePathWatch(view), message));
+            }
+            if let Some(message) = lane.editor.take_request() {
+                queued.push((RequestOwner::Editor(view), message));
+            }
+        }
+        for (owner, message) in queued {
+            self.queue_control(owner, message)?;
+        }
+        self.files_lanes.prune();
+        Ok(())
+    }
     fn next_deadline(&self) -> Option<Instant> {
         self.deadlines.values().copied().chain(self.writing).min()
     }
@@ -2221,21 +2324,22 @@ impl LocalDocumentSession {
                         progress = DocumentTransportProgress::TrustDeadline;
                     }
                 }
-                RequestOwner::Directories => {
-                    self.directories.request_expired(
-                        self.directory_generation.expect("directory attachment"),
-                        origin.id,
-                    )?;
+                RequestOwner::Directories(view) => {
+                    if let Some(lane) = self.files_lanes.routed(view)
+                        && let Some(attachment) = lane.directory_generation
+                    {
+                        lane.directories.request_expired(attachment, origin.id)?;
+                    }
                     if progress != DocumentTransportProgress::Deadline {
                         progress = DocumentTransportProgress::DirectoryDeadline;
                     }
                 }
-                RequestOwner::WorkspaceSearch => {
-                    self.workspace_search.request_expired(
-                        self.workspace_search_generation
-                            .expect("workspace search attachment"),
-                        origin.id,
-                    )?;
+                RequestOwner::WorkspaceSearch(view) => {
+                    if let Some(lane) = self.files_lanes.routed(view)
+                        && let Some(attachment) = lane.search_generation
+                    {
+                        lane.search.request_expired(attachment, origin.id)?;
+                    }
                     if progress != DocumentTransportProgress::Deadline {
                         progress = DocumentTransportProgress::WorkspaceSearchDeadline;
                     }
@@ -2279,14 +2383,18 @@ impl LocalDocumentSession {
                 RequestOwner::TerminalText => self
                     .text
                     .request_expired(self.text_generation.expect("text attachment"), origin.id)?,
-                RequestOwner::EditorWatch => {
-                    self.editor_watch.request_expired(origin.id);
+                RequestOwner::EditorWatch(view) => {
+                    if let Some(lane) = self.files_lanes.routed(view) {
+                        lane.editor_watch.request_expired(origin.id);
+                    }
                     if progress != DocumentTransportProgress::Deadline {
                         progress = DocumentTransportProgress::EditorDeadline;
                     }
                 }
-                RequestOwner::Editor => {
-                    self.editor.request_expired(origin.id);
+                RequestOwner::Editor(view) => {
+                    if let Some(lane) = self.files_lanes.routed(view) {
+                        lane.editor.request_expired(origin.id);
+                    }
                     if progress != DocumentTransportProgress::Deadline {
                         progress = DocumentTransportProgress::EditorDeadline;
                     }
@@ -2294,7 +2402,11 @@ impl LocalDocumentSession {
                 RequestOwner::Files => self
                     .files
                     .request_expired(self.file_generation.expect("file attachment"), origin.id)?,
-                RequestOwner::FilePathWatch => self.file_path_watch.expire(origin.id),
+                RequestOwner::FilePathWatch(view) => {
+                    if let Some(lane) = self.files_lanes.routed(view) {
+                        lane.path_watch.expire(origin.id);
+                    }
+                }
                 RequestOwner::WorkspacePower => self.power_requests.expire(origin.id),
                 RequestOwner::WorkspaceLifetime => self.lifetime_requests.expire(origin.id),
                 RequestOwner::WorkspaceSettings => {
@@ -2444,19 +2556,12 @@ impl LocalDocumentSession {
                 return Err(error.into());
             }
         }
-        match self.directories.attach() {
-            Ok(attachment) => self.directory_generation = Some(attachment),
-            Err(error) => {
-                self.disconnect();
-                return Err(error.into());
-            }
-        }
-        match self.workspace_search.attach() {
-            Ok(attachment) => self.workspace_search_generation = Some(attachment),
-            Err(error) => {
-                self.disconnect();
-                return Err(error.into());
-            }
+        if let Err(issue) = self.files_lanes.attach() {
+            self.disconnect();
+            return Err(match issue {
+                FilesLaneIssue::Directory(issue) => issue.into(),
+                FilesLaneIssue::Search(issue) => issue.into(),
+            });
         }
         if let Some(trust) = &mut self.trust {
             match trust.attach() {
@@ -2484,8 +2589,10 @@ impl LocalDocumentSession {
         if self.endpoint.as_ref() != Some(endpoint)
             || self.last_device_key.as_deref() != Some(declaration.public_key.as_slice())
         {
-            self.editor.clear_history();
-            self.editor.clear_offline();
+            for (_, lane) in self.files_lanes.lanes_mut() {
+                lane.editor.clear_history();
+                lane.editor.clear_offline();
+            }
             if self.endpoint.is_some() {
                 self.browser_history.stop_query();
                 self.browser_downloads.stop_watch();
@@ -2529,11 +2636,7 @@ impl LocalDocumentSession {
         if let Some(saved) = &mut self.saved_passwords {
             saved.connection_lost();
         }
-        self.editor.connection_lost();
-        self.editor_watch.connection_lost();
-        self.editor_watch_retry = None;
-        self.file_path_watch = PathWatch::default();
-        self.directory_watch_retry = None;
+        self.files_lanes.connection_lost();
         self.power_requests = PowerRequests::default();
         self.lifetime_requests = LifetimeRequests::default();
         self.workspace_settings_requests = WorkspaceSettingsRequests::default();
@@ -2570,12 +2673,6 @@ impl LocalDocumentSession {
                 .as_mut()
                 .expect("trust attachment owner")
                 .connection_lost(attachment);
-        }
-        if let Some(attachment) = self.directory_generation.take() {
-            self.directories.connection_lost(attachment);
-        }
-        if let Some(attachment) = self.workspace_search_generation.take() {
-            self.workspace_search.connection_lost(attachment);
         }
         if let Some(a) = self.search_generation.take() {
             self.search.connection_lost(a);
@@ -2762,18 +2859,7 @@ impl LocalDocumentSession {
                     self.queue_control(RequestOwner::Trust, effect.message)?;
                 }
             }
-            for effect in self.directories.take_requests()? {
-                if Some(effect.connection) != self.directory_generation {
-                    return Err(io::Error::other("directory generation mismatch").into());
-                }
-                self.queue_control(RequestOwner::Directories, effect.message)?;
-            }
-            for effect in self.workspace_search.take_requests()? {
-                if Some(effect.connection) != self.workspace_search_generation {
-                    return Err(io::Error::other("workspace search generation mismatch").into());
-                }
-                self.queue_control(RequestOwner::WorkspaceSearch, effect.message)?;
-            }
+            self.queue_files_lanes()?;
             for effect in self.search.take_requests()? {
                 if Some(effect.connection) == self.search_generation {
                     self.queue_control(RequestOwner::TerminalSearch, effect.message)?;
@@ -2783,12 +2869,6 @@ impl LocalDocumentSession {
                 if Some(effect.connection) == self.text_generation {
                     self.queue_control(RequestOwner::TerminalText, effect.message)?;
                 }
-            }
-            if let Some(message) = self.editor_watch.take_request() {
-                self.queue_control(RequestOwner::EditorWatch, message)?;
-            }
-            if let Some(message) = self.file_path_watch.take_request() {
-                self.queue_control(RequestOwner::FilePathWatch, message)?;
             }
             while let Some(message) = self.power_requests.take_request() {
                 self.queue_control(RequestOwner::WorkspacePower, message)?;
@@ -2837,9 +2917,6 @@ impl LocalDocumentSession {
             }
             while let Some(message) = self.agent_launch_requests.take_request() {
                 self.queue_control(RequestOwner::AgentLaunch, message)?;
-            }
-            if let Some(message) = self.editor.take_request() {
-                self.queue_control(RequestOwner::Editor, message)?;
             }
             for effect in self.files.take_requests()? {
                 if Some(effect.connection) != self.file_generation {
@@ -2937,13 +3014,19 @@ impl LocalDocumentSession {
             self.text_download = Some((fetch, task));
         }
         if self.editor_download.is_none()
-            && let Some(handle) = self.editor.take_download()
+            && let Some((view, handle)) = self
+                .files_lanes
+                .lanes_mut()
+                .find_map(|(view, lane)| Some((view, lane.editor.take_download()?)))
         {
-            self.editor_download = Some(download(
-                resources.clone(),
-                self.declaration.clone().expect("connected declaration"),
-                handle,
-                2 * u64::from(cate_protocol::file_rpc::text::MAX_TEXT_BYTES),
+            self.editor_download = Some((
+                view,
+                download(
+                    resources.clone(),
+                    self.declaration.clone().expect("connected declaration"),
+                    handle,
+                    2 * u64::from(cate_protocol::file_rpc::text::MAX_TEXT_BYTES),
+                ),
             ));
         }
         if self.file_download.is_none()
@@ -2995,7 +3078,7 @@ impl LocalDocumentSession {
                     *id,
                     Instant::now() + Duration::from_millis(u64::from(spec.timeout_ms)),
                 );
-                if self.deadlines.len() > 16 {
+                if self.deadlines.len() > cate_client::MAX_PENDING_REQUESTS {
                     return Err(io::Error::other("document deadline capacity exceeded").into());
                 }
                 self.awaiting_shutdown_commit = matches!(
@@ -3111,20 +3194,14 @@ impl LocalDocumentSession {
                 None => pending().await,
             }
         };
-        let editor_watch_retry_at = self.editor_watch_retry;
+        let editor_watch_retry_at = self.files_lanes.next_editor_watch_retry();
         let editor_watch_retry = async {
             match editor_watch_retry_at {
                 Some(at) => tokio::time::sleep_until(at).await,
                 None => pending().await,
             }
         };
-        if self.directory_watch_retry.map(|(retry, _)| retry) != self.directories.watch_retry() {
-            self.directory_watch_retry = self
-                .directories
-                .watch_retry()
-                .map(|retry| (retry, Instant::now() + Duration::from_millis(250)));
-        }
-        let directory_watch_retry_at = self.directory_watch_retry.map(|(_, at)| at);
+        let directory_watch_retry_at = self.files_lanes.next_directory_watch_retry();
         let directory_watch_retry = async {
             match directory_watch_retry_at {
                 Some(at) => tokio::time::sleep_until(at).await,
@@ -3151,13 +3228,25 @@ impl LocalDocumentSession {
             }
             ()=warning_retry=>Ok(DocumentTransportProgress::Received),
             ()=editor_watch_retry=>{
-                self.editor_watch_retry = None;
-                self.editor_watch.retry_ready();
+                let now = Instant::now();
+                for (_, lane) in self.files_lanes.lanes_mut() {
+                    if lane.editor_watch_retry.is_some_and(|at| at <= now) {
+                        lane.editor_watch_retry = None;
+                        lane.editor_watch.retry_ready();
+                    }
+                }
                 Ok(DocumentTransportProgress::EditorReceived)
             }
             ()=directory_watch_retry=>{
-                let (retry, _) = self.directory_watch_retry.take().expect("directory watch retry timer");
-                self.directories.retry_watch(retry);
+                let now = Instant::now();
+                for (_, lane) in self.files_lanes.lanes_mut() {
+                    if let Some((retry, at)) = lane.directory_watch_retry
+                        && at <= now
+                    {
+                        lane.directory_watch_retry = None;
+                        lane.directories.retry_watch(retry);
+                    }
+                }
                 Ok(DocumentTransportProgress::DirectoryReceived)
             }
             ()=trust_retry=>{
@@ -3223,12 +3312,20 @@ impl LocalDocumentSession {
                         self.trust.as_mut().expect("trust request owner").receive(self.trust_generation.expect("trust attachment"),Message::Response {id:origin.id,reply})?;
                         Ok(DocumentTransportProgress::TrustReceived)
                     }
-                    RequestOwner::Directories=>{
-                        self.directories.receive(self.directory_generation.expect("directory attachment"),Message::Response {id:origin.id,reply})?;
+                    RequestOwner::Directories(view)=>{
+                        if let Some(lane) = self.files_lanes.routed(view)
+                            && let Some(attachment) = lane.directory_generation
+                        {
+                            lane.directories.receive(attachment, Message::Response {id:origin.id,reply})?;
+                        }
                         Ok(DocumentTransportProgress::DirectoryReceived)
                     }
-                    RequestOwner::WorkspaceSearch=>{
-                        self.workspace_search.receive(self.workspace_search_generation.expect("workspace search attachment"),Message::Response {id:origin.id,reply})?;
+                    RequestOwner::WorkspaceSearch(view)=>{
+                        if let Some(lane) = self.files_lanes.routed(view)
+                            && let Some(attachment) = lane.search_generation
+                        {
+                            lane.search.receive(attachment, Message::Response {id:origin.id,reply})?;
+                        }
                         Ok(DocumentTransportProgress::WorkspaceSearchReceived)
                     }
                     RequestOwner::Terminals=>{self.terminals.receive(self.terminal_generation.expect("terminal attachment"),Message::Response{id:origin.id,reply})?;Ok(DocumentTransportProgress::TerminalReceived)}
@@ -3236,21 +3333,27 @@ impl LocalDocumentSession {
                     RequestOwner::Screens=>{self.screens.receive(self.screen_generation.expect("screen attachment"),Message::Response{id:origin.id,reply})?;Ok(DocumentTransportProgress::ScreenReceived)}
                     RequestOwner::TerminalSearch=>{self.search.receive(self.search_generation.expect("search attachment"),Message::Response{id:origin.id,reply})?;Ok(DocumentTransportProgress::TerminalSearchReceived)}
                     RequestOwner::TerminalText=>{self.text.receive(self.text_generation.expect("text attachment"),Message::Response{id:origin.id,reply})?;Ok(DocumentTransportProgress::TerminalTextReceived)}
-                    RequestOwner::EditorWatch=>{
-                        self.editor_watch_retry = self.editor_watch.receive(origin.id, reply)
-                            .map(|delay| Instant::now() + delay);
+                    RequestOwner::EditorWatch(view)=>{
+                        if let Some(lane) = self.files_lanes.routed(view) {
+                            lane.editor_watch_retry = lane.editor_watch.receive(origin.id, reply)
+                                .map(|delay| Instant::now() + delay);
+                        }
                         Ok(DocumentTransportProgress::EditorReceived)
                     }
-                    RequestOwner::Editor=>{
-                        self.editor.receive(origin.id, reply);
+                    RequestOwner::Editor(view)=>{
+                        if let Some(lane) = self.files_lanes.routed(view) {
+                            lane.editor.receive(origin.id, reply);
+                        }
                         Ok(DocumentTransportProgress::EditorReceived)
                     }
                     RequestOwner::Files=>{
                         self.files.receive(self.file_generation.expect("file attachment"),Message::Response {id:origin.id,reply})?;
                         Ok(DocumentTransportProgress::FileReceived)
                     }
-                    RequestOwner::FilePathWatch=>{
-                        self.file_path_watch.receive(origin.id, reply);
+                    RequestOwner::FilePathWatch(view)=>{
+                        if let Some(lane) = self.files_lanes.routed(view) {
+                            lane.path_watch.receive(origin.id, reply);
+                        }
                         Ok(DocumentTransportProgress::FileReceived)
                     }
                     RequestOwner::WorkspacePower=>{
@@ -3403,9 +3506,11 @@ impl LocalDocumentSession {
                 match result{Ok(bytes)=>{self.text.complete_bulk_fetch(&fetch,bytes)?;},Err(_)=>self.text.fail_bulk_fetch(&fetch)}
                 Ok(DocumentTransportProgress::TerminalTextCompleted)
             }
-            result=async {match self.editor_download.as_mut(){Some(task)=>task.await,None=>pending().await}}=>{
-                self.editor_download = None;
-                self.editor.downloaded(result.ok());
+            result=async {match self.editor_download.as_mut(){Some((_, task))=>task.await,None=>pending().await}}=>{
+                let (view, _) = self.editor_download.take().expect("editor download");
+                if let Some(lane) = self.files_lanes.routed(view) {
+                    lane.editor.downloaded(result.ok());
+                }
                 Ok(DocumentTransportProgress::EditorCompleted)
             }
             result=async {match self.browser_transfer.as_mut(){Some(task)=>task.finish().await,None=>pending().await}}=>{

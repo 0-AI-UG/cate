@@ -38,6 +38,11 @@ impl PathWatch {
         }
     }
 
+    /// No poll is pending or still to be cancelled.
+    pub(super) fn idle(&self) -> bool {
+        self.pending.is_none() && self.cancel.is_none()
+    }
+
     pub(super) fn take_request(&mut self) -> Option<Message> {
         if let Some(id) = self.cancel.take() {
             return Some(Message::Cancel { id });
