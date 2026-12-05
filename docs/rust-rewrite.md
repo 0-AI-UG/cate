@@ -163,11 +163,19 @@ panel tree, agent threads, utilities); `palette` the Cmd+K command palette and t
 shell shortcuts (Cmd+K, Cmd+, and Cmd+B); `app_menu` the macOS menu bar (legacy
 menu skeleton) and the other shell shortcuts, which run palette commands through
 `RunCommand`; `settings_pages` the device pages (`terminal_settings` and
-`editor_settings` own their pages' inputs). A view
+`editor_settings` own their pages' inputs); `workspace_picker` the legacy
+`WorkspacePicker` on Welcome and as the popover of the sidebar's plus button
+(Open Workspace…, Cmd+O); `connection_blocker` the legacy `ConnectionBlocker`
+card over the main area of a workspace that cannot be used (a connection that
+stopped retrying, an engine that could not start, a runtime update waiting for
+consent, refused or stopped access). There is no workspace header bar: Show
+Sidebar sits beside the window controls (legacy `LeftSidebarReopen`), and
+collaborators show as avatars on the shown workspace's row. Skills (Option-Cmd-S)
+is its own overlay; Settings > Skills holds the workspace's skill sources. A view
 that needs a new settings page adds a `SettingsPage` with its search keywords.
 To open a page from a canvas or panel (legacy `openSettings(id)`), dispatch
 `window.dispatch_action(Box::new(shell::OpenSettingsPage(SettingsPage::Providers)), cx)`
-(Hooks off and "Set up agents" go to `Providers`, the first Agents page); the
+(Hooks off and "Set up agents" go to `Providers`, titled Agents); the
 shell's root handles it while a workspace shows. The sidebar width and the
 version whose What's New was read are this device's `ui-state.json`. For
 input-free screenshots, `cargo xtask dev --native --fresh --trust` trusts only

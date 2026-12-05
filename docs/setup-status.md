@@ -287,8 +287,10 @@ in Git history and the sibling checkout.
 
 ### App shell, windows and settings
 
-- The legacy shell: theme tokens, sidebar, header with runtime status,
-  notices, toasts, settings overlay and Welcome. All 19 legacy themes load,
+- The legacy shell: theme tokens, sidebar, toasts, settings overlay and
+  Welcome. No header bar: Show Sidebar sits beside the window controls, and
+  a workspace that cannot be used shows Electron's ConnectionBlocker card
+  (Retry, Restore Engine, Update and Stop Work…) over its main area. All 19 legacy themes load,
   with System light and dark mapping. Custom themes import from a theme
   JSON and are stored as `customThemes`.
 - Menu bar in legacy order, command palette (Command-K) listing menu,
@@ -296,13 +298,16 @@ in Git history and the sibling checkout.
 - Several main windows, each with its own navigation and runtime
   connection; two windows can show one workspace. Detached windows,
   window frame restore and "Other windows" in the panel tree.
-- Sidebar: workspaces, panel tree grouped by worktree, agent
-  threads, What's New and updates. Multi-select, reorder, rename, close,
+- Sidebar: workspaces, panel tree grouped by worktree, agent threads as
+  Electron's cards (workspace, Working or Needs you, hover Snooze and Settle)
+  with projects between attention and work, collaborator avatars on the shown
+  workspace's row, What's New and updates. The plus button and Command-O
+  open the workspace picker over the workspace. Multi-select, reorder, rename, close,
   resize (220 to 400) and right-click menus. Background opacity and
   "Show skills" settings.
 - Settings pages: Appearance, Canvas, Editor, Terminal, Browser,
-  Passwords, Providers, Shortcuts (20 custom shortcuts), Sidebar and
-  Updates. The header opens Power controls for keep-awake and Stop. Device
+  Agents, Skills (skill sources), Shortcuts (20 custom shortcuts), Sidebar
+  and Updates. Skills (Option-Command-S) is its own overlay. Device
   UI scale applies to text, chrome, terminal, Files, palette and toolbar.
   Workspace settings are a generic service over the full legacy catalog.
 - Help > Show Tutorial, Check for Updates, What's New and Warn before quit
@@ -576,7 +581,11 @@ in Git history and the sibling checkout.
   automatic local relaunch.
 - Sidebar skills are not listed, so "Show skills" changes nothing.
 - In-workspace Retry only redials; a local runtime that exited without a
-  stop record needs Back and reopen.
+  stop record needs closing and reopening the workspace.
+- Availability still shows the Rust lifetime buttons and keep-awake
+  requests: Electron's After closing choice needs an agents trigger the
+  lifetime protocol lacks. Updates rows, the picker's in-place SSH and Join
+  flows and removing Copy Device Key for Host are not done.
 - Node tab bars and minimap geometry stay in pixels under UI scale.
 - With Warn before quit on, logout or shutdown is cancelled while the
   question is open (as in legacy).

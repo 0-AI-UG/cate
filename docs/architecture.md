@@ -1612,7 +1612,10 @@ open and leaves the workspace out of history.
 
 Opening proceeds through connection, compatibility, initial document and trust.
 Disconnected workspaces remain visible but inert with actionable state, while
-other workspaces and the sidebar remain usable. A deliberate stop offers Start;
+other workspaces and the sidebar remain usable: the desktop covers the workspace's
+main area with one status card and its remedy, never banners over working
+content. The workspace picker (recent workspaces, a folder on this device,
+another computer, joining) opens over the shown workspace without leaving it. A deliberate stop offers Start;
 a refused key offers pairing; a nested root identifies its containing workspace.
 Window reconciliation shows a listed workspace or the welcome view and withdraws
 requests belonging to a workspace that closed.
