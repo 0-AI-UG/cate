@@ -62,19 +62,15 @@ extension MacOSProbeInput {
 
     static func verifyRelations(pid: Int32) async throws {
         if ProcessInfo.processInfo.environment["CATE_NATIVE_HIDE_DECLARED_RELATIONS"] == "1" {
-            try await verifyDeclaredRelationChipsAreHidden(pid: pid)
+            try await verifyDisabledRelationsHideConnections(pid: pid)
             return
         }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_FLOW_COLORS"] == "1" {
-            try await verifyRelationFlowColors(pid: pid)
+            try await verifyRelationCurvesAreNeutral(pid: pid)
             return
         }
         if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_BROWSER_LAYER"] == "1" {
-            try await verifyRelationEditorAboveBrowser(pid: pid)
-            return
-        }
-        if ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_SAVED_LABELS"] == "1" {
-            try await verifySavedRelationLabels(pid: pid)
+            try await verifyConnectionMenuAboveBrowser(pid: pid)
             return
         }
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_RELATION_HANDLE_CASE"] {
@@ -84,79 +80,49 @@ extension MacOSProbeInput {
         let deadline = ContinuousClock().now.advanced(by: .seconds(65))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        let source = "Left Fixture Panel"
-        let destination = "Right Fixture Panel"
-        let direction = "\(source) → \(destination)"
-        let label = "Fixture relation Café λ"
-        let duplicate = "Duplicate fixture relation"
 
-        func pressButton(_ name: String) async throws {
-            try await pressDesktopControl(name, app: app, pid: pid, until: deadline, activate: true)
+        func visible(_ name: String, role: String = kAXButtonRole) async throws {
+            _ = try await desktopControl(name, role: role, app: app, pid: pid, until: deadline, activate: true)
         }
 
-        func visible(_ name: String, role: String = kAXButtonRole, value: String? = nil) async throws {
-            _ = try await desktopControl(name, role: role, app: app, pid: pid,
-                                         until: deadline, activate: true, expectedValue: value)
-        }
-
-        func selectEndpoints() async throws {
-            try await pressButton("Connect Panels")
-            try await visible("Choose a source panel.", role: kAXStaticTextRole)
-            try await pressButton(source)
-            try await visible("Choose a destination panel for \(source).", role: kAXStaticTextRole)
-            try await pressButton(destination)
-            try await visible(direction, role: kAXStaticTextRole)
-        }
-
-        func setLabel(_ value: String) async throws {
-            try await replaceDesktopText("Relation label", role: kAXTextFieldRole, from: "", to: value,
-                                         app: app, pid: pid, until: deadline, activate: true)
-        }
-
-        func waitForRemovedLabel(_ name: String) async throws {
-            let canvas = try await desktopControl("Connect Panels", role: kAXButtonRole, app: app,
+        func waitForConnection(_ shown: Bool) async throws {
+            let canvas = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app,
                                                   pid: pid, until: deadline, activate: true)
-            let _: Bool = try await waitFor(until: deadline, failure: "the canvas still shows relation \(name)") {
+            let _: Bool = try await waitFor(until: deadline, failure: shown
+                ? "the canvas did not show the connection" : "the canvas still shows the connection") {
                 try DisplayState().requireInputSession()
-                guard let window = focusedWindow(app, pid: pid), CFEqual(window, canvas.window),
-                      try unique(in: window, pid: pid, role: kAXButtonRole, label: name) == nil else { return nil }
-                return true
+                guard let window = focusedWindow(app, pid: pid), CFEqual(window, canvas.window) else { return nil }
+                let control = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Connection options")
+                return (control != nil) == shown ? true : nil
             }
         }
 
-        try await selectEndpoints()
-        try await pressButton("Save Relation")
-        try await visible("Connect Panels")
-        try await pressButton("Context")
-        try await visible(direction, role: kAXStaticTextRole)
-        try await pressButton("Verify")
-        try await pressButton("Save Relation")
-        try await visible("Connect Panels")
-        try await pressButton("Verify")
-        try await setLabel(label)
-        try await pressButton("Save Relation")
-        try await visible("Connect Panels")
-        try await visible(label)
+        // Relations join panels that take part in them, so the Surfaces
+        // become a Terminal and a Browser first.
+        try await chooseRelationSurface("Left", kind: "Terminal", app: app, pid: pid, until: deadline)
+        try await chooseRelationSurface("Right", kind: "Browser", app: app, pid: pid, until: deadline)
+        try await pressLeftRelationGrip(app: app, pid: pid, until: deadline)
+        let target = try await desktopControl("Browser", role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+        try press(target.element, until: deadline, name: "Browser connection target")
+        try await waitForConnection(true)
 
-        try await selectEndpoints()
-        try await setLabel(duplicate)
-        try await pressButton("Save Relation")
-        try await visible("The relation change could not be queued.", role: kAXStaticTextRole)
-        try await pressButton("Close")
-        try await waitForRemovedLabel(duplicate)
+        // A pair connected either way is not offered again.
+        try await pressLeftRelationGrip(app: app, pid: pid, until: deadline)
+        try await visible("No panels available to connect", role: kAXMenuItemRole)
+        try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline) // Escape
 
-        try await pressButton(label)
-        try await visible(direction, role: kAXStaticTextRole)
-        try await visible("Relation label", role: kAXTextFieldRole, value: label)
-        try await pressButton("Remove Relation")
-        try await waitForRemovedLabel(label)
+        try await pressDesktopControl("Connection options", app: app, pid: pid, until: deadline, activate: true)
+        let remove = try await desktopControl("Remove connection", role: kAXMenuItemRole, app: app, pid: pid,
+                                              until: deadline)
+        try press(remove.element, until: deadline, name: "Remove connection")
+        try await waitForConnection(false)
         // Command-Z and Shift-Command-Z reach layout history on the focused
         // canvas. Z sits on another key in layouts such as QWERTZ.
         let z = try layoutKeyCode(for: "z")
         try await pressShortcut(z, app: app, pid: pid, until: deadline)
-        try await visible(label)
+        try await waitForConnection(true)
         try await pressShortcut(z, flags: [.maskCommand, .maskShift], app: app, pid: pid, until: deadline)
-        try await waitForRemovedLabel(label)
+        try await waitForConnection(false)
         // Shift-Command-M toggles the minimap both ways, like legacy.
         let m = try layoutKeyCode(for: "m")
         try await visible("Show minimap")
@@ -208,22 +174,19 @@ extension MacOSProbeInput {
             return tab != nil || pane != nil ? true : nil
         }
         try MacOSWindowProbe.printJSON([
-            "createdDirectedRelation": true, "changedKindAndLabel": true,
-            "rejectedDuplicate": true, "undidAndRedidRemoval": true,
+            "createdConnection": true, "refusedDuplicatePair": true, "undidAndRedidRemoval": true,
             "toggledMinimapByShortcut": true, "createdTerminalFromCanvasMenu": true,
         ])
     }
 
-    private static func verifyDeclaredRelationChipsAreHidden(pid: Int32) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(32))
+    private static func verifyDisabledRelationsHideConnections(pid: Int32) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         try await pressShortcut(18, app: app, pid: pid, until: deadline)
         let names = ["Flow sender", "Flow Browser", "Flow receiver", "Flow alternate", "Flow Editor"]
-        let declared = ["Shared first", "Shared handoff", "Receiver starts", "Alternate starts"]
         for name in names {
             _ = try await desktopControl(name, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
         }
@@ -233,40 +196,54 @@ extension MacOSProbeInput {
         }
         let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
         try await MacOSWindowProbe.capture(pid: pid,
-            to: report.appendingPathComponent("disabled-declared-relations.png"), emitSummary: false,
-            until: deadline, desktop: true, expectedLabels: names, windowID: windowID,
-            absentLabels: declared)
-        for label in declared {
-            guard try unique(in: window, pid: pid, role: kAXButtonRole, label: label) == nil else {
-                throw ProbeError("disabled workspace relations still expose the mounted chip \(label)")
-            }
+            to: report.appendingPathComponent("disabled-relations.png"), emitSummary: false,
+            until: deadline, desktop: true, expectedLabels: names, windowID: windowID)
+        guard try unique(in: window, pid: pid, role: kAXButtonRole, label: "Connection options") == nil else {
+            throw ProbeError("disabled workspace relations still expose a mounted connection control")
         }
-        try MacOSWindowProbe.printJSON(["mountedDeclaredRelationChipsAreHidden": true])
+        try MacOSWindowProbe.printJSON(["mountedConnectionControlsAreHidden": true])
     }
 
-    private static func verifyRelationFlowColors(pid: Int32) async throws {
+    private static func verifyRelationCurvesAreNeutral(pid: Int32) async throws {
         let deadline = ContinuousClock().now.advanced(by: .seconds(32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         try await pressShortcut(18, app: app, pid: pid, until: deadline) // Command-1, Zoom to Fit
-        let environment = ProcessInfo.processInfo.environment
-        let verifyDimming = environment["CATE_NATIVE_RELATION_MODE_CONTROL_DIR"] != nil
-        let allPaths: [(name: String, forward: CGPoint)] = [
-            ("Shared first", CGPoint(x: 1, y: 0)),
-            ("Shared handoff", CGPoint(x: 1, y: 0)),
-            ("Receiver starts", CGPoint(x: 0, y: 1)),
-            ("Alternate starts", CGPoint(x: 0, y: -1)),
-        ]
-        let paths = verifyDimming ? Array(allPaths.prefix(1)) : allPaths
-        for path in paths {
-            _ = try await desktopControl(path.name, role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        }
         let windows = ownedWindowIDs(pid: pid)
         guard windows.count == 1, let windowID = windows.first, let window = focusedWindow(app, pid: pid) else {
             throw ProbeError("the flow fixture needs a single owned Canvas window")
         }
+
+        // Each connection carries one midpoint control and no label. The seed
+        // draws two along the top row and two downward from it.
+        func midpoints() throws -> [(center: CGPoint, forward: CGPoint)]? {
+            var pending = [window]
+            var visited = 0
+            var found: [CGRect] = []
+            while let element = pending.popLast() {
+                guard owns(element, pid: pid) else { continue }
+                visited += 1
+                guard visited <= 2048 else { throw ProbeError("the relation Canvas AX tree exceeded its bound") }
+                if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+                   hasLabel(element, "Connection options"), let bounds = screenBounds(element) {
+                    found.append(bounds)
+                }
+                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            guard found.count == 4 else { return nil }
+            let rows = found.sorted { $0.midY < $1.midY }
+            let top = rows.prefix(2).sorted { $0.midX < $1.midX }
+            let bottom = rows.suffix(2).sorted { $0.midX < $1.midX }
+            // Sender to Browser, Browser to receiver, receiver down to Editor
+            // and alternate up to Browser.
+            return [(top[0], CGPoint(x: 1, y: 0)), (top[1], CGPoint(x: 1, y: 0)),
+                    (bottom[1], CGPoint(x: 0, y: 1)), (bottom[0], CGPoint(x: 0, y: -1))]
+                .map { (CGPoint(x: $0.0.midX, y: $0.0.midY), $0.1) }
+        }
+        let paths: [(center: CGPoint, forward: CGPoint)] = try await waitFor(
+            until: deadline, failure: "the flow fixture did not show four connection controls") { try midpoints() }
 
         func color(in bitmap: NSBitmapImageRep, frame: CGRect, point: CGPoint) -> SIMD3<Double>? {
             let x = Int(((point.x - frame.minX) * CGFloat(bitmap.pixelsWide) / frame.width).rounded())
@@ -277,106 +254,61 @@ extension MacOSProbeInput {
         }
 
         let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
-        struct Sample {
-            let stroke: SIMD3<Double>
-            let strokeContrast: Double
-            let chipContrast: Double
-        }
-        func capture(_ state: String, accepts: @escaping ([Sample]) -> Bool) async throws -> [Sample] {
-            var samples: [Sample] = []
-            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-\(state).png"),
-                emitSummary: false, until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
-                desktop: true, expectedLabels: [], windowID: windowID,
-                pixelWitness: { image, frame in
-                    let bitmap = NSBitmapImageRep(cgImage: image)
-                    var measuredPaths: [Sample] = []
-                    for path in paths {
-                        guard let chip = try unique(in: window, pid: pid, role: kAXButtonRole, label: path.name),
-                              let bounds = screenBounds(chip), frame.contains(bounds) else { return false }
-                        let side = CGPoint(x: -path.forward.y, y: path.forward.x)
-                        // The persistent chip is offset (5, 4) from the curve midpoint. Sample
-                        // the straight exposed segment upstream and the adjacent Canvas.
-                        let x = bounds.minX - 5 - 16 * path.forward.x
-                        let y = bounds.minY - 4 - 16 * path.forward.y
-                        let measured = (-7...7).compactMap { offset in
-                            color(in: bitmap, frame: frame, point: CGPoint(x: x + CGFloat(offset) * side.x,
-                                                                           y: y + CGFloat(offset) * side.y))
-                        }
-                        guard measured.count == 15 else { return false }
-                        let backdrop = (measured[0] + measured[14]) / 2
-                        let peak = measured[3...11].max { distance($0, backdrop) < distance($1, backdrop) }!
-                        let contrast = distance(peak, backdrop)
-                        var chipContrast = 0.0
-                        if verifyDimming {
-                            let region = bounds.insetBy(dx: 5, dy: 5)
-                            guard region.width > 0, region.height > 0 else { return false }
-                            var brightness: [Double] = []
-                            for y in stride(from: region.minY, to: region.maxY, by: 0.5) {
-                                for x in stride(from: region.minX, to: region.maxX, by: 0.5) {
-                                    if let color = color(in: bitmap, frame: frame, point: CGPoint(x: x, y: y)) {
-                                        brightness.append((color.x + color.y + color.z) / 3)
-                                    }
-                                }
-                            }
-                            guard let low = brightness.min(), let high = brightness.max() else { return false }
-                            chipContrast = high - low
-                        }
-                        measuredPaths.append(Sample(stroke: peak, strokeContrast: contrast, chipContrast: chipContrast))
+        var strokes: [SIMD3<Double>] = []
+        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-curves.png"),
+            emitSummary: false, until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
+            desktop: true, expectedLabels: [], windowID: windowID,
+            pixelWitness: { image, frame in
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                var measured: [SIMD3<Double>] = []
+                for path in paths {
+                    let side = CGPoint(x: -path.forward.y, y: path.forward.x)
+                    // Sample the exposed curve upstream of the midpoint control
+                    // and the Canvas on either side of it.
+                    let x = path.center.x - 20 * path.forward.x
+                    let y = path.center.y - 20 * path.forward.y
+                    let samples = (-7...7).compactMap { offset in
+                        color(in: bitmap, frame: frame, point: CGPoint(x: x + CGFloat(offset) * side.x,
+                                                                       y: y + CGFloat(offset) * side.y))
                     }
-                    samples = measuredPaths
-                    return accepts(samples)
-                })
-            return samples
-        }
-        if verifyDimming {
-            func setMode(_ mode: String) throws {
-                guard let peer = environment["CATE_NATIVE_FIXTURE_SEED"], peer.hasPrefix("/") else {
-                    throw ProbeError("the live mode probe requires its absolute private seed executable")
+                    guard samples.count == 15 else { return false }
+                    let backdrop = (samples[0] + samples[14]) / 2
+                    let peak = samples[3...11].max { distance($0, backdrop) < distance($1, backdrop) }!
+                    guard distance(peak, backdrop) > 0.06 else { return false }
+                    measured.append(peak)
                 }
-                let command = Process()
-                command.executableURL = URL(fileURLWithPath: peer)
-                command.arguments = ["--ignored", "--exact", "set_fixture_sender_context_mode"]
-                command.environment = [
-                    "PATH": "/usr/bin:/bin",
-                    "HOME": environment["CATE_NATIVE_RELATION_MODE_CONTROL_DIR"]!,
-                    "CATE_NATIVE_RELATION_MODE_CONTROL_DIR": environment["CATE_NATIVE_RELATION_MODE_CONTROL_DIR"]!,
-                    "CATE_TEST_RELATION_SENDER_CONTEXT_MODE": mode,
-                ]
-                command.standardOutput = FileHandle.standardError
-                try command.run()
-                command.waitUntilExit()
-                guard command.terminationStatus == 0 else {
-                    throw ProbeError("the trusted fixture peer could not apply the \(mode) mode")
-                }
-            }
-            let initial = try await capture("context-always") {
-                $0[0].strokeContrast > 0.07 && $0[0].chipContrast > 0.10
-            }[0]
-            try setMode("off")
-            _ = try await capture("context-off") {
-                $0[0].strokeContrast < initial.strokeContrast * 0.70 &&
-                    $0[0].chipContrast < initial.chipContrast * 0.80
-            }
-            try setMode("always")
-            _ = try await capture("context-restored") {
-                abs($0[0].strokeContrast - initial.strokeContrast) < initial.strokeContrast * 0.15 &&
-                    abs($0[0].chipContrast - initial.chipContrast) < initial.chipContrast * 0.15
-            }
-            try MacOSWindowProbe.printJSON(["dimmedCurveAndChip": true, "restoredCurveAndChip": true])
-            return
+                strokes = measured
+                return true
+            })
+        guard strokes.count == 4, strokes.allSatisfy({ distance($0, strokes[0]) < 0.10 }) else {
+            throw ProbeError("the connections did not share one neutral stroke: \(strokes)")
         }
-        let strokes = try await capture("flow-colors") { samples in
-            samples.allSatisfy { $0.strokeContrast > 0.06 }
-        }.map(\.stroke)
-        let distinct = 0.10
-        guard strokes.count == 4,
-              distance(strokes[0], strokes[1]) < distinct,
-              distance(strokes[0], strokes[2]) > distinct,
-              distance(strokes[0], strokes[3]) > distinct,
-              distance(strokes[2], strokes[3]) > distinct else {
-            throw ProbeError("the terminal flows did not preserve a shared handoff color and three distinct source colors: \(strokes)")
+        try MacOSWindowProbe.printJSON(["connectionsShareOneStroke": true])
+    }
+
+    /// Presses the left node's relation grip, which lists the panels it can
+    /// connect to.
+    private static func pressLeftRelationGrip(app: AXUIElement, pid: Int32,
+                                              until deadline: ContinuousClock.Instant) async throws {
+        let canvas = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
+                                              until: deadline, activate: true)
+        var pending = [canvas.window]
+        var visited = 0
+        var grips: [(element: AXUIElement, bounds: CGRect)] = []
+        while let element = pending.popLast() {
+            guard owns(element, pid: pid) else { continue }
+            visited += 1
+            guard visited <= 2048 else { throw ProbeError("the relation Canvas AX tree exceeded its bound") }
+            if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
+               hasLabel(element, "Relation Grip"), let bounds = screenBounds(element), !bounds.isEmpty {
+                grips.append((element, bounds))
+            }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
-        try MacOSWindowProbe.printJSON(["terminalFlowStrokeColorsDiffer": true, "handoffReusesSenderColor": true])
+        guard let grip = grips.min(by: { $0.bounds.midX < $1.bounds.midX }) else {
+            throw ProbeError("the owned Canvas has no visible relation grip")
+        }
+        try press(grip.element, until: deadline, name: "Relation Grip for the left node")
     }
 
     private static func chooseRelationSurface(_ side: String, kind: String, app: AXUIElement, pid: Int32,
@@ -411,7 +343,7 @@ extension MacOSProbeInput {
         _ = try await desktopControl(kind, role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
     }
 
-    private static func verifyRelationEditorAboveBrowser(pid: Int32) async throws {
+    private static func verifyConnectionMenuAboveBrowser(pid: Int32) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(64))
         let app = AXUIElementCreateApplication(pid)
@@ -421,24 +353,18 @@ extension MacOSProbeInput {
         let toolbar = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
                                                until: deadline, activate: true)
         let window = toolbar.window
-        let chip = "Relation above Browser"
+        let control = "Connection options"
+        let item = "Remove connection"
         let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
         guard let windowID = ownedWindowIDs(pid: pid).first else {
             throw ProbeError("the relation Browser fixture has no owned Canvas window")
         }
-        func button(_ name: String) async throws {
-            try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
-        }
         func bounds(_ name: String, role: String = kAXButtonRole) async throws -> CGRect {
-            let item = try await desktopControl(name, role: role, app: app, pid: pid, until: deadline)
-            guard CFEqual(item.window, window), let frame = screenBounds(item.element), !frame.isEmpty else {
+            let found = try await desktopControl(name, role: role, app: app, pid: pid, until: deadline)
+            guard CFEqual(found.window, window), let frame = screenBounds(found.element), !frame.isEmpty else {
                 throw ProbeError("the owned Canvas has no bounds for \(name)")
             }
             return frame
-        }
-        func input(_ from: String, _ to: String, label: String) async throws {
-            try await replaceDesktopText(label, role: kAXTextFieldRole, from: from, to: to,
-                                         app: app, pid: pid, until: deadline)
         }
         func hit(_ target: CGPoint) throws -> AXUIElement {
             let system = AXUIElementCreateSystemWide()
@@ -447,9 +373,26 @@ extension MacOSProbeInput {
             var result: AXUIElement?
             guard AXUIElementCopyElementAtPosition(system, Float(target.x), Float(target.y), &result) == .success,
                   let result, owns(result, pid: pid) else {
-                throw ProbeError("the relation menu check did not reach the owned window")
+                throw ProbeError("the connection menu check did not reach the owned window")
             }
             return result
+        }
+        // The menu opens where the pointer clicks the midpoint control.
+        func openMenu() async throws -> CGRect {
+            let button = try await bounds(control)
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                                  page: button)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
+                                             page: button, click: true, wheel: false, physicalInput: true,
+                                             deadline: deadline)
+            return try await bounds(item, role: kAXMenuItemRole)
+        }
+        func closeMenu() async throws {
+            try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline) // Escape
+            let _: Bool = try await waitFor(until: deadline, failure: "Escape did not close the connection menu") {
+                try unique(in: window, pid: pid, role: kAXMenuItemRole, label: item) == nil ? true : nil
+            }
         }
 
         try await chooseRelationSurface("Left", kind: "Terminal", app: app, pid: pid, until: deadline)
@@ -459,142 +402,35 @@ extension MacOSProbeInput {
             emitSummary: false, until: min(deadline, clock.now.advanced(by: .seconds(15))), desktop: true,
             expectedLabels: [origin.title], windowID: windowID)
 
-        try await button("Connect Panels")
-        try await button("Terminal")
-        try await button("Browser")
-        try await input("", chip, label: "Relation label")
-        try await button("Save Relation")
-        try await button(chip)
-        let labelBounds = try await bounds("Relation label", role: kAXTextFieldRole)
-        try await button("Close")
-        var pageBounds = try await bounds("Browser page", role: kAXGroupRole)
-        let overlap = CGPoint(x: labelBounds.midX, y: labelBounds.midY)
-        if !pageBounds.insetBy(dx: 4, dy: 4).contains(overlap) {
-            guard let bar = screenBounds(toolbar.element) else {
-                throw ProbeError("the relation Browser fixture lost the Canvas toolbar")
-            }
-            let empty = CGRect(x: bar.minX + 6, y: bar.minY - 43, width: 4, height: 4)
-            let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: empty)
-            defer { restore() }
-            _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: windowID,
-                                             page: empty, click: false, wheel: true, physicalInput: true,
-                                             wheelPixels: Int32((pageBounds.midY - overlap.y).rounded()),
-                                             horizontalPixels: Int32((pageBounds.midX - overlap.x).rounded()),
-                                             deadline: deadline)
-            pageBounds = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
-                                           failure: "the fixture Browser did not move beneath the relation editor") {
-                guard let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
-                      let projection = screenBounds(page),
-                      projection.insetBy(dx: 4, dy: 4).contains(overlap) else { return nil }
-                return projection
-            }
-        }
-        let canvasChip = try await bounds(chip)
+        try await pressLeftRelationGrip(app: app, pid: pid, until: deadline)
+        let target = try await desktopControl("Browser", role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
+        try press(target.element, until: deadline, name: "Browser connection target")
+        let canvasControl = try await bounds(control)
+        let menuItem = try await openMenu()
+        try await closeMenu()
+        // The menu row runs from the midpoint into the Browser on the right.
+        let overlap = CGPoint(x: menuItem.maxX - 8, y: menuItem.midY)
+        let pageBounds = try await bounds("Browser page", role: kAXGroupRole)
         let browserHit = try hit(overlap)
-        guard pageBounds.contains(overlap), !hasLabel(browserHit, "Relation label") else {
+        guard pageBounds.insetBy(dx: 4, dy: 4).contains(overlap), !hasLabel(browserHit, item) else {
             throw ProbeError("the pre-menu pointer witness was not inside only the persistent Browser page")
         }
-        try await button(chip)
-        let openedChip = try await bounds(chip)
-        guard abs(canvasChip.midX - openedChip.midX) < 1, abs(canvasChip.midY - openedChip.midY) < 1,
-              hasLabel(try hit(overlap), "Relation label") else {
-            throw ProbeError("the relation menu did not take hit testing above the Browser while keeping its chip in place")
+        _ = try await openMenu()
+        let openedControl = try await bounds(control)
+        guard abs(canvasControl.midX - openedControl.midX) < 1, abs(canvasControl.midY - openedControl.midY) < 1,
+              hasLabel(try hit(overlap), item) else {
+            throw ProbeError("the connection menu did not take hit testing above the Browser while keeping its control in place")
         }
-        try await button("Close")
-        let dismissedChip = try await bounds(chip)
-        guard abs(canvasChip.midX - dismissedChip.midX) < 1, abs(canvasChip.midY - dismissedChip.midY) < 1,
+        try await closeMenu()
+        let dismissedControl = try await bounds(control)
+        guard abs(canvasControl.midX - dismissedControl.midX) < 1, abs(canvasControl.midY - dismissedControl.midY) < 1,
               CFEqual(try hit(overlap), browserHit) else {
-            throw ProbeError("dismissing the relation editor did not restore the Browser hit target and Canvas chip")
+            throw ProbeError("dismissing the connection menu did not restore the Browser hit target and Canvas control")
         }
         _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                      until: deadline, expectedValue: origin.address)
         try MacOSWindowProbe.printJSON([
-            "relationMenuAboveBrowser": true, "relationChipKeptCanvasPosition": true,
-        ])
-    }
-
-    private static func verifySavedRelationLabels(pid: Int32) async throws {
-        let deadline = ContinuousClock().now.advanced(by: .seconds(36))
-        let app = AXUIElementCreateApplication(pid)
-        try boundMessaging(app)
-        let first = "summarizes for"
-        let second = "checks with"
-        let renamed = "reports to"
-
-        func button(_ name: String) async throws {
-            try await pressDesktopControl(name, app: app, pid: pid, until: deadline, activate: true)
-        }
-
-        func control(_ name: String, role: String = kAXButtonRole,
-                     value: String? = nil) async throws -> (window: AXUIElement, element: AXUIElement) {
-            try await desktopControl(name, role: role, app: app, pid: pid, until: deadline,
-                                     activate: true, expectedValue: value)
-        }
-
-        func dismissAndRead(_ expected: String) async throws {
-            try await button("Close")
-            _ = try await control(expected)
-            try await button(expected)
-            _ = try await control("Relation label", role: kAXTextFieldRole, value: expected)
-        }
-
-        try await chooseRelationSurface("Left", kind: "Terminal", app: app, pid: pid, until: deadline)
-        try await chooseRelationSurface("Right", kind: "Browser", app: app, pid: pid, until: deadline)
-        try await button("Connect Panels")
-        try await button("Terminal")
-        try await button("Browser")
-        try await replaceDesktopText("Relation label", role: kAXTextFieldRole, from: "", to: first,
-                                     app: app, pid: pid, until: deadline, activate: true)
-        try await button("Save Relation")
-        try await button(first)
-        try await replaceDesktopText("Relation label", role: kAXTextFieldRole, from: first, to: second,
-                                     app: app, pid: pid, until: deadline, activate: true)
-        try await button("Save Relation")
-        try await button(second)
-        _ = try await control("Relation label", role: kAXTextFieldRole, value: second)
-        trace("the confirmed relation kept its custom label after the editor reopened")
-
-        // The exact personal-label action distinguishes library behavior from
-        // editing this confirmed relation's label.
-        try await button("Edit saved relationship \(first)")
-        let inputName = "Edit saved relationship \(first)"
-        let input = try await control(inputName, role: kAXTextFieldRole, value: first)
-        guard let bounds = screenBounds(input.element), let windowID = ownedWindowIDs(pid: pid).first else {
-            throw ProbeError("the saved label text input had no owned hit target")
-        }
-        let restore = try placeBrowserPointer(app: app, pid: pid, window: input.window,
-                                              windowID: windowID, page: bounds)
-        defer { restore() }
-        _ = try await postBrowserPointer(app: app, pid: pid, window: input.window, windowID: windowID,
-                                         page: bounds, click: true, wheel: false, physicalInput: true,
-                                         deadline: deadline)
-        let _: Bool = try await waitFor(until: deadline, failure: "the saved label text input lost its physical click") {
-            guard let field = try unique(in: input.window, pid: pid, role: kAXTextFieldRole, label: inputName),
-                  attribute(field, kAXFocusedAttribute) as? Bool == true,
-                  let current = screenBounds(field), current.origin == bounds.origin,
-                  current.size == bounds.size else { return nil }
-            return true
-        }
-        try await replaceDesktopText(inputName, role: kAXTextFieldRole, from: first, to: renamed,
-                                     app: app, pid: pid, until: deadline, activate: true)
-        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
-        _ = try await control("Delete saved relationship \(renamed)")
-        _ = try await control("Delete saved relationship \(second)")
-        _ = try await control("Relation label", role: kAXTextFieldRole, value: second)
-
-        try await button(renamed)
-        try await button("Save Relation")
-        try await button(renamed)
-        _ = try await control("Relation label", role: kAXTextFieldRole, value: renamed)
-        try await button("Delete saved relationship \(renamed)")
-        let remaining = try await control("Delete saved relationship \(second)")
-        let _: Bool = try await waitFor(until: deadline, failure: "the deleted saved label remained in the menu") {
-            try unique(in: remaining.window, pid: pid, role: kAXButtonRole,
-                       label: "Delete saved relationship \(renamed)") == nil ? true : nil
-        }
-        try await dismissAndRead(renamed)
-        try MacOSWindowProbe.printJSON([
-            "renamedAndReusedSavedLabel": true, "deletingSavedLabelPreservedRelationCopy": true,
+            "connectionMenuAboveBrowser": true, "connectionControlKeptCanvasPosition": true,
         ])
     }
 
@@ -625,8 +461,6 @@ extension MacOSProbeInput {
             }
             return result
         }
-        _ = try await desktopControl("Connect Panels", role: kAXButtonRole, app: app,
-                                     pid: pid, until: deadline)
         let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
         let initialGrips = try controls("Relation Grip")
         if mode == "focused-grip" {
@@ -664,7 +498,8 @@ extension MacOSProbeInput {
             }
             guard let sourceGrip else { throw ProbeError("the focused node showed no relation grip in its own tab bar") }
             try press(sourceGrip, until: deadline, name: "Relation Grip for Left Fixture Panel")
-            _ = try await desktopControl("Choose a destination panel for Left Fixture Panel.", role: kAXStaticTextRole,
+            // Surfaces take no part in relations, so the menu offers no target.
+            _ = try await desktopControl("No panels available to connect", role: kAXMenuItemRole,
                                          app: app, pid: pid, until: deadline)
             try MacOSWindowProbe.printJSON(["focusedLeftNodeRelationGrip": true])
             return
@@ -686,7 +521,7 @@ extension MacOSProbeInput {
         struct RelationSnapshot: Decodable {
             struct Panel: Decodable { let kind: String; let title: String }
             struct Edge: Decodable {
-                let from: String; let to: String; let kind: String
+                let from: String; let to: String
                 let fromSide: String?; let toSide: String?
             }
             struct Document: Decodable { let panels: [String: Panel]; let relations: [String: Edge] }
@@ -775,13 +610,10 @@ extension MacOSProbeInput {
         trace("dragged the mounted native Relation Grip onto the \(mode) target")
 
         if let browserPanel {
-            _ = try await desktopControl("Save Relation", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Use", app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Save Relation", app: app, pid: pid, until: deadline)
-            let relation: RelationSnapshot.Edge = try await waitFor(until: deadline, failure: "the Browser grip drop did not save its one directed relation") {
+            let relation: RelationSnapshot.Edge = try await waitFor(until: deadline, failure: "the Browser grip drop did not save its one connection") {
                 let after = try snapshot()
                 return after.relations.count == before.relations.count + 1
-                    ? after.relations.values.first(where: { $0.from == "left" && $0.to == browserPanel && $0.kind == "use" })
+                    ? after.relations.values.first(where: { $0.from == "left" && $0.to == browserPanel })
                     : nil
             }
             guard relation.fromSide == "right", relation.toSide == "left" else {
@@ -800,7 +632,7 @@ extension MacOSProbeInput {
                 guard after.panels.count == before.panels.count + 1,
                       after.relations.count == before.relations.count + 1,
                       let target = after.panels.first(where: { $0.value.kind == "browser" }),
-                      after.relations.values.contains(where: { $0.from == "left" && $0.to == target.key && $0.kind == "use" }) else { return nil }
+                      after.relations.values.contains(where: { $0.from == "left" && $0.to == target.key }) else { return nil }
                 return true
             }
             try MacOSWindowProbe.printJSON(["createdExactlyOneLinkedBrowser": true])

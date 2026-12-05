@@ -7,7 +7,7 @@ use cate_model::{
 };
 use cate_protocol::{
     ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcMethod, VersionInfo,
-    document_rpc::{Apply, DocumentRpcResult, Snapshot},
+    document_rpc::{Apply, DocumentRpcResult},
     runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettingsFeed},
     trust_rpc::TrustChange,
 };
@@ -41,14 +41,6 @@ async fn seed_native_desktop_canvas_fixture() {
         .await
         .unwrap();
 
-    let context_witness = env::var_os("CATE_NATIVE_RELATION_MODE_CONTROL_DIR").map(PathBuf::from);
-    if let Some(control) = &context_witness {
-        fs::write(
-            control.join("socket"),
-            config.runtime.socket().to_str().unwrap(),
-        )
-        .unwrap();
-    }
     let canvas = CanvasId::new("fixture-canvas").unwrap();
     let panel = |kind, title: &str| Panel {
         kind,
@@ -87,24 +79,9 @@ async fn seed_native_desktop_canvas_fixture() {
         ),
         ("editor", PanelKind::Editor, "Flow Editor", 800.0, 420.0),
     ] {
-        let mut record = panel(kind, title);
-        if id == "sender" && context_witness.is_some() {
-            record
-                .fields
-                .insert("relationContextMode".into(), serde_json::json!("always"));
-        }
-        let x = if context_witness.is_some() {
-            match id {
-                "receiver" => 420.0,
-                "browser" => 800.0,
-                _ => x,
-            }
-        } else {
-            x
-        };
         operations.push(Operation::CreatePanel {
             id: PanelId::new(id).unwrap(),
-            panel: record,
+            panel: panel(kind, title),
             target: PlacementTarget::CanvasNode {
                 canvas: canvas.clone(),
                 node: NodeId::new(id).unwrap(),
@@ -124,12 +101,7 @@ async fn seed_native_desktop_canvas_fixture() {
         ("receiver", "editor", Side::Bottom, Side::Top),
         ("alternate", "browser", Side::Top, Side::Bottom),
     ];
-    let context = [("sender", "receiver", Side::Right, Side::Left)];
-    for &(from, to, from_side, to_side) in if context_witness.is_some() {
-        context.as_slice()
-    } else {
-        flows.as_slice()
-    } {
+    for (from, to, from_side, to_side) in flows {
         operations.push(Operation::AddRelation {
             id: RelationId::new(format!("{from}-{to}")).unwrap(),
             relation: Relation {
@@ -178,73 +150,13 @@ async fn seed_native_desktop_canvas_fixture() {
     task.await.unwrap().unwrap();
 }
 
-#[tokio::test]
-#[ignore = "fixture peer updates the prompt context mode during native capture"]
-async fn set_fixture_sender_context_mode() {
-    let control = PathBuf::from(env::var_os("CATE_NATIVE_RELATION_MODE_CONTROL_DIR").unwrap());
-    let socket = PathBuf::from(fs::read_to_string(control.join("socket")).unwrap());
-    let mode = env::var("CATE_TEST_RELATION_SENDER_CONTEXT_MODE").unwrap();
-    assert!(matches!(mode.as_str(), "off" | "always"));
-    let (mut reader, mut writer) = connect(&socket).await.into_parts();
-    let DocumentRpcResult::Value(before) = call::<Snapshot>(&mut reader, &mut writer, 1, &()).await
-    else {
-        panic!("private relation document is unavailable");
-    };
-    let id = PanelId::new("sender").unwrap();
-    assert_eq!(before.document.relations.len(), 1);
-    let mut panel = before.document.panels[&id].clone();
-    assert_eq!(panel.kind, PanelKind::Terminal);
-    let previous = panel
-        .fields
-        .insert("relationContextMode".into(), serde_json::json!(mode));
-    assert_eq!(
-        previous,
-        Some(serde_json::json!(if mode == "off" {
-            "always"
-        } else {
-            "off"
-        }))
-    );
-    let request = DocumentMutation {
-        epoch: before.epoch,
-        base_sequence: before.sequence,
-        key: OperationKey {
-            client: ClientId::new("relation-flow-context-peer").unwrap(),
-            counter: u64::from(mode == "always") + 1,
-        },
-        batch: Batch {
-            operations: vec![Operation::ReplacePanel {
-                id: id.clone(),
-                panel,
-            }],
-            discard: Default::default(),
-        },
-    };
-    let DocumentRpcResult::Value(ack) = call::<Apply>(&mut reader, &mut writer, 2, &request).await
-    else {
-        panic!("native relation context mode was not accepted");
-    };
-    let DocumentRpcResult::Value(after) = call::<Snapshot>(&mut reader, &mut writer, 3, &()).await
-    else {
-        panic!("private relation document is unavailable after the change");
-    };
-    assert_eq!(ack.sequence, before.sequence + 1);
-    assert_eq!(after.sequence, ack.sequence);
-    assert_eq!(
-        after.document.panels[&id].fields["relationContextMode"],
-        mode
-    );
-    assert_eq!(after.document.canvases, before.document.canvases);
-    assert_eq!(after.document.relations, before.document.relations);
-}
-
 async fn connect(socket: &Path) -> NegotiatedConnection<LocalClientStream> {
     NegotiatedConnection::connect_client(
         connect_local(socket).await.unwrap(),
         VersionInfo::default(),
         ClientDeclaration {
             public_key: vec![1],
-            name: "Native relationship colors fixture".into(),
+            name: "Native relation flow fixture".into(),
             features: vec!["canvas".into()],
         },
         tokio::time::Instant::now() + Duration::from_secs(3),
