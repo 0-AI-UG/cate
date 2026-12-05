@@ -65,12 +65,16 @@ impl BrowserPages {
         }
         let Some(client) = connection.client_mut() else {
             self.reports.clear();
+            self.answers.clear();
             return;
         };
         // Reports beyond the connection's bound are dropped; the runtime then
         // answers the caller with a timeout instead of an invented result.
         for (id, outcome) in self.reports.drain(..) {
             client.report_browser_page_operation(id, outcome);
+        }
+        for (id, result) in self.answers.drain(..) {
+            client.report_browser_page_result(id, result);
         }
     }
 }
@@ -136,6 +140,21 @@ impl PageWork {
     ) -> Option<(BrowserCanvasDemand, u64, ScheduledInput)> {
         let driven = self.driven.take()?;
         let frame = driven.demand.frame(generation);
+        if super::semantic::is_semantic(&driven.action) {
+            let (id, action) = (driven.id, driven.action);
+            let (width, height) = (driven.demand.width, driven.demand.height);
+            let task = async move {
+                Ok(
+                    match super::semantic::run(&source, &launch, &frame, action, width, height)
+                        .await?
+                    {
+                        Ok(result) => JobOutcome::Answered(id, result),
+                        Err(outcome) => JobOutcome::Driven(id, outcome, false),
+                    },
+                )
+            };
+            return Some((driven.demand, id, Box::pin(task)));
+        }
         let traversal = match driven.action {
             PageAction::Back => Some(Some(PageHistoryDirection::Back)),
             PageAction::Forward => Some(Some(PageHistoryDirection::Forward)),
@@ -210,7 +229,7 @@ async fn run(
             let (x, y) = at.map_or((width / 2, height / 2), |at| (at.x, at.y));
             source.scroll(launch, frame, x, y, delta_x, delta_y).await
         }
-        // Semantic operations are not wired to the page yet.
+        // Semantic operations run through `semantic::run`.
         PageAction::Snapshot { .. }
         | PageAction::Find { .. }
         | PageAction::ClickElement { .. }
@@ -238,7 +257,7 @@ fn named_key(key: PageKeyName) -> PageKey {
 }
 
 /// Host-sized pieces of `text`, split on character boundaries.
-fn chunks(text: &str) -> Vec<&str> {
+pub(super) fn chunks(text: &str) -> Vec<&str> {
     let mut pieces = Vec::new();
     let mut rest = text;
     while !rest.is_empty() {

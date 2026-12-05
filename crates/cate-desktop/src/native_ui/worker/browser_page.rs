@@ -152,6 +152,8 @@ pub(super) struct BrowserPages {
     driving: Option<u64>,
     /// Settled page operations waiting to be reported.
     reports: Vec<(u64, PageOperationOutcome)>,
+    /// Results of reading page operations waiting to be reported.
+    answers: Vec<(u64, cate_protocol::browser_data_rpc::PageOperationResult)>,
 }
 
 #[derive(Default)]
@@ -188,6 +190,8 @@ pub(super) enum JobOutcome {
     /// A runtime page operation: its ID, host outcome and whether it was a
     /// history step or reload.
     Driven(u64, PageScrollOutcome, bool),
+    /// A semantic page operation's result (snapshot, find, click by id...).
+    Answered(u64, cate_protocol::browser_data_rpc::PageOperationResult),
     Retired,
 }
 
@@ -1270,7 +1274,10 @@ impl BrowserPages {
             Event::Finished(result) => {
                 let job = self.job.take().expect("finished browser job");
                 if let Some(id) = self.driving.take()
-                    && !matches!(result, Ok(JobOutcome::Driven(..)))
+                    && !matches!(
+                        result,
+                        Ok(JobOutcome::Driven(..) | JobOutcome::Answered(..))
+                    )
                 {
                     self.reports.push((id, PageOperationOutcome::NoRenderer));
                 }
@@ -1405,6 +1412,15 @@ impl BrowserPages {
                                     work.reload = None;
                                 }
                             }
+                        }
+                    }
+                    Ok(JobOutcome::Answered(id, result)) => {
+                        self.answers.push((id, result));
+                        // A click, fill or selection may change the page.
+                        if let Some(demand) = demand
+                            && let Some(work) = self.pages.get_mut(&demand.panel)
+                        {
+                            work.refresh.due = Some(Instant::now());
                         }
                     }
                     Ok(JobOutcome::Input(_) | JobOutcome::Retired) => {}
@@ -1554,6 +1570,7 @@ mod phase2_browser_url_errors;
 mod phase2_surface_registry;
 
 mod driven;
+mod semantic;
 
 fn selected_url<'a>(state: &'a BrowserPanelState, demand: &BrowserCanvasDemand) -> Option<&'a str> {
     let tab = state

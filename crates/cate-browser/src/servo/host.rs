@@ -1,14 +1,14 @@
 use super::SurfaceMode;
 use cate_protocol::browser_host::{
-    ADOPT_PAGE_FRAME, CLICK_PAGE, CLICK_PDF_LINK, COPY_PDF_TEXT, EVALUATE_PAGE_SCRIPT,
-    FORCE_RELOAD_PAGE, GET_PAGE_FAVICON, GET_PAGE_HISTORY, KEY_PAGE, MAX_PAGE_KEY_TEXT_BYTES,
-    MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, OPEN_PAGE_SLOT, PAGE_CLICK_BYTES,
-    PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES, PAGE_SCROLL_BYTES, PAGE_SLOT_BYTES,
-    PDF_ORIGIN_BYTES, PROBE_SURFACE, PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME,
-    PULL_PAGE_FRAME, PULL_PDF_FRAME, PULL_PROBE_FRAME, PageClickRequest, PageFrameRequest,
-    PageHistoryDirection, PageKey, PageKeyHeader, PageScrollRequest, ProbeFrameStatus,
-    RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT, SCROLL_PAGE, SELECT_PAGE_SLOT,
-    SELECT_PDF_TEXT, SET_PAGE_ZOOM, TRAVERSE_PAGE_HISTORY,
+    ADOPT_PAGE_FRAME, CAPTURE_PAGE, CLICK_PAGE, CLICK_PDF_LINK, COPY_PDF_TEXT,
+    EVALUATE_PAGE_SCRIPT, FORCE_RELOAD_PAGE, GET_PAGE_FAVICON, GET_PAGE_HISTORY, KEY_PAGE,
+    MAX_PAGE_KEY_TEXT_BYTES, MAX_PAGE_SCRIPT_BYTES, MAX_PAGE_SCRIPT_RESULT_BYTES, OPEN_PAGE_SLOT,
+    PAGE_CLICK_BYTES, PAGE_FRAME_HEADER_BYTES, PAGE_KEY_HEADER_BYTES, PAGE_SCROLL_BYTES,
+    PAGE_SLOT_BYTES, PDF_ORIGIN_BYTES, PROBE_SURFACE, PULL_CHANGED_PAGE_FRAME,
+    PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME, PULL_PDF_FRAME, PULL_PROBE_FRAME, PageClickRequest,
+    PageFrameRequest, PageHistoryDirection, PageKey, PageKeyHeader, PageScrollRequest,
+    ProbeFrameStatus, RELEASE_PROBE_FRAME, RELOAD_PAGE, RETIRE_PAGE_SLOT, SCROLL_PAGE,
+    SELECT_PAGE_SLOT, SELECT_PDF_TEXT, SET_PAGE_ZOOM, TRAVERSE_PAGE_HISTORY,
 };
 use std::{
     cell::RefCell,
@@ -209,6 +209,7 @@ impl Transfer {
                     | FORCE_RELOAD_PAGE
                     | SET_PAGE_ZOOM
                     | EVALUATE_PAGE_SCRIPT
+                    | CAPTURE_PAGE
                     | GET_PAGE_HISTORY
                     | GET_PAGE_FAVICON
                     | TRAVERSE_PAGE_HISTORY
@@ -343,6 +344,24 @@ impl Transfer {
                     output.write_all(json.as_bytes())
                 }
                 Result::Ok(_) => output.write_all(&[Unavailable as u8]),
+                Err(status) => output.write_all(&[status as u8]),
+            };
+        }
+        if opcode == CAPTURE_PAGE {
+            let mut navigation = [0; 8];
+            input.read_exact(&mut navigation)?;
+            let result = if self.lease.outstanding() {
+                Err(Busy)
+            } else {
+                self.capture_page(u64::from_be_bytes(navigation))
+            };
+            return match result {
+                Result::Ok((width, height, pixels)) => {
+                    output.write_all(&[Ok as u8])?;
+                    output.write_all(&width.to_be_bytes())?;
+                    output.write_all(&height.to_be_bytes())?;
+                    output.write_all(&pixels)
+                }
                 Err(status) => output.write_all(&[status as u8]),
             };
         }
@@ -778,6 +797,24 @@ impl Transfer {
             let _ = script;
             Err(ProbeFrameStatus::Unavailable)
         }
+    }
+}
+
+impl Transfer {
+    fn capture_page(&mut self, navigation: u64) -> Result<(u16, u16, Vec<u8>), ProbeFrameStatus> {
+        let Some(state) = self.slots.selected_mut(&mut self.page) else {
+            return Err(ProbeFrameStatus::Stale);
+        };
+        if let Some(status) = state.reject_input(navigation) {
+            return Err(status);
+        }
+        if !matches!(&state.request, Some((_, PageTarget::Web(_)))) {
+            return Err(ProbeFrameStatus::Unavailable);
+        }
+        #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
+        return state.renderer.capture(navigation);
+        #[cfg(not(all(target_os = "macos", feature = "servo-page-routing")))]
+        Err(ProbeFrameStatus::Unavailable)
     }
 }
 

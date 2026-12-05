@@ -784,6 +784,52 @@ impl LivePage {
         evaluate_script(renderer, script)
     }
 
+    /// The viewport as the page last painted it: width, height and RGBA.
+    pub(super) fn capture(
+        &self,
+        requested_navigation: u64,
+    ) -> Result<(u16, u16, Vec<u8>), ProbeFrameStatus> {
+        let (Some(renderer), Some((navigation, _, _))) = (&self.renderer, &self.request) else {
+            return Err(ProbeFrameStatus::Unavailable);
+        };
+        if requested_navigation != *navigation {
+            return Err(ProbeFrameStatus::Stale);
+        }
+        if !self.published || renderer.ready.pdf.is_some() || self.offered.is_some() {
+            return Err(ProbeFrameStatus::Unavailable);
+        }
+        let outcome = Rc::new(std::cell::RefCell::new(None));
+        let reply = Rc::clone(&outcome);
+        renderer.view.take_screenshot(None, move |result| {
+            *reply.borrow_mut() = Some(result.ok().map(|image| {
+                let (width, height) = (image.width(), image.height());
+                (width, height, image.into_raw())
+            }));
+        });
+        let deadline = Instant::now() + SCRIPT_DEADLINE;
+        loop {
+            renderer.servo.spin_event_loop();
+            if let Some(result) = outcome.borrow_mut().take() {
+                let (width, height, pixels) = result.ok_or(ProbeFrameStatus::Unavailable)?;
+                let side = 1..=u32::from(cate_protocol::browser_host::MAX_PAGE_CAPTURE_SIDE);
+                if !side.contains(&width)
+                    || !side.contains(&height)
+                    || pixels.len() != width as usize * height as usize * 4
+                {
+                    return Err(ProbeFrameStatus::Unavailable);
+                }
+                return Ok((width as u16, height as u16, pixels));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(ProbeFrameStatus::Busy);
+            }
+            let _ = renderer
+                .events
+                .recv_timeout(remaining.min(Duration::from_millis(50)));
+        }
+    }
+
     pub(super) fn retire_pdf(&mut self) {
         if self
             .renderer

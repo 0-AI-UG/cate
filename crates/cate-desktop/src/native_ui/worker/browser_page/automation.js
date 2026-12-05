@@ -1,0 +1,451 @@
+// Cate Browser automation, run in the page by `cate browser` page operations.
+// The desktop appends one call, `return A.<operation>(<JSON arguments>)`, and
+// wraps the whole in a function. Every operation returns a JSON string:
+// {ok: true, ...} or {ok: false, message}.
+const KEY = Symbol.for("cate.automation.v1");
+const A =
+  globalThis[KEY] ||
+  (() => {
+    const ids = new WeakMap();
+    const elements = new Map();
+    const observations = [];
+    let nextId = 1;
+    let nextObservation = 1;
+    const MAX_NODES = 6000;
+    const MAX_TEXT = 512 * 1024 - 4096;
+    const LANDMARKS = { NAV: "navigation", MAIN: "main", ASIDE: "complementary", DIALOG: "dialog" };
+    const BUTTON_INPUTS = ["button", "submit", "reset", "image"];
+
+    const idOf = (element) => {
+      let id = ids.get(element);
+      if (!id) {
+        id = nextId++;
+        ids.set(element, id);
+      }
+      elements.set(id, new WeakRef(element));
+      return id;
+    };
+    const byId = (id) => {
+      const element = elements.get(id)?.deref();
+      return element && element.isConnected ? element : null;
+    };
+    const clean = (text, max = 200) => {
+      const value = (text || "").replace(/\s+/g, " ").trim();
+      return value.length > max ? value.slice(0, max - 1) + "…" : value;
+    };
+    const hidden = (element) => {
+      if (element.hidden || element.getAttribute("aria-hidden") === "true") return true;
+      const style = getComputedStyle(element);
+      return style.display === "none" || style.visibility === "hidden";
+    };
+    const role = (element) => {
+      const explicit = (element.getAttribute("role") || "").trim().split(/\s+/)[0];
+      if (explicit && explicit !== "presentation" && explicit !== "none") return explicit;
+      const tag = element.tagName;
+      switch (tag) {
+        case "A":
+        case "AREA":
+          return element.hasAttribute("href") ? "link" : null;
+        case "BUTTON":
+        case "SUMMARY":
+          return "button";
+        case "INPUT": {
+          const type = (element.getAttribute("type") || "text").toLowerCase();
+          if (type === "hidden") return null;
+          if (BUTTON_INPUTS.includes(type) || type === "file") return "button";
+          if (type === "checkbox" || type === "radio") return type;
+          if (type === "range") return "slider";
+          if (type === "search") return "searchbox";
+          if (type === "number") return "spinbutton";
+          return "textbox";
+        }
+        case "TEXTAREA":
+          return "textbox";
+        case "SELECT":
+          return element.multiple || element.size > 1 ? "listbox" : "combobox";
+        case "OPTION":
+          return "option";
+        case "IMG":
+          return element.getAttribute("alt") ? "img" : null;
+        case "H1":
+        case "H2":
+        case "H3":
+        case "H4":
+        case "H5":
+        case "H6":
+          return "heading";
+        case "HEADER":
+          return element.closest("article, aside, main, nav, section") ? null : "banner";
+        case "FOOTER":
+          return element.closest("article, aside, main, nav, section") ? null : "contentinfo";
+        case "FORM":
+          return name(element) ? "form" : null;
+        case "SECTION":
+          return name(element) ? "region" : null;
+        case "UL":
+        case "OL":
+          return "list";
+        case "LI":
+          return "listitem";
+        case "TABLE":
+          return "table";
+        case "TR":
+          return "row";
+        case "TH":
+          return "columnheader";
+        case "TD":
+          return "cell";
+        case "IFRAME":
+          return "Iframe";
+        case "P":
+          return "paragraph";
+        case "DIALOG":
+          return "dialog";
+        default:
+          if (element.isContentEditable && !element.parentElement?.isContentEditable) return "textbox";
+          return LANDMARKS[tag] || null;
+      }
+    };
+    // Roles whose name is their text; their text is not listed again inside.
+    const NAMED_BY_CONTENT = new Set([
+      "link", "button", "heading", "option", "checkbox", "radio", "tab",
+      "menuitem", "cell", "columnheader", "listitem", "paragraph", "treeitem",
+    ]);
+    const labelText = (element) => {
+      const labels = element.labels ? Array.from(element.labels) : [];
+      return clean(labels.map((label) => label.textContent).join(" "));
+    };
+    function name(element) {
+      const labelledBy = element.getAttribute("aria-labelledby");
+      if (labelledBy) {
+        const text = labelledBy
+          .split(/\s+/)
+          .map((id) => document.getElementById(id)?.textContent || "")
+          .join(" ");
+        if (clean(text)) return clean(text);
+      }
+      const aria = clean(element.getAttribute("aria-label"));
+      if (aria) return aria;
+      const tag = element.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        const type = (element.getAttribute("type") || "").toLowerCase();
+        if (BUTTON_INPUTS.includes(type)) return clean(element.value || element.getAttribute("alt"));
+        return (
+          labelText(element) ||
+          clean(element.getAttribute("placeholder")) ||
+          clean(element.getAttribute("title"))
+        );
+      }
+      if (tag === "IMG" || tag === "AREA") return clean(element.getAttribute("alt"));
+      if (tag === "FIELDSET") return clean(element.querySelector("legend")?.textContent);
+      if (tag === "IFRAME") return clean(element.getAttribute("title"));
+      const own = role(element);
+      if (own && NAMED_BY_CONTENT.has(own)) {
+        return clean(element.innerText ?? element.textContent) || clean(element.getAttribute("title"));
+      }
+      return clean(element.getAttribute("title"));
+    }
+    const states = (element, kind) => {
+      const list = [];
+      const rect = element.getBoundingClientRect();
+      if (kind === "heading") list.push("level=" + (element.tagName[1] || element.getAttribute("aria-level") || "2"));
+      if (element.disabled || element.getAttribute("aria-disabled") === "true") list.push("disabled");
+      if (element.checked || element.getAttribute("aria-checked") === "true") list.push("checked");
+      if (element.selected && kind === "option") list.push("selected");
+      const expanded = element.getAttribute("aria-expanded");
+      if (expanded === "true") list.push("expanded");
+      if (expanded === "false") list.push("collapsed");
+      if (document.activeElement === element) list.push("focused");
+      if (element.tagName === "INPUT" && element.type === "file") {
+        list.push(element.multiple ? "file input, multiple" : "file input");
+      }
+      if (element.required) list.push("required");
+      if (
+        rect.bottom < 0 ||
+        rect.right < 0 ||
+        rect.top > innerHeight ||
+        rect.left > innerWidth
+      ) {
+        list.push("offscreen");
+      }
+      return list;
+    };
+    const value = (element, kind) => {
+      if (kind !== "textbox" && kind !== "searchbox" && kind !== "spinbutton" && kind !== "combobox") return "";
+      if (element.tagName === "INPUT" && element.type === "password") {
+        return element.value ? ' value="••••"' : "";
+      }
+      const text = element.tagName === "SELECT"
+        ? element.selectedOptions[0]?.textContent
+        : element.isContentEditable ? element.innerText : element.value;
+      return clean(text) ? ' value="' + clean(text).replace(/"/g, '\\"') + '"' : "";
+    };
+    const quote = (text) => '"' + text.replace(/"/g, '\\"') + '"';
+    const line = (element, kind) => {
+      const label = name(element);
+      const flags = states(element, kind);
+      flags.push("id=" + idOf(element));
+      return "- " + kind + (label ? " " + quote(label) : "") + value(element, kind) +
+        " [" + flags.join(", ") + "]";
+    };
+    // Visit the shown elements under `root`: visit(element, kind, depth)
+    // returns false to skip the element's children.
+    const walk = (root, visit) => {
+      let count = 0;
+      const step = (node, depth, insideNamed) => {
+        if (count >= MAX_NODES) return;
+        if (node.nodeType === Node.TEXT_NODE) {
+          if (!insideNamed) visit(node, "text", depth);
+          return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        const element = node;
+        if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD"].includes(element.tagName)) return;
+        if (hidden(element)) return;
+        count++;
+        const kind = role(element);
+        let childDepth = depth;
+        let named = insideNamed;
+        if (kind) {
+          if (visit(element, kind, depth) === false) return;
+          childDepth = depth + 1;
+          named = named || NAMED_BY_CONTENT.has(kind);
+        }
+        if (element.tagName === "SELECT") {
+          for (const option of element.options) visit(option, "option", childDepth);
+          return;
+        }
+        for (const child of element.shadowRoot ? element.shadowRoot.childNodes : element.childNodes) {
+          step(child, childDepth, named);
+        }
+      };
+      step(root, 0, false);
+      return count >= MAX_NODES;
+    };
+    const tree = (root) => {
+      const lines = [];
+      const truncated = walk(root, (node, kind, depth) => {
+        const indent = "  ".repeat(depth);
+        if (kind === "text") {
+          const text = clean(node.textContent);
+          if (text) lines.push(indent + "- text " + quote(text));
+          return;
+        }
+        lines.push(indent + line(node, kind));
+      });
+      if (truncated) lines.push("(the page has more elements than a snapshot lists)");
+      return lines;
+    };
+    const matches = (locator) => {
+      const wantedRole = locator.role?.toLowerCase();
+      const wantedName = locator.exact ? locator.name : locator.name?.toLowerCase();
+      const found = [];
+      walk(document.documentElement, (node, kind) => {
+        if (kind === "text") return;
+        if (wantedRole && kind.toLowerCase() !== wantedRole) return;
+        if (locator.name != null) {
+          const label = name(node);
+          if (locator.exact ? label !== wantedName : !label.toLowerCase().includes(wantedName)) return;
+        }
+        found.push([node, kind]);
+      });
+      return found;
+    };
+    const describe = (locator) =>
+      [locator.role && "role " + locator.role, locator.name != null && "name " + quote(locator.name)]
+        .filter(Boolean)
+        .join(" and ");
+    const resolve = (target) => {
+      if (target.kind === "element") {
+        const element = byId(target.id);
+        return element
+          ? { element }
+          : { message: "element " + target.id + " is not in the page; take a new snapshot" };
+      }
+      const found = matches(target.locator);
+      if (found.length === 1) return { element: found[0][0] };
+      if (!found.length) return { message: "no element matches " + describe(target.locator), retry: true };
+      return {
+        message: found.length + " elements match " + describe(target.locator) +
+          "; pick an id or narrow with --role or --exact:\n" +
+          found.slice(0, 10).map(([node, kind]) => line(node, kind)).join("\n"),
+      };
+    };
+    const ok = (fields) => JSON.stringify({ ok: true, ...fields });
+    const fail = (message, retry = false) => JSON.stringify({ ok: false, message, retry });
+    const viewport = () => {
+      const page = document.documentElement;
+      const below = Math.max(0, page.scrollHeight - scrollY - innerHeight);
+      return "Viewport " + innerWidth + "x" + innerHeight + " at " + Math.round(scrollX) + "," +
+        Math.round(scrollY) + " of a " + page.scrollWidth + "x" + page.scrollHeight + " page" +
+        (below ? " (" + Math.round(below) + "px below)" : "");
+    };
+    const diff = (before, after) => {
+      const count = new Map();
+      for (const entry of before) count.set(entry, (count.get(entry) || 0) + 1);
+      const added = [];
+      for (const entry of after) {
+        const left = count.get(entry) || 0;
+        if (left) count.set(entry, left - 1);
+        else added.push("+ " + entry.trim());
+      }
+      const removed = [];
+      for (const [entry, left] of count) for (let i = 0; i < left; i++) removed.push("- " + entry.trim());
+      return removed.concat(added);
+    };
+    const visible = (element) => {
+      if (!element.isConnected || hidden(element)) return false;
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const describeElement = (element) => {
+      const tag = element.tagName.toLowerCase();
+      const id = element.id ? "#" + element.id : "";
+      const text = clean(element.innerText ?? element.textContent, 60);
+      return "<" + tag + id + ">" + (text ? " " + quote(text) : "");
+    };
+
+    return {
+      snapshot({ element, baseline }) {
+        let root = document.documentElement;
+        if (element != null) {
+          root = byId(element);
+          if (!root) return fail("element " + element + " is not in the page; take a new snapshot");
+        }
+        const lines = tree(root);
+        const id = "o" + nextObservation++;
+        observations.push([id, lines]);
+        if (observations.length > 8) observations.shift();
+        let text = "Observation " + id + "\nPage " + quote(clean(document.title)) + " " + location.href +
+          "\n" + viewport() + "\n" + lines.join("\n");
+        if (baseline != null) {
+          const before = observations.find(([known]) => known === baseline);
+          if (!before) return fail("observation " + baseline + " is unknown or expired");
+          const changes = diff(before[1], lines);
+          text += "\n\nChanges since " + baseline + ":\n" + (changes.join("\n") || "(none)");
+        }
+        if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT) + "\n(truncated; snapshot an element id)";
+        return ok({ text });
+      },
+      find({ locator }) {
+        const found = matches(locator);
+        if (!found.length) return ok({ text: "No element matches " + describe(locator) + "." });
+        return ok({ text: found.map(([node, kind]) => line(node, kind)).join("\n") });
+      },
+      // The element's center in viewport CSS pixels, scrolled into view.
+      locate({ target }) {
+        const { element, message, retry } = resolve(target);
+        if (!element) return fail(message, retry);
+        if (element.disabled || element.getAttribute("aria-disabled") === "true") {
+          return fail("element " + idOf(element) + " is disabled", true);
+        }
+        element.scrollIntoView({ block: "center", inline: "center" });
+        if (!visible(element)) return fail("element " + idOf(element) + " is not visible", true);
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        const top = document.elementFromPoint(x, y);
+        if (top && top !== element && !element.contains(top) && !top.contains(element)) {
+          return fail("element " + idOf(element) + " is covered by " + describeElement(top), true);
+        }
+        return ok({ x, y, width: innerWidth });
+      },
+      // Focus a field and select its whole text so typing replaces it.
+      focusField({ target }) {
+        const { element, message, retry } = resolve(target);
+        if (!element) return fail(message, retry);
+        const field = element.tagName === "LABEL" && element.control ? element.control : element;
+        const editable = field.isContentEditable ||
+          (field.tagName === "TEXTAREA") ||
+          (field.tagName === "INPUT" && !["checkbox", "radio", "file", ...BUTTON_INPUTS].includes(field.type));
+        if (!editable) return fail("element " + idOf(field) + " is not a text field");
+        if (field.disabled || field.readOnly) return fail("element " + idOf(field) + " is not editable", true);
+        field.scrollIntoView({ block: "center", inline: "center" });
+        field.focus();
+        if (field.isContentEditable) {
+          const range = document.createRange();
+          range.selectNodeContents(field);
+          const selection = getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } else {
+          field.select();
+        }
+        return ok({ empty: field.isContentEditable ? !field.textContent : !field.value });
+      },
+      attribute({ target, name: attribute }) {
+        const { element, message } = resolve(target);
+        if (!element) return fail(message);
+        if (attribute === "value" && "value" in element) {
+          const secret = element.tagName === "INPUT" && element.type === "password";
+          return ok({ text: secret && element.value ? "••••" : String(element.value) });
+        }
+        const found = element.getAttribute(attribute);
+        if (found == null) return fail("element " + idOf(element) + " has no " + attribute + " attribute");
+        return ok({ text: found });
+      },
+      check({ condition }) {
+        if (condition.kind === "text") {
+          const body = document.body;
+          const shown = (body ? body.innerText ?? body.textContent : "").includes(condition.text);
+          return shown ? ok({}) : fail("the page does not show " + quote(condition.text));
+        }
+        const { element, message } = resolve(condition.target);
+        const state = condition.state;
+        if (!element) return state === "hidden" && !message.includes("elements match") ? ok({}) : fail(message);
+        const disabled = element.disabled || element.getAttribute("aria-disabled") === "true";
+        const checked = element.checked || element.getAttribute("aria-checked") === "true";
+        const reached = {
+          visible: visible(element),
+          hidden: !visible(element),
+          enabled: !disabled,
+          disabled,
+          checked,
+          unchecked: !checked,
+        }[state];
+        return reached ? ok({}) : fail("element " + idOf(element) + " is not " + state);
+      },
+      selectText({ target, text, prefix, suffix }) {
+        const { element, message } = resolve(target);
+        if (!element) return fail(message);
+        const before = prefix || "";
+        const needle = before + text + (suffix || "");
+        const field = element.tagName === "INPUT" || element.tagName === "TEXTAREA";
+        const content = field ? element.value : element.textContent;
+        const first = content.indexOf(needle);
+        if (first < 0) return fail("element " + idOf(element) + " does not contain " + quote(needle));
+        if (content.indexOf(needle, first + 1) >= 0) {
+          return fail(quote(needle) + " occurs more than once; add --prefix or --suffix");
+        }
+        const start = first + before.length;
+        const end = start + text.length;
+        element.scrollIntoView({ block: "center", inline: "center" });
+        if (field) {
+          element.focus();
+          element.setSelectionRange(start, end);
+          return ok({});
+        }
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let offset = 0;
+        let started = false;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const length = node.textContent.length;
+          if (!started && start <= offset + length) {
+            range.setStart(node, start - offset);
+            started = true;
+          }
+          if (started && end <= offset + length) {
+            range.setEnd(node, end - offset);
+            break;
+          }
+          offset += length;
+        }
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return ok({});
+      },
+    };
+  })();
+globalThis[KEY] = A;
