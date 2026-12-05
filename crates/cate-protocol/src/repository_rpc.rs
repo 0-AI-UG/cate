@@ -45,7 +45,6 @@ crate::rpc::methods! {
     FetchRemote, FETCH_REMOTE, "repository.fetchRemote", FetchRemoteRequest => (), Workspace, 120000;
     PullFastForward, PULL_FAST_FORWARD, "repository.pullFastForward", PullFastForwardRequest => (), Workspace, 120000;
     PushBranch, PUSH_BRANCH, "repository.pushBranch", PushBranchRequest => (), Workspace, 120000;
-    MergeBranchFastForward, MERGE_BRANCH_FAST_FORWARD, "repository.mergeBranchFastForward", MergeBranchFastForwardRequest => (), Workspace, 45000;
     WorktreeBranches, WORKTREE_BRANCHES, "repository.worktreeBranches", WorktreeRepositorySelection => BranchInventory, Workspace, 10000;
     BranchComparison, BRANCH_COMPARISON, "repository.branchComparison", BranchComparisonRequest => BranchComparisonSelection, Workspace, 10000;
     WorktreeBranchComparison, WORKTREE_BRANCH_COMPARISON, "repository.worktreeBranchComparison", WorktreeBranchComparisonRequest => BranchComparisonSelection, Workspace, 10000;
@@ -1189,31 +1188,6 @@ impl PullFastForwardRequest {
 
 /// Push binds the same attached checkout and immutable HEAD observation as Pull.
 pub type PushBranchRequest = PullFastForwardRequest;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MergeBranchFastForwardRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkout: Option<WorktreeRepositorySelection>,
-    /// The exact local source ref and commit captured from the branch inventory.
-    pub source: Branch,
-    pub expected_head: String,
-    pub expected_branch: FilePath,
-}
-
-impl MergeBranchFastForwardRequest {
-    pub fn valid(&self) -> bool {
-        valid_repository_checkout(self.checkout.as_ref())
-            && !self.source.remote
-            && self.source.name.within_limit()
-            && self.source.name.is_relative_file()
-            && self.source.name != self.expected_branch
-            && valid_commit_id(&self.source.commit)
-            && valid_commit_id(&self.expected_head)
-            && self.expected_branch.within_limit()
-            && self.expected_branch.is_relative_file()
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

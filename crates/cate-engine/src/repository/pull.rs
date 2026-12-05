@@ -128,7 +128,7 @@ fn pull_opened(
     )
 }
 
-pub(super) fn run_fast_forward(
+fn run_fast_forward(
     read: &RepositoryRead<'_>,
     reference: &Path,
     target: gix::ObjectId,

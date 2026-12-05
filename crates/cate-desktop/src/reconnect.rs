@@ -1764,15 +1764,6 @@ impl LocalReconnectSession {
             .await
     }
 
-    pub async fn repository_merge_branch_fast_forward(
-        &mut self,
-        request: &cate_protocol::repository_rpc::MergeBranchFastForwardRequest,
-    ) -> Result<(), DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::repository_rpc::MergeBranchFastForward>(request)
-            .await
-    }
-
     pub async fn repository_switch_branch(
         &mut self,
         request: &cate_protocol::repository_rpc::SwitchBranchRequest,

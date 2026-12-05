@@ -566,17 +566,6 @@ pub(crate) async fn call(
                     .await,
             )
         }
-        Ok(rpc::Call::MergeBranchFastForward(request)) => {
-            let interruption = status::Interruption::default();
-            let cancelled = interruption.flag();
-            bounded_reply::<rpc::MergeBranchFastForward>(
-                trust
-                    .repository_index_operation(move |root, storage, _| {
-                        merge::merge(root, storage, request, &cancelled)
-                    })
-                    .await,
-            )
-        }
         Ok(rpc::Call::WorktreeBranches(selection)) => {
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();

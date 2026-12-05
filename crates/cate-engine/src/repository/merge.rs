@@ -6,9 +6,7 @@ use super::{
     },
     comparison::commit_id,
     error, metadata_limit,
-    pull::{
-        isolated_merge_command, merge_configs, run_fast_forward, verify_head, verify_merge_metadata,
-    },
+    pull::{isolated_merge_command, merge_configs, verify_head, verify_merge_metadata},
     real_directory, status, unverifiable,
     worktrees::{SelectedIndexCheckout, merge_checkout_paths},
 };
@@ -17,8 +15,7 @@ use cate_protocol::{
     RpcError, RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        Branch, ChangeKind, MergeBranchFastForwardRequest, MergeWorktreeRequest,
-        UpdateWorktreeOutcome, UpdateWorktreeRequest,
+        Branch, ChangeKind, MergeWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest,
     },
 };
 use std::{
@@ -35,56 +32,6 @@ use std::{
 };
 
 const LOCAL_PREFIX: &[u8] = b"refs/heads/";
-
-pub(super) fn merge(
-    root: &Path,
-    storage: &Path,
-    request: MergeBranchFastForwardRequest,
-    cancelled: &AtomicBool,
-) -> Result<(), RpcError> {
-    if !request.valid() {
-        return Err(invalid_request());
-    }
-    let deadline = Instant::now() + GIT_MUTATION_TIMEOUT;
-    check_ready(deadline, cancelled)?;
-    let source = local_reference(&request.source.name)?;
-    let destination = local_reference(&request.expected_branch)?;
-    if source == destination {
-        return Err(invalid_request());
-    }
-    let selected = request
-        .checkout
-        .as_ref()
-        .map(|checkout| SelectedIndexCheckout::open(root, storage, checkout))
-        .transpose()?;
-    let read = match &selected {
-        Some(selected) => selected.repository()?,
-        None => RepositoryRead::open(root)?
-            .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?,
-    };
-    let expected = commit_id(&read.repo, &request.expected_head)?;
-    let target = commit_id(&read.repo, &request.source.commit)?;
-    let short_destination = &destination.as_os_str().as_bytes()[LOCAL_PREFIX.len()..];
-    let _ = merge_configs(&read, short_destination)?;
-    run_fast_forward(
-        &read,
-        &destination,
-        target,
-        || {
-            if let Some(selected) = &selected {
-                selected.verify()?;
-            }
-            read.verify()?;
-            verify_no_operation(&read)?;
-            verify_exact_path(&read.layout.common, &source)?;
-            verify_branch_tip(&read, &source, false, target)?;
-            verify_branch_tip(&read, &destination, false, expected)?;
-            verify_head(&read, &request.expected_branch, expected)
-        },
-        deadline,
-        cancelled,
-    )
-}
 
 pub(super) fn merge_worktree(
     root: &Path,
