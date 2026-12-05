@@ -86,7 +86,7 @@ struct AvailabilitySettingsProbe {
         let finish = "After closing: Finish running work"
         _ = try await control(finish, pid: pid, until: deadline)
         let initialPolicy = try await paint("After closing", pid: pid, until: deadline)
-        try await press(finish, pid: pid, until: deadline)
+        try await click(finish, pid: pid, until: deadline)
         let presets = ["Stop it", "Finish running work", "Keep available"]
             .filter { control($0, role: kAXMenuItemRole, pid: pid) != nil }
         try await press("Finish running work", role: kAXMenuItemRole, pid: pid, until: deadline)
@@ -98,10 +98,10 @@ struct AvailabilitySettingsProbe {
                 (attribute($0, kAXValueAttribute) as? NSNumber)?.intValue == 0 ? true : nil
             }
         }
-        try await press(finish, pid: pid, until: deadline)
+        try await click(finish, pid: pid, until: deadline)
         try await press("Keep available", role: kAXMenuItemRole, pid: pid, until: deadline)
         let available = "After closing: Keep available"
-        try await press(available, pid: pid, until: deadline)
+        try await click(available, pid: pid, until: deadline)
         try await press("Stop it", role: kAXMenuItemRole, pid: pid, until: deadline)
         _ = try await control("After closing: Stop it", pid: pid, until: deadline)
         try await press("Hide Power", pid: pid, until: deadline)
@@ -195,6 +195,28 @@ struct AvailabilitySettingsProbe {
               AXUIElementGetPid(button, &owner) == .success, owner == pid,
               AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
             throw AvailabilityProbeError("private desktop did not accept Availability action \(label)")
+        }
+    }
+
+    /// A pointer click at the control's center: dropdowns open on a click.
+    private static func click(_ label: String, pid: Int32, until deadline: ContinuousClock.Instant) async throws {
+        let button = try await control(label, pid: pid, until: deadline)
+        guard let raw = attribute(button, kAXPositionAttribute), let rawSize = attribute(button, kAXSizeAttribute),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw AvailabilityProbeError("private desktop did not place \(label)")
+        }
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        AXValueGetValue(raw as! AXValue, .cgPoint, &origin)
+        AXValueGetValue(rawSize as! AXValue, .cgSize, &size)
+        let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                                      mouseButton: .left) else {
+                throw AvailabilityProbeError("could not click \(label)")
+            }
+            event.post(tap: .cghidEventTap)
+            try await clock.sleep(for: .milliseconds(30))
         }
     }
 

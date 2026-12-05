@@ -26,7 +26,19 @@ extension MacOSProbeInput {
         let commands = "Include terminal commands"
         func choice(_ label: String) -> String { "After closing: \(label)" }
         func choose(_ label: String, from current: String) async throws {
-            try await pressDesktopControl(choice(current), app: app, pid: pid, until: deadline)
+            // The dropdown opens on a pointer click, as a person opens it.
+            let trigger = try await desktopControl(choice(current), role: kAXButtonRole, app: app, pid: pid,
+                                                   until: deadline)
+            let windows = ownedWindowIDs(pid: pid)
+            guard windows.count == 1, let windowID = windows.first, let bounds = screenBounds(trigger.element) else {
+                throw ProbeError("After closing was not visible in its owned window")
+            }
+            let restore = try placeBrowserPointer(app: app, pid: pid, window: trigger.window,
+                                                  windowID: windowID, page: bounds)
+            defer { restore() }
+            _ = try await postBrowserPointer(app: app, pid: pid, window: trigger.window, windowID: windowID,
+                                             page: bounds, click: true, wheel: false, physicalInput: true,
+                                             deadline: deadline)
             let item = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
             try press(item.element, until: deadline, name: label)
             _ = try await desktopControl(choice(label), role: kAXButtonRole, app: app, pid: pid, until: deadline)
