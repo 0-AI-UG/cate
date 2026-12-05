@@ -475,6 +475,7 @@ glyphs! {
     ChevronDown => "chevron-down",
     ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
+    CircleAlert => "circle-alert",
     Close => "x",
     Coffee => "coffee",
     Command => "command",

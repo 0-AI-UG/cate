@@ -9,6 +9,7 @@ mod browser_session;
 mod browser_tabs;
 mod browser_traversal;
 mod canvas;
+mod connection_blocker;
 mod connection_problem;
 mod design;
 mod dev_process;
@@ -62,10 +63,10 @@ mod terminal_settings;
 mod whats_new;
 mod window_geometry;
 mod worker;
+mod workspace_picker;
 mod workspace_power;
 mod workspace_settings;
 mod workspace_share;
-mod workspace_picker;
 mod workspace_usage;
 
 #[cfg(test)]
@@ -83,8 +84,8 @@ use files_session::FilesScreen;
 use gpui_kit::{
     AccessibleAction, AnyElement, AnyView, Bounds, ClipboardItem, Context, Entity,
     InteractiveElement, Interactivity, IntoElement, PathPromptOptions, QuitMode, Render, Role,
-    SharedString, StatefulInteractiveElement, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    StatefulInteractiveElement, Subscription, Task, TitlebarOptions, Window, WindowBounds,
+    WindowOptions,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
@@ -159,10 +160,10 @@ fn rendered_file_image(screen: &Screen) -> Option<&Arc<gpui_kit::RenderImage>> {
 }
 
 use tokio::sync::{mpsc, watch};
+use worker::RuntimeStopControl;
 use worker::{
     CanvasDemand, EditorDraft, FilesIntent, RepositoryIntent, Request, Screen, Snapshot, Worker,
 };
-use worker::{RuntimeStopControl, RuntimeUpdateControl};
 
 const WORKSPACE_HEADER: f32 = 60.0;
 
@@ -464,9 +465,6 @@ struct WorkspacesView {
     snoozed_threads_open: bool,
     /// Wakes the sidebar when the soonest thread snooze ends.
     snooze_wake: Option<(i64, Task<()>)>,
-    /// Re-renders the keep-awake countdown while a timed request runs.
-    keep_awake_wake: Option<Task<()>>,
-    keep_awake_flyout: sidebar::KeepAwakeFlyout,
     /// Terminals seen running a program in the shown workspace.
     ran_terminals: Vec<cate_model::PanelId>,
     /// The running agent threads whose conversations the worker watches.
@@ -505,11 +503,15 @@ struct WorkspacesView {
     presence: watch::Sender<Option<worker::PresenceInput>>,
     presence_activation: Option<Subscription>,
     picker_open: bool,
-    remote_inputs: Option<remote_picker::PickerInputs>,
-    join_input: Option<Entity<InputState>>,
     /// The workspace picker popover over a workspace (Open Workspace…).
     workspace_picker_open: bool,
+    /// The blocking card's technical details are expanded.
+    blocker_details_open: bool,
+    /// The notice whose toast the person dismissed.
+    dismissed_notice: Option<String>,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
+    remote_inputs: Option<remote_picker::PickerInputs>,
+    join_input: Option<Entity<InputState>>,
     /// A pairing link opened with the app, for the next Join Workspace field.
     join_prefill: Option<zeroize::Zeroizing<String>>,
     ssh_prompt_input: Option<ssh_prompt::PromptInput>,
@@ -688,50 +690,6 @@ impl WorkspacesView {
         }
     }
 
-    fn runtime_update_controls(
-        folder: &DesktopWorkspace,
-        control: &RuntimeUpdateControl,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let release = &control.target.product;
-        let build = control
-            .target
-            .build
-            .as_ref()
-            .and_then(|build| build.id.as_ref());
-        let target = build.map_or_else(|| release.clone(), |id| format!("{release} ({id})"));
-        let request = control.request;
-        shell::notice_with_actions(
-            "workspace-runtime-update",
-            design::Tone::Warning,
-            format!("Updating the workspace runtime to {target} will stop running work."),
-            [
-                ("update-workspace-runtime", "Update Workspace Runtime", true),
-                ("decline-workspace-runtime-update", "Not Now", false),
-            ]
-            .map(|(id, label, approved)| {
-                let folder = folder.clone();
-                let button = if approved {
-                    design::primary_button(id, label)
-                } else {
-                    design::button(id, label)
-                };
-                bind_button_action(button, cx, move |view, _, cx| {
-                    view.request(
-                        Request::AnswerRuntimeUpdate {
-                            folder: folder.clone(),
-                            request,
-                            approved,
-                        },
-                        cx,
-                    );
-                })
-                .into_any_element()
-            }),
-            cx,
-        )
-    }
-
     fn new(
         requests: mpsc::Sender<Request>,
         mut updates: watch::Receiver<Snapshot>,
@@ -780,8 +738,6 @@ impl WorkspacesView {
             acknowledged_threads: Vec::new(),
             snoozed_threads_open: false,
             snooze_wake: None,
-            keep_awake_wake: None,
-            keep_awake_flyout: Default::default(),
             ran_terminals: Vec::new(),
             watched_threads: Vec::new(),
             usage_price_editor: None,
@@ -809,11 +765,13 @@ impl WorkspacesView {
             presence,
             presence_activation: None,
             picker_open: false,
+            workspace_picker_open: false,
+            blocker_details_open: false,
+            dismissed_notice: None,
+            workspace_picker_trigger: Default::default(),
             remote_inputs: None,
             join_input: None,
             join_prefill: None,
-            workspace_picker_open: false,
-            workspace_picker_trigger: Default::default(),
             ssh_prompt_input: None,
             input_error: None,
         };
@@ -1822,7 +1780,6 @@ impl Render for WorkspacesView {
         }
         self.watch_running_threads(cx);
         self.wake_snoozed_threads(cx);
-        self.wake_keep_awake(cx);
         let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
             Some(page) => self.device_settings_content(page, window, cx),
             None => None,
@@ -1865,14 +1822,9 @@ impl Render for WorkspacesView {
         let palette_sections = self.palette.is_some().then(|| self.palette_sections());
         if let Screen::Workspace {
             folder,
-            status,
-            engine_recovery,
-            connection_problem,
             document,
             share,
             runtime_stop,
-            runtime_update,
-            warnings,
             power,
             workspace_settings,
             skills,
@@ -1880,9 +1832,12 @@ impl Render for WorkspacesView {
         } = &self.snapshot.screen
         {
             let usage = self.snapshot.historical_usage.as_ref();
-            let notice = self.input_error.as_ref().or(self.snapshot.notice.as_ref());
-            let status_text: SharedString =
-                notice.cloned().unwrap_or_else(|| (*status).into()).into();
+            let notice = self
+                .input_error
+                .as_ref()
+                .or(self.snapshot.notice.as_ref())
+                .filter(|notice| self.dismissed_notice.as_ref() != Some(*notice))
+                .cloned();
             let open_pages = shell::OpenPages {
                 skills: skills.catalog.open,
                 skill_sources: skills.sources.open,
@@ -2083,96 +2038,35 @@ impl Render for WorkspacesView {
             let tour = self.tour_overlay(window, cx);
             let tour_canvas = self.tour.track_canvas();
             let theme = cx.cate().app.clone();
-            let header = self.workspace_header(folder, status_text, cx);
             let sidebar = (!self.sidebar_hidden).then(|| self.sidebar(folder, cx));
-            let mut notices: Vec<AnyElement> = Vec::new();
-            if let Some(problem) = connection_problem.as_deref() {
-                let view = connection_problem::describe(problem);
-                let text = std::iter::once(format!("{}. {}", view.title, view.message))
-                    .chain(view.versions.into_iter().flatten())
-                    .chain(view.detail)
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let folder = folder.clone();
-                notices.push(shell::notice_with_actions(
-                    "workspace-connection-problem",
-                    design::Tone::Danger,
-                    text,
-                    [bind_button_action(
-                        design::button("workspace-retry-connection", "Retry"),
+            let blocker = self.connection_blocker(cx);
+            let mut toasts: Vec<AnyElement> = Vec::new();
+            // An error this window ran into (legacy `showError` toast).
+            if let Some(notice) = notice {
+                let dismissed = notice.clone();
+                toasts.push(shell::toast(
+                    "workspace-notice".into(),
+                    notice,
+                    String::new(),
+                    bind_button_action(
+                        design::icon_button(
+                            "dismiss-workspace-notice",
+                            design::Glyph::Close,
+                            "Dismiss",
+                        )
+                        .xsmall(),
                         cx,
                         move |view, _, cx| {
-                            view.request(Request::RetryConnection(folder.clone()), cx)
+                            view.dismissed_notice = Some(dismissed.clone());
+                            cx.notify();
                         },
-                    )
-                    .into_any_element()],
+                    ),
+                    None,
                     cx,
                 ));
             }
-            if let Some(prompt) = engine_recovery.clone() {
-                let folder = folder.clone();
-                let label = format!("Restore Engine {}", prompt.previous().product);
-                notices.push(shell::notice_with_actions(
-                    "workspace-engine-recovery",
-                    design::Tone::Warning,
-                    "The updated workspace engine could not start.",
-                    [design::button("workspace-restore-engine", label)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.request(
-                                Request::RecoverEngine {
-                                    folder: folder.clone(),
-                                    prompt: prompt.clone(),
-                                },
-                                cx,
-                            );
-                        }))
-                        .into_any_element()],
-                    cx,
-                ));
-            }
-            if let Some(control) = runtime_update.as_deref() {
-                notices.push(Self::runtime_update_controls(folder, control, cx));
-            }
-            if warnings.quarantined {
-                notices.push(
-                    design::inline_notice(
-                        "document-quarantined",
-                        design::Tone::Danger,
-                        "Cate preserved the damaged workspace document for recovery. Layout saving is paused.",
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-            }
-            if let Some(problem) = warnings.persistence {
-                use cate_protocol::PersistenceProblem;
-                let message = match problem {
-                    PersistenceProblem::ExternalEdit => {
-                        "Layout saving paused after the workspace document changed on disk."
-                    }
-                    PersistenceProblem::Io => "Layout saving paused after a disk error.",
-                    PersistenceProblem::UncertainDurability => {
-                        "Cate could not confirm the last layout save. Layout saving is paused."
-                    }
-                };
-                notices.push(
-                    design::inline_notice(
-                        "document-persistence",
-                        design::Tone::Danger,
-                        message,
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-            }
-            let mut toasts: Vec<AnyElement> = Vec::new();
             for (index, banner) in self.notifications.toasts.iter().enumerate() {
                 let key = banner.warning_key();
-                if (key == Some("document-quarantined") && warnings.quarantined)
-                    || (key == Some("document-persistence") && warnings.persistence.is_some())
-                {
-                    continue;
-                }
                 let id = key.map_or_else(
                     || format!("agent-notification-{index}"),
                     |key| format!("warning-notification-{key}"),
@@ -2219,8 +2113,6 @@ impl Render for WorkspacesView {
                 .flex_col()
                 .bg(theme.canvas)
                 .children(self.tour.track_main())
-                .child(header)
-                .children(notices)
                 .when_some(
                     self.canvas
                         .as_ref()
@@ -2264,6 +2156,32 @@ impl Render for WorkspacesView {
                     self.pdf.as_ref().filter(|_| self.files_mount.is_none()),
                     |view, (_, _, pane)| view.child(pane.clone()),
                 )
+                .children(blocker)
+                // Legacy `LeftSidebarReopen`: beside the window controls.
+                .when(self.sidebar_hidden, |view| {
+                    view.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .h(px(design::metrics::HEADER_HEIGHT))
+                            .pl(px(design::metrics::WINDOW_CONTROLS_INSET))
+                            .flex()
+                            .items_center()
+                            .child(bind_button_action(
+                                design::icon_button(
+                                    "show-sidebar",
+                                    design::Glyph::PanelLeft,
+                                    "Show Sidebar",
+                                ),
+                                cx,
+                                |view, _, cx| {
+                                    view.sidebar_hidden = false;
+                                    cx.notify();
+                                },
+                            )),
+                    )
+                })
                 .when(!toasts.is_empty(), |view| {
                     view.child(
                         div()
@@ -2368,14 +2286,13 @@ impl Render for WorkspacesView {
                     .into_any_element(),
             ),
             Screen::OpeningRuntimeUpdate { folder, control } => (
-                Some("Update Workspace Runtime"),
+                None,
                 div()
                     .flex()
                     .flex_col()
                     .items_start()
                     .gap_3()
-                    .child(workspace_label(folder))
-                    .child(Self::runtime_update_controls(folder, control, cx))
+                    .child(self.runtime_update_card(folder, control, cx))
                     .child(self.back_button(cx))
                     .into_any_element(),
             ),

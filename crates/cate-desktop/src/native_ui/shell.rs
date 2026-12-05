@@ -8,7 +8,7 @@ use super::{
         self, ActiveCateTheme, Glyph, Tone,
         metrics::{
             DIALOG_TOP, HEADER_HEIGHT, RADIUS_DIALOG, RADIUS_LG, TEXT_LG, TEXT_MD, TEXT_TITLE,
-            TEXT_XL, TEXT_XS, WINDOW_CONTROLS_INSET,
+            TEXT_XL, TEXT_XS,
         },
     },
     files_session::FilesScreen,
@@ -464,82 +464,6 @@ impl WorkspacesView {
                 MouseButton::Left,
                 cx.listener(|_, event: &MouseDownEvent, window, _| drag_window(event, window)),
             )
-    }
-
-    /// The header above the main area: workspace name and runtime status.
-    pub(super) fn workspace_header(
-        &self,
-        folder: &DesktopWorkspace,
-        status_text: SharedString,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = &cx.cate().app;
-        div()
-            .id("workspace-header")
-            .h(px(HEADER_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .pr_3()
-            .pl(px(if self.sidebar_hidden {
-                WINDOW_CONTROLS_INSET
-            } else {
-                12.0
-            }))
-            .bg(theme.titlebar)
-            .border_b_1()
-            .border_color(theme.border_subtle)
-            .when(self.sidebar_hidden, |header| {
-                header.child(bind_button_action(
-                    design::icon_button("show-sidebar", Glyph::PanelLeft, "Show Sidebar"),
-                    cx,
-                    |view, _, cx| {
-                        view.sidebar_hidden = false;
-                        cx.notify();
-                    },
-                ))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_, event: &MouseDownEvent, window, _| {
-                            drag_window(event, window)
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(ui_px(320.0))
-                            .truncate()
-                            .text_size(ui_px(TEXT_TITLE))
-                            .text_color(theme.text_primary)
-                            .child(self.snapshot.history.name(folder)),
-                    )
-                    .child(
-                        div()
-                            .id("workspace-runtime-status")
-                            .role(Role::Label)
-                            .aria_value(status_text.clone())
-                            .min_w_0()
-                            .truncate()
-                            .text_size(ui_px(TEXT_XS))
-                            .text_color(theme.text_muted)
-                            // Legacy shows no status while all is well.
-                            .when(
-                                status_text.as_ref() != super::worker::TRUSTED_STATUS,
-                                |status| status.child(status_text),
-                            ),
-                    ),
-            )
-            .into_any_element()
     }
 
     /// A modal card over the window (legacy `OverlayModal`). `close` names
@@ -1445,19 +1369,6 @@ impl WorkspacesView {
                 .into_any_element(),
         )
     }
-}
-
-/// A notice with actions, tinted like `inline_notice`.
-pub(super) fn notice_with_actions(
-    id: impl Into<gpui_kit::ElementId>,
-    tone: Tone,
-    message: impl Into<SharedString>,
-    actions: impl IntoIterator<Item = AnyElement>,
-    cx: &gpui_kit::App,
-) -> AnyElement {
-    design::inline_notice(id, tone, message, cx)
-        .children(actions)
-        .into_any_element()
 }
 
 /// What a click on a toast does (legacy toast `onClick`).

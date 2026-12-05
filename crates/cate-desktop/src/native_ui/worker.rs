@@ -558,9 +558,11 @@ pub(super) struct EditorDraft {
     pub input: EditorDraftInput,
 }
 
-/// The header status of a trusted, connected workspace. Legacy shows
-/// nothing for it; the header keeps it as the status's accessible value.
+/// The trust status of a trusted, connected workspace.
 pub(super) const TRUSTED_STATUS: &str = "Trusted workspace";
+/// A workspace the runtime refuses this client; it shows a blocking card.
+pub(super) const BLOCKED_STATUS: &str = "Workspace access blocked";
+pub(super) const STOPPED_STATUS: &str = "Workspace runtime stopped";
 
 #[derive(Clone)]
 pub(super) struct Snapshot {
@@ -1972,8 +1974,8 @@ impl Owner {
                     let status = match session.trust().map(|trust| trust.state()) {
                         Some(TrustState::Trusted) => TRUSTED_STATUS,
                         Some(TrustState::Untrusted) => "Restricted workspace",
-                        Some(TrustState::Blocked) => "Workspace access blocked",
-                        Some(TrustState::Stopped) => "Workspace runtime stopped",
+                        Some(TrustState::Blocked) => BLOCKED_STATUS,
+                        Some(TrustState::Stopped) => STOPPED_STATUS,
                         _ => "Connecting to workspace",
                     };
                     let core = session.core();

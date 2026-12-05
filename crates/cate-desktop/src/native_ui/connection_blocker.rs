@@ -1,0 +1,299 @@
+//! The card over a workspace that cannot be used right now (legacy
+//! `ConnectionBlocker`, `StatusCard`, `RuntimeMismatchCard`): a connection
+//! that stopped retrying, a workspace engine that could not start, a runtime
+//! update waiting for consent, or access the runtime refused. It covers the
+//! main area only; the sidebar and other workspaces stay usable.
+
+use super::{
+    WorkspacesView, bind_button_action, connection_problem,
+    design::{
+        self, ActiveCateTheme, Glyph,
+        metrics::{TEXT_MD, TEXT_XS},
+        ui_px,
+    },
+    worker::{BLOCKED_STATUS, Request, RuntimeUpdateControl, STOPPED_STATUS, Screen},
+};
+use cate_desktop::DesktopWorkspace;
+use gpui_kit::{
+    AnyElement, ClipboardItem, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
+    Styled, div, prelude::*,
+};
+
+/// What the card says and offers.
+struct Status {
+    title: SharedString,
+    message: Option<String>,
+    /// Shown under the message (an incompatible runtime's versions).
+    lines: Vec<String>,
+    details: Option<String>,
+    icon: Glyph,
+    actions: Vec<AnyElement>,
+}
+
+impl WorkspacesView {
+    /// The blocking card of the shown workspace, if it is blocked.
+    pub(super) fn connection_blocker(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let Screen::Workspace {
+            folder,
+            status,
+            engine_recovery,
+            connection_problem,
+            runtime_update,
+            ..
+        } = &self.snapshot.screen
+        else {
+            return None;
+        };
+        let status = if let Some(problem) = connection_problem.as_deref() {
+            let view = connection_problem::describe(problem);
+            let folder = folder.clone();
+            Status {
+                title: view.title.into(),
+                message: Some(view.message),
+                lines: view.versions.into_iter().flatten().collect(),
+                details: view.detail,
+                icon: Glyph::CircleAlert,
+                actions: vec![
+                    bind_button_action(
+                        design::primary_button("workspace-retry-connection", "Retry"),
+                        cx,
+                        move |view, _, cx| {
+                            view.request(Request::RetryConnection(folder.clone()), cx)
+                        },
+                    )
+                    .into_any_element(),
+                ],
+            }
+        } else if let Some(prompt) = engine_recovery.clone() {
+            let folder = folder.clone();
+            let label = format!("Restore Engine {}", prompt.previous().product);
+            Status {
+                title: "Workspace engine could not start".into(),
+                message: Some("The updated workspace engine could not start.".into()),
+                lines: Vec::new(),
+                details: None,
+                icon: Glyph::CircleAlert,
+                actions: vec![
+                    bind_button_action(
+                        design::primary_button("workspace-restore-engine", label),
+                        cx,
+                        move |view, _, cx| {
+                            view.request(
+                                Request::RecoverEngine {
+                                    folder: folder.clone(),
+                                    prompt: prompt.clone(),
+                                },
+                                cx,
+                            )
+                        },
+                    )
+                    .into_any_element(),
+                ],
+            }
+        } else if let Some(control) = runtime_update.as_deref() {
+            self.runtime_update_status(folder, control, cx)
+        } else if matches!(*status, BLOCKED_STATUS | STOPPED_STATUS) {
+            Status {
+                title: (*status).into(),
+                message: None,
+                lines: Vec::new(),
+                details: None,
+                icon: Glyph::CircleAlert,
+                actions: Vec::new(),
+            }
+        } else {
+            return None;
+        };
+        Some(
+            div()
+                .id("connection-blocker")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(design::backdrop())
+                .child(self.status_card(status, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// The card for a runtime update waiting for consent, over a shown
+    /// workspace or while one opens.
+    pub(super) fn runtime_update_card(
+        &self,
+        folder: &DesktopWorkspace,
+        control: &RuntimeUpdateControl,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        self.status_card(self.runtime_update_status(folder, control, cx), cx)
+    }
+
+    fn runtime_update_status(
+        &self,
+        folder: &DesktopWorkspace,
+        control: &RuntimeUpdateControl,
+        cx: &Context<Self>,
+    ) -> Status {
+        let release = &control.target.product;
+        let target = control
+            .target
+            .build
+            .as_ref()
+            .and_then(|build| build.id.as_ref())
+            .map_or_else(|| release.clone(), |id| format!("{release} ({id})"));
+        let (folder, request) = (folder.clone(), control.request);
+        Status {
+            title: "Workspace update ready".into(),
+            message: Some(format!(
+                "{} updates to {target}. Stops terminals and agents for everyone.",
+                self.snapshot.history.name(&folder)
+            )),
+            lines: Vec::new(),
+            details: None,
+            icon: Glyph::RefreshCw,
+            actions: vec![
+                bind_button_action(
+                    design::primary_button("update-workspace-runtime", "Update and Stop Work…"),
+                    cx,
+                    move |view, _, cx| {
+                        view.request(
+                            Request::AnswerRuntimeUpdate {
+                                folder: folder.clone(),
+                                request,
+                                approved: true,
+                            },
+                            cx,
+                        )
+                    },
+                )
+                .into_any_element(),
+            ],
+        }
+    }
+
+    fn status_card(&self, status: Status, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.cate().app.clone();
+        let details_open = self.blocker_details_open;
+        div()
+            .id("connection-status-card")
+            .role(Role::Group)
+            .aria_label(status.title.clone())
+            .w(ui_px(400.0))
+            .flex()
+            .flex_col()
+            .gap(ui_px(10.0))
+            .p_4()
+            .rounded(ui_px(10.0))
+            .border_1()
+            .border_color(theme.border_subtle)
+            .bg(theme.surface[1])
+            .shadow_lg()
+            .child(
+                div()
+                    .size(ui_px(36.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(ui_px(8.0))
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .text_color(theme.text_secondary)
+                    .child(design::icon(status.icon).size(ui_px(18.0))),
+            )
+            .child(
+                div()
+                    .text_size(ui_px(18.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_primary)
+                    .child(status.title),
+            )
+            .children(status.message.map(|message| {
+                div()
+                    .text_size(ui_px(TEXT_MD))
+                    .text_color(theme.text_secondary)
+                    .child(message)
+            }))
+            .children(status.lines.into_iter().map(|line| {
+                div()
+                    .text_size(ui_px(TEXT_XS))
+                    .text_color(theme.text_muted)
+                    .child(line)
+            }))
+            .when(!status.actions.is_empty(), |card| {
+                card.child(div().pt_2().flex().gap_2().children(status.actions))
+            })
+            .children(status.details.map(|details| {
+                let copied = details.clone();
+                div()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_size(ui_px(TEXT_XS))
+                    .text_color(theme.text_muted)
+                    .child(
+                        bind_button_action(
+                            gpui_kit::component::button::Button::new(
+                                "connection-technical-details",
+                            )
+                            .label("Technical details")
+                            .icon(design::icon(if details_open {
+                                Glyph::ChevronDown
+                            } else {
+                                Glyph::ChevronRight
+                            })),
+                            cx,
+                            |view, _, cx| {
+                                view.blocker_details_open = !view.blocker_details_open;
+                                cx.notify();
+                            },
+                        )
+                        .into_any_element(),
+                    )
+                    .when(details_open, |section| {
+                        section.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .p_3()
+                                .rounded(ui_px(6.0))
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_between()
+                                        .child("Connection diagnostic")
+                                        .child(
+                                            bind_button_action(
+                                                gpui_kit::component::button::Button::new(
+                                                    "copy-connection-diagnostic",
+                                                )
+                                                .label("Copy"),
+                                                cx,
+                                                move |_, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(copied.clone()),
+                                                    )
+                                                },
+                                            )
+                                            .into_any_element(),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(theme.text_secondary)
+                                        .whitespace_normal()
+                                        .child(details),
+                                ),
+                        )
+                    })
+            }))
+            .into_any_element()
+    }
+}

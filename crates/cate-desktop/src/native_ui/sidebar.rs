@@ -1,7 +1,7 @@
 //! The left sidebar (legacy `app/sidebar`): resizable and hideable, with the
 //! Cate header, the agent threads, the workspace list with the shown
 //! workspace expanded into its panel tree, and the utilities bar
-//! (Repository, Usage, Settings, Keep Awake, What's New, update) at the bottom.
+//! (Repository, Usage, Settings, What's New, update) at the bottom.
 
 use super::{
     WorkspacesView, agent_threads, app_updates, bind_button_action,
@@ -15,7 +15,6 @@ use super::{
     sidebar_menu::MenuTarget,
     worker::{FilesIntent, RepositoryIntent, Request, SavedWorkspaceAction, Screen},
     workspace_label,
-    workspace_power::{self, PowerIntent},
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
@@ -33,49 +32,6 @@ use gpui_kit::{
 };
 
 pub(super) const MIN_WIDTH: f32 = 220.0;
-/// Legacy keep-awake flyout hover intent: open after a short rest, close
-/// after a short grace so the pointer can travel into the flyout.
-const FLYOUT_OPEN: std::time::Duration = std::time::Duration::from_millis(140);
-const FLYOUT_CLOSE: std::time::Duration = std::time::Duration::from_millis(180);
-
-/// The keep-awake durations flyout (legacy `KeepAwakeButton`): shown while
-/// the pointer rests on the button or the flyout.
-#[derive(Default)]
-pub(super) struct KeepAwakeFlyout {
-    open: bool,
-    trigger: bool,
-    menu: bool,
-    timer: Option<gpui_kit::Task<()>>,
-}
-
-impl KeepAwakeFlyout {
-    /// Records a hover change; returns the delay before it applies, if any.
-    fn hover(&mut self, menu: bool, hovered: bool) -> Option<std::time::Duration> {
-        if menu {
-            self.menu = hovered;
-        } else {
-            self.trigger = hovered;
-        }
-        match (self.open, self.trigger || self.menu) {
-            (false, true) => Some(FLYOUT_OPEN),
-            (true, false) => Some(FLYOUT_CLOSE),
-            _ => None,
-        }
-    }
-
-    /// Applies the hover after its delay; returns whether it changed.
-    fn settle(&mut self) -> bool {
-        let wanted = self.trigger || self.menu;
-        let changed = self.open != wanted;
-        self.open = wanted;
-        changed
-    }
-
-    /// A pick or a click closes the flyout at once.
-    fn close(&mut self) {
-        *self = Self::default();
-    }
-}
 /// The wordmark's glyphs in the header bar: legacy `CateLogo` is `h-7`
 /// (28 px) with 20 of its 224 viewBox units empty above the glyphs.
 const LOGO_HEIGHT: f32 = 28.0 * 204.0 / 224.0;
@@ -666,7 +622,6 @@ impl WorkspacesView {
                 },
             )
         };
-        let keep_awake = self.keep_awake_button(folder, cx);
         let settings_shown = shown_page(self.settings_page, self.open_pages()).is_some();
         let settings = {
             let folder = folder.clone();
@@ -897,7 +852,6 @@ impl WorkspacesView {
                     .children(repository)
                     .child(usage)
                     .child(settings)
-                    .child(keep_awake)
                     .child(div().flex_1())
                     .child(whats_new)
                     .children(update),
@@ -1013,187 +967,6 @@ impl WorkspacesView {
 
     /// The keep-awake toggle (legacy toolbar `KeepAwakeButton`): filled
     /// while the runtime's machine is kept awake, with the time left.
-    fn keep_awake_button(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
-        use cate_protocol::runtime_rpc::KeepAwake;
-        let state = match &self.snapshot.screen {
-            Screen::Workspace { power, .. } => power.keep_awake(),
-            _ => None,
-        };
-        let now = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or_default();
-        let on = state.filter(|(mode, _)| *mode != KeepAwake::Off);
-        let theme = cx.cate().app.clone();
-        let folder = folder.clone();
-        let open = self.keep_awake_flyout.open;
-        let flyout = open.then(|| {
-            let durations = [
-                ("30m", KeepAwake::Timed { seconds: 30 * 60 }),
-                ("1h", KeepAwake::Timed { seconds: 60 * 60 }),
-                ("5h", KeepAwake::Timed { seconds: 300 * 60 }),
-            ]
-            .map(|(label, mode)| (label, format!("Keep awake for {label}"), mode, None));
-            let items = durations
-                .into_iter()
-                .chain([(
-                    "∞",
-                    "Keep awake unlimited".to_owned(),
-                    KeepAwake::UntilStopped,
-                    None,
-                )])
-                .chain(on.map(|_| {
-                    (
-                        "",
-                        "Turn off".to_owned(),
-                        KeepAwake::Off,
-                        Some(Glyph::Power),
-                    )
-                }))
-                .map(|(label, tip, mode, glyph)| {
-                    let folder = folder.clone();
-                    use gpui_kit::component::button::ButtonVariants;
-                    let button = gpui_kit::component::button::Button::new(SharedString::from(
-                        format!("keep-awake-{tip}"),
-                    ))
-                    .ghost()
-                    .small()
-                    .accessibility_label(tip.clone())
-                    .tooltip(tip);
-                    let button = match glyph {
-                        Some(glyph) => button.icon(design::icon(glyph)),
-                        None => button.label(label),
-                    };
-                    bind_button_action(button, cx, move |view, _, cx| {
-                        view.keep_awake_flyout.close();
-                        view.request(
-                            Request::Power {
-                                folder: folder.clone(),
-                                intent: PowerIntent::SetKeepAwake(mode),
-                            },
-                            cx,
-                        )
-                    })
-                });
-            div()
-                .id("keep-awake-flyout")
-                .absolute()
-                .left(ui_px(-8.0))
-                .bottom(gpui_kit::relative(1.0))
-                .pb(ui_px(10.0))
-                .occlude()
-                .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
-                    view.hover_keep_awake(true, *hovered, window, cx)
-                }))
-                .child(
-                    div()
-                        .id("keep-awake-durations")
-                        .role(gpui_kit::Role::Menu)
-                        .aria_label("Keep awake duration")
-                        .flex()
-                        .flex_col_reverse()
-                        .items_center()
-                        .gap_1()
-                        .p_1()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .bg(theme.surface[0])
-                        .children(items),
-                )
-        });
-        div()
-            .id("keep-awake-control")
-            .relative()
-            .flex_none()
-            .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
-                view.hover_keep_awake(false, *hovered, window, cx)
-            }))
-            .child(bind_button_action(
-                design::icon_button(
-                    "keep-awake",
-                    Glyph::Coffee,
-                    workspace_power::keep_awake_label(state, now),
-                )
-                .selected(on.is_some() || open),
-                cx,
-                move |view, _, cx| {
-                    view.keep_awake_flyout.close();
-                    view.request(
-                        Request::Power {
-                            folder: folder.clone(),
-                            intent: PowerIntent::ToggleKeepAwake,
-                        },
-                        cx,
-                    )
-                },
-            ))
-            .children(on.map(|(_, end)| {
-                div()
-                    .absolute()
-                    .top(ui_px(-4.0))
-                    .left(ui_px(-8.0))
-                    .px_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .bg(theme.surface[3])
-                    .text_size(ui_px(9.0))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .whitespace_nowrap()
-                    .child(workspace_power::remaining_label(end, now))
-            }))
-            .children(flyout)
-            .into_any_element()
-    }
-
-    fn hover_keep_awake(
-        &mut self,
-        menu: bool,
-        hovered: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(delay) = self.keep_awake_flyout.hover(menu, hovered) else {
-            self.keep_awake_flyout.timer = None;
-            return;
-        };
-        let timer = cx.background_executor().timer(delay);
-        self.keep_awake_flyout.timer = Some(cx.spawn_in(window, async move |view, cx| {
-            timer.await;
-            let _ = view.update(cx, |view, cx| {
-                view.keep_awake_flyout.timer = None;
-                if view.keep_awake_flyout.settle() {
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
-    /// Re-renders the keep-awake countdown every 15 seconds (legacy) while a
-    /// timed request runs.
-    pub(super) fn wake_keep_awake(&mut self, cx: &mut Context<Self>) {
-        let timed = matches!(
-            &self.snapshot.screen,
-            Screen::Workspace { power, .. } if matches!(
-                power.keep_awake(),
-                Some((cate_protocol::runtime_rpc::KeepAwake::Timed { .. }, Some(_)))
-            )
-        );
-        if !timed {
-            self.keep_awake_wake = None;
-        } else if self.keep_awake_wake.is_none() {
-            let timer = cx
-                .background_executor()
-                .timer(std::time::Duration::from_secs(15));
-            self.keep_awake_wake = Some(cx.spawn(async move |view, cx| {
-                timer.await;
-                let _ = view.update(cx, |view, cx| {
-                    view.keep_awake_wake = None;
-                    cx.notify();
-                });
-            }));
-        }
-    }
-
     /// Re-renders when the soonest thread snooze ends.
     pub(super) fn wake_snoozed_threads(&mut self, cx: &mut Context<Self>) {
         let now = jiff::Timestamp::now().as_millisecond();

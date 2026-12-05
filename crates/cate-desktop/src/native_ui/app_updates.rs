@@ -7,7 +7,7 @@ use cate_desktop::{
 };
 use cate_foundation::{
     EngineReleaseChannel,
-    macos_app_update::{DesktopLaunchProfile, Installation, UpToDate},
+    macos_app_update::{DesktopLaunchProfile, UpToDate},
     paths::DataPaths,
     prepare_private_directory,
 };
@@ -93,7 +93,6 @@ pub(super) enum CheckOutcome {
 pub(super) struct Controls {
     pub status: watch::Receiver<Status>,
     pub actions: mpsc::Sender<Action>,
-    pub restored: bool,
     /// The outcome of each check that a Check for Updates… request started
     /// or joined. Scheduled checks do not publish here.
     pub checked: watch::Receiver<Option<CheckOutcome>>,
@@ -157,13 +156,11 @@ impl Controls {
         true
     }
 
-    /// The same update for another main window, without this launch's
-    /// restored-after-update notice.
+    /// The same update for another main window.
     pub fn for_new_window(&self) -> Self {
         Self {
             status: self.status.clone(),
             actions: self.actions.clone(),
-            restored: false,
             checked: self.checked.clone(),
             dismissed: Arc::clone(&self.dismissed),
             seen_dismissed: AtomicBool::new(false),
@@ -210,10 +207,6 @@ pub(super) fn start(
     let Some((config, launch)) = load(executable)? else {
         return Ok(None);
     };
-    let restored = Installation::was_restored(&config.installation).unwrap_or_else(|error| {
-        eprintln!("cate-desktop update recovery status: {error}");
-        false
-    });
     let mut controller = DesktopAppUpdates::new(config)?;
     let runtime = runtime()?;
     let (status, observed) = watch::channel(Status::Checking);
@@ -236,7 +229,6 @@ pub(super) fn start(
         controls: Controls {
             status: observed,
             actions,
-            restored,
             checked,
             dismissed: Arc::default(),
             seen_dismissed: AtomicBool::new(false),
@@ -519,7 +511,6 @@ mod restart_prompt_tests {
         let controls = Controls {
             status: observed,
             actions: send,
-            restored: false,
             checked: watch::channel(None).1,
             dismissed: Arc::default(),
             seen_dismissed: AtomicBool::new(false),
