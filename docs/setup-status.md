@@ -118,6 +118,16 @@ available in Git history and the sibling checkout.
     changed while reverting the rest (b71a80d8).
   - A shown workspace missing from the committed sidebar returns the window
     to Welcome (f6fc53b7).
+- Canvas lane B round 4, app shell lane A round 5, Review lane E round 4
+  (2026-12-05, protocol compatibility 241).
+  - Canvas nodes carry a creation index; placement, Auto Layout, cycling and
+    drawing read creation order (4adb626d). A relation grip dropped on blank
+    canvas opens the relatable panel picker and creates panel plus relation
+    in one batch (same commit, `related_panel_tests`).
+  - Device Settings open from Welcome; a nested refusal offers Open
+    <parent>, Retry and Close Workspace and stays listed; keep-awake
+    duration flyout; collapsible canvas rows in the sidebar (d7afc4c6).
+  - Closed Review sources show "<recorded title> (closed)" (455d7663).
 - Browser lane D round 6 (2026-12-04, protocol compatibility 232). The
   yanked `pin-project-lite` 0.2.17 is repinned to 0.2.19 in the workspace
   lock (015413fd) and, as a declared step after the v4 composition matches,
