@@ -10,6 +10,7 @@ use super::{
         metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, WINDOW_CONTROLS_INSET},
     },
     files_session::FilesScreen,
+    repository::RepositoryTab,
     repository_session::RepositoryScreen,
     shell::{SettingsPage, drag_window, shown_page},
     sidebar_menu::MenuTarget,
@@ -595,15 +596,7 @@ impl WorkspacesView {
             bind_button_action(
                 design::icon_button("workspace-repository", Glyph::GitPullRequest, "Repository"),
                 cx,
-                move |view, _, cx| {
-                    view.request(
-                        Request::Repository {
-                            folder: folder.clone(),
-                            intent: RepositoryIntent::Open,
-                        },
-                        cx,
-                    )
-                },
+                move |view, _, cx| view.open_repository(&folder, RepositoryTab::SourceControl, cx),
             )
         });
         let usage = {
