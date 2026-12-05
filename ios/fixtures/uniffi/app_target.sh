@@ -18,13 +18,10 @@ verify_notification_extension() {
 probe_app_target() (
     local root=$1 scratch=$2
     local bindings="$scratch/app-bindings"
-    # These handles belong to the subshell so its EXIT trap can use them after return.
-    devices="$scratch/app-devices"
-    device=
     local bundle=dev.cate.mobile-app-probe
     local simulator_entitlements="$scratch/app-simulator.plist"
     local host_entitlements="$scratch/app-host.plist"
-    mkdir "$bindings" "$devices"
+    mkdir "$bindings"
     cp "$scratch/generated/cate_mobile.swift" "$bindings/"
     mv "$scratch/CateMobile.xcframework" "$bindings/"
     local product
@@ -79,6 +76,23 @@ PLIST
     codesign --force --sign - --timestamp=none --entitlements "$host_entitlements" "$app"
     codesign --verify --strict "$app"
 
+    if [[ ${CATE_MOBILE_PROBE_LOCK_SIMULATOR:-0} == 1 ]]; then
+        "$root/target/lanes/console-lock.sh" /bin/bash -euo pipefail -c '
+            source "$1/ios/fixtures/uniffi/simulator.sh"
+            source "$1/ios/fixtures/uniffi/app_target.sh"
+            probe_installed_app "$@"
+        ' cate-ios-probe "$root" "$scratch" "$bindings" "$app" "$bundle" "$report"
+    else
+        probe_installed_app "$root" "$scratch" "$bindings" "$app" "$bundle" "$report"
+    fi
+)
+
+probe_installed_app() (
+    local root=$1 scratch=$2 bindings=$3 app=$4 bundle=$5 report=$6
+    # These handles belong to the subshell so its EXIT trap can use them after return.
+    devices="$scratch/app-devices"
+    device=
+    mkdir "$devices"
     cleanup() {
         if [[ -n "$device" ]]; then
             xcrun simctl --set "$devices" shutdown "$device" >/dev/null 2>&1 || true
