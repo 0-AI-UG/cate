@@ -1464,11 +1464,11 @@ import Vision
         try await chooseFromContextMenu(label, on: tree, app: app, pid: pid, until: deadline, bottom: true)
     }
 
-    private static func chooseFromContextMenu(_ label: String,
-                                              on control: (window: AXUIElement, element: AXUIElement),
-                                              app: AXUIElement, pid: Int32,
-                                              until deadline: ContinuousClock.Instant,
-                                              bottom: Bool = false) async throws {
+    static func chooseFromContextMenu(_ label: String,
+                                      on control: (window: AXUIElement, element: AXUIElement),
+                                      app: AXUIElement, pid: Int32,
+                                      until deadline: ContinuousClock.Instant,
+                                      bottom: Bool = false) async throws {
         try DisplayState().requireInputSession()
         let window = control.window
         let windows = ownedWindowIDs(pid: pid)
@@ -1694,6 +1694,39 @@ import Vision
         _ = try await desktopControl("Canvas Toolbar", role: kAXGroupRole, app: app, pid: pid,
                                      until: deadline, activate: true)
         try await pressShortcut(18, app: app, pid: pid, until: deadline)
+    }
+
+    /// The zoom the canvas zoom card shows, such as "64%": the value of its
+    /// Reset Zoom control.
+    static func canvasZoom(app: AXUIElement, pid: Int32,
+                           until deadline: ContinuousClock.Instant) async throws -> String {
+        let control = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid,
+                                               until: deadline)
+        guard let value = attribute(control.element, kAXValueAttribute) as? String else {
+            throw ProbeError("the canvas Reset Zoom control did not expose its percent")
+        }
+        return value
+    }
+
+    /// Eases the canvas back to 100%, then presses Zoom In (positive `steps`,
+    /// x1.25 each) or Zoom Out (negative, x0.8 each), letting each step
+    /// settle. Returns the percent the zoom card then shows.
+    @discardableResult
+    static func stepCanvasZoom(_ steps: Int, app: AXUIElement, pid: Int32,
+                               until deadline: ContinuousClock.Instant) async throws -> String {
+        func shown(_ zoom: Double) -> String { "\(Int((zoom * 100).rounded()))%" }
+        try await pressDesktopControl("Reset Zoom", app: app, pid: pid, until: deadline)
+        var zoom = 1.0
+        _ = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: shown(zoom))
+        for _ in 0..<abs(steps) {
+            try await pressDesktopControl(steps > 0 ? "Zoom In" : "Zoom Out", app: app, pid: pid,
+                                          until: deadline)
+            zoom *= steps > 0 ? 1.25 : 0.8
+            _ = try await desktopControl("Reset Zoom", role: kAXButtonRole, app: app, pid: pid,
+                                         until: deadline, expectedValue: shown(zoom))
+        }
+        return shown(zoom)
     }
 
     static func pressDesktopControl(_ label: String, app: AXUIElement, pid: Int32,

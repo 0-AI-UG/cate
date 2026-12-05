@@ -373,26 +373,11 @@ extension MacOSProbeInput {
         var outcomes = ["commandTCreatesTerminalOnActiveCanvas": true, "primaryCanvasUnchanged": true]
         if camera {
             func readZoom() async throws -> String {
-                try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-                let field = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
-                                                     app: app, pid: pid, until: deadline)
-                guard let value = attribute(field.element, kAXValueAttribute) as? String else {
-                    throw ProbeError("Canvas zoom did not expose a percentage")
-                }
-                try await pressDesktopControl("Cancel Zoom", app: app, pid: pid, until: deadline)
-                return value
-            }
-            func setZoom(from old: String, to requested: String) async throws {
-                try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-                try await replaceDesktopText("Canvas zoom percent", role: kAXTextFieldRole, from: old,
-                                             to: requested, app: app, pid: pid, until: deadline)
-                try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline)
-                // The zoom sheet closes before the native animated camera settles.
-                try await clock.sleep(for: .seconds(1))
+                try await canvasZoom(app: app, pid: pid, until: deadline)
             }
             let old = try await readZoom()
-            let requested = old == "64" ? "47" : "64"
-            try await setZoom(from: old, to: requested)
+            let requested = try await stepCanvasZoom(old == "64%" ? -1 : -2, app: app, pid: pid,
+                                                     until: deadline)
             guard try await readZoom() == requested, let remembered = try terminalFrame(),
                   initialTerminal != remembered else { throw ProbeError("the secondary Canvas did not paint the requested camera") }
             try await selectTab(tabs[0])
@@ -400,10 +385,10 @@ extension MacOSProbeInput {
                 try terminalFrame() == nil ? true : nil
             }
             let primary = try await readZoom()
-            outcomes["unfittedPrimaryCameraStartsAtNormalZoom"] = primary == "100"
-            trace("the previously unfitted primary Canvas reported \(primary)% when the secondary camera was \(requested)%")
-            let different = primary == "82" ? "73" : "82"
-            try await setZoom(from: primary, to: different)
+            outcomes["unfittedPrimaryCameraStartsAtNormalZoom"] = primary == "100%"
+            trace("the previously unfitted primary Canvas reported \(primary) when the secondary camera was \(requested)")
+            let different = try await stepCanvasZoom(primary == "125%" ? -1 : 1, app: app, pid: pid,
+                                                     until: deadline)
             guard try await readZoom() == different else {
                 throw ProbeError("the primary Canvas did not accept its own different camera")
             }
@@ -1236,16 +1221,7 @@ extension MacOSProbeInput {
             _ = try await waitBars(false, count: 2)
             try await pressDesktopControl("Show Sidebar", app: app, pid: pid, until: deadline)
             _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-            let field = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
-                                                 app: app, pid: pid, until: deadline)
-            guard let old = attribute(field.element, kAXValueAttribute) as? String else {
-                throw ProbeError("the clipping fixture did not expose the Canvas zoom")
-            }
-            try await replaceDesktopText("Canvas zoom percent", role: kAXTextFieldRole, from: old,
-                                         to: "48", app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline)
-            try await Task.sleep(for: .seconds(1))
+            try await stepCanvasZoom(-3, app: app, pid: pid, until: deadline)
         }
         let mounted = try await waitBars(false, count: 2)
         let ordered = nodes(initial).sorted { $0.value.rect.x < $1.value.rect.x }
@@ -1294,22 +1270,33 @@ extension MacOSProbeInput {
                 return
             }
 
-            try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-            let zoom = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
-                                               app: app, pid: pid, until: deadline)
-            func zoomOwnsKeyboard(_ element: AXUIElement) -> Bool {
+            // Another keyboard owner: the rename field of the retained node's tab.
+            var pendingTabs = [mounted[0].element]
+            var retainedTab: AXUIElement?
+            while retainedTab == nil, let element = pendingTabs.popLast() {
+                if attribute(element, kAXRoleAttribute) as? String == kAXRadioButtonRole {
+                    retainedTab = element
+                }
+                pendingTabs.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            }
+            guard let retainedTab else { throw ProbeError("the retained Terminal node had no tab") }
+            try await chooseFromContextMenu("Rename", on: (window, retainedTab), app: app, pid: pid,
+                                            until: deadline)
+            let rename = try await desktopControl("Panel title", role: kAXTextFieldRole,
+                                                  app: app, pid: pid, until: deadline)
+            func fieldOwnsKeyboard(_ element: AXUIElement) -> Bool {
                 if attribute(element, kAXFocusedAttribute) as? Bool == true { return true }
                 return ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
                     .map { CFEqual($0, element) } == true
             }
-            let _: Bool = try await waitFor(until: deadline, failure: "the zoom field did not acquire its own focus") {
-                zoomOwnsKeyboard(zoom.element) ? true : nil
+            let _: Bool = try await waitFor(until: deadline, failure: "the tab rename field did not acquire its own focus") {
+                fieldOwnsKeyboard(rename.element) ? true : nil
             }
             guard let close = try unique(in: terminalBar.element, pid: pid, role: kAXButtonRole, label: "Close panel") else {
                 throw ProbeError("the focused Terminal node had no close control")
             }
             // The mini-dock close button leaves mouse-down focus alone. The workspace
-            // update then retires the remembered Terminal while the field holds focus.
+            // update then retires the Terminal while the rename field holds focus.
             try await dragDockLayout(app: app, window: window, pid: pid, from: try midpoint(close))
             let closed = ordered[1].key
             let retained = ordered[0].key
@@ -1319,10 +1306,10 @@ extension MacOSProbeInput {
             _ = try await waitBars(false, count: 1)
             try await pressShortcut(try layoutKeyCode(for: "a"), app: app, pid: pid, until: deadline)
             try await pressShortcut(try layoutKeyCode(for: "7"), flags: [], app: app, pid: pid, until: deadline)
-            let current = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
+            let current = try await desktopControl("Panel title", role: kAXTextFieldRole,
                                                   app: app, pid: pid, until: deadline, expectedValue: "7")
-            guard zoomOwnsKeyboard(current.element) else {
-                throw ProbeError("retiring the Terminal took keyboard focus from the zoom field")
+            guard fieldOwnsKeyboard(current.element) else {
+                throw ProbeError("retiring the Terminal took keyboard focus from the tab rename field")
             }
             try MacOSWindowProbe.printJSON(["terminalRetiredWithoutStealingTextFieldFocus": true])
             return
@@ -1742,51 +1729,40 @@ extension MacOSProbeInput {
             return
         }
 
-        let zoomPercent: String
+        // Zoom In and Zoom Out steps from 100% (x1.25 each).
+        let zoomSteps: Int
         let delta: CGSize
-        let expected: CGSize
         switch mode {
         case "canvas-move-unit", "canvas-move-detach", "canvas-move-return-from-outside",
              "canvas-move-recover", "canvas-move-lock", "canvas-move-legacy-lifecycle",
              "canvas-move-cross-window-dock", "canvas-move-cross-window-canvas",
              "canvas-move-cross-window-unrelated-release", "canvas-move-cross-window-ghost-caption":
-            zoomPercent = "100"
+            zoomSteps = 0
             delta = CGSize(width: 200, height: 150)
-            expected = delta
         case "canvas-move-half":
-            zoomPercent = "50"
+            zoomSteps = -3
             delta = CGSize(width: 100, height: 60)
-            expected = CGSize(width: 200, height: 120)
         case "canvas-move-double":
-            zoomPercent = "200"
+            zoomSteps = 3
             delta = CGSize(width: -200, height: -100)
-            expected = CGSize(width: -100, height: -50)
         default: throw ProbeError("unknown Canvas node movement case \(mode)")
         }
+        let zoom = pow(1.25, Double(zoomSteps))
+        let expected = CGSize(width: delta.width / zoom, height: delta.height / zoom)
         if mode == "canvas-move-double" {
             // Zoom centers on the scene midpoint, so prepare a lower and more central grip.
             let preparation = CGSize(width: 120, height: 155)
             let (_, _, pointer) = try await mountedDragStrip(movingBy: preparation)
             try await dragDockLayout(app: app, window: window, pid: pid, from: pointer,
                                      to: CGPoint(x: pointer.x + preparation.width, y: pointer.y + preparation.height))
-            let _: Bool = try await waitFor(until: deadline, failure: "the fixture could not position the Terminal for 200% zoom") {
+            let _: Bool = try await waitFor(until: deadline, failure: "the fixture could not position the Terminal for the zoomed-in move") {
                 guard let node = try recordedNode(), node.rect != sealed.rect else { return nil }
                 return true
             }
         }
-        try await pressDesktopControl("Set Canvas Zoom", app: app, pid: pid, until: deadline)
-        let field = try await desktopControl("Canvas zoom percent", role: kAXTextFieldRole,
-                                             app: app, pid: pid, until: deadline)
-        guard let oldZoom = attribute(field.element, kAXValueAttribute) as? String else {
-            throw ProbeError("Canvas zoom did not expose its original value")
+        if zoomSteps != 0 {
+            try await stepCanvasZoom(zoomSteps, app: app, pid: pid, until: deadline)
         }
-        if oldZoom != zoomPercent {
-            try await replaceDesktopText("Canvas zoom percent", role: kAXTextFieldRole, from: oldZoom,
-                                         to: zoomPercent, app: app, pid: pid, until: deadline)
-        }
-        try await pressDesktopControl("Apply Zoom", app: app, pid: pid, until: deadline, activate: true)
-        // The zoom editor closes before its animated camera reaches the requested scale.
-        if oldZoom != zoomPercent { try await Task.sleep(for: .seconds(1)) }
         let (bar, initial, grab) = try await mountedDragStrip(movingBy: delta)
         guard owns(bar, pid: pid), let before = try recordedNode() else {
             throw ProbeError("the Canvas terminal retired before pointer movement")
@@ -2031,7 +2007,7 @@ extension MacOSProbeInput {
               moved.dock.leaves == [[panel]], Set(ownedWindowIDs(pid: pid)) == oldWindows else {
             throw ProbeError("the Canvas move changed by \(world) instead of \(expected), or changed its owned window and panel")
         }
-        trace("native Canvas at \(zoomPercent)% moved \(panel) by \(world) and stayed in its original window")
+        trace("native Canvas at \(Int((zoom * 100).rounded()))% moved \(panel) by \(world) and stayed in its original window")
         if mode == "canvas-move-lock" {
             let reverse = CGSize(width: -delta.width, height: -delta.height)
             let (_, movedBounds, start) = try await mountedDragStrip(movingBy: reverse)
@@ -2058,7 +2034,7 @@ extension MacOSProbeInput {
             let nativeBlurRestoredNode: Bool
             let nativeButtonlessDragRecovered: Bool
         }
-        try MacOSWindowProbe.printJSON(Evidence(zoom: Double(zoomPercent)! / 100, worldX: world.width, worldY: world.height,
+        try MacOSWindowProbe.printJSON(Evidence(zoom: zoom, worldX: world.width, worldY: world.height,
                                                 exactThreePointNudge: atUnit, unitZoomSingleCommit: atUnit,
                                                 nativeBlurRestoredNode: lifecycle,
                                                 nativeButtonlessDragRecovered: lifecycle || mode == "canvas-move-recover"))
