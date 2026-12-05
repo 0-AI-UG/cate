@@ -60,8 +60,8 @@ extension MacOSProbeInput {
             try await pressControl("Adopt Worktree fixture-conflict")
         }
         // The worktree button is on the canvas toolbar; adopting leaves the
-        // Repository view shown.
-        try await pressControl("Show Canvas")
+        // Repository overlay shown.
+        try await pressControl("Hide Repository")
 
         if !fromPalette {
             do {
@@ -346,7 +346,8 @@ extension MacOSProbeInput {
             event.post(tap: .cghidEventTap)
             lastPosition = point
         }
-        let canvas = try await desktopControl("Show Canvas", role: kAXButtonRole, app: app, pid: pid,
+        // A sidebar control away from the canvas parks the pointer.
+        let canvas = try await desktopControl("Usage", role: kAXButtonRole, app: app, pid: pid,
                                               until: deadline)
         guard let pillBounds = screenBounds(pill), let windowID = ownedWindowIDs(pid: pid).first else {
             throw ProbeError("the Worktree pill probe lost the mounted pill geometry")
@@ -426,18 +427,10 @@ extension MacOSProbeInput {
         let currentPill = try await desktopControl("Worktree", role: kAXButtonRole, app: app, pid: pid,
                                                    until: deadline)
         try hover(currentPill.element)
-        try await captureEdge("before-unmount", highlighted: true)
-        try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
-        let _: Bool = try await waitFor(until: deadline, failure: "the Worktree pill did not unmount with Canvas") {
-            guard let window = focusedWindow(app, pid: pid),
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: "Worktree") == nil else { return nil }
-            return true
-        }
+        try await captureEdge("rehovered", highlighted: true)
         try hover(canvas.element)
-        try press(canvas.element, until: deadline, name: "Show Canvas")
-        _ = try await desktopControl("Worktree", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await captureEdge("remounted", highlighted: false)
-        trace("mounted Worktree pill highlighted \(checkout), focused it, and retired hover on unmount")
+        try await captureEdge("left", highlighted: false)
+        trace("mounted Worktree pill highlighted \(checkout), focused it, and retired hover when the pointer left")
     }
 
     /// Tabs (radio buttons) in the focused Cate window.
