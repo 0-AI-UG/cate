@@ -54,15 +54,14 @@ async fn desktop_skills_pages_and_filters_the_offline_catalog_through_the_worksp
                 .await.unwrap();
             let send = |intent| requests.send(Request::SkillCatalog { folder: folder.clone(), intent });
             send(SkillCatalogIntent::Toggle).await.unwrap();
-            let (generation, first) = wait_for_page(&mut snapshots, |page| {
-                page.skills.len() == MAX_SKILL_CATALOG_PAGE && page.next.is_some()
+            // The list reads on past the first page to the catalog's end.
+            let (generation, all) = wait_for_page(&mut snapshots, |page| {
+                page.skills.len() > MAX_SKILL_CATALOG_PAGE && page.next.is_none()
             }).await;
-            let cursor = first.next.clone().unwrap();
-            send(SkillCatalogIntent::Action { generation, action: Action::Next(cursor.clone()) }).await.unwrap();
-            let (_, next) = wait_for_page(&mut snapshots, |page| {
-                page.next.as_ref().is_some_and(|next| next != &cursor)
-            }).await;
-            assert!(next.skills.iter().all(|next| first.skills.iter().all(|first| first.id != next.id)));
+            let mut ids: Vec<_> = all.skills.iter().map(|entry| entry.id.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), all.skills.len());
 
             send(SkillCatalogIntent::Action { generation, action: Action::Search("cate-cli".into()) }).await.unwrap();
             let (_, filtered) = wait_for_page(&mut snapshots, |page| {
@@ -74,7 +73,6 @@ async fn desktop_skills_pages_and_filters_the_offline_catalog_through_the_worksp
             let provider = AgentProvider::Codex;
             let act = |generation, action| send(SkillCatalogIntent::Action { generation, action });
             act(generation, Action::Manage(id.clone())).await.unwrap();
-            act(generation, Action::Provider { id: id.clone(), provider }).await.unwrap();
             assert_eq!(wait_for_installation(&mut snapshots, &id, provider, false).await, None);
 
             let destination = project.join(".codex/skills/cate-cli");
@@ -121,7 +119,6 @@ async fn desktop_skills_pages_and_filters_the_offline_catalog_through_the_worksp
             send(SkillCatalogIntent::Toggle).await.unwrap();
             let (generation, _) = wait_for_page(&mut snapshots, |page| page.skills.iter().any(|entry| entry.id == id)).await;
             act(generation, Action::Manage(id.clone())).await.unwrap();
-            act(generation, Action::Provider { id: id.clone(), provider }).await.unwrap();
             let expected = Some(CatalogInstallationTarget::Bundled(BundledSkillTarget { id: id.clone(), provider }));
             assert_eq!(wait_for_installation(&mut snapshots, &id, provider, true).await, expected);
             act(generation, Action::Mutate { id: id.clone(), provider, operation: MutationOperation::Update, expected: expected.clone() }).await.unwrap();

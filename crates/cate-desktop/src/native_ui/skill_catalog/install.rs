@@ -24,6 +24,7 @@ pub(super) struct Selection {
     pub id: String,
     pub title: String,
     pub origin: rpc::SkillCatalogOrigin,
+    /// The agent the latest skill operation targets.
     pub provider: Option<AgentProvider>,
 }
 
@@ -97,6 +98,8 @@ impl Screen {
 pub(super) struct Mutations {
     epoch: Option<EpochId>,
     queued: Option<Work>,
+    /// The remaining updates of one "Update installed copies", last first.
+    rest: Vec<Work>,
     pending: Option<Work>,
 }
 
@@ -121,11 +124,7 @@ impl Mutations {
         let Some(epoch) = self.epoch.clone() else {
             return;
         };
-        if !screen.trusted
-            || screen.busy.is_some()
-            || selection.id != id
-            || selection.provider != Some(provider)
-        {
+        if !screen.trusted || screen.busy.is_some() || selection.id != id {
             return;
         }
         let Some(target) = screen.target(&id, provider) else {
@@ -163,9 +162,58 @@ impl Mutations {
             operation,
             command,
         });
+        if let Some(selection) = &mut screen.selected {
+            selection.provider = Some(provider);
+        }
         screen.inventory = None;
         screen.outcome = None;
         screen.busy = Some(operation.pending());
+    }
+
+    /// Updates every installed copy of the selected skill from its source,
+    /// one agent after another.
+    pub fn update_all(&mut self, screen: &mut Screen, id: &str) {
+        let Some(selection) = screen
+            .selected
+            .clone()
+            .filter(|selection| selection.id == id)
+        else {
+            return;
+        };
+        let Some(epoch) = self.epoch.clone() else {
+            return;
+        };
+        if !screen.trusted || screen.busy.is_some() {
+            return;
+        }
+        use rpc::CatalogInstallationTarget::{Bundled, External};
+        let mut works: Vec<_> = AgentProvider::ALL
+            .into_iter()
+            .filter(|provider| screen.can_update(&selection, *provider))
+            .filter_map(|provider| {
+                let command = match screen.target(id, provider).flatten()? {
+                    Bundled(target) => SkillCatalogMutation::UpdateBundled(target.clone()),
+                    External(_) => SkillCatalogMutation::Update(rpc::CatalogSkillTarget {
+                        id: id.to_owned(),
+                        provider,
+                    }),
+                };
+                Some(Work {
+                    epoch: epoch.clone(),
+                    operation: Operation::Update,
+                    command,
+                })
+            })
+            .collect();
+        works.reverse();
+        let Some(first) = works.pop() else {
+            return;
+        };
+        self.queued = Some(first);
+        self.rest = works;
+        screen.inventory = None;
+        screen.outcome = None;
+        screen.busy = Some(Operation::Update.pending());
     }
 
     pub fn observe(&mut self, screen: &mut Screen, epoch: Option<&EpochId>, trusted: bool) {
@@ -175,6 +223,7 @@ impl Mutations {
         {
             if self.epoch.is_some() {
                 screen.close();
+                self.rest.clear();
                 if self.queued.take().is_some() || self.pending.take().is_some() {
                     screen.busy = None;
                     screen.outcome = Some(Err(
@@ -192,6 +241,9 @@ impl Mutations {
         {
             self.complete(screen, work, result);
         }
+        if self.pending.is_none() && self.queued.is_none() {
+            self.queued = self.rest.pop();
+        }
         if let Some(work) = self.queued.take() {
             if screen.trusted
                 && self.epoch.as_ref() == Some(&work.epoch)
@@ -199,6 +251,7 @@ impl Mutations {
             {
                 self.pending = Some(work);
             } else {
+                self.rest.clear();
                 screen.busy = None;
                 screen.outcome = Some(Err(
                     "The workspace could not start this skill operation.".into()
@@ -213,6 +266,20 @@ impl Mutations {
         work: Work,
         result: Result<SkillCatalogMutationResponse, RpcError>,
     ) {
+        if !self.rest.is_empty() {
+            // Later copies of one update keep going; a failure stays shown.
+            if let Err(error) = result {
+                screen.outcome = Some(Err(match screen.outcome.take() {
+                    Some(Err(previous)) => format!("{previous}\n{}", error.message),
+                    _ => error.message,
+                }));
+            }
+            return;
+        }
+        let failed = match screen.outcome.take() {
+            Some(Err(previous)) => Some(previous),
+            _ => None,
+        };
         screen.busy = None;
         if self.epoch.as_ref() != Some(&work.epoch) {
             screen.outcome = Some(Err(
@@ -241,7 +308,11 @@ impl Mutations {
                 .into(),
             }
         });
-        screen.outcome = Some(result);
+        screen.outcome = Some(match (failed, result) {
+            (Some(previous), Err(error)) => Err(format!("{previous}\n{error}")),
+            (Some(previous), Ok(_)) => Err(previous),
+            (None, result) => result,
+        });
     }
 }
 
@@ -333,6 +404,74 @@ mod tests {
             matches!(mutations.queued.unwrap().command, SkillCatalogMutation::Remove(target)
             if target == codex_copy)
         );
+    }
+
+    #[test]
+    fn updating_installed_copies_updates_each_agent_in_turn_and_keeps_failures() {
+        let id = "example/skill";
+        let (claude, codex) = (AgentProvider::ClaudeCode, AgentProvider::Codex);
+        let target = |provider| {
+            rpc::CatalogInstallationTarget::External(rpc::InstalledCatalogSkill {
+                id: id.into(),
+                provider,
+                directory: format!("{}-example", provider.as_str()),
+            })
+        };
+        let mut screen = Screen {
+            selected: Some(Selection {
+                id: id.into(),
+                title: "Example skill".into(),
+                origin: rpc::SkillCatalogOrigin::Curated,
+                provider: None,
+            }),
+            inventory: Some(Ok(rpc::CatalogInstallationsSnapshot {
+                id: id.into(),
+                targets: vec![target(claude), target(codex)],
+            })),
+            ..Screen::default()
+        };
+        let mut mutations = Mutations::default();
+        mutations.observe(&mut screen, Some(&EpochId::new("catalog").unwrap()), true);
+        mutations.update_all(&mut screen, "example/other");
+        assert!(mutations.queued.is_none());
+
+        mutations.update_all(&mut screen, id);
+        assert_eq!(screen.busy, Some("Updating skill…"));
+        let updated = |work: &Work| match &work.command {
+            SkillCatalogMutation::Update(target) if target.id == id => target.provider,
+            _ => panic!("expected a catalog update"),
+        };
+        let first = mutations.queued.take().unwrap();
+        assert_eq!(updated(&first), claude);
+        mutations.complete(
+            &mut screen,
+            first,
+            Err(RpcError {
+                code: cate_protocol::RpcErrorCode::Internal,
+                message: "network down".into(),
+            }),
+        );
+        assert_eq!(screen.busy, Some("Updating skill…"));
+        let second = mutations.rest.pop().unwrap();
+        assert_eq!(updated(&second), codex);
+        mutations.complete(
+            &mut screen,
+            second,
+            Ok(SkillCatalogMutationResponse::Updated(
+                rpc::CatalogSkillInstallation {
+                    target: rpc::InstalledCatalogSkill {
+                        id: id.into(),
+                        provider: codex,
+                        directory: "codex-example".into(),
+                    },
+                    commit: "a".repeat(40),
+                    entry: ".codex/skills/codex-example/SKILL.md".into(),
+                    reused: false,
+                },
+            )),
+        );
+        assert_eq!(screen.busy, None);
+        assert_eq!(screen.outcome, Some(Err("network down".into())));
     }
 
     #[test]

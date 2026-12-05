@@ -3595,11 +3595,7 @@ mod tests {
         use cate_protocol::skill_rpc as rpc;
 
         let mut session = LocalDocumentSession::new(ClientId::new("catalog-fixture").unwrap());
-        assert!(session.request_skill_catalog(SkillCatalogCommand::Preview(
-            rpc::SkillPreviewRequest {
-                id: "cate/fixture".into()
-            },
-        )));
+        assert!(session.request_skill_catalog(SkillCatalogCommand::Refresh));
         assert!(session.skill_catalog_requests.take_request().is_some());
 
         let target = rpc::BundledSkillTarget {

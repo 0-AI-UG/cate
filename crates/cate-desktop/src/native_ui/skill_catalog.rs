@@ -1,3 +1,4 @@
+use super::design::{self, Glyph};
 use super::{WorkspacesView, bind_button_action, worker::Request};
 use cate_client::{DocumentConnectionId, ReconnectState};
 use cate_desktop::{
@@ -6,32 +7,36 @@ use cate_desktop::{
 use cate_model::{AgentProvider, EpochId};
 use cate_protocol::{RpcError, RpcErrorCode, skill_rpc as rpc};
 use gpui_kit::{
-    AnyElement, Context, Entity, ImageSource, InteractiveElement, IntoElement, Role, Subscription,
-    Window,
-    base::{Disableable, Selectable},
+    AnyElement, Context, Entity, InteractiveElement, IntoElement, Role, Subscription, Window,
+    anchored,
+    base::{Disableable, Selectable, StyledExt},
     component::{
-        ActiveTheme,
-        button::Button,
+        ActiveTheme, Sizable,
+        button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
-        text::{MarkdownExtensions, TextView},
     },
-    div,
+    deferred, div,
     prelude::*,
+    px,
 };
 use std::sync::Arc;
 mod install;
 pub(super) use install::Operation as MutationOperation;
+
+/// The most catalog pages one list loads (each holds at most
+/// `rpc::MAX_SKILL_CATALOG_PAGE` skills).
+const MAX_CATALOG_PAGES: usize = 64;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct SkillCatalogScreen {
     pub open: bool,
     generation: u64,
     connected: bool,
+    /// Every loaded page of the current search, joined in catalog order.
     page: Option<Arc<rpc::SkillCatalogPage>>,
-    later_page: bool,
+    searching: bool,
     loading: bool,
     error: Option<String>,
-    preview: Option<PreviewScreen>,
     management: install::Screen,
 }
 
@@ -67,37 +72,32 @@ impl SkillCatalogScreen {
             .map(|target| target.cloned())
     }
 
+    /// Electron's caption under the search row while the list is empty.
     fn status(&self) -> Option<&str> {
-        if !self.connected {
-            Some("Waiting for the workspace connection…")
-        } else if let Some(error) = self.error.as_deref() {
-            Some(error)
-        } else if self.loading {
-            Some("Loading skills…")
-        } else if self
-            .page
-            .as_ref()
-            .is_some_and(|page| page.skills.is_empty())
-        {
-            Some("No skills found.")
-        } else {
+        let empty = self.page.as_ref().is_none_or(|page| page.skills.is_empty());
+        if !empty {
             None
+        } else if !self.connected || self.loading {
+            Some("Loading skills")
+        } else if self.error.is_some() {
+            None
+        } else if self.page.is_none() {
+            None
+        } else if self.searching {
+            Some("No matches.")
+        } else {
+            Some("No catalog yet. Add a repo in Settings → Skills.")
         }
     }
-}
 
-#[derive(Clone, PartialEq, Eq)]
-struct PreviewScreen {
-    id: String,
-    title: String,
-    content: PreviewContent,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-enum PreviewContent {
-    Loading,
-    Ready(Arc<str>),
-    Failed(String),
+    /// The failure Electron's error notice shows: the catalog's, else the
+    /// last skill operation's.
+    fn notice(&self) -> Option<&str> {
+        self.error.as_deref().or(match &self.management.outcome {
+            Some(Err(message)) => Some(message.as_str()),
+            _ => None,
+        })
+    }
 }
 
 pub(super) enum SkillCatalogIntent {
@@ -109,25 +109,19 @@ pub(super) enum SkillCatalogIntent {
 pub(super) enum Action {
     Search(String),
     Refresh,
-    First,
-    Next(rpc::SkillCatalogCursor),
-    Preview(String),
-    ClosePreview(String),
+    /// Opens a skill's "Install for" list and reads its installations.
     Manage(String),
-    CloseManagement,
-    RefreshManagement {
-        id: String,
-    },
-    Provider {
-        id: String,
-        provider: AgentProvider,
-    },
     Mutate {
         id: String,
         provider: AgentProvider,
         operation: MutationOperation,
         expected: Option<rpc::CatalogInstallationTarget>,
     },
+    /// Electron "Update installed copies from source".
+    UpdateAll {
+        id: String,
+    },
+    DismissError,
 }
 
 #[derive(Default)]
@@ -139,6 +133,7 @@ pub(super) struct SkillCatalog {
     queued: Option<SkillCatalogCommand>,
     pending: Option<SkillCatalogCommand>,
     cancel: bool,
+    pages: usize,
     mutations: install::Mutations,
 }
 
@@ -177,59 +172,28 @@ impl SkillCatalog {
                     );
                     return;
                 }
-                self.query = (!query.is_empty()).then(|| query.to_owned());
-                self.page(None);
+                let query = (!query.is_empty()).then(|| query.to_owned());
+                if query != self.query {
+                    self.query = query;
+                    self.page(None);
+                }
             }
             Action::Refresh if self.screen.connected && !self.screen.loading => {
                 self.retire();
-                self.screen.preview = None;
                 self.screen.error = None;
                 self.screen.loading = true;
                 self.queued = Some(SkillCatalogCommand::Refresh);
             }
-            Action::First => self.page(None),
-            Action::Next(cursor)
-                if !self.screen.loading
-                    && self
-                        .screen
-                        .page
-                        .as_ref()
-                        .and_then(|page| page.next.as_ref())
-                        == Some(&cursor) =>
-            {
-                self.page(Some(cursor));
-            }
-            Action::Preview(id) if !self.screen.loading && self.screen.connected => {
-                let Some(entry) = self
-                    .screen
-                    .page
-                    .as_ref()
-                    .and_then(|page| page.skills.iter().find(|entry| entry.id == id))
-                else {
-                    return;
-                };
-                self.screen.preview = Some(PreviewScreen {
-                    id: id.clone(),
-                    title: entry.name.clone(),
-                    content: PreviewContent::Loading,
-                });
-                self.screen.management.close();
-                self.retire();
-                self.queued = Some(SkillCatalogCommand::Preview(rpc::SkillPreviewRequest {
-                    id,
-                }));
-            }
-            Action::ClosePreview(id)
+            Action::Manage(id) => {
                 if self
                     .screen
-                    .preview
+                    .management
+                    .selected
                     .as_ref()
-                    .is_some_and(|preview| preview.id == id) =>
-            {
-                self.screen.preview = None;
-                self.retire();
-            }
-            Action::Manage(id) => {
+                    .is_some_and(|selected| selected.id == id)
+                {
+                    return;
+                }
                 if let Some(entry) = self
                     .screen
                     .page
@@ -238,30 +202,6 @@ impl SkillCatalog {
                 {
                     self.screen.management.select(entry);
                     self.retire_installations();
-                    if self.screen.preview.take().is_some() {
-                        self.retire();
-                    }
-                }
-            }
-            Action::CloseManagement => {
-                self.screen.management.close();
-                self.retire_installations();
-            }
-            Action::RefreshManagement { id }
-                if self
-                    .screen
-                    .management
-                    .selected
-                    .as_ref()
-                    .is_some_and(|selected| selected.id == id) =>
-            {
-                self.retire_installations();
-            }
-            Action::Provider { id, provider } => {
-                if let Some(selection) = &mut self.screen.management.selected
-                    && selection.id == id
-                {
-                    selection.provider = Some(provider);
                 }
             }
             Action::Mutate {
@@ -277,6 +217,15 @@ impl SkillCatalog {
                     operation,
                     expected.as_ref(),
                 );
+            }
+            Action::UpdateAll { id } => {
+                self.mutations.update_all(&mut self.screen.management, &id);
+            }
+            Action::DismissError => {
+                self.screen.error = None;
+                if matches!(self.screen.management.outcome, Some(Err(_))) {
+                    self.screen.management.outcome = None;
+                }
             }
             _ => {}
         }
@@ -302,9 +251,9 @@ impl SkillCatalog {
         self.retire();
         if after.is_none() {
             self.screen.page = None;
-            self.screen.later_page = false;
+            self.pages = 0;
         }
-        self.screen.preview = None;
+        self.screen.searching = self.query.is_some();
         self.screen.error = None;
         self.screen.loading = true;
         self.queued = Some(SkillCatalogCommand::Page(rpc::SkillCatalogRequest {
@@ -415,8 +364,27 @@ impl SkillCatalog {
                 self.screen.loading = false;
                 match result {
                     Ok(SkillCatalogResponse::Page(page)) => {
-                        self.screen.later_page = request.after.is_some();
+                        let page = match (request.after.is_some(), self.screen.page.take()) {
+                            (true, Some(loaded)) => {
+                                let mut joined = Arc::unwrap_or_clone(loaded);
+                                joined.skills.extend(page.skills);
+                                joined.next = page.next;
+                                joined
+                            }
+                            _ => page,
+                        };
+                        self.pages += 1;
+                        let next = page.next.clone().filter(|_| self.pages < MAX_CATALOG_PAGES);
                         self.screen.page = Some(Arc::new(page));
+                        // Electron lists the whole catalog: read on to its end.
+                        if let Some(next) = next {
+                            self.screen.loading = true;
+                            self.queued =
+                                Some(SkillCatalogCommand::Page(rpc::SkillCatalogRequest {
+                                    query: self.query.clone(),
+                                    after: Some(next),
+                                }));
+                        }
                     }
                     Err(error)
                         if error.code == RpcErrorCode::Conflict && request.after.is_some() =>
@@ -428,21 +396,6 @@ impl SkillCatalog {
                         self.screen.error =
                             Some("The runtime returned an unexpected catalog result.".into())
                     }
-                }
-            }
-            SkillCatalogCommand::Preview(request) => {
-                if let Some(preview) = &mut self.screen.preview
-                    && request.id == preview.id
-                {
-                    preview.content = match result {
-                        Ok(SkillCatalogResponse::Preview(result)) if result.id == preview.id => {
-                            PreviewContent::Ready(Arc::from(result.markdown))
-                        }
-                        Err(error) => PreviewContent::Failed(error.message),
-                        _ => PreviewContent::Failed(
-                            "The runtime returned an unexpected preview.".into(),
-                        ),
-                    };
                 }
             }
             SkillCatalogCommand::Installations(request) => {
@@ -475,6 +428,8 @@ pub(super) struct SkillCatalogInput {
     folder: DesktopWorkspace,
     generation: u64,
     query: Entity<InputState>,
+    /// The skill whose "Install for" list is open.
+    menu: Option<String>,
     _events: Subscription,
 }
 
@@ -485,10 +440,11 @@ impl SkillCatalogInput {
         window: &mut Window,
         cx: &mut Context<WorkspacesView>,
     ) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search skills"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search skills…"));
         let selected = folder.clone();
+        // Electron filters as the reader types.
         let events = cx.subscribe(&query, move |view, query, event, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            if matches!(event, InputEvent::Change) {
                 let text = query.read(cx).value().to_string();
                 send(view, &selected, generation, Action::Search(text), cx);
             }
@@ -497,8 +453,27 @@ impl SkillCatalogInput {
             folder: folder.clone(),
             generation,
             query,
+            menu: None,
             _events: events,
         }
+    }
+}
+
+/// GitHub URL of a skill's source folder (Electron `sourceUrl`).
+fn source_url(source: &rpc::SkillSourceSpec) -> String {
+    let branch = source.reference.as_deref().unwrap_or("main");
+    match source.path.as_deref() {
+        Some(path) => format!("https://github.com/{}/tree/{branch}/{path}", source.repo),
+        None => format!("https://github.com/{}/tree/{branch}", source.repo),
+    }
+}
+
+fn set_menu(view: &mut WorkspacesView, menu: Option<String>, cx: &mut Context<WorkspacesView>) {
+    if let Some(input) = view.skill_catalog_input.as_mut()
+        && input.menu != menu
+    {
+        input.menu = menu;
+        cx.notify();
     }
 }
 
@@ -520,234 +495,270 @@ pub(super) fn render(
     {
         *input = Some(SkillCatalogInput::new(folder, generation, window, cx));
     }
-    let query = &input.as_ref().expect("open skill catalog input").query;
-    let search = {
-        let folder = folder.clone();
-        let query = query.clone();
-        bind_button_action(
-            Button::new("search-skill-catalog").label("Search"),
-            cx,
-            move |view, _, cx| {
-                let text = query.read(cx).value().to_string();
-                send(view, &folder, generation, Action::Search(text), cx);
-            },
-        )
-    };
+    let input = input.as_ref().expect("open skill catalog input");
+    let (query, menu) = (&input.query, input.menu.as_deref());
     let theme = cx.theme();
-    let foreground = theme.foreground;
-    let muted = theme.muted_foreground;
-    let danger = theme.danger;
-    let action = |button, action: Action| {
+    let (foreground, muted, danger) = (theme.foreground, theme.muted_foreground, theme.danger);
+    let (border, popover) = (theme.border, theme.popover);
+    let viewport = window.viewport_size();
+    let action = |button: Button, action: Action| {
         let folder = folder.clone();
         bind_button_action(button, cx, move |view, _, cx| {
             send(view, &folder, generation, action.clone(), cx)
         })
     };
-    let status = screen.status();
+    let management = &screen.management;
     let rows = screen
         .page
         .iter()
         .flat_map(|page| &page.skills)
         .map(|entry| {
-            let origin = match entry.origin {
-                rpc::SkillCatalogOrigin::Bundled => "Bundled",
-                rpc::SkillCatalogOrigin::Registered => "Registered",
-                rpc::SkillCatalogOrigin::Curated => "Curated",
+            let selected = management
+                .selected
+                .as_ref()
+                .filter(|selected| selected.id == entry.id);
+            let installed = selected.is_some()
+                && AgentProvider::ALL
+                    .into_iter()
+                    .any(|provider| management.target(&entry.id, provider).flatten().is_some());
+            let updatable = selected.is_some_and(|selected| {
+                AgentProvider::ALL
+                    .into_iter()
+                    .any(|provider| management.can_update(selected, provider))
+            });
+            let open = menu == Some(entry.id.as_str());
+            let opening = {
+                let (folder, id) = (folder.clone(), entry.id.clone());
+                bind_button_action(
+                    Button::new(format!("install-skill-{}", entry.id))
+                        .small()
+                        .label(if installed { "Agents" } else { "Install" })
+                        .dropdown_caret(true)
+                        .accessibility_label(format!(
+                            "{} {}",
+                            if installed { "Agents for" } else { "Install" },
+                            entry.name
+                        ))
+                        .tooltip("Install for an agent in this workspace")
+                        .selected(open)
+                        .disabled(!screen.connected),
+                    cx,
+                    move |view, _, cx| {
+                        let shown = view
+                            .skill_catalog_input
+                            .as_ref()
+                            .and_then(|input| input.menu.as_deref())
+                            == Some(id.as_str());
+                        set_menu(view, (!shown).then(|| id.clone()), cx);
+                        if !shown {
+                            send(view, &folder, generation, Action::Manage(id.clone()), cx);
+                        }
+                    },
+                )
             };
+            let checklist = open.then(|| {
+                let targets = AgentProvider::ALL.into_iter().map(|provider| {
+                    let target = management.target(&entry.id, provider);
+                    let on = target.flatten().is_some();
+                    let working = management.busy.is_some()
+                        && selected.is_some_and(|selected| selected.provider == Some(provider));
+                    let row = Button::new(format!("skill-target-{}", provider.as_str()))
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .justify_start()
+                        .toggled(on)
+                        .accessibility_label(provider.definition().display_name)
+                        .tooltip(if on {
+                            "Uninstall skill"
+                        } else {
+                            "Install skill"
+                        })
+                        .disabled(target.is_none() || working)
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(px(14.)).flex_none().when(on, |mark| {
+                                    mark.child(design::icon(Glyph::Check).xsmall())
+                                }))
+                                .child(provider.definition().display_name),
+                        );
+                    match target {
+                        Some(expected) => action(
+                            row,
+                            Action::Mutate {
+                                id: entry.id.clone(),
+                                provider,
+                                operation: if on {
+                                    MutationOperation::Remove
+                                } else {
+                                    MutationOperation::Install
+                                },
+                                expected: expected.cloned(),
+                            },
+                        ),
+                        None => row,
+                    }
+                });
+                let closing = cx.entity().downgrade();
+                // A window-wide layer under the list closes it on any outside press.
+                let backdrop = deferred(
+                    anchored().position(gpui_kit::point(px(0.), px(0.))).child(
+                        div()
+                            .id("skill-install-for-backdrop")
+                            .w(viewport.width)
+                            .h(viewport.height)
+                            .occlude()
+                            .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                let _ = closing.update(cx, |view, cx| set_menu(view, None, cx));
+                            }),
+                    ),
+                )
+                .with_priority(1);
+                let list = deferred(
+                    anchored().snap_to_window_with_margin(px(8.)).child(
+                        div()
+                            .id("skill-install-for")
+                            .role(Role::Menu)
+                            .aria_label("Install for")
+                            .occlude()
+                            .w(px(200.))
+                            .p_1()
+                            .flex()
+                            .flex_col()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(border)
+                            .bg(popover)
+                            .shadow_md()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .pb_1()
+                                    .text_color(muted)
+                                    .font_medium()
+                                    .child("Install for"),
+                            )
+                            .when(!management.trusted, |menu| {
+                                menu.child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .text_color(muted)
+                                        .child("Trust this workspace to install skills."),
+                                )
+                            })
+                            .children(targets),
+                    ),
+                )
+                .with_priority(2);
+                [backdrop, list]
+            });
             div()
+                .id(format!("skill-{}", entry.id))
+                .group("skill-row")
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_3()
+                .px_2p5()
+                .py_1p5()
+                .rounded_md()
+                .hover(|row| row.bg(theme.secondary))
                 .child(
                     div()
                         .flex_1()
-                        .truncate()
-                        .text_color(foreground)
-                        .child(entry.name.clone())
+                        .min_w_0()
+                        .flex()
+                        .items_baseline()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(foreground)
+                                .child(entry.name.clone()),
+                        )
                         .when_some(entry.source.as_ref(), |row, source| {
                             row.child(
                                 div()
-                                    .text_color(muted)
+                                    .min_w_0()
                                     .truncate()
+                                    .text_xs()
+                                    .text_color(muted)
                                     .child(source.repo.clone()),
                             )
+                        })
+                        .when_some(entry.stars.filter(|stars| *stars > 0), |row, stars| {
+                            let shown = if stars > 999 {
+                                format!("{}k★", (stars + 500) / 1000)
+                            } else {
+                                format!("{stars}★")
+                            };
+                            row.child(div().flex_none().text_xs().text_color(muted).child(shown))
                         }),
                 )
-                .child(div().text_color(muted).child(origin))
-                .child(action(
-                    Button::new(format!("manage-skill-{}", entry.id))
-                        .label("Manage")
-                        .accessibility_label(format!("Manage {}", entry.name))
-                        .disabled(screen.loading || !screen.connected),
-                    Action::Manage(entry.id.clone()),
-                ))
-                .child(action(
-                    Button::new(format!("preview-skill-{}", entry.id))
-                        .label("Preview")
-                        .accessibility_label(format!("Preview {}", entry.name))
-                        .disabled(screen.loading || !screen.connected),
-                    Action::Preview(entry.id.clone()),
-                ))
-        });
-    let next = screen
-        .page
-        .as_ref()
-        .and_then(|page| page.next.clone())
-        .map(|cursor| {
-            action(
-                Button::new("skill-catalog-next")
-                    .label("Next page")
-                    .disabled(screen.loading),
-                Action::Next(cursor),
-            )
-        });
-    let first = (screen.later_page || screen.error.is_some()).then(|| {
-        action(
-            Button::new("skill-catalog-first")
-                .label(if screen.later_page {
-                    "First page"
-                } else {
-                    "Reload"
-                })
-                .disabled(screen.loading),
-            Action::First,
-        )
-    });
-    let management =
-        screen.management.selected.as_ref().map(|selected| {
-            let provider = selected.provider;
-            let disabled = !screen.management.trusted || screen.management.busy.is_some();
-            let operation_button = |operation, label, provider, expected| {
-                action(
-                    Button::new(label).label(label).disabled(disabled),
-                    Action::Mutate {
-                        id: selected.id.clone(),
-                        provider,
-                        operation,
-                        expected,
-                    },
-                )
-            };
-            div()
-                .id("skill-management")
-                .flex()
-                .flex_col()
-                .gap_2()
                 .child(
                     div()
+                        .flex_none()
                         .flex()
-                        .gap_2()
                         .items_center()
-                        .child(div().flex_1().child(selected.title.clone()))
-                        .child(action(
-                            Button::new("close-skill-management").label("Close"),
-                            Action::CloseManagement,
-                        )),
-                )
-                .child(div().flex().flex_wrap().gap_1().children(
-                    AgentProvider::ALL.into_iter().map(|candidate| {
-                        let label = candidate.definition().display_name;
-                        action(
-                            Button::new(format!("skill-provider-{}", candidate.as_str()))
-                                .label(label)
-                                .selected(provider == Some(candidate)),
-                            Action::Provider {
-                                id: selected.id.clone(),
-                                provider: candidate,
-                            },
-                        )
-                    }),
-                ))
-                .when(!screen.management.trusted, |panel| {
-                    panel.child(
-                        div()
-                            .text_color(muted)
-                            .child("Trust this workspace to manage installed skills."),
-                    )
-                })
-                .when(
-                    screen.management.trusted
-                        && screen.management.busy.is_none()
-                        && screen.management.inventory.is_none(),
-                    |panel| {
-                        panel.child(div().text_color(muted).child("Checking installed skills…"))
-                    },
-                )
-                .when_some(
-                    screen
-                        .management
-                        .inventory
-                        .as_ref()
-                        .and_then(|inventory| inventory.as_ref().err()),
-                    |panel, message| panel.child(div().text_color(danger).child(message.clone())),
-                )
-                .when(
-                    screen.management.trusted && screen.management.inventory.is_some(),
-                    |panel| {
-                        panel.child(action(
-                            Button::new("refresh-skill-management")
-                                .label("Refresh installed status")
-                                .disabled(disabled),
-                            Action::RefreshManagement {
-                                id: selected.id.clone(),
-                            },
-                        ))
-                    },
-                )
-                .when_some(
-                    provider.and_then(|provider| {
-                        screen
-                            .management
-                            .target(&selected.id, provider)
-                            .map(|target| (provider, target))
-                    }),
-                    |panel, (provider, target)| {
-                        let row = div().flex().gap_2();
-                        let row = match target {
-                            None => row.child(operation_button(
-                                MutationOperation::Install,
-                                "Install",
-                                provider,
-                                None,
-                            )),
-                            Some(target) => row
-                                .when(screen.management.can_update(selected, provider), |row| {
-                                    row.child(operation_button(
-                                        MutationOperation::Update,
-                                        "Update",
-                                        provider,
-                                        Some(target.clone()),
-                                    ))
-                                })
-                                .child(operation_button(
-                                    MutationOperation::Remove,
-                                    "Remove",
-                                    provider,
-                                    Some(target.clone()),
-                                )),
-                        };
-                        panel.child(row)
-                    },
+                        .gap_1p5()
+                        .when(updatable, |row| {
+                            row.child(action(
+                                design::icon_button(
+                                    format!("update-skill-{}", entry.id),
+                                    Glyph::RefreshCw,
+                                    "Update installed copies from source",
+                                )
+                                .xsmall()
+                                .disabled(management.busy.is_some()),
+                                Action::UpdateAll {
+                                    id: entry.id.clone(),
+                                },
+                            ))
+                        })
+                        .when_some(entry.source.as_ref(), |row, source| {
+                            let url = source_url(source);
+                            row.child(
+                                design::icon_button(
+                                    format!("github-skill-{}", entry.id),
+                                    Glyph::ExternalLink,
+                                    "Open skill on GitHub",
+                                )
+                                .xsmall()
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(opening)
+                                .children(checklist.into_iter().flatten()),
+                        ),
                 )
         });
+    let status = screen.status();
     Some(
         div()
             .id("workspace-skill-catalog")
             .aria_label("Skills catalog")
-            .flex_none()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
+            .gap_1()
             .text_sm()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
+                    .px_1()
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(query)
@@ -755,105 +766,66 @@ pub(super) fn render(
                                 .aria_label("Search skills"),
                         ),
                     )
-                    .child(search)
                     .child(action(
-                        Button::new("refresh-skill-catalog")
-                            .label("Refresh catalog")
-                            .disabled(!screen.connected || screen.loading),
+                        design::icon_button(
+                            "refresh-skill-catalog",
+                            Glyph::RefreshCw,
+                            "Refresh catalog",
+                        )
+                        .loading(screen.loading)
+                        .disabled(!screen.connected || screen.loading),
                         Action::Refresh,
                     )),
             )
-            .when_some(status.map(str::to_owned), |panel, status| {
+            .when_some(screen.notice().map(str::to_owned), |panel, notice| {
                 panel.child(
                     div()
-                        .id("skill-catalog-status")
-                        .role(Role::Label)
-                        .aria_value(status.clone())
-                        .text_color(if screen.error.is_some() {
-                            danger
-                        } else {
-                            muted
-                        })
-                        .child(status),
+                        .id("skill-catalog-error")
+                        .role(Role::Alert)
+                        .mx_2()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(danger)
+                        .child(div().flex_1().child(notice))
+                        .child(action(
+                            design::icon_button(
+                                "dismiss-skill-catalog-error",
+                                Glyph::Close,
+                                "Dismiss error",
+                            )
+                            .xsmall(),
+                            Action::DismissError,
+                        )),
                 )
             })
             .child(
                 div()
                     .id("skill-catalog-results")
+                    .flex_1()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .max_h(gpui_kit::px(176.))
+                    .pt_1()
+                    .pb_3()
                     .overflow_y_scroll()
+                    .when_some(status, |list, status| {
+                        list.child(
+                            div()
+                                .id("skill-catalog-status")
+                                .role(Role::Label)
+                                .aria_value(status.to_owned())
+                                .px_4()
+                                .py_6()
+                                .text_center()
+                                .text_color(muted)
+                                .child(status.to_owned()),
+                        )
+                    })
                     .children(rows),
             )
-            .when(first.is_some() || next.is_some(), |panel| {
-                panel.child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .when_some(first, |row, button| row.child(button))
-                        .when_some(next, |row, button| row.child(button)),
-                )
-            })
-            .when_some(management, |panel, management| panel.child(management))
-            .when_some(screen.management.busy, |panel, busy| {
-                panel.child(div().text_color(muted).child(busy))
-            })
-            .when_some(screen.management.outcome.as_ref(), |panel, outcome| {
-                let (text, color) = match outcome {
-                    Ok(text) => (text, muted),
-                    Err(text) => (text, danger),
-                };
-                panel.child(
-                    div()
-                        .id("skill-mutation-outcome")
-                        .text_color(color)
-                        .child(text.clone()),
-                )
-            })
-            .when_some(screen.preview.as_ref(), |panel, preview| {
-                panel.child(
-                    div()
-                        .id("skill-catalog-preview")
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(preview.title.clone())
-                                .child(action(
-                                    Button::new("close-skill-preview").label("Close preview"),
-                                    Action::ClosePreview(preview.id.clone()),
-                                )),
-                        )
-                        .child(match &preview.content {
-                            PreviewContent::Loading => div()
-                                .text_color(muted)
-                                .child("Loading preview…")
-                                .into_any_element(),
-                            PreviewContent::Failed(error) => div()
-                                .text_color(danger)
-                                .child(error.clone())
-                                .into_any_element(),
-                            PreviewContent::Ready(markdown) => {
-                                TextView::markdown("skill-preview-content", markdown)
-                                    .max_h(gpui_kit::px(208.))
-                                    .scrollable(true)
-                                    .markdown_extensions(
-                                        MarkdownExtensions::default().raw_html(false),
-                                    )
-                                    .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
-                                    .link(|_, _| None)
-                                    .on_link_click(|_, _, _, _| {})
-                                    .into_any_element()
-                            }
-                        }),
-                )
-            })
             .into_any_element(),
     )
 }

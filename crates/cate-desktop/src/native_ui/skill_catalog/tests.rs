@@ -44,13 +44,10 @@ fn skill_catalog_waits_for_the_selected_runtime_and_distinguishes_errors_from_em
     let mut catalog = SkillCatalog::default();
     catalog.act(SkillCatalogIntent::Toggle);
     catalog.reconcile(None);
-    assert_eq!(
-        catalog.screen.status(),
-        Some("Waiting for the workspace connection…")
-    );
+    assert_eq!(catalog.screen.status(), Some("Loading skills"));
     assert!(catalog.pending.is_none());
     connect(&mut catalog, "catalog");
-    assert_eq!(catalog.screen.status(), Some("Loading skills…"));
+    assert_eq!(catalog.screen.status(), Some("Loading skills"));
     start(&mut catalog);
     complete(
         &mut catalog,
@@ -59,18 +56,28 @@ fn skill_catalog_waits_for_the_selected_runtime_and_distinguishes_errors_from_em
             message: "Runtime unavailable".into(),
         }),
     );
-    assert_eq!(catalog.screen.status(), Some("Runtime unavailable"));
+    assert_eq!(catalog.screen.status(), None);
+    assert_eq!(catalog.screen.notice(), Some("Runtime unavailable"));
     assert!(catalog.screen.page.is_none());
     send(&mut catalog, Action::Search("missing".into()));
     start(&mut catalog);
     let mut empty = page("cate/fixture", false);
     empty.skills.clear();
     complete(&mut catalog, Ok(SkillCatalogResponse::Page(empty)));
-    assert_eq!(catalog.screen.status(), Some("No skills found."));
+    assert_eq!(catalog.screen.status(), Some("No matches."));
+    send(&mut catalog, Action::Search(String::new()));
+    start(&mut catalog);
+    let mut empty = page("cate/fixture", false);
+    empty.skills.clear();
+    complete(&mut catalog, Ok(SkillCatalogResponse::Page(empty)));
+    assert_eq!(
+        catalog.screen.status(),
+        Some("No catalog yet. Add a repo in Settings → Skills.")
+    );
 }
 
 #[test]
-fn skill_catalog_replaces_queries_and_rejects_cursors_from_older_results() {
+fn skill_catalog_replaces_queries_and_reads_every_page_of_the_current_one() {
     let mut catalog = SkillCatalog::default();
     connect(&mut catalog, "catalog");
     catalog.act(SkillCatalogIntent::Toggle);
@@ -81,11 +88,13 @@ fn skill_catalog_replaces_queries_and_rejects_cursors_from_older_results() {
     assert!(catalog.pending.is_none());
     assert!(matches!(&catalog.queued,
         Some(SkillCatalogCommand::Page(request)) if request.query.as_deref() == Some("final query") && request.after.is_none()));
+    // Typing the same query again keeps the current read.
+    send(&mut catalog, Action::Search(" final query ".into()));
     start(&mut catalog);
     let first = page("cate/result", true);
     let next = first.next.clone().unwrap();
     complete(&mut catalog, Ok(SkillCatalogResponse::Page(first)));
-    send(&mut catalog, Action::Next(next.clone()));
+    assert!(catalog.screen.loading);
     start(&mut catalog);
     assert!(matches!(&catalog.pending,
         Some(SkillCatalogCommand::Page(request)) if request.query.as_deref() == Some("final query") && request.after.as_ref() == Some(&next)));
@@ -104,12 +113,23 @@ fn skill_catalog_replaces_queries_and_rejects_cursors_from_older_results() {
         &mut catalog,
         Ok(SkillCatalogResponse::Page(page("cate/fresh", true))),
     );
-    send(&mut catalog, Action::Next(next));
-    assert!(catalog.queued.is_none());
-    assert_eq!(
-        catalog.screen.page.as_ref().unwrap().skills[0].id,
-        "cate/fresh"
+    start(&mut catalog);
+    complete(
+        &mut catalog,
+        Ok(SkillCatalogResponse::Page(page("cate/last", false))),
     );
+    assert!(catalog.queued.is_none());
+    assert!(!catalog.screen.loading);
+    let shown: Vec<_> = catalog
+        .screen
+        .page()
+        .unwrap()
+        .skills
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    assert_eq!(shown, ["cate/fresh", "cate/last"]);
+    assert!(catalog.screen.page().unwrap().next.is_none());
 }
 
 #[test]
@@ -121,14 +141,8 @@ fn skill_catalog_refresh_keeps_results_on_failure_and_rereads_the_filter_on_succ
     catalog.act(SkillCatalogIntent::Toggle);
     send(&mut catalog, Action::Search("fixture".into()));
     start(&mut catalog);
-    let first = page("cate/fixture-first", true);
-    let next = first.next.clone().unwrap();
-    complete(&mut catalog, Ok(SkillCatalogResponse::Page(first)));
-    send(&mut catalog, Action::Next(next));
-    start(&mut catalog);
-    let second = page("cate/fixture-second", true);
+    let second = page("cate/fixture-second", false);
     complete(&mut catalog, Ok(SkillCatalogResponse::Page(second.clone())));
-    assert!(catalog.screen.later_page);
 
     for result in [
         Ok(SkillCatalogResponse::Refresh(Status::Busy)),
@@ -147,7 +161,6 @@ fn skill_catalog_refresh_keeps_results_on_failure_and_rereads_the_filter_on_succ
         complete(&mut catalog, result);
         assert!(!catalog.screen.loading);
         assert!(catalog.screen.error.is_some());
-        assert!(catalog.screen.later_page);
         assert_eq!(catalog.screen.page(), Some(&second));
         assert!(catalog.queued.is_none());
     }
@@ -161,7 +174,6 @@ fn skill_catalog_refresh_keeps_results_on_failure_and_rereads_the_filter_on_succ
     assert!(catalog.screen.loading);
     assert!(catalog.screen.error.is_none());
     assert!(catalog.screen.page().is_none());
-    assert!(!catalog.screen.later_page);
     assert!(
         matches!(&catalog.queued, Some(SkillCatalogCommand::Page(request))
         if request.query.as_deref() == Some("fixture") && request.after.is_none())
@@ -169,7 +181,7 @@ fn skill_catalog_refresh_keeps_results_on_failure_and_rereads_the_filter_on_succ
 }
 
 #[test]
-fn skill_catalog_closing_preview_or_reconnecting_retires_the_current_result() {
+fn skill_catalog_reconnecting_retires_the_current_result() {
     let mut catalog = SkillCatalog::default();
     connect(&mut catalog, "catalog");
     catalog.act(SkillCatalogIntent::Toggle);
@@ -178,28 +190,8 @@ fn skill_catalog_closing_preview_or_reconnecting_retires_the_current_result() {
         &mut catalog,
         Ok(SkillCatalogResponse::Page(page("cate/fixture", false))),
     );
-    send(&mut catalog, Action::Preview("cate/fixture".into()));
-    start(&mut catalog);
-    send(&mut catalog, Action::ClosePreview("cate/fixture".into()));
-    assert!(catalog.screen.preview.is_none());
-    assert!(catalog.cancel);
-    assert!(catalog.pending.is_none());
-
-    send(&mut catalog, Action::Preview("cate/fixture".into()));
-    start(&mut catalog);
-    complete(
-        &mut catalog,
-        Ok(SkillCatalogResponse::Preview(rpc::SkillPreview {
-            id: "cate/fixture".into(),
-            origin: rpc::SkillCatalogOrigin::Bundled,
-            markdown: "# Fixture skill".into(),
-        })),
-    );
-    assert!(matches!(&catalog.screen.preview,
-        Some(preview) if matches!(&preview.content, PreviewContent::Ready(text) if &**text == "# Fixture skill")));
 
     connect(&mut catalog, "new-runtime");
-    assert!(catalog.screen.preview.is_none());
     assert!(catalog.screen.page.is_none());
     assert!(
         matches!(&catalog.queued, Some(SkillCatalogCommand::Page(request)) if request.after.is_none())
@@ -267,15 +259,11 @@ fn skill_catalog_management_discards_inventory_for_the_previous_selection() {
         catalog.screen.managed_installation("cate/second", provider),
         Some(false)
     );
-    send(
-        &mut catalog,
-        Action::RefreshManagement {
-            id: "cate/second".into(),
-        },
-    );
+    // Reopening the same skill's list keeps its installations.
+    send(&mut catalog, Action::Manage("cate/second".into()));
     assert_eq!(
         catalog.screen.managed_installation("cate/second", provider),
-        None
+        Some(false)
     );
 }
 
@@ -296,13 +284,6 @@ fn a_skill_install_target_is_withdrawn_when_the_workspace_detaches() {
         .mutations
         .observe(&mut catalog.screen.management, Some(&epoch), true);
     send(&mut catalog, Action::Manage(id.into()));
-    send(
-        &mut catalog,
-        Action::Provider {
-            id: id.into(),
-            provider,
-        },
-    );
     catalog.complete(
         SkillCatalogCommand::Installations(rpc::CatalogInstallationsRequest { id: id.into() }),
         Ok(SkillCatalogResponse::Installations(
@@ -330,8 +311,5 @@ fn a_skill_install_target_is_withdrawn_when_the_workspace_detaches() {
     );
     assert!(catalog.screen.management.busy.is_none());
     assert!(catalog.screen.mutation_outcome().is_none());
-    assert_eq!(
-        catalog.screen.status(),
-        Some("Waiting for the workspace connection…")
-    );
+    assert_eq!(catalog.screen.status(), Some("Loading skills"));
 }

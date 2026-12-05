@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 pub enum SkillCatalogCommand {
     Page(rpc::SkillCatalogRequest),
     Refresh,
-    Preview(rpc::SkillPreviewRequest),
     Installations(rpc::CatalogInstallationsRequest),
 }
 
@@ -13,14 +12,12 @@ pub enum SkillCatalogCommand {
 pub enum SkillCatalogResponse {
     Page(rpc::SkillCatalogPage),
     Refresh(rpc::CatalogRefreshStatus),
-    Preview(rpc::SkillPreview),
     Installations(rpc::CatalogInstallationsSnapshot),
 }
 
 enum ReplyKind {
     Page(Option<rpc::SkillCatalogCursor>),
     Refresh,
-    Preview(String),
     Installations(String),
 }
 
@@ -49,10 +46,6 @@ impl SkillCatalogRequests {
             SkillCatalogCommand::Refresh => {
                 (rpc::RefreshCatalog::request(id, &()), ReplyKind::Refresh)
             }
-            SkillCatalogCommand::Preview(request) if request.valid() => (
-                rpc::Preview::request(id, &request),
-                ReplyKind::Preview(request.id),
-            ),
             SkillCatalogCommand::Installations(request) if request.valid() => (
                 rpc::CatalogInstallations::request(id, &request),
                 ReplyKind::Installations(request.id),
@@ -149,11 +142,6 @@ impl ReplyKind {
                 let refresh = rpc::RefreshCatalog::decode_output(value).ok()?;
                 Some(SkillCatalogResponse::Refresh(refresh.status))
             }
-            Self::Preview(id) => {
-                let preview = rpc::Preview::decode_output(value).ok()?;
-                (preview.id == id && preview.markdown.len() <= rpc::MAX_SKILL_PREVIEW_BYTES)
-                    .then_some(SkillCatalogResponse::Preview(preview))
-            }
             Self::Installations(id) => {
                 let snapshot = rpc::CatalogInstallations::decode_output(value).ok()?;
                 (snapshot.id == id && snapshot.valid())
@@ -167,8 +155,8 @@ impl ReplyKind {
 mod tests {
     use super::*;
 
-    fn preview() -> rpc::SkillPreviewRequest {
-        rpc::SkillPreviewRequest {
+    fn installations() -> rpc::CatalogInstallationsRequest {
+        rpc::CatalogInstallationsRequest {
             id: "cate/review".into(),
         }
     }
@@ -207,10 +195,10 @@ mod tests {
     #[test]
     fn skill_catalog_replacement_cancels_and_rejects_late_replies() {
         let mut requests = SkillCatalogRequests::default();
-        assert!(requests.queue(SkillCatalogCommand::Preview(preview())));
+        assert!(requests.queue(SkillCatalogCommand::Installations(installations())));
         assert!(matches!(
             requests.take_request(),
-            Some(Message::Request { id: 1, method, .. }) if method == rpc::PREVIEW
+            Some(Message::Request { id: 1, method, .. }) if method == rpc::CATALOG_INSTALLATIONS
         ));
         requests.cancel();
         assert!(
@@ -224,12 +212,11 @@ mod tests {
             requests.take_request(),
             Some(Message::Request { id: 2, method, .. }) if method == rpc::CATALOG
         ));
-        let stale = rpc::SkillPreview {
-            id: preview().id,
-            origin: rpc::SkillCatalogOrigin::Bundled,
-            markdown: "# Stale preview".into(),
+        let stale = rpc::CatalogInstallationsSnapshot {
+            id: installations().id,
+            targets: Vec::new(),
         };
-        requests.receive(1, rpc::Preview::reply(&stale).unwrap());
+        requests.receive(1, rpc::CatalogInstallations::reply(&stale).unwrap());
         assert!(requests.take_result().is_none());
         requests.receive(2, rpc::Catalog::reply(&page()).unwrap());
         assert_eq!(
@@ -239,29 +226,11 @@ mod tests {
     }
 
     #[test]
-    fn skill_catalog_preview_checks_identity_and_retires_on_deadline() {
+    fn skill_catalog_requests_retire_on_deadline() {
         let mut requests = SkillCatalogRequests::default();
-        assert!(requests.queue(SkillCatalogCommand::Preview(preview())));
+        assert!(requests.queue(SkillCatalogCommand::Installations(installations())));
         assert!(requests.take_request().is_some());
-        requests.receive(
-            1,
-            rpc::Preview::reply(&rpc::SkillPreview {
-                id: "cate/other".into(),
-                origin: rpc::SkillCatalogOrigin::Bundled,
-                markdown: "# Wrong skill".into(),
-            })
-            .unwrap(),
-        );
-        assert!(matches!(
-            requests.take_result(),
-            Some(Err(RpcError {
-                code: RpcErrorCode::Internal,
-                ..
-            }))
-        ));
-        assert!(requests.queue(SkillCatalogCommand::Preview(preview())));
-        assert!(requests.take_request().is_some());
-        requests.expire(2);
+        requests.expire(1);
         assert!(matches!(
             requests.take_result(),
             Some(Err(RpcError {
@@ -269,7 +238,7 @@ mod tests {
                 ..
             }))
         ));
-        assert_eq!(requests.take_request(), Some(Message::Cancel { id: 2 }));
+        assert_eq!(requests.take_request(), Some(Message::Cancel { id: 1 }));
     }
 
     #[test]

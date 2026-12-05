@@ -116,8 +116,7 @@ struct WorkspaceSkillsOwnerProbe {
         try await showSettingsPage("Skills", button: "Skills")
         let catalog = try await wait(.seconds(5), "mounted Skills content") { self.labelled("Skills catalog") }
         try await type("cate-cli", into: "Search skills")
-        try await press("Search")
-        let result = try await wait(.seconds(5), "the exact pinned skill") { self.button("Manage cate-cli") }
+        let result = try await wait(.seconds(5), "the exact pinned skill") { self.button("Install cate-cli") }
         let isInDialog = ([catalog] + ancestors(of: catalog)).contains { element in
             attribute(element, kAXSubroleAttribute) as? String == kAXDialogSubrole
                 || attribute(element, kAXRoleAttribute) as? String == kAXSheetRole
@@ -191,12 +190,11 @@ struct WorkspaceSkillsOwnerProbe {
         try await showSettingsPage("Skills", button: "Skills")
         let query = "academic-paper"
         try await type(query, into: "Search skills")
-        try await press("Search")
         func layout(_ offeredLayout: String) async throws -> [String: Any] {
             let (control, first, second) = try await wait(.seconds(5), "\(offeredLayout) and the two filtered skills") {
                 guard self.button(offeredLayout) != nil,
-                      let paper = self.button("Manage academic-paper"), let first = self.frame(paper),
-                      let reviewer = self.button("Manage academic-paper-reviewer"), let second = self.frame(reviewer),
+                      let paper = self.button("Install academic-paper"), let first = self.frame(paper),
+                      let reviewer = self.button("Install academic-paper-reviewer"), let second = self.frame(reviewer),
                       let control = self.control("Search skills", role: kAXTextFieldRole) else { return nil as (AXUIElement, CGRect, CGRect)? }
                 return (control, first, second)
             }
@@ -220,10 +218,9 @@ struct WorkspaceSkillsOwnerProbe {
     private func catalogRepositories() async throws -> [String: Any] {
         try await showSettingsPage("Skills", button: "Skills")
         try await type("paper", into: "Search skills")
-        try await press("Search")
         let _: AXUIElement = try await wait(.seconds(5), "the filtered Skills results") {
-            guard self.button("Manage huggingface-papers") != nil else { return nil }
-            return self.button("Manage academic-paper")
+            guard self.button("Install huggingface-papers") != nil else { return nil }
+            return self.button("Install academic-paper")
         }
         try await press("Repositories")
         func browseButtons() -> [String] {
@@ -243,7 +240,7 @@ struct WorkspaceSkillsOwnerProbe {
             guard self.button("All repositories") != nil else { return nil as [String]? }
             let rows = self.controls().compactMap { element -> String? in
                 guard self.attribute(element, kAXRoleAttribute) as? String == kAXButtonRole else { return nil }
-                return self.labels(element).first(where: { $0.hasPrefix("Manage ") })
+                return self.labels(element).first(where: { $0.hasPrefix("Install ") })
             }.sorted()
             return rows.isEmpty ? nil : rows
         }
@@ -259,26 +256,24 @@ struct WorkspaceSkillsOwnerProbe {
     private func management() async throws -> [String: Any] {
         try await showSettingsPage("Skills", button: "Skills")
         try await type("cate-cli", into: "Search skills")
-        try await press("Search")
-        try await press("Manage cate-cli")
-        let _: AXUIElement = try await wait(.seconds(6), "the live installed status in Skills management") {
-            self.button("Refresh installed status")
-        }
+        // Electron's per-skill Install opens its "Install for" checklist.
+        try await press("Install cate-cli")
         let expected = ["Claude Code", "Codex", "Cursor", "Grok", "OpenCode", "Pi", "Kiro"]
-        let rendered = controls().compactMap { element -> String? in
-            guard attribute(element, kAXRoleAttribute) as? String == kAXButtonRole else { return nil }
-            return labels(element).first(where: expected.contains)
-        }
-        var installed: [String] = []
-        for provider in ["Claude Code", "Codex"] {
-            try await press(provider)
-            let _: AXUIElement = try await wait(.seconds(4), "Remove for the real installed \(provider) skill") {
-                guard let remove = self.button("Remove"), self.enabled(remove) else { return nil }
-                return remove
+        func targets() -> [(name: String, installed: Bool)] {
+            controls().compactMap { element in
+                let role = attribute(element, kAXRoleAttribute) as? String
+                guard role == kAXButtonRole || role == kAXCheckBoxRole,
+                      let name = labels(element).first(where: expected.contains) else { return nil }
+                return (name, (attribute(element, kAXValueAttribute) as? NSNumber)?.boolValue ?? false)
             }
-            installed.append(provider)
         }
-        return ["renderedProviderOrder": rendered, "renderedInstalledProviders": installed]
+        let rows = try await wait(.seconds(6), "the live installed status in Install for") {
+            guard self.labelled("Install for") != nil else { return nil as [(name: String, installed: Bool)]? }
+            let rows = targets()
+            return rows.count == expected.count && rows.contains(where: \.installed) ? rows : nil
+        }
+        return ["renderedProviderOrder": rows.map(\.name),
+                "renderedInstalledProviders": rows.filter(\.installed).map(\.name)]
     }
 
     private func sourceRemovalButton(_ repo: String) -> AXUIElement? {
