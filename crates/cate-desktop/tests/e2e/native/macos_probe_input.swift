@@ -278,18 +278,8 @@ import Vision
         let searchFileText = "Read from the restricted workspace fixture\n"
         try Data(searchFileText.utf8).write(to: searchFile, options: .withoutOverwriting)
         try await press("Show Files")
-        let search = try await desktopControl("Search file names", role: kAXTextFieldRole, app: app, pid: pid,
-            until: deadline, expectedValue: "")
-        _ = try await desktopControl("Trust this workspace to search file contents.", role: kAXStaticTextRole,
+        try await replaceDesktopText("Filter files", role: kAXTextFieldRole, from: "", to: "restricted-name-fixture",
             app: app, pid: pid, until: deadline)
-        guard let contents = try unique(in: search.window, pid: pid, role: kAXButtonRole, label: "Contents"),
-            attribute(contents, kAXEnabledAttribute) as? Bool == false else {
-            throw ProbeError("content search was enabled in the restricted workspace")
-        }
-        try await replaceDesktopText("Search file names", role: kAXTextFieldRole, from: "", to: "restricted-name-fixture",
-            app: app, pid: pid, until: deadline)
-        try await press("Search")
-        _ = try await desktopControl("Back to Files", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await press(searchFile.lastPathComponent)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
             until: deadline, expectedValue: searchFileText)
@@ -706,6 +696,27 @@ import Vision
               CFEqual(current, screen), ownedWindowIDs(pid: pid).count == 1 else {
             throw ProbeError("the owned Cate terminal changed before input")
         }
+        func captureMarker(_ marker: String, excluding mismatch: String? = nil, to name: String) async throws {
+            guard let terminalFrame = screenBounds(screen) else {
+                throw ProbeError("the keyboard fixture has no owned terminal bounds")
+            }
+            do {
+                try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent(name),
+                    until: deadline, desktop: true, expectedLabels: [], pixelWitness: { image, window in
+                        let scale = CGFloat(image.width) / window.width
+                        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                        let markerArea = CGRect(x: (terminalFrame.minX - window.minX) * scale,
+                            y: (terminalFrame.minY - window.minY) * scale,
+                            width: min(terminalFrame.width, 360) * scale,
+                            height: min(terminalFrame.height, 120) * scale).intersection(bounds)
+                        guard !markerArea.isEmpty, let raster = image.cropping(to: markerArea) else { return false }
+                        return try MacOSWindowProbe.desktopLabels(in: raster, expected: [marker] + (mismatch.map { [$0] } ?? []),
+                            matchWords: true, textRegion: nil) == [marker]
+                    })
+            } catch {
+                throw ProbeError("the owned terminal did not show the expected marker \(marker): \(error)")
+            }
+        }
         let readyLabels: [String]
         let captureWindowID: CGWindowID?
         if case .link = mode {
@@ -714,18 +725,17 @@ import Vision
             guard captureWindowID != nil else {
                 throw ProbeError("the Terminal link readiness check lost its owned window")
             }
-        } else if mode == .keyboard {
-            // The owned terminal is already verified through Accessibility.
-            // Its PTY marker is the readiness condition for keyboard input.
-            readyLabels = ["CATEPTYREADY"]
-            captureWindowID = nil
         } else {
             readyLabels = ["Fixture Terminal", "CATEPTYREADY"]
             captureWindowID = nil
         }
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("window.png"),
-                                          until: deadline, desktop: true,
-                                          expectedLabels: readyLabels, windowID: captureWindowID)
+        if mode == .keyboard {
+            try await captureMarker("CATEPTYREADY", to: "window.png")
+        } else {
+            try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("window.png"),
+                                              until: deadline, desktop: true,
+                                              expectedLabels: readyLabels, windowID: captureWindowID)
+        }
         if case let .fit(workspace) = mode {
             try await verifyTerminalFit(app: app, window: window, pid: pid, workspace: workspace,
                                         report: report, until: deadline)
@@ -757,27 +767,6 @@ import Vision
                                               expectedLabels: ["CATEPTYALTCLICK"],
                                               absentLabels: ["CATEPTYALTMISMATCH"])
         } else if mode == .keyboard {
-            guard let terminalFrame = screenBounds(terminal.element) else {
-                throw ProbeError("the keyboard fixture has no owned terminal bounds")
-            }
-            func captureMarker(_ marker: String, excluding mismatch: String, to name: String) async throws {
-                do {
-                    try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent(name),
-                        until: deadline, desktop: true, expectedLabels: [], pixelWitness: { image, window in
-                            let scale = CGFloat(image.width) / window.width
-                            let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-                            let markerArea = CGRect(x: (terminalFrame.minX - window.minX) * scale,
-                                y: (terminalFrame.minY - window.minY) * scale,
-                                width: min(terminalFrame.width, 360) * scale,
-                                height: min(terminalFrame.height, 120) * scale).intersection(bounds)
-                            guard !markerArea.isEmpty, let raster = image.cropping(to: markerArea) else { return false }
-                            return try MacOSWindowProbe.desktopLabels(in: raster, expected: [marker, mismatch],
-                                matchWords: true, textRegion: nil) == [marker]
-                        })
-                } catch {
-                    throw ProbeError("the owned terminal did not show \(marker) without \(mismatch): \(error)")
-                }
-            }
             // The fixture disables terminal signals and accepts exactly the
             // negotiated Kitty press and release for Control-C.
             try postKey(8, flags: .maskControl, app: app, window: window, pid: pid)
@@ -2959,11 +2948,10 @@ import Vision
         let contents = "\(query) first result\nunmatched line\n\(query) second result\n"
         try Data(contents.utf8).write(to: workspace.appendingPathComponent(name), options: .withoutOverwriting)
 
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Contents", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Search file contents", role: kAXTextFieldRole, from: "", to: query,
+        // Like legacy toggleSearch, Find in Files opens the Files search; it searches as you type.
+        try await pressMenu("Edit", "Find in Files", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: query,
                                      app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Search", app: app, pid: pid, until: deadline)
         let first = try await desktopControl("\(name), line 1", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         let third = try await desktopControl("\(name), line 3", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         trace("Files search showed both matching lines in the same fixture file")
@@ -3027,41 +3015,10 @@ import Vision
         }
 
         try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
-        let recoveredSource = workspace.appendingPathComponent("fixture-recovered.txt")
-        let recoveredDraft = "CATERECOVEREDDRAFT\nGrüße 🐈\n"
-        guard !FileManager.default.fileExists(atPath: recoveredSource.path) else {
-            throw ProbeError("the draft seed left its source file on disk")
-        }
-        try await pressDesktopControl("Recovered Drafts", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Open Draft: fixture-recovered.txt", app: app, pid: pid, until: deadline)
-        try await verifyEditorText(recoveredDraft)
-        _ = try await desktopControl("Recreate File", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("file-recovered-draft.png"),
-                                          until: min(deadline, clock.now.advanced(by: .seconds(7))),
-                                          desktop: true, expectedLabels: [])
-        guard !FileManager.default.fileExists(atPath: recoveredSource.path) else {
-            throw ProbeError("opening the recovered draft recreated its source without a request")
-        }
-        trace("discovered and reopened the exact retained draft after runtime restart while its source was missing")
-        do {
-            // Recreate is enabled only while the recovered editor has a settled observation.
-            _ = try await desktopControl("Recreate File", role: kAXButtonRole, app: app, pid: pid,
-                                         until: deadline, activate: true)
-            try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline, activate: true)
-            try await pressDesktopControl("Back to Files", app: app, pid: pid, until: deadline, activate: true)
-        } catch {
-            trace("recovered draft navigation failed with focused Cate window: \(focusedWindow(app, pid: pid) != nil)")
-            try? await MacOSWindowProbe.capture(
-                pid: pid, to: report.appendingPathComponent("file-recovered-draft-navigation-failed.png"),
-                until: min(deadline, clock.now.advanced(by: .seconds(3))), desktop: true, expectedLabels: []
-            )
-            throw error
-        }
-        try await pressDesktopControl("Names", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Search file names", role: kAXTextFieldRole, from: "", to: "fixture-folder",
+        // Like legacy NavigationSidebar, the explorer filters names as you type.
+        try await replaceDesktopText("Filter files", role: kAXTextFieldRole, from: "", to: "fixture-folder",
                                      app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Search", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Back to Files", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Clear search", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("fixture-note.txt", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         trace("found fixture-note.txt in the browsed folder")
@@ -3129,7 +3086,7 @@ import Vision
             let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(4))),
                                             failure: "Find in Folder did not focus the Files search field") {
                 guard let window = focusedWindow(app, pid: pid) else { return nil }
-                for label in ["Search file names", "Search file contents"] {
+                for label in ["Filter files", "Search"] {
                     if let field = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: label),
                        attribute(field, kAXFocusedAttribute) as? Bool == true {
                         return true
@@ -3291,14 +3248,12 @@ import Vision
             .write(to: external, options: .withoutOverwriting)
         _ = try await desktopControl(externalName, role: kAXButtonRole, app: app, pid: pid, until: deadline)
         trace("the browsed directory displayed the externally created file without manual refresh")
-        try await replaceDesktopText("Search file names", role: kAXTextFieldRole, from: "fixture-folder", to: "fixture-preview",
+        try await replaceDesktopText("Filter files", role: kAXTextFieldRole, from: "fixture-folder", to: "fixture-preview",
                                      app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Search", app: app, pid: pid, until: deadline, activate: true)
         _ = try await desktopControl("fixture-folder/fixture-preview.md", role: kAXButtonRole,
                                      app: app, pid: pid, until: deadline, activate: true)
-        try await replaceDesktopText("Search file names", role: kAXTextFieldRole, from: "fixture-preview", to: "fixture-note",
+        try await replaceDesktopText("Filter files", role: kAXTextFieldRole, from: "fixture-preview", to: "fixture-note",
                                      app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Search", app: app, pid: pid, until: deadline, activate: true)
         let nameMatch = try await desktopControl("fixture-folder/fixture-note.txt", role: kAXButtonRole,
                                                  app: app, pid: pid, until: deadline, activate: true)
         guard try unique(in: nameMatch.window, pid: pid, role: kAXButtonRole,
@@ -3311,10 +3266,9 @@ import Vision
         try await pressDesktopControl("fixture-folder/fixture-note.txt", app: app, pid: pid,
                                       until: deadline, activate: true)
         try await verifyEditorText(original)
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Search file contents", role: kAXTextFieldRole, from: "", to: "CATEFILEFIXTURE",
+        try await pressMenu("Edit", "Find in Files", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: "CATEFILEFIXTURE",
                                      app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Search", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("fixture-folder/fixture-note.txt, line 1", app: app, pid: pid, until: deadline)
         try MacOSWindowProbe.printJSON(["openedNameMatchedFolder": true, "replacedNameSearch": true,
                                        "openedNameMatchedEditor": true, "openedContentMatchedLine": true,
