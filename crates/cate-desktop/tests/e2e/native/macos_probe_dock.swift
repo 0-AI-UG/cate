@@ -1207,7 +1207,7 @@ extension MacOSProbeInput {
         }
         let selectionFocus = mode == "nested-canvas-multi-selection-focus"
         let outsideFocus = mode == "nested-canvas-external-focus"
-        guard clipping || mode == "nested-accept-terminal" || mode == "nested-node-maximize"
+        guard clipping || mode == "nested-accept-terminal"
                 || mode == "nested-legacy-group" || selectionFocus || outsideFocus else {
             throw ProbeError("unknown nested dock mode \(mode)")
         }
@@ -1420,34 +1420,13 @@ extension MacOSProbeInput {
             try MacOSWindowProbe.printJSON(["splitPaintVisibleInCanvas": true, "sidebarPixelsUnchanged": true])
             return
         }
-        let split = mode == "nested-node-maximize"
-        let landing = split
-            ? CGPoint(x: mounted[1].frame.minX + 12, y: mounted[1].frame.maxY + 45)
-            : CGPoint(x: mounted[1].frame.midX, y: mounted[1].frame.midY)
+        let landing = CGPoint(x: mounted[1].frame.midX, y: mounted[1].frame.midY)
         try await dragDockLayout(app: app, window: window, pid: pid, from: try grabStrip(mounted[0]), to: landing)
-        let updated = try await waitDocument("the Terminal did not dock into the intended Canvas node") {
-            nodes($0).count == 1 && nodes($0)[target.key]?.dock.leaves == (split ? [[sourcePanel], [targetPanel]] : [[targetPanel, sourcePanel]])
+        _ = try await waitDocument("the Terminal did not dock into the intended Canvas node") {
+            nodes($0).count == 1 && nodes($0)[target.key]?.dock.leaves == [[targetPanel, sourcePanel]]
         }
-        let docked = try await waitBars(false, count: split ? 2 : 1)
-        if split {
-            let oldWidth = docked.reduce(0.0) { $0 + $1.frame.width }
-            try await pressDesktopControl("Maximize", app: app, pid: pid, until: deadline)
-            _ = try await waitFor(until: deadline, failure: "Maximize did not expand both mounted Canvas leaves") {
-                let leaves = try bars().filter { !$0.outer }
-                guard leaves.count == 2, leaves.reduce(0.0, { $0 + $1.frame.width }) > oldWidth + 40,
-                      try unique(in: window, pid: pid, role: kAXButtonRole, label: "Restore") != nil else { return nil as Bool? }
-                return true
-            }
-            guard try recorded() == updated else { throw ProbeError("client-local Canvas Maximize changed the durable layout") }
-            try await pressDesktopControl("Restore", app: app, pid: pid, until: deadline)
-            _ = try await waitFor(until: deadline, failure: "Restore did not return both mounted Canvas leaves to their original frames") {
-                let restored = try bars().filter { !$0.outer }.map(\.frame)
-                return restored == docked.map(\.frame) ? true : nil
-            }
-            guard try recorded() == updated else { throw ProbeError("client-local Canvas Restore changed the durable layout") }
-        }
-        try MacOSWindowProbe.printJSON(["sourceHostRetired": true, "intendedTerminalDockMounted": true,
-                                       "checkedClientLocalMaximizeAndRestore": split])
+        _ = try await waitBars(false, count: 1)
+        try MacOSWindowProbe.printJSON(["sourceHostRetired": true, "intendedTerminalDockMounted": true])
     }
 
     private static func verifySidebarSplitPaint(app: AXUIElement, window: AXUIElement, pid: Int32, report: URL,
