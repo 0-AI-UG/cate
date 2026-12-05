@@ -83,7 +83,7 @@ pub(super) fn render(
             .find(|row| row.id == *source)
             .map_or("This terminal", |row| row.label.as_str())
     });
-    let summary = page.filter(|_| !screen.loading).map(|_| {
+    let summary = page.map(|_| {
         let mut paths = Vec::new();
         let mut sources = Vec::new();
         for record in &shown {
