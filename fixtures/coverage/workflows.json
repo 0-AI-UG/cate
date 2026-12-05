@@ -3129,8 +3129,7 @@
             "column": 1
           },
           "path": "xtask/tests/phase3_active_canvas_shortcut.rs",
-          "test": "the_empty_primary_canvas_starts_with_its_own_zoom_after_switching_tabs",
-          "gap": "native-unfitted-canvas-inherits-previous-zoom"
+          "test": "the_empty_primary_canvas_starts_with_its_own_zoom_after_switching_tabs"
         },
         {
           "source": {
@@ -3969,8 +3968,7 @@
             "column": 3
           },
           "path": "xtask/tests/phase3_native_search_dismissal.rs",
-          "test": "dismissing_one_mounted_search_match_keeps_the_other_line_and_file",
-          "gap": "files-mounted-dismiss-match"
+          "test": "dismissing_one_mounted_search_match_keeps_the_other_line_and_file"
         },
         {
           "source": {
@@ -43913,8 +43911,7 @@
             "column": 1
           },
           "path": "xtask/tests/phase4_native_panel_title.rs",
-          "test": "mounted_terminal_tab_keeps_its_caption_and_clears_the_working_status",
-          "gap": "native-panel-title-mounted-activity-verification"
+          "test": "mounted_terminal_tab_keeps_its_caption_and_clears_the_working_status"
         }
       ],
       "targets": [
