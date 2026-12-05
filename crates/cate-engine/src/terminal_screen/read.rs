@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn reads_the_alternate_screen_without_history() {
         let mut s = screen(3, 10);
-        s.feed(b"history\r\n\x1b[?1049hfull screen").unwrap();
+        s.feed(b"history\r\n\x1b[?1049h\x1b[Hfull screen").unwrap();
         let read = s.read_text(None);
         assert!(read.alternate);
         assert_eq!(read.text, "full screen");
