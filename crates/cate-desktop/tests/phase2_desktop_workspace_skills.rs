@@ -403,9 +403,10 @@ async fn native_skills_catalog_gear_closes_catalog_and_opens_source_settings() {
 #[tokio::test]
 #[ignore = "gap: native-skills-catalog-standalone-dismissal"]
 async fn native_standalone_skills_catalog_fills_the_window_and_dismisses_with_back_or_escape() {
+    // Skills is a dialog over the workspace, closed by Close Skills or Escape.
     let row = run("standalone").await;
-    assert_eq!(row["coveredWindowViaBack"], true);
-    assert_eq!(row["coveredWindowViaEscape"], true);
+    assert_eq!(row["dialogClosedViaButton"], true);
+    assert_eq!(row["dialogClosedViaEscape"], true);
 }
 
 #[tokio::test]

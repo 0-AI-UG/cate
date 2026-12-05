@@ -1,5 +1,5 @@
 use super::design::{self, Glyph};
-use super::{WorkspacesView, bind_button_action, worker::Request};
+use super::{WorkspacesView, bind_button_action, shell::SettingsPage, worker::Request};
 use cate_client::{DocumentConnectionId, ReconnectState};
 use cate_desktop::{
     DesktopWorkspace, LocalReconnectSession, SkillCatalogCommand, SkillCatalogResponse,
@@ -22,6 +22,10 @@ use gpui_kit::{
 use std::sync::Arc;
 mod install;
 pub(super) use install::Operation as MutationOperation;
+
+/// The repositories the curated catalog is crawled from (Electron
+/// `SKILL_SOURCES_URL`): anyone can propose a missing skill's source there.
+const SKILL_SOURCES_URL: &str = "https://github.com/0-AI-UG/cate/blob/main/registry/sources.json";
 
 /// The most catalog pages one list loads (each holds at most
 /// `rpc::MAX_SKILL_CATALOG_PAGE` skills).
@@ -743,89 +747,130 @@ pub(super) fn render(
                 )
         });
     let status = screen.status();
+    // The footer belongs to the overlay (Electron `ListDialog` footer),
+    // beside the catalog rather than in it.
+    let footer = div()
+        .flex_none()
+        .flex()
+        .justify_end()
+        .px_2()
+        .pt_2()
+        .border_t_1()
+        .border_color(border)
+        .child(
+            Button::new("add-skill-source")
+                .ghost()
+                .xsmall()
+                .label("Add a skill source")
+                .icon(design::icon(Glyph::ExternalLink))
+                .tooltip("Suggest a missing skill for the catalog")
+                .on_click(|_, _, cx| cx.open_url(SKILL_SOURCES_URL)),
+        );
+    let catalog = div()
+        .id("workspace-skill-catalog")
+        .aria_label("Skills catalog")
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .text_sm()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(query)
+                            .id("skill-catalog-query")
+                            .aria_label("Search skills"),
+                    ),
+                )
+                .child(action(
+                    design::icon_button(
+                        "refresh-skill-catalog",
+                        Glyph::RefreshCw,
+                        "Refresh catalog",
+                    )
+                    .loading(screen.loading)
+                    .disabled(!screen.connected || screen.loading),
+                    Action::Refresh,
+                ))
+                .child({
+                    let folder = folder.clone();
+                    bind_button_action(
+                        design::icon_button(
+                            "skill-sources-settings",
+                            Glyph::Settings2,
+                            "Skill sources & settings",
+                        ),
+                        cx,
+                        move |view, _, cx| {
+                            view.toggle_skill_catalog(&folder, cx);
+                            view.show_settings(&folder, Some(SettingsPage::Skills), cx);
+                        },
+                    )
+                }),
+        )
+        .when_some(screen.notice().map(str::to_owned), |panel, notice| {
+            panel.child(
+                div()
+                    .id("skill-catalog-error")
+                    .role(Role::Alert)
+                    .mx_2()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(danger)
+                    .child(div().flex_1().child(notice))
+                    .child(action(
+                        design::icon_button(
+                            "dismiss-skill-catalog-error",
+                            Glyph::Close,
+                            "Dismiss error",
+                        )
+                        .xsmall(),
+                        Action::DismissError,
+                    )),
+            )
+        })
+        .child(
+            div()
+                .id("skill-catalog-results")
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pt_1()
+                .pb_3()
+                .overflow_y_scroll()
+                .when_some(status, |list, status| {
+                    list.child(
+                        div()
+                            .id("skill-catalog-status")
+                            .role(Role::Label)
+                            .aria_value(status.to_owned())
+                            .px_4()
+                            .py_6()
+                            .text_center()
+                            .text_color(muted)
+                            .child(status.to_owned()),
+                    )
+                })
+                .children(rows),
+        );
     Some(
         div()
-            .id("workspace-skill-catalog")
-            .aria_label("Skills catalog")
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_1()
-            .text_sm()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_1()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(query)
-                                .id("skill-catalog-query")
-                                .aria_label("Search skills"),
-                        ),
-                    )
-                    .child(action(
-                        design::icon_button(
-                            "refresh-skill-catalog",
-                            Glyph::RefreshCw,
-                            "Refresh catalog",
-                        )
-                        .loading(screen.loading)
-                        .disabled(!screen.connected || screen.loading),
-                        Action::Refresh,
-                    )),
-            )
-            .when_some(screen.notice().map(str::to_owned), |panel, notice| {
-                panel.child(
-                    div()
-                        .id("skill-catalog-error")
-                        .role(Role::Alert)
-                        .mx_2()
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(danger)
-                        .child(div().flex_1().child(notice))
-                        .child(action(
-                            design::icon_button(
-                                "dismiss-skill-catalog-error",
-                                Glyph::Close,
-                                "Dismiss error",
-                            )
-                            .xsmall(),
-                            Action::DismissError,
-                        )),
-                )
-            })
-            .child(
-                div()
-                    .id("skill-catalog-results")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .pt_1()
-                    .pb_3()
-                    .overflow_y_scroll()
-                    .when_some(status, |list, status| {
-                        list.child(
-                            div()
-                                .id("skill-catalog-status")
-                                .role(Role::Label)
-                                .aria_value(status.to_owned())
-                                .px_4()
-                                .py_6()
-                                .text_center()
-                                .text_color(muted)
-                                .child(status.to_owned()),
-                        )
-                    })
-                    .children(rows),
-            )
+            .child(catalog)
+            .child(footer)
             .into_any_element(),
     )
 }

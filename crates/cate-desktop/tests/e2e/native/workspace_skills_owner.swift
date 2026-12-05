@@ -147,7 +147,7 @@ struct WorkspaceSkillsOwnerProbe {
         try await openCatalog()
         let host = try await wait(.seconds(5), "the Skills host") { self.labelled("Skills") }
         let catalog = try await wait(.seconds(5), "mounted Skills content") { self.labelled("Skills catalog") }
-        let addSource = try await wait(.seconds(5), "Add a skill source in the host header") {
+        let addSource = try await wait(.seconds(5), "Add a skill source in the host footer") {
             self.button("Add a skill source")
         }
         let hostOwnsActions = contains(host, catalog) && contains(host, addSource) && !contains(catalog, addSource)
@@ -168,14 +168,17 @@ struct WorkspaceSkillsOwnerProbe {
         return ["catalogClosedAndSourcesOpened": true]
     }
 
+    /// Skills is a dialog over the workspace (Electron `ListDialog`, 620 by
+    /// 600 at most); Close Skills and Escape dismiss it.
     private func standaloneCatalog() async throws -> [String: Any] {
         func open() async throws -> Bool {
             try key(1, flags: [.maskAlternate, .maskCommand]) // Option-Command-S, Skills
-            let catalog = try await wait(.seconds(5), "the standalone Skills catalog") { self.labelled("Skills catalog") }
+            let catalog = try await wait(.seconds(5), "the Skills catalog") { self.labelled("Skills catalog") }
             guard let window = controls().first, let windowFrame = frame(window), let catalogFrame = frame(catalog) else {
-                throw SkillsProbeError("the standalone catalog and its window must have native bounds")
+                throw SkillsProbeError("the catalog and its window must have native bounds")
             }
-            return catalogFrame.width >= windowFrame.width * 0.95 && catalogFrame.height >= windowFrame.height * 0.9
+            let inDialog = ancestors(of: catalog).contains { attribute($0, kAXSubroleAttribute) as? String == kAXDialogSubrole }
+            return inDialog && catalogFrame.width < windowFrame.width && catalogFrame.height < windowFrame.height
         }
         func returnedToWorkspace() async throws {
             let _: AXUIElement = try await wait(.seconds(5), "Skills to dismiss and return to the workspace") {
@@ -183,13 +186,13 @@ struct WorkspaceSkillsOwnerProbe {
                 return self.button("Usage")
             }
         }
-        let coveredWindowViaBack = try await open()
-        try await press("Back")
+        let dialogClosedViaButton = try await open()
+        try await press("Close Skills")
         try await returnedToWorkspace()
-        let coveredWindowViaEscape = try await open()
+        let dialogClosedViaEscape = try await open()
         try key(53, flags: []) // Escape
         try await returnedToWorkspace()
-        return ["coveredWindowViaBack": coveredWindowViaBack, "coveredWindowViaEscape": coveredWindowViaEscape]
+        return ["dialogClosedViaButton": dialogClosedViaButton, "dialogClosedViaEscape": dialogClosedViaEscape]
     }
 
     private func catalogLayout() async throws -> [String: Any] {
