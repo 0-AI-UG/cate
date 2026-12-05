@@ -191,29 +191,44 @@ async fn closing_one_files_session_cancels_only_its_search_and_forgets_its_resul
 async fn closing_then_reopening_files_restores_its_search_at_the_same_workspace_root() {
     use cate_desktop::DesktopWorkspace;
 
-    let workspace =
-        Workspace::start(&[("Needle.txt", b"first"), ("needle-other.txt", b"second")]).await;
-    let (mut client, mut files) = workspace.open(false).await;
+    let workspace = Workspace::start(&[
+        (".match.txt", b"Needle7"),
+        ("lowercase.txt", b"needle7"),
+        ("embedded.txt", b"Needle7Suffix"),
+        ("excluded.txt", b"Needle7"),
+        ("wrong-extension.md", b"Needle7"),
+    ])
+    .await;
+    let (mut client, mut files) = workspace.open(true).await;
     let folder = DesktopWorkspace::Local(workspace.paths.workspace().to_owned());
     files.show_root(&folder);
-    let mut generation = 0;
-    files.browse_action(
-        &mut client,
-        search("Needle", SearchMode::Path),
-        &mut generation,
-    );
+    let request = Search {
+        query: "Needle[0-9]".into(),
+        mode: SearchMode::Content,
+        case_sensitive: true,
+        max_matches: 8,
+        scope: None,
+        excludes: vec!["excluded.txt".into()],
+        respect_ignore: false,
+        is_regex: true,
+        whole_word: true,
+        includes: vec!["*.txt".into()],
+    };
+    files.browse_action(&mut client, FilesAction::Search(request.clone()), &mut 0);
     let completed = advance(&mut files, &mut client, |view| {
         view.search.as_ref().is_some_and(|search| !search.pending)
     })
     .await;
     let original = completed.search.as_ref().unwrap();
     assert_eq!(original.error, None);
-    assert_eq!(original.mode, SearchMode::Path);
+    assert_eq!(original.mode, SearchMode::Content);
     assert_eq!(original.matches.len(), 1);
     assert_eq!(
         original.matches[0].path,
-        FilePath::UnixBytes(b"Needle.txt".to_vec())
+        FilePath::UnixBytes(b".match.txt".to_vec())
     );
+    let saved = (completed.root_path.clone().unwrap(), request);
+    assert_eq!(files.saved_search.as_ref(), Some(&saved));
 
     assert!(files.close(&mut client));
     assert!(matches!(files.screen(), FilesScreen::Closed));
@@ -225,25 +240,31 @@ async fn closing_then_reopening_files_restores_its_search_at_the_same_workspace_
             && view.search.as_ref().is_none_or(|search| !search.pending)
     })
     .await;
-    let observed = reopened.search.as_ref().map(|search| {
-        (
-            search.mode,
-            search
-                .matches
-                .iter()
-                .map(|entry| &entry.path)
-                .collect::<Vec<_>>(),
-        )
-    });
+    let restored = reopened.search.as_ref().expect("restore the root search");
+    assert_eq!(restored.query, original.query);
+    assert_eq!(restored.mode, original.mode);
+    assert_eq!(restored.error, None);
+    assert_eq!(restored.matches, original.matches);
+    assert_eq!(files.saved_search.as_ref(), Some(&saved));
     assert_eq!(completed.root_path, reopened.root_path);
     assert_eq!(reopened.directory, file("."));
+    assert!(files.close(&mut client));
     workspace.stop(client).await;
 
-    assert_eq!(
-        observed,
-        Some((SearchMode::Path, vec![&original.matches[0].path])),
-        "reopening the same workspace root should restore the saved search mode and query"
-    );
+    let another = Workspace::start(&[("other.txt", b"Needle7")]).await;
+    let (mut another_client, _) = another.open(true).await;
+    files.reconcile(&mut another_client);
+    files.open(&mut another_client);
+    files.show_root(&DesktopWorkspace::Local(
+        another.paths.workspace().to_owned(),
+    ));
+    let other = advance(&mut files, &mut another_client, |view| {
+        view.page.is_some() && !view.listing_pending
+    })
+    .await;
+    assert_ne!(other.root_path, reopened.root_path);
+    assert!(other.search.is_none());
+    another.stop(another_client).await;
 }
 
 #[tokio::test]
@@ -251,6 +272,9 @@ async fn files_search_replaces_its_case_option_without_changing_directory_state(
     let workspace =
         Workspace::start(&[("Needle.txt", b"first"), ("needle-other.txt", b"second")]).await;
     let (mut client, mut files) = workspace.open(false).await;
+    files.show_root(&cate_desktop::DesktopWorkspace::Local(
+        workspace.paths.workspace().to_owned(),
+    ));
     let original = advance(&mut files, &mut client, |view| {
         view.page.is_some() && !view.listing_pending
     })
@@ -258,22 +282,25 @@ async fn files_search_replaces_its_case_option_without_changing_directory_state(
     let mut generation = 0;
     let mut observed_id = None;
     for (case_sensitive, count) in [(false, 2), (true, 1)] {
+        let request = Search {
+            query: "Needle".into(),
+            mode: SearchMode::Path,
+            case_sensitive,
+            max_matches: 8,
+            scope: None,
+            excludes: Vec::new(),
+            respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
+        };
         files.browse_action(
             &mut client,
-            FilesAction::Search(Search {
-                query: "Needle".into(),
-                mode: SearchMode::Path,
-                case_sensitive,
-                max_matches: 8,
-                scope: None,
-                excludes: Vec::new(),
-                respect_ignore: true,
-                is_regex: false,
-                whole_word: false,
-                includes: Vec::new(),
-            }),
+            FilesAction::Search(request.clone()),
             &mut generation,
         );
+        let saved = (original.root_path.clone().unwrap(), request);
+        assert_eq!(files.saved_search.as_ref(), Some(&saved));
         let FilesScreen::Browse(pending) = files.screen() else {
             panic!("a new query or case option must keep the Files view open");
         };
@@ -300,6 +327,7 @@ async fn files_search_replaces_its_case_option_without_changing_directory_state(
         );
         assert_eq!(complete.directory, original.directory);
         assert_eq!(complete.page, original.page);
+        assert_eq!(files.saved_search.as_ref(), Some(&saved));
     }
     assert_eq!(generation, 0, "search delivery does not allocate an editor");
     workspace.stop(client).await;
