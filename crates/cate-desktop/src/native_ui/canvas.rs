@@ -6,7 +6,7 @@ use super::{
     terminal, terminal_keys,
     terminal_pointer::{Grid, Pointer},
     terminal_session::{TerminalPane, TerminalPanes},
-    worker::{CanvasDemand, CanvasFilesMount, PresenceInput, Request},
+    worker::{CanvasDemand, CanvasFileOpen, CanvasFilesMount, PresenceInput, Request},
 };
 use cate_client::TerminalMouseEvent;
 use cate_desktop::CanvasViewport;
@@ -165,6 +165,9 @@ pub(super) struct WorkspaceCanvas {
     terminal_open_focus: Option<PanelId>,
     /// A Files panel the user just opened, given the Files tree once it lands.
     files_open_browse: Option<PanelId>,
+    /// A file the worker asked to open in a Files panel, until it opens.
+    file_open: Option<CanvasFileOpen>,
+    file_open_seen: Option<u64>,
     /// Find in Files or the Search toggle waits for the panel's tree to mount.
     files_search_pending: bool,
     terminal_find: Option<TerminalFindInput>,
@@ -194,6 +197,7 @@ pub(super) struct CanvasDocument {
     pub reveal_terminal: Option<PanelId>,
     pub file_attachment: Option<cate_client::FileAttachment>,
     pub files_mount: Option<CanvasFilesMount>,
+    pub open_file: Option<CanvasFileOpen>,
     pub browser_opened: Arc<BTreeMap<PanelId, (u64, u64)>>,
     pub browser_traversal: Arc<super::browser_traversal::TraversalControls>,
 }
@@ -286,6 +290,8 @@ impl WorkspaceCanvas {
             terminal_reveal: document.reveal_terminal.clone().map(|panel| (panel, false)),
             terminal_open_focus: None,
             files_open_browse: None,
+            file_open: document.open_file.clone(),
+            file_open_seen: document.open_file.as_ref().map(|open| open.request),
             files_search_pending: false,
             terminal_find: None,
             terminal_pointers: BTreeMap::new(),
@@ -327,6 +333,13 @@ impl WorkspaceCanvas {
         let reveal_changed = document.reveal_terminal.as_ref()
             != self.terminal_reveal.as_ref().map(|(panel, _)| panel);
         let document_changed = !Arc::ptr_eq(&self.document, &document.document);
+        if let Some(open) = &document.open_file
+            && self.file_open_seen != Some(open.request)
+        {
+            self.file_open_seen = Some(open.request);
+            self.file_open = Some(open.clone());
+            cx.notify();
+        }
         if !document_changed
             && self.layout == document.layout
             && Arc::ptr_eq(&self.terminals, &terminals)
@@ -1336,6 +1349,7 @@ impl WorkspaceCanvas {
         self.reveal_worktree_terminal(window);
         self.apply_terminal_open_focus(window, cx);
         self.apply_files_open_browse();
+        self.apply_file_open(window, cx);
         self.focus_placement(window, cx);
         // A detached window holding the keyboard syncs it as it draws.
         let active_window = cx.active_window();

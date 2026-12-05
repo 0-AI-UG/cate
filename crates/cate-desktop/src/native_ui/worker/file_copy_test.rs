@@ -7,7 +7,7 @@ async fn open_files(
     folder: &Path,
     requests: &mpsc::Sender<Request>,
     snapshots: &mut watch::Receiver<Snapshot>,
-) -> DesktopWorkspace {
+) -> (DesktopWorkspace, CanvasFilesMount) {
     requests
         .send(Request::Open(folder.to_owned()))
         .await
@@ -24,7 +24,7 @@ async fn open_files(
     requests
         .send(Request::AnswerTrust {
             request,
-            trusted: false,
+            trusted: true,
         })
         .await
         .unwrap();
@@ -35,14 +35,8 @@ async fn open_files(
         })
         .await
         .unwrap();
-    requests
-        .send(Request::Files {
-            folder: folder.clone(),
-            intent: FilesIntent::Open,
-        })
-        .await
-        .unwrap();
-    folder
+    let mount = files_panel_test::mount_files_panel(requests, snapshots, &folder).await;
+    (folder, mount)
 }
 
 async fn displayed(
@@ -113,12 +107,14 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 let root = FilePath::Utf8(".".into());
                 let name = FilePath::UnixBytes(b"capture.raw".to_vec());
                 let second = FilePath::UnixBytes(b"second.txt".to_vec());
-                let source_folder = open_files(&source, &requests, &mut snapshots).await;
+                let (source_folder, source_mount) =
+                    open_files(&source, &requests, &mut snapshots).await;
                 let (page, slot) = displayed(&mut snapshots, &source_folder, |_| true).await;
                 assert!(slot.is_none());
                 requests
-                    .send(Request::Files {
+                    .send(Request::CanvasFiles {
                         folder: source_folder.clone(),
+                        mount: source_mount,
                         // Legacy "Copy 2 Items".
                         intent: FilesIntent::Action(FilesAction::CopyFiles {
                             parent: root.clone(),
@@ -153,7 +149,8 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                     .wait_for(|state| matches!(state.screen, Screen::Welcome))
                     .await
                     .unwrap();
-                let target_folder = open_files(&target, &requests, &mut snapshots).await;
+                let (target_folder, target_mount) =
+                    open_files(&target, &requests, &mut snapshots).await;
                 let (page, slot) = displayed(&mut snapshots, &target_folder, |files| {
                     files.paste_file.is_some()
                 })
@@ -161,8 +158,9 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 let (revision, captured_names) = slot.unwrap();
                 eprintln!("Observed the captured files in the destination workspace.");
                 assert_eq!(captured_names, [name.clone(), second.clone()]);
-                let paste = |revision, page| Request::Files {
+                let paste = |revision, page| Request::CanvasFiles {
                     folder: target_folder.clone(),
+                    mount: target_mount.clone(),
                     intent: FilesIntent::Action(FilesAction::PasteFile {
                         parent: root.clone(),
                         page,
@@ -188,8 +186,9 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 assert_eq!(fs::read(target.join("capture.raw")).unwrap(), b"occupied");
                 fs::remove_file(target.join("capture.raw")).unwrap();
                 requests
-                    .send(Request::Files {
+                    .send(Request::CanvasFiles {
                         folder: target_folder.clone(),
+                        mount: target_mount.clone(),
                         intent: FilesIntent::Action(FilesAction::Refresh),
                     })
                     .await

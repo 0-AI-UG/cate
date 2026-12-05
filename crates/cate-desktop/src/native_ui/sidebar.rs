@@ -9,12 +9,11 @@ use super::{
         self, ActiveCateTheme, Glyph,
         metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, WINDOW_CONTROLS_INSET},
     },
-    files_session::FilesScreen,
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
     shell::{SettingsPage, drag_window, shown_page},
     sidebar_menu::MenuTarget,
-    worker::{FilesIntent, RepositoryIntent, Request, SavedWorkspaceAction, Screen},
+    worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen},
     workspace_label,
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
@@ -263,35 +262,18 @@ fn kind_glyph(kind: PanelKind) -> Glyph {
 impl WorkspacesView {
     /// Closes the workspace view covering the canvas, if any.
     pub(super) fn show_canvas(&mut self, folder: &DesktopWorkspace, cx: &mut Context<Self>) {
-        let Screen::Workspace {
-            repository, files, ..
-        } = &self.snapshot.screen
-        else {
+        let Screen::Workspace { repository, .. } = &self.snapshot.screen else {
             return;
         };
-        let folder = folder.clone();
-        let request = if matches!(repository, RepositoryScreen::Open(_)) {
-            Request::Repository {
-                folder,
-                intent: RepositoryIntent::Close,
-            }
-        } else if self.files_mount.is_none()
-            && matches!(
-                files,
-                FilesScreen::Browse(_)
-                    | FilesScreen::Editor(..)
-                    | FilesScreen::Image(_)
-                    | FilesScreen::Pdf(_)
-            )
-        {
-            Request::Files {
-                folder,
-                intent: FilesIntent::Close,
-            }
-        } else {
-            return;
-        };
-        self.request(request, cx);
+        if matches!(repository, RepositoryScreen::Open(_)) {
+            self.request(
+                Request::Repository {
+                    folder: folder.clone(),
+                    intent: RepositoryIntent::Close,
+                },
+                cx,
+            );
+        }
     }
 
     /// Shows the canvas and selects the node holding `panel`.

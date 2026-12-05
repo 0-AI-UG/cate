@@ -81,6 +81,8 @@ mod file_drop_test;
 #[cfg(test)]
 mod file_export_test;
 #[cfg(test)]
+mod files_panel_test;
+#[cfg(test)]
 mod image_preview_test;
 #[cfg(test)]
 mod lifecycle_test;
@@ -520,7 +522,6 @@ pub(super) enum RepositoryIntent {
 }
 
 pub(super) enum FilesIntent {
-    Open,
     Close,
     Browse,
     Action(FilesAction),
@@ -531,6 +532,15 @@ pub(super) enum FilesIntent {
 pub(super) struct CanvasFilesMount {
     pub panel: PanelId,
     pub generation: u64,
+}
+
+/// A file Repository or a workspace handoff asks the canvas to open in a
+/// Files panel; `request` tells a new ask from one already shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CanvasFileOpen {
+    pub request: u64,
+    pub path: FilePath,
+    pub worktree: Option<cate_model::WorktreeId>,
 }
 
 pub(super) enum BrowserIntent {
@@ -1812,6 +1822,10 @@ impl Owner {
         files.set_pdf_preview_available(workspaces.supports_native_pdf());
         let mut canvas_files: Option<(CanvasFilesMount, Option<FilePath>)> = None;
         let mut pending_file_mount: Option<super::terminal_file_link::PendingMount> = None;
+        // The last file asked of the canvas, and the handoff proof its
+        // Files panel opens with.
+        let mut canvas_file_open: Option<CanvasFileOpen> = None;
+        let mut handoff_proof: Option<FileHandoff> = None;
         // A Files mount for a panel the user just picked waits for the
         // runtime to confirm that panel's edit.
         let mut deferred_canvas_mount: Option<(Request, tokio::time::Instant)> = None;
@@ -1866,23 +1880,28 @@ impl Owner {
                     None => pending_file_mount = Some(pending),
                     Some(false) => {}
                     Some(true) => {
-                        if (canvas_files.is_some() || matches!(files.screen(), FilesScreen::Closed))
-                            && let Ok(checkout) = super::terminal_file_link::canvas_file_source(
-                                client,
-                                &pending.panel,
-                            )
-                            .await
+                        if let Ok(checkout) =
+                            super::terminal_file_link::canvas_file_source(client, &pending.panel)
+                                .await
                             && let Some(generation) = self.editor_generation.checked_add(1)
                             && files.close(client)
                         {
                             self.editor_generation = generation;
-                            files.open_canvas_at(
-                                client,
-                                pending.path.clone(),
-                                pending.line,
-                                checkout,
-                                &mut self.editor_generation,
-                            );
+                            match handoff_proof.take() {
+                                Some(proof) if checkout.is_none() && proof.path == pending.path => {
+                                    files.open_handoff(client, proof, &mut self.editor_generation);
+                                }
+                                proof => {
+                                    handoff_proof = proof;
+                                    files.open_canvas_at(
+                                        client,
+                                        pending.path.clone(),
+                                        pending.line,
+                                        checkout,
+                                        &mut self.editor_generation,
+                                    );
+                                }
+                            }
                             canvas_files = Some((
                                 CanvasFilesMount {
                                     panel: pending.panel,
@@ -2059,16 +2078,7 @@ impl Owner {
                 files.draft(draft.editor, &draft.input);
             }
             review_watch_due &= repository.active();
-            if worktree_terminal.is_some()
-                && (repository.active()
-                    || matches!(
-                        files.screen(),
-                        FilesScreen::Browse(_)
-                            | FilesScreen::Editor(..)
-                            | FilesScreen::Image(_)
-                            | FilesScreen::Pdf(_)
-                    ))
-            {
+            if worktree_terminal.is_some() && repository.active() {
                 worktree_terminal = None;
             }
             let (wanted, wanted_review, wanted_page, wanted_pdf) = {
@@ -2134,11 +2144,16 @@ impl Owner {
                 }
                 files.reconcile(client);
                 repository.reconcile_images(client);
-                if matches!(files.screen(), FilesScreen::Closed)
+                if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()
                     && let Some(proof) = incoming_handoff.take()
                 {
-                    files.open_handoff(client, proof, &mut self.editor_generation);
+                    canvas_file_open = Some(next_file_open(
+                        canvas_file_open.as_ref(),
+                        proof.path.clone(),
+                        None,
+                    ));
+                    handoff_proof = Some(proof);
                 }
                 files.show_clipboard(&folder, file_clipboard);
                 files.show_root(&folder);
@@ -2276,7 +2291,12 @@ impl Owner {
                 || published_document
                     .as_ref()
                     .and_then(|document| document.files_mount.as_ref())
-                    != files_mount;
+                    != files_mount
+                || (document.is_some()
+                    && published_document
+                        .as_ref()
+                        .and_then(|document| document.open_file.as_ref())
+                        != canvas_file_open.as_ref());
             let skills_changed = &published_skills.catalog != skill_catalog.screen()
                 || &published_skills.sources != skill_sources.screen();
             if canvas_changed
@@ -2308,6 +2328,7 @@ impl Owner {
                             reveal_terminal: reveal_terminal.clone(),
                             file_attachment,
                             files_mount: files_mount.cloned(),
+                            open_file: canvas_file_open.clone(),
                             browser_opened: Arc::clone(opened_browser_tabs.settled()),
                             browser_traversal: Arc::clone(browser_traversal.controls()),
                         })
@@ -3048,13 +3069,7 @@ impl Owner {
                     let result = match source {
                         Some(BrowserPageSource::Markdown { editor, link }) => {
                             open_markdown_in_browser(
-                                &mut files,
-                                client,
-                                &epoch,
-                                editor,
-                                &link,
-                                *operation,
-                                canvas_files.is_some(),
+                                &files, client, &epoch, editor, &link, *operation,
                             )
                         }
                         Some(BrowserPageSource::Traversal(direction)) => match operation.as_ref() {
@@ -3446,14 +3461,37 @@ impl Owner {
                                 }
                             }
                         }
-                        if files.open_from_repository(
-                            client,
+                        // The file opens in a canvas Files panel, bound to
+                        // the document worktree of a linked checkout.
+                        let worktree = match &checkout {
+                            None => None,
+                            Some(checkout) => {
+                                let inventory = client.repository_worktrees().await.ok();
+                                let worktree = inventory
+                                    .zip(client.session().core().projection())
+                                    .and_then(|(inventory, projection)| {
+                                        super::terminal_file_link::document_worktree(
+                                            &projection.confirmed().document,
+                                            &inventory,
+                                            &checkout.registration,
+                                        )
+                                    });
+                                if worktree.is_none() {
+                                    notice = Some(
+                                        "Could not open the file. Its checkout is not a workspace worktree."
+                                            .into(),
+                                    );
+                                    continue;
+                                }
+                                worktree
+                            }
+                        };
+                        canvas_file_open = Some(next_file_open(
+                            canvas_file_open.as_ref(),
                             action.path,
-                            checkout,
-                            &mut self.editor_generation,
-                        ) {
-                            repository.close();
-                        }
+                            worktree,
+                        ));
+                        repository.close();
                     }
                     RepositoryIntent::Action(action) => repository.act(action),
                 },
@@ -3482,7 +3520,6 @@ impl Owner {
                         .client_mut()
                         .filter(|client| admitted_epoch(client) == Some(&epoch))
                         && matches_canvas_editor(client, &panel, path.as_ref())
-                        && (canvas_files.is_some() || matches!(files.screen(), FilesScreen::Closed))
                         && !canvas_files
                             .as_ref()
                             .is_some_and(|(mount, _)| mount.panel == panel)
@@ -3505,27 +3542,14 @@ impl Owner {
                 }
                 Some(Request::Files {
                     folder: requested,
-                    intent: FilesIntent::Open,
-                }) if folder == requested && !mounted_action && canvas_files.is_some() => {
-                    // The sidebar takes Files back from a canvas panel.
-                    if let Some(client) = connection.client_mut()
-                        && files.close(client)
-                    {
-                        canvas_files = None;
-                        repository.close();
-                        files.open(client);
-                    }
-                }
-                Some(Request::Files {
-                    folder: requested,
                     intent: FilesIntent::Action(FilesAction::PreviewListedPdf { page, path }),
-                }) if folder == requested && (mounted_action || canvas_files.is_none()) => {
+                }) if folder == requested && mounted_action => {
                     pending_pdf = Some((page, path));
                 }
                 Some(Request::Files {
                     folder: requested,
                     intent: FilesIntent::Editor(id, EditorAction::RenderDiagram { scope, block }),
-                }) if folder == requested => {
+                }) if folder == requested && mounted_action => {
                     Box::pin(
                         files.render_markdown_diagram(workspaces, connection, id, &scope, block),
                     )
@@ -3535,16 +3559,18 @@ impl Owner {
                     folder: requested,
                     intent,
                 }) if folder == requested
+                    // Only a canvas drop acts without a mounted Files panel.
                     && (mounted_action
-                        || canvas_files.is_none()
-                        || matches!(intent, FilesIntent::Editor(..))) =>
+                        || matches!(
+                            intent,
+                            FilesIntent::Action(FilesAction::ImportDropped {
+                                canvas: Some(_),
+                                ..
+                            })
+                        )) =>
                 {
                     if let Some(client) = connection.client_mut() {
                         match intent {
-                            FilesIntent::Open => {
-                                repository.close();
-                                files.open(client);
-                            }
                             FilesIntent::Close => {
                                 if files.close(client) {
                                     canvas_files = None;
@@ -3644,7 +3670,6 @@ impl Owner {
                                 let _copying = self.quit_blockers.hold("Copying dropped files");
                                 let targets_current_canvas = page.is_none()
                                     && matches!(&parent, FilePath::Utf8(path) if path == DEFAULT_DROP_PARENT)
-                                    && matches!(files.screen(), FilesScreen::Closed)
                                     && canvas
                                         .as_ref()
                                         .zip(published_document.as_ref())
@@ -4091,6 +4116,19 @@ impl Owner {
     }
 }
 
+/// The next ask for the canvas to open `path` in a Files panel.
+fn next_file_open(
+    previous: Option<&CanvasFileOpen>,
+    path: FilePath,
+    worktree: Option<cate_model::WorktreeId>,
+) -> CanvasFileOpen {
+    CanvasFileOpen {
+        request: previous.map_or(1, |open| open.request.wrapping_add(1)),
+        path,
+        worktree,
+    }
+}
+
 fn handoff_workspace(
     source: &DesktopWorkspace,
     path: FilePath,
@@ -4153,14 +4191,14 @@ fn shows_canvas_editor(
         })
 }
 
+/// A Markdown web link opens a Browser panel beside the Files panel.
 fn open_markdown_in_browser(
-    files: &mut FilesSession,
+    files: &FilesSession,
     client: Option<&mut LocalReconnectSession>,
     epoch: &EpochId,
     editor: u64,
     link: &MarkdownWebLink,
     operation: cate_model::Operation,
-    mounted: bool,
 ) -> Result<Option<cate_client::LocalEditId>, String> {
     let Some(client) = client else {
         return Ok(None);
@@ -4168,13 +4206,8 @@ fn open_markdown_in_browser(
     if !files.admits_markdown_link(client, editor, &link.scope, &link.text)
         || super::browser_tabs::web_url(link.address.as_str()).as_ref() != Some(&link.address)
         || !super::browser_session::opens_address(link.address.as_str(), &operation)
-        || (!mounted && !files.can_leave_editor())
     {
         return Ok(None);
     }
-    let edit = super::layout_session::edit_browser_panel(Some(client), epoch, operation)?;
-    if !mounted {
-        files.close(client);
-    }
-    Ok(Some(edit))
+    super::layout_session::edit_browser_panel(Some(client), epoch, operation).map(Some)
 }

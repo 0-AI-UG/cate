@@ -54,7 +54,6 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
         };
         let actions = tokio::spawn(async move {
             let folder = DesktopWorkspace::Local(project.clone());
-            let files = |intent| Request::Files { folder: folder.clone(), intent };
             let image_path = FilePath::UnixBytes(raster.as_bytes().to_vec());
             let note_path = FilePath::UnixBytes(note.as_bytes().to_vec());
             let original_pixels = [48, 209, 157, 255].repeat(48);
@@ -73,7 +72,8 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                 Screen::Workspace { folder: opened, document: Some(_), .. } if opened == &folder
             )).await.unwrap();
 
-            requests.send(files(FilesIntent::Open)).await.unwrap();
+            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
+        let files = |intent| Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent };
             tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
                 .await.expect("Files lists the WebP and Markdown entries").unwrap();
             requests.send(files(FilesIntent::Action(FilesAction::OpenFile(image_path.clone())))).await.unwrap();
@@ -151,7 +151,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                     else { unreachable!() };
                 *id
             };
-            let (epoch, scope, text) = {
+            let (epoch, scope, text, target) = {
                 let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
                     Screen::Workspace { files: FilesScreen::Editor(current, state), document: Some(document), .. }
                         if *current == editor && state.preview_visible && state.preview_scope.is_some() && document.layout.is_some()
@@ -162,6 +162,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                     document.layout.as_ref().unwrap().epoch.clone(),
                     state.preview_scope.as_ref().unwrap().clone(),
                     state.text.as_ref().unwrap().clone(),
+                    files_panel_test::main_window_target(&document.document, "markdown-browser-stack"),
                 )
             };
             let address = web_url(web).unwrap();
@@ -176,10 +177,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                     worktree: None,
                     fields: [("url".into(), serde_json::Value::String(url.into()))].into(),
                 },
-                target: PlacementTarget::Window {
-                    window: WindowId::main(),
-                    stack: DockId::new("markdown-browser-stack").unwrap(),
-                },
+                target: target.clone(),
             };
             for (source_text, id, target) in [
                 (Arc::from(text.as_ref()), PanelId::new("stale-markdown-browser").unwrap(), address.as_str()),
@@ -198,11 +196,11 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                 }).await.unwrap();
             }
             let opened = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                Screen::Workspace { files: FilesScreen::Closed, document: Some(doc), .. }
-                    if doc.document.panels.contains_key(&panel)
-            ))).await.expect("the current loopback link opens the workspace Browser").unwrap().screen.clone();
+                Screen::Workspace { files: FilesScreen::Editor(current, _), document: Some(doc), .. }
+                    if *current == editor && doc.document.panels.contains_key(&panel)
+            ))).await.expect("the current loopback link opens a Browser beside the Files panel").unwrap().screen.clone();
             let Screen::Workspace { document: Some(document), .. } = opened else { unreachable!() };
-            assert_eq!(document.document.panels.len(), 1);
+            assert_eq!(document.document.panels.len(), 2);
             let browser = BrowserPanelState::from_panel(&document.document.panels[&panel]).unwrap();
             assert_eq!(browser.tabs[0].url, address.as_str());
             assert_eq!(fs::read(project.join(raster)).unwrap(), replacement);
@@ -276,10 +274,6 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
         };
         let actions = async {
             let folder = DesktopWorkspace::Local(project.clone());
-            let files = |intent| Request::Files {
-                folder: folder.clone(),
-                intent,
-            };
             requests.send(Request::Open(project)).await.unwrap();
             let state = snapshots
                 .wait_for(|state| matches!(state.screen, Screen::Trust { .. }))
@@ -293,7 +287,8 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
                 folder: opened, document: Some(_), ..
             } if opened == &folder)).await.unwrap();
 
-            requests.send(files(FilesIntent::Open)).await.unwrap();
+            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
+        let files = |intent| Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent };
             snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
                 files: FilesScreen::Browse(browse), ..
             } if browse.content_search_allowed && !browse.listing_pending)).await.unwrap();

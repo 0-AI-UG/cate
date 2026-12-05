@@ -60,7 +60,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
                 unreachable!();
             };
             requests
-                .send(Request::AnswerTrust { request, trusted: false })
+                .send(Request::AnswerTrust { request, trusted: true })
                 .await
                 .unwrap();
             let folder = DesktopWorkspace::Local(project.clone());
@@ -70,10 +70,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
                 })
                 .await
                 .unwrap();
-            requests
-                .send(Request::Files { folder: folder.clone(), intent: FilesIntent::Open })
-                .await
-                .unwrap();
+            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
             let initial_page = displayed_page(&snapshots
                 .wait_for(|state| {
                     matches!(&state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
@@ -82,8 +79,8 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
                 .await
                 .unwrap());
             let name = FilePath::Utf8("Notes 文".into());
-            let create = |kind, parent, name, page| Request::Files {
-                folder: folder.clone(),
+            let create = |kind, parent, name, page| Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(),
                 intent: FilesIntent::Action(FilesAction::CreateEntry {
                     kind,
                     request: CreateEntryRequest { parent, name },
@@ -91,7 +88,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
                 }),
             };
             let root = FilePath::Utf8(".".into());
-            requests.send(Request::Files { folder: folder.clone(), intent: FilesIntent::Action(FilesAction::Refresh) }).await.unwrap();
+            requests.send(Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent: FilesIntent::Action(FilesAction::Refresh) }).await.unwrap();
             let root_page = displayed_page(&snapshots.wait_for(|state| {
                 matches!(&state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
                     if files.directory == root && files.page.as_ref().is_some_and(|page| !Arc::ptr_eq(page, &initial_page)))
@@ -122,8 +119,8 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
                 .unwrap();
 
             let parent = FilePath::UnixBytes("Notes 文".as_bytes().to_vec());
-            requests.send(Request::Files {
-                folder: folder.clone(),
+            requests.send(Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(),
                 intent: FilesIntent::Action(FilesAction::Expand(parent.clone())),
             }).await.unwrap();
             let folder_page = displayed_page(&snapshots.wait_for(|state| matches!(
@@ -143,8 +140,8 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             let created = project.join("Notes 文/todo.md");
             assert_eq!(fs::read(&created).unwrap(), b"");
             assert!(!project.join("todo.md").exists());
-            requests.send(Request::Files {
-                folder: folder.clone(),
+            requests.send(Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(),
                 intent: FilesIntent::Action(FilesAction::OpenFile(parent.join_name(&file).unwrap())),
             }).await.unwrap();
             snapshots.wait_for(|state| matches!(
@@ -152,7 +149,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
                     if editor.text.as_deref() == Some("")
             )).await.unwrap();
             fs::write(&created, b"preserve").unwrap();
-            requests.send(Request::Files { folder: folder.clone(), intent: FilesIntent::Browse }).await.unwrap();
+            requests.send(Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent: FilesIntent::Browse }).await.unwrap();
             let before_collision = displayed_page(&snapshots.wait_for(|state| matches!(
                 &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
                     if files.directory == parent && files.page.is_some()
@@ -165,8 +162,8 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             assert_eq!(fs::read(&created).unwrap(), b"preserve");
             let old_name = FilePath::UnixBytes(b"todo.md".to_vec());
             let new_name = FilePath::UnixBytes(b"renamed.md".to_vec());
-            let rename = |kind, target: &str, page| Request::Files {
-                folder: folder.clone(),
+            let rename = |kind, target: &str, page| Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(),
                 intent: FilesIntent::Action(FilesAction::RenameEntry {
                     kind,
                     request: RenameEntryRequest {
@@ -193,8 +190,8 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             assert!(!created.exists());
             assert!(!project.join("Notes 文/stale.md").exists());
             assert!(!project.join("Notes 文/wrong-kind.md").exists());
-            let move_to = |directory: &str, page| Request::Files {
-                folder: folder.clone(),
+            let move_to = |directory: &str, page| Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(),
                 intent: FilesIntent::Action(FilesAction::MoveEntry {
                     kind: FileEntryKind::File,
                     request: MoveEntryRequest {
@@ -237,8 +234,8 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
                         entry.name == listed && entry.kind == FileEntryKind::Directory))
             )).await.unwrap());
             fs::write(project.join("Notes 文/discard/inner.txt"), b"gone").unwrap();
-            let remove = |kind| Request::Files {
-                folder: folder.clone(),
+            let remove = |kind| Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(),
                 intent: FilesIntent::Action(FilesAction::RemoveEntry {
                     kind,
                     request: RemoveEntryRequest {

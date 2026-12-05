@@ -885,14 +885,12 @@ async fn desktop_files_exposes_the_canonical_root_after_workspace_admission() {
                     })
                     .await
                     .unwrap();
-                window
-                    .requests
-                    .send(Request::Files {
-                        folder: workspace.clone(),
-                        intent: FilesIntent::Open,
-                    })
-                    .await
-                    .unwrap();
+                files_panel_test::mount_files_panel(
+                    &window.requests,
+                    &mut window.snapshots,
+                    &workspace,
+                )
+                .await;
                 {
                     let state = window
                         .snapshots
@@ -1142,16 +1140,10 @@ async fn reopening_the_current_workspace_reuses_its_native_attachment_without_a_
             ))
             .await
             .unwrap();
-        // A later Files request gives the active worker a visible receipt
+        // A Files panel mount gives the active worker a visible receipt
         // after it has consumed the duplicate open in the same queue.
-        window
-            .requests
-            .send(Request::Files {
-                folder: workspace.clone(),
-                intent: FilesIntent::Open,
-            })
-            .await
-            .unwrap();
+        files_panel_test::mount_files_panel(&window.requests, &mut window.snapshots, &workspace)
+            .await;
         loop {
             let state = window.snapshots.borrow_and_update();
             let Screen::Workspace {

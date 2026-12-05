@@ -304,9 +304,10 @@ impl FilesSession {
         }
     }
 
-    /// Opens Files on `path` scrolled to the 1-based `line`, as a canvas
-    /// Files panel mounts it (a terminal file link). `checkout` reads it
-    /// from a worktree the panel is bound to.
+    /// Opens Files on `path` scrolled to the 1-based `line`, as a new canvas
+    /// Files panel mounts it (a terminal file link, Repository). `checkout`
+    /// reads it from a worktree the panel is bound to. Unlike a later mount,
+    /// this explicit open hands an Office document or PDF to the default app.
     pub fn open_canvas_at(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -316,10 +317,8 @@ impl FilesSession {
         editor_generation: &mut u64,
     ) {
         self.open(client);
-        if file_export::extension(&path).is_none() {
-            let source = checkout.map_or(OpenSource::Workspace(None), OpenSource::Worktree);
-            self.open_file(client, path, line, source, editor_generation);
-        }
+        let source = checkout.map_or(OpenSource::Workspace(None), OpenSource::Worktree);
+        self.open_file(client, path, line, source, editor_generation);
     }
 
     pub fn open_canvas(
@@ -334,25 +333,6 @@ impl FilesSession {
             let source = checkout.map_or(OpenSource::Workspace(None), OpenSource::Worktree);
             self.open_file(client, path, None, source, editor_generation);
         }
-    }
-
-    pub fn open_from_repository(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        path: FilePath,
-        checkout: Option<WorktreeRepositorySelection>,
-        editor_generation: &mut u64,
-    ) -> bool {
-        if !matches!(self.screen(), FilesScreen::Closed)
-            || connected_epoch(client) != self.epoch.as_ref()
-            || !trusted(client)
-        {
-            return false;
-        }
-        self.open(client);
-        let source = checkout.map_or(OpenSource::Workspace(None), OpenSource::Worktree);
-        self.open_file(client, path, None, source, editor_generation);
-        true
     }
 
     pub fn open_handoff(
@@ -1758,11 +1738,10 @@ fn trusted(client: &LocalReconnectSession) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_client::EditorConnection;
     use cate_desktop::LocalDocumentSession;
     use cate_model::{ClientId, TextBufferId, TextVersion};
     use cate_protocol::file_rpc::FileEntry;
-    use cate_protocol::{ClientDeclaration, Message, Reply, RpcError};
+    use cate_protocol::{ClientDeclaration, RpcError};
     use cate_test_support::TestRun;
 
     fn read_only_close(attachment: FileAttachment, phase: ReadOnlyClosePhase) -> ReadOnlyClose {

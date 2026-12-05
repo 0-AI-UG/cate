@@ -277,6 +277,7 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
             assert!(source_authentications > 0);
             requests.send(act(RepositoryAction::OpenWorkingFile(open))).await.unwrap();
             trust_workspace(&requests, &mut snapshots, &destination_workspace).await;
+            let mount = files_panel_test::open_asked_file(&requests, &mut snapshots, &destination_workspace, None).await;
             let (editor, basis) = {
                 let state = snapshots.wait_for(|state| matches!(&state.screen,
                     Screen::Workspace { folder, files: FilesScreen::Editor(_, editor), repository: RepositoryScreen::Closed, .. }
@@ -305,8 +306,9 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
                 };
                 editor.observe_save(1, Arc::from(saved_text)).unwrap()
             };
-            requests.send(Request::Files {
+            requests.send(Request::CanvasFiles {
                 folder: destination_workspace.clone(),
+                mount,
                 intent: FilesIntent::Editor(editor, EditorAction::Save(save)),
             }).await.unwrap();
             snapshots.wait_for(|state| matches!(&state.screen,

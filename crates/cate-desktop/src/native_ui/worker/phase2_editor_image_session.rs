@@ -60,10 +60,6 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
             let actions = async {
                 let folder = DesktopWorkspace::Local(project.clone());
                 let disk_markdown = project.join("README.md");
-                let files = |intent| Request::Files {
-                    folder: folder.clone(),
-                    intent,
-                };
                 requests.send(Request::Open(project)).await.unwrap();
                 let Screen::Trust { request, .. } = snapshots
                     .wait_for(|state| matches!(state.screen, Screen::Trust { .. }))
@@ -89,7 +85,8 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                     })
                     .await
                     .unwrap();
-                requests.send(files(FilesIntent::Open)).await.unwrap();
+                let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
+        let files = |intent| Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent };
                 let listed = |state: &Snapshot| {
                     matches!(&state.screen, Screen::Workspace {
                 files: FilesScreen::Browse(browse), ..

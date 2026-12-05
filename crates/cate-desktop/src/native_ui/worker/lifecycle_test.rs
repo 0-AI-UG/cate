@@ -342,10 +342,6 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
             };
             let actions = tokio::spawn(async move {
                 let folder = DesktopWorkspace::Local(project.clone());
-                let files = |intent| Request::Files {
-                    folder: folder.clone(),
-                    intent,
-                };
                 let path = FilePath::UnixBytes(b"note.txt".to_vec());
                 for (read_only, text) in [(true, "caf\u{fffd}\n"), (false, "café\n")] {
                     requests.send(Request::Open(project.clone())).await.unwrap();
@@ -378,7 +374,14 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                         })
                         .await
                         .unwrap();
-                    requests.send(files(FilesIntent::Open)).await.unwrap();
+                    let mount =
+                        files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder)
+                            .await;
+                    let files = |intent| Request::CanvasFiles {
+                        folder: folder.clone(),
+                        mount: mount.clone(),
+                        intent,
+                    };
                     snapshots
                         .wait_for(|snapshot| match &snapshot.screen {
                             Screen::Workspace {

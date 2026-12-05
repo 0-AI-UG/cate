@@ -56,22 +56,29 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 .wait_for(|state| matches!(state.screen, Screen::Trust { .. }))
                 .await.unwrap().screen.clone()
             else { unreachable!(); };
-            requests.send(Request::AnswerTrust { request, trusted: false }).await.unwrap();
+            requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
             let folder = DesktopWorkspace::Local(project.clone());
+            // A mounted Files panel does not keep drops off the canvas.
+            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
             let canvas = {
                 let shown = snapshots.wait_for(|state| matches!(
                     &state.screen,
-                    Screen::Workspace { document: Some(canvas), files: FilesScreen::Closed, .. }
-                        if canvas.file_attachment.is_some(),
+                    Screen::Workspace { document: Some(canvas), files: FilesScreen::Browse(_), .. }
+                        if canvas.file_attachment.is_some() && canvas.files_mount.as_ref() == Some(&mount),
                 )).await.unwrap();
                 let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
                     unreachable!();
                 };
                 Arc::clone(canvas)
             };
-            let drop_to = |parent, page, canvas, paths| Request::Files {
-                folder: folder.clone(),
-                intent: FilesIntent::Action(FilesAction::ImportDropped { parent, page, canvas, paths, opened: None }),
+            let drop_to = |parent, page, canvas: Option<Arc<CanvasDocument>>, paths| {
+                let intent = FilesIntent::Action(FilesAction::ImportDropped {
+                    parent, page, canvas: canvas.clone(), paths, opened: None,
+                });
+                match canvas {
+                    Some(_) => Request::Files { folder: folder.clone(), intent },
+                    None => Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent },
+                }
             };
             let default = FilePath::Utf8(DEFAULT_DROP_PARENT.into());
             let stale = Arc::new(CanvasDocument {
@@ -80,6 +87,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 reveal_terminal: canvas.reveal_terminal.clone(),
                 file_attachment: canvas.file_attachment,
                 files_mount: canvas.files_mount.clone(),
+                open_file: None,
                 browser_opened: Arc::clone(&canvas.browser_opened),
                 browser_traversal: Default::default(),
             });
@@ -111,7 +119,6 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             assert!(!project.join(".cate/tmp/link").exists());
             assert!(!project.join("stale").exists());
 
-            requests.send(Request::Files { folder: folder.clone(), intent: FilesIntent::Open }).await.unwrap();
             let inbox = FilePath::UnixBytes(b"inbox".to_vec());
             let (root, page, visible_canvas) = {
                 let shown = snapshots.wait_for(|state| matches!(
@@ -123,8 +130,8 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 };
                 (files.directory.clone(), Arc::clone(files.page.as_ref().unwrap()), Arc::clone(canvas))
             };
-            // Outside the Files tree there is no released row page. Even the
-            // current canvas attachment cannot claim such a drop while Files is open.
+            // Outside the Files tree there is no released row page: the
+            // canvas drop opens the workspace's own file where it is.
             let (opened, fallback) = tokio::sync::oneshot::channel();
             let original_layout = Arc::clone(&visible_canvas.document);
             requests.send(Request::Files {
@@ -137,15 +144,15 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                     opened: Some(opened),
                 }),
             }).await.unwrap();
-            assert!(fallback.await.is_err(), "the Canvas fallback must not claim the file");
+            assert_eq!(fallback.await.expect("the canvas drop opens the file").len(), 1);
             assert_eq!(fs::read(project.join("a.ts")).unwrap(), movable);
             assert!(!project.join("inbox/a.ts").exists());
             assert!(!project.join(".cate/tmp/a.ts").exists());
             requests.send(drop_to(
                 FilePath::Utf8(".cate/tmp".into()), Some(page.clone()), None, vec![dropped.join("stale")],
             )).await.unwrap();
-            requests.send(Request::Files {
-                folder: folder.clone(), intent: FilesIntent::Action(FilesAction::Refresh),
+            requests.send(Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(), intent: FilesIntent::Action(FilesAction::Refresh),
             }).await.unwrap();
             let refreshed = {
                 let shown = snapshots.wait_for(|state| matches!(
@@ -196,8 +203,9 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 (Arc::clone(page), Arc::clone(&canvas.document))
             };
             requests
-                .send(Request::Files {
+                .send(Request::CanvasFiles {
                     folder: folder.clone(),
+                    mount: mount.clone(),
                     intent: FilesIntent::Action(FilesAction::MoveEntry {
                         kind: FileEntryKind::File,
                         request: MoveEntryRequest {
@@ -232,8 +240,9 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             assert_eq!(fs::read(project.join("inbox/a.ts")).unwrap(), movable);
             assert!(!project.join("a.ts").exists());
 
-            requests.send(Request::Files {
-                folder: folder.clone(), intent: FilesIntent::Action(FilesAction::Expand(inbox.clone())),
+            requests.send(Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(),
+                intent: FilesIntent::Action(FilesAction::Expand(inbox.clone())),
             }).await.unwrap();
             let page = {
                 let shown = snapshots.wait_for(|state| matches!(

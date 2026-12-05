@@ -78,12 +78,12 @@ async fn exercise_document_export(
             let Screen::Trust { request, .. } = snapshots.wait_for(|snapshot| {
                 matches!(snapshot.screen, Screen::Trust { .. })
             }).await.unwrap().screen.clone() else { unreachable!() };
-            requests.send(Request::AnswerTrust { request, trusted: false }).await.unwrap();
+            requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
             let folder = DesktopWorkspace::Local(project.clone());
             snapshots.wait_for(|snapshot| matches!(
                 &snapshot.screen, Screen::Workspace { folder: opened, .. } if opened == &folder
             )).await.unwrap();
-            requests.send(Request::Files { folder: folder.clone(), intent: FilesIntent::Open }).await.unwrap();
+            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
             let document = FilePath::UnixBytes(document_name.into_bytes());
             let listed_action = {
                 let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(
@@ -100,8 +100,8 @@ async fn exercise_document_export(
                 }
             };
             let action = if use_search {
-                requests.send(Request::Files {
-                    folder: folder.clone(),
+                requests.send(Request::CanvasFiles {
+                    folder: folder.clone(), mount: mount.clone(),
                     intent: FilesIntent::Action(FilesAction::Search(Search {
                         query: "handout".into(), mode: SearchMode::Path, case_sensitive: false,
                         max_matches: 4, scope: None, excludes: Vec::new(), respect_ignore: true,
@@ -121,8 +121,8 @@ async fn exercise_document_export(
             } else {
                 listed_action
             };
-            requests.send(Request::Files {
-                folder: folder.clone(),
+            requests.send(Request::CanvasFiles {
+                folder: folder.clone(), mount: mount.clone(),
                 intent: FilesIntent::Action(action),
             }).await.unwrap();
 
@@ -152,7 +152,7 @@ async fn exercise_document_export(
             assert_eq!(fs::read(&source).unwrap(), original);
             assert_ne!(copy, source);
 
-            requests.send(Request::Files { folder: folder.clone(), intent: FilesIntent::Close }).await.unwrap();
+            requests.send(Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent: FilesIntent::Close }).await.unwrap();
             tokio::time::timeout(Duration::from_secs(2), snapshots.wait_for(|snapshot| matches!(
                 &snapshot.screen, Screen::Workspace { files: FilesScreen::Closed, .. }
             ))).await.expect("closing Files waits on no system opener").unwrap();

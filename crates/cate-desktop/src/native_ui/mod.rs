@@ -446,8 +446,6 @@ struct WorkspacesView {
     settings_search: Option<Entity<InputState>>,
     sidebar_hidden: bool,
     sidebar_width: f32,
-    /// Find in Files: focus the search field of the Files view about to show.
-    find_in_files: bool,
     sidebar_menu: Option<sidebar_menu::SidebarMenu>,
     panel_rename: Option<sidebar_menu::PanelRename>,
     palette: Option<palette::OpenPalette>,
@@ -665,24 +663,19 @@ impl WorkspacesView {
                         .canvas
                         .as_ref()
                         .filter(|(current, _)| current == folder)
-                {
-                    let show_canvas = if let Some(mount) = &self.files_mount {
-                        Request::CanvasFiles {
+                    && let Some(mount) = &self.files_mount
+                    && self
+                        .requests
+                        .try_send(Request::CanvasFiles {
                             folder: folder.clone(),
                             mount: mount.clone(),
                             intent: FilesIntent::Browse,
-                        }
-                    } else {
-                        Request::Files {
-                            folder: folder.clone(),
-                            intent: FilesIntent::Close,
-                        }
-                    };
-                    if self.requests.try_send(show_canvas).is_ok() {
-                        canvas.update(cx, |canvas, cx| {
-                            canvas.open_browser(Some(url.into()), window, cx)
-                        });
-                    }
+                        })
+                        .is_ok()
+                {
+                    canvas.update(cx, |canvas, cx| {
+                        canvas.open_browser(Some(url.into()), window, cx)
+                    });
                 }
             }
             cate_desktop::LinkOpenTarget::Ask => {}
@@ -725,7 +718,6 @@ impl WorkspacesView {
             settings_page: None,
             settings_search: None,
             sidebar_hidden: false,
-            find_in_files: false,
             sidebar_menu: None,
             panel_rename: None,
             sidebar_width,
@@ -1095,6 +1087,18 @@ impl WorkspacesView {
             self.files = None;
             self.files_mount = mount.clone();
         }
+        // Files shows only in the canvas Files panel that holds the session.
+        let Some(mount) = mount else {
+            self.files = None;
+            self.image = None;
+            if let Some((_, _, pane)) = self.pdf.take() {
+                pane.update(cx, |pane, _| pane.retire_demand());
+            }
+            if self.editor.take().is_some() {
+                self.editor_drafts.send_replace(None);
+            }
+            return;
+        };
         if !matches!(files, FilesScreen::Image(_)) {
             self.image = None;
         }
@@ -1111,45 +1115,25 @@ impl WorkspacesView {
                 if let Some((current, pane)) = &self.files
                     && current == folder
                 {
-                    let find_in_files = mount.is_none() && std::mem::take(&mut self.find_in_files);
                     pane.update(cx, |view, cx| {
                         view.update_snapshot(Arc::clone(snapshot), cx);
-                        if find_in_files {
-                            view.focus_search(cx);
-                        }
                     });
                     return;
                 }
-                if mount.is_none() {
-                    self.canvas_demand.send_replace(CanvasDemand::default());
-                }
                 let requests = self.requests.clone();
                 let workspace = folder.clone();
-                let find_in_files = mount.is_none() && std::mem::take(&mut self.find_in_files);
                 let owner = cx.entity().downgrade();
                 let canvas_owner = owner.clone();
                 let canvas_workspace = folder.clone();
-                let mounted_panel = mount.as_ref().map(|mount| mount.panel.clone());
-                let pane = cx.new(|cx| {
+                let mounted_panel = mount.panel.clone();
+                let pane = cx.new(|_| {
                     let mut pane = FilesPane::new(Arc::clone(snapshot), move |action| {
-                        let intent = FilesIntent::Action(action);
-                        let request = if let Some(mount) = &mount {
-                            Request::CanvasFiles {
-                                folder: workspace.clone(),
-                                mount: mount.clone(),
-                                intent,
-                            }
-                        } else {
-                            Request::Files {
-                                folder: workspace.clone(),
-                                intent,
-                            }
-                        };
-                        let _ = requests.try_send(request);
+                        let _ = requests.try_send(Request::CanvasFiles {
+                            folder: workspace.clone(),
+                            mount: mount.clone(),
+                            intent: FilesIntent::Action(action),
+                        });
                     });
-                    if find_in_files {
-                        pane.focus_search(cx);
-                    }
                     pane.on_open_terminal(move |window, cx| {
                         let owner = owner.clone();
                         window.defer(cx, move |window, cx| {
@@ -1172,13 +1156,7 @@ impl WorkspacesView {
                         );
                         window.defer(cx, move |window, cx| {
                             let _ = owner.update(cx, |view, cx| {
-                                view.open_files_on_canvas(
-                                    &folder,
-                                    panel.as_ref(),
-                                    files,
-                                    window,
-                                    cx,
-                                );
+                                view.open_files_on_canvas(&folder, &panel, files, window, cx);
                             });
                         });
                     });
@@ -1216,8 +1194,9 @@ impl WorkspacesView {
                                 }));
                             }
                             _ => {
-                                let _ = requests.try_send(Request::Files {
+                                let _ = requests.try_send(Request::CanvasFiles {
                                     folder: workspace.clone(),
+                                    mount: mount.clone(),
                                     intent: FilesIntent::Editor(id, action),
                                 });
                             }
@@ -1256,9 +1235,6 @@ impl WorkspacesView {
                     });
                     return;
                 }
-                if mount.is_none() {
-                    self.canvas_demand.send_replace(CanvasDemand::default());
-                }
                 let pane = cx.new(|_| ImageViewer::new(Arc::clone(snapshot)));
                 self.image = Some((folder.clone(), pane));
             }
@@ -1274,9 +1250,6 @@ impl WorkspacesView {
                 }
                 if let Some((_, _, pane)) = self.pdf.take() {
                     pane.update(cx, |pane, _| pane.retire_demand());
-                }
-                if mount.is_none() {
-                    self.canvas_demand.send_replace(CanvasDemand::default());
                 }
                 let pane = cx.new(|_| {
                     pdf_viewer::PdfViewer::new(
@@ -1328,14 +1301,13 @@ impl WorkspacesView {
         canvas.update(cx, |canvas, cx| canvas.mount_files_view(mounted, cx));
     }
 
-    /// Legacy Files "Open on Canvas": shows the canvas and opens `path` in
-    /// a Files panel there (in the worktree of the Files panel it came from).
-    /// Files' "Open on Canvas": one file is placed like a new panel; legacy
-    /// "Open N Files on Canvas" opens them side by side from the view centre.
+    /// Files' "Open on Canvas": one file is placed like a new panel, in the
+    /// worktree of the Files panel it came from; legacy "Open N Files on
+    /// Canvas" opens them side by side from the view centre.
     fn open_files_on_canvas(
         &mut self,
         folder: &DesktopWorkspace,
-        from_panel: Option<&cate_model::PanelId>,
+        from_panel: &cate_model::PanelId,
         mut files: Vec<cate_model::FilePath>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1351,12 +1323,11 @@ impl WorkspacesView {
         if shown != folder {
             return;
         }
-        let worktree = from_panel
-            .and_then(|panel| document.document.panels.get(panel))
+        let worktree = document
+            .document
+            .panels
+            .get(from_panel)
             .and_then(|panel| panel.worktree.clone());
-        if from_panel.is_none() {
-            self.show_canvas(folder, cx);
-        }
         if let Some((current, canvas)) = &self.canvas
             && current == folder
         {
@@ -1720,10 +1691,12 @@ impl Render for WorkspacesView {
             }
             _ => None,
         };
-        let canvas_visible = matches!(&self.snapshot.screen,
-            Screen::Workspace { document: Some(_), files, .. }
-            if self.files_mount.is_some()
-                || !matches!(files, FilesScreen::Browse(_) | FilesScreen::Editor(..) | FilesScreen::Image(_) | FilesScreen::Pdf(_))
+        let canvas_visible = matches!(
+            &self.snapshot.screen,
+            Screen::Workspace {
+                document: Some(_),
+                ..
+            }
         );
         presence_chrome::observe_window(
             &self.presence,
@@ -2057,22 +2030,6 @@ impl Render for WorkspacesView {
                                 .child(canvas.clone()),
                         )
                     },
-                )
-                .when_some(
-                    self.files.as_ref().filter(|_| self.files_mount.is_none()),
-                    |view, (_, pane)| view.child(pane.clone()),
-                )
-                .when_some(
-                    self.editor.as_ref().filter(|_| self.files_mount.is_none()),
-                    |view, (_, _, pane)| view.child(pane.clone()),
-                )
-                .when_some(
-                    self.image.as_ref().filter(|_| self.files_mount.is_none()),
-                    |view, (_, pane)| view.child(pane.clone()),
-                )
-                .when_some(
-                    self.pdf.as_ref().filter(|_| self.files_mount.is_none()),
-                    |view, (_, _, pane)| view.child(pane.clone()),
                 )
                 .children(blocker)
                 // Legacy `LeftSidebarReopen`: beside the window controls.

@@ -43,6 +43,17 @@ impl WorkspaceCanvas {
         self.mount_files(panel);
     }
 
+    /// Called as the canvas draws: opens the file Repository or a workspace
+    /// handoff asked for, once the canvas can place its panel.
+    pub(super) fn apply_file_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.file_open.take() else {
+            return;
+        };
+        if !self.open_file_panel(open.path.clone(), open.worktree.clone(), None, window, cx) {
+            self.file_open = Some(open);
+        }
+    }
+
     /// Shows the panel's file (or its tree when it has none) in the panel.
     fn mount_files(&self, panel: PanelId) -> bool {
         let Some(epoch) = self.editable_epoch().cloned() else {

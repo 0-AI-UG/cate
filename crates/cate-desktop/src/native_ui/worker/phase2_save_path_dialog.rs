@@ -66,7 +66,6 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
         };
         let actions = tokio::spawn(async move {
             let folder = DesktopWorkspace::Local(project.clone());
-            let files = |intent| Request::Files { folder: folder.clone(), intent };
             requests.send(Request::Open(project.clone())).await.unwrap();
             let trust = wait_for_snapshot(&mut snapshots, "trust prompt", |state| {
                 matches!(state.screen, Screen::Trust { .. })
@@ -76,7 +75,8 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
             wait_for_snapshot(&mut snapshots, "workspace file attachment", |state| matches!(&state.screen,
                 Screen::Workspace { document: Some(document), .. } if document.file_attachment.is_some()
             )).await;
-            requests.send(files(FilesIntent::Open)).await.unwrap();
+            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
+        let files = |intent| Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent };
             let root = wait_for_snapshot(&mut snapshots, "workspace root listing", |state| matches!(&state.screen,
                 Screen::Workspace { files: FilesScreen::Browse(browse), .. } if browse.page.is_some()
             )).await;
