@@ -293,8 +293,7 @@ import Vision
         try await press(searchFile.lastPathComponent)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
             until: deadline, expectedValue: searchFileText)
-        try await press("Browse Files")
-        try await press("Show Canvas")
+        try await press("Reveal Canvas")
         try await press("Settings")
         try await press("Runtime settings")
         try await press("Power")
@@ -2176,7 +2175,7 @@ import Vision
         try await pressDesktopControl("Full File Context", app: app, pid: pid, until: deadline)
         try await captureContext("repository-file-context-restored.png", full: false)
         try await pressDesktopControl("Collapse All", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Hide Repository", app: app, pid: pid, until: deadline)
 
         _ = try await indexOutput(["rm", "--force", "--cached", "--", path], checkout: workspace, until: deadline)
         try FileManager.default.removeItem(at: file)
@@ -2217,8 +2216,7 @@ import Vision
         try parent.write(to: mergeHead, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: mergeHead) }
 
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Staged", app: app, pid: pid, until: deadline)
         _ = try await desktopControl(path, role: kAXButtonRole, app: app, pid: pid, until: deadline)
@@ -2810,8 +2808,7 @@ import Vision
         let primaryBranchBytes = try Data(contentsOf: primaryBranchFile)
         try Data(managedWorking.utf8).write(to: managedFile)
         defer { try? managedOriginal.write(to: managedFile) }
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Review Changes in fixture-managed", app: app, pid: pid, until: deadline)
@@ -2852,8 +2849,7 @@ import Vision
         defer { try? files.removeItem(at: primaryImage) }
         try managedImageBytes.write(to: managedImage, options: .withoutOverwriting)
         defer { try? files.removeItem(at: managedImage) }
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Review Changes in fixture-managed", app: app, pid: pid, until: deadline)
@@ -2905,8 +2901,7 @@ import Vision
         }
         try MacOSWindowProbe.printJSON(["repositoryOpenedManagedWorkingImage": true])
 
-        try await pressDesktopControl("Browse Files", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Repository", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Worktrees", app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Adopt Worktree fixture-adoptable", app: app, pid: pid, until: deadline)
@@ -4334,7 +4329,7 @@ import Vision
                 .write(to: report.appendingPathComponent("browser-tabs.json"), options: .atomic)
             trace("opened, pinned and edited a Browser tab, then closed the inactive and active tab rows through confirmed workspace changes")
         }
-        try await pressDesktopControl("Browser Library", app: app, pid: pid, until: deadline, activate: true)
+        try await chooseBrowserMenu("Browser Library")
         try await replaceDesktopText("Bookmark URL", role: kAXTextFieldRole, from: "",
                                      to: bookmarkURL, app: app, pid: pid, until: deadline)
         try await replaceDesktopText("Bookmark title", role: kAXTextFieldRole, from: "",
@@ -4345,8 +4340,8 @@ import Vision
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("bookmark.png"),
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["FIXTUREBOOKMARK"], matchWords: true)
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Browser Library", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
+        try await chooseBrowserMenu("Browser Library")
         _ = try await desktopControl("Remove Bookmark", role: kAXButtonRole, app: app, pid: pid, until: deadline)
         trace("reopened the browser library and received its bookmark snapshot")
         try await openPage(bookmarkURL)
@@ -4366,7 +4361,7 @@ import Vision
                                             failure: "the original Library bookmark was not removed") {
                 try storedURLs().isEmpty ? true : nil
             }
-            try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
             _ = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
                                          until: deadline, expectedValue: bookmarkURL)
             try await chooseBrowserMenu("Bookmark This Page")
@@ -4418,7 +4413,7 @@ import Vision
         try await pressDesktopControl("History", app: app, pid: pid, until: deadline)
         _ = try await desktopControl("Search browsing history", role: kAXTextFieldRole,
                                      app: app, pid: pid, until: deadline, expectedValue: "")
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
         let filename = "CATEDOWNLOAD"
         try await chooseBrowserMenu("Downloads")
         _ = try await desktopControl("Save Download", role: kAXButtonRole, app: app, pid: pid,
@@ -4427,7 +4422,7 @@ import Vision
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: [filename], matchWords: true)
         trace("opened the seeded Downloads record directly from the Browser toolbar menu")
-        try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Reveal Canvas", app: app, pid: pid, until: deadline)
         try await chooseBrowserMenu("History")
         _ = try await desktopControl("Search browsing history", role: kAXTextFieldRole,
                                      app: app, pid: pid, until: deadline, expectedValue: "")
@@ -4440,7 +4435,7 @@ import Vision
                                           until: min(deadline, clock.now.advanced(by: .seconds(7))),
                                           desktop: true, expectedLabels: ["FIXTUREVISIT"], absentLabels: ["FIXTURECLEAR"])
         try await openPage(historyURL, requirePicker: true)
-        try await pressDesktopControl("Browser Library", app: app, pid: pid, until: deadline)
+        try await chooseBrowserMenu("Browser Library")
         try await pressDesktopControl("History", app: app, pid: pid, until: deadline)
         try await searchHistory(from: "", to: "visit")
         try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("history-remove-search.png"),
