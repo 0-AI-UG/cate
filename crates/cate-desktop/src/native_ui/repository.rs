@@ -9,11 +9,10 @@ use cate_protocol::{
     repository_rpc::{
         Branch, BranchCleanupReceipt, BranchInventory, ChangeKind, ChangedFile,
         CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedFileDiff, CommitPreparation,
-        Comparison, CreateWorktreeRequest, DeleteBranchRequest, DiffSide, DiscardPlan,
-        DiscardRequest, FileDiff, HistoryPage, IndexEdit, IndexEditPlan, InspectPullRequestRequest,
-        LinkedWorktree, MAX_COMMIT_MESSAGE_BYTES, StashOperation, StashState, WorktreeArchive,
-        WorktreeInventory, WorktreeRepositorySelection, WorktreeWatchCursor, valid_branch_name,
-        valid_commit_message,
+        Comparison, DeleteBranchRequest, DiffSide, DiscardPlan, DiscardRequest, FileDiff,
+        HistoryPage, IndexEdit, IndexEditPlan, InspectPullRequestRequest, LinkedWorktree,
+        MAX_COMMIT_MESSAGE_BYTES, StashOperation, WorktreeRepositorySelection, WorktreeWatchCursor,
+        valid_branch_name, valid_commit_message,
     },
 };
 use gpui_kit::{
@@ -25,6 +24,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         diff::{Diff, DiffInlineUnit, DiffMode, DiffState},
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        menu::{DropdownMenu, PopupMenuItem},
     },
     div, img, point,
     prelude::*,
@@ -141,7 +141,6 @@ pub(super) enum RepositoryDiscard {
 pub(super) enum RepositorySources {
     History(Arc<HistoryPage>),
     Branches(Arc<BranchInventory>),
-    Stash(Arc<StashState>),
     Worktrees(worktrees::WorktreeView),
 }
 
@@ -265,19 +264,6 @@ impl RepositorySnapshot {
         })
     }
 
-    pub(super) fn worktree_start_commit(&self) -> Option<&str> {
-        if self.combined.is_some()
-            || !self.inventory_ready
-            || matches!(self.sources, Some(RepositorySources::Worktrees(_)))
-        {
-            return None;
-        }
-        match &self.comparison {
-            Comparison::Commit { id } | Comparison::Commits { new: id, .. } => Some(id),
-            Comparison::Staged | Comparison::Working => None,
-        }
-    }
-
     fn visible_index_edit(&self, path: &FilePath) -> Option<(IndexEdit, Option<&FilePath>)> {
         if self.ignore_whitespace
             || self.selected.as_ref() != Some(path)
@@ -360,10 +346,6 @@ pub(super) enum RepositoryAction {
         row: Arc<CombinedRow>,
     },
     History,
-    OlderCommits {
-        checkout: Option<WorktreeRepositorySelection>,
-        history: Arc<HistoryPage>,
-    },
     Branches,
     FetchRemote {
         checkout: Option<WorktreeRepositorySelection>,
@@ -377,14 +359,9 @@ pub(super) enum RepositoryAction {
         checkout: Option<WorktreeRepositorySelection>,
         inventory: Arc<BranchInventory>,
     },
-    MergeBranchFastForward {
+    /// The commit card's stash and pop of the shown checkout.
+    Stash {
         checkout: Option<WorktreeRepositorySelection>,
-        inventory: Arc<BranchInventory>,
-        source: Branch,
-    },
-    Stash,
-    ApplyStash {
-        observation: Arc<StashState>,
         operation: StashOperation,
     },
     CreateBranch {
@@ -413,38 +390,6 @@ pub(super) enum RepositoryAction {
     Worktrees,
     ReviewWorktree(Box<LinkedWorktree>),
     ReviewPrimary,
-    AdoptWorktree(Box<LinkedWorktree>),
-    OpenWorktreeTerminal(Box<LinkedWorktree>),
-    PrepareWorktreeIntegration {
-        inventory: Arc<WorktreeInventory>,
-        target: Box<LinkedWorktree>,
-        direction: worktrees::WorktreeIntegrationDirection,
-    },
-    ConfirmWorktreeIntegration(Arc<worktrees::WorktreeIntegration>),
-    CancelWorktreeIntegration(Arc<worktrees::WorktreeIntegration>),
-    PrepareWorktreeRemoval(Box<LinkedWorktree>),
-    ConfirmWorktreeRemoval(Box<LinkedWorktree>),
-    CancelWorktreeRemoval,
-    PrepareWorktreeRestore(Box<WorktreeArchive>),
-    VerifyWorktreeArchive(Box<WorktreeArchive>),
-    ConfirmWorktreeRestore(Box<WorktreeArchive>),
-    CancelWorktreeRestore,
-    PrepareWorktreeForget(Box<cate_protocol::repository_rpc::ForgetWorktreeRequest>),
-    ConfirmWorktreeForget(Box<cate_protocol::repository_rpc::ForgetWorktreeRequest>),
-    CancelWorktreeForget,
-    PrepareWorktreeCreation,
-    PrepareWorktreeFromComparison {
-        checkout: Option<WorktreeRepositorySelection>,
-        comparison: Comparison,
-    },
-    PrepareWorktreeFromBranch {
-        checkout: Option<WorktreeRepositorySelection>,
-        inventory: Arc<BranchInventory>,
-        name: FilePath,
-    },
-    CreateWorktree(CreateWorktreeRequest),
-    RetryWorktreeCreation,
-    DismissWorktreeCreation,
     PreparePullRequestCheckout,
     InspectPullRequest(InspectPullRequestRequest),
     CheckoutPullRequest(CheckoutPullRequestRequest),
@@ -480,9 +425,6 @@ pub(super) enum RepositoryAction {
         preparation: Arc<CommitPreparation>,
         message: String,
     },
-    RetryCommitPreparation {
-        checkout: Option<WorktreeRepositorySelection>,
-    },
     Retry,
 }
 
@@ -504,7 +446,6 @@ pub(super) struct RepositoryPane {
     word_diff: bool,
     wrap_diff: bool,
     diff_context: DiffContext,
-    worktree_name: Option<Entity<InputState>>,
     pull_request_url: Option<Entity<InputState>>,
     commit_input: Option<RepositoryCommitInput>,
     branch_input: Option<RepositoryBranchInput>,
@@ -532,7 +473,6 @@ struct RepositoryDiffView {
 enum DiffContext {
     #[default]
     Surrounding,
-    Hidden,
     Full,
 }
 
@@ -540,7 +480,6 @@ impl DiffContext {
     fn lines(self) -> Option<usize> {
         match self {
             Self::Surrounding => Some(3),
-            Self::Hidden => Some(0),
             Self::Full => None,
         }
     }
@@ -567,7 +506,6 @@ impl RepositoryPane {
             word_diff: true,
             wrap_diff: false,
             diff_context: DiffContext::default(),
-            worktree_name: None,
             pull_request_url: None,
             commit_input: None,
             branch_input: None,
@@ -1099,12 +1037,42 @@ impl RepositoryPane {
             Some(0) => "No staged files".into(),
             Some(1) => "1 staged file".into(),
             Some(count) => format!("{count} staged files"),
-            None if form.busy || form.preparation_error.is_some() => String::new(),
-            None => "Checking staged changes…".into(),
+            None => String::new(),
         };
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
-        let checkout = self.snapshot.checkout.clone();
         let index_all = self.index_all_buttons(form.busy, cx);
+        let stash_disabled = form.busy
+            || self.snapshot.stash_mutating
+            || self.snapshot.error.is_some()
+            || self.snapshot.refresh_error.is_some();
+        let stash = [
+            (
+                "repository-stash-save",
+                Glyph::Inbox,
+                "Stash changes",
+                StashOperation::Save { message: None },
+            ),
+            (
+                "repository-stash-pop",
+                Glyph::ArrowUp,
+                "Pop latest stash",
+                StashOperation::Pop,
+            ),
+        ]
+        .map(|(id, glyph, label, operation)| {
+            let checkout = self.snapshot.checkout.clone();
+            bind_button_action(
+                design::icon_button(id, glyph, label).disabled(stash_disabled),
+                cx,
+                move |view, _, cx| {
+                    (view.on_action)(RepositoryAction::Stash {
+                        checkout: checkout.clone(),
+                        operation: operation.clone(),
+                    });
+                    cx.stop_propagation();
+                },
+            )
+        });
         Some(
             div()
                 .flex()
@@ -1138,19 +1106,30 @@ impl RepositoryPane {
                                 .when(!count.is_empty(), |actions| {
                                     actions.child(div().text_sm().text_color(muted).child(count))
                                 })
-                                .child(bind_button_action(
-                                    Button::new("repository-create-commit")
-                                        .label(if form.busy { "Committing…" } else { "Commit" })
-                                        .accessibility_label("Commit")
-                                        .disabled(rendered_preparation.is_none()),
-                                    cx,
-                                    move |view, _, cx| {
-                                        if let Some(rendered) = &rendered_preparation {
-                                            view.submit_commit_draft(rendered, cx);
-                                        }
-                                        cx.stop_propagation();
-                                    },
-                                )),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(bind_button_action(
+                                            Button::new("repository-create-commit")
+                                                .label(if form.busy {
+                                                    "Committing…"
+                                                } else {
+                                                    "Commit"
+                                                })
+                                                .accessibility_label("Commit")
+                                                .disabled(rendered_preparation.is_none()),
+                                            cx,
+                                            move |view, _, cx| {
+                                                if let Some(rendered) = &rendered_preparation {
+                                                    view.submit_commit_draft(rendered, cx);
+                                                }
+                                                cx.stop_propagation();
+                                            },
+                                        ))
+                                        .children(stash),
+                                ),
                         ),
                 )
                 .when_some(
@@ -1171,29 +1150,21 @@ impl RepositoryPane {
                 .when_some(form.preparation_error.clone(), |composer, message| {
                     composer.child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("repository-commit-preview-error")
-                                    .role(Role::Label)
-                                    .aria_label(message.clone())
-                                    .flex_1()
-                                    .text_sm()
-                                    .child(message),
-                            )
-                            .child(bind_button_action(
-                                Button::new("repository-commit-preview-retry")
-                                    .label("Retry Staged Preview"),
-                                cx,
-                                move |view, _, cx| {
-                                    (view.on_action)(RepositoryAction::RetryCommitPreparation {
-                                        checkout: checkout.clone(),
-                                    });
-                                    cx.stop_propagation();
-                                },
-                            )),
+                            .id("repository-commit-preview-error")
+                            .role(Role::Label)
+                            .aria_label(message.clone())
+                            .text_sm()
+                            .child(message),
+                    )
+                })
+                .when_some(self.snapshot.stash_error.clone(), |composer, message| {
+                    composer.child(
+                        div()
+                            .id("repository-stash-status")
+                            .role(Role::Label)
+                            .aria_label(message.clone())
+                            .text_sm()
+                            .child(message),
                     )
                 }),
         )
@@ -1264,24 +1235,8 @@ impl RepositoryPane {
                 if history.commits.is_empty() {
                     rows = rows.child("No commits");
                 }
-                if history.next.is_some() {
-                    let checkout = self.snapshot.checkout.clone();
-                    let history = Arc::clone(history);
-                    rows = rows.child(bind_button_action(
-                        Button::new("repository-older-commits").label("Older Commits"),
-                        cx,
-                        move |view, _, cx| {
-                            (view.on_action)(RepositoryAction::OlderCommits {
-                                checkout: checkout.clone(),
-                                history: Arc::clone(&history),
-                            });
-                            cx.stop_propagation();
-                        },
-                    ));
-                }
             }
             RepositorySources::Branches(inventory) => {
-                let attached = attached_branch(inventory).is_some();
                 let unborn = inventory
                     .current
                     .as_ref()
@@ -1326,15 +1281,10 @@ impl RepositoryPane {
                         let checkout = checkout.clone();
                         let inventory = Arc::clone(inventory);
                         let target = branch.clone();
-                        let label = if branch.remote {
-                            "Track and Switch"
-                        } else {
-                            "Switch"
-                        };
                         bind_button_action(
                             Button::new(format!("repository-switch-branch-{name:?}"))
-                                .label(label)
-                                .accessibility_label(format!("{label} to {ref_label}"))
+                                .label("Switch")
+                                .accessibility_label(format!("Switch to {ref_label}"))
                                 .disabled(
                                     self.snapshot.branch_mutating
                                         || self.snapshot.refresh_error.is_some(),
@@ -1375,46 +1325,6 @@ impl RepositoryPane {
                             },
                         )
                     });
-                    let merge = (attached && !is_current && !branch.remote).then(|| {
-                        let checkout = checkout.clone();
-                        let inventory = Arc::clone(inventory);
-                        let source = branch.clone();
-                        bind_button_action(
-                            Button::new(format!("repository-merge-branch-{name:?}"))
-                                .label("Merge (Fast-Forward)")
-                                .accessibility_label(format!("Merge {ref_label} (Fast-Forward)"))
-                                .disabled(
-                                    self.snapshot.branch_mutating
-                                        || self.snapshot.branch_deletion.is_some()
-                                        || self.snapshot.branch_cleanup.is_some()
-                                        || self.snapshot.refresh_error.is_some(),
-                                ),
-                            cx,
-                            move |view, _, cx| {
-                                (view.on_action)(RepositoryAction::MergeBranchFastForward {
-                                    checkout: checkout.clone(),
-                                    inventory: Arc::clone(&inventory),
-                                    source: source.clone(),
-                                });
-                                cx.stop_propagation();
-                            },
-                        )
-                    });
-                    let inventory = Arc::clone(inventory);
-                    let create = bind_button_action(
-                        Button::new(format!("repository-worktree-from-branch-{name:?}"))
-                            .label("Create Worktree")
-                            .accessibility_label(format!("Create Worktree from {ref_label}")),
-                        cx,
-                        move |view, _, cx| {
-                            (view.on_action)(RepositoryAction::PrepareWorktreeFromBranch {
-                                checkout: checkout.clone(),
-                                inventory: Arc::clone(&inventory),
-                                name: name.clone(),
-                            });
-                            cx.stop_propagation();
-                        },
-                    );
                     rows = rows.child(
                         div()
                             .flex()
@@ -1427,10 +1337,6 @@ impl RepositoryPane {
                             .when(!is_current, |row| {
                                 row.child(div().flex_none().child(switch))
                             })
-                            .when_some(merge, |row, merge| {
-                                row.child(div().flex_none().child(merge))
-                            })
-                            .child(div().flex_none().child(create))
                             .when_some(delete, |row, delete| {
                                 row.child(div().flex_none().child(delete))
                             }),
@@ -1438,51 +1344,6 @@ impl RepositoryPane {
                 }
                 if inventory.branches.is_empty() && unborn.is_none() {
                     rows = rows.child("No branches");
-                }
-            }
-            RepositorySources::Stash(observation) => {
-                let disabled = self.snapshot.stash_mutating
-                    || self.snapshot.error.is_some()
-                    || self.snapshot.refresh_error.is_some();
-                let save = Arc::clone(observation);
-                let pop = Arc::clone(observation);
-                rows = rows.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(bind_button_action(
-                            Button::new("repository-stash-save")
-                                .label("Stash Changes")
-                                .disabled(disabled || observation.head.is_none()),
-                            cx,
-                            move |view, _, cx| {
-                                (view.on_action)(RepositoryAction::ApplyStash {
-                                    observation: Arc::clone(&save),
-                                    operation: StashOperation::Save { message: None },
-                                });
-                                cx.stop_propagation();
-                            },
-                        ))
-                        .child(bind_button_action(
-                            Button::new("repository-stash-pop")
-                                .label("Pop Stash")
-                                .disabled(disabled || observation.top.is_none()),
-                            cx,
-                            move |view, _, cx| {
-                                (view.on_action)(RepositoryAction::ApplyStash {
-                                    observation: Arc::clone(&pop),
-                                    operation: StashOperation::Pop,
-                                });
-                                cx.stop_propagation();
-                            },
-                        ))
-                        .when(self.snapshot.stash_mutating, |row| {
-                            row.child(div().text_sm().child("Updating stash…"))
-                        }),
-                );
-                if let Some(error) = &self.snapshot.stash_error {
-                    rows = rows.child(div().text_sm().child(error.clone()));
                 }
             }
             RepositorySources::Worktrees(_) => return None,
@@ -1693,9 +1554,7 @@ impl RepositoryPane {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(!self.snapshot.expanded.is_empty(), |column| {
-                column.child(self.render_diff_controls(cx))
-            })
+            .child(self.render_diff_controls(cx))
             .child(files_view)
     }
 
@@ -2361,77 +2220,92 @@ impl RepositoryPane {
             .min_w_0()
     }
 
+    /// Legacy comparison header: Collapse all, then the Display menu's
+    /// checked toggles.
     fn render_diff_controls(&self, cx: &Context<Self>) -> impl IntoElement {
-        let button = |id, label, selected, change: fn(&mut Self)| {
-            bind_button_action(
-                Button::new(id).small().label(label).selected(selected),
-                cx,
-                move |view, _, cx| {
-                    change(view);
-                    view.update_diff_state(cx);
-                },
-            )
-        };
-        let split = self.diff_mode == DiffMode::Split;
-        let hidden_context = self.diff_context == DiffContext::Hidden;
-        let context = if hidden_context {
-            "Show Context"
-        } else {
-            "Hide Context"
-        };
+        let pane = cx.entity().downgrade();
+        let display = (
+            self.diff_mode == DiffMode::Split,
+            self.word_diff,
+            self.wrap_diff,
+            self.snapshot.ignore_whitespace,
+            self.diff_context == DiffContext::Full,
+        );
         div()
             .id("repository-diff-controls")
             .flex()
             .flex_none()
-            .gap_2()
+            .items_center()
+            .justify_end()
+            .gap_1()
             .px_2()
             .py_1()
-            .overflow_x_scroll()
-            .child(button("repository-diff-split", "Split", split, |view| {
-                view.diff_mode = DiffMode::Split
-            }))
-            .child(button(
-                "repository-diff-unified",
-                "Unified",
-                !split,
-                |view| view.diff_mode = DiffMode::Unified,
-            ))
-            .child(button(
-                "repository-diff-word",
-                "Word Differences",
-                self.word_diff,
-                |view| view.word_diff = !view.word_diff,
-            ))
-            .child(button(
-                "repository-diff-wrap",
-                "Wrap Lines",
-                self.wrap_diff,
-                |view| view.wrap_diff = !view.wrap_diff,
-            ))
-            .child(button(
-                "repository-diff-context",
-                context,
-                hidden_context,
-                |view| {
-                    view.diff_context = if view.diff_context == DiffContext::Hidden {
-                        DiffContext::Surrounding
-                    } else {
-                        DiffContext::Hidden
-                    };
+            .child(bind_button_action(
+                design::icon_button(
+                    "repository-collapse-all",
+                    Glyph::ChevronsUpDown,
+                    "Collapse all",
+                )
+                .disabled(self.snapshot.expanded.is_empty()),
+                cx,
+                |view, _, cx| {
+                    (view.on_action)(RepositoryAction::CollapseAll);
+                    cx.stop_propagation();
                 },
             ))
-            .child(button(
-                "repository-diff-full-context",
-                "Full File Context",
-                self.diff_context == DiffContext::Full,
-                |view| {
-                    view.diff_context = if view.diff_context == DiffContext::Full {
-                        DiffContext::Surrounding
-                    } else {
-                        DiffContext::Full
-                    };
-                },
-            ))
+            .child(
+                Button::new("repository-display")
+                    .ghost()
+                    .small()
+                    .icon(design::icon(Glyph::Settings2))
+                    .label("Display")
+                    .dropdown_menu(move |mut menu, _, _| {
+                        let (split, word, wrap, whitespace, full) = display;
+                        let toggles: [(&str, bool, fn(&mut Self) -> Option<RepositoryAction>); 5] = [
+                            ("Split diff", split, |view| {
+                                view.diff_mode = if view.diff_mode == DiffMode::Split {
+                                    DiffMode::Unified
+                                } else {
+                                    DiffMode::Split
+                                };
+                                None
+                            }),
+                            ("Word differences", word, |view| {
+                                view.word_diff = !view.word_diff;
+                                None
+                            }),
+                            ("Wrap lines", wrap, |view| {
+                                view.wrap_diff = !view.wrap_diff;
+                                None
+                            }),
+                            ("Ignore whitespace", whitespace, |view| {
+                                Some(RepositoryAction::SetIgnoreWhitespace(
+                                    !view.snapshot.ignore_whitespace,
+                                ))
+                            }),
+                            ("Full file context", full, |view| {
+                                view.diff_context = if view.diff_context == DiffContext::Full {
+                                    DiffContext::Surrounding
+                                } else {
+                                    DiffContext::Full
+                                };
+                                None
+                            }),
+                        ];
+                        for (label, checked, toggle) in toggles {
+                            let pane = pane.clone();
+                            menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                                move |_, _, cx| {
+                                    let _ = pane.update(cx, |view, cx| match toggle(view) {
+                                        Some(action) => (view.on_action)(action),
+                                        None => view.update_diff_state(cx),
+                                    });
+                                },
+                            ));
+                        }
+                        menu
+                    }),
+            )
     }
 }
 
@@ -2440,22 +2314,6 @@ impl Render for RepositoryPane {
         self.sync_diff_view(cx);
         self.sync_commit_input(window, cx);
         self.sync_branch_input(window, cx);
-        let choosing_name = matches!(
-            &self.snapshot.sources,
-            Some(RepositorySources::Worktrees(worktrees)) if worktrees.captured_head.is_some()
-        );
-        if choosing_name && self.worktree_name.is_none() {
-            let name = cx.new(|cx| InputState::new(window, cx).placeholder("worktree-name"));
-            cx.subscribe(&name, |_, _, event, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            })
-            .detach();
-            self.worktree_name = Some(name);
-        } else if !choosing_name {
-            self.worktree_name = None;
-        }
         let entering_pull_request = matches!(
             &self.snapshot.sources,
             Some(RepositorySources::Worktrees(worktrees))
@@ -2507,31 +2365,6 @@ impl Render for RepositoryPane {
                 cx,
             ))
             .child(self.comparison_button("repository-staged", "Staged", Comparison::Staged, cx))
-            .when(!choosing_worktrees, |toolbar| {
-                toolbar.child(bind_button_action(
-                    Button::new("repository-collapse-all")
-                        .label("Collapse All")
-                        .disabled(self.snapshot.expanded.is_empty()),
-                    cx,
-                    |view, _, cx| {
-                        (view.on_action)(RepositoryAction::CollapseAll);
-                        cx.stop_propagation();
-                    },
-                ))
-            })
-            .when(!choosing_worktrees, |toolbar| {
-                let ignore_whitespace = !self.snapshot.ignore_whitespace;
-                toolbar.child(bind_button_action(
-                    Button::new("repository-diff-whitespace")
-                        .label("Ignore Whitespace")
-                        .selected(self.snapshot.ignore_whitespace),
-                    cx,
-                    move |view, _, cx| {
-                        (view.on_action)(RepositoryAction::SetIgnoreWhitespace(ignore_whitespace));
-                        cx.stop_propagation();
-                    },
-                ))
-            })
             .child(bind_button_action(
                 Button::new("repository-history").label("History"),
                 cx,
@@ -2549,19 +2382,6 @@ impl Render for RepositoryPane {
                 },
             ))
             .child(bind_button_action(
-                Button::new("repository-stash")
-                    .label("Stash")
-                    .selected(matches!(
-                        self.snapshot.sources,
-                        Some(RepositorySources::Stash(_))
-                    )),
-                cx,
-                |view, _, cx| {
-                    (view.on_action)(RepositoryAction::Stash);
-                    cx.stop_propagation();
-                },
-            ))
-            .child(bind_button_action(
                 Button::new("repository-worktrees")
                     .label("Worktrees")
                     .selected(choosing_worktrees),
@@ -2570,35 +2390,7 @@ impl Render for RepositoryPane {
                     (view.on_action)(RepositoryAction::Worktrees);
                     cx.stop_propagation();
                 },
-            ))
-            .when(self.snapshot.worktree_start_commit().is_some(), |toolbar| {
-                let checkout = self.snapshot.checkout.clone();
-                let comparison = self.snapshot.comparison.clone();
-                toolbar.child(bind_button_action(
-                    Button::new("repository-worktree-from-commit")
-                        .label("Create Worktree from Commit"),
-                    cx,
-                    move |view, _, cx| {
-                        (view.on_action)(RepositoryAction::PrepareWorktreeFromComparison {
-                            checkout: checkout.clone(),
-                            comparison: comparison.clone(),
-                        });
-                        cx.stop_propagation();
-                    },
-                ))
-            })
-            .when_some(self.snapshot.checkout.as_ref(), |toolbar, checkout| {
-                toolbar
-                    .child(bind_button_action(
-                        Button::new("repository-primary-checkout").label("Primary Checkout"),
-                        cx,
-                        |view, _, cx| {
-                            (view.on_action)(RepositoryAction::ReviewPrimary);
-                            cx.stop_propagation();
-                        },
-                    ))
-                    .child(file_path_label(&checkout.registration))
-            });
+            ));
         let error = self
             .snapshot
             .error
@@ -2628,11 +2420,7 @@ impl Render for RepositoryPane {
         }
         let body = if let Some(RepositorySources::Worktrees(worktrees)) = &self.snapshot.sources {
             worktrees
-                .render(
-                    self.worktree_name.as_ref(),
-                    self.pull_request_url.as_ref(),
-                    cx,
-                )
+                .render(self.snapshot.checkout.as_ref(), cx)
                 .into_any_element()
         } else {
             self.changes(cx).into_any_element()

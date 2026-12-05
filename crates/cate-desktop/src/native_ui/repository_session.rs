@@ -5,15 +5,11 @@ use super::repository::{
     combined::{CombinedExpansions, CombinedRepository},
     file_path_label,
     images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages},
-    worktrees::{
-        PullRequestForm, WorktreeIntegration, WorktreeIntegrationDirection, WorktreeView,
-        can_adopt, can_forget, can_open_terminal, can_remove, can_restore, can_review,
-        pull_request_intent, terminal_operation, valid_worktree_name,
-    },
+    worktrees::{PullRequestForm, WorktreeView, can_adopt, can_review, pull_request_intent},
 };
-use cate_client::{DocumentConnectionId, DocumentConnectionIssue, LocalEditId, RepositoryReview};
+use cate_client::{DocumentConnectionId, DocumentConnectionIssue, RepositoryReview};
 use cate_desktop::{DocumentTransportError, LocalReconnectSession};
-use cate_model::{Batch, EpochId, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
+use cate_model::EpochId;
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::FilePath,
@@ -21,16 +17,13 @@ use cate_protocol::{
         AdoptWorktreeRequest, Branch, BranchCleanupReceipt, BranchComparisonRequest,
         BranchInventory, CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedDiffRequest,
         CombinedFileDiff, CombinedRepositoryStatus, CombinedStatusRequest, Comparison,
-        CreateBranchRequest, CreateWorktreeRequest, DeleteBranchRequest, DiffRequest, DiffSide,
-        DiscardPlan, DiscardRequest, FetchRemoteRequest, FileDiff, ForgetWorktreeRequest,
-        HistoryCursor, HistoryPage, HistoryRequest, IndexEdit, IndexEditPlan, IndexEditRequest,
-        InspectPullRequestRequest, LinkedCheckout, LinkedWorktree, MergeBranchFastForwardRequest,
-        MergeWorktreeRequest, PullFastForwardRequest, PushBranchRequest, RemoveWorktreeRequest,
-        RepositoryRevision, RepositoryWatch, RepositoryWatchResult, RestoreWorktreeRequest,
-        StashRequest, StashStateRequest, SwitchBranchRequest, UpdateWorktreeOutcome,
-        UpdateWorktreeRequest, VerifyWorktreeArchiveRequest, WorktreeArchive, WorktreeArchiveState,
-        WorktreeBranchComparisonRequest, WorktreeHistoryRequest, WorktreeInventory,
-        WorktreeRepositorySelection, WorktreeWatchCursor, WorktreeWatchRequest,
+        CreateBranchRequest, DeleteBranchRequest, DiffRequest, DiffSide, DiscardPlan,
+        DiscardRequest, FetchRemoteRequest, FileDiff, HistoryPage, HistoryRequest, IndexEdit,
+        IndexEditPlan, IndexEditRequest, InspectPullRequestRequest, LinkedCheckout, LinkedWorktree,
+        PullFastForwardRequest, PushBranchRequest, RepositoryRevision, RepositoryWatch,
+        RepositoryWatchResult, StashOperation, StashRequest, StashStateRequest,
+        SwitchBranchRequest, WorktreeBranchComparisonRequest, WorktreeHistoryRequest,
+        WorktreeInventory, WorktreeRepositorySelection, WorktreeWatchCursor, WorktreeWatchRequest,
         WorktreeWatchResult, is_repository_image, valid_branch_name,
     },
 };
@@ -62,15 +55,14 @@ pub(super) struct RepositorySession {
     source_request: Option<SourceRequest>,
     source_retry: Option<SourceRequest>,
     branch_mutation: Option<BranchMutation>,
-    stash_apply: Option<StashRequest>,
+    /// The commit card's stash or pop of the shown checkout.
+    stash_apply: Option<StashOperation>,
     index_apply: Option<Arc<IndexEditPlan>>,
     /// Stage All / Unstage All: the Changes rows still to prepare and apply.
     index_all: Option<Vec<IndexEditRequest>>,
     commit: commit::CommitController,
     worktree_request: Option<WorktreeRequest>,
-    create_intent: Option<CreateWorktreeRequest>,
     pull_request_intent: Option<CheckoutPullRequestRequest>,
-    terminal_opening: Option<(LocalEditId, WorktreeTerminal)>,
     /// The last primary review a person closed, shown again on reopen while
     /// its inventory and expanded diffs refresh.
     warm: Option<Arc<RepositorySnapshot>>,
@@ -85,69 +77,20 @@ enum BranchMutation {
     Fetch(FetchRemoteRequest),
     Pull(PullFastForwardRequest),
     Push(PushBranchRequest),
-    Merge(MergeBranchFastForwardRequest),
-}
-
-pub(super) struct WorktreeTerminal {
-    pub panel: PanelId,
-    epoch: EpochId,
-    worktree: WorktreeId,
-    path: String,
-}
-
-impl WorktreeTerminal {
-    pub fn matches(&self, client: &LocalReconnectSession) -> bool {
-        let Some(snapshot) = client
-            .session()
-            .core()
-            .projection()
-            .map(|projection| projection.confirmed())
-        else {
-            return false;
-        };
-        super::layout_session::editable_epoch(client) == Some(&self.epoch)
-            && snapshot
-                .document
-                .panels
-                .get(&self.panel)
-                .is_some_and(|panel| {
-                    panel.kind == PanelKind::Terminal
-                        && panel.worktree.as_ref() == Some(&self.worktree)
-                })
-            && snapshot
-                .document
-                .worktrees
-                .get(&self.worktree)
-                .is_some_and(|worktree| {
-                    worktree.status == WorktreeStatus::Ready && worktree.path == self.path
-                })
-    }
 }
 
 #[derive(Clone)]
 enum WorktreeRequest {
     List(Option<String>),
-    ValidateAdoption(Box<LinkedWorktree>),
-    OpenTerminal(Box<LinkedWorktree>),
     Adopt(Box<LinkedWorktree>),
-    CaptureIntegration(WorktreeRepositorySelection, WorktreeIntegrationDirection),
-    Integrate(Arc<WorktreeIntegration>),
-    CaptureHead,
-    Create(CreateWorktreeRequest),
     InspectPullRequest(InspectPullRequestRequest),
     CheckoutPullRequest(CheckoutPullRequestRequest),
-    Remove(RemoveWorktreeRequest),
-    Restore(RestoreWorktreeRequest),
-    VerifyArchive(VerifyWorktreeArchiveRequest),
-    RefreshVerifiedArchive(WorktreeArchive),
-    Forget(ForgetWorktreeRequest),
 }
 
 #[derive(Clone)]
 enum SourceRequest {
-    History(Option<HistoryCursor>),
+    History,
     Branches,
-    Stash,
     CompareBranch(BranchComparisonRequest),
 }
 
@@ -272,7 +215,6 @@ impl RepositorySession {
         self.index_all = None;
         self.commit.close();
         self.worktree_request = None;
-        self.terminal_opening = None;
         self.screen = if self.epoch.is_some() {
             RepositoryScreen::Closed
         } else {
@@ -405,49 +347,6 @@ impl RepositorySession {
         wanted
     }
 
-    pub fn reconcile_open_terminal(
-        &mut self,
-        client: &mut LocalReconnectSession,
-    ) -> Result<Option<WorktreeTerminal>, &'static str> {
-        let Some((edit, terminal)) = self.terminal_opening.as_ref() else {
-            return Ok(None);
-        };
-        let Some(projection) = client.session().core().projection() else {
-            return Ok(None);
-        };
-        let entry = projection.pending().find(|pending| pending.id == *edit);
-        let rejected = entry.is_some_and(|pending| pending.issue.is_some());
-        let persistence_blocked = projection.confirmed().persistence_problem.is_some();
-        // Accepted edits leave the projection journal only after their durable event.
-        if entry.is_none() && terminal.matches(client) {
-            let (_, terminal) = self
-                .terminal_opening
-                .take()
-                .expect("confirmed worktree terminal");
-            self.retire();
-            return Ok(Some(terminal));
-        }
-        if !rejected && !persistence_blocked && entry.is_some() {
-            return Ok(None);
-        }
-        if rejected && client.withdraw(*edit).is_err() {
-            return Err("The workspace could not reconcile the rejected terminal panel.");
-        }
-        self.terminal_opening = None;
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && let Some(RepositorySources::Worktrees(worktrees)) =
-                &mut Arc::make_mut(snapshot).sources
-        {
-            worktrees.busy = false;
-            worktrees.status = None;
-        }
-        Err(if persistence_blocked {
-            "The workspace could not save the terminal panel."
-        } else {
-            "The worktree changed before the terminal could open."
-        })
-    }
-
     pub fn pending(&self) -> bool {
         self.pending
             || self.commit_preparation_pending()
@@ -477,15 +376,7 @@ impl RepositorySession {
     pub fn mutating_worktree(&self) -> bool {
         matches!(
             self.worktree_request,
-            Some(
-                WorktreeRequest::Adopt(_)
-                    | WorktreeRequest::Integrate(_)
-                    | WorktreeRequest::Create(_)
-                    | WorktreeRequest::CheckoutPullRequest(_)
-                    | WorktreeRequest::Remove(_)
-                    | WorktreeRequest::Restore(_)
-                    | WorktreeRequest::Forget(_)
-            )
+            Some(WorktreeRequest::Adopt(_) | WorktreeRequest::CheckoutPullRequest(_))
         )
     }
 
@@ -496,7 +387,6 @@ impl RepositorySession {
     ) -> bool {
         !self.mutating_worktree()
             && !self.mutating_repository_file()
-            && self.terminal_opening.is_none()
             && self.current_connection(client)
             && action.worktree_cursor.as_deref().is_none_or(|cursor| {
                 self.worktree_cursor.as_ref() == Some(cursor)
@@ -507,10 +397,7 @@ impl RepositorySession {
     }
 
     pub fn act(&mut self, action: RepositoryAction) {
-        if self.mutating_worktree()
-            || self.mutating_repository_file()
-            || self.terminal_opening.is_some()
-        {
+        if self.mutating_worktree() || self.mutating_repository_file() {
             return;
         }
         match action {
@@ -523,10 +410,6 @@ impl RepositorySession {
                 message,
             } => {
                 self.queue_commit(preparation, message);
-                return;
-            }
-            RepositoryAction::RetryCommitPreparation { checkout } => {
-                self.retry_commit_preparation(&checkout);
                 return;
             }
             RepositoryAction::PrepareDiscard(request, diff) => {
@@ -600,14 +483,7 @@ impl RepositorySession {
             {
                 self.invalidate_combined();
             }
-            RepositoryAction::History => self.request_source(SourceRequest::History(None)),
-            RepositoryAction::OlderCommits { checkout, history }
-                if self.source_request.is_none()
-                    && observes_history(snapshot, checkout.as_ref(), &history)
-                    && let Some(cursor) = history.next.clone() =>
-            {
-                self.request_source(SourceRequest::History(Some(cursor)));
-            }
+            RepositoryAction::History => self.request_source(SourceRequest::History),
             RepositoryAction::Branches => {
                 let snapshot = Arc::make_mut(snapshot);
                 snapshot.branch_error = None;
@@ -683,64 +559,20 @@ impl RepositorySession {
                     snapshot.branch_notice = None;
                 }
             }
-            RepositoryAction::MergeBranchFastForward {
+            RepositoryAction::Stash {
                 checkout,
-                inventory,
-                source,
-            } if !source.remote
-                && self.source_request.is_none()
-                && self.source_retry.is_none()
-                && self.worktree_request.is_none()
-                && snapshot.branch_deletion.is_none()
-                && snapshot.branch_cleanup.is_none()
-                && observes_branch_row(snapshot, checkout.as_ref(), &inventory, &source)
-                && let Some(branch) = attached_branch(&inventory).cloned() =>
-            {
-                let request = MergeBranchFastForwardRequest {
-                    checkout,
-                    source,
-                    expected_head: branch.commit,
-                    expected_branch: branch.name,
-                };
-                if request.valid() {
-                    self.branch_mutation = Some(BranchMutation::Merge(request));
-                    let snapshot = Arc::make_mut(snapshot);
-                    snapshot.branch_mutating = true;
-                    snapshot.branch_cleanup_receipt = None;
-                    snapshot.branch_error = None;
-                    snapshot.branch_notice = None;
-                }
-            }
-            RepositoryAction::Stash => {
-                let snapshot = Arc::make_mut(snapshot);
-                snapshot.stash_error = None;
-                if matches!(snapshot.sources, Some(RepositorySources::Stash(_))) {
-                    snapshot.sources = None;
-                }
-                self.request_source(SourceRequest::Stash);
-            }
-            RepositoryAction::ApplyStash {
-                observation,
                 operation,
-            } if self.source_request.is_none()
-                && self.source_retry.is_none()
+            } if snapshot.checkout == checkout
+                && snapshot.commit.as_ref().is_some_and(|commit| !commit.busy)
+                && self.source_request.is_none()
                 && self.worktree_request.is_none()
-                && observation.checkout == snapshot.checkout
                 && snapshot.error.is_none()
-                && snapshot.refresh_error.is_none()
-                && matches!(&snapshot.sources, Some(RepositorySources::Stash(current))
-                        if Arc::ptr_eq(current, &observation)) =>
+                && snapshot.refresh_error.is_none() =>
             {
-                let request = StashRequest {
-                    observation: (*observation).clone(),
-                    operation,
-                };
-                if request.valid() {
-                    self.stash_apply = Some(request);
-                    let snapshot = Arc::make_mut(snapshot);
-                    snapshot.stash_mutating = true;
-                    snapshot.stash_error = None;
-                }
+                self.stash_apply = Some(operation);
+                let snapshot = Arc::make_mut(snapshot);
+                snapshot.stash_mutating = true;
+                snapshot.stash_error = None;
             }
             RepositoryAction::CreateBranch {
                 checkout,
@@ -905,342 +737,38 @@ impl RepositorySession {
                 Arc::make_mut(snapshot).branch_cleanup = None;
             }
             RepositoryAction::Worktrees => {
-                self.select_checkout(None);
                 self.request_worktrees(WorktreeRequest::List(None), "Loading worktrees…");
             }
-            RepositoryAction::ReviewPrimary => self.select_checkout(None),
+            RepositoryAction::ReviewPrimary => {
+                self.select_checkout(None);
+                self.compare_combined();
+            }
             RepositoryAction::ReviewWorktree(selected) => {
                 if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
                     && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_review(inventory, &selected))
-                    && let Some(observation) = selected.observation
+                    && let Some(inventory) = &worktrees.inventory
                 {
-                    self.select_checkout(Some(WorktreeRepositorySelection {
-                        registration: selected.registration,
-                        observation,
-                    }));
-                }
-            }
-            RepositoryAction::AdoptWorktree(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_adopt(inventory, &selected))
-                {
-                    self.request_worktrees(
-                        WorktreeRequest::ValidateAdoption(selected),
-                        "Checking selected worktree…",
-                    );
-                }
-            }
-            RepositoryAction::OpenWorktreeTerminal(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_open_terminal(inventory, &selected))
-                {
-                    self.request_worktrees(
-                        WorktreeRequest::OpenTerminal(selected),
-                        "Checking selected worktree…",
-                    );
-                }
-            }
-            RepositoryAction::PrepareWorktreeIntegration {
-                inventory,
-                target,
-                direction,
-            } => {
-                if snapshot.checkout.is_none()
-                    && snapshot.refresh_error.is_none()
-                    && let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees.captured_head.is_none()
-                    && worktrees.create_retry.is_none()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, &inventory))
-                    && can_review(&inventory, &target)
-                    && let Some(observation) = target.observation
-                {
-                    self.request_worktrees(
-                        WorktreeRequest::CaptureIntegration(
-                            WorktreeRepositorySelection {
-                                registration: target.registration,
-                                observation,
-                            },
-                            direction,
-                        ),
-                        "Checking branches…",
-                    );
-                }
-            }
-            RepositoryAction::ConfirmWorktreeIntegration(target) => {
-                if snapshot.checkout.is_none()
-                    && snapshot.refresh_error.is_none()
-                    && let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && worktrees
-                        .integration_target
-                        .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, &target))
-                {
-                    let status = match target.as_ref() {
-                        WorktreeIntegration::Merge(_) => "Merging into primary checkout…",
-                        WorktreeIntegration::Update(_) => "Updating linked checkout…",
-                    };
-                    self.request_worktrees(WorktreeRequest::Integrate(target), status);
-                }
-            }
-            RepositoryAction::CancelWorktreeIntegration(target) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && worktrees
-                        .integration_target
-                        .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, &target))
-                {
-                    worktrees.integration_target = None;
-                }
-            }
-            RepositoryAction::PrepareWorktreeRemoval(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees.captured_head.is_none()
-                    && worktrees.create_retry.is_none()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_remove(inventory, &selected))
-                {
-                    worktrees.removal_target = Some(selected);
-                }
-            }
-            RepositoryAction::ConfirmWorktreeRemoval(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && worktrees.removal_target.as_ref() == Some(&selected)
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_remove(inventory, &selected))
-                    && let Some(observation) = &selected.observation
-                {
-                    self.request_worktrees(
-                        WorktreeRequest::Remove(RemoveWorktreeRequest {
-                            registration: selected.registration.clone(),
-                            observation: observation.clone(),
-                        }),
-                        "Archiving worktree…",
-                    );
-                }
-            }
-            RepositoryAction::CancelWorktreeRemoval => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && !worktrees.busy
-                {
-                    worktrees.removal_target = None;
-                }
-            }
-            RepositoryAction::PrepareWorktreeRestore(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees.captured_head.is_none()
-                    && worktrees.create_retry.is_none()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_restore(inventory, &selected))
-                {
-                    worktrees.restore_target = Some(selected);
-                }
-            }
-            RepositoryAction::VerifyWorktreeArchive(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees.captured_head.is_none()
-                    && worktrees.create_retry.is_none()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_restore(inventory, &selected))
-                    && let Some(observation) = &selected.observation
-                {
-                    self.request_worktrees(
-                        WorktreeRequest::VerifyArchive(VerifyWorktreeArchiveRequest {
-                            registration: selected.registration.clone(),
-                            observation: observation.clone(),
-                        }),
-                        "Verifying worktree archive…",
-                    );
-                }
-            }
-            RepositoryAction::ConfirmWorktreeRestore(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && worktrees.restore_target.as_ref() == Some(&selected)
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_restore(inventory, &selected))
-                    && let Some(observation) = &selected.observation
-                {
-                    self.request_worktrees(
-                        WorktreeRequest::Restore(RestoreWorktreeRequest {
-                            registration: selected.registration.clone(),
-                            observation: observation.clone(),
-                        }),
-                        "Restoring worktree…",
-                    );
-                }
-            }
-            RepositoryAction::CancelWorktreeRestore => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && !worktrees.busy
-                {
-                    worktrees.restore_target = None;
-                }
-            }
-            RepositoryAction::PrepareWorktreeForget(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees.captured_head.is_none()
-                    && worktrees.create_retry.is_none()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_forget(inventory, &selected))
-                {
-                    worktrees.forget_target = Some(selected);
-                }
-            }
-            RepositoryAction::ConfirmWorktreeForget(selected) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && worktrees.forget_target.as_ref() == Some(&selected)
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| can_forget(inventory, &selected))
-                {
-                    self.request_worktrees(
-                        WorktreeRequest::Forget(*selected),
-                        "Forgetting worktree record…",
-                    );
-                }
-            }
-            RepositoryAction::CancelWorktreeForget => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && !worktrees.busy
-                {
-                    worktrees.forget_target = None;
-                }
-            }
-            RepositoryAction::PrepareWorktreeFromComparison {
-                checkout,
-                comparison,
-            } if snapshot.checkout == checkout
-                && snapshot.comparison == comparison
-                && self.create_intent.is_none()
-                && self.pull_request_intent.is_none()
-                && let Some(commit) = snapshot.worktree_start_commit() =>
-            {
-                let commit = commit.to_owned();
-                self.prepare_worktree_from_commit(commit);
-            }
-            RepositoryAction::PrepareWorktreeFromBranch {
-                checkout,
-                inventory,
-                name,
-            } if snapshot.checkout == checkout
-                && self.source_request.is_none()
-                && self.create_intent.is_none()
-                && self.pull_request_intent.is_none()
-                && let Some(RepositorySources::Branches(current)) = &snapshot.sources
-                && Arc::ptr_eq(current, &inventory)
-                && current.repository_present
-                && let Some(branch) =
-                    current.branches.iter().find(|branch| branch.name == name) =>
-            {
-                let commit = branch.commit.clone();
-                self.prepare_worktree_from_commit(commit);
-            }
-            RepositoryAction::PrepareWorktreeCreation => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees.captured_head.is_none()
-                    && self.create_intent.is_none()
-                    && worktrees
-                        .inventory
-                        .as_ref()
-                        .is_some_and(|inventory| inventory.repository_present)
-                {
-                    self.request_worktrees(WorktreeRequest::CaptureHead, "Checking current HEAD…");
-                }
-            }
-            RepositoryAction::CreateWorktree(request) => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && !worktrees.busy
-                    && worktrees.captured_head.as_ref() == Some(&request.commit)
-                    && self.create_intent.is_none()
-                    && valid_worktree_name(&request.name)
-                {
-                    worktrees.captured_head = None;
-                    self.create_intent = Some(request.clone());
-                    self.request_worktrees(WorktreeRequest::Create(request), "Creating worktree…");
-                }
-            }
-            RepositoryAction::RetryWorktreeCreation => {
-                if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
-                    && !worktrees.busy
-                    && let Some(request) = &worktrees.create_retry
-                    && self.create_intent.as_ref() == Some(request)
-                {
-                    let request = WorktreeRequest::Create(request.clone());
-                    self.request_worktrees(request, "Creating worktree…");
-                }
-            }
-            RepositoryAction::DismissWorktreeCreation => {
-                if let Some(RepositorySources::Worktrees(worktrees)) =
-                    &mut Arc::make_mut(snapshot).sources
-                    && !worktrees.busy
-                {
-                    worktrees.captured_head = None;
-                    worktrees.create_retry = None;
-                    worktrees.status = None;
-                    self.create_intent = None;
+                    if can_review(inventory, &selected)
+                        && let Some(observation) = selected.observation
+                    {
+                        self.select_checkout(Some(WorktreeRepositorySelection {
+                            registration: selected.registration,
+                            observation,
+                        }));
+                        self.compare_combined();
+                    } else if can_adopt(inventory, &selected) {
+                        self.request_worktrees(
+                            WorktreeRequest::Adopt(selected),
+                            "Opening worktree…",
+                        );
+                    }
                 }
             }
             RepositoryAction::PreparePullRequestCheckout => {
                 if let Some(RepositorySources::Worktrees(worktrees)) =
                     &mut Arc::make_mut(snapshot).sources
                     && !worktrees.busy
-                    && !worktrees.confirming_checkout()
-                    && worktrees.captured_head.is_none()
-                    && self.create_intent.is_none()
+                    && worktrees.pull_request.is_none()
                     && self.pull_request_intent.is_none()
                     && worktrees
                         .inventory
@@ -1265,16 +793,12 @@ impl RepositorySession {
             RepositoryAction::CheckoutPullRequest(request) => {
                 if let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources
                     && !worktrees.busy
-                    && match &worktrees.pull_request {
-                        Some(PullRequestForm::Review(selected)) => {
-                            selected.as_ref() == &request && self.pull_request_intent.is_none()
-                        }
-                        Some(PullRequestForm::Retry(selected)) => {
-                            selected.as_ref() == &request
-                                && self.pull_request_intent.as_ref() == Some(&request)
-                        }
-                        _ => false,
-                    }
+                    && matches!(&worktrees.pull_request,
+                        Some(PullRequestForm::Review(selected)) if selected.as_ref() == &request)
+                    && self
+                        .pull_request_intent
+                        .as_ref()
+                        .is_none_or(|intent| intent == &request)
                 {
                     self.pull_request_intent = Some(request.clone());
                     self.request_worktrees(
@@ -1484,19 +1008,8 @@ impl RepositorySession {
     fn request_source(&mut self, request: SourceRequest) {
         self.source_request = Some(request);
         self.source_retry = None;
-        let capturing_integration = matches!(
-            self.worktree_request.take(),
-            Some(WorktreeRequest::CaptureIntegration(..))
-        );
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             let snapshot = Arc::make_mut(snapshot);
-            if let Some(RepositorySources::Worktrees(worktrees)) = &mut snapshot.sources {
-                worktrees.integration_target = None;
-                if capturing_integration {
-                    worktrees.busy = false;
-                    worktrees.status = None;
-                }
-            }
             snapshot.branch_deletion = None;
             snapshot.branch_cleanup = None;
             snapshot.index_edit = None;
@@ -1517,10 +1030,6 @@ impl RepositorySession {
             }
             if let Some(RepositorySources::Worktrees(worktrees)) = &mut snapshot.sources {
                 worktrees.busy = true;
-                worktrees.integration_target = None;
-                worktrees.removal_target = None;
-                worktrees.restore_target = None;
-                worktrees.forget_target = None;
                 worktrees.status = Some(status.into());
             }
             snapshot.error = None;
@@ -1531,17 +1040,6 @@ impl RepositorySession {
             self.source_request = None;
             self.source_retry = None;
             self.worktree_request = Some(request);
-        }
-    }
-
-    fn prepare_worktree_from_commit(&mut self, commit: String) {
-        self.select_checkout(None);
-        self.request_worktrees(WorktreeRequest::List(None), "Loading worktrees…");
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && let Some(RepositorySources::Worktrees(worktrees)) =
-                &mut Arc::make_mut(snapshot).sources
-        {
-            worktrees.captured_head = Some(commit);
         }
     }
 
@@ -1561,10 +1059,8 @@ impl RepositorySession {
                 &mut Arc::make_mut(snapshot).sources
         {
             worktrees.busy = false;
-            worktrees.integration_target = None;
-            worktrees.create_retry.clone_from(&self.create_intent);
             if let Some(intent) = &self.pull_request_intent {
-                worktrees.pull_request = Some(PullRequestForm::Retry(Box::new(intent.clone())));
+                worktrees.pull_request = Some(PullRequestForm::Review(Box::new(intent.clone())));
             }
             worktrees.status = match result {
                 Ok(inventory) => {
@@ -1579,112 +1075,8 @@ impl RepositorySession {
         }
     }
 
-    async fn capture_worktree_integration(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        checkout: WorktreeRepositorySelection,
-        direction: WorktreeIntegrationDirection,
-    ) {
-        let result = async {
-            let source = client.repository_worktree_branches(&checkout).await?;
-            let primary = client.repository_branches().await?;
-            Ok::<_, DocumentTransportError>((source, primary))
-        }
-        .await;
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        let result = match result {
-            Ok((linked, primary)) => {
-                worktree_integration_request(checkout, &linked, &primary, direction)
-            }
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-                return;
-            }
-            Err(error) => Err(format!("Checking the worktree branches failed. {error}")),
-        };
-        self.finish_worktree_integration_capture(result);
-    }
-
-    fn finish_worktree_integration_capture(&mut self, result: Result<WorktreeIntegration, String>) {
-        self.worktree_request = None;
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && snapshot.checkout.is_none()
-            && let Some(RepositorySources::Worktrees(worktrees)) =
-                &mut Arc::make_mut(snapshot).sources
-        {
-            worktrees.busy = false;
-            match result {
-                Ok(request) => {
-                    worktrees.status = None;
-                    worktrees.integration_target = Some(Arc::new(request));
-                }
-                Err(error) => worktrees.status = Some(error),
-            }
-        }
-    }
-
-    fn retire_worktree_integration_confirmation(&mut self) {
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && let Some(RepositorySources::Worktrees(worktrees)) =
-                &mut Arc::make_mut(snapshot).sources
-            && worktrees.integration_target.take().is_some()
-        {
-            worktrees.status =
-                Some("The primary checkout may have changed. Check the branches again.".into());
-        }
-    }
-
-    async fn integrate_worktree(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: &WorktreeIntegration,
-    ) {
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        let (result, failure) = match request {
-            WorktreeIntegration::Merge(request) => (
-                client
-                    .repository_merge_worktree(request)
-                    .await
-                    .map(|()| "Merge into primary checkout completed.".into()),
-                "Merge into primary checkout failed.",
-            ),
-            WorktreeIntegration::Update(request) => (
-                client
-                    .repository_update_worktree(request)
-                    .await
-                    .map(|outcome| worktree_update_notice(&request.checkout.registration, outcome)),
-                "Update from primary checkout failed.",
-            ),
-        };
-        if !self.current_connection(client) {
-            self.reconcile(Some(client));
-            return;
-        }
-        let status = match result {
-            Ok(message) => message,
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-                return;
-            }
-            Err(error) => format!("{failure} {error}"),
-        };
-        if matches!(request, WorktreeIntegration::Merge(_)) {
-            self.revision = None;
-            self.retire_commit_preparation();
-            self.compare(Comparison::Working);
-            self.pending |= self.review.invalidate_working_comparison(true);
-        }
-        self.request_worktrees(WorktreeRequest::List(Some(status)), "Refreshing worktrees…");
-    }
-
+    /// Shows the Changes of a checkout Cate does not own yet, adopting it
+    /// first for the observed registration.
     async fn adopt_worktree(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -1700,153 +1092,31 @@ impl RepositorySession {
                 observation: observation.clone(),
             })
             .await;
-        let status = match result {
-            Ok(receipt)
-                if receipt.registration == selected.registration
-                    && receipt.checkout == selected.checkout =>
-            {
-                "Worktree adopted.".into()
-            }
-            Ok(_) => "The runtime reported a different worktree. Review the refreshed list.".into(),
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-                return;
-            }
-            Err(error) => format!("The runtime did not confirm adoption. {error}"),
-        };
-        self.request_worktrees(WorktreeRequest::List(Some(status)), "Refreshing worktrees…");
-    }
-
-    async fn open_worktree_terminal(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        selected: &LinkedWorktree,
-    ) {
-        let latest = client.repository_worktrees().await;
-        self.worktree_request = None;
-        let status = match &latest {
-            Ok(inventory) if can_open_terminal(inventory, selected) => {
-                match self.submit_worktree_terminal(client, selected) {
-                    Ok(pending) => {
-                        self.terminal_opening = Some(pending);
-                        "Opening terminal…"
-                    }
-                    Err(error) => error,
-                }
-            }
-            Ok(_) => "The selected worktree changed. Review the refreshed list.",
-            Err(_) => "The worktree could not be verified.",
-        };
-        self.finish_worktrees(client, latest, Some(status.into()));
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && let Some(RepositorySources::Worktrees(worktrees)) =
-                &mut Arc::make_mut(snapshot).sources
-        {
-            worktrees.busy = self.terminal_opening.is_some();
-        }
-    }
-
-    fn submit_worktree_terminal(
-        &self,
-        client: &mut LocalReconnectSession,
-        selected: &LinkedWorktree,
-    ) -> Result<(LocalEditId, WorktreeTerminal), &'static str> {
-        let epoch = super::layout_session::editable_epoch(client)
-            .filter(|epoch| Some(*epoch) == self.epoch.as_ref())
-            .cloned()
-            .ok_or("Workspace layout editing is unavailable.")?;
-        let projection = client
-            .session()
-            .core()
-            .projection()
-            .expect("editable document");
-        let mut nonce = [0; 16];
-        cate_foundation::fill_random(&mut nonce)
-            .map_err(|_| "Could not allocate a terminal panel.")?;
-        let operation = terminal_operation(
-            &projection.confirmed().document,
-            selected,
-            u128::from_le_bytes(nonce),
-        )
-        .ok_or("The worktree has no current shared checkout record.")?;
-        let Operation::CreatePanel { id, panel, .. } = &operation else {
-            unreachable!("terminal creation operation");
-        };
-        let LinkedCheckout::Ready {
-            path: FilePath::Utf8(path),
-        } = &selected.checkout
-        else {
-            unreachable!("verified terminal checkout");
-        };
-        let terminal = WorktreeTerminal {
-            panel: id.clone(),
-            epoch,
-            worktree: panel.worktree.clone().expect("bound terminal"),
-            path: path.clone(),
-        };
-        let edit = client
-            .submit(Batch {
-                operations: vec![operation],
-                discard: Default::default(),
-            })
-            .map_err(|_| "The terminal panel could not be queued.")?;
-        Ok((edit, terminal))
-    }
-
-    async fn capture_worktree_head(&mut self, client: &mut LocalReconnectSession) {
-        let result = client.repository_status().await;
-        self.worktree_request = None;
-        if result.as_ref().err().is_some_and(access_withdrawn) {
-            self.retire();
-            client.refresh_trust();
+        if !self.current_connection(client) {
+            self.reconcile(Some(client));
             return;
         }
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && let Some(RepositorySources::Worktrees(worktrees)) =
-                &mut Arc::make_mut(snapshot).sources
-        {
-            worktrees.busy = false;
-            worktrees.status = match result {
-                Ok(status) => {
-                    worktrees.captured_head = status.head.filter(|id| {
-                        status.repository_present
-                            && matches!(id.len(), 40 | 64)
-                            && id.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    });
-                    worktrees
-                        .captured_head
-                        .is_none()
-                        .then(|| "Create a commit before creating a worktree.".into())
-                }
-                Err(error) => Some(format!("Checking current HEAD failed. {error}")),
-            };
-        }
-    }
-
-    async fn create_worktree(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: &CreateWorktreeRequest,
-    ) {
-        let result = client.repository_create_worktree(request).await;
         let status = match result {
-            Ok(receipt)
-                if receipt.registration == FilePath::Utf8(request.name.clone())
-                    && matches!(receipt.checkout, LinkedCheckout::Ready { .. }) =>
-            {
-                self.create_intent = None;
-                "Worktree created.".into()
+            Ok(LinkedWorktree {
+                registration,
+                checkout,
+                observation: Some(observation),
+                ..
+            }) if registration == selected.registration && checkout == selected.checkout => {
+                self.select_checkout(Some(WorktreeRepositorySelection {
+                    registration,
+                    observation,
+                }));
+                self.compare_combined();
+                return;
             }
-            Ok(_) => {
-                "The runtime reported an unexpected worktree. Review the refreshed list.".into()
-            }
+            Ok(_) => "The worktree changed. Review the refreshed list.".into(),
             Err(error) if access_withdrawn(&error) => {
                 self.retire();
                 client.refresh_trust();
                 return;
             }
-            Err(error) => format!("The runtime did not confirm creation. {error}"),
+            Err(error) => format!("Could not open the worktree. {error}"),
         };
         self.request_worktrees(WorktreeRequest::List(Some(status)), "Refreshing worktrees…");
     }
@@ -1921,68 +1191,6 @@ impl RepositorySession {
                 "The runtime returned an unexpected checkout. Review the refreshed list.".into()
             }
             Err(error) => format!("The runtime did not confirm the pull request checkout. {error}"),
-        };
-        self.request_worktrees(WorktreeRequest::List(Some(status)), "Refreshing worktrees…");
-    }
-
-    async fn remove_worktree(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: &RemoveWorktreeRequest,
-    ) {
-        let status = match client.repository_remove_worktree(request).await {
-            Ok(receipt) => archive_status(request, &receipt).into(),
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-                return;
-            }
-            Err(error) => format!("The runtime did not confirm removal. {error}"),
-        };
-        self.request_worktrees(WorktreeRequest::List(Some(status)), "Refreshing worktrees…");
-    }
-
-    async fn restore_worktree(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: &RestoreWorktreeRequest,
-    ) {
-        let status = match client.repository_restore_worktree(request).await {
-            Ok(receipt)
-                if receipt.registration == request.registration
-                    && receipt.locked
-                    && receipt.observation.is_some()
-                    && matches!(receipt.checkout, LinkedCheckout::Ready { .. }) =>
-            {
-                "Worktree restored.".into()
-            }
-            Ok(_) => {
-                "The runtime did not confirm the restored checkout. Review the refreshed list."
-                    .into()
-            }
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-                return;
-            }
-            Err(error) => format!("The runtime did not confirm restoration. {error}"),
-        };
-        self.request_worktrees(WorktreeRequest::List(Some(status)), "Refreshing worktrees…");
-    }
-
-    async fn forget_worktree(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        request: &ForgetWorktreeRequest,
-    ) {
-        let status = match client.repository_forget_worktree(request).await {
-            Ok(()) => "Worktree record forgotten.".into(),
-            Err(error) if access_withdrawn(&error) => {
-                self.retire();
-                client.refresh_trust();
-                return;
-            }
-            Err(error) => format!("The runtime did not confirm the record was forgotten. {error}"),
         };
         self.request_worktrees(WorktreeRequest::List(Some(status)), "Refreshing worktrees…");
     }
@@ -2640,9 +1848,6 @@ impl RepositorySession {
 
     fn observe_primary(&mut self, revision: RepositoryRevision) {
         if self.revision.as_ref() != Some(&revision) {
-            if self.revision.is_some() {
-                self.retire_worktree_integration_confirmation();
-            }
             self.retire_commit_preparation();
             self.set_index_state(None);
             self.set_discard_state(None);
@@ -2712,7 +1917,6 @@ impl RepositorySession {
                 None
             }
             Err(error) => {
-                self.retire_worktree_integration_confirmation();
                 self.set_index_state(None);
                 self.set_discard_state(None);
                 Some(format!("Checking repository changes failed. {error}"))
@@ -2729,8 +1933,8 @@ impl RepositorySession {
     }
 
     pub async fn step(&mut self, client: &mut LocalReconnectSession) {
-        if let Some(request) = self.stash_apply.take() {
-            self.apply_stash(client, &request).await;
+        if let Some(operation) = self.stash_apply.take() {
+            self.apply_stash(client, operation).await;
             return;
         }
         if let Some(request) = self.branch_mutation.take() {
@@ -2767,75 +1971,13 @@ impl RepositorySession {
                     self.worktree_request = None;
                     self.finish_worktrees(client, result, status);
                 }
-                WorktreeRequest::ValidateAdoption(selected) => {
-                    let latest = client.repository_worktrees().await;
-                    if latest
-                        .as_ref()
-                        .is_ok_and(|inventory| can_adopt(inventory, &selected))
-                    {
-                        self.request_worktrees(
-                            WorktreeRequest::Adopt(selected),
-                            "Adopting worktree…",
-                        );
-                    } else {
-                        self.worktree_request = None;
-                        let status = latest.is_ok().then(|| {
-                            "The selected worktree changed. Review the refreshed list.".into()
-                        });
-                        self.finish_worktrees(client, latest, status);
-                    }
-                }
                 WorktreeRequest::Adopt(selected) => self.adopt_worktree(client, &selected).await,
-                WorktreeRequest::CaptureIntegration(checkout, direction) => {
-                    self.capture_worktree_integration(client, checkout, direction)
-                        .await
-                }
-                WorktreeRequest::Integrate(request) => {
-                    self.integrate_worktree(client, &request).await
-                }
-                WorktreeRequest::OpenTerminal(selected) => {
-                    self.open_worktree_terminal(client, &selected).await
-                }
-                WorktreeRequest::CaptureHead => self.capture_worktree_head(client).await,
-                WorktreeRequest::Create(request) => self.create_worktree(client, &request).await,
                 WorktreeRequest::InspectPullRequest(request) => {
                     self.inspect_pull_request(client, &request).await
                 }
                 WorktreeRequest::CheckoutPullRequest(request) => {
                     self.checkout_pull_request(client, &request).await
                 }
-                WorktreeRequest::Remove(request) => self.remove_worktree(client, &request).await,
-                WorktreeRequest::Restore(request) => self.restore_worktree(client, &request).await,
-                WorktreeRequest::VerifyArchive(request) => {
-                    let refresh = match client.repository_verify_worktree_archive(&request).await {
-                        Ok(receipt)
-                            if receipt.registration == request.registration
-                                && receipt.observation.as_ref() == Some(&request.observation)
-                                && receipt.state == WorktreeArchiveState::Recoverable =>
-                        {
-                            WorktreeRequest::RefreshVerifiedArchive(receipt)
-                        }
-                        Ok(_) => WorktreeRequest::List(Some(
-                            "The runtime did not verify this worktree archive.".into(),
-                        )),
-                        Err(error) if access_withdrawn(&error) => {
-                            self.retire();
-                            client.refresh_trust();
-                            return;
-                        }
-                        Err(error) => WorktreeRequest::List(Some(format!(
-                            "Worktree archive verification failed. {error}"
-                        ))),
-                    };
-                    self.request_worktrees(refresh, "Refreshing worktrees…");
-                }
-                WorktreeRequest::RefreshVerifiedArchive(verified) => {
-                    let result = client.repository_worktrees().await;
-                    self.worktree_request = None;
-                    let status = verification_refresh_status(&verified, result.as_ref().ok());
-                    self.finish_worktrees(client, result, Some(status.into()));
-                }
-                WorktreeRequest::Forget(request) => self.forget_worktree(client, &request).await,
             }
             return;
         }
@@ -2847,10 +1989,11 @@ impl RepositorySession {
         }
         if let Some(request) = self.source_request.clone() {
             let (sources, comparison) = match &request {
-                SourceRequest::History(cursor) => {
+                SourceRequest::History => {
+                    // Like legacy, History shows the 30 newest commits.
                     let history = HistoryRequest {
-                        limit: 24,
-                        cursor: cursor.clone(),
+                        limit: 30,
+                        cursor: None,
                     };
                     let result = if let Some(checkout) = self.history_checkout() {
                         client
@@ -2872,12 +2015,6 @@ impl RepositorySession {
                     };
                     result.map(|inventory| (Some(self.branch_source(inventory)), None))
                 }
-                SourceRequest::Stash => client
-                    .repository_stash_state(&StashStateRequest {
-                        checkout: self.checkout().cloned(),
-                    })
-                    .await
-                    .map(|state| (Some(RepositorySources::Stash(Arc::new(state))), None)),
                 SourceRequest::CompareBranch(request) => {
                     let result = if let Some(checkout) = self.checkout() {
                         client
@@ -2965,12 +2102,31 @@ impl RepositorySession {
         self.queue_index_edit();
     }
 
-    async fn apply_stash(&mut self, client: &mut LocalReconnectSession, request: &StashRequest) {
+    /// Legacy `git stash` / `git stash pop` from the commit card: the
+    /// runtime binds the operation to the stash state it reports first.
+    async fn apply_stash(&mut self, client: &mut LocalReconnectSession, operation: StashOperation) {
         if !self.current_connection(client) {
             self.reconcile(Some(client));
             return;
         }
-        let result = client.repository_apply_stash(request).await;
+        let checkout = self.checkout().cloned();
+        let result = match client
+            .repository_stash_state(&StashStateRequest { checkout })
+            .await
+        {
+            Ok(observation) => {
+                let request = StashRequest {
+                    observation,
+                    operation,
+                };
+                if request.valid() {
+                    client.repository_apply_stash(&request).await.map(Some)
+                } else {
+                    Ok(None)
+                }
+            }
+            Err(error) => Err(error),
+        };
         if !self.current_connection(client) {
             self.reconcile(Some(client));
             return;
@@ -2980,21 +2136,23 @@ impl RepositorySession {
             client.refresh_trust();
             return;
         }
+        let error = match result {
+            Ok(Some(_)) => None,
+            Ok(None) => Some("There is nothing to stash or pop.".to_owned()),
+            Err(error) => Some(format!("Stash operation failed. {error}")),
+        };
         self.revision = None;
         self.set_worktree_cursor(None);
         self.retire_commit_preparation();
         self.set_index_state(None);
         self.set_discard_state(None);
-        self.compare(Comparison::Working);
-        self.pending |= self.review.invalidate_working_comparison(true);
-        self.request_source(SourceRequest::Stash);
+        if !self.invalidate_combined() {
+            self.pending |= self.review.invalidate_working_comparison(true);
+        }
         if let RepositoryScreen::Open(snapshot) = &mut self.screen {
             let snapshot = Arc::make_mut(snapshot);
-            snapshot.sources = None;
             snapshot.stash_mutating = false;
-            snapshot.stash_error = result
-                .err()
-                .map(|error| format!("Stash operation failed. {error}"));
+            snapshot.stash_error = error;
         }
     }
 
@@ -3033,10 +2191,6 @@ impl RepositorySession {
             BranchMutation::Push(request) => {
                 client.repository_push_branch(request).await.map(|()| None)
             }
-            BranchMutation::Merge(request) => client
-                .repository_merge_branch_fast_forward(request)
-                .await
-                .map(|()| None),
         };
         if !self.current_connection(client) {
             self.reconcile(Some(client));
@@ -3057,9 +2211,7 @@ impl RepositorySession {
     ) {
         let pulling = matches!(request, BranchMutation::Pull(_));
         let pushing = matches!(request, BranchMutation::Push(_));
-        let merging = matches!(request, BranchMutation::Merge(_));
         let changes_checkout = pulling
-            || merging
             || matches!(
                 request,
                 BranchMutation::Create(_) | BranchMutation::Switch(_)
@@ -3072,7 +2224,7 @@ impl RepositorySession {
         }
         if changes_checkout {
             self.retire_commit_preparation();
-            if pulling || merging || result.is_ok() {
+            if pulling || result.is_ok() {
                 self.compare(Comparison::Working);
             }
         }
@@ -3089,8 +2241,6 @@ impl RepositorySession {
                     snapshot.branch_cleanup_receipt = receipt;
                     if pushing {
                         snapshot.branch_notice = Some("Push completed.".into());
-                    } else if merging {
-                        snapshot.branch_notice = Some("Fast-forward merge completed.".into());
                     }
                     None
                 }
@@ -3102,7 +2252,6 @@ impl RepositorySession {
                 }
                 Err(error) if pulling => Some(format!("Fast-forward pull failed. {error}")),
                 Err(error) if pushing => Some(format!("Push failed. {error}")),
-                Err(error) if merging => Some(format!("Fast-forward merge failed. {error}")),
                 Err(error) if !changes_checkout => {
                     Some(format!("Could not confirm branch deletion. {error}"))
                 }
@@ -3382,53 +2531,6 @@ impl RepositorySession {
     }
 }
 
-fn worktree_integration_request(
-    checkout: WorktreeRepositorySelection,
-    linked: &BranchInventory,
-    primary: &BranchInventory,
-    direction: WorktreeIntegrationDirection,
-) -> Result<WorktreeIntegration, String> {
-    let linked = attached_branch(linked)
-        .filter(|_| linked.repository_present)
-        .ok_or_else(|| "Check out a local branch in the linked worktree first.".to_owned())?;
-    let primary = attached_branch(primary)
-        .filter(|_| primary.repository_present)
-        .ok_or_else(|| "Check out a local branch in the primary checkout first.".to_owned())?;
-    let request = match direction {
-        WorktreeIntegrationDirection::IntoPrimary => {
-            let request = MergeWorktreeRequest {
-                source_checkout: checkout,
-                source: linked.clone(),
-                destination: primary.clone(),
-            };
-            request
-                .valid()
-                .then_some(WorktreeIntegration::Merge(request))
-        }
-        WorktreeIntegrationDirection::FromPrimary => {
-            let request = UpdateWorktreeRequest {
-                checkout,
-                primary: primary.clone(),
-                linked: linked.clone(),
-            };
-            request
-                .valid()
-                .then_some(WorktreeIntegration::Update(request))
-        }
-    };
-    request.ok_or_else(|| "The selected branches could not be used for this operation.".into())
-}
-
-fn worktree_update_notice(registration: &FilePath, outcome: UpdateWorktreeOutcome) -> String {
-    let name = file_path_label(registration);
-    match outcome {
-        UpdateWorktreeOutcome::Updated => format!("Updated {name} from the primary checkout."),
-        UpdateWorktreeOutcome::Conflicts => format!(
-            "Merge conflicts are in {name}. Open its terminal to resolve or abort the merge."
-        ),
-    }
-}
-
 fn observes_branch_row(
     snapshot: &RepositorySnapshot,
     checkout: Option<&WorktreeRepositorySelection>,
@@ -3461,27 +2563,6 @@ fn observes_history(
     snapshot.checkout.as_ref() == checkout
         && matches!(&snapshot.sources, Some(RepositorySources::History(current))
             if Arc::ptr_eq(current, history))
-}
-
-fn archive_status(request: &RemoveWorktreeRequest, receipt: &WorktreeArchive) -> &'static str {
-    if receipt.registration != request.registration {
-        "The runtime reported a different worktree. Review the refreshed list."
-    } else if matches!(receipt.state, WorktreeArchiveState::Recoverable) {
-        "Worktree archived."
-    } else {
-        "The runtime did not confirm a recoverable archive. Review the refreshed list."
-    }
-}
-
-fn verification_refresh_status(
-    verified: &WorktreeArchive,
-    inventory: Option<&WorktreeInventory>,
-) -> &'static str {
-    match inventory {
-        Some(inventory) if can_restore(inventory, verified) => "Worktree archive verified.",
-        Some(_) => "The verified archive changed. Review the refreshed list.",
-        None => "Could not confirm the verified archive in the current worktree list.",
-    }
 }
 
 fn access_withdrawn(error: &DocumentTransportError) -> bool {
@@ -4487,518 +3568,6 @@ mod tests {
     }
 
     #[test]
-    fn worktree_adoption_is_bound_to_a_ready_unrecorded_checkout() {
-        let mut session = RepositorySession {
-            screen: RepositoryScreen::Closed,
-            ..RepositorySession::default()
-        };
-        session.open();
-        session.act(RepositoryAction::Worktrees);
-        assert!(matches!(
-            session.worktree_request,
-            Some(WorktreeRequest::List(None))
-        ));
-        let linked = LinkedWorktree {
-            registration: FilePath::Utf8("external".into()),
-            locked: false,
-            observation: Some("fixture-observation".into()),
-            checkout: LinkedCheckout::Ready {
-                path: FilePath::Utf8("/fixture/external".into()),
-            },
-        };
-        let missing = LinkedWorktree {
-            registration: FilePath::Utf8("missing".into()),
-            locked: true,
-            observation: None,
-            checkout: LinkedCheckout::Missing {
-                path: FilePath::Utf8("/fixture/missing".into()),
-            },
-        };
-        let stale = LinkedWorktree {
-            registration: FilePath::Utf8("stale".into()),
-            ..linked.clone()
-        };
-        let unobserved = LinkedWorktree {
-            registration: FilePath::Utf8("unobserved".into()),
-            observation: None,
-            ..linked.clone()
-        };
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("repository should be open");
-        };
-        Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
-            inventory: Some(Arc::new(WorktreeInventory {
-                repository_present: true,
-                linked: vec![
-                    linked.clone(),
-                    missing.clone(),
-                    stale.clone(),
-                    unobserved.clone(),
-                ],
-                records: vec![WorktreeRecord::Stale {
-                    registration: stale.registration.clone(),
-                }],
-                archives: vec![],
-            })),
-            ..WorktreeView::default()
-        }));
-        session.worktree_request = None;
-        let changed = LinkedWorktree {
-            checkout: LinkedCheckout::Ready {
-                path: FilePath::Utf8("/fixture/replaced".into()),
-            },
-            ..linked.clone()
-        };
-        for target in [missing, stale, changed, unobserved] {
-            session.act(RepositoryAction::AdoptWorktree(Box::new(target)));
-            assert!(session.worktree_request.is_none());
-        }
-        session.act(RepositoryAction::AdoptWorktree(Box::new(linked.clone())));
-        assert!(matches!(&session.worktree_request,
-            Some(WorktreeRequest::ValidateAdoption(target)) if **target == linked));
-        assert!(!session.mutating_worktree());
-
-        session.request_worktrees(
-            WorktreeRequest::Adopt(Box::new(linked)),
-            "Adopting worktree…",
-        );
-        session.act(RepositoryAction::Compare(Comparison::Staged));
-        assert!(session.mutating_worktree());
-        assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
-            if snapshot.comparison == Comparison::Working));
-    }
-
-    #[test]
-    fn worktree_merge_binds_both_branches_to_the_current_confirmation() {
-        assert_worktree_integration_confirmation(WorktreeIntegrationDirection::IntoPrimary);
-    }
-
-    #[test]
-    fn worktree_update_binds_both_branches_to_the_current_confirmation() {
-        assert_worktree_integration_confirmation(WorktreeIntegrationDirection::FromPrimary);
-        let registration = FilePath::Utf8("worker-topic".into());
-        assert_eq!(
-            worktree_update_notice(&registration, UpdateWorktreeOutcome::Updated),
-            "Updated worker-topic from the primary checkout."
-        );
-        assert_eq!(
-            worktree_update_notice(&registration, UpdateWorktreeOutcome::Conflicts),
-            "Merge conflicts are in worker-topic. Open its terminal to resolve or abort the merge."
-        );
-    }
-
-    fn assert_worktree_integration_confirmation(direction: WorktreeIntegrationDirection) {
-        let registration = FilePath::Utf8("linked".into());
-        let selection = WorktreeRepositorySelection {
-            registration: registration.clone(),
-            observation: "a".repeat(64),
-        };
-        let linked = LinkedWorktree {
-            registration: registration.clone(),
-            locked: false,
-            observation: Some(selection.observation.clone()),
-            checkout: LinkedCheckout::Ready {
-                path: FilePath::Utf8("/fixture/linked".into()),
-            },
-        };
-        let unadopted = LinkedWorktree {
-            registration: FilePath::Utf8("unadopted".into()),
-            ..linked.clone()
-        };
-        let rows = Arc::new(WorktreeInventory {
-            repository_present: true,
-            linked: vec![linked.clone(), unadopted.clone()],
-            records: vec![WorktreeRecord::Adopted { registration }],
-            archives: vec![],
-        });
-        let source_name = FilePath::Utf8("refs/heads/topic".into());
-        let destination_name = FilePath::Utf8("refs/heads/main".into());
-        let source_branch = Branch {
-            name: source_name,
-            commit: "b".repeat(40),
-            remote: false,
-        };
-        let destination_branch = Branch {
-            name: destination_name,
-            commit: "c".repeat(40),
-            remote: false,
-        };
-        let inventory = |branch: &Branch| BranchInventory {
-            repository_present: true,
-            current: Some(branch.name.clone()),
-            head: Some(branch.commit.clone()),
-            branches: vec![branch.clone()],
-        };
-        let source = inventory(&source_branch);
-        let primary = inventory(&destination_branch);
-        let request =
-            worktree_integration_request(selection.clone(), &source, &primary, direction).unwrap();
-        match (&request, direction) {
-            (WorktreeIntegration::Merge(request), WorktreeIntegrationDirection::IntoPrimary) => {
-                assert_eq!(request.source_checkout, selection);
-                assert_eq!(request.source, source_branch);
-                assert_eq!(request.destination, destination_branch);
-            }
-            (WorktreeIntegration::Update(request), WorktreeIntegrationDirection::FromPrimary) => {
-                assert_eq!(request.checkout, selection);
-                assert_eq!(request.primary, destination_branch);
-                assert_eq!(request.linked, source_branch);
-            }
-            _ => panic!("unexpected worktree operation"),
-        }
-        let detached = BranchInventory {
-            current: None,
-            ..source
-        };
-        assert!(
-            worktree_integration_request(selection.clone(), &detached, &primary, direction)
-                .is_err()
-        );
-
-        let mut session = RepositorySession {
-            screen: RepositoryScreen::Open(Arc::new(RepositorySnapshot {
-                sources: Some(RepositorySources::Worktrees(WorktreeView {
-                    inventory: Some(Arc::clone(&rows)),
-                    ..WorktreeView::default()
-                })),
-                ..RepositorySnapshot::default()
-            })),
-            ..RepositorySession::default()
-        };
-        let prepare = |inventory, target| RepositoryAction::PrepareWorktreeIntegration {
-            inventory,
-            target: Box::new(target),
-            direction,
-        };
-        session.act(prepare(Arc::clone(&rows), unadopted));
-        session.act(prepare(Arc::new((*rows).clone()), linked.clone()));
-        assert!(session.worktree_request.is_none());
-        session.act(prepare(Arc::clone(&rows), linked.clone()));
-        assert!(matches!(&session.worktree_request,
-            Some(WorktreeRequest::CaptureIntegration(current, observed_direction))
-                if *current == selection && *observed_direction == direction));
-        session.finish_worktree_integration_capture(Ok(request.clone()));
-        let confirmation = |session: &RepositorySession| {
-            let RepositoryScreen::Open(snapshot) = session.screen() else {
-                panic!("expected a worktree view");
-            };
-            let Some(RepositorySources::Worktrees(worktrees)) = &snapshot.sources else {
-                panic!("expected a worktree view");
-            };
-            Arc::clone(
-                worktrees
-                    .integration_target
-                    .as_ref()
-                    .expect("expected a worktree confirmation"),
-            )
-        };
-        let first = confirmation(&session);
-        session.act(RepositoryAction::ConfirmWorktreeIntegration(Arc::new(
-            request.clone(),
-        )));
-        assert!(session.worktree_request.is_none());
-        session.act(RepositoryAction::CancelWorktreeIntegration(Arc::clone(
-            &first,
-        )));
-        session.act(prepare(rows, linked));
-        session.finish_worktree_integration_capture(Ok(request));
-        let refreshed = confirmation(&session);
-        session.act(RepositoryAction::ConfirmWorktreeIntegration(first));
-        assert!(session.worktree_request.is_none());
-        session.act(RepositoryAction::ConfirmWorktreeIntegration(Arc::clone(
-            &refreshed,
-        )));
-        assert!(matches!(&session.worktree_request,
-            Some(WorktreeRequest::Integrate(current)) if Arc::ptr_eq(current, &refreshed)));
-        assert!(session.mutating_worktree());
-    }
-
-    #[test]
-    fn worktree_removal_requires_confirmation_of_the_observed_managed_checkout() {
-        let mut session = RepositorySession {
-            screen: RepositoryScreen::Closed,
-            ..RepositorySession::default()
-        };
-        session.open();
-        let managed = LinkedWorktree {
-            registration: FilePath::Utf8("managed".into()),
-            locked: true,
-            checkout: LinkedCheckout::Ready {
-                path: FilePath::Utf8("/fixture/managed".into()),
-            },
-            observation: Some("observed-managed".into()),
-        };
-        let adopted = LinkedWorktree {
-            registration: FilePath::Utf8("adopted".into()),
-            ..managed.clone()
-        };
-        let unlocked = LinkedWorktree {
-            registration: FilePath::Utf8("unlocked".into()),
-            locked: false,
-            ..managed.clone()
-        };
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("repository should be open");
-        };
-        Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
-            inventory: Some(Arc::new(WorktreeInventory {
-                repository_present: true,
-                linked: vec![managed.clone(), adopted.clone(), unlocked.clone()],
-                records: vec![
-                    WorktreeRecord::Managed {
-                        registration: managed.registration.clone(),
-                    },
-                    WorktreeRecord::Managed {
-                        registration: unlocked.registration.clone(),
-                    },
-                    WorktreeRecord::Adopted {
-                        registration: adopted.registration.clone(),
-                    },
-                ],
-                archives: vec![],
-            })),
-            ..WorktreeView::default()
-        }));
-        for nonremovable in [adopted, unlocked] {
-            session.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
-                nonremovable,
-            )));
-            assert!(matches!(session.screen(),
-                RepositoryScreen::Open(snapshot) if
-                    matches!(&snapshot.sources, Some(RepositorySources::Worktrees(view))
-                        if view.removal_target.is_none())));
-        }
-        session.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
-            managed.clone(),
-        )));
-        assert!(session.worktree_request.is_none());
-        session.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
-            managed.clone(),
-        )));
-        session.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
-            LinkedWorktree {
-                observation: Some("different-observation".into()),
-                ..managed.clone()
-            },
-        )));
-        assert!(session.worktree_request.is_none());
-        session.act(RepositoryAction::CancelWorktreeRemoval);
-        session.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
-            managed.clone(),
-        )));
-        assert!(session.worktree_request.is_none());
-
-        session.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
-            managed.clone(),
-        )));
-        session.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
-            managed.clone(),
-        )));
-        assert!(session.mutating_worktree());
-        assert!(
-            matches!(&session.worktree_request, Some(WorktreeRequest::Remove(request))
-            if request.registration == managed.registration
-                && Some(&request.observation) == managed.observation.as_ref())
-        );
-    }
-
-    #[test]
-    fn worktree_restore_requires_confirmation_of_the_observed_recoverable_archive() {
-        let mut session = RepositorySession {
-            screen: RepositoryScreen::Closed,
-            ..RepositorySession::default()
-        };
-        session.open();
-        let archive = WorktreeArchive {
-            registration: FilePath::Utf8("managed".into()),
-            state: WorktreeArchiveState::Recoverable,
-            observation: Some("observed-archive".into()),
-        };
-        let blocked = WorktreeArchive {
-            registration: FilePath::Utf8("blocked".into()),
-            state: WorktreeArchiveState::RestoreBlocked,
-            observation: None,
-        };
-        let unverified = WorktreeArchive {
-            registration: FilePath::Utf8("unverified".into()),
-            observation: None,
-            ..archive.clone()
-        };
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("repository should be open");
-        };
-        Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
-            inventory: Some(Arc::new(WorktreeInventory {
-                repository_present: true,
-                linked: vec![],
-                records: vec![],
-                archives: vec![archive.clone(), blocked.clone(), unverified.clone()],
-            })),
-            ..WorktreeView::default()
-        }));
-        for target in [blocked, unverified] {
-            session.act(RepositoryAction::PrepareWorktreeRestore(Box::new(target)));
-            assert!(matches!(session.screen(),
-                RepositoryScreen::Open(snapshot) if
-                    matches!(&snapshot.sources, Some(RepositorySources::Worktrees(view))
-                        if view.restore_target.is_none())));
-        }
-        session.act(RepositoryAction::ConfirmWorktreeRestore(Box::new(
-            archive.clone(),
-        )));
-        assert!(session.worktree_request.is_none());
-        session.act(RepositoryAction::PrepareWorktreeRestore(Box::new(
-            archive.clone(),
-        )));
-        session.act(RepositoryAction::ConfirmWorktreeRestore(Box::new(
-            WorktreeArchive {
-                observation: Some("older-observation".into()),
-                ..archive.clone()
-            },
-        )));
-        assert!(session.worktree_request.is_none());
-        session.act(RepositoryAction::CancelWorktreeRestore);
-        session.act(RepositoryAction::ConfirmWorktreeRestore(Box::new(
-            archive.clone(),
-        )));
-        assert!(session.worktree_request.is_none());
-        session.act(RepositoryAction::PrepareWorktreeRestore(Box::new(
-            archive.clone(),
-        )));
-        session.act(RepositoryAction::ConfirmWorktreeRestore(Box::new(
-            archive.clone(),
-        )));
-        assert!(session.mutating_worktree());
-        assert!(
-            matches!(&session.worktree_request, Some(WorktreeRequest::Restore(request))
-            if request.registration == archive.registration
-                && Some(&request.observation) == archive.observation.as_ref())
-        );
-    }
-
-    #[test]
-    fn worktree_archive_verification_requires_the_receipt_in_the_refreshed_inventory() {
-        let verified = WorktreeArchive {
-            registration: FilePath::Utf8("managed".into()),
-            state: WorktreeArchiveState::Recoverable,
-            observation: Some("verified-archive".into()),
-        };
-        let mut inventory = WorktreeInventory {
-            repository_present: true,
-            linked: vec![],
-            records: vec![],
-            archives: vec![verified.clone()],
-        };
-        assert_eq!(
-            verification_refresh_status(&verified, Some(&inventory)),
-            "Worktree archive verified."
-        );
-        let changed = "The verified archive changed. Review the refreshed list.";
-        inventory.archives[0].observation = Some("replacement-archive".into());
-        assert_eq!(
-            verification_refresh_status(&verified, Some(&inventory)),
-            changed
-        );
-        inventory.archives[0] = WorktreeArchive {
-            state: WorktreeArchiveState::RestoreBlocked,
-            observation: None,
-            ..verified.clone()
-        };
-        assert_eq!(
-            verification_refresh_status(&verified, Some(&inventory)),
-            changed
-        );
-        inventory.archives.clear();
-        assert_eq!(
-            verification_refresh_status(&verified, Some(&inventory)),
-            changed
-        );
-        assert_eq!(
-            verification_refresh_status(&verified, None),
-            "Could not confirm the verified archive in the current worktree list."
-        );
-    }
-
-    #[test]
-    fn worktree_removal_reports_success_only_for_the_matching_recoverable_archive() {
-        let request = RemoveWorktreeRequest {
-            registration: FilePath::Utf8("managed".into()),
-            observation: "observed-managed".into(),
-        };
-        let mut receipt = WorktreeArchive {
-            registration: request.registration.clone(),
-            state: WorktreeArchiveState::Recoverable,
-            observation: None,
-        };
-        assert_eq!(archive_status(&request, &receipt), "Worktree archived.");
-        receipt.registration = FilePath::Utf8("different".into());
-        assert_eq!(
-            archive_status(&request, &receipt),
-            "The runtime reported a different worktree. Review the refreshed list."
-        );
-        receipt.registration = request.registration.clone();
-        for state in [
-            WorktreeArchiveState::Pending,
-            WorktreeArchiveState::RestoreBlocked,
-            WorktreeArchiveState::Unverified,
-        ] {
-            receipt.state = state;
-            assert_eq!(
-                archive_status(&request, &receipt),
-                "The runtime did not confirm a recoverable archive. Review the refreshed list."
-            );
-        }
-    }
-
-    #[test]
-    fn worktree_creation_and_retry_use_the_same_captured_commit() {
-        let mut session = RepositorySession {
-            screen: RepositoryScreen::Closed,
-            ..RepositorySession::default()
-        };
-        session.open();
-        let head = "a".repeat(40);
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("repository should be open");
-        };
-        Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
-            captured_head: Some(head.clone()),
-            ..WorktreeView::default()
-        }));
-        let request = CreateWorktreeRequest {
-            name: "fixture-branch".into(),
-            commit: head,
-        };
-        session.act(RepositoryAction::CreateWorktree(CreateWorktreeRequest {
-            commit: "b".repeat(40),
-            ..request.clone()
-        }));
-        session.act(RepositoryAction::CreateWorktree(CreateWorktreeRequest {
-            name: "../external".into(),
-            ..request.clone()
-        }));
-        assert!(session.worktree_request.is_none());
-        session.act(RepositoryAction::CreateWorktree(request.clone()));
-        assert!(session.mutating_worktree());
-        assert!(matches!(&session.worktree_request,
-            Some(WorktreeRequest::Create(queued)) if queued == &request));
-
-        session.close();
-        session.screen = RepositoryScreen::Closed;
-        session.open();
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("repository should be open");
-        };
-        Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
-            create_retry: session.create_intent.clone(),
-            ..WorktreeView::default()
-        }));
-        session.act(RepositoryAction::RetryWorktreeCreation);
-        assert!(matches!(&session.worktree_request,
-            Some(WorktreeRequest::Create(queued)) if queued == &request));
-    }
-
-    #[test]
     fn pull_request_checkout_requires_inspection_and_retries_the_exact_head() {
         let mut session = RepositorySession {
             screen: RepositoryScreen::Closed,
@@ -5063,7 +3632,7 @@ mod tests {
             panic!("repository should be open")
         };
         Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
-            pull_request: Some(PullRequestForm::Retry(Box::new(request.clone()))),
+            pull_request: Some(PullRequestForm::Review(Box::new(request.clone()))),
             ..WorktreeView::default()
         }));
         session.act(RepositoryAction::CheckoutPullRequest(request.clone()));
@@ -5699,296 +4268,37 @@ mod tests {
     }
 
     #[test]
-    fn merge_binds_the_displayed_local_source_and_attached_destination() {
-        let checkout = Some(WorktreeRepositorySelection {
-            registration: FilePath::Utf8("linked".into()),
-            observation: "a".repeat(64),
-        });
-        let destination = Branch {
-            name: FilePath::Utf8("refs/heads/linked".into()),
-            commit: "b".repeat(40),
-            remote: false,
-        };
-        let source = Branch {
-            name: FilePath::Utf8("refs/heads/topic".into()),
-            commit: "c".repeat(40),
-            remote: false,
-        };
-        let remote = Branch {
-            name: FilePath::Utf8("refs/remotes/origin/topic".into()),
-            commit: source.commit.clone(),
-            remote: true,
-        };
-        let inventory = Arc::new(BranchInventory {
-            repository_present: true,
-            current: Some(destination.name.clone()),
-            head: Some(destination.commit.clone()),
-            branches: vec![destination.clone(), source.clone(), remote.clone()],
-        });
-        let open = |inventory| {
-            RepositoryScreen::Open(Arc::new(RepositorySnapshot {
-                checkout: checkout.clone(),
-                comparison: Comparison::Staged,
-                sources: Some(RepositorySources::Branches(inventory)),
-                ..RepositorySnapshot::default()
-            }))
-        };
-        let action = |checkout, inventory, source| RepositoryAction::MergeBranchFastForward {
-            checkout,
-            inventory,
-            source,
-        };
-        let detached = Arc::new(BranchInventory {
-            current: None,
-            ..(*inventory).clone()
-        });
-        let mut session = RepositorySession {
-            screen: open(Arc::clone(&detached)),
-            ..RepositorySession::default()
-        };
-        session.act(action(checkout.clone(), detached, source.clone()));
-        assert!(session.branch_mutation.is_none());
-
-        session.screen = open(Arc::clone(&inventory));
-        for denied in [
-            action(None, Arc::clone(&inventory), source.clone()),
-            action(
-                checkout.clone(),
-                Arc::new((*inventory).clone()),
-                source.clone(),
-            ),
-            action(
-                checkout.clone(),
-                Arc::clone(&inventory),
-                destination.clone(),
-            ),
-            action(checkout.clone(), Arc::clone(&inventory), remote),
-            action(
-                checkout.clone(),
-                Arc::clone(&inventory),
-                Branch {
-                    commit: "d".repeat(40),
-                    ..source.clone()
-                },
-            ),
-        ] {
-            session.act(denied);
-            assert!(session.branch_mutation.is_none());
-        }
-
-        for result in [
-            Ok(None),
-            Err(DocumentTransportError::Io(std::io::Error::other("refused"))),
-        ] {
-            session.screen = open(Arc::clone(&inventory));
-            session.source_request = None;
-            let succeeded = result.is_ok();
-            session.act(action(
-                checkout.clone(),
-                Arc::clone(&inventory),
-                source.clone(),
-            ));
-            assert!(session.mutating_repository_file());
-            let request = session.branch_mutation.take().expect("queued merge");
-            assert_eq!(
-                request,
-                BranchMutation::Merge(MergeBranchFastForwardRequest {
-                    checkout: checkout.clone(),
-                    source: source.clone(),
-                    expected_head: destination.commit.clone(),
-                    expected_branch: destination.name.clone(),
-                })
-            );
-            session.finish_branch_mutation(&request, result);
-            assert!(matches!(
-                session.source_request,
-                Some(SourceRequest::Branches)
-            ));
-            let RepositoryScreen::Open(snapshot) = session.screen() else {
-                panic!("expected an open repository");
-            };
-            assert_eq!(snapshot.comparison, Comparison::Working);
-            assert!(!snapshot.branch_mutating);
-            if succeeded {
-                assert_eq!(
-                    snapshot.branch_notice.as_deref(),
-                    Some("Fast-forward merge completed.")
-                );
-                assert!(snapshot.branch_error.is_none());
-            } else {
-                assert!(snapshot.branch_notice.is_none());
-                assert!(snapshot.branch_error.as_deref().is_some_and(|message| {
-                    message.starts_with("Fast-forward merge failed.") && message.contains("refused")
-                }));
-            }
-        }
-    }
-
-    #[test]
-    fn stash_operations_bind_the_displayed_checkout_and_observation() {
-        use cate_protocol::repository_rpc::{StashOperation, StashState};
+    fn commit_card_stash_binds_the_shown_checkout() {
+        use cate_protocol::repository_rpc::StashOperation;
 
         let checkout = Some(WorktreeRepositorySelection {
             registration: FilePath::Utf8("linked".into()),
             observation: "a".repeat(64),
         });
-        let observation = Arc::new(StashState {
-            checkout: checkout.clone(),
-            head: Some("b".repeat(40)),
-            branch: Some(FilePath::Utf8("refs/heads/linked".into())),
-            top: None,
-        });
-        let mut session = RepositorySession {
-            screen: RepositoryScreen::Open(Arc::new(RepositorySnapshot {
-                checkout,
-                sources: Some(RepositorySources::Stash(Arc::clone(&observation))),
-                ..RepositorySnapshot::default()
-            })),
-            ..RepositorySession::default()
-        };
-        session.act(RepositoryAction::ApplyStash {
-            observation: Arc::clone(&observation),
-            operation: StashOperation::Pop,
-        });
-        session.act(RepositoryAction::ApplyStash {
-            observation: Arc::new((*observation).clone()),
-            operation: StashOperation::Save { message: None },
-        });
-        assert!(session.stash_apply.is_none());
-
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("expected an open repository");
-        };
-        Arc::make_mut(snapshot).checkout = None;
-        session.act(RepositoryAction::ApplyStash {
-            observation: Arc::clone(&observation),
-            operation: StashOperation::Save { message: None },
-        });
-        assert!(session.stash_apply.is_none());
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("expected an open repository");
-        };
-        Arc::make_mut(snapshot).checkout = observation.checkout.clone();
-
-        session.act(RepositoryAction::Stash);
-        session.act(RepositoryAction::ApplyStash {
-            observation: Arc::clone(&observation),
-            operation: StashOperation::Save { message: None },
-        });
-        assert!(session.stash_apply.is_none());
-        assert!(matches!(session.source_request, Some(SourceRequest::Stash)));
-
-        let fresh = Arc::new(StashState {
-            top: Some("c".repeat(40)),
-            ..(*observation).clone()
-        });
-        session.source_request = None;
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("expected an open repository");
-        };
-        Arc::make_mut(snapshot).sources = Some(RepositorySources::Stash(Arc::clone(&fresh)));
-        session.act(RepositoryAction::ApplyStash {
-            observation,
-            operation: StashOperation::Save { message: None },
-        });
-        assert!(session.stash_apply.is_none());
-
-        session.act(RepositoryAction::ApplyStash {
-            observation: Arc::clone(&fresh),
-            operation: StashOperation::Pop,
-        });
-        assert_eq!(
-            session.stash_apply,
-            Some(StashRequest {
-                observation: (*fresh).clone(),
-                operation: StashOperation::Pop,
-            })
-        );
-        assert!(session.mutating_repository_file());
-        assert!(
-            matches!(&session.screen, RepositoryScreen::Open(snapshot) if snapshot.stash_mutating)
-        );
-        session.close();
-        assert!(session.stash_apply.is_none());
-    }
-
-    #[test]
-    fn branch_worktree_creation_requires_the_current_checkout_and_inventory() {
         let mut session = RepositorySession {
             screen: RepositoryScreen::Closed,
             ..RepositorySession::default()
         };
         session.open();
-        let checkout = Some(WorktreeRepositorySelection {
-            registration: FilePath::Utf8("linked".into()),
-            observation: "linked observation".into(),
-        });
         session.select_checkout(checkout.clone());
-        let commit = "a".repeat(40);
-        let name = FilePath::Utf8("refs/heads/main".into());
-        let inventory = Arc::new(BranchInventory {
-            repository_present: true,
-            current: Some(name.clone()),
-            head: Some(commit.clone()),
-            branches: vec![Branch {
-                name: name.clone(),
-                commit: commit.clone(),
-                remote: false,
-            }],
-        });
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("repository should be open");
+        session.act(RepositoryAction::CompareCombined);
+        session.reconcile_commit_view();
+        let stash = |checkout, operation| RepositoryAction::Stash {
+            checkout,
+            operation,
         };
-        Arc::make_mut(snapshot).sources = Some(RepositorySources::Branches(Arc::clone(&inventory)));
-        assert!(matches!(
-            session.branch_source((*inventory).clone()),
-            RepositorySources::Branches(current) if Arc::ptr_eq(&current, &inventory)
-        ));
-
-        for action in [
-            RepositoryAction::PrepareWorktreeFromBranch {
-                checkout: None,
-                inventory: Arc::clone(&inventory),
-                name: name.clone(),
-            },
-            RepositoryAction::PrepareWorktreeFromBranch {
-                checkout: checkout.clone(),
-                inventory: Arc::new((*inventory).clone()),
-                name: name.clone(),
-            },
-            RepositoryAction::PrepareWorktreeFromBranch {
-                checkout: checkout.clone(),
-                inventory: Arc::clone(&inventory),
-                name: FilePath::Utf8("refs/heads/unknown".into()),
-            },
-        ] {
-            session.act(action);
-            assert!(session.worktree_request.is_none());
-        }
-
-        let action = || RepositoryAction::PrepareWorktreeFromBranch {
-            checkout: checkout.clone(),
-            inventory: Arc::clone(&inventory),
-            name: name.clone(),
-        };
-        session.act(RepositoryAction::Branches);
-        session.act(action());
-        assert!(session.worktree_request.is_none());
-        session.source_request = None;
-
-        session.act(action());
-        assert!(matches!(
-            session.screen(),
-            RepositoryScreen::Open(snapshot)
-                if snapshot.checkout.is_none()
-                    && snapshot.comparison == Comparison::Working
-                    && matches!(&snapshot.sources, Some(RepositorySources::Worktrees(view))
-                        if view.captured_head.as_ref() == Some(&commit))
-        ));
-        assert!(matches!(
-            session.worktree_request,
-            Some(WorktreeRequest::List(None))
-        ));
+        session.act(stash(None, StashOperation::Pop));
+        assert!(session.stash_apply.is_none());
+        session.act(stash(checkout.clone(), StashOperation::Pop));
+        assert_eq!(session.stash_apply, Some(StashOperation::Pop));
+        assert!(session.mutating_repository_file());
+        assert!(
+            matches!(&session.screen, RepositoryScreen::Open(snapshot) if snapshot.stash_mutating)
+        );
+        session.act(stash(checkout, StashOperation::Save { message: None }));
+        assert_eq!(session.stash_apply, Some(StashOperation::Pop));
+        session.close();
+        assert!(session.stash_apply.is_none());
     }
 
     #[test]
@@ -6014,11 +4324,7 @@ mod tests {
             repository_present: true,
             head: Some(head.clone()),
             commits: vec![commit(&head, false), commit(&shallow, true)],
-            next: Some(HistoryCursor {
-                head: head.clone(),
-                shallow: "a".repeat(64),
-                offset: 24,
-            }),
+            next: None,
             truncated: false,
         });
         let RepositoryScreen::Open(snapshot) = &mut session.screen else {
@@ -6026,7 +4332,7 @@ mod tests {
         };
         Arc::make_mut(snapshot).sources = Some(RepositorySources::History(Arc::clone(&old)));
         let mut refreshed = old.as_ref().clone();
-        refreshed.next.as_mut().unwrap().offset = 48;
+        refreshed.truncated = true;
         let RepositorySources::History(current) = session.history_source(refreshed.clone()) else {
             panic!("history refresh should return a page");
         };
@@ -6048,7 +4354,6 @@ mod tests {
             history,
             hash,
         };
-        let older = |checkout, history| RepositoryAction::OlderCommits { checkout, history };
         let current_checkout = Some(checkout);
         for action in [
             compare(current_checkout.clone(), Arc::clone(&old), head.clone()),
@@ -6059,8 +4364,6 @@ mod tests {
                 Arc::clone(&current),
                 "d".repeat(40),
             ),
-            older(current_checkout.clone(), old),
-            older(None, Arc::clone(&current)),
         ] {
             session.act(action);
             assert!(session.source_request.is_none());
@@ -6068,7 +4371,6 @@ mod tests {
                 if snapshot.comparison == Comparison::Working));
         }
         session.act(RepositoryAction::History);
-        session.act(older(current_checkout.clone(), Arc::clone(&current)));
         session.act(compare(
             current_checkout.clone(),
             Arc::clone(&current),
@@ -6076,17 +4378,10 @@ mod tests {
         ));
         assert!(matches!(
             session.source_request,
-            Some(SourceRequest::History(None))
+            Some(SourceRequest::History)
         ));
         assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
             if snapshot.comparison == Comparison::Working));
-        session.source_request = None;
-
-        session.act(older(current_checkout.clone(), Arc::clone(&current)));
-        assert!(
-            matches!(&session.source_request, Some(SourceRequest::History(Some(cursor)))
-            if Some(cursor) == current.next.as_ref())
-        );
         session.source_request = None;
         session.act(compare(current_checkout, current, head.clone()));
         let comparison = Comparison::Commit { id: head };
@@ -6187,7 +4482,7 @@ mod tests {
         session.act(RepositoryAction::History);
         assert!(matches!(
             session.source_request,
-            Some(SourceRequest::History(None))
+            Some(SourceRequest::History)
         ));
         assert_eq!(session.checkout(), Some(&checkout));
         session.select_checkout(None);

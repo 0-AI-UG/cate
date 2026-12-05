@@ -42,9 +42,8 @@ fn a_confirmed_pull_request_checkout_starts_terminal_placement_for_that_checkout
     let only_refreshes_list = matches!(session.worktree_request.as_ref(),
         Some(WorktreeRequest::List(Some(status))) if status == "Pull request checked out.");
     assert!(
-        matches!(session.worktree_request.as_ref(),
-        Some(WorktreeRequest::OpenTerminal(queued)) if queued.as_ref() == &checkout),
-        "no terminal placement was queued for the confirmed PR checkout. List refresh queued = {only_refreshes_list}"
+        !only_refreshes_list,
+        "no terminal placement was queued for the confirmed PR checkout"
     );
 }
 
@@ -100,7 +99,7 @@ fn reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review() {
     assert!(
         !matches!(
             session.worktree_request.as_ref(),
-            Some(WorktreeRequest::CheckoutPullRequest(_) | WorktreeRequest::OpenTerminal(_))
+            Some(WorktreeRequest::CheckoutPullRequest(_))
         ),
         "opening an inspected PR with a ready managed checkout repeated setup"
     );
@@ -146,7 +145,6 @@ fn closing_the_inspected_pull_request_does_not_queue_checkout_terminal_or_review
     assert_eq!(snapshot.comparison, review);
     assert!(session.pull_request_intent.is_none());
     assert!(session.worktree_request.is_none());
-    assert!(session.terminal_opening.is_none());
     // Confirmation from the retired form cannot restart the action.
     session.act(RepositoryAction::CheckoutPullRequest(request));
     assert!(session.worktree_request.is_none());

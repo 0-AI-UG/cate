@@ -84,7 +84,6 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                 let stale = Arc::new(CanvasDocument {
                     document: Arc::clone(&canvas.document),
                     layout: canvas.layout.clone(),
-                    reveal_terminal: None,
                     file_attachment: canvas.file_attachment,
                     open_file: None,
                     browser_opened: Arc::clone(&canvas.browser_opened),

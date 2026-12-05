@@ -60,10 +60,7 @@ fn selecting_worktree_changes_preserves_the_primary_history_target() {
     assert_eq!(changes.checkout.as_ref(), Some(&selected));
 
     repo.act(RepositoryAction::History);
-    assert!(matches!(
-        repo.source_request,
-        Some(SourceRequest::History(None))
-    ));
+    assert!(matches!(repo.source_request, Some(SourceRequest::History)));
     assert!(
         repo.history_checkout().is_none(),
         "History must queue the primary repository query even when Changes selects a worktree",

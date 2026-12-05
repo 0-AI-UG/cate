@@ -11,7 +11,7 @@ use cate_foundation::{
 use cate_protocol::{
     MachineInstallStatus, VersionInfo,
     machine_folders::{FolderListing, FolderReply},
-    repository_rpc::{LinkedWorktree, WorktreeRecord},
+    repository_rpc::LinkedWorktree,
 };
 use cate_transport::machine::{MachineTarget, SshTarget};
 use std::{
@@ -255,10 +255,8 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
             let act = |action| repository(RepositoryIntent::Action(action));
             requests.send(act(RepositoryAction::Worktrees)).await.unwrap();
             let registration = FilePath::Utf8("l".into());
-            let unowned = wait_worktree(&mut snapshots, &registration, false).await;
-            requests.send(act(RepositoryAction::AdoptWorktree(Box::new(unowned)))).await.unwrap();
-            let adopted = wait_worktree(&mut snapshots, &registration, true).await;
-            requests.send(act(RepositoryAction::ReviewWorktree(Box::new(adopted)))).await.unwrap();
+            let unowned = wait_worktree(&mut snapshots, &registration).await;
+            requests.send(act(RepositoryAction::ReviewWorktree(Box::new(unowned)))).await.unwrap();
             let path = FilePath::Utf8("note.txt".into());
             let open = {
                 let ready = snapshots.wait_for(|state| review(state).is_some_and(|review| {
@@ -371,14 +369,11 @@ fn review(state: &Snapshot) -> Option<&RepositorySnapshot> {
 async fn wait_worktree(
     snapshots: &mut watch::Receiver<Snapshot>,
     registration: &FilePath,
-    adopted: bool,
 ) -> LinkedWorktree {
     let state = snapshots.wait_for(|state| matches!(review(state).and_then(|view| view.sources.as_ref()),
         Some(RepositorySources::Worktrees(view)) if !view.busy
             && view.inventory.as_ref().is_some_and(|inventory| {
                 inventory.linked.iter().any(|entry| &entry.registration == registration && entry.observation.is_some())
-                    && inventory.records.iter().any(|record| matches!(record,
-                        WorktreeRecord::Adopted { registration: current } if current == registration)) == adopted
             })
     )).await.unwrap();
     let Some(RepositorySources::Worktrees(view)) = &review(&state).unwrap().sources else {

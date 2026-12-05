@@ -28,7 +28,7 @@ use super::{
     machine_folder::{MachineFolderAction, MachineFolderScreen},
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
-    repository_session::{RepositoryScreen, RepositorySession, WorktreeTerminal},
+    repository_session::{RepositoryScreen, RepositorySession},
     review_session::{ReviewAction, ReviewScreens, ReviewSessions},
     terminal_caption_session::{
         TerminalCaptionChange, TerminalCaptionReply, TerminalCaptionWrites,
@@ -1858,9 +1858,7 @@ impl Owner {
         )> = None;
         let mut published_runtime_update = None;
         let mut repository = RepositorySession::default();
-        let mut worktree_terminal: Option<WorktreeTerminal> = None;
         let mut agent_spawn = AgentSpawn::default();
-        let mut reveal_terminal = None;
         let mut files = FilesPanels::new(workspaces.supports_native_pdf());
         let mut pending_file_mount: Option<super::terminal_file_link::PendingMount> = None;
         // The last file asked of the canvas, and the handoff proof its
@@ -2061,17 +2059,6 @@ impl Owner {
                 document = projection.cloned().map(Arc::new);
             }
             repository.reconcile(connection.client());
-            if let Some(client) = connection.client_mut() {
-                match repository.reconcile_open_terminal(client) {
-                    Ok(Some(terminal)) => {
-                        reveal_terminal = Some(terminal.panel.clone());
-                        worktree_terminal = Some(terminal);
-                        notice = None;
-                    }
-                    Ok(None) => {}
-                    Err(message) => notice = Some(message.into()),
-                }
-            }
             power.reconcile(connection.client_mut());
             workspace_settings.reconcile(connection.client_mut());
             saved_passwords.reconcile(connection.client_mut());
@@ -2114,9 +2101,6 @@ impl Owner {
                 }
             }
             review_watch_due &= repository.active();
-            if worktree_terminal.is_some() && repository.active() {
-                worktree_terminal = None;
-            }
             let (wanted, wanted_review, wanted_page, wanted_pdf) = {
                 let demand = self.demanded_canvas.borrow_and_update();
                 if demand.folder.as_ref() == Some(&folder) {
@@ -2244,34 +2228,13 @@ impl Owner {
                     terminals.set_launch_palette(palette.borrow().clone());
                 }
                 terminals.reconcile(client, &wanted);
-                if let Some(opening) = worktree_terminal.as_ref() {
-                    if !opening.matches(client) {
-                        worktree_terminal = None;
-                        notice = Some("The worktree changed before the shell could start.".into());
-                    } else if wanted.contains(&opening.panel)
-                        && let Some(pane) = terminals.panes().get(&opening.panel)
-                    {
-                        if pane.can_start() {
-                            notice = terminals
-                                .start(client, &wanted, pane.session.id.clone())
-                                .err();
-                        }
-                        worktree_terminal = None;
-                    }
-                }
-                let skip: Vec<_> = worktree_terminal
-                    .as_ref()
-                    .map(|opening| &opening.panel)
-                    .into_iter()
-                    .chain(agent_spawn.opening_panel())
-                    .collect();
+                let skip: Vec<_> = agent_spawn.opening_panel().into_iter().collect();
                 if let Some(error) = terminals.auto_start(client, &wanted, &skip) {
                     notice = Some(error);
                 }
             } else {
                 terminals = TerminalViews::default();
                 browser = BrowserSession::default();
-                worktree_terminal = None;
             }
             if let Some(probe) = &mut terminal_startup_probe {
                 probe.observe(connection.client(), &wanted, terminals.panes());
@@ -2316,11 +2279,6 @@ impl Owner {
                 || (document.is_some()
                     && published_document
                         .as_ref()
-                        .and_then(|document| document.reveal_terminal.as_ref())
-                        != reveal_terminal.as_ref())
-                || (document.is_some()
-                    && published_document
-                        .as_ref()
                         .and_then(|document| document.file_attachment)
                         != file_attachment)
                 || (document.is_some()
@@ -2356,7 +2314,6 @@ impl Owner {
                         Arc::new(CanvasDocument {
                             document: Arc::clone(document),
                             layout,
-                            reveal_terminal: reveal_terminal.clone(),
                             file_attachment,
                             open_file: canvas_file_open.clone(),
                             browser_opened: Arc::clone(opened_browser_tabs.settled()),

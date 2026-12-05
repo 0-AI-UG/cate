@@ -144,35 +144,3 @@ fn inspecting_history_preserves_the_visible_commit_draft() {
     assert!(matches!(session.screen(), RepositoryScreen::Open(snapshot)
         if snapshot.combined.is_some() && snapshot.commit.as_ref().is_some_and(|form| form.draft == draft)));
 }
-
-#[test]
-fn punctuation_only_worktree_name_never_reaches_the_runtime() {
-    let mut session = RepositorySession {
-        screen: RepositoryScreen::Open(Arc::new(RepositorySnapshot::default())),
-        ..RepositorySession::default()
-    };
-    let commit = "a".repeat(40);
-    let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-        panic!("expected open Repository");
-    };
-    Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
-        captured_head: Some(commit.clone()),
-        ..WorktreeView::default()
-    }));
-    assert!(!valid_worktree_name("  !! "));
-    session.act(RepositoryAction::CreateWorktree(CreateWorktreeRequest {
-        name: "  !! ".into(),
-        commit: commit.clone(),
-    }));
-    assert!(session.worktree_request.is_none());
-    assert!(session.create_intent.is_none());
-
-    let valid = CreateWorktreeRequest {
-        name: "fix-login".into(),
-        commit,
-    };
-    session.act(RepositoryAction::CreateWorktree(valid.clone()));
-    assert!(
-        matches!(session.worktree_request, Some(WorktreeRequest::Create(request)) if request == valid)
-    );
-}

@@ -1,9 +1,6 @@
 use super::{Workspace, advance, file};
 use crate::native_ui::{
-    repository::{
-        RepositoryAction, RepositorySnapshot, RepositorySources, file_path_label,
-        worktrees::WorktreeIntegrationDirection,
-    },
+    repository::{RepositoryAction, RepositorySnapshot, RepositorySources, file_path_label},
     repository_session::{RepositoryScreen, RepositorySession},
 };
 use cate_desktop::LocalReconnectSession;
@@ -12,15 +9,12 @@ use cate_model::{Batch, Operation, WorktreeStatus};
 use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
-        CreateWorktreeRequest, LinkedCheckout, LinkedWorktree, WorktreeArchiveState,
-        WorktreeInventory, WorktreeRecord, WorktreeRepositorySelection,
+        CreateWorktreeRequest, LinkedCheckout, LinkedWorktree, WorktreeInventory, WorktreeRecord,
+        WorktreeRepositorySelection,
     },
 };
 use cate_test_support::{FixtureProcess, TestRun};
-use std::{
-    fs, io::ErrorKind, os::unix::fs::PermissionsExt, path::Path, process::Command, sync::Arc,
-    time::Duration,
-};
+use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 fn git(root: &Path, args: &[&str]) -> String {
@@ -202,204 +196,6 @@ async fn settle(repository: &mut RepositorySession, client: &mut LocalReconnectS
     })
     .await
     .expect("native Repository did not settle");
-}
-
-#[tokio::test]
-async fn worktree_integration_requires_a_primary_branch_but_removal_remains_available() {
-    let (workspace, base) = workspace().await;
-    let primary = workspace.paths.workspace();
-    let (mut client, _) = workspace.open(true).await;
-    let linked = managed(&mut client, "feature", &base).await;
-    let linked_root = checkout_path(&linked);
-    git(linked_root, &["switch", "-c", "feature"]);
-    git(primary, &["switch", "--detach", &base]);
-
-    let mut repository = worktrees(&mut client).await;
-    let observed = Arc::clone(inventory(&repository));
-    let selected = observed
-        .linked
-        .iter()
-        .find(|row| row.registration == linked.registration)
-        .unwrap()
-        .clone();
-    for direction in [
-        WorktreeIntegrationDirection::IntoPrimary,
-        WorktreeIntegrationDirection::FromPrimary,
-    ] {
-        repository.act(RepositoryAction::PrepareWorktreeIntegration {
-            inventory: Arc::clone(&observed),
-            target: Box::new(selected.clone()),
-            direction,
-        });
-        assert!(
-            matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
-            if view.busy && view.status.as_deref() == Some("Checking branches…"))
-        );
-        settle(&mut repository, &mut client).await;
-        let Some(RepositorySources::Worktrees(view)) = &screen(&repository).sources else {
-            panic!("a branch refusal must remain visible in Worktrees");
-        };
-        assert!(view.integration_target.is_none());
-        assert_eq!(
-            view.status.as_deref(),
-            Some("Check out a local branch in the primary checkout first.")
-        );
-    }
-
-    repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
-        selected.clone(),
-    )));
-    assert!(
-        matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
-        if view.removal_target.as_deref() == Some(&selected))
-    );
-    repository.act(RepositoryAction::CancelWorktreeRemoval);
-    assert!(
-        matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
-        if view.removal_target.is_none())
-    );
-    assert!(inventory(&repository).archives.is_empty());
-    assert_eq!(git(primary, &["rev-parse", "HEAD"]), base);
-    assert_eq!(
-        git(linked_root, &["symbolic-ref", "--short", "HEAD"]),
-        "feature"
-    );
-    assert_eq!(git(linked_root, &["rev-parse", "HEAD"]), base);
-    workspace.stop(client).await;
-}
-
-#[tokio::test]
-async fn cancelling_worktree_confirmation_keeps_both_observed_checkouts_and_fences_old_clicks() {
-    let (workspace, base) = workspace().await;
-    let (mut client, _) = workspace.open(true).await;
-    let first = managed(&mut client, "first", &base).await;
-    let second = managed(&mut client, "second", &base).await;
-    let mut repository = worktrees(&mut client).await;
-    let initial = Arc::clone(inventory(&repository));
-    assert_eq!(initial.linked.len(), 2);
-    let confirmation = |repository: &RepositorySession| {
-        let Some(RepositorySources::Worktrees(view)) = &screen(repository).sources else {
-            panic!("removal confirmation must stay in the native Worktrees view");
-        };
-        view.removal_target.as_deref().cloned()
-    };
-
-    for (selected, other) in [(&first, &second), (&second, &first)] {
-        repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
-            selected.clone(),
-        )));
-        assert_eq!(confirmation(&repository).as_ref(), Some(selected));
-        repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
-            other.clone(),
-        )));
-        repository.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
-            other.clone(),
-        )));
-        assert_eq!(confirmation(&repository).as_ref(), Some(selected));
-        assert!(!repository.mutating_worktree());
-
-        repository.act(RepositoryAction::CancelWorktreeRemoval);
-        repository.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
-            selected.clone(),
-        )));
-        assert!(confirmation(&repository).is_none());
-        assert!(!repository.mutating_worktree());
-    }
-
-    repository.act(RepositoryAction::Worktrees);
-    settle(&mut repository, &mut client).await;
-    let confirmed = inventory(&repository);
-    assert!(!Arc::ptr_eq(confirmed, &initial));
-    assert_eq!(confirmed.linked, initial.linked);
-    assert!(confirmed.archives.is_empty());
-    for row in &confirmed.linked {
-        let checkout = checkout_path(row);
-        assert_eq!(
-            fs::read(checkout.join("tracked.txt")).unwrap(),
-            b"baseline\n"
-        );
-        assert_eq!(git(checkout, &["rev-parse", "HEAD"]), base);
-    }
-    workspace.stop(client).await;
-}
-
-#[tokio::test]
-async fn unreadable_checkout_cannot_be_confirmed_and_does_not_block_a_separate_archive() {
-    let (workspace, base) = workspace().await;
-    let primary = workspace.paths.workspace();
-    let (mut client, _) = workspace.open(true).await;
-    let unreadable = managed(&mut client, "unreadable", &base).await;
-    let clean = managed(&mut client, "clean", &base).await;
-    let mut repository = worktrees(&mut client).await;
-    assert!(inventory(&repository).linked.contains(&unreadable));
-    assert!(inventory(&repository).linked.contains(&clean));
-
-    let unreadable_root = checkout_path(&unreadable);
-    let gitfile = unreadable_root.join(".git");
-    let gitfile_bytes = fs::read(&gitfile).unwrap();
-    let permissions = fs::metadata(&gitfile).unwrap().permissions();
-    fs::set_permissions(&gitfile, fs::Permissions::from_mode(0)).unwrap();
-    assert_eq!(
-        fs::read(&gitfile).unwrap_err().kind(),
-        ErrorKind::PermissionDenied
-    );
-
-    repository.act(RepositoryAction::Worktrees);
-    settle(&mut repository, &mut client).await;
-    let observed = inventory(&repository);
-    let current_unreadable = observed
-        .linked
-        .iter()
-        .find(|row| row.registration == unreadable.registration)
-        .unwrap()
-        .clone();
-    assert_eq!(current_unreadable.checkout, LinkedCheckout::Unverified);
-    assert!(current_unreadable.observation.is_none());
-    assert!(observed.linked.contains(&clean));
-    for selected in [&unreadable, &current_unreadable] {
-        repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
-            selected.clone(),
-        )));
-        repository.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
-            selected.clone(),
-        )));
-        assert!(
-            matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
-            if view.removal_target.is_none() && !view.busy)
-        );
-        assert!(!repository.mutating_worktree());
-    }
-
-    repository.act(RepositoryAction::PrepareWorktreeRemoval(Box::new(
-        clean.clone(),
-    )));
-    assert!(
-        matches!(&screen(&repository).sources, Some(RepositorySources::Worktrees(view))
-        if view.removal_target.as_deref() == Some(&clean))
-    );
-    repository.act(RepositoryAction::ConfirmWorktreeRemoval(Box::new(
-        clean.clone(),
-    )));
-    settle(&mut repository, &mut client).await;
-    let archived = inventory(&repository);
-    assert_eq!(archived.linked.len(), 1);
-    assert_eq!(archived.linked[0].checkout, LinkedCheckout::Unverified);
-    assert_eq!(archived.archives.len(), 1);
-    assert_eq!(archived.archives[0].registration, clean.registration);
-    assert_eq!(
-        archived.archives[0].state,
-        WorktreeArchiveState::Recoverable
-    );
-    assert!(!checkout_path(&clean).exists());
-    fs::set_permissions(&gitfile, permissions).unwrap();
-    assert_eq!(fs::read(&gitfile).unwrap(), gitfile_bytes);
-    assert_eq!(
-        fs::read(unreadable_root.join("tracked.txt")).unwrap(),
-        b"baseline\n"
-    );
-    assert_eq!(git(unreadable_root, &["rev-parse", "HEAD"]), base);
-    assert_eq!(git(primary, &["rev-parse", "HEAD"]), base);
-    workspace.stop(client).await;
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use super::{
 use cate_client::TerminalMouseEvent;
 use cate_desktop::CanvasViewport;
 use cate_model::{
-    Canvas, CanvasId, Dock, Document, EpochId, NodeId, PanelId, PanelKind, Placement, Point, Rect,
+    Canvas, CanvasId, Dock, Document, EpochId, NodeId, PanelId, PanelKind, Point, Rect,
 };
 use cate_protocol::{
     external_api::TerminalResource,
@@ -161,7 +161,6 @@ pub(super) struct WorkspaceCanvas {
     terminal_focus_reported: Option<TerminalResource>,
     /// Focus and activation observers of each window a terminal was focused in.
     terminal_focus_observers: Vec<(gpui_kit::AnyWindowHandle, [Subscription; 3])>,
-    terminal_reveal: Option<(PanelId, bool)>,
     /// A terminal the user just opened, focused once the layout shows it.
     terminal_open_focus: Option<PanelId>,
     /// A file the worker asked to open in a Files panel, until it opens.
@@ -193,7 +192,6 @@ pub(super) struct WorkspaceCanvas {
 pub(super) struct CanvasDocument {
     pub document: Arc<Document>,
     pub layout: Option<LayoutControls>,
-    pub reveal_terminal: Option<PanelId>,
     pub file_attachment: Option<cate_client::FileAttachment>,
     pub open_file: Option<CanvasFileOpen>,
     pub browser_opened: Arc<BTreeMap<PanelId, (u64, u64)>>,
@@ -285,7 +283,6 @@ impl WorkspaceCanvas {
             terminal_ime: terminal_ime::TerminalIme::new(ports.terminal_ime_reset),
             terminal_focus_reported: None,
             terminal_focus_observers: Vec::new(),
-            terminal_reveal: document.reveal_terminal.clone().map(|panel| (panel, false)),
             terminal_open_focus: None,
             file_open: document.open_file.clone(),
             file_open_seen: document.open_file.as_ref().map(|open| open.request),
@@ -327,8 +324,6 @@ impl WorkspaceCanvas {
             &mut self.browser_open_focus,
             &mut self.browser_selection,
         );
-        let reveal_changed = document.reveal_terminal.as_ref()
-            != self.terminal_reveal.as_ref().map(|(panel, _)| panel);
         let document_changed = !Arc::ptr_eq(&self.document, &document.document);
         if let Some(open) = &document.open_file
             && self.file_open_seen != Some(open.request)
@@ -343,7 +338,6 @@ impl WorkspaceCanvas {
             && Arc::ptr_eq(&self.review, &review)
             && !browser_focus_changed
             && Arc::ptr_eq(&self.browser_traversal, &document.browser_traversal)
-            && !reveal_changed
         {
             return;
         }
@@ -363,9 +357,6 @@ impl WorkspaceCanvas {
         }
         self.browser_traversal = Arc::clone(&document.browser_traversal);
         self.reconcile_browser_address();
-        if reveal_changed {
-            self.terminal_reveal = document.reveal_terminal.clone().map(|panel| (panel, false));
-        }
         self.reconcile_node_drag();
         self.reconcile_panel_drag();
         self.reconcile_split_drag();
@@ -540,29 +531,6 @@ impl WorkspaceCanvas {
             });
         }
         cx.notify();
-    }
-
-    fn reveal_worktree_terminal(&mut self, window: &Window) {
-        let Some((panel, false)) = self.terminal_reveal.as_ref() else {
-            return;
-        };
-        let panel = panel.clone();
-        self.terminal_reveal = Some((panel.clone(), true));
-        let Ok(mut placements) = self.document.placements() else {
-            return;
-        };
-        if let Some(Placement::Canvas { canvas, node, .. }) = placements.remove(&panel)
-            && let Some(rect) = self
-                .document
-                .canvases
-                .get(&canvas)
-                .and_then(|canvas| canvas.nodes.get(&node))
-                .map(|node| node.rect)
-        {
-            self.select_canvas(Some(canvas));
-            self.select_node(Some(node));
-            self.fit_rect(window, rect);
-        }
     }
 
     /// Selects `node` alone and brings it to the front, like legacy focus.
@@ -1343,7 +1311,6 @@ impl WorkspaceCanvas {
             self.focus.focus(window, cx);
         }
         self.apply_pending_review_source();
-        self.reveal_worktree_terminal(window);
         self.apply_terminal_open_focus(window, cx);
         self.apply_file_open(window, cx);
         self.focus_placement(window, cx);

@@ -4,14 +4,11 @@ use crate::native_ui::{
     file_export::FileExports,
     repository::{
         ExpandedRepositoryFile, RepositoryIndexEdit, RepositorySnapshot, RepositorySources,
-        file_path_label,
         images::{ImagePatch, ImagePreview, ImageSide},
-        worktrees::{WorktreeIntegration, WorktreeIntegrationDirection},
     },
 };
 use cate_protocol::repository_rpc::{
-    ChangeKind, Comparison, CreateWorktreeRequest, DiffSide, FileDiff, IndexEdit, IndexEditPlan,
-    StashOperation, WorktreeRecord,
+    ChangeKind, Comparison, DiffSide, FileDiff, IndexEdit, IndexEditPlan, StashOperation,
 };
 use cate_test_support::TestRun;
 use std::{
@@ -22,9 +19,6 @@ use std::{
     process::Command,
     time::Duration,
 };
-
-#[path = "phase2_parallel_work.rs"]
-mod phase2_parallel_work;
 
 #[path = "phase2_source_control_initial.rs"]
 mod phase2_source_control_initial;
@@ -406,84 +400,20 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 }).await;
                 let comparison = Comparison::Commit { id: compared.clone() };
                 wait_inventory(&mut snapshots, comparison.clone(), &path, true).await;
-                send(RepositoryAction::PrepareWorktreeFromComparison {
-                    checkout: None,
-                    comparison: Comparison::Commit { id: "f".repeat(40) },
-                }).await;
-                send(RepositoryAction::PrepareWorktreeFromComparison { checkout: None, comparison }).await;
-                snapshots.wait_for(|snapshot| {
-                    matches!(review(snapshot).and_then(|review| review.sources.as_ref()),
-                        Some(RepositorySources::Worktrees(view))
-                            if !view.busy && view.captured_head.as_ref() == Some(&compared))
-                }).await.unwrap();
+                let name = "from-inventory-branch";
+                let checkout = project.join(".cate/worktrees").join(name);
+                git(&project, &["worktree", "add", "--detach", checkout.to_str().unwrap(), &compared]);
                 git(&project, &[
                     "-c", "user.name=Cate Fixture", "-c", "user.email=fixture@example.invalid",
-                    "commit", "--no-gpg-sign", "-m", "HEAD moved before confirmation",
+                    "commit", "--no-gpg-sign", "-m", "HEAD moved after the worktree",
                 ]);
-                let name = "from-compared-commit";
-                send(RepositoryAction::CreateWorktree(CreateWorktreeRequest {
-                    name: name.into(), commit: compared.clone(),
-                })).await;
-                snapshots.wait_for(|snapshot| {
-                    matches!(review(snapshot).and_then(|review| review.sources.as_ref()),
-                        Some(RepositorySources::Worktrees(view)) if !view.busy && view.inventory
-                            .as_ref().is_some_and(|inventory| inventory.records.iter().any(|record| {
-                                matches!(record, WorktreeRecord::Managed { registration }
-                                    if registration == &FilePath::Utf8(name.into()))
-                            })))
-                }).await.unwrap();
-                let checkout = project.join(".cate/worktrees").join(name);
-                assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), format!("{compared}\n").as_bytes());
-                assert_eq!(fs::read(checkout.join("unrelated.txt")).unwrap(), b"other baseline\n");
-                assert_eq!(git(&project, &["show", "HEAD:unrelated.txt"]), b"other staged edit\n");
-
-                send(RepositoryAction::Branches).await;
-                let (inventory, branch) = {
-                    let shown = snapshots.wait_for(|snapshot| {
-                        matches!(review(snapshot).and_then(|review| review.sources.as_ref()),
-                            Some(RepositorySources::Branches(_)))
-                    }).await.unwrap();
-                    let Some(RepositorySources::Branches(inventory)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    let branch = inventory.branches.iter().find(|branch| {
-                        file_path_label(&branch.name) == "refs/heads/fixture-base"
-                    }).expect("the fresh inventory includes the fixture branch");
-                    assert_eq!(branch.commit, compared);
-                    (Arc::clone(inventory), branch.name.clone())
-                };
-                send(RepositoryAction::PrepareWorktreeFromBranch { checkout: None, inventory, name: branch }).await;
-                snapshots.wait_for(|snapshot| {
-                    matches!(review(snapshot).and_then(|review| review.sources.as_ref()),
-                        Some(RepositorySources::Worktrees(view))
-                            if !view.busy && view.captured_head.as_ref() == Some(&compared))
-                }).await.unwrap();
                 git(&project, &["branch", "-f", "fixture-base", "HEAD"]);
-                let name = "from-inventory-branch";
-                send(RepositoryAction::CreateWorktree(CreateWorktreeRequest {
-                    name: name.into(), commit: compared.clone(),
-                })).await;
-                snapshots.wait_for(|snapshot| {
-                    matches!(review(snapshot).and_then(|review| review.sources.as_ref()),
-                        Some(RepositorySources::Worktrees(view)) if !view.busy && view.inventory
-                            .as_ref().is_some_and(|inventory| inventory.records.iter().any(|record| {
-                                matches!(record, WorktreeRecord::Managed { registration }
-                                    if registration == &FilePath::Utf8(name.into()))
-                            })))
-                }).await.unwrap();
-                let checkout = project.join(".cate/worktrees").join(name);
-                assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), format!("{compared}\n").as_bytes());
-                assert_eq!(fs::read(checkout.join("unrelated.txt")).unwrap(), b"other baseline\n");
-                assert_eq!(git(&project, &["show", "fixture-base:unrelated.txt"]), b"other staged edit\n");
-
                 let registration = FilePath::Utf8(name.into());
+                send(RepositoryAction::Worktrees).await;
                 let selected = {
-                    let shown = snapshots.borrow();
-                    let Some(RepositorySources::Worktrees(view)) = &review(&shown).unwrap().sources else {
-                        unreachable!();
-                    };
-                    view.inventory.as_ref().unwrap().linked.iter()
-                        .find(|row| row.registration == registration).unwrap().clone()
+                    let shown = snapshots.wait_for(|snapshot| ready_worktree(snapshot, &registration).is_some())
+                        .await.unwrap();
+                    ready_worktree(&shown, &registration).unwrap().clone()
                 };
                 let linked_file = checkout.join("tracked.txt");
                 let linked_working = "linked checkout working text\n";
@@ -728,18 +658,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                         .await.unwrap();
                     ready_worktree(&shown, &external_registration).unwrap().clone()
                 };
-                send(RepositoryAction::AdoptWorktree(Box::new(observed))).await;
-                let owned = {
-                    let shown = snapshots.wait_for(|snapshot| {
-                        matches!(review(snapshot).and_then(|review| review.sources.as_ref()),
-                            Some(RepositorySources::Worktrees(view)) if !view.busy && view.inventory
-                                .as_ref().is_some_and(|inventory| inventory.records.iter().any(|record|
-                                    matches!(record, WorktreeRecord::Adopted { registration }
-                                        if registration == &external_registration))))
-                    }).await.unwrap();
-                    ready_worktree(&shown, &external_registration).unwrap().clone()
-                };
-                send(RepositoryAction::ReviewWorktree(Box::new(owned))).await;
+                send(RepositoryAction::ReviewWorktree(Box::new(observed))).await;
                 let external_open = {
                     let shown = snapshots.wait_for(|snapshot| is_linked_working_file(snapshot, &external_registration, &path))
                         .await.unwrap();
@@ -837,9 +756,12 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                     value: message.into(),
                 })).await;
                 fs::remove_file(merge_head).unwrap();
-                send_destination(RepositoryIntent::Action(RepositoryAction::RetryCommitPreparation {
-                    checkout: None,
-                })).await;
+                send_destination(RepositoryIntent::Action(
+                    RepositoryAction::Compare(Comparison::Working),
+                )).await;
+                send_destination(RepositoryIntent::Action(
+                    RepositoryAction::Compare(Comparison::Staged),
+                )).await;
                 let preparation = {
                     let shown = snapshots.wait_for(|snapshot| {
                         review(snapshot).and_then(|view| view.commit.as_ref()).is_some_and(|commit|
@@ -1061,42 +983,28 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 let untracked = external.join("untracked-stash-fixture.txt");
                 fs::write(&untracked, b"leave this untracked\n").unwrap();
                 let committed = git(&external, &["show", "HEAD:staged-commit.txt"]);
-                send_destination(RepositoryIntent::Action(RepositoryAction::Stash)).await;
-                let observation = {
-                    let shown = snapshots.wait_for(|snapshot| matches!(
-                        review(snapshot).and_then(|view| view.sources.as_ref()),
-                        Some(RepositorySources::Stash(state)) if state.top.is_none()
-                    )).await.unwrap();
-                    let Some(RepositorySources::Stash(state)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    Arc::clone(state)
-                };
-                send_destination(RepositoryIntent::Action(RepositoryAction::ApplyStash {
-                    observation,
+                send_destination(RepositoryIntent::Action(RepositoryAction::CompareCombined)).await;
+                snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view|
+                    view.commit.is_some() && view.inventory_ready
+                )).await.unwrap();
+                send_destination(RepositoryIntent::Action(RepositoryAction::Stash {
+                    checkout: None,
                     operation: StashOperation::Save { message: None },
                 })).await;
-                let observation = {
-                    let shown = snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view| {
-                        matches!(&view.sources, Some(RepositorySources::Stash(state)) if state.top.is_some())
-                            && !view.stash_mutating && view.stash_error.is_none()
-                            && view.inventory_ready && !view.files.iter().any(|file| file.path == changed)
-                    })).await.unwrap();
-                    let Some(RepositorySources::Stash(state)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    Arc::clone(state)
-                };
+                snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view| {
+                    !view.stash_mutating && view.stash_error.is_none()
+                        && view.inventory_ready && view.commit.is_some()
+                        && !view.files.iter().any(|file| file.path == changed)
+                })).await.unwrap();
                 assert_eq!(fs::read(&staged_file).unwrap(), committed);
                 assert_eq!(git(&external, &["show", "refs/stash:staged-commit.txt"]), dirty);
                 assert_eq!(fs::read(&untracked).unwrap(), b"leave this untracked\n");
-                send_destination(RepositoryIntent::Action(RepositoryAction::ApplyStash {
-                    observation,
+                send_destination(RepositoryIntent::Action(RepositoryAction::Stash {
+                    checkout: None,
                     operation: StashOperation::Pop,
                 })).await;
                 snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view| {
-                    matches!(&view.sources, Some(RepositorySources::Stash(state)) if state.top.is_none())
-                        && !view.stash_mutating && view.stash_error.is_none()
+                    !view.stash_mutating && view.stash_error.is_none()
                         && view.inventory_ready && view.files.iter().any(|file| file.path == changed)
                 })).await.unwrap();
                 assert!(git(&external, &["for-each-ref", "refs/stash"]).is_empty());
@@ -1143,307 +1051,6 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 assert_eq!(fs::read(&staged_file).unwrap(), dirty);
                 assert_eq!(fs::read(project.join(".git/index")).unwrap(), primary_index_bytes);
                 git(&external, &["branch", "--set-upstream-to=origin/fetched-fixture", "fixture-target"]);
-                let tree = git(&external, &["rev-parse", "HEAD^{tree}"]);
-                let tree = std::str::from_utf8(&tree).unwrap().trim_end();
-                let upstream_tip = git(&external, &[
-                    "--git-dir", upstream_path,
-                    "-c", "user.name=Cate Fixture",
-                    "-c", "user.email=fixture@example.invalid",
-                    "commit-tree", tree, "-p", head, "-m", "Advance the Pull fixture",
-                ]);
-                let upstream_head = std::str::from_utf8(&upstream_tip).unwrap().trim_end();
-                git(&external, &["--git-dir", upstream_path, "update-ref",
-                    "refs/heads/fetched-fixture", upstream_head]);
-                let inventory = {
-                    let shown = snapshots.wait_for(|snapshot| matches!(
-                        review(snapshot).and_then(|view| view.sources.as_ref()),
-                        Some(RepositorySources::Branches(branches))
-                            if branches.current.as_ref() == Some(&target_name)
-                                && branches.head.as_deref() == Some(head)
-                                && branches.branches.iter().any(|branch| branch.name == fetched_ref)
-                    )).await.unwrap();
-                    let Some(RepositorySources::Branches(branches)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    Arc::clone(branches)
-                };
-                send_destination(RepositoryIntent::Action(RepositoryAction::PullFastForward {
-                    checkout: None,
-                    inventory,
-                })).await;
-                snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view| {
-                    matches!(
-                        &view.sources,
-                        Some(RepositorySources::Branches(branches))
-                            if branches.current.as_ref() == Some(&target_name)
-                                && branches.head.as_deref() == Some(upstream_head)
-                                && branches.branches.iter().any(|branch| {
-                                    branch.remote && branch.name == fetched_ref
-                                        && branch.commit == upstream_head
-                                })
-                    ) && !view.branch_mutating && view.branch_error.is_none()
-                        && view.inventory_ready && view.files.iter().any(|file| file.path == changed)
-                })).await.unwrap();
-                assert_eq!(git(&external, &["rev-parse", "HEAD"]), upstream_tip);
-                assert_eq!(git(&external, &["rev-parse", "refs/remotes/origin/fetched-fixture"]), upstream_tip);
-                assert_eq!(git(&external, &["ls-files", "--stage", "-z"]), before_fetch_index);
-                assert_eq!(fs::read(&staged_file).unwrap(), dirty);
-                git(&external, &[
-                    "-c", "user.name=Cate Fixture",
-                    "-c", "user.email=fixture@example.invalid",
-                    "commit", "--allow-empty", "--no-gpg-sign", "-m", "Advance the Push fixture",
-                ]);
-                let published_tip = git(&external, &["rev-parse", "HEAD"]);
-                let published_head = std::str::from_utf8(&published_tip).unwrap().trim_end();
-                send_destination(RepositoryIntent::Action(RepositoryAction::Branches)).await;
-                let inventory = {
-                    let shown = snapshots.wait_for(|snapshot| matches!(
-                        review(snapshot).and_then(|view| view.sources.as_ref()),
-                        Some(RepositorySources::Branches(branches))
-                            if branches.current.as_ref() == Some(&target_name)
-                                && branches.head.as_deref() == Some(published_head)
-                    )).await.unwrap();
-                    let Some(RepositorySources::Branches(branches)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    Arc::clone(branches)
-                };
-                send_destination(RepositoryIntent::Action(RepositoryAction::PushBranch {
-                    checkout: None,
-                    inventory,
-                })).await;
-                snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view| {
-                    matches!(&view.sources, Some(RepositorySources::Branches(branches))
-                        if branches.head.as_deref() == Some(published_head)
-                            && branches.current.as_ref() == Some(&target_name))
-                        && !view.branch_mutating && view.branch_error.is_none()
-                        && view.branch_notice.as_deref() == Some("Push completed.")
-                })).await.unwrap();
-                assert_eq!(
-                    git(&external, &["--git-dir", upstream_path, "rev-parse", "refs/heads/fetched-fixture"]),
-                    published_tip
-                );
-                assert_eq!(git(&external, &["ls-files", "--stage", "-z"]), before_fetch_index);
-                assert_eq!(fs::read(&staged_file).unwrap(), dirty);
-                let tree = git(&external, &["rev-parse", "HEAD^{tree}"]);
-                let tree = std::str::from_utf8(&tree).unwrap().trim_end();
-                let merge_tip = git(&external, &[
-                    "-c", "user.name=Cate Fixture",
-                    "-c", "user.email=fixture@example.invalid",
-                    "commit-tree", tree, "-p", published_head, "-m", "Advance the Merge fixture",
-                ]);
-                let merge_head = std::str::from_utf8(&merge_tip).unwrap().trim_end();
-                let source_ref = "refs/heads/fixture-merge-source";
-                git(&external, &["update-ref", source_ref, merge_head]);
-                let source_name = FilePath::Utf8(source_ref.into());
-                send_destination(RepositoryIntent::Action(RepositoryAction::Branches)).await;
-                let (inventory, source) = {
-                    let shown = snapshots.wait_for(|snapshot| matches!(
-                        review(snapshot).and_then(|view| view.sources.as_ref()),
-                        Some(RepositorySources::Branches(branches))
-                            if branches.current.as_ref() == Some(&target_name)
-                                && branches.head.as_deref() == Some(published_head)
-                                && branches.branches.iter().any(|branch| {
-                                    !branch.remote && branch.name == source_name
-                                        && branch.commit == merge_head
-                                })
-                    )).await.unwrap();
-                    let Some(RepositorySources::Branches(branches)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    let source = branches.branches.iter()
-                        .find(|branch| branch.name == source_name).unwrap().clone();
-                    (Arc::clone(branches), source)
-                };
-                send_destination(RepositoryIntent::Action(RepositoryAction::MergeBranchFastForward {
-                    checkout: None,
-                    inventory,
-                    source,
-                })).await;
-                snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view| {
-                    matches!(&view.sources, Some(RepositorySources::Branches(branches))
-                        if branches.head.as_deref() == Some(merge_head)
-                            && branches.current.as_ref() == Some(&target_name))
-                        && !view.branch_mutating && view.branch_error.is_none()
-                        && view.branch_notice.as_deref() == Some("Fast-forward merge completed.")
-                        && view.comparison == Comparison::Working && view.inventory_ready
-                })).await.unwrap();
-                assert_eq!(git(&external, &["rev-parse", "HEAD"]), merge_tip);
-                assert_eq!(git(&external, &["rev-parse", source_ref]), merge_tip);
-                assert_eq!(git(&external, &["ls-files", "--stage", "-z"]), before_fetch_index);
-                assert_eq!(fs::read(&staged_file).unwrap(), dirty);
-                assert_eq!(git(&project, &["rev-parse", "HEAD"]), primary_head);
-                assert_eq!(fs::read(project.join(".git/index")).unwrap(), primary_index_bytes);
-
-                macro_rules! worktree_checkpoint {
-                    ($phase:literal, $ready:expr) => {
-                        tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for($ready))
-                            .await
-                            .expect(concat!("worktree integration fixture timed out ", $phase))
-                            .expect("desktop worker stopped before the worktree integration completed")
-                    };
-                }
-                let committed_source = git(&external, &["show", "HEAD:staged-commit.txt"]);
-                git(&project, &["restore", "--staged", "--worktree", "--",
-                    "tracked.txt", "unrelated.txt", "whitespace.txt"]);
-                git(&project, &["restore", "--staged", "--", "worktree.webp"]);
-                fs::remove_file(project.join("worktree.webp")).unwrap();
-                fs::remove_file(project.join("worktree.pdf")).unwrap();
-                git(&project, &["config", "commit.gpgSign", "false"]);
-                requests.send(Request::Back).await.unwrap();
-                worktree_checkpoint!("leaving the source workspace", |snapshot| matches!(
-                    snapshot.screen, Screen::Welcome
-                ));
-                requests.send(Request::Open(project.clone())).await.unwrap();
-                worktree_checkpoint!("opening the primary workspace", |snapshot| matches!(&snapshot.screen,
-                    Screen::Workspace { folder: opened, .. } if opened == &folder
-                ));
-                requests.send(Request::Repository {
-                    folder: folder.clone(), intent: RepositoryIntent::Open,
-                }).await.unwrap();
-                worktree_checkpoint!("opening Repository in the primary workspace", |snapshot|
-                    review(snapshot).is_some()
-                );
-                send(RepositoryAction::Worktrees).await;
-                let (inventory, linked) = {
-                    let shown = worktree_checkpoint!("observing the adopted worktree", |snapshot| {
-                        ready_worktree(snapshot, &external_registration).is_some()
-                    });
-                    let Some(RepositorySources::Worktrees(view)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    (
-                        Arc::clone(view.inventory.as_ref().unwrap()),
-                        ready_worktree(&shown, &external_registration).unwrap().clone(),
-                    )
-                };
-                send(RepositoryAction::PrepareWorktreeIntegration {
-                    inventory,
-                    target: Box::new(linked.clone()),
-                    direction: WorktreeIntegrationDirection::IntoPrimary,
-                }).await;
-                let confirmation = {
-                    let shown = worktree_checkpoint!("capturing the merge confirmation", |snapshot| matches!(
-                        review(snapshot).and_then(|view| view.sources.as_ref()),
-                        Some(RepositorySources::Worktrees(view))
-                            if !view.busy && (view.integration_target.is_some() || view.status.is_some())
-                    ));
-                    let Some(RepositorySources::Worktrees(view)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    Arc::clone(view.integration_target.as_ref().unwrap_or_else(|| {
-                        panic!("expected merge confirmation, got {:?}", view.status)
-                    }))
-                };
-                let WorktreeIntegration::Merge(merge) = confirmation.as_ref() else {
-                    panic!("expected a merge into primary");
-                };
-                assert_eq!(merge.source_checkout.registration, linked.registration);
-                assert_eq!(Some(&merge.source_checkout.observation), linked.observation.as_ref());
-                assert_eq!(merge.source.name, target_name);
-                assert_eq!(merge.source.commit, merge_head);
-                assert_eq!(merge.destination.name, FilePath::Utf8("refs/heads/main".into()));
-                assert_eq!(merge.destination.commit, std::str::from_utf8(&primary_head).unwrap().trim_end());
-                assert_eq!(git(&project, &["rev-parse", "HEAD"]), primary_head);
-                send(RepositoryAction::ConfirmWorktreeIntegration(confirmation)).await;
-                {
-                    let shown = worktree_checkpoint!("waiting for the merge result", |snapshot| matches!(
-                        review(snapshot).and_then(|view| view.sources.as_ref()),
-                        Some(RepositorySources::Worktrees(view))
-                            if !view.busy && view.status.as_deref().is_some_and(|status|
-                                status.starts_with("Merge into primary checkout ")
-                                    || status.starts_with("The primary checkout may have changed"))
-                    ));
-                    let Some(RepositorySources::Worktrees(view)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    assert_eq!(view.status.as_deref(), Some("Merge into primary checkout completed."));
-                }
-                let parents = primary_head.strip_suffix(b"\n").unwrap();
-                assert_eq!(
-                    git(&project, &["show", "-s", "--format=%P", "HEAD"]),
-                    [parents, b" ", &merge_tip].concat(),
-                );
-                assert_eq!(git(&project, &["show", "HEAD:unrelated.txt"]), b"other staged edit\n");
-                assert_eq!(git(&project, &["show", "HEAD:staged-commit.txt"]), committed_source);
-                assert_eq!(git(&external, &["rev-parse", "HEAD"]), merge_tip);
-                assert_eq!(git(&external, &["ls-files", "--stage", "-z"]), before_fetch_index);
-                assert_eq!(fs::read(&staged_file).unwrap(), dirty);
-
-                git(&external, &["restore", "--staged", "--worktree", "--", "staged-commit.txt", "tracked.txt"]);
-                fs::remove_file(untracked).unwrap();
-                fs::remove_file(external.join("post-commit-receipt")).unwrap();
-                fs::remove_dir_all(hooks).unwrap();
-                fs::remove_dir_all(upstream).unwrap();
-                assert!(
-                    git(&external, &["--no-optional-locks", "status", "--porcelain"]).is_empty(),
-                    "the linked checkout must be clean before updating"
-                );
-                let merged_primary = git(&project, &["rev-parse", "HEAD"]);
-                let merged_primary_index = fs::read(project.join(".git/index")).unwrap();
-                let (inventory, linked) = {
-                    let shown = worktree_checkpoint!("observing the ready update destination", |snapshot| {
-                        ready_worktree(snapshot, &external_registration).is_some()
-                    });
-                    let Some(RepositorySources::Worktrees(view)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    (
-                        Arc::clone(view.inventory.as_ref().unwrap()),
-                        ready_worktree(&shown, &external_registration).unwrap().clone(),
-                    )
-                };
-                send(RepositoryAction::PrepareWorktreeIntegration {
-                    inventory,
-                    target: Box::new(linked.clone()),
-                    direction: WorktreeIntegrationDirection::FromPrimary,
-                }).await;
-                let confirmation = {
-                    let shown = worktree_checkpoint!("capturing the update confirmation", |snapshot| matches!(
-                        review(snapshot).and_then(|view| view.sources.as_ref()),
-                        Some(RepositorySources::Worktrees(view))
-                            if !view.busy && (view.integration_target.is_some()
-                                || view.status.as_deref().is_some_and(|status|
-                                    status.starts_with("Checking the worktree branches failed.")
-                                        || status.starts_with("The primary checkout may have changed")))
-                    ));
-                    let Some(RepositorySources::Worktrees(view)) = &review(&shown).unwrap().sources else {
-                        unreachable!()
-                    };
-                    Arc::clone(view.integration_target.as_ref().unwrap_or_else(|| {
-                        panic!("expected update confirmation, got {:?}", view.status)
-                    }))
-                };
-                let WorktreeIntegration::Update(update) = confirmation.as_ref() else {
-                    panic!("expected an update from primary");
-                };
-                assert_eq!(update.checkout.registration, linked.registration);
-                assert_eq!(Some(&update.checkout.observation), linked.observation.as_ref());
-                assert_eq!(update.primary.name, FilePath::Utf8("refs/heads/main".into()));
-                assert_eq!(update.primary.commit, std::str::from_utf8(&merged_primary).unwrap().trim_end());
-                assert_eq!(update.linked.name, target_name);
-                assert_eq!(update.linked.commit, merge_head);
-                send(RepositoryAction::ConfirmWorktreeIntegration(confirmation)).await;
-                let shown = worktree_checkpoint!("waiting for the update result", |snapshot| matches!(
-                    review(snapshot).and_then(|view| view.sources.as_ref()),
-                    Some(RepositorySources::Worktrees(view))
-                        if !view.busy && view.status.as_deref().is_some_and(|status|
-                            status.starts_with("Updated ")
-                                || status.starts_with("Update from primary checkout failed.")
-                                || status.starts_with("The primary checkout may have changed"))
-                ));
-                let Some(RepositorySources::Worktrees(view)) = &review(&shown).unwrap().sources else {
-                    unreachable!()
-                };
-                assert_eq!(
-                    view.status.as_deref(),
-                    Some("Updated fixture-external from the primary checkout.")
-                );
-                assert_eq!(git(&external, &["rev-parse", "HEAD"]), merged_primary);
-                assert_eq!(git(&external, &["symbolic-ref", "HEAD"]), b"refs/heads/fixture-target\n");
-                assert_eq!(fs::read(external.join("unrelated.txt")).unwrap(), b"other staged edit\n");
-                assert_eq!(git(&project, &["rev-parse", "HEAD"]), merged_primary);
-                assert_eq!(fs::read(project.join(".git/index")).unwrap(), merged_primary_index);
                 shutdown.send_replace(true);
             });
             {

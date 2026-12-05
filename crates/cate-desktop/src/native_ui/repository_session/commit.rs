@@ -101,25 +101,6 @@ impl RepositorySession {
         }
     }
 
-    pub(super) fn retry_commit_preparation(&mut self, checkout: &Checkout) {
-        let RepositoryScreen::Open(snapshot) = &mut self.screen else {
-            return;
-        };
-        if &snapshot.checkout != checkout
-            || !shows_commit(snapshot)
-            || self.source_request.is_some()
-            || self.worktree_request.is_some()
-        {
-            return;
-        }
-        if let Some(commit) = Arc::make_mut(snapshot).commit.as_mut()
-            && !commit.busy
-            && commit.preparation_error.take().is_some()
-        {
-            self.commit.refresh = true;
-        }
-    }
-
     pub(super) fn update_commit_draft(&mut self, checkout: &Checkout, value: String) {
         let RepositoryScreen::Open(snapshot) = &mut self.screen else {
             return;
@@ -273,48 +254,6 @@ impl RepositorySession {
 mod tests {
     use super::*;
     use crate::native_ui::repository::RepositoryAction;
-
-    #[test]
-    fn retry_staged_preview_keeps_the_draft_and_previous_commit_result() {
-        let mut session = RepositorySession {
-            screen: RepositoryScreen::Closed,
-            ..RepositorySession::default()
-        };
-        session.open();
-        session.act(RepositoryAction::Compare(Comparison::Staged));
-        session.reconcile_commit_view();
-        session.update_commit_draft(&None, "next draft".into());
-        let RepositoryScreen::Open(snapshot) = &mut session.screen else {
-            panic!("staged review");
-        };
-        let snapshot = Arc::make_mut(snapshot);
-        snapshot.inventory_ready = true;
-        let commit = snapshot.commit.as_mut().unwrap();
-        commit.preparation_error = Some("Preview failed".into());
-        commit.message = Some("Created commit 0123456789ab".into());
-        session.commit.refresh = false;
-
-        session.act(RepositoryAction::RetryCommitPreparation {
-            checkout: Some(WorktreeRepositorySelection {
-                registration: FilePath::Utf8("other".into()),
-                observation: "a".repeat(64),
-            }),
-        });
-        assert!(!session.commit_preparation_pending());
-        session.act(RepositoryAction::RetryCommitPreparation { checkout: None });
-        assert!(session.commit_preparation_pending());
-
-        let RepositoryScreen::Open(snapshot) = session.screen() else {
-            panic!("staged review");
-        };
-        let commit = snapshot.commit.as_ref().unwrap();
-        assert_eq!(commit.draft, "next draft");
-        assert_eq!(
-            commit.message.as_deref(),
-            Some("Created commit 0123456789ab")
-        );
-        assert!(commit.preparation_error.is_none());
-    }
 
     #[test]
     fn commit_draft_and_admission_stay_with_the_observed_checkout() {

@@ -15,7 +15,7 @@ fn worktrees(repository: &RepositorySession) -> &WorktreeView {
 }
 
 #[tokio::test]
-async fn worktree_inventory_keeps_creation_blocked_while_loading_and_after_no_repository() {
+async fn worktree_inventory_loads_and_reports_a_folder_without_a_repository() {
     let workspace = Workspace::start(&[("plain.txt", b"standalone\n")]).await;
     let (mut client, _) = workspace.open(true).await;
     let mut repository = RepositorySession::default();
@@ -26,8 +26,6 @@ async fn worktree_inventory_keeps_creation_blocked_while_loading_and_after_no_re
     let loading = worktrees(&repository);
     assert!(loading.busy && loading.inventory.is_none());
     assert_eq!(loading.status.as_deref(), Some("Loading worktrees…"));
-    repository.act(RepositoryAction::PrepareWorktreeCreation);
-    assert!(worktrees(&repository).captured_head.is_none());
 
     repository.step(&mut client).await;
     let confirmed = worktrees(&repository);
@@ -35,8 +33,5 @@ async fn worktree_inventory_keeps_creation_blocked_while_loading_and_after_no_re
     assert!(!confirmed.busy);
     assert!(!inventory.repository_present);
     assert!(inventory.linked.is_empty() && inventory.records.is_empty());
-    repository.act(RepositoryAction::PrepareWorktreeCreation);
-    let ready = worktrees(&repository);
-    assert!(!ready.busy && ready.captured_head.is_none());
     workspace.stop(client).await;
 }
