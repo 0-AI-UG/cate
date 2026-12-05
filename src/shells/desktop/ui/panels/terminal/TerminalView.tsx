@@ -213,8 +213,6 @@ export default function TerminalView({
     if (atBottom) xterm.terminal.scrollToBottom()
   }, [ready, renderScale, options.fontSize])
 
-  useEffect(() => { xtermRef.current?.syncScrollBarWidth() }, [cellScale])
-
   // The WebGL canvas comes up blank after the compositor re-rasterizes a
   // zoomed layer; repaint once the zoom settles.
   useEffect(() => {

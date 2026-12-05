@@ -225,38 +225,22 @@
   display: none;
 }
 
-/* Terminal scrollbar: the same thin rounded floating pill as the base, but only
-   visible while the pointer is over the terminal or the terminal is focused
-   (xterm toggles `.focus` on its root element). The thumb is transparent until
-   then. Track space is reserved only while the terminal has scrollback.
-   Unlayered so it overrides the @layer base defaults above. */
-/* The scrollbar lives inside the render box, which is counter-scaled by
-   1/cellScale — so a fixed 8px track shrinks on screen as the terminal zooms in
-   (down to −36% at the top scale step, while every other scrollbar in the app
-   stays put). Scale the track and its insets with the cell so the pill keeps a
-   constant on-screen size and shape. `--cell-scale` is set on the render box;
-   the `1` fallback leaves docked and detached terminals untouched.
-   xterm caches this width at construction and never re-measures it, so
-   TerminalPanel writes the new value back — see syncScrollBarWidth(). */
-.xterm-viewport::-webkit-scrollbar {
-  width: calc(13.52px * var(--cell-scale, 1));
-}
-.xterm-viewport::-webkit-scrollbar-thumb {
+/* Terminal scrollbar: xterm's own overlay scrollbar (it fades in on hover and
+   scroll and sits over the last columns), drawn as the app's thin rounded
+   pill. One class more than the slider color rule xterm injects, so these win.
+   Only background-COLOR is set, so the clip/inset survives. */
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
   border-radius: 9999px;
-  background-color: transparent;
-  border-top: calc(2px * var(--cell-scale, 1)) solid transparent;
-  border-bottom: calc(2px * var(--cell-scale, 1)) solid transparent;
-  border-left: calc(3px * var(--cell-scale, 1)) solid transparent;
-  border-right: calc(1px * var(--cell-scale, 1)) solid transparent;
-  /* Fade the thumb in/out as the pointer enters/leaves or focus changes. */
-  transition: background-color 280ms ease;
-}
-.xterm:hover .xterm-viewport::-webkit-scrollbar-thumb,
-.xterm.focus .xterm-viewport::-webkit-scrollbar-thumb {
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-left: 4px solid transparent;
+  border-right: 2px solid transparent;
+  box-sizing: border-box;
+  background-clip: padding-box;
   background-color: var(--scrollbar-thumb);
 }
-.xterm:hover .xterm-viewport::-webkit-scrollbar-thumb:hover,
-.xterm.focus .xterm-viewport::-webkit-scrollbar-thumb:hover {
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
   background-color: var(--scrollbar-thumb-hover);
 }
 

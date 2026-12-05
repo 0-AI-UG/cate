@@ -210,8 +210,11 @@ it('fills a saved login into the page and never returns the password', async () 
   const prepared = (await execute('resolveLogin')).result as { token: string }
   const result = await execute('login', { loginToken: prepared.token, credential: { username: 'me@example.test', password: 'hunter2', origin: 'https://example.test' } })
   expect(result).toMatchObject({ result: { action: { method: 'login', status: 'verified' } } })
-  expect(filled).toEqual(['me@example.test', 'hunter2'])
   expect(JSON.stringify(result)).not.toContain('hunter2')
+  expect(await execute('login', {
+    loginToken: prepared.token, credential: { username: 'me@example.test', password: 'hunter2', origin: 'https://example.test' },
+  })).toMatchObject({ error: 'browser-login-target-changed' })
+  expect(filled).toEqual(['me@example.test', 'hunter2'])
 })
 
 it('fills a new password into every empty password field and never returns it', async () => {
@@ -255,20 +258,31 @@ it('refuses to fill a saved login when the selected field no longer has the same
   expect(await execute('login', { loginToken, credential: { username: 'me', password: 'hunter2', origin: 'https://example.test' } })).toMatchObject({ error: 'browser-login-origin-mismatch' })
 })
 
-it('invalidates a pending login when the iframe navigates, even within the same origin', async () => {
+it('rejects a stale login and fills a fresh target in the iframe session', async () => {
+  const writes: Array<string | undefined> = []
   const { execute, events } = await setupGuest(async (method, params, sessionId) => {
     if (method === 'Page.getFrameTree' && sessionId === 'auth-session') return { frameTree: { frame: { id: 'auth', parentId: 'main' } } }
     if (method === 'DOM.getFrameOwner') return { backendNodeId: 20 }
     if (method === 'Runtime.evaluate' && sessionId === 'auth-session' && String(params.expression).includes("querySelectorAll('input[type=password]')")) return { result: { objectId: '21' } }
-    if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('defaultView.origin')) return { result: { value: 'https://identity.test' } }
+    if (method !== 'Runtime.callFunctionOn') return
+    const fn = String(params.functionDeclaration)
+    if (fn.includes('defaultView.origin')) return { result: { value: 'https://identity.test' } }
+    if (fn.includes('setter.call(this,text)')) {
+      writes.push(sessionId)
+      return { result: { value: false } }
+    }
   })
   events.emit('message', {}, 'Target.attachedToTarget', { sessionId: 'auth-session', targetInfo: { targetId: 'auth', type: 'iframe' } })
   const { result } = await execute('resolveLogin')
   expect(result).toMatchObject({ origin: 'https://identity.test', token: expect.any(String) })
   events.emit('message', {}, 'Page.frameNavigated', { frame: { id: 'auth', parentId: 'main' } }, 'auth-session')
   const loginToken = (result as { token: string }).token
-  expect(await execute('login', { loginToken, credential: { username: 'me', password: 'hunter2', origin: 'https://identity.test' } })).toMatchObject({ error: 'browser-login-target-changed' })
-  expect(await execute('login', { credential: { username: 'me', password: 'hunter2' } })).toMatchObject({ error: 'browser-login-credential-required' })
+  const credential = { username: 'me', password: 'hunter2', origin: 'https://identity.test' }
+  expect(await execute('login', { loginToken, credential })).toMatchObject({ error: 'browser-login-target-changed' })
+  expect(writes).toEqual([])
+  const fresh = (await execute('resolveLogin')).result as { token: string }
+  expect(await execute('login', { loginToken: fresh.token, credential })).toMatchObject({ result: { action: { method: 'login', status: 'verified' } } })
+  expect(writes).toEqual(['auth-session'])
 })
 
 it('keeps console messages and requests for the log commands', async () => {

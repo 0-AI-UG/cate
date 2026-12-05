@@ -61,6 +61,12 @@ jobs:
           src/shells/desktop/ui/services/agents/AgentHooksSettings.test.tsx
       - name: Install current agent CLI
         run: bash scripts/install-agent-cli.sh "${{ matrix.agent }}"
+      - name: Prepare OpenCode fixture dependencies
+        if: matrix.agent == 'opencode'
+        run: |
+          deps="$RUNNER_TEMP/cate-opencode-hook-deps"
+          npm install --prefix "$deps" --no-audit --ignore-scripts "@opencode-ai/plugin@$(opencode --version)"
+          echo "CATE_OPENCODE_HOOK_DEPS=$deps" >> "$GITHUB_ENV"
       - name: Verify installed hooks, login contracts and provider switching against fake providers
         run: npm run test:agent-hooks:ci -- --reporter=default --reporter=junit --outputFile.junit=reports/agent-hooks.xml
         env:
