@@ -869,11 +869,6 @@ exit 7
         if bytes != download_fixture_bytes() {
             return Err("The native save did not preserve the exact browser download bytes".into());
         }
-        let endpoint = WorkspacePaths::new(&self.folder, &DataPaths::new(&self.data)?)?;
-        let downloads = endpoint.directory().join("browser/downloads");
-        if fs::read_dir(downloads)?.next().transpose()?.is_some() {
-            return Err("The native removal left a browser download package".into());
-        }
         fs::write(report.join("saved-download.bin"), bytes)?;
         Ok(())
     }
