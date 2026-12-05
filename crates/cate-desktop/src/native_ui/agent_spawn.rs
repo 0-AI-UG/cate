@@ -58,9 +58,13 @@ fn setup_step(session: Option<&SessionInfo>, exit: Option<ScreenExit>) -> SetupS
         | SessionState::Stopping => SetupStep::Running,
         // Stopped from its terminal: the user ended it.
         SessionState::Stopped => SetupStep::Done { failed: false },
-        // Legacy failed a setup whose command exited non-zero.
-        SessionState::Exited => SetupStep::Done {
-            failed: exit.is_some_and(|exit| exit.code != Some(0)),
+        // Legacy failed a setup whose command exited non-zero; the exit
+        // record may arrive after the session reads Exited.
+        SessionState::Exited => match exit {
+            Some(exit) => SetupStep::Done {
+                failed: exit.code != Some(0),
+            },
+            None => SetupStep::Running,
         },
         SessionState::Idle | SessionState::Unsupported | SessionState::Unavailable => {
             SetupStep::Done { failed: true }
@@ -599,6 +603,22 @@ impl AgentSpawn {
     /// A setup terminal is done once its command no longer runs (or its
     /// panel closed): probe the CLIs again, an install may add one.
     fn reconcile_setup(&mut self, client: &mut LocalReconnectSession, terminals: &TerminalViews) {
+        // A failed setup's terminal stays its Open target until it closes.
+        if let Some(failed) = &self.screen.setup_failed
+            && client
+                .session()
+                .core()
+                .projection()
+                .is_some_and(|projection| {
+                    !projection
+                        .confirmed()
+                        .document
+                        .panels
+                        .contains_key(&failed.panel)
+                })
+        {
+            self.screen.setup_failed = None;
+        }
         let Some(setup) = self.screen.setup.as_mut() else {
             return;
         };
@@ -635,8 +655,8 @@ impl AgentSpawn {
         self.refresh(client);
     }
 
-    /// Cancel stops the setup terminal's command (legacy setupCancel); one
-    /// that has not launched yet is dropped.
+    /// Cancel kills the setup terminal's command without asking (legacy
+    /// setupCancel); one that has not launched yet is dropped.
     pub fn cancel_setup(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -650,7 +670,15 @@ impl AgentSpawn {
             .panes()
             .get(&setup.panel)
             .map(|pane| pane.session.clone())
-            .filter(|session| setup_step(Some(session), None) == SetupStep::Running);
+            .filter(|session| {
+                matches!(
+                    session.state,
+                    SessionState::Starting
+                        | SessionState::Continuing
+                        | SessionState::Running
+                        | SessionState::Stopping
+                )
+            });
         let Some(session) = session else {
             if self
                 .opening
@@ -665,7 +693,7 @@ impl AgentSpawn {
             .stop_terminal(StopRequest {
                 session: session.id,
                 operation: session.stop_operation + 1,
-                discard: false,
+                discard: true,
             })
             .map(|_| ())
             .map_err(|_| "The setup could not be cancelled.".into())
@@ -878,6 +906,11 @@ mod tests {
         assert_eq!(
             setup_step(Some(&session(SessionState::Exited, 1)), exit(1)),
             SetupStep::Done { failed: true }
+        );
+        // The exit record is still on its way.
+        assert_eq!(
+            setup_step(Some(&session(SessionState::Exited, 1)), None),
+            SetupStep::Running
         );
         assert_eq!(
             setup_step(Some(&session(SessionState::Idle, 1)), None),

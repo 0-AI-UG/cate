@@ -55,18 +55,16 @@ pub(super) fn setup_line(setup: &AgentSetup) -> Option<String> {
     let account = match &setup.sign_in {
         AgentSignIn::SignedIn { plan, method } => {
             let detail = plan.as_deref().or(method.as_deref());
-            Some(detail.map_or_else(
+            detail.map_or_else(
                 || "Signed in".to_owned(),
                 |detail| format!("Signed in ({detail})"),
-            ))
+            )
         }
-        AgentSignIn::SignedOut => Some("Signed out · sign in from its terminal".to_owned()),
-        AgentSignIn::Unknown => None,
+        AgentSignIn::SignedOut => "Signed out · sign in from its terminal".to_owned(),
+        // Legacy `accountLine`.
+        AgentSignIn::Unknown => "Account unavailable".to_owned(),
     };
-    Some(match account {
-        Some(account) => format!("{version} · {account}"),
-        None => version.clone(),
-    })
+    Some(format!("{version} · {account}"))
 }
 
 /// The setup a row offers (legacy Install, Sign in and Switch account): an
@@ -445,7 +443,7 @@ mod tests {
         );
         assert_eq!(
             setup_line(&setup(installed(), AgentSignIn::Unknown)).unwrap(),
-            "2.1.3 (Claude Code)"
+            "2.1.3 (Claude Code) · Account unavailable"
         );
         assert!(
             setup_line(&setup(installed(), AgentSignIn::SignedOut))
