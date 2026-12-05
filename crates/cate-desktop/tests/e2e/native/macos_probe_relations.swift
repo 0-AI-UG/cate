@@ -282,7 +282,7 @@ extension MacOSProbeInput {
             let strokeContrast: Double
             let chipContrast: Double
         }
-        func capture(_ state: String, accepts: ([Sample]) -> Bool) async throws -> [Sample] {
+        func capture(_ state: String, accepts: @escaping ([Sample]) -> Bool) async throws -> [Sample] {
             var samples: [Sample] = []
             try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("relation-\(state).png"),
                 emitSummary: false, until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
