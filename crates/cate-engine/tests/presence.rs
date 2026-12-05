@@ -223,6 +223,7 @@ async fn idle_runtime_with_an_admitted_client(clients: bool, attention: Attentio
         epoch: policy.epoch,
         expected_revision: policy.revision,
         activity: LifetimeActivity {
+            agents: false,
             clients,
             commands: false,
         },

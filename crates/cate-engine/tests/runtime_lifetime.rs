@@ -224,6 +224,7 @@ async fn exercise_lifetime_policy() {
         epoch: updated.epoch.clone(),
         expected_revision: updated.revision,
         activity: rpc::LifetimeActivity {
+            agents: false,
             commands: false,
             clients: false,
         },
@@ -594,6 +595,7 @@ async fn lifetime_observers_receive_one_external_change_and_ignore_publication_e
                 epoch: initial.epoch,
                 expected_revision: initial.revision,
                 activity: rpc::LifetimeActivity {
+                    agents: false,
                     commands: false,
                     clients: false,
                 },

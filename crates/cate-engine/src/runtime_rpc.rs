@@ -27,22 +27,25 @@ impl StopAdmission {
         self.freeze_for(clients, require_idle, None, None)
     }
 
-    pub(crate) fn freeze_after_idle_grace(&self, keep_commands: bool) -> io::Result<bool> {
-        self.freeze_for(0, true, None, Some(keep_commands))
+    pub(crate) fn freeze_after_idle_grace(
+        &self,
+        activity: cate_protocol::runtime_rpc::LifetimeActivity,
+    ) -> io::Result<bool> {
+        self.freeze_for(0, true, None, Some(activity))
     }
     fn freeze_for(
         &self,
         clients: usize,
         require_idle: bool,
         membership: Option<u64>,
-        idle_command_policy: Option<bool>,
+        idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
     ) -> io::Result<bool> {
         if !self.text.freeze_updates(require_idle) {
             return Ok(false);
         }
         let frozen = self
             .processes
-            .freeze_process_admission(require_idle, idle_command_policy)
+            .freeze_process_admission(require_idle, idle_policy)
             .map_err(io::Error::other);
         let result = match frozen {
             Ok(true) => {

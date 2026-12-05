@@ -254,7 +254,7 @@ async fn run(
             None
         };
         let requested = always_available
-            || agent_active
+            || (activity.agents && agent_active)
             || (activity.commands && command_active)
             || attentive_until.is_some();
         if requested != automatic_requested {

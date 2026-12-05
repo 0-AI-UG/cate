@@ -596,8 +596,12 @@ pub(crate) struct ProcessLifetime {
 }
 
 impl ProcessLifetime {
-    pub(crate) fn retains(self, keep_commands: bool) -> bool {
-        self.other_active || self.agent_active || (keep_commands && self.command_active)
+    /// Whether running work holds the workspace under `activity`: processes
+    /// other than terminals and agents always do.
+    pub(crate) fn retains(self, activity: cate_protocol::runtime_rpc::LifetimeActivity) -> bool {
+        self.other_active
+            || (activity.agents && self.agent_active)
+            || (activity.commands && self.command_active)
     }
 }
 
@@ -2816,7 +2820,7 @@ impl TrustHandle {
     pub(crate) fn freeze_process_admission(
         &self,
         require_idle: bool,
-        idle_command_policy: Option<bool>,
+        idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
     ) -> Result<bool, TrustError> {
         let state = match self.inner.state.try_lock() {
             Ok(state) => state,
@@ -2827,9 +2831,9 @@ impl TrustHandle {
             return Err(TrustError::Stopped);
         }
         if require_idle
-            && idle_command_policy.map_or_else(
+            && idle_policy.map_or_else(
                 || state.processes.active() != 0,
-                |keep_commands| state.processes.lifetime().retains(keep_commands),
+                |activity| state.processes.lifetime().retains(activity),
             )
         {
             return Ok(false);

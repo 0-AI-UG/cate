@@ -11,9 +11,8 @@ use tokio::sync::{Mutex, watch};
 const KEEP_RUNNING_WHILE: &str = "keepRunningWhile";
 
 /// Stored as the catalog key `keepRunningWhile`: `always` is
-/// always-available, `commands` and `clients` are the idle activity.
-/// The runtime does not model `agents` separately; it is accepted on read and
-/// not written. A hand-edited file keeps each valid key: an unknown key is
+/// always-available, `agents`, `commands` and `clients` are the idle
+/// activity. A hand-edited file keeps each valid key: an unknown key is
 /// ignored and an invalid value takes the catalog default. Only an unknown
 /// format rejects the file.
 #[derive(Clone, Serialize, Deserialize)]
@@ -45,6 +44,7 @@ impl From<Value> for Stored {
                 .unwrap_or(0),
             always_available: has("always"),
             activity: rpc::LifetimeActivity {
+                agents: has("agents"),
                 commands: has("commands"),
                 clients: has("clients"),
             },
@@ -55,6 +55,7 @@ impl From<Value> for Stored {
 impl From<Stored> for Value {
     fn from(stored: Stored) -> Self {
         let keep: Vec<&str> = [
+            (stored.activity.agents, "agents"),
             (stored.activity.commands, "commands"),
             (stored.activity.clients, "clients"),
             (stored.always_available, "always"),
@@ -164,7 +165,7 @@ impl LifetimeSettings {
 
     pub(crate) fn freeze_idle(
         &self,
-        freeze: impl FnOnce(bool) -> io::Result<bool>,
+        freeze: impl FnOnce(rpc::LifetimeActivity) -> io::Result<bool>,
     ) -> io::Result<bool> {
         let Ok(mut writer) = self.writer.try_lock() else {
             return Ok(false);
@@ -173,7 +174,7 @@ impl LifetimeSettings {
         if policy.always_available {
             return Ok(false);
         }
-        let frozen = freeze(policy.activity.commands)?;
+        let frozen = freeze(policy.activity)?;
         writer.stopping |= frozen;
         Ok(frozen)
     }
@@ -322,14 +323,26 @@ mod tests {
 
     #[test]
     fn lifetime_settings_decode_supported_triggers_independently_of_order() {
-        for (triggers, always, commands, clients) in [
-            (&["clients", "commands", "agents"][..], false, true, true),
-            (&["agents", "commands", "clients"][..], false, true, true),
-            (&["always"][..], true, false, false),
-            (&["agents", "always"][..], true, false, false),
-            (&["clients"][..], false, false, true),
-            (&["commands"][..], false, true, false),
-            (&[][..], false, false, false),
+        for (triggers, always, agents, commands, clients) in [
+            (
+                &["clients", "commands", "agents"][..],
+                false,
+                true,
+                true,
+                true,
+            ),
+            (
+                &["agents", "commands", "clients"][..],
+                false,
+                true,
+                true,
+                true,
+            ),
+            (&["always"][..], true, false, false, false),
+            (&["agents", "always"][..], true, true, false, false),
+            (&["clients"][..], false, false, false, true),
+            (&["commands"][..], false, false, true, false),
+            (&[][..], false, false, false, false),
         ] {
             let stored: Stored = serde_json::from_value(serde_json::json!({
                 "format": 1,
@@ -340,7 +353,11 @@ mod tests {
             assert_eq!(stored.always_available, always, "{triggers:?}");
             assert_eq!(
                 stored.activity,
-                rpc::LifetimeActivity { commands, clients },
+                rpc::LifetimeActivity {
+                    agents,
+                    commands,
+                    clients
+                },
                 "{triggers:?}"
             );
         }
@@ -364,13 +381,13 @@ mod tests {
         agent.agent_active = true;
 
         let agents = from_triggers("agents");
-        assert!(!command.retains(agents.activity.commands));
-        assert!(agent.retains(agents.activity.commands));
+        assert!(!command.retains(agents.activity));
+        assert!(agent.retains(agents.activity));
 
         let commands = from_triggers("commands");
-        assert!(command.retains(commands.activity.commands));
+        assert!(command.retains(commands.activity));
         assert!(
-            !agent.retains(commands.activity.commands),
+            !agent.retains(commands.activity),
             "the command-only policy retained a live agent turn"
         );
     }
@@ -514,7 +531,7 @@ mod tests {
 
         fs::write(
             &path,
-            br#"{ "format": 1, "keepRunningWhile": ["commands", "clients", "always"] }"#,
+            br#"{ "format": 1, "keepRunningWhile": ["commands", "clients", "agents", "always"] }"#,
         )
         .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
@@ -526,7 +543,7 @@ mod tests {
         let stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             stored,
-            serde_json::json!({"format": 1, "keepRunningWhile": ["commands", "clients"]})
+            serde_json::json!({"format": 1, "keepRunningWhile": ["agents", "commands", "clients"]})
         );
     }
 }

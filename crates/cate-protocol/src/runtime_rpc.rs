@@ -200,6 +200,8 @@ pub struct LifetimeSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LifetimeActivity {
+    /// An agent running a turn keeps the workspace running.
+    pub agents: bool,
     pub commands: bool,
     pub clients: bool,
 }
@@ -207,6 +209,7 @@ pub struct LifetimeActivity {
 impl Default for LifetimeActivity {
     fn default() -> Self {
         Self {
+            agents: true,
             commands: true,
             clients: true,
         }

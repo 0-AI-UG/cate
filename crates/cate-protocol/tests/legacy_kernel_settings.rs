@@ -57,10 +57,15 @@ fn workspace_hook_policy_accepts_explicit_provider_modes_and_rejects_nested_work
 
 #[test]
 fn settings_keep_typed_runtime_defaults_and_reject_invalid_values() {
-    let LifetimeActivity { commands, clients } = LifetimeActivity::default();
-    assert!(commands && clients);
+    let LifetimeActivity {
+        agents,
+        commands,
+        clients,
+    } = LifetimeActivity::default();
+    assert!(agents && commands && clients);
     assert!(
         serde_json::from_value::<LifetimeActivity>(json!({
+            "agents": true,
             "commands": "sometimes",
             "clients": true
         }))

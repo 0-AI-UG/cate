@@ -4340,6 +4340,7 @@ fn opting_out_of_command_retention_allows_idle_shutdown_during_a_command() {
             epoch,
             expected_revision: 0,
             activity: policy::LifetimeActivity {
+                agents: true,
                 commands: false,
                 clients: true,
             },

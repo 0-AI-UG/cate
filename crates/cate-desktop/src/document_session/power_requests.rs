@@ -232,6 +232,7 @@ mod tests {
             epoch: after.epoch,
             expected_revision: after.revision,
             activity: LifetimeActivity {
+                agents: true,
                 commands: false,
                 clients: true,
             },

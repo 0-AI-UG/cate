@@ -145,6 +145,7 @@ impl AvailabilityPeer {
                     })
                 } else if self.root.join("release-lifetime-observation").exists() {
                     let custom = runtime::LifetimeActivity {
+                        agents: false,
                         commands: true,
                         clients: false,
                     };

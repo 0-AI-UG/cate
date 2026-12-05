@@ -423,12 +423,11 @@ impl LocalRuntime {
             loop {
                 let count = *activity.borrow_and_update();
                 let buffers = *text_activity.borrow_and_update();
-                let (always_available, keep_commands) = {
+                let (always_available, retained) = {
                     let policy = lifetime_state.borrow_and_update();
-                    (policy.always_available, policy.activity.commands)
+                    (policy.always_available, policy.activity)
                 };
-                let retaining_processes =
-                    process_lifetime.borrow_and_update().retains(keep_commands);
+                let retaining_processes = process_lifetime.borrow_and_update().retains(retained);
                 let keep_awake = power_state.borrow_and_update().mode
                     != cate_protocol::runtime_rpc::KeepAwake::Off;
                 tokio::select! {
@@ -441,7 +440,7 @@ impl LocalRuntime {
                         () = tokio::time::sleep(grace), if count == 0 && !retaining_processes && buffers == 0 && !always_available && !keep_awake => {
                             if lifetime.refresh_external().await?
                                 && power_state.borrow().mode == cate_protocol::runtime_rpc::KeepAwake::Off
-                                && lifetime.freeze_idle(|keep_commands| admission.freeze_after_idle_grace(keep_commands))? {
+                                && lifetime.freeze_idle(|activity| admission.freeze_after_idle_grace(activity))? {
                             return Ok(());
                         }
                     },
