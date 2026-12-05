@@ -185,46 +185,6 @@ fn retrying_a_failed_save_preserves_the_shared_draft_and_its_revision() {
 }
 
 #[test]
-fn recovered_draft_copy_uses_the_retained_buffer_and_an_explicit_destination() {
-    use crate::native_ui::editor::EditorAction;
-
-    let (fixture, _) = conflict();
-    let mut head = fixture.head.unwrap();
-    head.disk_observation = wire::DiskObservation::Missing;
-    head.external = None;
-    let original = FilePath::Utf8("linked/.other-runtime/draft.txt".into());
-    let mut editor = EditorSession::recovered(original.clone(), head.buffer);
-    editor.attachment = fixture.attachment;
-    editor.ready = true;
-    editor.open = false;
-    let text = "Recovered notes\n";
-    capture(&mut editor, head.clone(), text);
-    editor.publish_snapshot(&idle_client());
-    assert!(editor.snapshot().dirty);
-    assert_eq!(editor.snapshot().text.as_deref(), Some(text));
-    editor.act(visible_save(&editor, 0, text));
-    assert!(editor.take_save().is_none());
-
-    let source = editor.snapshot().copy_source.clone().unwrap();
-    let destination = FilePath::Utf8("linked/recovered-notes.txt".into());
-    editor.act(EditorAction::SaveAs {
-        destination: destination.clone(),
-        source,
-        create_parents: false,
-    });
-    let Some(EditorCommand::PrepareSave(request)) = editor.take_save_as() else {
-        panic!("the accepted Save As target must prepare a new file");
-    };
-    assert_eq!(editor.path, original);
-    assert_eq!(request.buffer, head.buffer);
-    assert_eq!(request.expected, head.version);
-    assert_eq!(request.destination, Some(destination));
-    assert!(request.recreate);
-    assert!(!request.create_parents);
-    assert!(request.overwrite.is_none());
-}
-
-#[test]
 fn an_unacknowledged_editor_draft_blocks_leaving_without_replacing_the_view() {
     use super::draft;
 

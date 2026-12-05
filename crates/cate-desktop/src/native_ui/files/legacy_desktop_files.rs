@@ -156,7 +156,7 @@ fn cached_expanded_tree_stays_visible_during_live_folder_refresh() {
     tree.directory = path("src");
     tree.listing_pending = true;
     let pane = FilesPane::new(Arc::new(tree.clone()), |_| {});
-    assert_eq!(pane.status(), None);
+    assert_eq!(pane.status_kind(), None);
     assert!(
         tree.visible_rows()
             .iter()
@@ -187,15 +187,13 @@ fn files_status_reports_a_failure_then_clears_after_a_successful_retry() {
         page: Some(page(1, &[("file.ts", FileEntryKind::File)])),
         ..Default::default()
     };
+    let error = "Could not list this folder (connection lost).".to_owned();
     for (snapshot, expected) in [
-        (
-            failed,
-            Some("Could not list this folder (connection lost)."),
-        ),
-        (retrying, Some("Loading files…")),
+        (failed, Some(FilesStatus::LoadFailed(&error))),
+        (retrying, Some(FilesStatus::Loading)),
         (recovered, None),
     ] {
         let pane = FilesPane::new(Arc::new(snapshot), |_| {});
-        assert_eq!(pane.status(), expected);
+        assert_eq!(pane.status_kind(), expected);
     }
 }

@@ -1251,57 +1251,65 @@ impl FilesPane {
     }
 
     /// Like legacy's explorer: a failed action's message, the folder's
-    /// load failure with Retry, "Loading files" or "No files found".
-    fn status(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// load failure, "Loading files" or "No files found".
+    fn status_kind(&self) -> Option<FilesStatus<'_>> {
         let snapshot = &self.snapshot;
-        let theme = cx.theme();
-        let root = FilePath::Utf8(".".into());
-        let root_page = snapshot.folder_page(&root);
-        let note =
-            |text: String, color| div().px_4().py_2().text_sm().text_color(color).child(text);
+        let root_page = snapshot.folder_page(&FilePath::Utf8(".".into()));
         if let Some(error) = snapshot
             .entry_error
             .as_ref()
             .or(snapshot.export_error.as_ref())
         {
-            Some(
-                note(error.clone(), theme.danger)
-                    .id("workspace-files-error")
-                    .role(gpui_kit::Role::Alert)
-                    .into_any_element(),
-            )
+            Some(FilesStatus::Error(error))
         } else if let Some(error) = &snapshot.listing_error {
-            Some(
-                div()
-                    .id("workspace-files-load-error")
-                    .role(gpui_kit::Role::Alert)
-                    .px_4()
-                    .py_2()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(
-                        div()
-                            .text_color(theme.foreground)
-                            .child("Could not load files"),
-                    )
-                    .child(error.clone())
-                    .child(
-                        Button::new("workspace-files-retry")
-                            .small()
-                            .label("Retry")
-                            .on_click(cx.listener(|view, _, _, _| {
-                                (view.on_action)(FilesAction::Refresh);
-                            })),
-                    )
-                    .into_any_element(),
-            )
+            Some(FilesStatus::LoadFailed(error))
         } else if root_page.is_none() && snapshot.listing_pending {
-            Some(note("Loading files".into(), theme.muted_foreground).into_any_element())
+            Some(FilesStatus::Loading)
         } else if root_page.is_none_or(|page| page.entries.is_empty()) {
-            Some(note("No files found".into(), theme.muted_foreground).into_any_element())
+            Some(FilesStatus::Empty)
         } else {
             None
         }
+    }
+
+    fn status(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let note =
+            |text: String, color| div().px_4().py_2().text_sm().text_color(color).child(text);
+        Some(match self.status_kind()? {
+            FilesStatus::Error(error) => note(error.clone(), theme.danger)
+                .id("workspace-files-error")
+                .role(gpui_kit::Role::Alert)
+                .into_any_element(),
+            FilesStatus::LoadFailed(error) => div()
+                .id("workspace-files-load-error")
+                .role(gpui_kit::Role::Alert)
+                .px_4()
+                .py_2()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(
+                    div()
+                        .text_color(theme.foreground)
+                        .child("Could not load files"),
+                )
+                .child(error.clone())
+                .child(
+                    Button::new("workspace-files-retry")
+                        .small()
+                        .label("Retry")
+                        .on_click(cx.listener(|view, _, _, _| {
+                            (view.on_action)(FilesAction::Refresh);
+                        })),
+                )
+                .into_any_element(),
+            FilesStatus::Loading => {
+                note("Loading files".into(), theme.muted_foreground).into_any_element()
+            }
+            FilesStatus::Empty => {
+                note("No files found".into(), theme.muted_foreground).into_any_element()
+            }
+        })
     }
 
     fn directory(&mut self, cx: &mut Context<Self>) -> Div {
@@ -2998,6 +3006,14 @@ fn search_label(mode: SearchMode) -> &'static str {
 }
 
 /// An editor panel's Files sidebar view (legacy `sidebar.view`).
+#[derive(Debug, PartialEq, Eq)]
+enum FilesStatus<'a> {
+    Error(&'a String),
+    LoadFailed(&'a String),
+    Loading,
+    Empty,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum FilesView {
     #[default]
