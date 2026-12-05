@@ -383,9 +383,9 @@ extension MacOSProbeInput {
         let row: AXUIElement = try await waitFor(
             until: deadline, failure: "Welcome Settings did not offer Providers"
         ) {
-            try unique(in: window, pid: pid, role: kAXButtonRole, label: "Providers")
+            try unique(in: window, pid: pid, role: kAXButtonRole, label: "Agents")
         }
-        try press(row, until: deadline, name: "Providers")
+        try press(row, until: deadline, name: "Agents")
         let _: Bool = try await waitFor(
             until: deadline, failure: "Providers did not ask for a workspace from Welcome"
         ) {

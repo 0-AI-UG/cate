@@ -185,7 +185,7 @@ desktop opens that view once the workspace shows. `--trust` skips the trust
 prompt for the run's own project.
 
 ```sh
-CATE_DESKTOP_DEV_SHOW=settings:providers cargo xtask dev --native --fresh --trust
+CATE_DESKTOP_DEV_SHOW=settings:agents cargo xtask dev --native --fresh --trust
 CATE_DESKTOP_DEV_SHOW=palette cargo xtask dev --native --fresh --trust
 CATE_DESKTOP_DEV_SHOW=whats-new cargo xtask dev --native --fresh --trust
 ```

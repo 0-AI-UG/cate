@@ -308,8 +308,8 @@ mod tests {
     fn development_views_name_settings_pages_by_title() {
         use super::{DevView, SettingsPage};
         assert_eq!(
-            DevView::parse("settings:skill-sources"),
-            Some(DevView::Settings(SettingsPage::SkillSources))
+            DevView::parse("settings:skills"),
+            Some(DevView::Settings(SettingsPage::Skills))
         );
         assert_eq!(DevView::parse("palette"), Some(DevView::Palette));
         assert_eq!(DevView::parse("settings:nope"), None);

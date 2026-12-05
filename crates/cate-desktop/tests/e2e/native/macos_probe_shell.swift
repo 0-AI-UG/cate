@@ -1019,8 +1019,8 @@ extension MacOSProbeInput {
                                          until: deadline, activate: true)
             try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
             try await pressDesktopControl("Agents settings", app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Providers", app: app, pid: pid, until: deadline)
-            try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Agents", app: app, pid: pid, until: deadline)
+            try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
             try await verifyCompactProviderControls(names, app: app, pid: pid, report: report, until: deadline)
             return
         }
@@ -1045,7 +1045,7 @@ extension MacOSProbeInput {
             throw ProbeError("the launcher offered an unconfigured API provider")
         }
         try press(setup.element, until: deadline, name: "Set up AI agents")
-        try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
         try await waitLabel("Set up AI agents", present: false, app: app, pid: pid, until: deadline)
         try MacOSWindowProbe.printJSON([
             "launcherOpenedOnHover": true, "setupEnabledForEmptyLauncher": true,
@@ -1190,7 +1190,7 @@ extension MacOSProbeInput {
         let cursor = try await hoverAgentLauncher(app: app, pid: pid, until: deadline)
         defer { _ = CGWarpMouseCursorPosition(cursor) }
         try await pressDesktopControl("Set up AI agents", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Sign in", app: app, pid: pid, until: deadline)
         let ready = workspace.appendingPathComponent("setup-navigation-ready")
         let accepted = workspace.appendingPathComponent("setup-navigation-input")
@@ -1200,9 +1200,9 @@ extension MacOSProbeInput {
         ) {
             FileManager.default.fileExists(atPath: ready.path) ? true : nil
         }
-        try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
         try await pressDesktopControl("Open setup terminal", app: app, pid: pid, until: deadline)
-        try await waitLabel("Hide Providers", present: false, app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Agents", present: false, app: app, pid: pid, until: deadline)
         try await waitLabel("Sign in to Claude Code", present: true, app: app, pid: pid, until: deadline)
         trace("the exact synthetic sign-in panel appeared and Providers dismissed")
         func sendInput() async throws {
@@ -1275,8 +1275,8 @@ extension MacOSProbeInput {
         let warning = try await desktopControl(warningLabel, role: kAXButtonRole, app: app, pid: pid,
                                                until: deadline)
         try press(warning.element, until: deadline, name: warningLabel)
-        try await waitLabel("Hide Providers", present: true, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Hide Providers", app: app, pid: pid, until: deadline)
+        try await waitLabel("Hide Agents", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Hide Agents", app: app, pid: pid, until: deadline)
         try await waitLabel(warningLabel, present: true, app: app, pid: pid, until: deadline)
         try Data().write(to: release, options: .withoutOverwriting)
         try await waitLabel(warningLabel, present: false, app: app, pid: pid, until: deadline)

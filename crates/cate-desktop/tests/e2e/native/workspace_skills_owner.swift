@@ -112,8 +112,14 @@ struct WorkspaceSkillsOwnerProbe {
         try await press(name)
     }
 
+    /// Opens the Skills overlay (Option-Command-S).
+    private func openCatalog() async throws {
+        try key(1, flags: [.maskAlternate, .maskCommand])
+        let _: AXUIElement = try await wait(.seconds(5), "the Skills overlay") { self.labelled("Skills catalog") }
+    }
+
     private func inlineCatalog() async throws -> [String: Any] {
-        try await showSettingsPage("Skills", button: "Skills")
+        try await openCatalog()
         let catalog = try await wait(.seconds(5), "mounted Skills content") { self.labelled("Skills catalog") }
         try await type("cate-cli", into: "Search skills")
         let result = try await wait(.seconds(5), "the exact pinned skill") { self.button("Install cate-cli") }
@@ -138,8 +144,8 @@ struct WorkspaceSkillsOwnerProbe {
     }
 
     private func catalogHostHeader() async throws -> [String: Any] {
-        try await showSettingsPage("Skills", button: "Skills")
-        let host = try await wait(.seconds(5), "the Settings host") { self.labelled("Settings") }
+        try await openCatalog()
+        let host = try await wait(.seconds(5), "the Skills host") { self.labelled("Skills") }
         let catalog = try await wait(.seconds(5), "mounted Skills content") { self.labelled("Skills catalog") }
         let addSource = try await wait(.seconds(5), "Add a skill source in the host header") {
             self.button("Add a skill source")
@@ -153,7 +159,7 @@ struct WorkspaceSkillsOwnerProbe {
     }
 
     private func catalogSources() async throws -> [String: Any] {
-        try await showSettingsPage("Skills", button: "Skills")
+        try await openCatalog()
         try await press("Skill sources & settings")
         let _: AXUIElement = try await wait(.seconds(5), "Skill Sources after the catalog closes") {
             guard self.control("Search skills", role: kAXTextFieldRole) == nil else { return nil }
@@ -187,7 +193,7 @@ struct WorkspaceSkillsOwnerProbe {
     }
 
     private func catalogLayout() async throws -> [String: Any] {
-        try await showSettingsPage("Skills", button: "Skills")
+        try await openCatalog()
         let query = "academic-paper"
         try await type(query, into: "Search skills")
         func layout(_ offeredLayout: String) async throws -> [String: Any] {
@@ -216,7 +222,7 @@ struct WorkspaceSkillsOwnerProbe {
     }
 
     private func catalogRepositories() async throws -> [String: Any] {
-        try await showSettingsPage("Skills", button: "Skills")
+        try await openCatalog()
         try await type("paper", into: "Search skills")
         let _: AXUIElement = try await wait(.seconds(5), "the filtered Skills results") {
             guard self.button("Install huggingface-papers") != nil else { return nil }
@@ -254,7 +260,7 @@ struct WorkspaceSkillsOwnerProbe {
     }
 
     private func management() async throws -> [String: Any] {
-        try await showSettingsPage("Skills", button: "Skills")
+        try await openCatalog()
         try await type("cate-cli", into: "Search skills")
         // Electron's per-skill Install opens its "Install for" checklist.
         try await press("Install cate-cli")
@@ -299,7 +305,7 @@ struct WorkspaceSkillsOwnerProbe {
     }
 
     private func sources(root: URL) async throws -> [String: Any] {
-        try await showSettingsPage("Skill Sources", button: "Skill Sources")
+        try await showSettingsPage("Skills", button: "Skills")
         let one = "fixture-owner/one"
         let two = "fixture-owner/two"
         let _: String = try await wait(.seconds(6), "the runtime-owned original Skill Source") {

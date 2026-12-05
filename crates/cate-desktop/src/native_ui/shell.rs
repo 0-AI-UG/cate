@@ -46,7 +46,6 @@ use gpui_kit::{
 pub(super) enum SettingsPage {
     Providers,
     Skills,
-    SkillSources,
     Terminal,
     Availability,
     General,
@@ -76,10 +75,9 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 14] = [
+    pub(super) const ALL: [Self; 13] = [
         Self::Providers,
         Self::Skills,
-        Self::SkillSources,
         Self::Terminal,
         Self::Availability,
         Self::General,
@@ -95,9 +93,8 @@ impl SettingsPage {
 
     pub(super) fn title(self) -> &'static str {
         match self {
-            Self::Providers => "Providers",
+            Self::Providers => "Agents",
             Self::Skills => "Skills",
-            Self::SkillSources => "Skill Sources",
             Self::Terminal => "Terminal",
             Self::Availability => "Availability",
             Self::General => "General",
@@ -125,8 +122,7 @@ impl SettingsPage {
                 "cursor",
                 "opencode",
             ],
-            Self::Skills => &["skills", "catalog", "install"],
-            Self::SkillSources => &["skill sources", "repositories", "git"],
+            Self::Skills => &["skills", "skill sources", "repositories", "git"],
             Self::Terminal => &["terminal", "scrollback", "history", "lines"],
             Self::Availability => &["availability", "power", "runtime", "stop", "sleep", "awake"],
             Self::General => &["general", "quit", "warn", "confirm"],
@@ -175,9 +171,8 @@ impl SettingsPage {
     /// The accessible name of the overlay's close control on this page.
     fn close_label(self) -> &'static str {
         match self {
-            Self::Providers => "Hide Providers",
+            Self::Providers => "Hide Agents",
             Self::Skills => "Hide Skills",
-            Self::SkillSources => "Hide Skill Sources",
             Self::Terminal => "Hide Terminal Settings",
             Self::Availability => "Hide Power",
             Self::General => "Hide General",
@@ -195,7 +190,7 @@ impl SettingsPage {
     /// The icon of this page's group (legacy `GROUP_ICONS`).
     fn group_glyph(self) -> Glyph {
         match self {
-            Self::Providers | Self::Skills | Self::SkillSources => Glyph::Sparkles,
+            Self::Providers | Self::Skills => Glyph::Sparkles,
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
             Self::Availability => Glyph::Server,
             Self::General | Self::Appearance | Self::Notifications | Self::Updates => {
@@ -227,18 +222,16 @@ impl SettingsPage {
 
     fn scope(self) -> Scope {
         match self {
-            Self::Providers
-            | Self::Skills
-            | Self::SkillSources
-            | Self::Terminal
-            | Self::Availability => Scope::Workspace,
+            Self::Providers | Self::Skills | Self::Terminal | Self::Availability => {
+                Scope::Workspace
+            }
             _ => Scope::Device,
         }
     }
 
     fn group(self) -> &'static str {
         match self {
-            Self::Providers | Self::Skills | Self::SkillSources => "Agents",
+            Self::Providers | Self::Skills => "Agents",
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
             Self::Availability => "Runtime",
             Self::General | Self::Appearance | Self::Notifications | Self::Updates => "General",
@@ -286,8 +279,8 @@ fn navigation_rows(page: SettingsPage, query: &str, scope: Scope) -> Vec<NavRow>
 /// Which workspace pages the worker currently has open.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct OpenPages {
+    /// The Skills page: this workspace's skill sources.
     pub skills: bool,
-    pub skill_sources: bool,
     pub terminal: bool,
     pub availability: bool,
     pub browser: bool,
@@ -298,7 +291,6 @@ impl OpenPages {
     fn get(self, page: SettingsPage) -> Option<bool> {
         match page {
             SettingsPage::Skills => Some(self.skills),
-            SettingsPage::SkillSources => Some(self.skill_sources),
             SettingsPage::Terminal => Some(self.terminal),
             SettingsPage::Availability => Some(self.availability),
             SettingsPage::Browser => Some(self.browser),
@@ -357,8 +349,7 @@ impl WorkspacesView {
                 skills,
                 ..
             } => OpenPages {
-                skills: skills.catalog.open,
-                skill_sources: skills.sources.open,
+                skills: skills.sources.open,
                 terminal: workspace_settings.viewing(SettingsViewer::Terminal),
                 availability: power.open,
                 browser: workspace_settings.viewing(SettingsViewer::Browser),
@@ -422,11 +413,7 @@ impl WorkspacesView {
             let folder = folder.clone();
             self.request(
                 match page {
-                    SettingsPage::Skills => Request::SkillCatalog {
-                        folder,
-                        intent: SkillCatalogIntent::Toggle,
-                    },
-                    SettingsPage::SkillSources => Request::SkillSources {
+                    SettingsPage::Skills => Request::SkillSources {
                         folder,
                         intent: SkillSourcesIntent::Toggle,
                     },
@@ -452,6 +439,25 @@ impl WorkspacesView {
         }
         self.settings_page = target;
         cx.notify();
+    }
+
+    /// Toggles the Skills overlay (legacy `skills` overlay, Option-Command-S).
+    /// It replaces the settings overlay.
+    pub(super) fn toggle_skill_catalog(
+        &mut self,
+        folder: &DesktopWorkspace,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_page.is_some() || shown_page(None, self.open_pages()).is_some() {
+            self.show_settings(folder, None, cx);
+        }
+        self.request(
+            Request::SkillCatalog {
+                folder: folder.clone(),
+                intent: SkillCatalogIntent::Toggle,
+            },
+            cx,
+        );
     }
 
     /// The draggable top strip of screens without the sidebar.
@@ -617,7 +623,6 @@ impl WorkspacesView {
             SettingsPage::Sidebar => Self::sidebar_page(&mut self.sidebar_settings_inputs, cx),
             SettingsPage::Providers
             | SettingsPage::Skills
-            | SettingsPage::SkillSources
             | SettingsPage::Terminal
             | SettingsPage::Availability => return None,
         })
@@ -840,7 +845,7 @@ impl WorkspacesView {
     }
 
     /// Escape on a shell overlay (legacy): What's New closes; settings clears
-    /// its search first, then closes. The palette handles its own Escape.
+    /// its search first, then closes; Skills closes. The palette handles its own Escape.
     pub(super) fn escape_overlay(
         &mut self,
         event: &gpui_kit::KeyDownEvent,
@@ -871,6 +876,11 @@ impl WorkspacesView {
                 }
                 _ => self.show_settings_in(folder.as_ref(), None, cx),
             }
+        } else if let super::Screen::Workspace { folder, skills, .. } = &self.snapshot.screen
+            && skills.catalog.open
+        {
+            let folder = folder.clone();
+            self.toggle_skill_catalog(&folder, cx);
         } else if !self.clear_sidebar_selection(cx) {
             return;
         }
@@ -961,7 +971,7 @@ impl WorkspacesView {
                 ShellCommand::Settings => {
                     self.show_settings(&folder, Some(SettingsPage::Appearance), cx)
                 }
-                ShellCommand::Skills => self.show_settings(&folder, Some(SettingsPage::Skills), cx),
+                ShellCommand::Skills => self.toggle_skill_catalog(&folder, cx),
                 ShellCommand::ToggleSidebar => {
                     self.sidebar_hidden = !self.sidebar_hidden;
                     cx.notify();
@@ -1438,7 +1448,6 @@ mod tests {
 
     const NONE: OpenPages = OpenPages {
         skills: false,
-        skill_sources: false,
         terminal: false,
         availability: false,
         browser: false,
@@ -1463,22 +1472,13 @@ mod tests {
     }
 
     #[test]
-    fn skill_catalog_closes_before_skill_sources_or_when_dismissing_settings() {
-        let catalog = OpenPages {
+    fn the_skills_page_shows_open_skill_sources() {
+        let sources = OpenPages {
             skills: true,
             ..NONE
         };
-        assert_eq!(shown_page(None, catalog), Some(SettingsPage::Skills));
-        assert_eq!(
-            page_toggles(catalog, Some(SettingsPage::SkillSources)),
-            [SettingsPage::Skills, SettingsPage::SkillSources]
-        );
-        let sources = OpenPages {
-            skill_sources: true,
-            ..NONE
-        };
-        assert_eq!(shown_page(None, sources), Some(SettingsPage::SkillSources));
-        assert_eq!(page_toggles(catalog, None), [SettingsPage::Skills]);
+        assert_eq!(shown_page(None, sources), Some(SettingsPage::Skills));
+        assert_eq!(page_toggles(sources, None), [SettingsPage::Skills]);
         assert_eq!(shown_page(None, NONE), None);
     }
 
@@ -1523,9 +1523,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                ("Providers", "Hide Providers"),
+                ("Agents", "Hide Agents"),
                 ("Skills", "Hide Skills"),
-                ("Skill Sources", "Hide Skill Sources"),
                 ("Terminal Settings", "Hide Terminal Settings"),
                 ("Power", "Hide Power"),
                 ("General", "Hide General"),

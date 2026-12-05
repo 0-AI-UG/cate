@@ -1839,8 +1839,7 @@ impl Render for WorkspacesView {
                 .filter(|notice| self.dismissed_notice.as_ref() != Some(*notice))
                 .cloned();
             let open_pages = shell::OpenPages {
-                skills: skills.catalog.open,
-                skill_sources: skills.sources.open,
+                skills: skills.sources.open,
                 terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
                 availability: power.open,
                 browser: workspace_settings.viewing(workspace_settings::SettingsViewer::Browser),
@@ -1849,14 +1848,7 @@ impl Render for WorkspacesView {
             let settings_content = match settings_page {
                 None => None,
                 Some(page) => match page {
-                    shell::SettingsPage::Skills => skill_catalog::render(
-                        &mut self.skill_catalog_input,
-                        &skills.catalog,
-                        folder,
-                        window,
-                        cx,
-                    ),
-                    shell::SettingsPage::SkillSources => skill_sources::render(
+                    shell::SettingsPage::Skills => skill_sources::render(
                         &mut self.skill_source_inputs,
                         &skills.sources,
                         folder,
@@ -1920,16 +1912,14 @@ impl Render for WorkspacesView {
                 settings_page == Some(shell::SettingsPage::Providers),
                 folder,
             );
+            let skill_catalog = skill_catalog::render(
+                &mut self.skill_catalog_input,
+                &skills.catalog,
+                folder,
+                window,
+                cx,
+            );
             if settings_page != Some(shell::SettingsPage::Skills) {
-                skill_catalog::render(
-                    &mut self.skill_catalog_input,
-                    &skills.catalog,
-                    folder,
-                    window,
-                    cx,
-                );
-            }
-            if settings_page != Some(shell::SettingsPage::SkillSources) {
                 skill_sources::render(
                     &mut self.skill_source_inputs,
                     &skills.sources,
@@ -1940,6 +1930,18 @@ impl Render for WorkspacesView {
             }
             let overlay = if let Some(page) = settings_page {
                 Some(self.settings_overlay(Some(folder), page, settings_content, cx))
+            } else if let Some(catalog) = skill_catalog {
+                let closing = folder.clone();
+                Some(self.overlay_sized(
+                    "skills-overlay",
+                    "Skills".into(),
+                    "Close Skills",
+                    move |view, cx| view.toggle_skill_catalog(&closing, cx),
+                    None,
+                    catalog,
+                    (620.0, 600.0),
+                    cx,
+                ))
             } else if let Some(panel) =
                 workspace_share::render(&mut self.share_inputs, share, folder, window, cx)
             {
