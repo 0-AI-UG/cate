@@ -227,13 +227,13 @@ extension MacOSProbeInput {
                 try Data("first\nsecond\n\(query)\n".utf8).write(
                     to: folder.appendingPathComponent(name),
                     options: .withoutOverwriting)
-                try await pressDesktopControl("Contents", app: app, pid: pid, until: deadline)
-                let field = try await desktopControl("Search file contents", role: kAXTextFieldRole,
+                try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
+                                                app: app, pid: pid, until: deadline)
+                let field = try await desktopControl("Search", role: kAXTextFieldRole,
                                                      app: app, pid: pid, until: deadline)
                 let current = attribute(field.element, kAXValueAttribute) as? String ?? ""
-                try await replaceDesktopText("Search file contents", role: kAXTextFieldRole, from: current, to: query,
+                try await replaceDesktopText("Search", role: kAXTextFieldRole, from: current, to: query,
                                              app: app, pid: pid, until: deadline)
-                try await pressDesktopControl("Search", app: app, pid: pid, until: deadline)
                 source = "fixture-folder/\(name), line 3"
                 expected = "'\(folder.path)/\(name):3'"
             } else {

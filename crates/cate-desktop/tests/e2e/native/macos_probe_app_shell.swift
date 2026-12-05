@@ -418,11 +418,11 @@ extension MacOSProbeInput {
         try Data("\(query) control\n".utf8)
             .write(to: workspace.appendingPathComponent(second), options: .withoutOverwriting)
 
-        try await pressDesktopControl("Show Files", app: app, pid: pid, until: deadline, activate: true)
-        try await pressDesktopControl("Contents", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Search file contents", role: kAXTextFieldRole, from: "", to: query,
+        // Like legacy toggleSearch, Find in Files opens the Files search; it searches as you type.
+        try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
+                                app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: query,
                                      app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Search", app: app, pid: pid, until: deadline)
         let firstLine = "\(first), line 1"
         let otherLine = "\(first), line 2"
         let controlLine = "\(second), line 1"

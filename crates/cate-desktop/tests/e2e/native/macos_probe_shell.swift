@@ -293,8 +293,7 @@ extension MacOSProbeInput {
         try await pressMenu("Edit", "Find in Files", app: app, pid: pid, until: deadline)
         // Typing goes to the focused search field.
         let search: AXUIElement = try await waitFor(until: deadline, failure: "Find in Files did not show the Files search") {
-            try labelledNow("Search file contents", app: app, pid: pid)
-                ?? labelledNow("Search file names", app: app, pid: pid)
+            try labelledNow("Search", app: app, pid: pid)
         }
         try await pressShortcut(12, flags: [], app: app, pid: pid, until: deadline) // q
         let _: Bool = try await waitFor(until: deadline, failure: "Find in Files did not focus the Files search") {
