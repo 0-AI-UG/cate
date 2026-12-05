@@ -3406,7 +3406,7 @@ Bookmarks live in the runtime's private `browser/bookmarks.json`:
 - The desktop session opts into the feed on its control connection and issues
   one add or remove at a time. Client core clears the snapshot on disconnect
   and resubscribes without a cursor. Unknown-outcome mutations are reported and
-  never replayed. The Browser Library uses this feed.
+  never replayed. The Browser panel's Bookmarks submenu and star use this feed.
 
 History lives in `browser/history.json`:
 

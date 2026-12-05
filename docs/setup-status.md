@@ -246,8 +246,10 @@ in Git history and the sibling checkout.
 - Tabs are durable in the document. The toolbar has Back, Forward, Reload,
   Force Reload, page zoom (25% to 500%), viewport presets and bookmarks.
   History records visits and feeds address suggestions.
-- Browser Library covers bookmarks, History and Downloads. Settings has
-  Browser and Passwords pages.
+- The Browser panel holds its data as in Electron: a Bookmarks submenu,
+  History and Passwords tabs, a Downloads popover and a bookmark star. The
+  address bar is always a field and custom size sits in the menu. Settings
+  has a Browser page.
 - `cate browser` page operations: snapshot, find, click, fill, wait,
   screenshot, hover, check, select, drag, dialog, console, network,
   viewport and tab commands.
@@ -542,11 +544,12 @@ in Git history and the sibling checkout.
 - Servo WebSockets bypass the HTTP proxy connector. Public routing,
   the browser proxy and a reusable producer pool are open. IndexedDB stays
   disabled.
-- Legacy parity still to compare: download badge and popover, screenshot
-  with drag preview, bookmarks in the menu, related tabs from page-created
-  windows, agent pointer and takeover, credential autofill and passkeys,
-  public-page downloads and uploads, native clipboard, accessibility and
-  drag.
+- A failed page shows "Failed to load page" without the reason: the host
+  protocol carries no load error string to the desktop.
+- Legacy parity still to compare: screenshot with drag preview, related
+  tabs from page-created windows, agent pointer and takeover, credential
+  autofill and passkeys, public-page downloads and uploads, native
+  clipboard, accessibility and drag.
 - The WebDriver crate's recorded Git hash is not in the checked mirrors.
 
 ### Markdown and diagrams

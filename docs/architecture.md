@@ -1214,19 +1214,21 @@ Desktop keeps these thumbnails for the current attachment and reads History
 and Bookmark icons from that cache by exact page URL.
 The runtime records observed titles under a reserved document author. The
 person's edits keep their own journal and counter through title-report failures.
-The desktop History view sends the settled title or URL filter to the runtime.
-Only the current query can publish a result to the view.
+Browser data lives in the Browser panel, as in Electron: the menu's Bookmarks
+submenu, History and Passwords as internal tabs, and a toolbar Downloads
+popover and bookmark star. There is no Browser Library screen and no Settings
+Passwords page. The History tab sends the settled title or URL filter to the
+runtime. Only the current query can publish a result to the tab.
 Automatic History uses the confirmed local navigation and a successful
 main-document load reported by the isolated renderer for its exact frame.
 This includes top-level documents the foreground view adopts after the
 runtime confirms the URL. History uses the final committed address.
 The client records under the lease for the current workspace revision.
 Replacing the view retires the intent, and an uncertain write is never replayed.
-A native download destination picker retains the selected record. A
-snapshot that makes the record unavailable retires the save intent, and
-the shell waits for the dialog callback before opening another picker.
-Removal confirmation belongs to the displayed prompt. Dismissing or retiring
-it invalidates its controls, including when the same record is selected again.
+A download is a workspace copy. Opening or revealing it from the popover first
+saves it on this client through a native save picker bound to the displayed
+record; later opens use that local file. A snapshot that makes the record
+unavailable refuses the save.
 
 The surface broker selects a client declaring page-driving support and binds
 operations to panel, tab and document generation. Without a driver, page methods
