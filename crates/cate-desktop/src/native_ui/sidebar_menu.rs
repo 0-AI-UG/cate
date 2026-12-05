@@ -52,7 +52,6 @@ enum Item {
     SelectWorkspace,
     Share,
     WorkspaceSettings,
-    Skills,
     CopyDirectory,
     CloseAllPanels,
     CloseWorkspace,
@@ -69,7 +68,6 @@ impl Item {
             Self::SelectWorkspace => "Select Workspace",
             Self::Share => "Invite to Workspace…",
             Self::WorkspaceSettings => "Workspace Settings…",
-            Self::Skills => "Skills…",
             Self::CopyDirectory => "Copy Working Directory",
             Self::CloseAllPanels => "Close All Panels",
             Self::CloseWorkspace => "Close Workspace",
@@ -92,7 +90,6 @@ fn workspace_items(current: bool, directory: bool, panels: bool) -> Vec<Vec<(Ite
             (Item::Share, current),
             (Item::RenameWorkspace, true),
             (Item::WorkspaceSettings, current),
-            (Item::Skills, current),
         ],
         vec![
             (Item::CopyDirectory, directory),
@@ -278,9 +275,6 @@ impl WorkspacesView {
             }
             (MenuTarget::Workspace(_), Item::WorkspaceSettings) => {
                 self.show_settings(folder, Some(SettingsPage::Availability), cx)
-            }
-            (MenuTarget::Workspace(_), Item::Skills) => {
-                self.show_settings(folder, Some(SettingsPage::Skills), cx)
             }
             (MenuTarget::Workspace(workspace), Item::CopyDirectory) => {
                 if let Some(directory) = working_directory(workspace) {
@@ -479,8 +473,7 @@ mod tests {
                     "Select Workspace",
                     "Invite to Workspace…",
                     "Rename Workspace",
-                    "Workspace Settings…",
-                    "Skills…"
+                    "Workspace Settings…"
                 ],
                 vec!["Copy Working Directory", "Close All Panels"],
                 vec!["Close Workspace"],

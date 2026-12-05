@@ -88,10 +88,10 @@ struct DevicesPageProbe {
         defer { stop(guest) }
         let guestPID = guest.processIdentifier
         try await activate(guestPID, until: deadline)
-        try await press("Join Workspace", pid: guestPID, until: deadline)
+        try await press("Join Workspace…", pid: guestPID, until: deadline)
         try set(first, in: try await control("Pairing code", role: kAXTextFieldRole, pid: guestPID, until: deadline))
         try await press("Join", pid: guestPID, until: deadline)
-        _ = try await control("Back to Workspaces", pid: guestPID, until: deadline)
+        _ = try await control("Open Workspace…", pid: guestPID, until: deadline)
         try await activate(hostPID, until: deadline)
         _ = try await control("Revoke", pid: hostPID, until: deadline)
         let deviceList = try await paint("Invited devices gain workspace access", pid: hostPID, until: deadline)
@@ -100,7 +100,7 @@ struct DevicesPageProbe {
         try await press("Cancel", pid: hostPID, until: deadline)
         _ = try await control("Revoke", pid: hostPID, until: deadline)
         try await activate(guestPID, until: deadline)
-        _ = try await control("Back to Workspaces", pid: guestPID, until: deadline)
+        _ = try await control("Open Workspace…", pid: guestPID, until: deadline)
         try await activate(hostPID, until: deadline)
         try await press("Revoke", pid: hostPID, until: deadline)
         try await press("Revoke Access", pid: hostPID, until: deadline)

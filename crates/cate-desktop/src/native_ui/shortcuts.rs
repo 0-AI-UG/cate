@@ -9,7 +9,6 @@ use super::{
     app_menu::{CloseWindow, NewWindow, NextWorkspace, PreviousWorkspace, RunCommand},
     canvas::CanvasCommand,
     palette::{OpenSettings, ShellCommand, ToggleCommandPalette, ToggleSidebar},
-    shell::SettingsPage,
 };
 use cate_desktop::{ShortcutPreferences, StoredShortcut};
 use gpui_kit::{Action, App, Global, KeyBinding, Keystroke, OperatingSystem, Unbind};
@@ -93,7 +92,7 @@ pub(super) const REBINDABLE: &[Rebindable] = &[
         "openWorkspace",
         "Open Workspace…",
         "cmd-o",
-        RunCommand(ShellCommand::BackToWorkspaces)
+        RunCommand(ShellCommand::OpenWorkspace)
     ),
     rebindable!(
         "openFolder",
@@ -143,7 +142,7 @@ pub(super) const REBINDABLE: &[Rebindable] = &[
         "skills",
         "Skills…",
         "alt-cmd-s",
-        RunCommand(ShellCommand::Settings(SettingsPage::Skills))
+        RunCommand(ShellCommand::Skills)
     ),
     rebindable!(
         "openRepository",

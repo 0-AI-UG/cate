@@ -66,12 +66,14 @@ pub(super) enum ShellCommand {
     OpenBrowserLibrary,
     ShareWorkspace,
     OpenUsage,
-    Settings(SettingsPage),
+    /// Legacy `openSettings`: the Settings overlay.
+    Settings,
+    /// Legacy `skills` (Option-Command-S): the Skills overlay.
+    Skills,
     ToggleSidebar,
-    BackToWorkspaces,
-    /// The welcome screen's ways in.
+    /// Legacy `openWorkspace`: toggles the workspace picker.
+    OpenWorkspace,
     OpenFolder,
-    OpenSshWorkspace,
     JoinWorkspace,
     /// A canvas command of the menu bar (new panels, Close Panel, layout
     /// history, zoom and panel focus).
@@ -153,12 +155,11 @@ impl ShellCommand {
             Self::OpenBrowserLibrary => "Browser Library".into(),
             Self::ShareWorkspace => "Share Workspace…".into(),
             Self::OpenUsage => "Usage".into(),
-            Self::Settings(SettingsPage::Appearance) => "Settings…".into(),
-            Self::Settings(page) => format!("Settings: {}", page.title()),
+            Self::Settings => "Settings…".into(),
+            Self::Skills => "Skills…".into(),
             Self::ToggleSidebar => "Toggle Sidebar".into(),
-            Self::BackToWorkspaces => "Back to Workspaces".into(),
+            Self::OpenWorkspace => "Open Workspace…".into(),
             Self::OpenFolder => "Open Folder…".into(),
-            Self::OpenSshWorkspace => "Open SSH Workspace…".into(),
             Self::JoinWorkspace => "Join Workspace…".into(),
             Self::Canvas(command) => command.title().into(),
             Self::FindInFiles => "Find in Files".into(),
@@ -186,7 +187,7 @@ impl ShellCommand {
             return Some(Self::ToggleSidebar);
         }
         if action.partial_eq(&OpenSettings) {
-            return Some(Self::Settings(SettingsPage::Appearance));
+            return Some(Self::Settings);
         }
         AppCommand::ALL
             .into_iter()
@@ -202,11 +203,11 @@ impl ShellCommand {
             Self::OpenBrowserLibrary => Glyph::Library,
             Self::ShareWorkspace => Glyph::Share,
             Self::OpenUsage => Glyph::ChartNoAxes,
-            Self::Settings(_) => Glyph::Settings,
+            Self::Settings => Glyph::Settings,
+            Self::Skills => Glyph::Sparkles,
             Self::ToggleSidebar => Glyph::PanelLeft,
-            Self::BackToWorkspaces => Glyph::House,
+            Self::OpenWorkspace => Glyph::Plus,
             Self::OpenFolder => Glyph::FolderOpen,
-            Self::OpenSshWorkspace => Glyph::Server,
             Self::JoinWorkspace => Glyph::Users,
             Self::Canvas(CanvasCommand::NewTerminal) => Glyph::Terminal,
             Self::Canvas(CanvasCommand::NewFilesPanel) => Glyph::FileText,
@@ -230,7 +231,7 @@ impl ShellCommand {
 
     fn keywords(self) -> &'static [&'static str] {
         match self {
-            Self::Settings(page) => page.keywords(),
+            Self::Settings => SettingsPage::Appearance.keywords(),
             Self::OpenRepository => &["git", "diff", "changes", "commit"],
             Self::OpenPullRequests => &["git", "pr", "github"],
             Self::ReconnectWorkspace => &["connection", "reload"],
@@ -238,7 +239,6 @@ impl ShellCommand {
             Self::BrowseFiles => &["explorer", "files"],
             Self::OpenUsage => &["cost", "tokens"],
             Self::OpenFolder => &["workspace", "project"],
-            Self::OpenSshWorkspace => &["remote", "ssh", "server"],
             Self::JoinWorkspace => &["share", "invite", "pair"],
             _ => &[],
         }
@@ -471,7 +471,7 @@ fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
         ShellCommand::BrowseFiles | ShellCommand::FindInFiles => views.files,
         ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => views.repository,
         ShellCommand::OpenBrowserLibrary => views.browser_library,
-        ShellCommand::OpenSshWorkspace | ShellCommand::JoinWorkspace => false,
+        ShellCommand::JoinWorkspace => false,
         // Arrow navigation and panning stay keyboard-only (legacy
         // `palette: false`).
         ShellCommand::Canvas(CanvasCommand::Action(
@@ -523,19 +523,14 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::ToggleSidebar,
         ShellCommand::Canvas(CanvasCommand::Undo),
         ShellCommand::Canvas(CanvasCommand::Redo),
+        ShellCommand::Skills,
     ]);
-    candidates.extend(
-        SettingsPage::ALL
-            .into_iter()
-            .filter(|page| *page != SettingsPage::Appearance)
-            .map(ShellCommand::Settings),
-    );
     candidates.extend(
         cate_model::interaction::CANVAS_ACTIONS
             .iter()
             .map(|spec| ShellCommand::Canvas(CanvasCommand::Action(spec.action))),
     );
-    candidates.extend([ShellCommand::ShowTutorial, ShellCommand::BackToWorkspaces]);
+    candidates.push(ShellCommand::ShowTutorial);
     let kinds: Vec<PanelKind> = document
         .map(|document| document.panels.values().map(|panel| panel.kind).collect())
         .unwrap_or_default();
@@ -633,18 +628,11 @@ pub(super) fn welcome_sections(
     recent: &[DesktopWorkspace],
 ) -> Vec<(&'static str, Vec<Entry>)> {
     // Ways in, then the device settings, which need no workspace.
-    let mut commands = vec![
+    let commands = [
         ShellCommand::OpenFolder,
-        ShellCommand::OpenSshWorkspace,
         ShellCommand::JoinWorkspace,
-        ShellCommand::Settings(SettingsPage::Appearance),
+        ShellCommand::Settings,
     ];
-    commands.extend(
-        SettingsPage::ALL
-            .into_iter()
-            .filter(|page| page.is_device() && *page != SettingsPage::Appearance)
-            .map(ShellCommand::Settings),
-    );
     let workspaces: Vec<_> = listed
         .iter()
         .chain(
@@ -673,7 +661,7 @@ pub(super) fn welcome_sections(
 pub(super) fn command_action(command: ShellCommand) -> Box<dyn gpui_kit::Action> {
     match command {
         ShellCommand::ToggleSidebar => Box::new(ToggleSidebar),
-        ShellCommand::Settings(SettingsPage::Appearance) => Box::new(OpenSettings),
+        ShellCommand::Settings => Box::new(OpenSettings),
         ShellCommand::App(command) => command.action(),
         ShellCommand::Panel {
             definition,
@@ -1126,9 +1114,11 @@ mod tests {
             ]
         );
         assert!(!commands.contains(&Entry::Command(ShellCommand::OpenRepository)));
-        assert!(commands.contains(&Entry::Command(ShellCommand::Settings(
-            SettingsPage::Canvas
-        ))));
+        assert!(commands.contains(&Entry::Command(ShellCommand::Skills)));
+        assert!(!commands.iter().any(|entry| matches!(
+            entry,
+            Entry::Command(command) if command.title().starts_with("Settings:")
+        )));
         assert_eq!(
             sections[1].1,
             [
@@ -1148,12 +1138,11 @@ mod tests {
     fn the_welcome_palette_lists_ways_in_then_open_and_recent_workspaces() {
         let sections = welcome_sections(&[local("/w/a")], &[local("/w/a"), local("/w/b")]);
         assert_eq!(
-            sections[0].1[..4],
+            sections[0].1,
             [
                 Entry::Command(ShellCommand::OpenFolder),
-                Entry::Command(ShellCommand::OpenSshWorkspace),
                 Entry::Command(ShellCommand::JoinWorkspace),
-                Entry::Command(ShellCommand::Settings(SettingsPage::Appearance)),
+                Entry::Command(ShellCommand::Settings),
             ]
         );
         assert_eq!(
@@ -1234,10 +1223,7 @@ mod tests {
         use super::super::app_menu::RunCommand;
         let cases: [(ShellCommand, Box<dyn gpui_kit::Action>); 3] = [
             (ShellCommand::ToggleSidebar, Box::new(ToggleSidebar)),
-            (
-                ShellCommand::Settings(SettingsPage::Appearance),
-                Box::new(OpenSettings),
-            ),
+            (ShellCommand::Settings, Box::new(OpenSettings)),
             (
                 ShellCommand::OpenFolder,
                 Box::new(RunCommand(ShellCommand::OpenFolder)),
@@ -1319,18 +1305,6 @@ mod tests {
             })
             .collect();
         assert_eq!(palette_labels, ["Command Palette"]);
-    }
-
-    #[test]
-    fn settings_commands_name_their_page() {
-        assert_eq!(
-            ShellCommand::Settings(SettingsPage::Appearance).title(),
-            "Settings…"
-        );
-        assert_eq!(
-            ShellCommand::Settings(SettingsPage::Canvas).title(),
-            "Settings: Canvas"
-        );
     }
 
     #[test]

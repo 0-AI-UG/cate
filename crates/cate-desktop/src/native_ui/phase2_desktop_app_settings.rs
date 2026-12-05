@@ -92,36 +92,16 @@ fn device_settings_are_still_available_after_leaving_a_workspace() {
     use super::DesktopWorkspace;
 
     let workspace = DesktopWorkspace::Local("/settings-fixture".into());
-    let pages = |sections: Vec<(&str, Vec<Entry>)>| -> Vec<SettingsPage> {
+    let settings = |sections: Vec<(&str, Vec<Entry>)>| {
         sections
             .into_iter()
             .flat_map(|(_, entries)| entries)
-            .filter_map(|entry| match entry {
-                Entry::Command(ShellCommand::Settings(page)) => Some(page),
-                _ => None,
-            })
-            .collect()
+            .any(|entry| entry == Entry::Command(ShellCommand::Settings))
     };
-    let active = pages(sections(Views::default(), &workspace, &[], None));
-    for page in [
-        SettingsPage::Appearance,
-        SettingsPage::Notifications,
-        SettingsPage::Canvas,
-        SettingsPage::Availability,
-    ] {
-        assert!(
-            active.contains(&page),
-            "{page:?} must be listed in a workspace"
-        );
-    }
-
-    let welcome = pages(welcome_sections(&[], &[workspace]));
-    assert!(welcome.iter().all(|page| page.scope() == Scope::Device));
+    assert!(settings(sections(Views::default(), &workspace, &[], None)));
     assert!(
-        welcome.contains(&SettingsPage::Appearance)
-            && welcome.contains(&SettingsPage::Notifications)
-            && welcome.contains(&SettingsPage::Canvas),
-        "Welcome should retain device Settings commands; found {welcome:?}"
+        settings(welcome_sections(&[], &[workspace])),
+        "Welcome should retain the Settings command"
     );
 }
 

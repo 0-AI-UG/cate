@@ -1015,14 +1015,11 @@ impl WorkspacesView {
         let super::Screen::Workspace { folder, share, .. } = &self.snapshot.screen else {
             match entry {
                 Entry::Command(ShellCommand::OpenFolder) => self.choose_folder(cx),
-                Entry::Command(ShellCommand::OpenSshWorkspace) => {
-                    self.request(Request::RemotePicker, cx)
-                }
                 Entry::Command(ShellCommand::JoinWorkspace) => self.request(Request::ShowJoin, cx),
-                Entry::Command(ShellCommand::Settings(page))
+                Entry::Command(ShellCommand::Settings)
                     if matches!(self.snapshot.screen, super::Screen::Welcome) =>
                 {
-                    self.show_device_settings(Some(page), cx)
+                    self.show_device_settings(Some(SettingsPage::Appearance), cx)
                 }
                 Entry::Workspace { workspace, .. } => self.request(
                     Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
@@ -1070,12 +1067,18 @@ impl WorkspacesView {
                     cx,
                 ),
                 ShellCommand::ShareWorkspace | ShellCommand::OpenUsage => {}
-                ShellCommand::Settings(page) => self.show_settings(&folder, Some(page), cx),
+                ShellCommand::Settings => {
+                    self.show_settings(&folder, Some(SettingsPage::Appearance), cx)
+                }
+                ShellCommand::Skills => self.show_settings(&folder, Some(SettingsPage::Skills), cx),
                 ShellCommand::ToggleSidebar => {
                     self.sidebar_hidden = !self.sidebar_hidden;
                     cx.notify();
                 }
-                ShellCommand::BackToWorkspaces => self.request(Request::Back, cx),
+                ShellCommand::OpenWorkspace => {
+                    self.workspace_picker_open = !self.workspace_picker_open;
+                    cx.notify();
+                }
                 ShellCommand::ReconnectWorkspace => {
                     self.request(Request::ReconnectWorkspace(folder), cx)
                 }
@@ -1087,7 +1090,7 @@ impl WorkspacesView {
                     cx,
                 ),
                 ShellCommand::OpenFolder => self.choose_folder(cx),
-                ShellCommand::OpenSshWorkspace | ShellCommand::JoinWorkspace => {}
+                ShellCommand::JoinWorkspace => {}
                 ShellCommand::Canvas(command) => {
                     use super::canvas::CanvasCommand::{NewBrowser, NewFilesPanel, NewTerminal};
                     if matches!(command, NewFilesPanel | NewTerminal | NewBrowser) {
@@ -1301,26 +1304,10 @@ impl WorkspacesView {
 
     /// The welcome screen's picker: ways in, then open and recent workspaces.
     pub(super) fn welcome_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let history = &self.snapshot.history;
-        let theme = cx.cate().app.clone();
-        // The spacer keeps icon and label at the start of the full-width row.
-        let entry = |button: Button| button.w_full().child(div().flex_1());
-        let update_status = self
+        let update_action = self
             .app_update
             .as_ref()
-            .map(|update| *update.status.borrow());
-        let update_notice = if self
-            .app_update
-            .as_ref()
-            .is_some_and(|update| update.restored)
-        {
-            Some("Cate is running the previous version after an update rollback.")
-        } else if update_status == Some(app_updates::Status::RestartBlocked) {
-            Some("Cate could not verify the staged update.")
-        } else {
-            None
-        };
-        let update_action = update_status
+            .map(|update| *update.status.borrow())
             .filter(|status| *status != app_updates::Status::Checking)
             .map(|status| {
                 let (id, label) = match status {
@@ -1363,125 +1350,12 @@ impl WorkspacesView {
             .flex()
             .flex_col()
             .gap_1()
-            .when_some(update_notice, |body, notice| {
-                body.child(
-                    div()
-                        .px_2()
-                        .pb_1()
-                        .text_size(ui_px(TEXT_XS))
-                        .text_color(theme.text_secondary)
-                        .child(notice),
-                )
-            })
             .when_some(update_action, |body, action| {
                 body.child(div().pb_2().child(action))
             })
-            .child(
-                design::primary_button("open-folder", "Open Folder")
-                    .icon(design::icon(Glyph::FolderOpen))
-                    .w_full()
-                    .disabled(self.picker_open)
-                    .on_click(cx.listener(|view, _, _, cx| view.choose_folder(cx))),
-            )
-            .child(entry(bind_button_action(
-                Button::new("open-ssh")
-                    .ghost()
-                    .small()
-                    .icon(design::icon(Glyph::Server))
-                    .label("Open SSH Workspace"),
-                cx,
-                |view, _, cx| view.request(Request::RemotePicker, cx),
-            )))
-            .child(entry(bind_button_action(
-                Button::new("show-join-workspace")
-                    .ghost()
-                    .small()
-                    .icon(design::icon(Glyph::Users))
-                    .label("Join Workspace"),
-                cx,
-                |view, _, cx| view.request(Request::ShowJoin, cx),
-            )))
-            .when(!history.listed.is_empty(), |body| {
-                body.child(Self::history_section(
-                    "Open Workspaces",
-                    "open-workspace",
-                    &history.listed,
-                    history,
-                    "Close",
-                    SavedWorkspaceAction::Close,
-                    cx,
-                ))
-            })
-            .when(!history.recent.is_empty(), |body| {
-                body.child(Self::history_section(
-                    "Recent Workspaces",
-                    "recent-workspace",
-                    &history.recent,
-                    history,
-                    "Forget",
-                    SavedWorkspaceAction::Forget,
-                    cx,
-                ))
-            })
-            .text_color(theme.text_primary)
+            .child(self.workspace_picker(cx))
+            .text_color(cx.cate().app.text_primary)
             .into_any_element()
-    }
-
-    fn history_section(
-        title: &'static str,
-        id: &'static str,
-        paths: &[DesktopWorkspace],
-        history: &super::worker::WorkspaceHistory,
-        action_label: &'static str,
-        action: SavedWorkspaceAction,
-        cx: &Context<Self>,
-    ) -> Div {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .child(design::section_label(title, cx))
-            .children(paths.iter().enumerate().map(|(index, path)| {
-                let label = workspace_label(path);
-                // A renamed workspace shows its name (legacy `entry.name`);
-                // the row's actions keep naming the location.
-                let shown = history
-                    .names
-                    .iter()
-                    .find(|(named, _)| named == path)
-                    .map_or_else(|| label.clone(), |(_, name)| name.clone());
-                let to_open = path.clone();
-                let to_manage = path.clone();
-                div()
-                    .flex()
-                    .gap_1()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(bind_button_action(
-                        design::nav_item((id, index), Glyph::Folder, shown, false),
-                        cx,
-                        move |view, _, cx| {
-                            view.request(
-                                Request::SavedWorkspace(
-                                    to_open.clone(),
-                                    SavedWorkspaceAction::Open,
-                                ),
-                                cx,
-                            )
-                        },
-                    )))
-                    .child(bind_button_action(
-                        Button::new((action_label, index))
-                            .ghost()
-                            .xsmall()
-                            .label(action_label)
-                            .accessibility_label(format!("{action_label} Workspace {label}")),
-                        cx,
-                        move |view, _, cx| {
-                            view.request(Request::SavedWorkspace(to_manage.clone(), action), cx)
-                        },
-                    ))
-            }))
     }
 }
 

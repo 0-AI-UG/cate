@@ -72,7 +72,7 @@ struct OpenRequestsProbe {
             throw ProbeFailure("cold pairing delivery must use the single main window")
         }
         try press("Back to Workspaces", in: app)
-        try await wait("returning from Join did not reach Welcome") { find("Open Folder", in: app) != nil }
+        try await wait("returning from Join did not reach Welcome") { find("Open Folder…", in: app) != nil }
 
         let warm = try await open(warmLink, in: bundle, with: environment, cold: false)
         guard owns(warm), warm.processIdentifier == desktop.processIdentifier else {

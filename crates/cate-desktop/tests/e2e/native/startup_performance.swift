@@ -111,37 +111,37 @@ struct StartupPerformanceProbe {
             try await measureTerminals(app: app, pid: pid, workspace: workspace)
             return
         }
-        try await wait(until: deadline, for: "painted Welcome window and Open Folder control") {
+        try await wait(until: deadline, for: "painted Welcome window and Open Folder… control") {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
                 _ = NSRunningApplication(processIdentifier: pid)?.activate()
                 return false
             }
-            return onScreen(pid) && contains("Open Folder", in: app)
+            return onScreen(pid) && contains("Open Folder…", in: app)
         }
-        guard !contains("Recent Workspaces", in: app), !contains("Open Workspaces", in: app),
+        guard !contains("Recent workspaces", in: app),
               !contains("Skip tour", in: app), !contains("Back to Workspaces", in: app) else {
             throw StartupFailure("the startup fixture did not open a fresh workspace-free Welcome screen")
         }
-        try await waitForPaintedMarker("Open Folder", pid: pid, until: deadline)
+        try await waitForPaintedMarker("Shared with you", pid: pid, until: deadline)
         if ProcessInfo.processInfo.environment["CATE_FIXTURE_STARTUP_SINGLE_JOIN"] == "1" {
             try await verifySingleJoin(app: app, pid: pid, until: deadline)
             return
         }
         let windowReady = clock.now
 
-        try press("Join Workspace", in: app, pid: pid)
+        try press("Join Workspace…", in: app, pid: pid)
         do {
             try await wait(until: deadline, for: "the workspace pairing screen") {
                 control("Back to Workspaces", in: app, role: kAXButtonRole) != nil
             }
         } catch {
-            let names = ["Open Folder", "Join Workspace", "Back to Workspaces", "Pairing code"]
+            let names = ["Open Folder…", "Join Workspace…", "Back to Workspaces", "Pairing code"]
             let shown = names.filter { contains($0, in: app) }
             throw StartupFailure("Welcome rendered in \(milliseconds(started.duration(to: windowReady))) ms, then the Join action left visible controls \(shown)")
         }
         try press("Back to Workspaces", in: app, pid: pid)
         try await wait(until: deadline, for: "the return to Welcome") {
-            !contains("Back to Workspaces", in: app) && contains("Open Folder", in: app) && onScreen(pid)
+            !contains("Back to Workspaces", in: app) && contains("Open Folder…", in: app) && onScreen(pid)
         }
         let interactive = clock.now
         guard interactive < deadline else {
@@ -183,19 +183,19 @@ struct StartupPerformanceProbe {
         }
         let initialWindows = windows()
         guard initialWindows.count == 1, let welcome = initialWindows.first,
-              controls("Open Folder", in: [welcome], role: kAXButtonRole, limit: 2).count == 1,
+              controls("Open Folder…", in: [welcome], role: kAXButtonRole, limit: 2).count == 1,
               !contains("Pairing code", in: app) else {
             throw StartupFailure("the empty device did not present a single welcome picker")
         }
 
-        try click("Join Workspace", in: app, pid: pid)
+        try click("Join Workspace…", in: app, pid: pid)
         try await wait(until: deadline, for: "the mounted pairing form") {
             control("Join", in: app, role: kAXButtonRole) != nil && contains("Pairing code", in: app)
         }
         try await waitForPaintedMarker("Join Workspace", pid: pid, until: deadline)
         let joinedWindows = windows()
         guard joinedWindows.count == 1, let joined = joinedWindows.first, CFEqual(welcome, joined),
-              !contains("Open Folder", in: app),
+              !contains("Open Folder…", in: app),
               controls("Pairing code", in: [joined], role: kAXTextFieldRole, limit: 2).count == 1,
               controls("Join", in: [joined], role: kAXButtonRole, limit: 2).count == 1,
               controls("Back to Workspaces", in: [joined], role: kAXButtonRole, limit: 2).count == 1 else {
@@ -206,7 +206,7 @@ struct StartupPerformanceProbe {
         try await wait(until: deadline, for: "the picker restored on Back") {
             let restored = windows()
             return restored.count == 1 && restored.first.map { CFEqual(welcome, $0) } == true
-                && contains("Open Folder", in: app) && !contains("Pairing code", in: app)
+                && contains("Open Folder…", in: app) && !contains("Pairing code", in: app)
         }
         print(#"{"singleJoinForm":true}"#)
     }

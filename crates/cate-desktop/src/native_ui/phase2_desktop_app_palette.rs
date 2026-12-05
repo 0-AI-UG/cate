@@ -249,9 +249,7 @@ fn palette_lists_window_dock_panels_before_canvas_node_panels_in_that_window() {
 
 #[test]
 fn the_palette_projects_terminal_and_settings_with_their_native_action_identity() {
-    use super::{
-        CanvasCommand, Glyph, SettingsPage, ShellCommand, command_action, shell_key_bindings,
-    };
+    use super::{CanvasCommand, Glyph, ShellCommand, command_action, shell_key_bindings};
     use crate::native_ui::app_menu;
     use gpui_kit::{KeyContext, Keymap, Keystroke, MenuItem};
 
@@ -268,11 +266,7 @@ fn the_palette_projects_terminal_and_settings_with_their_native_action_identity(
             "New Terminal",
             Glyph::Terminal,
         ),
-        (
-            ShellCommand::Settings(SettingsPage::Appearance),
-            "Settings…",
-            Glyph::Settings,
-        ),
+        (ShellCommand::Settings, "Settings…", Glyph::Settings),
     ] {
         assert!(commands.contains(&Entry::Command(command)));
         assert_eq!(command.title(), title);
@@ -291,7 +285,7 @@ fn the_palette_projects_terminal_and_settings_with_their_native_action_identity(
     let (bindings, pending) = keymap.bindings_for_input(&keys, &context);
     assert!(!pending);
     assert_eq!(bindings.len(), 1);
-    let settings = command_action(ShellCommand::Settings(SettingsPage::Appearance));
+    let settings = command_action(ShellCommand::Settings);
     assert!(bindings[0].action().partial_eq(settings.as_ref()));
 }
 
@@ -425,7 +419,7 @@ fn the_palette_lists_panels_in_the_rendering_detached_window_first() {
 
 #[test]
 fn a_palette_without_canvas_lists_bound_settings_and_current_workspace() {
-    use super::{SettingsPage, ShellCommand, command_action, shell_key_bindings};
+    use super::{ShellCommand, command_action, shell_key_bindings};
     use cate_model::interaction::{CanvasAction, canvas_action};
     use gpui_kit::{KeyContext, Keymap, Keystroke};
 
@@ -443,7 +437,7 @@ fn a_palette_without_canvas_lists_bound_settings_and_current_workspace() {
     );
     assert!(workspace_label(&workspace).contains("cate"));
 
-    let settings = ShellCommand::Settings(SettingsPage::Appearance);
+    let settings = ShellCommand::Settings;
     assert!(commands.contains(&Entry::Command(settings)));
     assert_eq!(settings.title(), "Settings…");
     let keymap = Keymap::new(shell_key_bindings().into());
@@ -466,9 +460,8 @@ fn a_palette_without_canvas_lists_bound_settings_and_current_workspace() {
 }
 
 #[test]
-fn shell_lists_each_available_workspace_view_and_keeps_skills_under_settings() {
+fn shell_lists_each_available_workspace_view_and_skills() {
     use super::{ShellCommand, welcome_sections};
-    use crate::native_ui::shell::SettingsPage;
 
     let workspace = workspace();
     for bits in 0..8 {
@@ -493,14 +486,7 @@ fn shell_lists_each_available_workspace_view_and_keeps_skills_under_settings() {
                 "{command:?}, {views:?}"
             );
         }
-        assert!(commands.contains(&Entry::Command(ShellCommand::Settings(
-            SettingsPage::Skills
-        ))));
-        assert!(
-            !commands.iter().any(
-                |entry| matches!(entry, Entry::Command(command) if command.title() == "Skills")
-            )
-        );
+        assert!(commands.contains(&Entry::Command(ShellCommand::Skills)));
     }
 
     let welcome = welcome_sections(&[], &[]);
@@ -516,7 +502,7 @@ fn shell_lists_each_available_workspace_view_and_keeps_skills_under_settings() {
                         | ShellCommand::FindInFiles
                         | ShellCommand::OpenRepository
                         | ShellCommand::OpenBrowserLibrary
-                        | ShellCommand::Settings(SettingsPage::Skills)
+                        | ShellCommand::Skills
                 )
             ))
     );

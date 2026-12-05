@@ -67,6 +67,7 @@ mod worker;
 mod workspace_power;
 mod workspace_settings;
 mod workspace_share;
+mod workspace_picker;
 mod workspace_usage;
 
 #[cfg(test)]
@@ -511,6 +512,9 @@ struct WorkspacesView {
     picker_open: bool,
     remote_inputs: Option<remote_picker::PickerInputs>,
     join_input: Option<Entity<InputState>>,
+    /// The workspace picker popover over a workspace (Open Workspace…).
+    workspace_picker_open: bool,
+    workspace_picker_trigger: workspace_picker::TriggerBounds,
     /// A pairing link opened with the app, for the next Join Workspace field.
     join_prefill: Option<zeroize::Zeroizing<String>>,
     ssh_prompt_input: Option<ssh_prompt::PromptInput>,
@@ -814,6 +818,8 @@ impl WorkspacesView {
             remote_inputs: None,
             join_input: None,
             join_prefill: None,
+            workspace_picker_open: false,
+            workspace_picker_trigger: Default::default(),
             ssh_prompt_input: None,
             input_error: None,
         };

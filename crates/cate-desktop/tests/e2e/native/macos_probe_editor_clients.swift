@@ -37,7 +37,7 @@ extension MacOSProbeInput {
         let held = String(repeating: "local draft 0123456789abcdefghijklmnopqrstuvwxyz\n", count: 3_000)
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
-        try await pressDesktopControl("Join Workspace", app: guest, pid: guestPID, until: deadline, activate: true)
+        try await pressDesktopControl("Join Workspace…", app: guest, pid: guestPID, until: deadline, activate: true)
         _ = try await desktopControl("Join", role: kAXButtonRole, app: guest, pid: guestPID,
                                      until: deadline, activate: true)
         let key = try await copyPairingValue("Copy Device Key for Host", prefix: "cate-device-v1.",

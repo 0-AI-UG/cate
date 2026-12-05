@@ -107,8 +107,7 @@ extension MacOSProbeInput {
         let row: AXUIElement = try await waitFor(until: deadline,
             failure: "the new window's Welcome does not list the open workspace") {
             try appShellButtons(in: second, pid: pid) { label in
-                label.hasSuffix("/" + name) && !label.hasPrefix("Close Workspace")
-                    && !label.hasPrefix("Forget Workspace")
+                label == name || label.hasSuffix("/" + name)
             }.first
         }
         try press(row, until: deadline, name: "the open workspace row")
@@ -574,8 +573,7 @@ extension MacOSProbeInput {
         let row: AXUIElement = try await waitFor(until: deadline,
             failure: "the new window's Welcome does not list the open workspace") {
             try appShellButtons(in: second, pid: pid) { label in
-                label.hasSuffix("/" + name) && !label.hasPrefix("Close Workspace")
-                    && !label.hasPrefix("Forget Workspace")
+                label == name || label.hasSuffix("/" + name)
             }.first
         }
         try press(row, until: deadline, name: "the open workspace row")
@@ -877,14 +875,14 @@ extension MacOSProbeInput {
         }.count
     }
 
-    /// The other focused main window, once it shows Welcome's Open Folder.
+    /// The other focused main window, once it shows Welcome's Open Folder….
     private static func newWelcomeWindow(besides first: AXUIElement, app: AXUIElement, pid: Int32,
                                          until deadline: ContinuousClock.Instant) async throws -> AXUIElement {
         try await waitFor(until: deadline, failure: "no second main window showed Welcome") {
             guard ownedWindowIDs(pid: pid).count == 2,
                   let window = focusedWindow(app, pid: pid), !CFEqual(window, first),
                   (attribute(window, kAXTitleAttribute) as? String)?.hasSuffix("Cate") == true,
-                  let open = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Folder"),
+                  let open = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open Folder…"),
                   attribute(open, kAXEnabledAttribute) as? Bool == true else { return nil }
             return window
         }

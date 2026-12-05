@@ -90,7 +90,7 @@ struct MacOSUpdateWelcome {
         let app = AXUIElementCreateApplication(previous)
         try MacOSProbeInput.boundMessaging(app)
         let welcome = try await MacOSProbeInput.desktopControl(
-            "Open Folder", role: kAXButtonRole, app: app, pid: previous, until: deadline,
+            "Open Folder…", role: kAXButtonRole, app: app, pid: previous, until: deadline,
             activate: true, maximumWait: .seconds(15))
         let update = try await MacOSProbeInput.desktopControl(
             "Restart to Update", role: kAXButtonRole, app: app, pid: previous, until: deadline,
@@ -115,7 +115,7 @@ struct MacOSUpdateWelcome {
         let replacementApp = AXUIElementCreateApplication(replacementPID)
         try MacOSProbeInput.boundMessaging(replacementApp)
         _ = try await MacOSProbeInput.desktopControl(
-            "Open Folder", role: kAXButtonRole, app: replacementApp, pid: replacementPID,
+            "Open Folder…", role: kAXButtonRole, app: replacementApp, pid: replacementPID,
             until: readyDeadline, activate: true, maximumWait: .seconds(15))
         guard owns(replacement, code: candidateCode) else {
             throw ProbeError("the pinned replacement retired before Welcome readiness")

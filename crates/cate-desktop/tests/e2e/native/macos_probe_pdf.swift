@@ -43,7 +43,7 @@ extension MacOSProbeInput {
         }
 
         func pressSidebarFiles(_ label: String) async throws {
-            let sidebar = try await desktopControl("Back to Workspaces", role: kAXButtonRole,
+            let sidebar = try await desktopControl("Open Workspace…", role: kAXButtonRole,
                                                    app: app, pid: pid, until: deadline, activate: true)
             let button: AXUIElement = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(6))),

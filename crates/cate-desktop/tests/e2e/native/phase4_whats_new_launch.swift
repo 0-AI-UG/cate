@@ -40,7 +40,7 @@ struct ReleaseNotesLaunchProbe {
         let root = URL(fileURLWithPath: args[2], isDirectory: true)
         let state = root.appendingPathComponent("data/device/ui-state.json")
         let close = "Hide What's New"
-        let welcome = "Open Folder"
+        let welcome = "Open Folder…"
         let release = "Cate \(args[4])"
         let log = root.appendingPathComponent("desktop.log")
         guard FileManager.default.createFile(atPath: log.path, contents: nil) else {
