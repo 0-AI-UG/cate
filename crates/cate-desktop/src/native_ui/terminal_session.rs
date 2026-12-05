@@ -555,15 +555,7 @@ impl TerminalViews {
         let conversation_target = conversation.target().cloned();
         let conversation_generation = self.conversation.as_ref().and_then(|pane| pane.generation);
         let prompts = client.agent_prompt_connection();
-        if prompts.target().is_some_and(|target| {
-            !matching.get(&target.session.panel).is_some_and(|session| {
-                session.id == target.session
-                    && session.terminal == Some(target.terminal)
-                    && session.state == SessionState::Running
-            })
-        }) {
-            prompts.select(None);
-        }
+        prompts.select(prompt_lane(conversation_target.as_ref(), &matching));
         prompts.observe();
         let accepted = prompts.take_accepted_change();
         if prompts.take_changed() || accepted.is_some() || prompts.target().is_none() {
@@ -1559,6 +1551,23 @@ fn ready(client: &LocalReconnectSession) -> bool {
             .is_some_and(|trust| trust.state() == TrustState::Trusted)
 }
 
+/// The prompt queue follows the open chat while its agent's terminal runs,
+/// also when the chat opened before the catalog showed it running.
+fn prompt_lane(
+    conversation: Option<&TerminalResource>,
+    sessions: &BTreeMap<PanelId, SessionInfo>,
+) -> Option<TerminalResource> {
+    conversation
+        .filter(|target| {
+            sessions.get(&target.session.panel).is_some_and(|session| {
+                session.id == target.session
+                    && session.terminal == Some(target.terminal)
+                    && session.state == SessionState::Running
+            })
+        })
+        .cloned()
+}
+
 pub(super) fn default_palette() -> LaunchPalette {
     LaunchPalette {
         ansi: [
@@ -1861,5 +1870,51 @@ pub(super) mod busy_start_tests {
         assert_eq!(busy_start(Some(&stopped), &id), None);
         assert_eq!(busy_start(Some(&rejected), &session(2)), None);
         assert_eq!(busy_start(None, &id), None);
+    }
+}
+
+#[cfg(test)]
+mod prompt_lane_tests {
+    use super::*;
+    use cate_model::EpochId;
+
+    #[test]
+    fn the_prompt_queue_opens_once_a_resumed_chat_runs() {
+        let target = TerminalResource {
+            session: SessionId {
+                epoch: EpochId::new("resume").unwrap(),
+                panel: PanelId::new("agent").unwrap(),
+                generation: 1,
+            },
+            terminal: 7,
+        };
+        let catalog = |state, terminal| {
+            BTreeMap::from([(
+                target.session.panel.clone(),
+                SessionInfo {
+                    id: target.session.clone(),
+                    state,
+                    terminal: Some(terminal),
+                    launch_operation: 1,
+                    stop_operation: 0,
+                    continue_operation: 1,
+                    can_continue: false,
+                    can_resume_agent: false,
+                },
+            )])
+        };
+        // Opened while the catalog still showed the exit, then continuing.
+        for state in [SessionState::Exited, SessionState::Continuing] {
+            assert_eq!(prompt_lane(Some(&target), &catalog(state, 7)), None);
+        }
+        assert_eq!(
+            prompt_lane(Some(&target), &catalog(SessionState::Running, 7)),
+            Some(target.clone())
+        );
+        assert_eq!(
+            prompt_lane(Some(&target), &catalog(SessionState::Running, 8)),
+            None
+        );
+        assert_eq!(prompt_lane(None, &catalog(SessionState::Running, 7)), None);
     }
 }

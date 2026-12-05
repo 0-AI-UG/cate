@@ -1,6 +1,6 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
-    terminal_session::{PromptQueueAction, TerminalPanes},
+    terminal_session::{ConversationAction, PromptQueueAction, TerminalPanes},
     worker::Request,
 };
 use cate_protocol::{
@@ -106,20 +106,33 @@ impl WorkspaceCanvas {
             .is_ok()
     }
 
+    /// The composer lives as long as its chat. A chat opened before the
+    /// catalog showed the resumed agent follows it into its new terminal.
     pub(super) fn prune_prompt_queue_input(&mut self, next: &TerminalPanes) {
-        if self.prompt_queue_input.as_ref().is_some_and(|input| {
-            let panel = &input.target.session.panel;
-            let was_open = self
-                .terminals
-                .get(panel)
-                .is_some_and(|pane| pane.prompt_queue.is_some());
-            next.get(panel).is_none_or(|pane| {
-                pane.resource().as_ref() != Some(&input.target)
-                    || pane.session.state != cate_protocol::terminal_rpc::SessionState::Running
-                    || (was_open && pane.prompt_queue.is_none())
-            })
-        }) {
-            self.prompt_queue_input = None;
+        let Some(input) = self.prompt_queue_input.as_mut() else {
+            return;
+        };
+        let panel = &input.target.session.panel;
+        let chat_was_open = self
+            .terminals
+            .get(panel)
+            .is_some_and(|pane| pane.conversation.is_some());
+        let next = next
+            .get(panel)
+            .map(|pane| (pane.resource(), pane.conversation.is_some()));
+        match prompt_input_fate(&input.target, chat_was_open, next) {
+            InputFate::Keep => {}
+            InputFate::Drop => self.prompt_queue_input = None,
+            InputFate::Follow(target) => {
+                input.target = target.clone();
+                input.submitted = None;
+                input.restore = None;
+                let _ = self.requests.try_send(Request::TerminalConversation {
+                    folder: self.folder.clone(),
+                    target,
+                    action: ConversationAction::Open,
+                });
+            }
         }
     }
 
@@ -354,6 +367,40 @@ impl WorkspaceCanvas {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum InputFate {
+    Keep,
+    Drop,
+    /// The chat's session runs a new terminal: a resumed agent.
+    Follow(TerminalResource),
+}
+
+/// What the composer does when the terminal panes change. `next` is the
+/// pane's resource and whether its chat is open; a stopped agent keeps its
+/// draft, hidden until the agent runs again.
+fn prompt_input_fate(
+    target: &TerminalResource,
+    chat_was_open: bool,
+    next: Option<(Option<TerminalResource>, bool)>,
+) -> InputFate {
+    let Some((resource, chat_open)) = next else {
+        return InputFate::Drop;
+    };
+    match resource {
+        Some(resource) if &resource == target => {
+            if chat_was_open && !chat_open {
+                InputFate::Drop
+            } else {
+                InputFate::Keep
+            }
+        }
+        Some(resource) if chat_was_open && resource.session == target.session => {
+            InputFate::Follow(resource)
+        }
+        _ => InputFate::Drop,
+    }
+}
+
 /// A taken-back prompt goes above what is already typed.
 fn restored_draft(prompt: String, draft: &str) -> String {
     if draft.is_empty() {
@@ -435,6 +482,60 @@ impl PromptQueueInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_opened_before_the_resume_showed_keeps_its_composer() {
+        use cate_model::{EpochId, PanelId};
+        use cate_protocol::terminal_rpc::SessionId;
+        let resource = |terminal| TerminalResource {
+            session: SessionId {
+                epoch: EpochId::new("resume").unwrap(),
+                panel: PanelId::new("agent").unwrap(),
+                generation: 1,
+            },
+            terminal,
+        };
+        let exited = resource(3);
+        let resumed = resource(4);
+        // Show conversation while the catalog still shows the exited agent:
+        // the chat opens on it and the composer waits for the agent to run.
+        assert_eq!(
+            prompt_input_fate(&exited, false, Some((Some(exited.clone()), false))),
+            InputFate::Keep
+        );
+        assert_eq!(
+            prompt_input_fate(&exited, false, Some((Some(exited.clone()), true))),
+            InputFate::Keep
+        );
+        // The catalog shows the resumed terminal and the runtime retires the
+        // old chat: the composer follows the agent and reopens its chat.
+        assert_eq!(
+            prompt_input_fate(&exited, true, Some((Some(resumed.clone()), false))),
+            InputFate::Follow(resumed.clone())
+        );
+        assert_eq!(
+            prompt_input_fate(&resumed, false, Some((Some(resumed.clone()), true))),
+            InputFate::Keep
+        );
+        // Show terminal closes the chat and its composer.
+        assert_eq!(
+            prompt_input_fate(&resumed, true, Some((Some(resumed.clone()), false))),
+            InputFate::Drop
+        );
+        // A new session or a removed panel never inherits the draft.
+        let replaced = TerminalResource {
+            session: SessionId {
+                generation: 2,
+                ..resumed.session.clone()
+            },
+            terminal: 5,
+        };
+        assert_eq!(
+            prompt_input_fate(&resumed, true, Some((Some(replaced), false))),
+            InputFate::Drop
+        );
+        assert_eq!(prompt_input_fate(&resumed, true, None), InputFate::Drop);
+    }
 
     #[test]
     fn a_taken_back_prompt_goes_above_the_typed_draft() {
