@@ -23346,40 +23346,26 @@
     {
       "id": "src/services/agents/contract/messages.test.ts",
       "source_sha256": "79b583fa578c7171c24ab96e032741e84fda86ec68eb5a6a6dc643ab73488ad9",
-      "status": "pending",
-      "owner": "cate-engine agents",
-      "suite": "unit",
+      "status": "excluded",
+      "owner": null,
+      "suite": null,
       "scenarios": [
         {
           "source": {
             "line": 5,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
-          "test": "pi_conversation_joins_contiguous_text_fragments_without_inserting_a_break",
-          "gap": "agent-message-contiguous-text-fragments"
+          "exclusion": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows (docs/rust-rewrite.md#test-system)."
         },
         {
           "source": {
             "line": 16,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
-          "test": "pi_conversation_emits_trimmed_text_blocks_and_skips_tool_only_replies"
-        },
-        {
-          "source": {
-            "line": 16,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
-          "test": "pi_conversation_selects_the_latest_tool_only_assistant_if_no_reply_has_text",
-          "gap": "agent-message-newest-tool-only-fallback"
+          "exclusion": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows (docs/rust-rewrite.md#test-system)."
         }
       ],
-      "targets": [
-        "macOS"
-      ],
+      "targets": [],
       "source_ref": "97315bf67446bbf2e7afd82debdb44a673ae2218",
       "source_scenarios": [
         {
@@ -23401,12 +23387,7 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": [
-        {
-          "path": "crates/cate-engine/src/workspace/trust/processes/conversation/pi/legacy_contract_tests.rs",
-          "test": "pi_conversation_emits_trimmed_text_blocks_and_skips_tool_only_replies"
-        }
-      ]
+      "reason": "The two TypeScript helpers have no callers in the pinned product. Pi uses its separate transcript reader, which joins text with newlines and skips tool-only replies. The rewrite ports observable workflows (docs/rust-rewrite.md#test-system)."
     },
     {
       "id": "src/services/agents/contract/registry.test.ts",
@@ -25181,7 +25162,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/workspace/trust/agent_edits/capture/tests/legacy_changes.rs",
-          "test": "legacy_claude_structured_patch_preserves_reported_line_coordinates",
+          "test": "legacy_claude_structured_patch_keeps_the_exact_fragment",
           "gap": "native-claude-structured-patch-not-captured"
         },
         {
@@ -53069,6 +53050,14 @@
           "path": "xtask/tests/phase4_agent_changes_pill.rs",
           "test": "mounted_agent_changes_pill_reserves_label_space_only_on_hover",
           "gap": "native-agent-changes-pill-hover-spacing"
+        },
+        {
+          "source": {
+            "line": 68,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/canvas/agent_status.rs",
+          "test": "opening_agent_changes_fails_only_on_the_targeted_review_error"
         }
       ],
       "targets": [

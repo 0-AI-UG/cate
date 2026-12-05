@@ -190,7 +190,7 @@ fn legacy_claude_write_without_a_before_image_still_records_the_file() {
 
 #[test]
 #[ignore = "gap: native-claude-structured-patch-not-captured"]
-fn legacy_claude_structured_patch_preserves_reported_line_coordinates() {
+fn legacy_claude_structured_patch_keeps_the_exact_fragment() {
     let root = Path::new("/repo");
     let payload = json!({
         "hook_event_name":"PostToolUse", "tool_name":"Edit", "tool_use_id":"structured", "cwd":root,
@@ -199,12 +199,18 @@ fn legacy_claude_structured_patch_preserves_reported_line_coordinates() {
     });
     let captured = capture(AgentProvider::ClaudeCode, root, &payload)
         .expect("native Claude capture discarded provider-supplied structured patch evidence");
-    let fragment = captured.files[0].fragment.as_ref().unwrap();
+    let [file] = captured.files.as_slice() else {
+        panic!("expected one reported file");
+    };
+    assert_eq!(file.file.changed.path, FilePath::Utf8("b.ts".into()));
+    let fragment = file.fragment.as_ref().unwrap();
+    assert_eq!(fragment.old, DiffSide::Text { text: "a\n".into() });
+    assert_eq!(fragment.new, DiffSide::Text { text: "b\n".into() });
     let [hunk] = fragment.hunks.as_deref().unwrap() else {
         panic!("expected the one reported hunk");
     };
-    // Claude's unified patch lines start at one, and native ranges start at zero.
-    assert_eq!((hunk.old_start, hunk.new_start), (19, 19));
+    assert_eq!((hunk.old_start, hunk.old_end), (0, 1));
+    assert_eq!((hunk.new_start, hunk.new_end), (0, 1));
 }
 
 #[test]

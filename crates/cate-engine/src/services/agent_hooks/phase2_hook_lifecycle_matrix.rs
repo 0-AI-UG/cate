@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    os::unix::fs::PermissionsExt,
     path::Path,
+    process::{Command, Stdio},
 };
 
 #[test]
@@ -87,10 +89,17 @@ fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
     ];
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().canonicalize().unwrap();
-    let bridge = Path::new("/fixture/Cate Development.app/bin/cate");
+    let bridge = workspace.join("Cate Development.app/bin/cate");
+    fs::create_dir_all(bridge.parent().unwrap()).unwrap();
+    fs::write(
+        &bridge,
+        b"#!/bin/sh\nprintf '%s\\n' \"$CATE_HOOK_PROVIDER\" \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap();
     let session = "fixture-session";
     for (provider, path, events) in cases {
-        assert!(configure(&workspace, provider, Some(bridge)).unwrap());
+        assert!(configure(&workspace, provider, Some(&bridge)).unwrap());
         let settings: Value =
             serde_json::from_slice(&fs::read(workspace.join(path)).unwrap()).unwrap();
         let commands = installed_commands(provider, &settings);
@@ -99,16 +108,30 @@ fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
             events.len(),
             "extra or missing {provider:?} hook"
         );
-        let bridge_command = format!(
-            "CATE_HOOK_PROVIDER={} '{}' agent-hook",
-            provider.as_str(),
-            bridge.display()
-        );
         for (installed, wire, kind) in events {
+            let command = commands
+                .get(installed)
+                .unwrap_or_else(|| panic!("missing {provider:?} {installed} command"));
+            let invoked = Command::new("/bin/sh")
+                .args(["-c", command])
+                .current_dir(&workspace)
+                .env_clear()
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                invoked.status.success(),
+                "{provider:?} {installed}: {:?}",
+                invoked.stderr
+            );
             assert_eq!(
-                commands.get(installed).copied(),
-                Some(bridge_command.as_str()),
-                "{provider:?} {installed}"
+                invoked.stdout,
+                format!("{}\nagent-hook\n", provider.as_str()).as_bytes()
+            );
+            assert!(
+                invoked.stderr.is_empty(),
+                "{provider:?} {installed}: {:?}",
+                invoked.stderr
             );
             let payload = match provider {
                 ClaudeCode => {
