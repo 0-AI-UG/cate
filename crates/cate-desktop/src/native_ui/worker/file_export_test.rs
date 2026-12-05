@@ -1,4 +1,5 @@
 use super::{lifecycle_test::fixture_device, *};
+use crate::native_ui::files_session::FilesScreen;
 use crate::native_ui::{file_export::FileExports, files::FilesAction};
 use cate_protocol::file_rpc::{
     FilePath,
@@ -54,7 +55,7 @@ async fn exercise_document_export(
         let mut device = fixture_device(fixture.root(), data_root.clone()).await;
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -83,16 +84,15 @@ async fn exercise_document_export(
             snapshots.wait_for(|snapshot| matches!(
                 &snapshot.screen, Screen::Workspace { folder: opened, .. } if opened == &folder
             )).await.unwrap();
-            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
+            let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
             let document = FilePath::UnixBytes(document_name.into_bytes());
             let listed_action = {
                 let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(
-                    &snapshot.screen,
-                    Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                    files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(files))
                         if files.page.as_ref().is_some_and(|page| page.entries.iter().any(|entry| entry.name == document))
                 ))).await.expect("the real workspace displays the native file entry").unwrap();
                 if extension == "pdf" {
-                    let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else { unreachable!() };
+                    let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else { unreachable!() };
                     let page = files.page.as_ref().unwrap();
                     FilesAction::OpenListedPdf { page: Arc::clone(page), path: document.clone() }
                 } else {
@@ -101,7 +101,7 @@ async fn exercise_document_export(
             };
             let action = if use_search {
                 requests.send(Request::CanvasFiles {
-                    folder: folder.clone(), mount: mount.clone(),
+                    folder: folder.clone(), panel: files_panel.clone(),
                     intent: FilesIntent::Action(FilesAction::Search(Search {
                         query: "handout".into(), mode: SearchMode::Path, case_sensitive: false,
                         max_matches: 4, scope: None, excludes: Vec::new(), respect_ignore: true,
@@ -109,12 +109,11 @@ async fn exercise_document_export(
                     })),
                 }).await.unwrap();
                 let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(
-                    &snapshot.screen,
-                    Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                    files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(files))
                         if files.search.as_ref().is_some_and(|search| search.id.is_some()
                             && search.matches.iter().any(|entry| entry.path == document))
                 ))).await.expect("the real workspace returns the PDF path match").unwrap();
-                let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else { unreachable!() };
+                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else { unreachable!() };
                 let search = files.search.as_ref().unwrap();
                 let index = search.matches.iter().position(|entry| entry.path == document).unwrap();
                 FilesAction::OpenSearchMatch { search: search.id.unwrap(), index }
@@ -122,7 +121,7 @@ async fn exercise_document_export(
                 listed_action
             };
             requests.send(Request::CanvasFiles {
-                folder: folder.clone(), mount: mount.clone(),
+                folder: folder.clone(), panel: files_panel.clone(),
                 intent: FilesIntent::Action(action),
             }).await.unwrap();
 
@@ -138,8 +137,8 @@ async fn exercise_document_export(
                 }
             }).await.unwrap_or_else(|_| {
                 let snapshot = snapshots.borrow();
-                let export_error = match &snapshot.screen {
-                    Screen::Workspace { files: FilesScreen::Browse(files), .. } => files.export_error.as_deref(),
+                let export_error = match files_panel_test::shown_files(&snapshot.screen) {
+                    Some(FilesScreen::Browse(files)) => files.export_error.as_deref(),
                     _ => None,
                 };
                 panic!("opener received no file: {:?}, {:?}", snapshot.notice, export_error);
@@ -152,9 +151,11 @@ async fn exercise_document_export(
             assert_eq!(fs::read(&source).unwrap(), original);
             assert_ne!(copy, source);
 
-            requests.send(Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent: FilesIntent::Close }).await.unwrap();
+            requests.send(Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent: FilesIntent::Close }).await.unwrap();
+            // The panel's session closes and a fresh one shows its tree.
             tokio::time::timeout(Duration::from_secs(2), snapshots.wait_for(|snapshot| matches!(
-                &snapshot.screen, Screen::Workspace { files: FilesScreen::Closed, .. }
+                files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(files))
+                    if files.search.is_none() && !files.listing_pending && !files.export_pending
             ))).await.expect("closing Files waits on no system opener").unwrap();
             assert_eq!(fs::read(&copy).unwrap(), original);
 

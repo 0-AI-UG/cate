@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_ui::editor::EditorSnapshot;
+use crate::native_ui::files_session::FilesScreen;
 use cate_protocol::file_rpc::FileEntryKind;
 use std::os::unix::fs::symlink;
 
@@ -9,18 +10,14 @@ async fn editor_state(
     ready: impl Fn(u64, &EditorSnapshot) -> bool,
 ) -> (u64, Arc<EditorSnapshot>) {
     let shown = wait_for_snapshot(snapshots, stage, |snapshot| {
-        matches!(&snapshot.screen, Screen::Workspace { files: FilesScreen::Editor(id, editor), .. }
+        matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(id, editor))
             if !editor.busy && ready(*id, editor))
     })
     .await;
-    let Screen::Workspace {
-        files: FilesScreen::Editor(id, editor),
-        ..
-    } = shown.screen
-    else {
+    let Some(FilesScreen::Editor(id, editor)) = files_panel_test::shown_files(&shown.screen) else {
         unreachable!();
     };
-    (id, editor)
+    (*id, Arc::clone(editor))
 }
 
 fn path(value: &str) -> FilePath {
@@ -45,7 +42,7 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
         let (_presence, presence_input) = watch::channel(None);
-        let (draft_input, drafts) = watch::channel(None);
+        let (draft_input, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -75,12 +72,11 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
             wait_for_snapshot(&mut snapshots, "workspace file attachment", |state| matches!(&state.screen,
                 Screen::Workspace { document: Some(document), .. } if document.file_attachment.is_some()
             )).await;
-            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
-        let files = |intent| Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent };
-            let root = wait_for_snapshot(&mut snapshots, "workspace root listing", |state| matches!(&state.screen,
-                Screen::Workspace { files: FilesScreen::Browse(browse), .. } if browse.page.is_some()
+            let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+        let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
+            let root = wait_for_snapshot(&mut snapshots, "workspace root listing", |state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(browse)) if browse.page.is_some()
             )).await;
-            let Screen::Workspace { files: FilesScreen::Browse(root), .. } = root.screen else { unreachable!() };
+            let Some(FilesScreen::Browse(root)) = files_panel_test::shown_files(&root.screen) else { unreachable!() };
             let notes = &root.page.as_ref().unwrap().entries.iter().find(|row|
                 row.kind == FileEntryKind::Directory && row.name == FilePath::UnixBytes(b"notes".to_vec())
             ).unwrap().name;
@@ -88,7 +84,7 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
             requests.send(files(FilesIntent::Action(FilesAction::Expand(notes.clone())))).await.unwrap();
             let name = FilePath::UnixBytes(b"source.txt".to_vec());
             wait_for_snapshot(&mut snapshots, "notes folder listing", |state| {
-                let Screen::Workspace { files: FilesScreen::Browse(browse), .. } = &state.screen else {
+                let Some(FilesScreen::Browse(browse)) = files_panel_test::shown_files(&state.screen) else {
                     return false;
                 };
                 browse.directory == notes && browse.page.as_ref().is_some_and(|page| {
@@ -101,15 +97,17 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
                 editor.text.as_deref() == Some(original) && editor.draft_basis.is_some()
             }).await;
             let act = |action| files(FilesIntent::Editor(editor, action));
-            draft_input.send_replace(Some(EditorDraft {
-                folder: folder.clone(),
-                editor,
-                input: EditorDraftInput {
-                    revision: 1,
-                    basis: source.draft_basis.clone().unwrap(),
-                    text: Some(draft.into()),
-                },
-            }));
+            draft_input.send_modify(|drafts| {
+                drafts.insert(editor, EditorDraft {
+                    folder: folder.clone(),
+                    editor,
+                    input: EditorDraftInput {
+                        revision: 1,
+                        basis: source.draft_basis.clone().unwrap(),
+                        text: Some(draft.into()),
+                    },
+                });
+            });
             let (_, visible) = editor_state(&mut snapshots, "acknowledged draft", |id, source| {
                 id == editor && source.text.as_deref() == Some(draft) && source.copy_source.is_some()
             }).await;

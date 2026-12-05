@@ -10,6 +10,7 @@ mod phase2_workspace_transitions;
 mod phase4_nested_workspaces;
 
 use super::*;
+use crate::native_ui::files_session::FilesScreen;
 use cate_desktop::{DesktopDeviceConfig, InstalledEngineVerifier};
 use cate_foundation::{
     EngineReleaseManifest, InstalledEngine, SigningKey, VerifiedEngineRelease,
@@ -44,7 +45,7 @@ async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
     .unwrap();
     let (_requests, incoming) = mpsc::channel(8);
     let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-    let (_drafts, drafts) = watch::channel(None);
+    let (_drafts, drafts) = watch::channel(EditorDrafts::new());
     let (updates, mut snapshots) = watch::channel(Snapshot::starting());
     let (shutdown, closing) = watch::channel(false);
     let mut owner = Owner {
@@ -134,7 +135,7 @@ async fn saving_appearance_publishes_the_new_selection_and_restores_it_on_worker
         .unwrap();
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -222,7 +223,7 @@ async fn editor_preferences_publish_one_valid_edit_without_changing_the_device_u
         .unwrap();
     let (requests, incoming) = mpsc::channel(8);
     let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-    let (_drafts, drafts) = watch::channel(None);
+    let (_drafts, drafts) = watch::channel(EditorDrafts::new());
     let (updates, mut snapshots) = watch::channel(Snapshot::starting());
     let (shutdown, closing) = watch::channel(false);
     let mut owner = Owner {
@@ -321,7 +322,7 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
             let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
             let (requests, incoming) = mpsc::channel(8);
             let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-            let (_drafts, drafts) = watch::channel(None);
+            let (_drafts, drafts) = watch::channel(EditorDrafts::new());
             let (updates, mut snapshots) = watch::channel(Snapshot::starting());
             let (shutdown, closing) = watch::channel(false);
             let mut owner = Owner {
@@ -343,6 +344,9 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
             let actions = tokio::spawn(async move {
                 let folder = DesktopWorkspace::Local(project.clone());
                 let path = FilePath::UnixBytes(b"note.txt".to_vec());
+                // The Files panel stays in the document; reopening the
+                // workspace shows its tree again.
+                let mut opened_panel = None;
                 for (read_only, text) in [(true, "caf\u{fffd}\n"), (false, "café\n")] {
                     requests.send(Request::Open(project.clone())).await.unwrap();
                     if read_only {
@@ -367,33 +371,36 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                         .wait_for(|snapshot| match &snapshot.screen {
                             Screen::Workspace {
                                 document: Some(canvas),
-                                files: FilesScreen::Closed,
                                 ..
                             } => canvas.file_attachment.is_some(),
                             _ => false,
                         })
                         .await
                         .unwrap();
-                    let mount =
-                        files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder)
-                            .await;
+                    let files_panel = match opened_panel.clone() {
+                        Some(panel) => panel,
+                        None => {
+                            files_panel_test::open_files_panel(&requests, &mut snapshots, &folder)
+                                .await
+                        }
+                    };
+                    opened_panel = Some(files_panel.clone());
                     let files = |intent| Request::CanvasFiles {
                         folder: folder.clone(),
-                        mount: mount.clone(),
+                        panel: files_panel.clone(),
                         intent,
                     };
                     snapshots
-                        .wait_for(|snapshot| match &snapshot.screen {
-                            Screen::Workspace {
-                                files: FilesScreen::Browse(files),
-                                ..
-                            } => {
-                                files.content_search_allowed
-                                    && files.page.as_ref().is_some_and(|page| {
-                                        page.entries.iter().any(|entry| entry.name == path)
-                                    })
+                        .wait_for(|snapshot| {
+                            match files_panel_test::shown_files(&snapshot.screen) {
+                                Some(FilesScreen::Browse(files)) => {
+                                    files.content_search_allowed
+                                        && files.page.as_ref().is_some_and(|page| {
+                                            page.entries.iter().any(|entry| entry.name == path)
+                                        })
+                                }
+                                _ => false,
                             }
-                            _ => false,
                         })
                         .await
                         .unwrap();
@@ -405,19 +412,18 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                         .unwrap();
                     {
                         let shown = snapshots
-                            .wait_for(|snapshot| match &snapshot.screen {
-                                Screen::Workspace {
-                                    files: FilesScreen::Editor(_, editor),
-                                    ..
-                                } => editor.text.is_some() && !editor.busy,
-                                _ => false,
+                            .wait_for(|snapshot| {
+                                match files_panel_test::shown_files(&snapshot.screen) {
+                                    Some(FilesScreen::Editor(_, editor)) => {
+                                        editor.text.is_some() && !editor.busy
+                                    }
+                                    _ => false,
+                                }
                             })
                             .await
                             .unwrap();
-                        let Screen::Workspace {
-                            files: FilesScreen::Editor(_, editor),
-                            ..
-                        } = &shown.screen
+                        let Some(FilesScreen::Editor(_, editor)) =
+                            files_panel_test::shown_files(&shown.screen)
                         else {
                             unreachable!()
                         };
@@ -471,7 +477,7 @@ async fn corrupt_workspace_history_keeps_welcome_and_fresh_local_open_available(
 
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -551,7 +557,7 @@ async fn workspace_worker_cancels_stop_and_restarts_a_deliberately_stopped_engin
         let mut device = fixture_device(fixture.root(), data_root).await;
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner { incoming, demanded_canvas, presence_input: watch::channel(None).1, drafts, editor_generation: 0, ssh_launcher: PathBuf::from("/usr/bin/ssh"), ssh_helper: std::env::current_exe().unwrap(), ssh_prompt_root: fixture.root().to_owned(), ssh_scope: None, ssh_releases: None, exports: None, updates, closing, quit_blockers: Default::default() };

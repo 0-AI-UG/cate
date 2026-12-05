@@ -1,4 +1,5 @@
 use super::{lifecycle_test::fixture_device, *};
+use crate::native_ui::files_session::FilesScreen;
 use cate_protocol::file_rpc::{FileListPage, FilePath};
 use cate_test_support::TestRun;
 use std::{fs, path::Path, sync::Arc, time::Duration};
@@ -7,7 +8,7 @@ async fn open_files(
     folder: &Path,
     requests: &mpsc::Sender<Request>,
     snapshots: &mut watch::Receiver<Snapshot>,
-) -> (DesktopWorkspace, CanvasFilesMount) {
+) -> (DesktopWorkspace, PanelId) {
     requests
         .send(Request::Open(folder.to_owned()))
         .await
@@ -35,8 +36,8 @@ async fn open_files(
         })
         .await
         .unwrap();
-    let mount = files_panel_test::mount_files_panel(requests, snapshots, &folder).await;
-    (folder, mount)
+    let files_panel = files_panel_test::open_files_panel(requests, snapshots, &folder).await;
+    (folder, files_panel)
 }
 
 async fn displayed(
@@ -46,17 +47,14 @@ async fn displayed(
 ) -> (Arc<FileListPage>, Option<(u64, Vec<FilePath>)>) {
     let shown = snapshots
         .wait_for(|state| {
-            matches!(&state.screen, Screen::Workspace { folder, files: FilesScreen::Browse(files), .. }
-                if folder == owner && !files.listing_pending && files.entry_actions_allowed
+            matches!(&state.screen, Screen::Workspace { folder, .. } if folder == owner)
+                && matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                if !files.listing_pending && files.entry_actions_allowed
                     && files.page.is_some() && ready(files))
         })
         .await
         .unwrap();
-    let Screen::Workspace {
-        files: FilesScreen::Browse(files),
-        ..
-    } = &shown.screen
-    else {
+    let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
         unreachable!();
     };
     (
@@ -84,7 +82,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
             let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
             let (requests, incoming) = mpsc::channel(8);
             let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-            let (_drafts, drafts) = watch::channel(None);
+            let (_drafts, drafts) = watch::channel(EditorDrafts::new());
             let (updates, mut snapshots) = watch::channel(Snapshot::starting());
             let (shutdown, closing) = watch::channel(false);
             let mut owner = Owner {
@@ -107,14 +105,14 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 let root = FilePath::Utf8(".".into());
                 let name = FilePath::UnixBytes(b"capture.raw".to_vec());
                 let second = FilePath::UnixBytes(b"second.txt".to_vec());
-                let (source_folder, source_mount) =
+                let (source_folder, source_panel) =
                     open_files(&source, &requests, &mut snapshots).await;
                 let (page, slot) = displayed(&mut snapshots, &source_folder, |_| true).await;
                 assert!(slot.is_none());
                 requests
                     .send(Request::CanvasFiles {
                         folder: source_folder.clone(),
-                        mount: source_mount,
+                        panel: source_panel,
                         // Legacy "Copy 2 Items".
                         intent: FilesIntent::Action(FilesAction::CopyFiles {
                             parent: root.clone(),
@@ -129,16 +127,12 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                         .wait_for(|state| {
                             state.notice.as_deref()
                                 == Some("2 files copied. Open another workspace to paste them.")
-                                || matches!(&state.screen, Screen::Workspace {
-                                files: FilesScreen::Browse(files), ..
-                            } if files.entry_error.is_some())
+                                || matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files)) if files.entry_error.is_some())
                         })
                         .await
                         .unwrap();
-                    if let Screen::Workspace {
-                        files: FilesScreen::Browse(files),
-                        ..
-                    } = &copied.screen
+                    if let Some(FilesScreen::Browse(files)) =
+                        files_panel_test::shown_files(&copied.screen)
                     {
                         assert_eq!(files.entry_error, None);
                     }
@@ -149,7 +143,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                     .wait_for(|state| matches!(state.screen, Screen::Welcome))
                     .await
                     .unwrap();
-                let (target_folder, target_mount) =
+                let (target_folder, target_panel) =
                     open_files(&target, &requests, &mut snapshots).await;
                 let (page, slot) = displayed(&mut snapshots, &target_folder, |files| {
                     files.paste_file.is_some()
@@ -160,7 +154,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 assert_eq!(captured_names, [name.clone(), second.clone()]);
                 let paste = |revision, page| Request::CanvasFiles {
                     folder: target_folder.clone(),
-                    mount: target_mount.clone(),
+                    panel: target_panel.clone(),
                     intent: FilesIntent::Action(FilesAction::PasteFile {
                         parent: root.clone(),
                         page,
@@ -188,7 +182,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 requests
                     .send(Request::CanvasFiles {
                         folder: target_folder.clone(),
-                        mount: target_mount.clone(),
+                        panel: target_panel.clone(),
                         intent: FilesIntent::Action(FilesAction::Refresh),
                     })
                     .await

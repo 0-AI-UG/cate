@@ -1,8 +1,9 @@
-//! Files exist only in canvas Files panels. Worker tests play the canvas:
-//! they create a Files panel (in a window dock, no Canvas geometry needed)
-//! and mount it as the canvas does when the person reaches for it.
+//! Files exist only in canvas Files panels, each with its own session.
+//! Worker tests play the canvas: they create a Files panel (in a window
+//! dock, no Canvas geometry needed) and wait for its session to show.
 
 use super::*;
+use crate::native_ui::files_session::FilesScreen;
 use cate_model::{
     DockId, Document, Operation, Panel, Placement, PlacementTarget, WindowId, WorktreeId,
 };
@@ -69,15 +70,26 @@ fn shown_document<'a>(
     }
 }
 
-fn mounted(
-    snapshot: &Snapshot,
-    folder: &DesktopWorkspace,
-    panel: &PanelId,
-) -> Option<CanvasFilesMount> {
-    shown_document(snapshot, folder)?
-        .files_mount
-        .clone()
-        .filter(|mount| &mount.panel == panel)
+/// What the Files panel `panel` of the shown workspace shows.
+pub(super) fn panel_files<'a>(screen: &'a Screen, panel: &PanelId) -> Option<&'a FilesScreen> {
+    match screen {
+        Screen::Workspace { files, .. } => files.get(panel),
+        _ => None,
+    }
+}
+
+/// What the shown workspace's only Files panel shows.
+pub(super) fn shown_files(screen: &Screen) -> Option<&FilesScreen> {
+    match screen {
+        Screen::Workspace { files, .. } if files.len() == 1 => files.values().next(),
+        _ => None,
+    }
+}
+
+/// Whether the panel's session shows its tree, file or preview.
+fn shows(snapshot: &Snapshot, panel: &PanelId) -> bool {
+    panel_files(&snapshot.screen, panel)
+        .is_some_and(|files| !matches!(files, FilesScreen::Unavailable | FilesScreen::Closed))
 }
 
 async fn editable(
@@ -101,48 +113,35 @@ async fn editable(
     (epoch, Arc::clone(&document.document))
 }
 
-/// A new Files panel without a file, mounted: its tree shows.
-pub(super) async fn mount_files_panel(
+/// A new Files panel without a file: its own session shows its tree.
+pub(super) async fn open_files_panel(
     requests: &mpsc::Sender<Request>,
     snapshots: &mut watch::Receiver<Snapshot>,
     folder: &DesktopWorkspace,
-) -> CanvasFilesMount {
+) -> PanelId {
     let (epoch, document) = editable(snapshots, folder).await;
     let (panel, operation) = files_panel(&document, None, None);
     requests
         .send(Request::CreateCanvasEditor {
             folder: folder.clone(),
-            epoch: epoch.clone(),
+            epoch,
             operation: Box::new(operation),
         })
         .await
         .unwrap();
-    tokio::time::timeout(DEADLINE, async {
-        let mut retry = tokio::time::interval(Duration::from_millis(50));
-        loop {
-            if let Some(mount) = mounted(&snapshots.borrow_and_update(), folder, &panel) {
-                break mount;
-            }
-            tokio::select! {
-                _ = retry.tick() => {
-                    requests.send(Request::MountCanvasFiles {
-                        folder: folder.clone(),
-                        epoch: epoch.clone(),
-                        panel: panel.clone(),
-                        path: None,
-                    }).await.unwrap();
-                }
-                changed = snapshots.changed() => changed.unwrap(),
-            }
-        }
-    })
+    tokio::time::timeout(
+        DEADLINE,
+        snapshots.wait_for(|snapshot| {
+            matches!(
+                panel_files(&snapshot.screen, &panel),
+                Some(FilesScreen::Browse(_))
+            )
+        }),
+    )
     .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "the new Files panel mounts its tree (notice {:?})",
-            snapshots.borrow().notice
-        )
-    })
+    .expect("the new Files panel shows its tree")
+    .unwrap();
+    panel
 }
 
 /// The last file the worker asked the canvas of `folder` to open.
@@ -154,13 +153,14 @@ pub(super) fn asked_file(snapshot: &Snapshot, folder: &DesktopWorkspace) -> Opti
 }
 
 /// Plays the canvas for the file Repository or a handoff asked it to open
-/// after ask `after`: creates the file's Files panel and waits for its mount.
+/// after ask `after`: creates the file's Files panel and waits for its
+/// session to show.
 pub(super) async fn open_asked_file(
     requests: &mpsc::Sender<Request>,
     snapshots: &mut watch::Receiver<Snapshot>,
     folder: &DesktopWorkspace,
     after: Option<u64>,
-) -> CanvasFilesMount {
+) -> PanelId {
     let (epoch, document) = editable(snapshots, folder).await;
     let shown = tokio::time::timeout(
         DEADLINE,
@@ -185,13 +185,12 @@ pub(super) async fn open_asked_file(
         })
         .await
         .unwrap();
-    let shown = tokio::time::timeout(
+    tokio::time::timeout(
         DEADLINE,
-        snapshots.wait_for(|snapshot| mounted(snapshot, folder, &panel).is_some()),
+        snapshots.wait_for(|snapshot| shows(snapshot, &panel)),
     )
     .await
-    .expect("the asked file's Files panel mounts")
-    .unwrap()
-    .clone();
-    mounted(&shown, folder, &panel).unwrap()
+    .expect("the asked file's Files panel shows")
+    .unwrap();
+    panel
 }

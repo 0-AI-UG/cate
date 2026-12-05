@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_ui::editor_markdown::DiagramFeedback;
+use crate::native_ui::files_session::FilesScreen;
 use cate_client::{DocumentConnectionState, EditorCommand, EditorValue};
 use cate_desktop::MarkdownDiagramBlock;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
@@ -38,7 +39,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
             let mut device = fixture_device(fixture.root(), data).await;
             let (requests, incoming) = mpsc::channel(8);
             let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-            let (_drafts, drafts) = watch::channel(None);
+            let (_drafts, drafts) = watch::channel(EditorDrafts::new());
             let (updates, mut snapshots) = watch::channel(Snapshot::starting());
             let (shutdown, closing) = watch::channel(false);
             let mut owner = Owner {
@@ -85,12 +86,10 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                     })
                     .await
                     .unwrap();
-                let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
-        let files = |intent| Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent };
+                let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+        let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
                 let listed = |state: &Snapshot| {
-                    matches!(&state.screen, Screen::Workspace {
-                files: FilesScreen::Browse(browse), ..
-            } if browse.page.as_ref().is_some_and(|page| !browse.listing_pending
+                    matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(browse)) if browse.page.as_ref().is_some_and(|page| !browse.listing_pending
                 && page.entries.iter().any(|entry| entry.name == markdown)
                 && page.entries.iter().any(|entry| entry.name == png)))
                 };
@@ -114,7 +113,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                 let unavailable = "Diagram preview is unavailable.";
                 let fallback = DiagramFeedback::new(Arc::clone(&invalid), unavailable);
                 snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(id, view))
                         if *id == editor && view.diagram_feedback.as_ref() == Some(&fallback)
                             && view.preview_visible && view.text.as_deref() == Some(original.as_str())
                 )).await.unwrap();
@@ -150,8 +149,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                     .await
                     .unwrap();
                 assert!(matches!(
-                    &after_stale.screen,
-                    Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                    files_panel_test::shown_files(&after_stale.screen), Some(FilesScreen::Editor(id, view))
                         if *id == editor && view.diagram_feedback.is_none()
                             && view.preview_visible && view.text.as_deref() == Some(corrected.as_str())
                 ));
@@ -169,7 +167,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                         .unwrap();
                     let fallback = DiagramFeedback::new(block, unavailable);
                     snapshots.wait_for(|state| matches!(
-                        &state.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                        files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(id, view))
                             if *id == editor && view.diagram_feedback.as_ref() == Some(&fallback)
                                 && view.preview_visible && view.text.as_deref() == Some(corrected.as_str())
                     )).await.unwrap();
@@ -177,7 +175,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                 let save = replacement.observe_save(1, Arc::clone(replacement.text.as_ref().unwrap())).unwrap();
                 requests.send(files(FilesIntent::Editor(editor, EditorAction::Save(save)))).await.unwrap();
                 snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(id, view))
                         if *id == editor && !view.dirty && !view.busy
                 )).await.unwrap();
                 assert_eq!(fs::read_to_string(&disk_markdown).unwrap(), corrected);
@@ -191,9 +189,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                     .unwrap();
                 snapshots
                     .wait_for(|state| {
-                        matches!(&state.screen, Screen::Workspace {
-                files: FilesScreen::Image(image), ..
-            } if image.path == png && image.raster().is_some_and(|preview|
+                        matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Image(image)) if image.path == png && image.raster().is_some_and(|preview|
                 preview.as_bytes(0) == Some([117, 25, 13, 255].as_slice())))
                     })
                     .await
@@ -224,10 +220,13 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                     .epoch
                     .clone();
                 reader
-                    .submit_editor(EditorCommand::List(text::List { epoch, after: None }))
+                    .submit_editor(
+                        cate_desktop::FilesView::new(1),
+                        EditorCommand::List(text::List { epoch, after: None }),
+                    )
                     .unwrap();
                 let result = loop {
-                    if let Some(result) = reader.take_editor_result() {
+                    if let Some(result) = reader.take_editor_result(cate_desktop::FilesView::new(1)) {
                         break result.outcome;
                     }
                     reader.step().await.unwrap();
@@ -260,17 +259,14 @@ async fn opened_markdown(
     let state = snapshots
         .wait_for(|state| {
             matches!(
-                &state.screen, Screen::Workspace { files: FilesScreen::Editor(_, view), .. }
+                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(_, view))
                     if view.text.as_deref() == Some(expected) && view.preview_visible && !view.busy
                         && view.preview_scope.is_some() && view.draft_basis.is_some()
             )
         })
         .await
         .unwrap();
-    let Screen::Workspace {
-        files: FilesScreen::Editor(editor, view),
-        ..
-    } = &state.screen
+    let Some(FilesScreen::Editor(editor, view)) = files_panel_test::shown_files(&state.screen)
     else {
         unreachable!();
     };

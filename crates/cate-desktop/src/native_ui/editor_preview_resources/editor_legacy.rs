@@ -272,6 +272,7 @@ async fn markdown_preview_reads_the_runtime_image_and_retires_its_attachment_cac
         let image = loop {
             let images = preview.reconcile(
                 &mut client,
+                FilesView::new(1),
                 Some(PreviewSource::Markdown(&source, &markdown)),
             );
             if let Some(image) = images.get("docs/logo.png") {
@@ -293,7 +294,11 @@ async fn markdown_preview_reads_the_runtime_image_and_retires_its_attachment_cac
 
         let released = Arc::downgrade(&image);
         drop(image);
-        assert!(preview.reconcile(&mut client, None).is_empty());
+        assert!(
+            preview
+                .reconcile(&mut client, FilesView::new(1), None)
+                .is_empty()
+        );
         assert!(preview.scope.is_none());
         assert!(released.upgrade().is_none());
     })

@@ -21,7 +21,9 @@ mod editor_settings;
 mod file_drop;
 mod file_export;
 mod files;
+mod files_panels;
 mod files_session;
+mod files_views;
 mod image_viewer;
 mod layout_session;
 mod machine_folder;
@@ -78,12 +80,10 @@ terminal_ime_probe_module!(entry);
 use canvas::{CanvasPorts, CompositionReset, LinkResolver, WorkspaceCanvas};
 use cate_desktop::DesktopWorkspace;
 use design::ActiveCateTheme;
-use editor::{EditorAction, EditorPane};
-use files::FilesPane;
 use files_session::FilesScreen;
 use gpui_kit::{
-    AccessibleAction, AnyElement, AnyView, Bounds, ClipboardItem, Context, Entity,
-    InteractiveElement, Interactivity, IntoElement, PathPromptOptions, QuitMode, Render, Role,
+    AccessibleAction, AnyElement, Bounds, ClipboardItem, Context, Entity, InteractiveElement,
+    Interactivity, IntoElement, PathPromptOptions, QuitMode, Render, Role,
     StatefulInteractiveElement, Subscription, Task, TitlebarOptions, Window, WindowBounds,
     WindowOptions,
     component::{
@@ -95,7 +95,6 @@ use gpui_kit::{
     prelude::*,
     px, size,
 };
-use image_viewer::ImageViewer;
 use repository::{RepositoryPane, RepositoryTab};
 use repository_session::RepositoryScreen;
 use skill_catalog::SkillCatalogInput;
@@ -147,21 +146,22 @@ fn bind_button_action<T: 'static>(
         .0
 }
 
-fn rendered_file_image(screen: &Screen) -> Option<&Arc<gpui_kit::RenderImage>> {
-    if let Screen::Workspace {
-        files: FilesScreen::Image(image),
-        ..
-    } = screen
-    {
-        image.raster()
-    } else {
-        None
-    }
+fn rendered_file_images(screen: &Screen) -> Vec<&Arc<gpui_kit::RenderImage>> {
+    let Screen::Workspace { files, .. } = screen else {
+        return Vec::new();
+    };
+    files
+        .values()
+        .filter_map(|files| match files {
+            FilesScreen::Image(image) => image.raster(),
+            _ => None,
+        })
+        .collect()
 }
 
 use tokio::sync::{mpsc, watch};
 use worker::{
-    CanvasDemand, EditorDraft, FilesIntent, RepositoryIntent, Request, Screen, Snapshot, Worker,
+    CanvasDemand, EditorDrafts, FilesIntent, RepositoryIntent, Request, Screen, Snapshot, Worker,
 };
 
 const WORKSPACE_HEADER: f32 = 60.0;
@@ -432,10 +432,7 @@ struct WorkspacesView {
     repository: Option<(DesktopWorkspace, Entity<RepositoryPane>)>,
     /// The tab the next Repository overlay opens on.
     repository_tab: RepositoryTab,
-    files: Option<(DesktopWorkspace, Entity<FilesPane>)>,
-    files_mount: Option<worker::CanvasFilesMount>,
-    image: Option<(DesktopWorkspace, Entity<ImageViewer>)>,
-    pdf: Option<(DesktopWorkspace, u64, Entity<pdf_viewer::PdfViewer>)>,
+    files: files_views::FilesViews,
     skill_catalog_input: Option<SkillCatalogInput>,
     skill_source_inputs: Option<SkillSourceInputs>,
     notifications: notifications::Notifications,
@@ -494,8 +491,7 @@ struct WorkspacesView {
     window_title: String,
     /// "Restart now" from a workspace: restart once the workspace list shows.
     restart_after_back: bool,
-    editor: Option<(DesktopWorkspace, u64, Entity<EditorPane>)>,
-    editor_drafts: watch::Sender<Option<EditorDraft>>,
+    editor_drafts: watch::Sender<EditorDrafts>,
     canvas_demand: watch::Sender<CanvasDemand>,
     presence: watch::Sender<Option<worker::PresenceInput>>,
     presence_activation: Option<Subscription>,
@@ -530,7 +526,7 @@ impl WorkspacesView {
                 if view
                     .update_in(cx, |view, window, cx| match update {
                         worker::BrowserUpdate::Frame(frame) => {
-                            if let Some((_, _, pane)) = &view.pdf
+                            if let Some((_, _, pane)) = view.files.pdf()
                                 && pane.read(cx).owns_demand(&frame.demand)
                             {
                                 pane.update(cx, |pane, cx| pane.copy_frame(frame, window, cx));
@@ -546,7 +542,7 @@ impl WorkspacesView {
                             demand,
                             retained_pdf,
                         } => {
-                            if let Some((_, _, pane)) = &view.pdf
+                            if let Some((_, _, pane)) = view.files.pdf()
                                 && pane.read(cx).owns_demand(&demand)
                             {
                                 pane.update(cx, |pane, cx| {
@@ -607,8 +603,8 @@ impl WorkspacesView {
         window: &Window,
         cx: &Context<Self>,
     ) -> bool {
-        self.pdf
-            .as_ref()
+        self.files
+            .pdf()
             .is_some_and(|(_, _, pane)| pane.read(cx).owns_focused_demand(demand, window))
     }
 
@@ -640,8 +636,8 @@ impl WorkspacesView {
             };
             let _ = view.update_in(cx, |view, window, cx| {
                 if view
-                    .pdf
-                    .as_ref()
+                    .files
+                    .pdf()
                     .is_some_and(|(_, _, pane)| pane.read(cx).owns_demand(&demand))
                 {
                     terminal_settings::remember_link_open_target(choice, &view.requests, cx);
@@ -662,17 +658,16 @@ impl WorkspacesView {
         match preference {
             cate_desktop::LinkOpenTarget::External => cx.open_url(url.as_str()),
             cate_desktop::LinkOpenTarget::Cate => {
-                if let Some((folder, _, _)) = &self.pdf
+                if let Some((folder, panel, _)) = self.files.pdf()
                     && let Some((_, canvas)) = self
                         .canvas
                         .as_ref()
                         .filter(|(current, _)| current == folder)
-                    && let Some(mount) = &self.files_mount
                     && self
                         .requests
                         .try_send(Request::CanvasFiles {
                             folder: folder.clone(),
-                            mount: mount.clone(),
+                            panel: panel.clone(),
                             intent: FilesIntent::Browse,
                         })
                         .is_ok()
@@ -690,7 +685,7 @@ impl WorkspacesView {
         requests: mpsc::Sender<Request>,
         mut updates: watch::Receiver<Snapshot>,
         canvas_demand: watch::Sender<CanvasDemand>,
-        editor_drafts: watch::Sender<Option<EditorDraft>>,
+        editor_drafts: watch::Sender<EditorDrafts>,
         presence: watch::Sender<Option<worker::PresenceInput>>,
         app_update: Option<app_updates::Controls>,
         cx: &mut Context<Self>,
@@ -709,10 +704,7 @@ impl WorkspacesView {
             terminal_links: LinkResolver::default(),
             repository: None,
             repository_tab: RepositoryTab::default(),
-            files: None,
-            files_mount: None,
-            image: None,
-            pdf: None,
+            files: Default::default(),
             skill_catalog_input: None,
             skill_source_inputs: None,
             notifications: notifications::Notifications::default(),
@@ -754,7 +746,6 @@ impl WorkspacesView {
             update_dialog_dismissed: false,
             window_title: "Cate".into(),
             restart_after_back: false,
-            editor: None,
             editor_drafts,
             canvas_demand,
             presence,
@@ -774,7 +765,7 @@ impl WorkspacesView {
         view.sync_canvas(cx);
         view.sync_repository(cx);
         view.sync_files(cx);
-        view.sync_mounted_files(cx);
+        view.sync_files_views(cx);
         view.sync_notifications(cx);
         cx.spawn(async move |view, cx| {
             while updates.changed().await.is_ok() {
@@ -859,10 +850,11 @@ impl WorkspacesView {
         ) {
             self.share_copy_task = None;
         }
-        if let Some(image) = rendered_file_image(&self.snapshot.screen)
-            && rendered_file_image(&snapshot.screen) != Some(image)
-        {
-            cx.drop_image(Arc::clone(image), None);
+        let kept = rendered_file_images(&snapshot.screen);
+        for image in rendered_file_images(&self.snapshot.screen) {
+            if !kept.contains(&image) {
+                cx.drop_image(Arc::clone(image), None);
+            }
         }
         if snapshot.appearance != self.snapshot.appearance
             && let Some(appearance) = snapshot.appearance.clone()
@@ -934,7 +926,7 @@ impl WorkspacesView {
         self.sync_canvas(cx);
         self.sync_repository(cx);
         self.sync_files(cx);
-        self.sync_mounted_files(cx);
+        self.sync_files_views(cx);
         self.input_error = None;
         cx.notify();
     }
@@ -1070,246 +1062,6 @@ impl WorkspacesView {
             },
             cx,
         );
-    }
-
-    fn sync_files(&mut self, cx: &mut Context<Self>) {
-        let Screen::Workspace {
-            folder,
-            files,
-            document,
-            ..
-        } = &self.snapshot.screen
-        else {
-            self.files = None;
-            self.files_mount = None;
-            self.image = None;
-            if let Some((_, _, pane)) = self.pdf.take() {
-                pane.update(cx, |pane, _| pane.retire_demand());
-            }
-            if self.editor.take().is_some() {
-                self.editor_drafts.send_replace(None);
-            }
-            return;
-        };
-        let mount = document
-            .as_ref()
-            .and_then(|document| document.files_mount.clone());
-        if self.files_mount != mount {
-            self.files = None;
-            self.files_mount = mount.clone();
-        }
-        // Files shows only in the canvas Files panel that holds the session.
-        let Some(mount) = mount else {
-            self.files = None;
-            self.image = None;
-            if let Some((_, _, pane)) = self.pdf.take() {
-                pane.update(cx, |pane, _| pane.retire_demand());
-            }
-            if self.editor.take().is_some() {
-                self.editor_drafts.send_replace(None);
-            }
-            return;
-        };
-        if !matches!(files, FilesScreen::Image(_)) {
-            self.image = None;
-        }
-        if !matches!(files, FilesScreen::Pdf(_))
-            && let Some((_, _, pane)) = self.pdf.take()
-        {
-            pane.update(cx, |pane, _| pane.retire_demand());
-        }
-        match files {
-            FilesScreen::Browse(snapshot) => {
-                if self.editor.take().is_some() {
-                    self.editor_drafts.send_replace(None);
-                }
-                if let Some((current, pane)) = &self.files
-                    && current == folder
-                {
-                    pane.update(cx, |view, cx| {
-                        view.update_snapshot(Arc::clone(snapshot), cx);
-                    });
-                    return;
-                }
-                let requests = self.requests.clone();
-                let workspace = folder.clone();
-                let owner = cx.entity().downgrade();
-                let canvas_owner = owner.clone();
-                let canvas_workspace = folder.clone();
-                let mounted_panel = mount.panel.clone();
-                let pane = cx.new(|_| {
-                    let mut pane = FilesPane::new(Arc::clone(snapshot), move |action| {
-                        let _ = requests.try_send(Request::CanvasFiles {
-                            folder: workspace.clone(),
-                            mount: mount.clone(),
-                            intent: FilesIntent::Action(action),
-                        });
-                    });
-                    pane.on_open_terminal(move |window, cx| {
-                        let owner = owner.clone();
-                        window.defer(cx, move |window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                view.run_palette_entry(
-                                    palette::Entry::Command(palette::ShellCommand::Canvas(
-                                        canvas::CanvasCommand::NewTerminal,
-                                    )),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        });
-                    });
-                    pane.on_open_on_canvas(move |files, window, cx| {
-                        let (owner, folder, panel) = (
-                            canvas_owner.clone(),
-                            canvas_workspace.clone(),
-                            mounted_panel.clone(),
-                        );
-                        window.defer(cx, move |window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                view.open_files_on_canvas(&folder, &panel, files, window, cx);
-                            });
-                        });
-                    });
-                    pane
-                });
-                self.files = Some((folder.clone(), pane));
-            }
-            FilesScreen::Editor(id, snapshot) => {
-                self.files = None;
-                let id = *id;
-                if let Some((current, editor, pane)) = &self.editor
-                    && current == folder
-                    && *editor == id
-                {
-                    pane.update(cx, |view, cx| {
-                        view.update_snapshot(Arc::clone(snapshot), cx)
-                    });
-                    return;
-                }
-                self.editor_drafts.send_replace(None);
-                let drafts = self.editor_drafts.clone();
-                let requests = self.requests.clone();
-                let workspace = folder.clone();
-                let editor_workspace = folder.clone();
-                let owner = cx.weak_entity();
-                let pane = cx.new(|_| {
-                    EditorPane::new(
-                        Arc::clone(snapshot),
-                        move |action| match action {
-                            EditorAction::Draft(input) => {
-                                drafts.send_replace(Some(EditorDraft {
-                                    folder: workspace.clone(),
-                                    editor: id,
-                                    input,
-                                }));
-                            }
-                            _ => {
-                                let _ = requests.try_send(Request::CanvasFiles {
-                                    folder: workspace.clone(),
-                                    mount: mount.clone(),
-                                    intent: FilesIntent::Editor(id, action),
-                                });
-                            }
-                        },
-                        move |link, window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                if !view.update_restart_requested
-                                    && view.editor.as_ref().is_some_and(|(folder, editor, _)| {
-                                        *folder == editor_workspace && *editor == id
-                                    })
-                                    && let Some((_, canvas)) = view
-                                        .canvas
-                                        .as_ref()
-                                        .filter(|(folder, _)| *folder == editor_workspace)
-                                {
-                                    canvas.update(cx, |canvas, cx| {
-                                        canvas.open_markdown_web_link(id, link, window, cx);
-                                    });
-                                }
-                            });
-                        },
-                    )
-                });
-                self.editor = Some((folder.clone(), id, pane));
-            }
-            FilesScreen::Image(snapshot) => {
-                self.files = None;
-                if self.editor.take().is_some() {
-                    self.editor_drafts.send_replace(None);
-                }
-                if let Some((current, pane)) = &self.image
-                    && current == folder
-                {
-                    pane.update(cx, |view, cx| {
-                        view.update_snapshot(Arc::clone(snapshot), cx)
-                    });
-                    return;
-                }
-                let pane = cx.new(|_| ImageViewer::new(Arc::clone(snapshot)));
-                self.image = Some((folder.clone(), pane));
-            }
-            FilesScreen::Pdf(snapshot) => {
-                self.files = None;
-                if self.editor.take().is_some() {
-                    self.editor_drafts.send_replace(None);
-                }
-                if self.pdf.as_ref().is_some_and(|(current, generation, _)| {
-                    current == folder && *generation == snapshot.generation
-                }) {
-                    return;
-                }
-                if let Some((_, _, pane)) = self.pdf.take() {
-                    pane.update(cx, |pane, _| pane.retire_demand());
-                }
-                let pane = cx.new(|_| {
-                    pdf_viewer::PdfViewer::new(
-                        folder.clone(),
-                        Arc::clone(snapshot),
-                        self.requests.clone(),
-                        self.canvas_demand.clone(),
-                    )
-                });
-                self.pdf = Some((folder.clone(), snapshot.generation, pane));
-            }
-            _ => {
-                self.files = None;
-                if self.editor.take().is_some() {
-                    self.editor_drafts.send_replace(None);
-                }
-            }
-        }
-    }
-
-    fn sync_mounted_files(&mut self, cx: &mut Context<Self>) {
-        let Some((_, canvas)) = &self.canvas else {
-            return;
-        };
-        let mounted = self.files_mount.as_ref().and_then(|mount| {
-            let files = self
-                .files
-                .as_ref()
-                .map(|(_, pane)| AnyView::from(pane.clone()));
-            let browsing = files.is_some();
-            let body = files
-                .or_else(|| {
-                    self.editor
-                        .as_ref()
-                        .map(|(_, _, pane)| AnyView::from(pane.clone()))
-                })
-                .or_else(|| {
-                    self.image
-                        .as_ref()
-                        .map(|(_, pane)| AnyView::from(pane.clone()))
-                })
-                .or_else(|| {
-                    self.pdf
-                        .as_ref()
-                        .map(|(_, _, pane)| AnyView::from(pane.clone()))
-                })?;
-            Some((mount.clone(), body, browsing))
-        });
-        canvas.update(cx, |canvas, cx| canvas.mount_files_view(mounted, cx));
     }
 
     /// Files' "Open on Canvas": one file is placed like a new panel, in the

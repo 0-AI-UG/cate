@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_ui::editor::EditorSnapshot;
+use crate::native_ui::files_session::FilesScreen;
 use cate_model::{Relation, RelationId};
 use tokio::time::{interval, timeout};
 
@@ -35,7 +36,7 @@ async fn connected_editor(opened: Option<&str>) {
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
         let (_presence, presence_input) = watch::channel(None);
-        let (draft_input, drafts) = watch::channel(None);
+        let (draft_input, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -117,35 +118,26 @@ async fn connected_editor(opened: Option<&str>) {
                 unreachable!()
             };
             let path = document.document.panels[&panel].editor_file_path();
-            requests.send(Request::MountCanvasFiles {
-                folder: folder.clone(),
-                epoch: epoch.clone(),
-                panel: panel.clone(),
-                path: path.clone(),
-            }).await.unwrap();
-            let mounted = wait_for_snapshot(&mut snapshots, "Canvas Editor attachment", |s| {
-                matches!(&s.screen, Screen::Workspace { document: Some(d), files, .. }
-                    if d.files_mount.as_ref().is_some_and(|mount| mount.panel == panel)
-                    && match files {
-                        FilesScreen::Editor(_, view) => !view.busy && view.draft_basis.is_some(),
-                        FilesScreen::Browse(_) => path.is_none(),
-                        _ => false,
-                    })
+            let shown = wait_for_snapshot(&mut snapshots, "Canvas Editor attachment", |s| {
+                match files_panel_test::panel_files(&s.screen, &panel) {
+                    Some(FilesScreen::Editor(_, view)) => !view.busy && view.draft_basis.is_some(),
+                    Some(FilesScreen::Browse(_)) => path.is_none(),
+                    _ => false,
+                }
             }).await;
-            let Screen::Workspace { document: Some(document), files, .. } = mounted.screen else {
-                unreachable!()
-            };
-            let mount = document.files_mount.clone().unwrap();
+            let files = files_panel_test::panel_files(&shown.screen, &panel).unwrap().clone();
             let edit = |editor, revision, view: &EditorSnapshot, text: &'static str| {
-                draft_input.send_replace(Some(EditorDraft {
-                    folder: folder.clone(),
-                    editor,
-                    input: EditorDraftInput {
-                        revision,
-                        basis: view.draft_basis.clone().unwrap(),
-                        text: Some(text.into()),
-                    },
-                }));
+                draft_input.send_modify(|drafts| {
+                    drafts.insert(editor, EditorDraft {
+                        folder: folder.clone(),
+                        editor,
+                        input: EditorDraftInput {
+                            revision,
+                            basis: view.draft_basis.clone().unwrap(),
+                            text: Some(text.into()),
+                        },
+                    });
+                });
             };
             let editor = if let FilesScreen::Editor(editor, view) = files {
                 assert_eq!(view.text.as_deref(), Some(opened.map_or("", |_| ORIGINAL)));
@@ -177,14 +169,15 @@ async fn connected_editor(opened: Option<&str>) {
                     if d.layout.as_ref().is_some_and(|layout| !layout.settling)
                         && d.document.relations.get(&id) == Some(&relation))
             }).await;
-            let Screen::Workspace { document: Some(document), files, .. } = connected.screen else {
+            let Screen::Workspace { document: Some(document), .. } = &connected.screen else {
                 unreachable!()
             };
+            let files = files_panel_test::panel_files(&connected.screen, &panel);
             let working = document.document.panels[&panel].editor_file_path();
             let (Some(editor), Some(FilePath::Utf8(working))) = (editor, working) else {
                 return Err(format!(
                     "the committed Context relation left the untitled panel without an editable .cate/tmp draft (showing Files: {})",
-                    matches!(files, FilesScreen::Browse(_)),
+                    matches!(files, Some(FilesScreen::Browse(_))),
                 ));
             };
             if let Some(name) = opened {
@@ -194,7 +187,7 @@ async fn connected_editor(opened: Option<&str>) {
             }
             let working = project.join(working);
             let act = |action| Request::CanvasFiles {
-                folder: folder.clone(), mount: mount.clone(),
+                folder: folder.clone(), panel: panel.clone(),
                 intent: FilesIntent::Editor(editor, action),
             };
             let mut autosaved = Vec::new();
@@ -280,16 +273,12 @@ async fn wait_for_editor(
     ready: impl Fn(&EditorSnapshot) -> bool,
 ) -> EditorSnapshot {
     let visible = wait_for_snapshot(snapshots, stage, |s| {
-        matches!(&s.screen, Screen::Workspace { files: FilesScreen::Editor(id, view), .. }
+        matches!(files_panel_test::shown_files(&s.screen), Some(FilesScreen::Editor(id, view))
             if *id == editor && ready(view))
     })
     .await;
-    let Screen::Workspace {
-        files: FilesScreen::Editor(_, view),
-        ..
-    } = visible.screen
-    else {
+    let Some(FilesScreen::Editor(_, view)) = files_panel_test::shown_files(&visible.screen) else {
         unreachable!()
     };
-    (*view).clone()
+    (**view).clone()
 }

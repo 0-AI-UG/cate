@@ -1,6 +1,7 @@
 use super::{EditorResult, EditorValue, capture, conflict, idle_client, visible_save};
 use crate::native_ui::editor_session::{EditorCommand, EditorSession, FilePath, wire};
 use cate_client::EditorCapture;
+use cate_desktop::FilesView;
 
 #[test]
 fn ordinary_file_in_the_workspace_temporary_folder_saves_in_place() {
@@ -22,7 +23,7 @@ fn ordinary_file_in_the_workspace_temporary_folder_saves_in_place() {
     editor.ready = true;
     editor.open = false;
     capture(&mut editor, head, text);
-    editor.publish_snapshot(&idle_client());
+    editor.publish_snapshot(&idle_client(), FilesView::new(1));
     assert_eq!(editor.snapshot().disk, Some(wire::DiskObservation::Present));
     assert!(editor.snapshot().save_source.is_some());
 
@@ -52,7 +53,7 @@ fn a_file_stays_loading_until_its_first_admitted_text_capture() {
     head.bytes = text.len().try_into().unwrap();
 
     editor.reconcile_attachment(attachment, true, false, None);
-    editor.publish_snapshot(&client);
+    editor.publish_snapshot(&client, FilesView::new(1));
     assert!(editor.snapshot().busy);
     assert!(editor.snapshot().text.is_none());
     let open = editor.open_command();
@@ -72,7 +73,7 @@ fn a_file_stays_loading_until_its_first_admitted_text_capture() {
     let capture = editor.open_command();
     assert!(matches!(&capture, EditorCommand::Capture(request) if request.buffer == head.buffer));
     editor.in_flight = true;
-    editor.publish_snapshot(&client);
+    editor.publish_snapshot(&client, FilesView::new(1));
     assert!(editor.snapshot().busy);
     assert!(editor.snapshot().text.is_none());
 
@@ -89,7 +90,7 @@ fn a_file_stays_loading_until_its_first_admitted_text_capture() {
             })),
         }),
     );
-    editor.publish_snapshot(&client);
+    editor.publish_snapshot(&client, FilesView::new(1));
     assert!(!editor.snapshot().busy);
     assert_eq!(editor.snapshot().text.as_deref(), Some(text));
     assert!(editor.snapshot().draft_basis.is_some());
@@ -109,7 +110,7 @@ fn editor_save_reports_storage_failure_without_reporting_a_conflict_as_failure()
         let text = "editor draft remains visible\n";
         capture(&mut editor, head, text);
         let client = idle_client();
-        editor.publish_snapshot(&client);
+        editor.publish_snapshot(&client, FilesView::new(1));
         let revision = editor.snapshot().edited_through;
         editor.act(visible_save(&editor, revision, text));
         let command = editor.take_save().expect("prepare the current draft save");
@@ -121,7 +122,7 @@ fn editor_save_reports_storage_failure_without_reporting_a_conflict_as_failure()
                 message: message.into(),
             })),
         });
-        editor.publish_snapshot(&client);
+        editor.publish_snapshot(&client, FilesView::new(1));
         assert_eq!(editor.snapshot().text.as_deref(), Some(text));
         editor.snapshot().error.clone()
     };
@@ -149,7 +150,7 @@ fn retrying_a_failed_save_preserves_the_shared_draft_and_its_revision() {
     let text = "the unsaved shared text";
     let mut client = idle_client();
     capture(&mut editor, head.clone(), text);
-    editor.publish_snapshot(&client);
+    editor.publish_snapshot(&client, FilesView::new(1));
     let revision = editor.snapshot().edited_through;
     editor.act(visible_save(&editor, revision, text));
     let Some(EditorCommand::PrepareSave(first)) = editor.take_save() else {
@@ -163,11 +164,11 @@ fn retrying_a_failed_save_preserves_the_shared_draft_and_its_revision() {
         })),
     });
     assert!(matches!(
-        editor.next_action(&mut client),
+        editor.next_action(&mut client, FilesView::new(1)),
         Some(EditorCommand::Capture(request)) if request.buffer == first.buffer
     ));
     capture(&mut editor, head, text);
-    editor.publish_snapshot(&client);
+    editor.publish_snapshot(&client, FilesView::new(1));
     assert_eq!(editor.snapshot().error.as_deref(), Some("disk full"));
     assert_eq!(editor.snapshot().text.as_deref(), Some(text));
     assert!(editor.snapshot().dirty);
@@ -195,12 +196,12 @@ fn an_unacknowledged_editor_draft_blocks_leaving_without_replacing_the_view() {
     let text = "Retained local notes\n";
     let client = idle_client();
     capture(&mut editor, head, "baseline\n");
-    editor.publish_snapshot(&client);
+    editor.publish_snapshot(&client, FilesView::new(1));
     let path = editor.path.clone();
     let attachment = editor.attachment;
     let buffer = editor.buffer;
     draft(&mut editor, 1, text);
-    editor.publish_snapshot(&client);
+    editor.publish_snapshot(&client, FilesView::new(1));
 
     assert!(!editor.can_leave());
     assert_eq!(editor.path, path);

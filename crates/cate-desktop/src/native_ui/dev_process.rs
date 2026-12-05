@@ -2,7 +2,7 @@ use super::{
     WorkspacesView,
     files_session::FilesScreen,
     shell::SettingsPage,
-    worker::{EditorDraft, Request, Screen, Snapshot},
+    worker::{EditorDrafts, Request, Screen, Snapshot},
 };
 use gpui_kit::{App, Context, Window};
 use std::{
@@ -32,7 +32,7 @@ pub(super) fn attach(
     cx: &mut App,
     workspace: PathBuf,
     mut snapshots: watch::Receiver<Snapshot>,
-    drafts: watch::Receiver<Option<EditorDraft>>,
+    drafts: watch::Receiver<EditorDrafts>,
     requests: mpsc::Sender<Request>,
 ) -> io::Result<()> {
     if super::settings::development_flag("CATE_DESKTOP_DEV_TRUST") {
@@ -64,7 +64,7 @@ pub(super) fn attach(
     cx.spawn(async move |cx| {
         while let Some(command) = incoming.recv().await {
             if matches!(command, Control::Restart) {
-                let blocked = restart_blocked(&state.borrow().screen, drafts.borrow().as_ref());
+                let blocked = restart_blocked(&state.borrow().screen, &drafts.borrow());
                 let mut output = io::stdout().lock();
                 let reply = if blocked { b"B" } else { b"R" };
                 if let Err(error) = output.write_all(reply).and_then(|()| output.flush()) {
@@ -266,23 +266,20 @@ pub(super) fn show(
     .detach();
 }
 
-fn restart_blocked(screen: &Screen, draft: Option<&EditorDraft>) -> bool {
+fn restart_blocked(screen: &Screen, drafts: &EditorDrafts) -> bool {
     match screen {
         Screen::Starting | Screen::Opening | Screen::OpeningRuntimeUpdate { .. } => true,
-        Screen::Workspace {
-            folder,
-            files: FilesScreen::Editor(id, editor),
-            ..
-        } => {
+        Screen::Workspace { folder, files, .. } => files.values().any(|files| {
+            let FilesScreen::Editor(id, editor) = files else {
+                return false;
+            };
             editor.dirty
                 || editor.busy
                 || editor.save_needs_reconcile
-                || draft.is_some_and(|draft| {
-                    &draft.folder == folder
-                        && draft.editor == *id
-                        && draft.input.revision > editor.edited_through
+                || drafts.get(id).is_some_and(|draft| {
+                    &draft.folder == folder && draft.input.revision > editor.edited_through
                 })
-        }
+        }),
         _ => false,
     }
 }

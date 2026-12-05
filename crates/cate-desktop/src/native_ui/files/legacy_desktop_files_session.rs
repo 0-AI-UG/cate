@@ -20,18 +20,21 @@ fn clearing_search_returns_to_the_same_directory_and_retires_its_result() {
     let mut searches = WorkspaceSearchConnection::default();
     searches.attach().unwrap();
     let id = searches
-        .search(Search {
-            query: "file".into(),
-            mode: SearchMode::Path,
-            case_sensitive: true,
-            max_matches: 8,
-            scope: None,
-            excludes: Vec::new(),
-            respect_ignore: true,
-            is_regex: false,
-            whole_word: false,
-            includes: Vec::new(),
-        })
+        .search(
+            &mut cate_client::WorkspaceSearchIds::default(),
+            Search {
+                query: "file".into(),
+                mode: SearchMode::Path,
+                case_sensitive: true,
+                max_matches: 8,
+                scope: None,
+                excludes: Vec::new(),
+                respect_ignore: true,
+                is_regex: false,
+                whole_word: false,
+                includes: Vec::new(),
+            },
+        )
         .unwrap();
     let mut search = FilesSearchSnapshot::new(SearchMode::Path, Some(id), None);
     search.matches.push(SearchMatch {
@@ -53,7 +56,7 @@ fn clearing_search_returns_to_the_same_directory_and_retires_its_result() {
             search: Some(search),
             ..Default::default()
         })),
-        ..Default::default()
+        ..FilesSession::new(FilesView::new(1))
     };
     let mut generation = 0;
     files.browse_action(&mut client, FilesAction::CancelSearch, &mut generation);

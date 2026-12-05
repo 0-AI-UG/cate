@@ -1,4 +1,5 @@
 use super::{lifecycle_test::fixture_device, *};
+use crate::native_ui::files_session::FilesScreen;
 use crate::native_ui::{
     file_export::FileExports,
     repository::{
@@ -217,7 +218,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
             let mut device = fixture_device(fixture.root(), data_root.clone()).await;
             let (requests, incoming) = mpsc::channel(8);
             let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-            let (draft_input, drafts) = watch::channel(None);
+            let (draft_input, drafts) = watch::channel(EditorDrafts::new());
             let (updates, mut snapshots) = watch::channel(Snapshot::starting());
             let (shutdown, closing) = watch::channel(false);
             let mut owner = Owner {
@@ -258,16 +259,15 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 snapshots.wait_for(|snapshot| matches!(
                 &snapshot.screen, Screen::Workspace { folder: opened, .. } if opened == &folder
             )).await.unwrap();
-                let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
+                let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
 
                 let path = FilePath::Utf8("tracked.txt".into());
                 let (page, listed, unrelated) = {
-                    let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                        Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                    let shown = snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(files))
                             if !files.listing_pending && files.page.as_ref().is_some_and(|page|
                                 page.entries.iter().any(|entry| entry.name == FilePath::UnixBytes(b"tracked.txt".to_vec())))
                     )).await.unwrap();
-                    let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else {
+                    let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
                         unreachable!();
                     };
                     let page = files.page.as_ref().unwrap();
@@ -282,7 +282,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 for (observed, listed) in [(Arc::new((*page).clone()), unrelated), (page, listed)] {
                     requests.send(Request::CanvasFiles {
                         folder: folder.clone(),
-                        mount: mount.clone(),
+                        panel: files_panel.clone(),
                         intent: FilesIntent::Action(FilesAction::ReviewFile { page: observed, path: listed }),
                     }).await.unwrap();
                 }
@@ -295,8 +295,11 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                         .await
                         .unwrap();
                 };
-                snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                    Screen::Workspace { files: FilesScreen::Closed, repository: RepositoryScreen::Open(view), .. }
+                // Review opens on the file; the Files panel keeps its tree.
+                snapshots.wait_for(|snapshot| matches!(
+                    files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(_))
+                ) && matches!(&snapshot.screen,
+                    Screen::Workspace { repository: RepositoryScreen::Open(view), .. }
                         if view.selected.as_ref() == Some(&path) && view.expanded.len() == 1
                             && matches!(view.expanded.get(&path), Some(ExpandedRepositoryFile::Combined(diff))
                                 if diff.staged.is_none()
@@ -327,7 +330,10 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 send(RepositoryAction::OpenWorkingFile(stale_open)).await;
                 send(RepositoryAction::Compare(Comparison::Working)).await;
                 wait_inventory(&mut snapshots, Comparison::Working, &path, true).await;
-                assert!(matches!(&snapshots.borrow().screen, Screen::Workspace { files: FilesScreen::Closed, .. }));
+                assert!(matches!(
+                    files_panel_test::shown_files(&snapshots.borrow().screen),
+                    Some(FilesScreen::Browse(_))
+                ));
                 send(RepositoryAction::Select(path.clone())).await;
                 let stage = ready_plan(&mut snapshots, IndexEdit::Stage, None).await;
                 send(RepositoryAction::ApplyIndexEdit(stage)).await;
@@ -492,39 +498,40 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 };
                 let asked = files_panel_test::asked_file(&snapshots.borrow(), &folder);
                 send(RepositoryAction::OpenWorkingFile(linked_open)).await;
-                let linked_mount = files_panel_test::open_asked_file(&requests, &mut snapshots, &folder, asked).await;
+                let linked_panel = files_panel_test::open_asked_file(&requests, &mut snapshots, &folder, asked).await;
                 let (editor_id, basis) = {
                     let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                        Screen::Workspace { files: FilesScreen::Editor(_, editor), repository: RepositoryScreen::Closed, .. }
+                        Screen::Workspace { repository: RepositoryScreen::Closed, .. }
+                    ) && matches!(files_panel_test::panel_files(&snapshot.screen, &linked_panel), Some(FilesScreen::Editor(_, editor))
                             if editor.text.as_deref() == Some(linked_working) && editor.draft_basis.is_some() && !editor.busy
                     )).await.unwrap();
-                    let Screen::Workspace { files: FilesScreen::Editor(id, editor), .. } = &shown.screen else {
+                    let Some(FilesScreen::Editor(id, editor)) = files_panel_test::panel_files(&shown.screen, &linked_panel) else {
                         unreachable!();
                     };
                     (*id, editor.draft_basis.clone().unwrap())
                 };
-                draft_input.send_replace(Some(EditorDraft {
-                    folder: folder.clone(),
-                    editor: editor_id,
-                    input: EditorDraftInput { revision: 1, basis, text: Some(linked_edited.into()) },
-                }));
+                draft_input.send_modify(|drafts| {
+                    drafts.insert(editor_id, EditorDraft {
+                        folder: folder.clone(),
+                        editor: editor_id,
+                        input: EditorDraftInput { revision: 1, basis, text: Some(linked_edited.into()) },
+                    });
+                });
                 let save = {
-                    let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                        Screen::Workspace { files: FilesScreen::Editor(id, editor), .. }
+                    let shown = snapshots.wait_for(|snapshot| matches!(files_panel_test::panel_files(&snapshot.screen, &linked_panel), Some(FilesScreen::Editor(id, editor))
                             if *id == editor_id && editor.text.as_deref() == Some(linked_edited)
                                 && editor.dirty && editor.save_source.is_some() && !editor.busy
                     )).await.unwrap();
-                    let Screen::Workspace { files: FilesScreen::Editor(_, editor), .. } = &shown.screen else {
+                    let Some(FilesScreen::Editor(_, editor)) = files_panel_test::panel_files(&shown.screen, &linked_panel) else {
                         unreachable!();
                     };
                     editor.observe_save(1, Arc::from(linked_edited)).unwrap()
                 };
                 requests.send(Request::CanvasFiles {
-                    folder: folder.clone(), mount: linked_mount,
+                    folder: folder.clone(), panel: linked_panel.clone(),
                     intent: FilesIntent::Editor(editor_id, EditorAction::Save(save)),
                 }).await.unwrap();
-                snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                    Screen::Workspace { files: FilesScreen::Editor(id, editor), .. }
+                snapshots.wait_for(|snapshot| matches!(files_panel_test::panel_files(&snapshot.screen, &linked_panel), Some(FilesScreen::Editor(id, editor))
                         if *id == editor_id && !editor.dirty && !editor.busy
                 )).await.unwrap();
                 assert_eq!(fs::read(linked_file).unwrap(), linked_edited.as_bytes());
@@ -571,11 +578,13 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                     };
                     let asked = files_panel_test::asked_file(&snapshots.borrow(), &folder);
                     send(RepositoryAction::OpenWorkingFile(open)).await;
-                    files_panel_test::open_asked_file(&requests, &mut snapshots, &folder, asked).await;
+                    let target_panel =
+                        files_panel_test::open_asked_file(&requests, &mut snapshots, &folder, asked).await;
                     if target == &image_path {
                         let expected = [230, 120, 12, 255].repeat(2);
                         snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                            Screen::Workspace { files: FilesScreen::Image(image), repository: RepositoryScreen::Closed, .. }
+                            Screen::Workspace { repository: RepositoryScreen::Closed, .. }
+                        ) && matches!(files_panel_test::panel_files(&snapshot.screen, &target_panel), Some(FilesScreen::Image(image))
                                 if image.raster().is_some_and(|raster| raster.as_bytes(0) == Some(expected.as_slice()))
                         )).await.unwrap();
                     } else {
@@ -689,14 +698,15 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 };
                 let asked = files_panel_test::asked_file(&snapshots.borrow(), &folder);
                 send(RepositoryAction::OpenWorkingFile(open)).await;
-                files_panel_test::open_asked_file(&requests, &mut snapshots, &folder, asked).await;
+                let working_panel =
+                    files_panel_test::open_asked_file(&requests, &mut snapshots, &folder, asked).await;
                 snapshots.wait_for(|snapshot| matches!(
                     &snapshot.screen,
-                    Screen::Workspace {
-                        files: FilesScreen::Editor(_, editor),
-                        repository: RepositoryScreen::Closed,
-                        ..
-                    } if editor.title == "tracked.txt" && editor.text.as_deref() == Some(working)
+                    Screen::Workspace { repository: RepositoryScreen::Closed, .. }
+                ) && matches!(
+                    files_panel_test::panel_files(&snapshot.screen, &working_panel),
+                    Some(FilesScreen::Editor(_, editor))
+                        if editor.title == "tracked.txt" && editor.text.as_deref() == Some(working)
                 )).await.unwrap();
                 assert_eq!(git(&project, &["show", ":tracked.txt"]), b"committed\n");
                 assert_eq!(fs::read(&tracked).unwrap(), working.as_bytes());
@@ -745,42 +755,43 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                     *request
                 };
                 requests.send(Request::AnswerTrust { request: trust, trusted: true }).await.unwrap();
-                let external_mount =
+                let external_panel =
                     files_panel_test::open_asked_file(&requests, &mut snapshots, &destination, None).await;
                 let (external_editor, basis) = {
                     let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                        Screen::Workspace { folder, files: FilesScreen::Editor(_, editor), repository: RepositoryScreen::Closed, .. }
-                            if folder == &destination && editor.text.as_deref() == Some(external_text)
+                        Screen::Workspace { folder, repository: RepositoryScreen::Closed, .. } if folder == &destination
+                    ) && matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(_, editor))
+                            if editor.text.as_deref() == Some(external_text)
                                 && editor.draft_basis.is_some() && !editor.busy
                     )).await.unwrap();
-                    let Screen::Workspace { files: FilesScreen::Editor(id, editor), .. } = &shown.screen else {
+                    let Some(FilesScreen::Editor(id, editor)) = files_panel_test::shown_files(&shown.screen) else {
                         unreachable!();
                     };
                     (*id, editor.draft_basis.clone().unwrap())
                 };
                 assert_eq!(fs::read(external.join("tracked.txt")).unwrap(), external_text.as_bytes());
                 let saved = "saved by the destination workspace\n";
-                draft_input.send_replace(Some(EditorDraft {
-                    folder: destination.clone(), editor: external_editor,
-                    input: EditorDraftInput { revision: 1, basis, text: Some(saved.into()) },
-                }));
+                draft_input.send_modify(|drafts| {
+                    drafts.insert(external_editor, EditorDraft {
+                        folder: destination.clone(), editor: external_editor,
+                        input: EditorDraftInput { revision: 1, basis, text: Some(saved.into()) },
+                    });
+                });
                 let save = {
-                    let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                        Screen::Workspace { files: FilesScreen::Editor(id, editor), .. }
+                    let shown = snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(id, editor))
                             if *id == external_editor && editor.text.as_deref() == Some(saved)
                                 && editor.dirty && editor.save_source.is_some() && !editor.busy
                     )).await.unwrap();
-                    let Screen::Workspace { files: FilesScreen::Editor(_, editor), .. } = &shown.screen else {
+                    let Some(FilesScreen::Editor(_, editor)) = files_panel_test::shown_files(&shown.screen) else {
                         unreachable!();
                     };
                     editor.observe_save(1, Arc::from(saved)).unwrap()
                 };
                 requests.send(Request::CanvasFiles {
-                    folder: destination.clone(), mount: external_mount,
+                    folder: destination.clone(), panel: external_panel,
                     intent: FilesIntent::Editor(external_editor, EditorAction::Save(save)),
                 }).await.unwrap();
-                snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                    Screen::Workspace { files: FilesScreen::Editor(id, editor), .. }
+                snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(id, editor))
                         if *id == external_editor && !editor.dirty && !editor.busy
                 )).await.unwrap();
                 assert_eq!(fs::read(external.join("tracked.txt")).unwrap(), saved.as_bytes());

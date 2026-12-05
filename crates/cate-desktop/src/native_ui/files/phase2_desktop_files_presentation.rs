@@ -161,7 +161,7 @@ async fn closing_one_files_session_cancels_only_its_search_and_forgets_its_resul
     assert!(first.close(&mut first_client));
     assert!(matches!(first.screen(), FilesScreen::Closed));
     let cancelled = first_client
-        .take_workspace_search_update()
+        .take_workspace_search_update(first.view())
         .expect("closing Files should cancel its pending request");
     assert_eq!(cancelled.search, first_id);
     assert!(matches!(

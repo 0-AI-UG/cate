@@ -6,11 +6,7 @@
 //! uses the same side-by-side placement from the centre of the view.
 
 use super::{CanvasDocument, WorkspaceCanvas};
-use crate::native_ui::{
-    file_drop::{DEFAULT_DROP_PARENT, MAX_DROP_FILES},
-    files::FilesAction,
-    worker::{FilesIntent, Request},
-};
+use crate::native_ui::{file_drop::MAX_DROP_FILES, worker::Request};
 use cate_model::{
     EDITOR_DEFINITION, FilePath, PanelSize, Point, Rect, WorktreeId, canvas::nudge_to_free,
 };
@@ -72,15 +68,11 @@ impl WorkspaceCanvas {
         let (opened, confirmed) = tokio::sync::oneshot::channel();
         if self
             .requests
-            .try_send(Request::Files {
+            .try_send(Request::ImportCanvasDrop {
                 folder: self.folder.clone(),
-                intent: FilesIntent::Action(FilesAction::ImportDropped {
-                    parent: FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
-                    page: None,
-                    canvas: Some(canvas),
-                    paths: paths.iter().take(MAX_DROP_FILES + 1).cloned().collect(),
-                    opened: Some(opened),
-                }),
+                canvas,
+                paths: paths.iter().take(MAX_DROP_FILES + 1).cloned().collect(),
+                opened,
             })
             .is_err()
         {

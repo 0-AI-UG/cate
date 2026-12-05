@@ -5,7 +5,7 @@
 //! its own document recovery slot and operation-client identity.
 
 use super::{
-    BrowserUpdate, CanvasDemand, EditorDraft, Owner, PresenceInput, Request, Screen, Snapshot,
+    BrowserUpdate, CanvasDemand, EditorDrafts, Owner, PresenceInput, Request, Screen, Snapshot,
     settings,
 };
 use crate::native_ui::file_export::FileExports;
@@ -29,7 +29,7 @@ pub(in crate::native_ui) struct WindowPorts {
     pub canvas_demand: watch::Sender<CanvasDemand>,
     pub browser_updates: mpsc::Receiver<BrowserUpdate>,
     pub presence: watch::Sender<Option<PresenceInput>>,
-    pub editor_drafts: watch::Sender<Option<EditorDraft>>,
+    pub editor_drafts: watch::Sender<EditorDrafts>,
 }
 
 /// The driver's ends of one main window's channels.
@@ -37,7 +37,7 @@ pub(super) struct DriverPorts {
     incoming: mpsc::Receiver<Request>,
     demanded_canvas: watch::Receiver<CanvasDemand>,
     presence_input: watch::Receiver<Option<PresenceInput>>,
-    drafts: watch::Receiver<Option<EditorDraft>>,
+    drafts: watch::Receiver<EditorDrafts>,
     updates: watch::Sender<Snapshot>,
     frames: mpsc::Sender<BrowserUpdate>,
 }
@@ -47,7 +47,7 @@ pub(super) fn window_channels() -> (WindowPorts, DriverPorts) {
     let (canvas_demand, demanded_canvas) = watch::channel(CanvasDemand::default());
     let (frames, browser_updates) = mpsc::channel(1);
     let (presence, presence_input) = watch::channel(None);
-    let (editor_drafts, drafts) = watch::channel(None);
+    let (editor_drafts, drafts) = watch::channel(EditorDrafts::new());
     let (updates, snapshots) = watch::channel(Snapshot::starting());
     (
         WindowPorts {

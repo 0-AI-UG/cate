@@ -259,7 +259,7 @@ async fn warm_switches_of_two_mixed_workspaces_preserve_all_sixteen_native_ptys(
         }).await.unwrap();
         let (requests, incoming) = mpsc::channel(8);
         let (canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {

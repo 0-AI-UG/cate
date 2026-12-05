@@ -19,7 +19,7 @@ async fn desktop_skills_pages_and_filters_the_offline_catalog_through_the_worksp
         let mut device = lifecycle_test::fixture_device_with_skills(&root, root.join("d")).await;
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {

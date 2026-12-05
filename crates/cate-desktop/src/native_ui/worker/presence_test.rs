@@ -26,7 +26,7 @@ async fn workspace_presence_shares_exact_focus_and_retires_old_attachments() {
             let (requests, incoming) = mpsc::channel(8);
             let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
             let (presence, presence_input) = watch::channel(None);
-            let (_drafts, drafts) = watch::channel(None);
+            let (_drafts, drafts) = watch::channel(EditorDrafts::new());
             let (updates, mut snapshots) = watch::channel(Snapshot::starting());
             let (shutdown, closing) = watch::channel(false);
             let mut owner = Owner {

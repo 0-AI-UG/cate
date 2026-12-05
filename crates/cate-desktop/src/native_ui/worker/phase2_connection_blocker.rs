@@ -60,7 +60,7 @@ async fn disconnected_workspace(exhaust: bool) -> bool {
     .unwrap();
     let (requests, incoming) = mpsc::channel(8);
     let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-    let (_drafts, drafts) = watch::channel(None);
+    let (_drafts, drafts) = watch::channel(EditorDrafts::new());
     let (updates, mut snapshots) = watch::channel(Snapshot::starting());
     let (shutdown, closing) = watch::channel(false);
     let mut owner = Owner {
@@ -275,7 +275,7 @@ async fn the_workspace_worker_starts_the_exact_runtime_published_on_its_stopped_
         let mut device = fixture_device(fixture.root(), data).await;
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {

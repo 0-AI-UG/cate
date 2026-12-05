@@ -162,9 +162,6 @@ impl WorkspaceCanvas {
         if definition.kind == PanelKind::Terminal {
             self.focus_when_opened(panel.clone());
         }
-        if definition.kind == PanelKind::Editor {
-            self.browse_files_when_opened(panel);
-        }
     }
 
     /// A choice key typed while the picker is open picks that type.

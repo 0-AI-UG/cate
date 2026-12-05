@@ -13,7 +13,7 @@ use cate_client::{
     EditorWatchUpdate, FileAttachment, FileConnectionIssue, FileReadFailure, FileReadId,
     FileReadResult,
 };
-use cate_desktop::LocalReconnectSession;
+use cate_desktop::{FilesView, LocalReconnectSession};
 use cate_model::{TextBufferId, TextEdit, TextVersion, text_splice};
 use cate_protocol::{
     RpcErrorCode,
@@ -284,7 +284,8 @@ impl EditorSession {
         }
     }
 
-    fn has_pending_work(&self) -> bool {
+    /// An action is in flight or still to be confirmed.
+    pub fn has_pending_work(&self) -> bool {
         self.oversized_draft
             || self.desired.is_some()
             || self.prepared.is_some()
@@ -520,6 +521,7 @@ impl EditorSession {
     pub fn reconcile(
         &mut self,
         client: &mut LocalReconnectSession,
+        view: FilesView,
         ready: bool,
         resumed: bool,
     ) -> bool {
@@ -527,27 +529,27 @@ impl EditorSession {
             return false;
         }
         let attachment = client.session().files().attachment();
-        if self.reconcile_attachment(attachment, ready, resumed, client.take_editor_result()) {
+        if self.reconcile_attachment(attachment, ready, resumed, client.take_editor_result(view)) {
             return true;
         }
         if !self.buffer_retired
-            && let Some(update) = client.take_editor_update()
+            && let Some(update) = client.take_editor_update(view)
         {
             self.observe_watch(update);
         }
         if self.buffer_retired {
-            client.stop_editor_watch();
+            client.stop_editor_watch(view);
             return false;
         }
         self.reconcile_overwrite(client);
         if self.ready && !self.in_flight {
-            self.drive(client);
+            self.drive(client, view);
         }
-        self.publish_snapshot(client);
+        self.publish_snapshot(client, view);
         false
     }
 
-    fn publish_snapshot(&mut self, client: &LocalReconnectSession) {
+    fn publish_snapshot(&mut self, client: &LocalReconnectSession, view: FilesView) {
         let head = self.head.as_ref();
         let read_only = !self.ready
             || self.buffer_read_only
@@ -557,7 +559,9 @@ impl EditorSession {
         let busy = self.in_flight || self.retry.is_some() || (self.open && self.ready);
         let save_needs_reconcile = head.is_some_and(|head| head.pending_save.is_some());
         let save_reconciliation = self.observed_reconciliation(self.attachment);
-        let history = head.map_or_else(Default::default, |head| client.editor_history(head.buffer));
+        let history = head.map_or_else(Default::default, |head| {
+            client.editor_history(view, head.buffer)
+        });
         let save_source = (!busy).then(|| self.save_source()).flatten();
         let pending_save_source = busy.then(|| self.pending_save_source()).flatten();
         let copy_source = (!busy).then(|| self.copy_source()).flatten();
@@ -889,7 +893,7 @@ impl EditorSession {
         }
     }
 
-    fn drive(&mut self, client: &mut LocalReconnectSession) {
+    fn drive(&mut self, client: &mut LocalReconnectSession, view: FilesView) {
         if self
             .retry_deadline()
             .is_some_and(|deadline| Instant::now() < deadline)
@@ -906,24 +910,27 @@ impl EditorSession {
         } else {
             self.take_history()
                 .or_else(|| self.take_reconciliation(attachment))
-                .or_else(|| self.next_action(client).map(EditorRequest::Command))
+                .or_else(|| self.next_action(client, view).map(EditorRequest::Command))
         };
         if let Some(request) = request {
             let edit = matches!(request, EditorRequest::Command(EditorCommand::Edit(_)));
             let result = match request {
-                EditorRequest::Command(command) => client.submit_editor(command),
+                EditorRequest::Command(command) => client.submit_editor(view, command),
                 EditorRequest::History(direction, head) => {
-                    let result = client.submit_editor_history(&head, direction);
+                    let result = client.submit_editor_history(view, &head, direction);
                     if result.is_ok() {
                         self.sent_history = Some((direction, head));
                     }
                     result
                 }
                 EditorRequest::ReconcileSave(observed) => {
-                    let result = client.submit_editor(EditorCommand::ReconcileSave(wire::Save {
-                        buffer: observed.buffer,
-                        operation: observed.operation,
-                    }));
+                    let result = client.submit_editor(
+                        view,
+                        EditorCommand::ReconcileSave(wire::Save {
+                            buffer: observed.buffer,
+                            operation: observed.operation,
+                        }),
+                    );
                     if result.is_ok() {
                         self.sent_reconciliation = Some(observed);
                     }
@@ -1085,7 +1092,11 @@ impl EditorSession {
         Some(request)
     }
 
-    fn next_action(&mut self, client: &mut LocalReconnectSession) -> Option<EditorCommand> {
+    fn next_action(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        view: FilesView,
+    ) -> Option<EditorCommand> {
         let head = self.head.as_ref()?;
         if std::mem::take(&mut self.capture) {
             return Some(EditorCommand::Capture(wire::Buffer {
@@ -1093,7 +1104,9 @@ impl EditorSession {
             }));
         }
         if !self.watch {
-            self.watch = client.watch_editor(head.buffer, Some(head.clone())).is_ok();
+            self.watch = client
+                .watch_editor(view, head.buffer, Some(head.clone()))
+                .is_ok();
         }
         if head.read_only {
             return None;
@@ -1625,7 +1638,7 @@ mod tests {
         head.dirty = false;
         let preview = "caf\u{fffd}\n";
         capture(&mut editor, head.clone(), preview);
-        editor.reconcile(&mut idle_client(), true, false);
+        editor.reconcile(&mut idle_client(), FilesView::new(1), true, false);
         assert_eq!(editor.snapshot().text.as_deref(), Some(preview));
         assert!(editor.snapshot().read_only);
         assert!(!editor.snapshot().dirty);
@@ -1723,8 +1736,8 @@ mod tests {
         capture(&mut editor, head.clone(), "local draft");
 
         let mut client = idle_client();
-        editor.reconcile(&mut client, false, false);
-        editor.reconcile(&mut client, true, true);
+        editor.reconcile(&mut client, FilesView::new(1), false, false);
+        editor.reconcile(&mut client, FilesView::new(1), true, true);
         assert!(editor.head.is_none());
         assert!(matches!(
             editor.open_command(),
@@ -1733,7 +1746,7 @@ mod tests {
 
         head.disk_observation = wire::DiskObservation::Missing;
         capture(&mut editor, head.clone(), "local draft");
-        editor.reconcile(&mut client, true, false);
+        editor.reconcile(&mut client, FilesView::new(1), true, false);
         let snapshot = editor.snapshot();
         assert_eq!(snapshot.text.as_deref(), Some("local draft"));
         assert_eq!(snapshot.disk, Some(wire::DiskObservation::Missing));
@@ -1764,7 +1777,7 @@ mod tests {
 
         draft(&mut left, 1, "base left");
         let mut client = idle_client();
-        let edit = left.next_action(&mut client).unwrap();
+        let edit = left.next_action(&mut client, FilesView::new(1)).unwrap();
         assert!(matches!(&edit, EditorCommand::Edit(edit) if edit.edit.expected == head.version));
         head.version.heads = vec![[6; 32]];
         head.bytes = 9;
@@ -1777,7 +1790,7 @@ mod tests {
 
         assert!(right.competing_draft);
         assert_eq!(right.desired.as_deref(), Some("base right"));
-        assert!(right.next_action(&mut client).is_none());
+        assert!(right.next_action(&mut client, FilesView::new(1)).is_none());
         assert_eq!(right.synced.as_deref(), Some("base left"));
         assert_eq!(left.synced.as_deref(), Some("base left"));
         assert!(left.desired.is_none());
@@ -1794,7 +1807,7 @@ mod tests {
             choice: ConflictChoice::Reload,
         });
         assert!(right.resolve.is_some());
-        assert!(right.next_action(&mut client).is_none());
+        assert!(right.next_action(&mut client, FilesView::new(1)).is_none());
         assert!(!right.competing_draft);
         assert!(right.desired.is_none());
         assert_eq!(right.head.as_ref(), left.head.as_ref());
@@ -1813,11 +1826,11 @@ mod tests {
         editor.observe_watch(EditorWatchUpdate::Head(Box::new(head.clone())));
         let mut client = idle_client();
         assert!(matches!(
-            editor.next_action(&mut client),
+            editor.next_action(&mut client, FilesView::new(1)),
             Some(EditorCommand::Capture(_))
         ));
         capture(&mut editor, head.clone(), "peer draft");
-        assert!(editor.next_action(&mut client).is_none());
+        assert!(editor.next_action(&mut client, FilesView::new(1)).is_none());
 
         let save = visible_save(&editor, 1, "same pending text");
         draft(&mut editor, 1, "same pending text");
@@ -1825,7 +1838,7 @@ mod tests {
         head.version.heads = vec![[7; 32]];
         capture(&mut editor, head.clone(), "same pending text");
         assert!(editor.desired.is_none());
-        assert!(editor.next_action(&mut client).is_none());
+        assert!(editor.next_action(&mut client, FilesView::new(1)).is_none());
 
         let mut files = cate_client::FileConnection::default();
         files.attach().unwrap();
@@ -1852,10 +1865,10 @@ mod tests {
 
         let mut client = idle_client();
         let attachment = editor.attachment;
-        let edit = editor.next_action(&mut client).unwrap();
+        let edit = editor.next_action(&mut client, FilesView::new(1)).unwrap();
         assert!(matches!(edit, EditorCommand::Edit(_)));
         editor.in_flight = true;
-        editor.publish_snapshot(&client);
+        editor.publish_snapshot(&client, FilesView::new(1));
         assert!(
             editor
                 .snapshot()
@@ -1864,7 +1877,7 @@ mod tests {
         );
 
         editor.edit_in_flight = true;
-        editor.publish_snapshot(&client);
+        editor.publish_snapshot(&client, FilesView::new(1));
 
         let snapshot = editor.snapshot();
         assert!(snapshot.busy);
@@ -1888,7 +1901,7 @@ mod tests {
             }),
         );
         assert!(matches!(
-            editor.next_action(&mut client),
+            editor.next_action(&mut client, FilesView::new(1)),
             Some(EditorCommand::PrepareSave(save))
                 if save.expected == head.version && save.baseline == head.baseline
         ));
@@ -1906,7 +1919,7 @@ mod tests {
             draft(&mut editor, 1, "base one");
             editor.act(save);
             let mut client = idle_client();
-            let edit = editor.next_action(&mut client).unwrap();
+            let edit = editor.next_action(&mut client, FilesView::new(1)).unwrap();
             assert!(matches!(edit, EditorCommand::Edit(_)));
             head.version.heads = vec![[6; 32]];
             editor.receive(EditorResult {
@@ -1916,7 +1929,7 @@ mod tests {
 
             if type_again {
                 draft(&mut editor, 2, "base one two");
-                let edit = editor.next_action(&mut client).unwrap();
+                let edit = editor.next_action(&mut client, FilesView::new(1)).unwrap();
                 assert!(matches!(edit, EditorCommand::Edit(_)));
                 head.version.heads = vec![[7; 32]];
                 editor.receive(EditorResult {
@@ -1924,9 +1937,11 @@ mod tests {
                     outcome: Ok(EditorValue::Head(head)),
                 });
                 assert_eq!(editor.synced.as_deref(), Some("base one two"));
-                assert!(editor.next_action(&mut client).is_none());
+                assert!(editor.next_action(&mut client, FilesView::new(1)).is_none());
             } else {
-                let Some(EditorCommand::PrepareSave(save)) = editor.next_action(&mut client) else {
+                let Some(EditorCommand::PrepareSave(save)) =
+                    editor.next_action(&mut client, FilesView::new(1))
+                else {
                     panic!("Save did not prepare after the clicked draft was acknowledged");
                 };
                 assert_eq!(save.expected, head.version);
@@ -1963,7 +1978,7 @@ mod tests {
         };
         let mut client = idle_client();
         editor.act(edit(1, "base one"));
-        let first = editor.next_action(&mut client).unwrap();
+        let first = editor.next_action(&mut client, FilesView::new(1)).unwrap();
         editor.act(edit(2, "base one two"));
         head.version.heads = vec![[6; 32]];
         head.bytes = 8;
@@ -1971,7 +1986,7 @@ mod tests {
             command: first,
             outcome: Ok(EditorValue::Head(head.clone())),
         });
-        assert!(matches!(editor.next_action(&mut client),
+        assert!(matches!(editor.next_action(&mut client, FilesView::new(1)),
             Some(EditorCommand::Edit(edit))
                 if edit.edit.expected == head.version && edit.edit.insert == " two"));
 
@@ -1981,13 +1996,13 @@ mod tests {
         assert!(editor.snapshot.draft_basis.as_ref() == Some(&basis));
         editor.act(edit(3, "base one again"));
         assert!(!editor.competing_draft);
-        assert!(matches!(editor.next_action(&mut client),
+        assert!(matches!(editor.next_action(&mut client, FilesView::new(1)),
             Some(EditorCommand::Edit(edit)) if edit.edit.expected == head.version));
 
         head.buffer = TextBufferId::new([7; 16]).unwrap();
         capture(&mut editor, head, "base one");
         assert!(editor.competing_draft);
-        assert!(editor.next_action(&mut client).is_none());
+        assert!(editor.next_action(&mut client, FilesView::new(1)).is_none());
     }
 
     #[test]
@@ -2225,7 +2240,7 @@ mod tests {
         editor.receive(busy());
         assert!(editor.retry.is_some());
         editor.sent_reconciliation = Some(observed);
-        editor.reconcile(&mut idle_client(), false, false);
+        editor.reconcile(&mut idle_client(), FilesView::new(1), false, false);
         assert!(editor.reconcile_save.is_none());
         assert!(editor.snapshot.save_reconciliation.is_none());
         assert!(editor.retry.is_none());
@@ -2320,7 +2335,11 @@ mod tests {
         retained.save_counter = info.operation;
         retained.pending_save = Some(info);
         capture(&mut editor, retained, "local draft");
-        assert!(editor.next_action(&mut idle_client()).is_none());
+        assert!(
+            editor
+                .next_action(&mut idle_client(), FilesView::new(1))
+                .is_none()
+        );
         assert_eq!(
             editor
                 .observed_reconciliation(replacement)
@@ -2483,7 +2502,7 @@ mod tests {
                 .unwrap()
                 .contains("Close and reopen")
         );
-        editor.reconcile(&mut idle_client(), true, true);
+        editor.reconcile(&mut idle_client(), FilesView::new(1), true, true);
         assert!(!editor.open && editor.can_leave());
 
         let mut editor = view(false);

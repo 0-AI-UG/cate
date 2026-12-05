@@ -78,9 +78,6 @@ impl WorkspaceCanvas {
         if definition.kind == PanelKind::Terminal {
             self.focus_when_opened(id.clone());
         }
-        if definition.kind == PanelKind::Editor {
-            self.browse_files_when_opened(id.clone());
-        }
         Some(id)
     }
 
@@ -218,9 +215,6 @@ impl WorkspaceCanvas {
         }
         if definition.kind == PanelKind::Terminal {
             self.focus_when_opened(panel.clone());
-        }
-        if definition.kind == PanelKind::Editor {
-            self.browse_files_when_opened(panel.clone());
         }
         cx.notify();
     }

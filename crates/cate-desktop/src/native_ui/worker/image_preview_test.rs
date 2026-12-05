@@ -1,4 +1,5 @@
 use super::{lifecycle_test::fixture_device, *};
+use crate::native_ui::files_session::FilesScreen;
 use crate::native_ui::{browser_tabs::web_url, files::FilesAction};
 use cate_model::{BrowserPanelState, DockId, Operation, Panel, PlacementTarget, WindowId};
 use cate_test_support::TestRun;
@@ -33,7 +34,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
         let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -57,8 +58,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             let image_path = FilePath::UnixBytes(raster.as_bytes().to_vec());
             let note_path = FilePath::UnixBytes(note.as_bytes().to_vec());
             let original_pixels = [48, 209, 157, 255].repeat(48);
-            let listed = |snapshot: &Snapshot| matches!(&snapshot.screen,
-                Screen::Workspace { files: FilesScreen::Browse(files), .. }
+            let listed = |snapshot: &Snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(files))
                     if files.page.as_ref().is_some_and(|page| !files.listing_pending
                         && [&image_path, &note_path].into_iter().all(|path|
                             page.entries.iter().any(|entry| path == &entry.name)))
@@ -72,13 +72,12 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                 Screen::Workspace { folder: opened, document: Some(_), .. } if opened == &folder
             )).await.unwrap();
 
-            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
-        let files = |intent| Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent };
+            let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+        let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
             tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
                 .await.expect("Files lists the WebP and Markdown entries").unwrap();
             requests.send(files(FilesIntent::Action(FilesAction::OpenFile(image_path.clone())))).await.unwrap();
-            let original_image = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                Screen::Workspace { files: FilesScreen::Image(image), .. }
+            let original_image = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Image(image))
                     if image.path == image_path && image.raster().is_some_and(|image|
                         image.frame_count() == 1 && image.as_bytes(0) == Some(original_pixels.as_slice()))
             ))).await.expect("Files shows the exact admitted WebP pixels").unwrap().screen.clone();
@@ -90,12 +89,11 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             fs::write(project.join("replacement.webp"), &replacement).unwrap();
             fs::rename(project.join("replacement.webp"), project.join(raster)).unwrap();
             let expected = [96, 32, 240, 255].repeat(48);
-            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                Screen::Workspace { files: FilesScreen::Image(image), .. }
+            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Image(image))
                     if image.path == image_path && image.raster().is_some_and(|image|
                         image.frame_count() == 1 && image.as_bytes(0) == Some(expected.as_slice()))
             ))).await.expect("replacing the file refreshes the open image with exact new pixels").unwrap();
-            let Screen::Workspace { files: FilesScreen::Image(original_image), .. } = original_image
+            let Some(FilesScreen::Image(original_image)) = files_panel_test::shown_files(&original_image)
                 else { unreachable!() };
             assert_eq!(original_image.raster().unwrap().as_bytes(0), Some(original_pixels.as_slice()));
 
@@ -104,22 +102,19 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                 .await.expect("Files relists the entries after leaving WebP preview").unwrap();
             requests.send(files(FilesIntent::Action(FilesAction::OpenFile(note_path.clone())))).await.unwrap();
             let generation = {
-                let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                    Screen::Workspace { files: FilesScreen::Editor(_, editor), .. }
+                let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(_, editor))
                         if editor.text.as_deref() == Some(markdown.as_str())
                 ))).await.expect("editor opens the admitted saved Markdown").unwrap();
-                let Screen::Workspace { files: FilesScreen::Editor(generation, _), .. } = &shown.screen
-                    else { unreachable!() };
+                let Some(FilesScreen::Editor(generation, _)) = files_panel_test::shown_files(&shown.screen) else { unreachable!() };
                 *generation
             };
-            let observed = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                Screen::Workspace { files: FilesScreen::Editor(current, editor), .. }
+            let observed = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(current, editor))
                     if *current == generation && editor.preview_visible
                         && editor.preview_scope.is_some()
                         && editor.markdown_images.get(raster).is_some_and(|image|
                             image.frame_count() == 1 && image.as_bytes(0) == Some(expected.as_slice()))
             ))).await.expect("the default Markdown preview resolves the same admitted WebP pixels").unwrap().screen.clone();
-            let Screen::Workspace { files: FilesScreen::Editor(_, observed), .. } = observed
+            let Some(FilesScreen::Editor(_, observed)) = files_panel_test::shown_files(&observed)
                 else { unreachable!() };
             let scope = observed.preview_scope.as_ref().unwrap();
             let text = observed.text.as_ref().unwrap();
@@ -133,8 +128,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                     href: href.into(),
                 }))).await.unwrap();
             }
-            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                Screen::Workspace { files: FilesScreen::Editor(current, editor), .. }
+            tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(current, editor))
                     if *current != generation && editor.text.as_deref() == Some(target_text)
             ))).await.expect("the stale click leaves the preview available for its current link").unwrap();
 
@@ -143,20 +137,20 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                 .await.expect("Files returns to the Markdown source listing").unwrap();
             requests.send(files(FilesIntent::Action(FilesAction::OpenFile(note_path)))).await.unwrap();
             let editor = {
-                let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                    Screen::Workspace { files: FilesScreen::Editor(current, state), .. }
+                let shown = snapshots.wait_for(|snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(current, state))
                         if *current != generation && state.text.as_deref() == Some(markdown.as_str())
                 )).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Editor(id, _), .. } = &shown.screen
-                    else { unreachable!() };
+                let Some(FilesScreen::Editor(id, _)) = files_panel_test::shown_files(&shown.screen) else { unreachable!() };
                 *id
             };
             let (epoch, scope, text, target) = {
                 let shown = snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                    Screen::Workspace { files: FilesScreen::Editor(current, state), document: Some(document), .. }
-                        if *current == editor && state.preview_visible && state.preview_scope.is_some() && document.layout.is_some()
+                    Screen::Workspace { document: Some(document), .. } if document.layout.is_some()
+                ) && matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(current, state))
+                        if *current == editor && state.preview_visible && state.preview_scope.is_some()
                 )).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Editor(_, state), document: Some(document), .. } = &shown.screen
+                let Screen::Workspace { document: Some(document), .. } = &shown.screen else { unreachable!() };
+                let Some(FilesScreen::Editor(_, state)) = files_panel_test::shown_files(&shown.screen)
                     else { unreachable!() };
                 (
                     document.layout.as_ref().unwrap().epoch.clone(),
@@ -196,8 +190,8 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
                 }).await.unwrap();
             }
             let opened = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(&snapshot.screen,
-                Screen::Workspace { files: FilesScreen::Editor(current, _), document: Some(doc), .. }
-                    if *current == editor && doc.document.panels.contains_key(&panel)
+                Screen::Workspace { document: Some(doc), .. } if doc.document.panels.contains_key(&panel)
+            ) && matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(current, _)) if *current == editor
             ))).await.expect("the current loopback link opens a Browser beside the Files panel").unwrap().screen.clone();
             let Screen::Workspace { document: Some(document), .. } = opened else { unreachable!() };
             assert_eq!(document.document.panels.len(), 2);
@@ -253,7 +247,7 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
         let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -287,11 +281,9 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
                 folder: opened, document: Some(_), ..
             } if opened == &folder)).await.unwrap();
 
-            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
-        let files = |intent| Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent };
-            snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
-                files: FilesScreen::Browse(browse), ..
-            } if browse.content_search_allowed && !browse.listing_pending)).await.unwrap();
+            let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+        let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
+            snapshots.wait_for(|state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(browse)) if browse.content_search_allowed && !browse.listing_pending)).await.unwrap();
             requests.send(files(FilesIntent::Action(FilesAction::Search(Search {
                 query: "registerSearchHandlers".into(),
                 mode: SearchMode::Content,
@@ -305,11 +297,9 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
                 includes: Vec::new(),
             })))).await.unwrap();
             let search = {
-                let found = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
-                    files: FilesScreen::Browse(browse), ..
-                } if browse.search.as_ref().is_some_and(|search| !search.pending && search.id.is_some())))
+                let found = snapshots.wait_for(|state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(browse)) if browse.search.as_ref().is_some_and(|search| !search.pending && search.id.is_some())))
                     .await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Browse(browse), .. } = &found.screen else { unreachable!() };
+                let Some(FilesScreen::Browse(browse)) = files_panel_test::shown_files(&found.screen) else { unreachable!() };
                 let result = browse.search.as_ref().unwrap();
                 assert!(result.error.is_none());
                 let [only] = result.matches.as_slice() else { panic!("expected exactly one search match") };
@@ -319,13 +309,11 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
             };
 
             let mounted = if let Some(target) = drop_target {
-                drop_search_file_into_layout(&requests, &mut snapshots, &folder, search, target, &text).await
+                drop_search_file_into_layout(&requests, &mut snapshots, &folder, &files_panel, search, target, &text).await
             } else {
                 requests.send(files(FilesIntent::Action(FilesAction::OpenSearchMatch { search: search.0, index: 0 }))).await.unwrap();
-                let opened = snapshots.wait_for(|state| matches!(&state.screen, Screen::Workspace {
-                    files: FilesScreen::Editor(_, editor), ..
-                } if editor.text.is_some())).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Editor(_, editor), .. } = &opened.screen else { unreachable!() };
+                let opened = snapshots.wait_for(|state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(_, editor)) if editor.text.is_some())).await.unwrap();
+                let Some(FilesScreen::Editor(_, editor)) = files_panel_test::shown_files(&opened.screen) else { unreachable!() };
                 assert_eq!(editor.title, filename);
                 assert_eq!(editor.text.as_deref(), Some(text.as_str()));
                 assert_eq!(editor.line, Some(expected_line));
@@ -369,7 +357,7 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
             .expect("confirmed fixture runtime did not exit");
             assert!(status.success());
         }
-        assert!(mounted, "the worker did not mount the new Editor while the live Search remained open");
+        assert!(mounted, "the new Editor panel did not show its file while the live Search stayed open");
     })).await.expect("isolated Search result activation exceeded its fixture deadline");
 }
 
@@ -377,6 +365,7 @@ async fn drop_search_file_into_layout(
     requests: &mpsc::Sender<Request>,
     snapshots: &mut watch::Receiver<Snapshot>,
     folder: &DesktopWorkspace,
+    search_panel: &PanelId,
     (search, path): (cate_client::WorkspaceSearchId, FilePath),
     location: SearchDropTarget,
     contents: &str,
@@ -506,7 +495,6 @@ async fn drop_search_file_into_layout(
             .await.unwrap();
         let Screen::Workspace {
             document: Some(doc),
-            files,
             ..
         } = &observed.screen
         else {
@@ -524,13 +512,17 @@ async fn drop_search_file_into_layout(
                     .all(|canvas| !canvas.nodes.contains_key(&node))
             ),
         }
-        assert!(matches!(files, FilesScreen::Browse(browse)
-            if browse.search.as_ref().and_then(|current| current.id) == Some(search)));
+        assert!(
+            matches!(files_panel_test::panel_files(&observed.screen, search_panel), Some(FilesScreen::Browse(browse))
+            if browse.search.as_ref().and_then(|current| current.id) == Some(search))
+        );
     }
+    // The new panel opens its own Editor while the Search stays in its panel.
     let mounted = tokio::time::timeout(Duration::from_secs(2), async {
-        snapshots.wait_for(|state| matches!(&state.screen,
-            Screen::Workspace { document: Some(doc), files: FilesScreen::Editor(_, editor), .. }
-                if doc.files_mount.as_ref().is_some_and(|mount| mount.panel == panel) && editor.text.as_deref() == Some(contents)
+        snapshots.wait_for(|state| matches!(files_panel_test::panel_files(&state.screen, &panel),
+            Some(FilesScreen::Editor(_, editor)) if editor.text.as_deref() == Some(contents)
+        ) && matches!(files_panel_test::panel_files(&state.screen, search_panel), Some(FilesScreen::Browse(browse))
+            if browse.search.as_ref().and_then(|current| current.id) == Some(search)
         )).await.unwrap();
     }).await;
     match mounted {
@@ -539,18 +531,14 @@ async fn drop_search_file_into_layout(
             let state = snapshots.borrow();
             let Screen::Workspace {
                 document: Some(doc),
-                files,
                 ..
             } = &state.screen
             else {
                 panic!("workspace left during placement")
             };
             assert_eq!(doc.document.placements().unwrap()[&panel], placement);
-            assert!(doc.files_mount.is_none());
-            assert!(matches!(files, FilesScreen::Browse(browse)
-                if browse.search.as_ref().and_then(|current| current.id) == Some(search)));
             println!(
-                "{location:?}: native Editor record {placement:?} retained the exact search path, but the original Search stayed open and no editor mount was published"
+                "{location:?}: native Editor record {placement:?} retained the exact search path, but its panel did not show the file beside the Search"
             );
             false
         }

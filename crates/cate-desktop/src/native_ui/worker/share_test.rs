@@ -29,7 +29,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
         let key = format_direct_device_key(guest.public_key()).unwrap();
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -393,7 +393,7 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
             .unwrap();
             let (requests, incoming) = mpsc::channel(8);
             let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-            let (_drafts, drafts) = watch::channel(None);
+            let (_drafts, drafts) = watch::channel(EditorDrafts::new());
             let (updates, mut snapshots) = watch::channel(Snapshot::starting());
             let (shutdown, closing) = watch::channel(false);
             let mut owner = Owner {

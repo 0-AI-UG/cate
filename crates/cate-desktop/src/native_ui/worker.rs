@@ -18,7 +18,8 @@ use super::{
     editor::{EditorAction, EditorDraftInput, MarkdownWebLink},
     file_drop::DEFAULT_DROP_PARENT,
     files::FilesAction,
-    files_session::{FileClipboard, FilesScreen, FilesSession},
+    files_panels::{FilesPanels, FilesScreens},
+    files_session::{FileClipboard, PdfFilesSnapshot},
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
         LayoutWrites, arrange_canvas, change_canvas_geometry, change_shared_border,
@@ -146,9 +147,9 @@ impl CanvasDemand {
         &self,
         folder: &DesktopWorkspace,
         attachment: Option<u64>,
-        files: &FilesSession,
+        preview: Option<&PdfFilesSnapshot>,
     ) -> Option<&BrowserCanvasDemand> {
-        let preview = files.pdf()?;
+        let preview = preview?;
         self.pdf.as_ref().filter(|page| {
             self.folder.as_ref() == Some(folder)
                 && Some(page.attachment) == attachment
@@ -160,11 +161,11 @@ impl CanvasDemand {
         &self,
         folder: &DesktopWorkspace,
         attachment: Option<u64>,
-        files: &FilesSession,
+        preview: Option<&PdfFilesSnapshot>,
         target: &BrowserCanvasDemand,
     ) -> Option<&BrowserCanvasDemand> {
-        if files.pdf().is_some() {
-            self.pdf_input(folder, attachment, files)
+        if preview.is_some() {
+            self.pdf_input(folder, attachment, preview)
                 .filter(|page| *page == target)
         } else {
             self.browser_inputs(folder, attachment)
@@ -386,19 +387,19 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: RepositoryIntent,
     },
-    Files {
+    /// Files dropped from the OS on the shown canvas: the workspace's own
+    /// open as they are, others are copied into `.cate/tmp`; `opened`
+    /// answers the paths to open there.
+    ImportCanvasDrop {
         folder: DesktopWorkspace,
-        intent: FilesIntent,
+        canvas: Arc<CanvasDocument>,
+        paths: Vec<PathBuf>,
+        opened: tokio::sync::oneshot::Sender<Vec<FilePath>>,
     },
-    MountCanvasFiles {
-        folder: DesktopWorkspace,
-        epoch: EpochId,
-        panel: PanelId,
-        path: Option<FilePath>,
-    },
+    /// What a canvas Files panel asks of its own session.
     CanvasFiles {
         folder: DesktopWorkspace,
-        mount: CanvasFilesMount,
+        panel: PanelId,
         intent: FilesIntent,
     },
     CreateCanvasEditor {
@@ -535,12 +536,6 @@ pub(super) enum FilesIntent {
     Editor(u64, EditorAction),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CanvasFilesMount {
-    pub panel: PanelId,
-    pub generation: u64,
-}
-
 /// A file Repository or a workspace handoff asks the canvas to open in a
 /// Files panel; `request` tells a new ask from one already shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -574,6 +569,9 @@ pub(super) struct EditorDraft {
     pub editor: u64,
     pub input: EditorDraftInput,
 }
+
+/// The latest unsent draft of each open Editor, by editor.
+pub(super) type EditorDrafts = BTreeMap<u64, EditorDraft>;
 
 /// The trust status of a trusted, connected workspace.
 pub(super) const TRUSTED_STATUS: &str = "Trusted workspace";
@@ -706,7 +704,8 @@ pub(super) enum Screen {
         terminals: TerminalPanes,
         review: Arc<ReviewScreens>,
         repository: RepositoryScreen,
-        files: FilesScreen,
+        /// What each canvas Files panel with a session shows.
+        files: FilesScreens,
         browser: Arc<BrowserData>,
         power: Arc<PowerScreen>,
         workspace_settings: Arc<WorkspaceSettingsScreen>,
@@ -997,7 +996,7 @@ struct Owner {
     incoming: mpsc::Receiver<Request>,
     demanded_canvas: watch::Receiver<CanvasDemand>,
     presence_input: watch::Receiver<Option<PresenceInput>>,
-    drafts: watch::Receiver<Option<EditorDraft>>,
+    drafts: watch::Receiver<EditorDrafts>,
     editor_generation: u64,
     ssh_launcher: PathBuf,
     ssh_helper: PathBuf,
@@ -1862,19 +1861,19 @@ impl Owner {
         let mut worktree_terminal: Option<WorktreeTerminal> = None;
         let mut agent_spawn = AgentSpawn::default();
         let mut reveal_terminal = None;
-        let mut files = FilesSession::default();
-        files.set_pdf_preview_available(workspaces.supports_native_pdf());
-        let mut canvas_files: Option<(CanvasFilesMount, Option<FilePath>)> = None;
+        let mut files = FilesPanels::new(workspaces.supports_native_pdf());
         let mut pending_file_mount: Option<super::terminal_file_link::PendingMount> = None;
         // The last file asked of the canvas, and the handoff proof its
         // Files panel opens with.
         let mut canvas_file_open: Option<CanvasFileOpen> = None;
         let mut handoff_proof: Option<FileHandoff> = None;
-        // A Files mount for a panel the user just picked waits for the
-        // runtime to confirm that panel's edit.
-        let mut deferred_canvas_mount: Option<(Request, tokio::time::Instant)> = None;
-        let mut pending_pdf = None;
-        let mut published_files = FilesScreen::default();
+        // A listed PDF a Files panel asked to preview.
+        let mut pending_pdf: Option<(
+            PanelId,
+            Arc<cate_protocol::file_rpc::FileListPage>,
+            FilePath,
+        )> = None;
+        let mut published_files = FilesScreens::default();
         let mut browser = BrowserSession::default();
         let mut opened_browser_tabs = browser_tabs::BrowserOpenFocus::default();
         let mut published_browser = Arc::<BrowserData>::default();
@@ -1924,36 +1923,15 @@ impl Owner {
                     None => pending_file_mount = Some(pending),
                     Some(false) => {}
                     Some(true) => {
-                        if let Ok(checkout) =
-                            super::terminal_file_link::canvas_file_source(client, &pending.panel)
-                                .await
-                            && let Some(generation) = self.editor_generation.checked_add(1)
-                            && files.close(client)
-                        {
-                            self.editor_generation = generation;
-                            match handoff_proof.take() {
-                                Some(proof) if checkout.is_none() && proof.path == pending.path => {
-                                    files.open_handoff(client, proof, &mut self.editor_generation);
-                                }
-                                proof => {
-                                    handoff_proof = proof;
-                                    files.open_canvas_at(
-                                        client,
-                                        pending.path.clone(),
-                                        pending.line,
-                                        checkout,
-                                        &mut self.editor_generation,
-                                    );
-                                }
-                            }
-                            canvas_files = Some((
-                                CanvasFilesMount {
-                                    panel: pending.panel,
-                                    generation,
-                                },
-                                Some(pending.path),
-                            ));
-                        }
+                        Box::pin(files.open_at(
+                            client,
+                            pending.panel,
+                            pending.path,
+                            pending.line,
+                            &mut handoff_proof,
+                            &mut self.editor_generation,
+                        ))
+                        .await;
                     }
                 }
             }
@@ -1964,11 +1942,13 @@ impl Owner {
                 {
                     notice = Some(format!("Could not close the PDF preview. {error}"));
                 }
-                if let Some((page, path)) = pending_pdf.take()
+                if let Some((panel, page, path)) = pending_pdf.take()
                     && let Some(attachment) = presence.screen().map(|screen| screen.attachment)
-                    && let Some(observed) = connection
-                        .client()
-                        .and_then(|client| files.admit_listed_pdf(client, &page, &path))
+                    && let Some(observed) = connection.client().and_then(|client| {
+                        files
+                            .get_mut(&panel)?
+                            .admit_listed_pdf(client, &page, &path)
+                    })
                 {
                     let generation = self
                         .editor_generation
@@ -1984,7 +1964,17 @@ impl Owner {
                     {
                         Ok(()) => {
                             self.editor_generation = generation;
-                            files.show_pdf(generation, attachment, path);
+                            // The workspace previews one PDF: it moves here.
+                            if let Some(client) = connection.client_mut() {
+                                for session in files.sessions_mut() {
+                                    if session.pdf().is_some() {
+                                        session.leave_editor(client);
+                                    }
+                                }
+                            }
+                            if let Some(session) = files.get_mut(&panel) {
+                                session.show_pdf(generation, attachment, path);
+                            }
                             notice = None;
                         }
                         Err(error) => notice = Some(format!("Could not preview the PDF. {error}")),
@@ -2116,10 +2106,12 @@ impl Owner {
             skill_sources.reconcile(connection.client_mut());
             self.reconcile_notification_feed(&folder, connection.client_mut());
             self.reconcile_thread_activity(&folder, connection.client_mut());
-            if let Some(draft) = self.drafts.borrow_and_update().as_ref()
-                && draft.folder == folder
-            {
-                files.draft(draft.editor, &draft.input);
+            for draft in self.drafts.borrow_and_update().values() {
+                if draft.folder == folder
+                    && let Some(session) = files.with_editor(draft.editor)
+                {
+                    session.draft(draft.editor, &draft.input);
+                }
             }
             review_watch_due &= repository.active();
             if worktree_terminal.is_some() && repository.active() {
@@ -2137,7 +2129,7 @@ impl Owner {
                             .filter(|_| files.pdf().is_none())
                             .cloned()
                             .collect::<Vec<_>>(),
-                        demand.pdf_input(&folder, attachment, &files).cloned(),
+                        demand.pdf_input(&folder, attachment, files.pdf()).cloned(),
                     )
                 } else {
                     (Vec::new(), Vec::new(), Vec::new(), None)
@@ -2177,15 +2169,6 @@ impl Owner {
                 warnings.allows_layout_edits(),
             );
             if let Some(client) = connection.client_mut() {
-                if canvas_files.as_ref().is_some_and(|(mount, path)| {
-                    admitted_epoch(client).is_some()
-                        && !matches_canvas_editor(client, &mount.panel, path.as_ref())
-                }) {
-                    // A retained draft still needs its editor even if the peer
-                    // removed or retargeted its Canvas record.
-                    files.close(client);
-                    canvas_files = None;
-                }
                 files.reconcile(client);
                 repository.reconcile_images(client);
                 if admitted_epoch(client).is_some()
@@ -2199,9 +2182,18 @@ impl Owner {
                     ));
                     handoff_proof = Some(proof);
                 }
+                Box::pin(files.follow_document(
+                    client,
+                    &mut handoff_proof,
+                    &mut self.editor_generation,
+                ))
+                .await;
                 files.show_clipboard(&folder, file_clipboard);
                 files.show_root(&folder);
-                if let Some(export) = files.take_export(client) {
+                if let Some(export) = files
+                    .sessions_mut()
+                    .find_map(|session| session.take_export(client))
+                {
                     let started = self
                         .exports
                         .as_mut()
@@ -2284,7 +2276,7 @@ impl Owner {
             if let Some(probe) = &mut terminal_startup_probe {
                 probe.observe(connection.client(), &wanted, terminals.panes());
             }
-            let file_screen = files.screen();
+            let file_screens = files.screens();
             let browser_screen = Arc::clone(browser.data());
             opened_browser_tabs.reconcile(
                 connection
@@ -2295,7 +2287,6 @@ impl Owner {
                 admitted_epoch(client)?;
                 client.session().files().attachment()
             });
-            let files_mount = canvas_files.as_ref().map(|(mount, _)| mount);
             let connection_problem = connection.connection_problem();
             if let Some(projection) = connection
                 .client()
@@ -2332,10 +2323,6 @@ impl Owner {
                         .as_ref()
                         .and_then(|document| document.file_attachment)
                         != file_attachment)
-                || published_document
-                    .as_ref()
-                    .and_then(|document| document.files_mount.as_ref())
-                    != files_mount
                 || (document.is_some()
                     && published_document
                         .as_ref()
@@ -2347,7 +2334,7 @@ impl Owner {
                 || published_status != Some(status)
                 || !Arc::ptr_eq(&published_terminals, terminals.panes())
                 || &published_repository != repository.screen()
-                || published_files != file_screen
+                || *published_files != file_screens
                 || !Arc::ptr_eq(&published_browser, &browser_screen)
                 || published_power.as_ref() != power.screen()
                 || published_workspace_settings.as_ref() != workspace_settings.screen()
@@ -2371,7 +2358,6 @@ impl Owner {
                             layout,
                             reveal_terminal: reveal_terminal.clone(),
                             file_attachment,
-                            files_mount: files_mount.cloned(),
                             open_file: canvas_file_open.clone(),
                             browser_opened: Arc::clone(opened_browser_tabs.settled()),
                             browser_traversal: Arc::clone(browser_traversal.controls()),
@@ -2383,7 +2369,9 @@ impl Owner {
                 published_connection_problem = connection_problem.map(Box::new);
                 published_terminals = Arc::clone(terminals.panes());
                 published_repository = repository.screen().clone();
-                published_files = file_screen;
+                if *published_files != file_screens {
+                    published_files = Arc::new(file_screens);
+                }
                 published_browser = browser_screen;
                 if published_power.as_ref() != power.screen() {
                     published_power = Arc::new(power.screen().clone());
@@ -2422,7 +2410,7 @@ impl Owner {
                         terminals: Arc::clone(&published_terminals),
                         review: Arc::clone(&published_review),
                         repository: published_repository.clone(),
-                        files: published_files.clone(),
+                        files: Arc::clone(&published_files),
                         browser: published_browser.clone(),
                         power: Arc::clone(&published_power),
                         workspace_settings: Arc::clone(&published_workspace_settings),
@@ -2437,26 +2425,9 @@ impl Owner {
                     notice.clone(),
                 );
             }
-            let deferred = deferred_canvas_mount
-                .take()
-                .and_then(|(request, deadline)| {
-                    let Request::MountCanvasFiles { panel, path, .. } = &request else {
-                        return None;
-                    };
-                    let confirmed = connection
-                        .client()
-                        .is_some_and(|client| matches_canvas_editor(client, panel, path.as_ref()));
-                    if confirmed || tokio::time::Instant::now() >= deadline {
-                        Some(request)
-                    } else {
-                        deferred_canvas_mount = Some((request, deadline));
-                        None
-                    }
-                });
             let mut machine_work = None;
-            let incoming = if let Some(request) = deferred {
-                Some(request)
-            } else if (repository.mutating_worktree() || repository.mutating_repository_file())
+            let incoming = if (repository.mutating_worktree()
+                || repository.mutating_repository_file())
                 && let Some(client) = connection.client_mut()
             {
                 tokio::select! {
@@ -2515,7 +2486,7 @@ impl Owner {
                             let demand = self.demanded_canvas.borrow();
                             let attachment = presence.screen().map(|screen| screen.attachment);
                             (demand.browser_inputs(&folder, attachment).filter(|_| files.pdf().is_none())
-                                .cloned().collect::<Vec<_>>(), demand.pdf_input(&folder, attachment, &files).cloned())
+                                .cloned().collect::<Vec<_>>(), demand.pdf_input(&folder, attachment, files.pdf()).cloned())
                         };
                         browser_pages.service(event, connection, browser_updates.as_ref(), &current, current_pdf.as_ref()).await;
                         continue;
@@ -2606,27 +2577,13 @@ impl Owner {
             } else {
                 &[]
             };
-            if let Some(draft) = self.drafts.borrow_and_update().as_ref()
-                && draft.folder == folder
-            {
-                files.draft(draft.editor, &draft.input);
-            }
-            let (incoming, mounted_action) = match incoming {
-                Some(Request::CanvasFiles {
-                    folder,
-                    mount,
-                    intent,
-                }) => {
-                    if !canvas_files
-                        .as_ref()
-                        .is_some_and(|(current, _)| *current == mount)
-                    {
-                        continue;
-                    }
-                    (Some(Request::Files { folder, intent }), true)
+            for draft in self.drafts.borrow_and_update().values() {
+                if draft.folder == folder
+                    && let Some(session) = files.with_editor(draft.editor)
+                {
+                    session.draft(draft.editor, &draft.input);
                 }
-                incoming => (incoming, false),
-            };
+            }
             match incoming {
                 None => return Ok(None),
                 Some(Request::CancelSshPrompt(prompt)) if machine_folders.preparing() => {
@@ -3138,7 +3095,7 @@ impl Owner {
                     let result = match source {
                         Some(BrowserPageSource::Markdown { editor, link }) => {
                             open_markdown_in_browser(
-                                &files, client, &epoch, editor, &link, *operation,
+                                &mut files, client, &epoch, editor, &link, *operation,
                             )
                         }
                         Some(BrowserPageSource::Traversal(direction)) => match operation.as_ref() {
@@ -3213,7 +3170,7 @@ impl Owner {
                     let current = latest.active_browser_input(
                         &folder,
                         presence.screen().map(|screen| screen.attachment),
-                        &files,
+                        files.pdf(),
                         &demand,
                     );
                     browser_pages.scroll(connection, current, demand, x, y, delta_x, delta_y);
@@ -3228,7 +3185,7 @@ impl Owner {
                     let current = latest.active_browser_input(
                         &folder,
                         presence.screen().map(|screen| screen.attachment),
-                        &files,
+                        files.pdf(),
                         &demand,
                     );
                     browser_pages.click(connection, current, demand, x, y);
@@ -3243,7 +3200,7 @@ impl Owner {
                     let current = latest.active_browser_input(
                         &folder,
                         presence.screen().map(|screen| screen.attachment),
-                        &files,
+                        files.pdf(),
                         &demand,
                     );
                     browser_pages.key(connection, current, demand, key, focus);
@@ -3258,7 +3215,7 @@ impl Owner {
                     let current = latest.active_browser_input(
                         &folder,
                         presence.screen().map(|screen| screen.attachment),
-                        &files,
+                        files.pdf(),
                         &demand,
                     );
                     if files.pdf().is_none() {
@@ -3274,7 +3231,7 @@ impl Owner {
                     let current = latest.active_browser_input(
                         &folder,
                         presence.screen().map(|screen| screen.attachment),
-                        &files,
+                        files.pdf(),
                         &demand,
                     );
                     browser_pages.pdf_action(current, demand, action);
@@ -3592,235 +3549,179 @@ impl Owner {
                     }
                     RepositoryIntent::Action(action) => repository.act(action),
                 },
-                Some(Request::MountCanvasFiles {
+                Some(Request::ImportCanvasDrop {
                     folder: requested,
-                    epoch,
-                    panel,
-                    path,
+                    canvas,
+                    mut paths,
+                    opened,
                 }) if requested == folder => {
-                    if let Some(client) = connection
-                        .client()
-                        .filter(|client| admitted_epoch(client) == Some(&epoch))
-                        && !matches_canvas_editor(client, &panel, path.as_ref())
-                        && shows_canvas_editor(client, &panel, path.as_ref())
-                    {
-                        deferred_canvas_mount = Some((
-                            Request::MountCanvasFiles {
-                                folder: requested,
-                                epoch,
-                                panel,
-                                path,
-                            },
-                            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
-                        ));
-                    } else if let Some(client) = connection
-                        .client_mut()
-                        .filter(|client| admitted_epoch(client) == Some(&epoch))
-                        && matches_canvas_editor(client, &panel, path.as_ref())
-                        && !canvas_files
-                            .as_ref()
-                            .is_some_and(|(mount, _)| mount.panel == panel)
-                        && let Some(generation) = self.editor_generation.checked_add(1)
-                        && files.close(client)
-                    {
-                        self.editor_generation = generation;
-                        // A worktree panel whose checkout is unavailable shows
-                        // Files without the workspace file of the same name.
-                        let checkout =
-                            super::terminal_file_link::canvas_file_source(client, &panel).await;
-                        files.open_canvas(
-                            client,
-                            path.clone().filter(|_| checkout.is_ok()),
-                            checkout.ok().flatten(),
-                            &mut self.editor_generation,
-                        );
-                        canvas_files = Some((CanvasFilesMount { panel, generation }, path));
+                    let Some(client) = connection.client_mut() else {
+                        continue;
+                    };
+                    // Quitting would cut the copy off: ask first.
+                    let _copying = self.quit_blockers.hold("Copying dropped files");
+                    let targets_current_canvas = published_document.as_ref().is_some_and(|shown| {
+                        Arc::ptr_eq(&canvas, shown)
+                            && canvas.file_attachment.is_some()
+                            && canvas.file_attachment == client.session().files().attachment()
+                    });
+                    if !targets_current_canvas {
+                        continue;
                     }
+                    // Like legacy, the workspace's own files open on the
+                    // canvas as they are; others are copied first.
+                    let mut open = Vec::new();
+                    if let DesktopWorkspace::Local(root) = &folder
+                        && paths.len() <= super::file_drop::MAX_DROP_FILES
+                    {
+                        let mut copy = Vec::new();
+                        for path in paths {
+                            match super::file_drop::workspace_file(root.clone(), path.clone()).await
+                            {
+                                Some(own) => open.push(own),
+                                None => copy.push(path),
+                            }
+                        }
+                        paths = copy;
+                    }
+                    if let Some((result, imported)) =
+                        Box::pin(super::files_session::import_dropped(
+                            client,
+                            FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
+                            None,
+                            paths,
+                        ))
+                        .await
+                    {
+                        notice = Some(result);
+                        open.extend(imported);
+                    }
+                    let _ = opened.send(open);
                 }
-                Some(Request::Files {
+                Some(Request::CanvasFiles {
                     folder: requested,
-                    intent: FilesIntent::Action(FilesAction::PreviewListedPdf { page, path }),
-                }) if folder == requested && mounted_action => {
-                    pending_pdf = Some((page, path));
-                }
-                Some(Request::Files {
-                    folder: requested,
-                    intent: FilesIntent::Editor(id, EditorAction::RenderDiagram { scope, block }),
-                }) if folder == requested && mounted_action => {
-                    Box::pin(
-                        files.render_markdown_diagram(workspaces, connection, id, &scope, block),
-                    )
-                    .await;
-                }
-                Some(Request::Files {
-                    folder: requested,
+                    panel,
                     intent,
-                }) if folder == requested
-                    // Only a canvas drop acts without a mounted Files panel.
-                    && (mounted_action
-                        || matches!(
-                            intent,
-                            FilesIntent::Action(FilesAction::ImportDropped {
-                                canvas: Some(_),
-                                ..
-                            })
-                        )) =>
-                {
-                    if let Some(client) = connection.client_mut() {
-                        match intent {
-                            FilesIntent::Close => {
-                                if files.close(client) {
-                                    canvas_files = None;
-                                }
+                }) if requested == folder => {
+                    let Some(client) = connection.client_mut() else {
+                        continue;
+                    };
+                    let Some(session) = files.get_mut(&panel) else {
+                        continue;
+                    };
+                    match intent {
+                        // The panel opens a fresh session on its own file.
+                        FilesIntent::Close => {
+                            files.close(client, &panel);
+                        }
+                        FilesIntent::Browse => {
+                            session.leave_editor(client);
+                        }
+                        FilesIntent::Action(FilesAction::PreviewListedPdf { page, path }) => {
+                            pending_pdf = Some((panel, page, path));
+                        }
+                        FilesIntent::Editor(id, EditorAction::RenderDiagram { scope, block }) => {
+                            Box::pin(session.render_markdown_diagram(
+                                workspaces, connection, id, &scope, block,
+                            ))
+                            .await;
+                        }
+                        FilesIntent::Action(FilesAction::ReviewFile { page, path }) => {
+                            if session.admits_repository_file(client, &page, &path) {
+                                repository.open_focused(path);
                             }
-                            FilesIntent::Browse => {
-                                files.leave_editor(client);
-                            }
-                            FilesIntent::Action(FilesAction::ReviewFile { page, path }) => {
-                                if files.admits_repository_file(client, &page, &path)
-                                    && files.close(client)
-                                {
-                                    canvas_files = None;
-                                    repository.open_focused(path);
-                                }
-                            }
-                            FilesIntent::Action(FilesAction::CreateEntry {
-                                kind,
-                                request,
-                                page,
-                            }) => {
-                                Box::pin(files.create_entry(client, kind, request, &page)).await;
-                            }
-                            FilesIntent::Action(FilesAction::RenameEntry {
-                                kind,
-                                request,
-                                page,
-                            }) => {
-                                Box::pin(files.rename_entry(client, kind, request, &page)).await;
-                            }
-                            FilesIntent::Action(FilesAction::MoveEntry {
-                                kind,
-                                request,
-                                page,
-                            }) => {
-                                Box::pin(files.move_entry(client, kind, request, &page)).await;
-                            }
-                            FilesIntent::Action(FilesAction::RemoveEntry {
-                                kind,
-                                request,
-                                page,
-                            }) => {
-                                Box::pin(files.remove_entry(client, kind, request, &page)).await;
-                            }
-                            FilesIntent::Action(FilesAction::CopyFiles {
-                                parent,
+                        }
+                        FilesIntent::Action(FilesAction::CreateEntry {
+                            kind,
+                            request,
+                            page,
+                        }) => {
+                            Box::pin(session.create_entry(client, kind, request, &page)).await;
+                        }
+                        FilesIntent::Action(FilesAction::RenameEntry {
+                            kind,
+                            request,
+                            page,
+                        }) => {
+                            Box::pin(session.rename_entry(client, kind, request, &page)).await;
+                        }
+                        FilesIntent::Action(FilesAction::MoveEntry {
+                            kind,
+                            request,
+                            page,
+                        }) => {
+                            Box::pin(session.move_entry(client, kind, request, &page)).await;
+                        }
+                        FilesIntent::Action(FilesAction::RemoveEntry {
+                            kind,
+                            request,
+                            page,
+                        }) => {
+                            Box::pin(session.remove_entry(client, kind, request, &page)).await;
+                        }
+                        FilesIntent::Action(FilesAction::CopyFiles {
+                            parent,
+                            names,
+                            page,
+                        }) => {
+                            notice = match Box::pin(session.copy_files(
+                                client,
+                                &folder,
+                                &parent,
                                 names,
-                                page,
-                            }) => {
-                                notice = match Box::pin(files.copy_files(
-                                    client,
-                                    &folder,
-                                    &parent,
-                                    names,
-                                    &page,
-                                    file_clipboard,
-                                ))
-                                .await
-                                {
-                                    Some(1) => Some(
-                                        "File copied. Open another workspace to paste it.".into(),
-                                    ),
-                                    Some(count) => Some(format!(
-                                        "{count} files copied. Open another workspace to paste them."
-                                    )),
-                                    None => notice,
-                                };
-                            }
-                            FilesIntent::Action(FilesAction::PasteFile {
+                                &page,
+                                file_clipboard,
+                            ))
+                            .await
+                            {
+                                Some(1) => {
+                                    Some("File copied. Open another workspace to paste it.".into())
+                                }
+                                Some(count) => Some(format!(
+                                    "{count} files copied. Open another workspace to paste them."
+                                )),
+                                None => notice,
+                            };
+                        }
+                        FilesIntent::Action(FilesAction::PasteFile {
+                            parent,
+                            page,
+                            revision,
+                        }) => {
+                            notice = match Box::pin(session.paste_files(
+                                client,
+                                &folder,
                                 parent,
-                                page,
+                                &page,
                                 revision,
-                            }) => {
-                                notice = match Box::pin(files.paste_files(
-                                    client,
-                                    &folder,
-                                    parent,
-                                    &page,
-                                    revision,
-                                    file_clipboard,
-                                ))
-                                .await
-                                {
-                                    0 => notice,
-                                    1 => Some("File pasted.".into()),
-                                    count => Some(format!("{count} files pasted.")),
-                                };
+                                file_clipboard,
+                            ))
+                            .await
+                            {
+                                0 => notice,
+                                1 => Some("File pasted.".into()),
+                                count => Some(format!("{count} files pasted.")),
+                            };
+                        }
+                        FilesIntent::Action(FilesAction::ImportDropped {
+                            parent,
+                            page,
+                            paths,
+                        }) => {
+                            // Quitting would cut the copy off: ask first.
+                            let _copying = self.quit_blockers.hold("Copying dropped files");
+                            if let Some((result, _)) =
+                                Box::pin(session.import_dropped_files(client, parent, &page, paths))
+                                    .await
+                            {
+                                notice = Some(result);
                             }
-                            FilesIntent::Action(FilesAction::ImportDropped {
-                                parent,
-                                page,
-                                canvas,
-                                mut paths,
-                                opened,
-                            }) => {
-                                // Quitting would cut the copy off: ask first.
-                                let _copying = self.quit_blockers.hold("Copying dropped files");
-                                let targets_current_canvas = page.is_none()
-                                    && matches!(&parent, FilePath::Utf8(path) if path == DEFAULT_DROP_PARENT)
-                                    && canvas
-                                        .as_ref()
-                                        .zip(published_document.as_ref())
-                                        .is_some_and(|(requested, shown)| {
-                                            Arc::ptr_eq(requested, shown)
-                                                && requested.file_attachment.is_some()
-                                                && requested.file_attachment
-                                                    == client.session().files().attachment()
-                                        });
-                                // Like legacy, the workspace's own files open on the
-                                // canvas as they are; others are copied first.
-                                let mut open = Vec::new();
-                                if targets_current_canvas
-                                    && opened.is_some()
-                                    && let DesktopWorkspace::Local(root) = &folder
-                                    && paths.len() <= super::file_drop::MAX_DROP_FILES
-                                {
-                                    let mut copy = Vec::new();
-                                    for path in paths {
-                                        match super::file_drop::workspace_file(
-                                            root.clone(),
-                                            path.clone(),
-                                        )
-                                        .await
-                                        {
-                                            Some(own) => open.push(own),
-                                            None => copy.push(path),
-                                        }
-                                    }
-                                    paths = copy;
-                                }
-                                if (targets_current_canvas || (page.is_some() && canvas.is_none()))
-                                    && let Some((result, imported)) =
-                                        Box::pin(files.import_dropped_files(
-                                            client,
-                                            parent,
-                                            page.as_ref(),
-                                            paths,
-                                        ))
-                                        .await
-                                {
-                                    notice = Some(result);
-                                    open.extend(imported);
-                                }
-                                if targets_current_canvas && let Some(opened) = opened {
-                                    let _ = opened.send(open);
-                                }
-                            }
-                            FilesIntent::Action(action) => {
-                                files.browse_action(client, action, &mut self.editor_generation)
-                            }
-                            FilesIntent::Editor(id, action) => {
-                                files.editor_action(client, id, action, &mut self.editor_generation)
-                            }
+                        }
+                        FilesIntent::Action(action) => {
+                            session.browse_action(client, action, &mut self.editor_generation)
+                        }
+                        FilesIntent::Editor(id, action) => {
+                            session.editor_action(client, id, action, &mut self.editor_generation)
                         }
                     }
                 }
@@ -4290,41 +4191,9 @@ fn handoff_workspace(
     }
 }
 
-fn matches_canvas_editor(
-    client: &LocalReconnectSession,
-    panel: &PanelId,
-    path: Option<&FilePath>,
-) -> bool {
-    client
-        .session()
-        .core()
-        .projection()
-        .and_then(|projection| projection.confirmed().document.panels.get(panel))
-        .is_some_and(|record| {
-            record.kind == PanelKind::Editor && record.editor_file_path().as_ref() == path
-        })
-}
-
-/// Whether the visible document, including unconfirmed local edits, shows
-/// `panel` as this Files editor.
-fn shows_canvas_editor(
-    client: &LocalReconnectSession,
-    panel: &PanelId,
-    path: Option<&FilePath>,
-) -> bool {
-    client
-        .session()
-        .core()
-        .projection()
-        .and_then(|projection| projection.visible().panels.get(panel))
-        .is_some_and(|record| {
-            record.kind == PanelKind::Editor && record.editor_file_path().as_ref() == path
-        })
-}
-
 /// A Markdown web link opens a Browser panel beside the Files panel.
 fn open_markdown_in_browser(
-    files: &FilesSession,
+    files: &mut FilesPanels,
     client: Option<&mut LocalReconnectSession>,
     epoch: &EpochId,
     editor: u64,
@@ -4334,7 +4203,9 @@ fn open_markdown_in_browser(
     let Some(client) = client else {
         return Ok(None);
     };
-    if !files.admits_markdown_link(client, editor, &link.scope, &link.text)
+    if !files
+        .with_editor(editor)
+        .is_some_and(|files| files.admits_markdown_link(client, editor, &link.scope, &link.text))
         || super::browser_tabs::web_url(link.address.as_str()).as_ref() != Some(&link.address)
         || !super::browser_session::opens_address(link.address.as_str(), &operation)
     {

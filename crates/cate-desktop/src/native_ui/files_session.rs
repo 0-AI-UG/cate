@@ -14,13 +14,13 @@ use super::{
     worker::BrowserCanvasDemand,
 };
 use cate_client::{
-    DirectoryAttachment, DirectoryListingId, DirectoryState, DocumentConnectionState,
-    EditorCommand, EditorFailure, EditorIssue, EditorResult, EditorValue, FileAttachment,
-    FileConnectionIssue, FileReadId, FileReadResult, TrustState, WorkspaceSearchId,
+    DirectoryAttachment, DirectoryConnection, DirectoryListingId, DirectoryState,
+    DocumentConnectionState, EditorCommand, EditorFailure, EditorIssue, EditorResult, EditorValue,
+    FileAttachment, FileConnectionIssue, FileReadId, FileReadResult, TrustState, WorkspaceSearchId,
 };
 use cate_desktop::{
     DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces, DocumentTransportError,
-    LocalReconnectSession, MarkdownDiagramBlock, is_pdf_path,
+    FilesView, LocalReconnectSession, MarkdownDiagramBlock, is_pdf_path,
 };
 use cate_model::{EpochId, MAX_BROWSER_VIEWPORT_SIDE, PanelId};
 use cate_protocol::{
@@ -105,8 +105,9 @@ impl ImageSnapshot {
     }
 }
 
-#[derive(Default)]
+/// One Files panel's tree, search and open file on the workspace connection.
 pub(super) struct FilesSession {
+    view: FilesView,
     epoch: Option<EpochId>,
     listing: Option<DirectoryListingId>,
     page_attachment: Option<DirectoryAttachment>,
@@ -236,6 +237,31 @@ impl ReadOnlyClose {
 }
 
 impl FilesSession {
+    pub fn new(view: FilesView) -> Self {
+        Self {
+            view,
+            epoch: None,
+            listing: None,
+            page_attachment: None,
+            search: None,
+            reveal: None,
+            browser: None,
+            editor: None,
+            closing_editor: None,
+            image: None,
+            pdf: None,
+            preview: PreviewResources::default(),
+            export: None,
+            pdf_preview_available: false,
+            saved_search: None,
+            restore_search: false,
+        }
+    }
+
+    pub fn view(&self) -> FilesView {
+        self.view
+    }
+
     pub fn screen(&self) -> FilesScreen {
         if let Some((id, editor)) = &self.editor {
             FilesScreen::Editor(*id, editor.snapshot().clone())
@@ -250,6 +276,11 @@ impl FilesSession {
         } else {
             FilesScreen::Unavailable
         }
+    }
+
+    /// The Editor this session shows.
+    pub fn editor_id(&self) -> Option<u64> {
+        self.editor.as_ref().map(|(id, _)| *id)
     }
 
     pub fn pdf(&self) -> Option<&PdfFilesSnapshot> {
@@ -368,13 +399,12 @@ impl FilesSession {
         path: &FilePath,
     ) -> Option<FileSourcePage> {
         let browser = self.browser.as_ref()?;
-        let directories = client.session().directories();
         (self.epoch.is_some()
             && connected_epoch(client) == self.epoch.as_ref()
             && !self.has_file_view()
             && self.listing.is_some()
-            && matches!(directories.state(), DirectoryState::Ready { .. })
-            && directories.invalidated_listing().is_none()
+            && listing_ready(client, self.view)
+            && listing_current(client, self.view)
             && browser.shows_listed_pdf_preview()
             && matches_pdf_page(browser, page, path))
         .then(|| source_page(page))
@@ -392,7 +422,11 @@ impl FilesSession {
         client
             .repository_connection()
             .is_some_and(|(_, epoch)| Some(&epoch) == self.epoch.as_ref())
-            && self.page_attachment == client.session().directories().attachment()
+            && self.page_attachment
+                == client
+                    .session()
+                    .directories(self.view)
+                    .and_then(|directories| directories.attachment())
             && self.allows_transfer(client, &browser.directory, page)
             && listed_live(browser, path, FileEntryKind::File)
     }
@@ -401,8 +435,8 @@ impl FilesSession {
         if !self.finish_file(client) {
             return false;
         }
-        client.close_directory();
-        client.cancel_workspace_search();
+        client.close_directory(self.view);
+        client.cancel_workspace_search(self.view);
         self.browser = None;
         self.listing = None;
         self.page_attachment = None;
@@ -440,8 +474,20 @@ impl FilesSession {
         true
     }
 
+    /// No read-only editor close is still in flight, so its view can go.
+    pub fn retired(&self) -> bool {
+        self.closing_editor.is_none()
+    }
+
     fn has_file_view(&self) -> bool {
         self.editor.is_some() || self.image.is_some() || self.pdf.is_some()
+    }
+
+    /// Its editor still has an action in flight or to confirm.
+    pub fn editor_pending(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|(_, editor)| editor.has_pending_work())
     }
 
     pub fn can_leave_editor(&mut self) -> bool {
@@ -456,8 +502,8 @@ impl FilesSession {
         }
         self.retire_export(client);
         if let Some((_, editor)) = self.editor.take() {
-            client.stop_editor_watch();
-            self.preview.retire(client);
+            client.stop_editor_watch(self.view);
+            self.preview.retire(client, self.view);
             if let Some(attachment) = client.session().files().attachment()
                 && let Some(request) = editor.read_only_close(Some(attachment))
             {
@@ -470,7 +516,7 @@ impl FilesSession {
             }
         }
         if self.image.take().is_some() {
-            self.preview.retire(client);
+            self.preview.retire(client, self.view);
         }
         self.pdf = None;
         true
@@ -507,7 +553,7 @@ impl FilesSession {
         {
             if let EditorAction::SetPreview(visible) = action {
                 if !visible {
-                    self.preview.retire(client);
+                    self.preview.retire(client, self.view);
                 }
                 editor.set_preview_visible(visible);
             } else {
@@ -845,108 +891,35 @@ impl FilesSession {
         pasted
     }
 
-    /// Copies dropped local files under `parent`; answers the notice and the
-    /// workspace paths the runtime confirmed.
+    /// Copies dropped local files into the listed folder `parent`; answers
+    /// the notice and the workspace paths the runtime confirmed.
     pub async fn import_dropped_files(
         &mut self,
         client: &mut LocalReconnectSession,
         parent: FilePath,
-        page: Option<&Arc<FileListPage>>,
+        page: &Arc<FileListPage>,
         paths: Vec<PathBuf>,
     ) -> Option<(String, Vec<FilePath>)> {
-        if paths.is_empty() {
+        let directory = &self.browser.as_ref()?.directory;
+        if paths.is_empty()
+            || !self.allows_transfer(client, directory, page)
+            || (directory != &parent
+                && !page.entries.iter().any(|entry| {
+                    entry.kind == FileEntryKind::Directory
+                        && directory.join_name(&entry.name).as_ref() == Some(&parent)
+                }))
+        {
             return None;
         }
-        let observed = if let Some(page) = page {
-            let directory = &self.browser.as_ref()?.directory;
-            if !self.allows_transfer(client, directory, page)
-                || (directory != &parent
-                    && !page.entries.iter().any(|entry| {
-                        entry.kind == FileEntryKind::Directory
-                            && directory.join_name(&entry.name).as_ref() == Some(&parent)
-                    }))
-            {
-                return None;
-            }
-            Some(source_page(page))
-        } else {
-            None
-        };
         let epoch = self.epoch.clone()?;
-        let attachment = client.session().files().attachment()?;
-        let connected = |client: &LocalReconnectSession| {
-            connected_epoch(client) == Some(&epoch)
-                && client.session().files().attachment() == Some(attachment)
-        };
-        if !connected(client) {
-            return None;
-        }
-        if paths.len() > file_drop::MAX_DROP_FILES {
-            return Some((
-                format!("Drop up to {} files at a time.", file_drop::MAX_DROP_FILES),
-                Vec::new(),
-            ));
-        }
-        let total = paths.len();
-        let mut confirmed = Vec::new();
-        let mut first_refusal = None;
-        for path in paths {
-            if !connected(client) {
-                first_refusal.get_or_insert_with(|| "The workspace connection changed.".into());
-                break;
-            }
-            let (name, bytes) = match file_drop::capture(path).await {
-                Ok(file) => file,
-                Err(error) => {
-                    first_refusal
-                        .get_or_insert_with(|| format!("Could not read a dropped file. {error}"));
-                    continue;
-                }
-            };
-            if !connected(client) {
-                first_refusal.get_or_insert_with(|| "The workspace connection changed.".into());
-                break;
-            }
-            match client
-                .import_workspace_file(
-                    CreateEntryRequest {
-                        parent: parent.clone(),
-                        name,
-                    },
-                    bytes,
-                    observed,
-                )
-                .await
-            {
-                Ok(path) => confirmed.push(path),
-                Err(error) => {
-                    first_refusal.get_or_insert_with(|| {
-                        entry_action_error(
-                            error,
-                            "Could not confirm an import. Check the destination.",
-                        )
-                    });
-                }
-            }
-        }
-        if page.is_some() && connected(client) {
+        let imported = import_dropped(client, parent, Some(source_page(page)), paths).await;
+        if connected_epoch(client) == Some(&epoch) {
             self.refresh_listing(client);
             if let Some(browser) = &mut self.browser {
                 Arc::make_mut(browser).entry_error = None;
             }
         }
-        let suffix = if page.is_some() {
-            ""
-        } else {
-            " into .cate/tmp"
-        };
-        let imported = confirmed.len();
-        let noun = if imported == 1 { "file" } else { "files" };
-        let notice = match first_refusal {
-            Some(reason) => format!("Confirmed {imported} of {total} imports{suffix}. {reason}"),
-            None => format!("Imported {imported} {noun}{suffix}."),
-        };
-        Some((notice, confirmed))
+        imported
     }
 
     fn allows_transfer(
@@ -955,12 +928,7 @@ impl FilesSession {
         parent: &FilePath,
         page: &Arc<FileListPage>,
     ) -> bool {
-        self.allows_entry_edit(client, parent, page)
-            && client
-                .session()
-                .directories()
-                .invalidated_listing()
-                .is_none()
+        self.allows_entry_edit(client, parent, page) && listing_current(client, self.view)
     }
 
     fn allows_entry_edit(
@@ -972,10 +940,7 @@ impl FilesSession {
         self.epoch.is_some()
             && connected_epoch(client) == self.epoch.as_ref()
             && self.listing.is_some()
-            && matches!(
-                client.session().directories().state(),
-                DirectoryState::Ready { .. }
-            )
+            && listing_ready(client, self.view)
             && !self.has_file_view()
             && self
                 .browser
@@ -1043,14 +1008,10 @@ impl FilesSession {
             FilesAction::Refresh => self.load_directory(client),
             FilesAction::NextPage { listing, page }
                 if self.listing.is_some()
-                    && client
-                        .session()
-                        .directories()
-                        .invalidated_listing()
-                        .is_none()
+                    && listing_current(client, self.view)
                     && can_advance(browser, listing, page) =>
             {
-                match client.next_directory_page() {
+                match client.next_directory_page(self.view) {
                     Ok(true) => {
                         browser.listing_pending = true;
                         browser.listing_error = None;
@@ -1066,7 +1027,7 @@ impl FilesSession {
                 let mode = request.mode;
                 let query = request.query.clone();
                 if mode == SearchMode::Content && !trusted(client) {
-                    client.cancel_workspace_search();
+                    client.cancel_workspace_search(self.view);
                     self.search = None;
                     browser.search = None;
                     browser.content_search_allowed = false;
@@ -1077,12 +1038,12 @@ impl FilesSession {
                     .clone()
                     .filter(|_| request.scope.is_none())
                     .map(|root| (root, request.clone()));
-                let (id, error) = match client.start_workspace_search(request) {
+                let (id, error) = match client.start_workspace_search(self.view, request) {
                     Ok(id) => (Some(id), None),
                     Err(error) => (None, Some(error.to_string())),
                 };
                 if id.is_none() {
-                    client.cancel_workspace_search();
+                    client.cancel_workspace_search(self.view);
                 }
                 self.search = id;
                 browser.search = Some(FilesSearchSnapshot {
@@ -1093,7 +1054,7 @@ impl FilesSession {
             }
             FilesAction::CancelSearch => {
                 self.saved_search = None;
-                client.cancel_workspace_search();
+                client.cancel_workspace_search(self.view);
                 self.search = None;
                 browser.search = None;
                 self.retire_export(client);
@@ -1111,10 +1072,7 @@ impl FilesSession {
                     FilesAction::OpenListedPdf { page, path }
                         if self.listing.is_some()
                             && connected_epoch(client) == self.epoch.as_ref()
-                            && matches!(
-                                client.session().directories().state(),
-                                DirectoryState::Ready { .. }
-                            )
+                            && listing_ready(client, self.view)
                             && matches_pdf_page(browser, &page, &path) =>
                     {
                         (path, None, Some(source_page(&page)))
@@ -1241,9 +1199,9 @@ impl FilesSession {
     }
 
     fn suspend_browsing(&mut self, client: &mut LocalReconnectSession) {
-        client.close_directory();
+        client.close_directory(self.view);
         self.listing = None;
-        client.cancel_workspace_search();
+        client.cancel_workspace_search(self.view);
         self.search = None;
         if let Some(browser) = &mut self.browser {
             Arc::make_mut(browser).search = None;
@@ -1372,7 +1330,7 @@ impl FilesSession {
                 browser.entry_actions_allowed = ready;
                 browser.repository_review_allowed = allow_repository_review;
                 if retire_search {
-                    client.cancel_workspace_search();
+                    client.cancel_workspace_search(self.view);
                     self.search = None;
                     browser.search = None;
                 }
@@ -1382,14 +1340,17 @@ impl FilesSession {
             self.load_directory(client);
         }
         let browsing = ready && self.browser.is_some() && !self.has_file_view();
-        client.set_directory_watch_enabled(browsing);
+        client.set_directory_watch_enabled(self.view, browsing);
         if browsing
-            && let Some(listing) = client.session().directories().invalidated_listing()
+            && let Some(listing) = client
+                .session()
+                .directories(self.view)
+                .and_then(DirectoryConnection::invalidated_listing)
             && self.listing == Some(listing)
         {
             self.refresh_listing(client);
         }
-        if let Some(page) = client.take_directory_page()
+        if let Some(page) = client.take_directory_page(self.view)
             && self.listing == Some(page.listing)
             && let Some(browser) = &mut self.browser
         {
@@ -1411,7 +1372,7 @@ impl FilesSession {
                 self.refresh_listing(client);
             }
         }
-        if let Some(failure) = client.take_directory_failure()
+        if let Some(failure) = client.take_directory_failure(self.view)
             && self.listing == Some(failure.listing)
             && let Some(browser) = &mut self.browser
         {
@@ -1436,7 +1397,7 @@ impl FilesSession {
                 ));
             }
         }
-        if let Some(update) = client.take_workspace_search_update()
+        if let Some(update) = client.take_workspace_search_update(self.view)
             && self.search == Some(update.search)
             && let Some(browser) = &mut self.browser
             && let Some(search) = &mut Arc::make_mut(browser).search
@@ -1466,7 +1427,7 @@ impl FilesSession {
             return;
         }
         if let Some((_, editor)) = &mut self.editor {
-            if editor.reconcile(client, ready, resumed) {
+            if editor.reconcile(client, self.view, ready, resumed) {
                 self.return_after_missing_open(client);
                 return;
             }
@@ -1480,7 +1441,7 @@ impl FilesSession {
                 .then(|| editor.preview_source())
                 .flatten()
                 .map(|(path, text)| PreviewSource::Markdown(path, text));
-            let images = self.preview.reconcile(client, source);
+            let images = self.preview.reconcile(client, self.view, source);
             editor.set_markdown_images(images);
         } else if let Some(image) = &mut self.image {
             let attachment = client.session().files().attachment();
@@ -1499,7 +1460,7 @@ impl FilesSession {
                 None => ready.then_some(PreviewSource::Image(&image.path)),
             };
             let unavailable = source.is_none() && image.scoped.is_some();
-            self.preview.reconcile(client, source);
+            self.preview.reconcile(client, self.view, source);
             let updated = if unavailable {
                 ImagePreview::Unavailable
             } else {
@@ -1523,8 +1484,11 @@ impl FilesSession {
 
     fn reconcile_editor_slot(&mut self, client: &mut LocalReconnectSession) {
         let attachment = client.session().files().attachment();
-        let result = client.take_editor_result();
-        self.advance_editor_slot(attachment, result, |command| client.submit_editor(command));
+        let view = self.view;
+        let result = client.take_editor_result(view);
+        self.advance_editor_slot(attachment, result, |command| {
+            client.submit_editor(view, command)
+        });
     }
 
     fn advance_editor_slot(
@@ -1568,7 +1532,7 @@ impl FilesSession {
 
     fn load_directory(&mut self, client: &mut LocalReconnectSession) {
         self.retire_export(client);
-        client.cancel_workspace_search();
+        client.cancel_workspace_search(self.view);
         self.search = None;
         if let Some(browser) = self.browser.as_mut() {
             let browser = Arc::make_mut(browser);
@@ -1587,7 +1551,7 @@ impl FilesSession {
         browser.page = None;
         self.page_attachment = None;
         browser.listing_error = None;
-        self.listing = match client.open_directory(browser.directory.clone()) {
+        self.listing = match client.open_directory(self.view, browser.directory.clone()) {
             Ok(listing) => Some(listing),
             Err(error) => {
                 browser.listing_error = Some(error.to_string());
@@ -1605,6 +1569,86 @@ fn entry_action_error(error: DocumentTransportError, fallback: &str) -> String {
         }
         _ => fallback.into(),
     }
+}
+
+/// Copies dropped local files under `parent` (into a listed folder when
+/// `observed` names its page, else a canvas drop into `.cate/tmp`); answers
+/// the notice and the workspace paths the runtime confirmed.
+pub(super) async fn import_dropped(
+    client: &mut LocalReconnectSession,
+    parent: FilePath,
+    observed: Option<FileSourcePage>,
+    paths: Vec<PathBuf>,
+) -> Option<(String, Vec<FilePath>)> {
+    if paths.is_empty() {
+        return None;
+    }
+    let epoch = connected_epoch(client)?.clone();
+    let attachment = client.session().files().attachment()?;
+    let connected = |client: &LocalReconnectSession| {
+        connected_epoch(client) == Some(&epoch)
+            && client.session().files().attachment() == Some(attachment)
+    };
+    if !connected(client) {
+        return None;
+    }
+    if paths.len() > file_drop::MAX_DROP_FILES {
+        return Some((
+            format!("Drop up to {} files at a time.", file_drop::MAX_DROP_FILES),
+            Vec::new(),
+        ));
+    }
+    let total = paths.len();
+    let mut confirmed = Vec::new();
+    let mut first_refusal = None;
+    for path in paths {
+        if !connected(client) {
+            first_refusal.get_or_insert_with(|| "The workspace connection changed.".into());
+            break;
+        }
+        let (name, bytes) = match file_drop::capture(path).await {
+            Ok(file) => file,
+            Err(error) => {
+                first_refusal
+                    .get_or_insert_with(|| format!("Could not read a dropped file. {error}"));
+                continue;
+            }
+        };
+        if !connected(client) {
+            first_refusal.get_or_insert_with(|| "The workspace connection changed.".into());
+            break;
+        }
+        match client
+            .import_workspace_file(
+                CreateEntryRequest {
+                    parent: parent.clone(),
+                    name,
+                },
+                bytes,
+                observed,
+            )
+            .await
+        {
+            Ok(path) => confirmed.push(path),
+            Err(error) => {
+                first_refusal.get_or_insert_with(|| {
+                    entry_action_error(error, "Could not confirm an import. Check the destination.")
+                });
+            }
+        }
+    }
+    let suffix = if observed.is_some() {
+        ""
+    } else {
+        " into .cate/tmp"
+    };
+    let imported = confirmed.len();
+    let noun = if imported == 1 { "file" } else { "files" };
+    let notice = match first_refusal {
+        Some(reason) => format!("Confirmed {imported} of {total} imports{suffix}. {reason}"),
+        None => format!("Imported {imported} {noun}{suffix}."),
+    };
+    Some((notice, confirmed))
 }
 
 fn connected_epoch(client: &LocalReconnectSession) -> Option<&EpochId> {
@@ -1728,6 +1772,22 @@ fn search_match(
     search.matches.get(index)
 }
 
+/// The view's listing shows a settled page.
+fn listing_ready(client: &LocalReconnectSession, view: FilesView) -> bool {
+    client
+        .session()
+        .directories(view)
+        .is_some_and(|directories| matches!(directories.state(), DirectoryState::Ready { .. }))
+}
+
+/// The view's listing has not changed under its shown page.
+fn listing_current(client: &LocalReconnectSession, view: FilesView) -> bool {
+    client
+        .session()
+        .directories(view)
+        .is_some_and(|directories| directories.invalidated_listing().is_none())
+}
+
 fn trusted(client: &LocalReconnectSession) -> bool {
     client
         .session()
@@ -1778,7 +1838,7 @@ mod tests {
         let mut files = FilesSession {
             editor: Some((2, replacement)),
             closing_editor: Some(close),
-            ..FilesSession::default()
+            ..FilesSession::new(FilesView::new(1))
         };
         files.advance_editor_slot(Some(attachment), None, |_| panic!("still waiting"));
         assert!(files.closing_editor.is_some());
@@ -1835,7 +1895,7 @@ mod tests {
             };
             let mut files = FilesSession {
                 closing_editor: Some(close),
-                ..FilesSession::default()
+                ..FilesSession::new(FilesView::new(1))
             };
             let mut sent = None;
             files.advance_editor_slot(Some(attachment), Some(stale_close(command)), |command| {
@@ -1916,8 +1976,9 @@ mod tests {
         };
         let mut connection = cate_client::WorkspaceSearchConnection::default();
         connection.attach().unwrap();
-        let previous = connection.search(request.clone()).unwrap();
-        let current = connection.search(request).unwrap();
+        let mut ids = cate_client::WorkspaceSearchIds::default();
+        let previous = connection.search(&mut ids, request.clone()).unwrap();
+        let current = connection.search(&mut ids, request).unwrap();
         let mut browser = FilesSnapshot {
             search: Some(FilesSearchSnapshot {
                 id: Some(current),
@@ -1968,7 +2029,7 @@ mod tests {
                 })),
                 ..FilesSnapshot::default()
             })),
-            ..FilesSession::default()
+            ..FilesSession::new(FilesView::new(1))
         };
         let mut generation = 0;
         files.browse_action(&mut client, FilesAction::OpenFile(path), &mut generation);
@@ -2011,7 +2072,7 @@ mod tests {
                 })),
                 ..FilesSnapshot::default()
             })),
-            ..FilesSession::default()
+            ..FilesSession::new(FilesView::new(1))
         };
         let mut generation = 2;
         files.browse_action(
@@ -2083,7 +2144,7 @@ mod tests {
         let mut files = FilesSession {
             epoch: Some(EpochId::new("fixture").unwrap()),
             browser: Some(Arc::new(FilesSnapshot::default())),
-            ..FilesSession::default()
+            ..FilesSession::new(FilesView::new(1))
         };
         let mut generation = 0;
 
@@ -2151,7 +2212,7 @@ mod tests {
                 listing_pending: false,
                 ..FilesSnapshot::default()
             })),
-            ..FilesSession::default()
+            ..FilesSession::new(FilesView::new(1))
         };
         assert!(!files.browser.as_ref().unwrap().shows_listed_pdf_preview());
         files.set_pdf_preview_available(true);
@@ -2172,7 +2233,7 @@ mod tests {
 
     #[test]
     fn pdf_view_rejects_frames_from_replaced_attachments_and_captures() {
-        let mut files = FilesSession::default();
+        let mut files = FilesSession::new(FilesView::new(1));
         let path = FilePath::Utf8("report.pdf".into());
         files.show_pdf(7, 3, path.clone());
         let FilesScreen::Pdf(snapshot) = files.screen() else {
@@ -2218,18 +2279,21 @@ mod tests {
         let mut search = cate_client::WorkspaceSearchConnection::default();
         search.attach().unwrap();
         let search = search
-            .search(cate_protocol::file_rpc::search::Search {
-                query: "report".into(),
-                mode: SearchMode::Path,
-                case_sensitive: false,
-                max_matches: 1,
-                scope: None,
-                excludes: Vec::new(),
-                respect_ignore: true,
-                is_regex: false,
-                whole_word: false,
-                includes: Vec::new(),
-            })
+            .search(
+                &mut cate_client::WorkspaceSearchIds::default(),
+                cate_protocol::file_rpc::search::Search {
+                    query: "report".into(),
+                    mode: SearchMode::Path,
+                    case_sensitive: false,
+                    max_matches: 1,
+                    scope: None,
+                    excludes: Vec::new(),
+                    respect_ignore: true,
+                    is_regex: false,
+                    whole_word: false,
+                    includes: Vec::new(),
+                },
+            )
             .unwrap();
         let mut files = FilesSession {
             epoch: Some(EpochId::new("fixture").unwrap()),
@@ -2258,7 +2322,7 @@ mod tests {
                 }),
                 ..FilesSnapshot::default()
             })),
-            ..FilesSession::default()
+            ..FilesSession::new(FilesView::new(1))
         };
         let mut generation = 2;
         for action in [
@@ -2354,7 +2418,7 @@ mod tests {
                 listing_pending: false,
                 ..FilesSnapshot::default()
             })),
-            ..FilesSession::default()
+            ..FilesSession::new(FilesView::new(1))
         };
         let mut generation = 0;
         let browser = |files: &FilesSession| files.browser.clone().unwrap();

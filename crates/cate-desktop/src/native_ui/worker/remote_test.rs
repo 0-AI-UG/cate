@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_ui::files_session::FilesScreen;
 use crate::native_ui::machine_folder::MachineFolderStep;
 use crate::native_ui::repository::{RepositorySnapshot, RepositorySources};
 use cate_desktop::DesktopDeviceConfig;
@@ -80,7 +81,7 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
 
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -223,7 +224,7 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
         let mut device = lifecycle_test::fixture_device(root, root.join("d")).await;
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (draft_input, drafts) = watch::channel(None);
+        let (draft_input, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -272,43 +273,48 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
             assert!(source_authentications > 0);
             requests.send(act(RepositoryAction::OpenWorkingFile(open))).await.unwrap();
             trust_workspace(&requests, &mut snapshots, &destination_workspace).await;
-            let mount = files_panel_test::open_asked_file(&requests, &mut snapshots, &destination_workspace, None).await;
+            let files_panel = files_panel_test::open_asked_file(&requests, &mut snapshots, &destination_workspace, None).await;
             let (editor, basis) = {
                 let state = snapshots.wait_for(|state| matches!(&state.screen,
-                    Screen::Workspace { folder, files: FilesScreen::Editor(_, editor), repository: RepositoryScreen::Closed, .. }
-                        if folder == &destination_workspace && editor.text.as_deref() == Some(linked_text)
+                    Screen::Workspace { folder, repository: RepositoryScreen::Closed, .. } if folder == &destination_workspace
+                ) && matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(_, editor))
+                        if editor.text.as_deref() == Some(linked_text)
                             && editor.draft_basis.is_some() && !editor.busy
                 )).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Editor(id, editor), .. } = &state.screen else {
+                let Some(FilesScreen::Editor(id, editor)) = files_panel_test::shown_files(&state.screen) else {
                     unreachable!();
                 };
                 (*id, editor.draft_basis.clone().unwrap())
             };
-            draft_input.send_replace(Some(EditorDraft {
-                folder: destination_workspace.clone(),
-                editor,
-                input: EditorDraftInput { revision: 1, basis, text: Some(saved_text.into()) },
-            }));
+            draft_input.send_modify(|drafts| {
+                drafts.insert(editor, EditorDraft {
+                    folder: destination_workspace.clone(),
+                    editor,
+                    input: EditorDraftInput { revision: 1, basis, text: Some(saved_text.into()) },
+                });
+            });
             let save = {
                 let state = snapshots.wait_for(|state| matches!(&state.screen,
-                    Screen::Workspace { folder, files: FilesScreen::Editor(id, observed), .. }
-                        if folder == &destination_workspace && *id == editor
+                    Screen::Workspace { folder, .. } if folder == &destination_workspace
+                ) && matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(id, observed))
+                        if *id == editor
                             && observed.text.as_deref() == Some(saved_text)
                             && observed.dirty && observed.save_source.is_some() && !observed.busy
                 )).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Editor(_, editor), .. } = &state.screen else {
+                let Some(FilesScreen::Editor(_, editor)) = files_panel_test::shown_files(&state.screen) else {
                     unreachable!();
                 };
                 editor.observe_save(1, Arc::from(saved_text)).unwrap()
             };
             requests.send(Request::CanvasFiles {
                 folder: destination_workspace.clone(),
-                mount,
+                panel: files_panel,
                 intent: FilesIntent::Editor(editor, EditorAction::Save(save)),
             }).await.unwrap();
             snapshots.wait_for(|state| matches!(&state.screen,
-                Screen::Workspace { folder, files: FilesScreen::Editor(id, observed), .. }
-                    if folder == &destination_workspace && *id == editor && !observed.dirty && !observed.busy
+                Screen::Workspace { folder, .. } if folder == &destination_workspace
+            ) && matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(id, observed))
+                    if *id == editor && !observed.dirty && !observed.busy
             )).await.unwrap();
             assert_eq!(fs::read(destination.join("note.txt")).unwrap(), saved_text.as_bytes());
             assert_eq!(fs::read(source.join("note.txt")).unwrap(), primary_text.as_bytes());

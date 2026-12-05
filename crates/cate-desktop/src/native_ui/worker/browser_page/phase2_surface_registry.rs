@@ -222,8 +222,6 @@ async fn eight_browser_surfaces_share_one_workspace_and_retire_only_the_replaced
 
 #[test]
 fn identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope() {
-    use crate::native_ui::files_session::FilesSession;
-
     let local = DesktopWorkspace::Local("/private/local-browser-fixture".into());
     let paired = DesktopWorkspace::Direct { scope: [42; 32] };
     let panel = PanelId::new("same-browser-panel").unwrap();
@@ -249,7 +247,6 @@ fn identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope() {
     };
     let local_canvas = canvas(local.clone(), local_surface.clone());
     let paired_canvas = canvas(paired.clone(), paired_surface.clone());
-    let files = FilesSession::default();
 
     let local_inputs: Vec<_> = local_canvas.browser_inputs(&local, Some(7)).collect();
     let paired_inputs: Vec<_> = paired_canvas.browser_inputs(&paired, Some(7)).collect();
@@ -259,11 +256,11 @@ fn identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope() {
     assert_eq!(paired_canvas.browser_inputs(&local, Some(7)).count(), 0);
     assert!(
         paired_canvas
-            .active_browser_input(&paired, Some(7), &files, &local_surface)
+            .active_browser_input(&paired, Some(7), None, &local_surface)
             .is_none()
     );
     assert_eq!(
-        paired_canvas.active_browser_input(&paired, Some(7), &files, &paired_surface),
+        paired_canvas.active_browser_input(&paired, Some(7), None, &paired_surface),
         Some(&paired_surface)
     );
 
@@ -275,7 +272,7 @@ fn identical_browser_panel_ids_keep_their_own_workspace_and_attachment_scope() {
     assert_eq!(reopened.browser_inputs(&paired, Some(7)).count(), 0);
     assert_eq!(reopened.browser_inputs(&paired, None).count(), 0);
     assert_eq!(
-        reopened.active_browser_input(&paired, Some(8), &files, &refreshed),
+        reopened.active_browser_input(&paired, Some(8), None, &refreshed),
         Some(&refreshed)
     );
 }

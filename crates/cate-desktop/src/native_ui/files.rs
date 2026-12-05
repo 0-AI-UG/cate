@@ -1,5 +1,4 @@
 use super::{
-    canvas::CanvasDocument,
     design::{self, Glyph, metrics::ROW_HEIGHT},
     file_drop::MAX_DROP_FILES,
     repository::file_path_label,
@@ -416,11 +415,8 @@ pub(super) enum FilesAction {
     },
     ImportDropped {
         parent: FilePath,
-        page: Option<Arc<FileListPage>>,
-        canvas: Option<Arc<CanvasDocument>>,
+        page: Arc<FileListPage>,
         paths: Vec<PathBuf>,
-        /// For a canvas drop: answers the workspace paths to open there.
-        opened: Option<tokio::sync::oneshot::Sender<Vec<FilePath>>>,
     },
     NextPage {
         listing: u64,
@@ -1241,15 +1237,13 @@ impl FilesPane {
         if !drop.paths().is_empty() && self.snapshot.observes_entry_page(parent, page) {
             (self.on_action)(FilesAction::ImportDropped {
                 parent: destination.clone(),
-                page: Some(Arc::clone(page)),
-                canvas: None,
+                page: Arc::clone(page),
                 paths: drop
                     .paths()
                     .iter()
                     .take(MAX_DROP_FILES + 1)
                     .cloned()
                     .collect(),
-                opened: None,
             });
         }
     }

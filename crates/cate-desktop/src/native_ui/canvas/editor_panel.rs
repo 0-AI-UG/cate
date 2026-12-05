@@ -3,46 +3,20 @@ use crate::native_ui::{
     design::{Glyph, icon_button},
     files::{FilesPane, FilesView},
     repository::file_path_label,
-    worker::{CanvasFilesMount, FilesIntent, Request},
+    worker::{FilesIntent, Request},
 };
-use cate_model::{NodeId, PanelId, PanelKind};
+use cate_model::{NodeId, PanelId};
 use gpui_kit::{
     AnyElement, AnyView, ClickEvent, Context, Entity, IntoElement, MouseButton, MouseDownEvent,
-    Role, ScrollEvent, Window, base::Selectable, component::ActiveTheme, div, prelude::*,
+    Role, ScrollEvent, Window,
+    base::{Disableable, Selectable},
+    component::ActiveTheme,
+    div,
+    prelude::*,
 };
+use std::collections::BTreeMap;
 
 impl WorkspaceCanvas {
-    /// Like legacy, a Files panel the user just created shows the file tree:
-    /// once its edit lands, the Files view mounts there.
-    pub(super) fn browse_files_when_opened(&mut self, panel: PanelId) {
-        self.files_open_browse = Some(panel);
-    }
-
-    /// Called as the canvas draws: mounts Files in the just-created panel.
-    pub(super) fn apply_files_open_browse(&mut self) {
-        let Some(panel) = self.files_open_browse.clone() else {
-            return;
-        };
-        let record = self.document.panels.get(&panel);
-        match record.map(|record| record.kind) {
-            // Not landed yet, or a picked surface still being replaced.
-            None | Some(PanelKind::Surface) => return,
-            Some(PanelKind::Editor) => {}
-            Some(_) => {
-                self.files_open_browse = None;
-                return;
-            }
-        }
-        self.files_open_browse = None;
-        if record
-            .and_then(cate_model::Panel::editor_file_path)
-            .is_some()
-        {
-            return;
-        }
-        self.mount_files(panel);
-    }
-
     /// Called as the canvas draws: opens the file Repository or a workspace
     /// handoff asked for, once the canvas can place its panel.
     pub(super) fn apply_file_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -54,60 +28,50 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Shows the panel's file (or its tree when it has none) in the panel.
-    fn mount_files(&self, panel: PanelId) -> bool {
-        let Some(epoch) = self.editable_epoch().cloned() else {
-            return false;
-        };
-        let path = self
-            .document
-            .panels
-            .get(&panel)
-            .and_then(cate_model::Panel::editor_file_path);
-        self.requests
-            .try_send(Request::MountCanvasFiles {
-                folder: self.folder.clone(),
-                epoch,
-                panel,
-                path,
-            })
-            .is_ok()
-    }
-
-    pub(in crate::native_ui) fn mount_files_view(
+    /// What each Files panel with a session shows, and whether it shows
+    /// its tree.
+    pub(in crate::native_ui) fn show_files_views(
         &mut self,
-        mounted: Option<(CanvasFilesMount, AnyView, bool)>,
+        views: BTreeMap<PanelId, (AnyView, bool)>,
         cx: &mut Context<Self>,
     ) {
-        if self.mounted_files != mounted {
-            self.mounted_files = mounted;
-            if self.files_search_pending
-                && let Some(pane) = self.mounted_files_pane()
-            {
-                self.files_search_pending = false;
-                pane.update(cx, |pane, cx| pane.focus_search(cx));
-            }
-            cx.notify();
+        if self.files_views == views {
+            return;
         }
+        // Find in Files waits for the tree of the Files panel it opened.
+        let opened = views
+            .keys()
+            .find(|panel| !self.files_views.contains_key(*panel))
+            .cloned();
+        self.files_views = views;
+        if self.files_search_pending
+            && let Some(pane) = opened.and_then(|panel| self.files_pane(&panel))
+        {
+            self.files_search_pending = false;
+            pane.update(cx, |pane, cx| pane.focus_search(cx));
+        }
+        cx.notify();
     }
 
-    fn mounted_files_pane(&self) -> Option<Entity<FilesPane>> {
-        self.mounted_files
-            .as_ref()
-            .filter(|(_, _, browsing)| *browsing)
-            .and_then(|(_, body, _)| body.clone().downcast::<FilesPane>().ok())
+    fn files_pane(&self, panel: &PanelId) -> Option<Entity<FilesPane>> {
+        self.files_views
+            .get(panel)
+            .filter(|(_, browsing)| *browsing)
+            .and_then(|(body, _)| body.clone().downcast::<FilesPane>().ok())
     }
 
-    /// Like legacy toggleSearch (Shift-Command-F): the mounted Files panel
+    /// Like legacy toggleSearch (Shift-Command-F): the focused Files panel
     /// shows its search, else a new Files panel opens with it.
     pub(in crate::native_ui) fn find_in_files(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((mount, _, _)) = &self.mounted_files {
-            let mount = mount.clone();
-            self.show_files_view(mount, FilesView::Search, cx);
+        if let Some(panel) = self
+            .focused_panel()
+            .filter(|panel| self.files_views.contains_key(panel))
+        {
+            self.show_files_view(panel, FilesView::Search, cx);
         } else {
             self.files_search_pending = true;
             self.spawn(SpawnKind::Files, window, cx);
@@ -116,35 +80,31 @@ impl WorkspaceCanvas {
 
     /// The panel's Files and Search sidebar toggles: the tree replaces the
     /// shown file in the panel until the toggle closes it again.
-    fn show_files_view(
-        &mut self,
-        mount: CanvasFilesMount,
-        view: FilesView,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(pane) = self.mounted_files_pane() {
+    fn show_files_view(&mut self, panel: PanelId, view: FilesView, cx: &mut Context<Self>) {
+        if let Some(pane) = self.files_pane(&panel) {
             pane.update(cx, |pane, cx| match view {
                 FilesView::Search => pane.focus_search(cx),
                 FilesView::Explorer => pane.set_view(view, cx),
             });
             return;
         }
-        self.files_search_pending = view == FilesView::Search;
+        if view == FilesView::Search {
+            self.files_search_pending = true;
+        }
         let _ = self.requests.try_send(Request::CanvasFiles {
             folder: self.folder.clone(),
-            mount,
+            panel,
             intent: FilesIntent::Browse,
         });
     }
 
-    fn hide_files_view(&mut self, mount: CanvasFilesMount) {
-        let panel = mount.panel.clone();
+    /// Closing the toggle shows the panel's own file again.
+    fn hide_files_view(&mut self, panel: PanelId) {
         let _ = self.requests.try_send(Request::CanvasFiles {
             folder: self.folder.clone(),
-            mount,
+            panel,
             intent: FilesIntent::Close,
         });
-        self.mount_files(panel);
     }
 
     fn files_header(&self, panel: &PanelId, cx: &Context<Self>) -> impl IntoElement {
@@ -153,34 +113,21 @@ impl WorkspaceCanvas {
             .panels
             .get(panel)
             .and_then(cate_model::Panel::editor_file_path);
-        let mounted = self
-            .mounted_files
-            .as_ref()
-            .filter(|(mount, _, _)| &mount.panel == panel)
-            .map(|(mount, _, browsing)| (mount.clone(), *browsing));
-        let view = self
-            .mounted_files_pane()
-            .filter(|_| mounted.is_some())
-            .map(|pane| pane.read(cx).view());
+        let live = self.files_views.contains_key(panel);
+        let view = self.files_pane(panel).map(|pane| pane.read(cx).view());
         let toggle = |id: &'static str, glyph, label: &'static str, target: FilesView| {
             let selected = view == Some(target);
-            let mounted = mounted.clone();
             let has_file = path.is_some();
             let panel = panel.clone();
             icon_button(format!("{id}-{}", panel.as_str()), glyph, label)
                 .selected(selected)
+                .disabled(!live)
                 .on_click(cx.listener(move |canvas, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    // A panel that does not hold the workspace's Files
-                    // session takes it first, like a click in the panel.
-                    let Some((mount, _)) = mounted.clone() else {
-                        canvas.mount_files(panel.clone());
-                        return;
-                    };
                     if selected && has_file {
-                        canvas.hide_files_view(mount);
+                        canvas.hide_files_view(panel.clone());
                     } else {
-                        canvas.show_files_view(mount, target, cx);
+                        canvas.show_files_view(panel.clone(), target, cx);
                     }
                 }))
         };
@@ -223,14 +170,8 @@ impl WorkspaceCanvas {
         node: Option<NodeId>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let body = self
-            .mounted_files
-            .as_ref()
-            .filter(|(mount, _, _)| &mount.panel == panel)
-            .map(|(_, body, _)| body.clone());
-        let mounted = body.is_some();
+        let body = self.files_views.get(panel).map(|(body, _)| body.clone());
         let wheel_node = node.clone();
-        let target = panel.clone();
         div()
             .id(format!("canvas-files-{}", panel.as_str()))
             .role(Role::Group)
@@ -246,11 +187,6 @@ impl WorkspaceCanvas {
                     // focus when the click lands outside a focusable control.
                     if view.browser_surface.is_focused(window) {
                         view.focus.focus(window, cx);
-                    }
-                    // Like legacy, every Files panel shows its own file: the
-                    // one the person reaches for takes the workspace's view.
-                    if !mounted {
-                        view.mount_files(target.clone());
                     }
                     view.select_node(node.clone());
                     view.terminal_focus = None;

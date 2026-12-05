@@ -154,7 +154,7 @@ impl WorkspaceCanvas {
     /// The panel the keyboard is in: the focused terminal or surface, else
     /// the panel the sidebar or palette revealed while its node stays the
     /// one selected, else the shown tab of the one selected node.
-    fn focused_panel(&self) -> Option<PanelId> {
+    pub(super) fn focused_panel(&self) -> Option<PanelId> {
         let selected = self.selection.first().filter(|_| self.selection.len() == 1);
         focused_panel(
             self.terminal_focus.as_ref(),

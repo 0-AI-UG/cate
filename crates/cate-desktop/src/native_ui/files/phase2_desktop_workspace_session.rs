@@ -109,7 +109,7 @@ impl Workspace {
         })
         .await
         .unwrap_or_else(|_| panic!("workspace did not connect: {:?}", client.failure()));
-        let mut files = FilesSession::default();
+        let mut files = FilesSession::new(FilesView::new(1));
         files.reconcile(&mut client);
         files.open(&mut client);
         advance(&mut files, &mut client, |view| {
@@ -384,7 +384,7 @@ async fn importing_a_conflicting_drop_preserves_both_files_with_free_name() {
     let observed = view.page.as_ref().unwrap();
     let (notice, paths) = timeout(
         Duration::from_secs(8),
-        files.import_dropped_files(&mut client, file("."), Some(observed), vec![dropped, spare]),
+        files.import_dropped_files(&mut client, file("."), observed, vec![dropped, spare]),
     )
     .await
     .expect("import must finish")

@@ -119,12 +119,8 @@ impl WorkspaceCanvas {
                 target,
             },
         );
-        if sent {
-            match definition.kind {
-                PanelKind::Terminal => self.focus_when_opened(id),
-                PanelKind::Editor => self.browse_files_when_opened(id),
-                _ => {}
-            }
+        if sent && definition.kind == PanelKind::Terminal {
+            self.focus_when_opened(id);
         }
         if sent && let Some((node, rect, camera)) = focus {
             self.terminal_focus = None;

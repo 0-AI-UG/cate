@@ -6,7 +6,7 @@ struct PickerHarness {
     shutdown: watch::Sender<bool>,
     _canvas: watch::Sender<CanvasDemand>,
     _presence: watch::Sender<Option<PresenceInput>>,
-    _drafts: watch::Sender<Option<EditorDraft>>,
+    _drafts: watch::Sender<EditorDrafts>,
 }
 
 fn picker_worker(root: &Path, launcher: PathBuf) -> (Owner, PickerHarness) {
@@ -15,7 +15,7 @@ fn picker_worker(root: &Path, launcher: PathBuf) -> (Owner, PickerHarness) {
     let (shutdown, closing) = watch::channel(false);
     let (canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
     let (presence, presence_input) = watch::channel(None);
-    let (draft, drafts) = watch::channel(None);
+    let (draft, drafts) = watch::channel(EditorDrafts::new());
     let owner = Owner {
         incoming,
         demanded_canvas,

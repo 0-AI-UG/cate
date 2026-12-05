@@ -1,7 +1,7 @@
 use cate_client::{
     FileAttachment, FileBytes, FileConnectionIssue, FileReadFailure, FileReadId, FileReadResult,
 };
-use cate_desktop::LocalReconnectSession;
+use cate_desktop::{FilesView, LocalReconnectSession};
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::{FileHandoff, FilePath, MAX_FILE_PATH_UNITS, watch},
@@ -132,6 +132,7 @@ impl PreviewResources {
     pub(super) fn reconcile(
         &mut self,
         client: &mut LocalReconnectSession,
+        view: FilesView,
         source: Option<PreviewSource<'_>>,
     ) -> Arc<PreviewImages> {
         let next = source
@@ -157,7 +158,7 @@ impl PreviewResources {
                         _ => true,
                     }
             }) {
-                self.retire(client);
+                self.retire(client, view);
                 self.scope = Some(Arc::new(Scope {
                     attachment,
                     path: path.clone(),
@@ -173,10 +174,10 @@ impl PreviewResources {
                 }
             }
         } else if self.scope.is_some() {
-            self.retire(client);
+            self.retire(client, view);
         }
 
-        self.drive_watch(client);
+        self.drive_watch(client, view);
         self.finish_job();
         if let Some(read) = &self.read
             && let Some(result) = client.take_file_result_for(read.id)
@@ -216,11 +217,11 @@ impl PreviewResources {
         }
     }
 
-    pub(super) fn retire(&mut self, client: &mut LocalReconnectSession) {
+    pub(super) fn retire(&mut self, client: &mut LocalReconnectSession, view: FilesView) {
         if let Some(read) = self.read.take() {
             client.cancel_file_read(read.id);
         }
-        client.cancel_file_watch();
+        client.cancel_file_watch(view);
         self.scope = None;
         self.scanned = false;
         self.resources.clear();
@@ -330,13 +331,13 @@ impl PreviewResources {
         }
     }
 
-    fn drive_watch(&mut self, client: &mut LocalReconnectSession) {
+    fn drive_watch(&mut self, client: &mut LocalReconnectSession, view: FilesView) {
         if self.scope.as_ref().is_none_or(|scope| scope.read.is_some()) || self.resources.is_empty()
         {
             return;
         }
         let now = Instant::now();
-        if let Some(result) = client.take_file_watch_result() {
+        if let Some(result) = client.take_file_watch_result(view) {
             self.watch_pending = false;
             match result {
                 Ok(snapshot) if snapshot.states.len() == self.resources.len() => {
@@ -368,7 +369,7 @@ impl PreviewResources {
                     })
                     .collect(),
             };
-            if client.start_file_watch(request) {
+            if client.start_file_watch(view, request) {
                 self.watch_pending = true;
             } else {
                 self.enable_fallback(now);

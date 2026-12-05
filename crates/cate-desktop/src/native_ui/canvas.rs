@@ -6,7 +6,7 @@ use super::{
     terminal, terminal_keys,
     terminal_pointer::{Grid, Pointer},
     terminal_session::{TerminalPane, TerminalPanes},
-    worker::{CanvasDemand, CanvasFileOpen, CanvasFilesMount, PresenceInput, Request},
+    worker::{CanvasDemand, CanvasFileOpen, PresenceInput, Request},
 };
 use cate_client::TerminalMouseEvent;
 use cate_desktop::CanvasViewport;
@@ -141,7 +141,8 @@ pub(super) struct WorkspaceCanvas {
     review_display: super::review_session::ReviewDisplay,
     /// Review panels' open search fields (client-only, like legacy).
     review_search: BTreeMap<PanelId, review_panel::ReviewSearch>,
-    mounted_files: Option<(CanvasFilesMount, AnyView, bool)>,
+    /// Each live Files panel's view, and whether it shows its tree.
+    files_views: BTreeMap<PanelId, (AnyView, bool)>,
     /// The Editor that closes once the save its close prompt started lands.
     close_after_save: Option<Subscription>,
     browser_traversal: Arc<super::browser_traversal::TraversalControls>,
@@ -163,12 +164,10 @@ pub(super) struct WorkspaceCanvas {
     terminal_reveal: Option<(PanelId, bool)>,
     /// A terminal the user just opened, focused once the layout shows it.
     terminal_open_focus: Option<PanelId>,
-    /// A Files panel the user just opened, given the Files tree once it lands.
-    files_open_browse: Option<PanelId>,
     /// A file the worker asked to open in a Files panel, until it opens.
     file_open: Option<CanvasFileOpen>,
     file_open_seen: Option<u64>,
-    /// Find in Files or the Search toggle waits for the panel's tree to mount.
+    /// Find in Files or the Search toggle waits for the panel's tree to show.
     files_search_pending: bool,
     terminal_find: Option<TerminalFindInput>,
     terminal_pointers: BTreeMap<PanelId, Pointer>,
@@ -196,7 +195,6 @@ pub(super) struct CanvasDocument {
     pub layout: Option<LayoutControls>,
     pub reveal_terminal: Option<PanelId>,
     pub file_attachment: Option<cate_client::FileAttachment>,
-    pub files_mount: Option<CanvasFilesMount>,
     pub open_file: Option<CanvasFileOpen>,
     pub browser_opened: Arc<BTreeMap<PanelId, (u64, u64)>>,
     pub browser_traversal: Arc<super::browser_traversal::TraversalControls>,
@@ -270,7 +268,7 @@ impl WorkspaceCanvas {
             review,
             review_display: Default::default(),
             review_search: BTreeMap::new(),
-            mounted_files: None,
+            files_views: BTreeMap::new(),
             close_after_save: None,
             browser_traversal: Arc::clone(&document.browser_traversal),
             browser_favicons: cx.new(super::browser_favicons::BrowserFavicons::new),
@@ -289,7 +287,6 @@ impl WorkspaceCanvas {
             terminal_focus_observers: Vec::new(),
             terminal_reveal: document.reveal_terminal.clone().map(|panel| (panel, false)),
             terminal_open_focus: None,
-            files_open_browse: None,
             file_open: document.open_file.clone(),
             file_open_seen: document.open_file.as_ref().map(|open| open.request),
             files_search_pending: false,
@@ -1348,7 +1345,6 @@ impl WorkspaceCanvas {
         self.apply_pending_review_source();
         self.reveal_worktree_terminal(window);
         self.apply_terminal_open_focus(window, cx);
-        self.apply_files_open_browse();
         self.apply_file_open(window, cx);
         self.focus_placement(window, cx);
         // A detached window holding the keyboard syncs it as it draws.

@@ -11,7 +11,6 @@ use super::{
             TEXT_XL, TEXT_XS,
         },
     },
-    files_session::FilesScreen,
     palette,
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
@@ -1024,13 +1023,14 @@ impl WorkspacesView {
             folder,
             document,
             repository,
-            files,
             ..
         } = &self.snapshot.screen
         else {
             return Vec::new();
         };
-        let files_available = !matches!(files, FilesScreen::Unavailable);
+        let files_available = document
+            .as_ref()
+            .is_some_and(|document| document.file_attachment.is_some());
         let mut sections = palette::sections(
             palette::Views {
                 files: files_available,

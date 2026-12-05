@@ -22,7 +22,7 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
             let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
             let (requests, incoming) = mpsc::channel(8);
             let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-            let (_drafts, drafts) = watch::channel(None);
+            let (_drafts, drafts) = watch::channel(EditorDrafts::new());
             let (updates, mut snapshots) = watch::channel(Snapshot::starting());
             let (shutdown, closing) = watch::channel(false);
             let mut owner = Owner {
@@ -61,11 +61,16 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                     .unwrap();
                 let folder = DesktopWorkspace::Local(project.clone());
                 let canvas = {
-                    let shown = snapshots.wait_for(|state| matches!(
-                    &state.screen,
-                    Screen::Workspace { document: Some(canvas), files: FilesScreen::Closed, .. }
-                        if canvas.file_attachment.is_some(),
-                )).await.unwrap();
+                    let shown = snapshots
+                        .wait_for(|state| {
+                            matches!(
+                                &state.screen,
+                                Screen::Workspace { document: Some(canvas), files, .. }
+                                    if files.is_empty() && canvas.file_attachment.is_some(),
+                            )
+                        })
+                        .await
+                        .unwrap();
                     let Screen::Workspace {
                         document: Some(canvas),
                         ..
@@ -75,42 +80,44 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                     };
                     Arc::clone(canvas)
                 };
+                // A drop on a canvas the window no longer shows.
+                let stale = Arc::new(CanvasDocument {
+                    document: Arc::clone(&canvas.document),
+                    layout: canvas.layout.clone(),
+                    reveal_terminal: None,
+                    file_attachment: canvas.file_attachment,
+                    open_file: None,
+                    browser_opened: Arc::clone(&canvas.browser_opened),
+                    browser_traversal: Arc::clone(&canvas.browser_traversal),
+                });
                 let (unattached, declined) = tokio::sync::oneshot::channel();
                 requests
-                    .send(Request::Files {
+                    .send(Request::ImportCanvasDrop {
                         folder: folder.clone(),
-                        intent: FilesIntent::Action(FilesAction::ImportDropped {
-                            parent: FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
-                            page: None,
-                            canvas: None,
-                            paths: vec![dropped.join("outside.md")],
-                            opened: Some(unattached),
-                        }),
+                        canvas: stale,
+                        paths: vec![dropped.join("outside.md")],
+                        opened: unattached,
                     })
                     .await
                     .unwrap();
                 assert!(
                     declined.await.is_err(),
-                    "drop without an attachment must stay unclaimed"
+                    "a drop on a canvas no longer shown must stay unclaimed"
                 );
                 assert!(!project.join(".cate/tmp/outside.md").exists());
                 assert_eq!(fs::read(dropped.join("outside.md")).unwrap(), b"outside");
 
                 let (opened, confirmed) = tokio::sync::oneshot::channel();
                 requests
-                    .send(Request::Files {
+                    .send(Request::ImportCanvasDrop {
                         folder: folder.clone(),
-                        intent: FilesIntent::Action(FilesAction::ImportDropped {
-                            parent: FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
-                            page: None,
-                            canvas: Some(canvas),
-                            paths: vec![
-                                project.join("docs/own.md"),
-                                project.join("docs/second.md"),
-                                dropped.join("outside.md"),
-                            ],
-                            opened: Some(opened),
-                        }),
+                        canvas,
+                        paths: vec![
+                            project.join("docs/own.md"),
+                            project.join("docs/second.md"),
+                            dropped.join("outside.md"),
+                        ],
+                        opened,
                     })
                     .await
                     .unwrap();

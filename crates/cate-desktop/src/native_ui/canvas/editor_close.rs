@@ -10,8 +10,8 @@ use gpui_kit::{App, Context, Entity, PromptLevel, Window};
 impl WorkspaceCanvas {
     /// The live Editor of `panel` when it holds unsaved edits.
     fn unsaved_editor(&self, panel: &PanelId, cx: &App) -> Option<Entity<EditorPane>> {
-        let (mount, body, browsing) = self.mounted_files.as_ref()?;
-        if &mount.panel != panel || *browsing {
+        let (body, browsing) = self.files_views.get(panel)?;
+        if *browsing {
             return None;
         }
         let pane = body.clone().downcast::<EditorPane>().ok()?;

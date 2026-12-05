@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_ui::files_session::FilesScreen;
 use cate_client::TrustState;
 use cate_desktop::LocalDocumentSession;
 use cate_model::{
@@ -133,7 +134,7 @@ where
         requests.try_send(request).unwrap();
     }
     let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-    let (_drafts, drafts) = watch::channel(None);
+    let (_drafts, drafts) = watch::channel(EditorDrafts::new());
     let (updates, snapshots) = watch::channel(Snapshot::starting());
     let (shutdown, closing) = watch::channel(false);
     let mut owner = Owner {
@@ -885,7 +886,7 @@ async fn desktop_files_exposes_the_canonical_root_after_workspace_admission() {
                     })
                     .await
                     .unwrap();
-                files_panel_test::mount_files_panel(
+                files_panel_test::open_files_panel(
                     &window.requests,
                     &mut window.snapshots,
                     &workspace,
@@ -895,10 +896,8 @@ async fn desktop_files_exposes_the_canonical_root_after_workspace_admission() {
                     let state = window
                         .snapshots
                         .wait_for(|state| {
-                            let Screen::Workspace {
-                                files: FilesScreen::Browse(files),
-                                ..
-                            } = &state.screen
+                            let Some(FilesScreen::Browse(files)) =
+                                files_panel_test::shown_files(&state.screen)
                             else {
                                 return false;
                             };
@@ -906,12 +905,11 @@ async fn desktop_files_exposes_the_canonical_root_after_workspace_admission() {
                         })
                         .await
                         .unwrap();
-                    let Screen::Workspace {
-                        folder,
-                        status,
-                        files: FilesScreen::Browse(files),
-                        ..
-                    } = &state.screen
+                    let Screen::Workspace { folder, status, .. } = &state.screen else {
+                        unreachable!();
+                    };
+                    let Some(FilesScreen::Browse(files)) =
+                        files_panel_test::shown_files(&state.screen)
                     else {
                         unreachable!();
                     };
@@ -1140,9 +1138,9 @@ async fn reopening_the_current_workspace_reuses_its_native_attachment_without_a_
             ))
             .await
             .unwrap();
-        // A Files panel mount gives the active worker a visible receipt
+        // A Files panel's tree gives the active worker a visible receipt
         // after it has consumed the duplicate open in the same queue.
-        files_panel_test::mount_files_panel(&window.requests, &mut window.snapshots, &workspace)
+        files_panel_test::open_files_panel(&window.requests, &mut window.snapshots, &workspace)
             .await;
         loop {
             let state = window.snapshots.borrow_and_update();
@@ -1162,7 +1160,10 @@ async fn reopening_the_current_workspace_reuses_its_native_attachment_without_a_
             assert_eq!(*status, TRUSTED_STATUS);
             assert_eq!(document.file_attachment, attachment);
             assert_eq!(presence.attachment, presence_attachment);
-            if matches!(files, FilesScreen::Browse(_)) {
+            if matches!(
+                files.values().next().filter(|_| files.len() == 1),
+                Some(FilesScreen::Browse(_))
+            ) {
                 break;
             }
             drop(state);

@@ -1,5 +1,6 @@
 use super::{lifecycle_test::fixture_device, *};
 use crate::native_ui::file_drop::MAX_DROP_FILES;
+use crate::native_ui::files_session::FilesScreen;
 use cate_protocol::file_rpc::{CreateEntryRequest, FileEntryKind, MoveEntryRequest};
 use cate_test_support::TestRun;
 use std::{fs, os::unix::fs::symlink, path::Path, time::Duration};
@@ -31,7 +32,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
         let mut device = fixture_device(fixture.root(), fixture.root().join("d")).await;
         let (requests, incoming) = mpsc::channel(8);
         let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
-        let (_drafts, drafts) = watch::channel(None);
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
@@ -58,46 +59,38 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             else { unreachable!(); };
             requests.send(Request::AnswerTrust { request, trusted: true }).await.unwrap();
             let folder = DesktopWorkspace::Local(project.clone());
-            // A mounted Files panel does not keep drops off the canvas.
-            let mount = files_panel_test::mount_files_panel(&requests, &mut snapshots, &folder).await;
+            // A Files panel does not keep drops off the canvas.
+            let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
             let canvas = {
                 let shown = snapshots.wait_for(|state| matches!(
                     &state.screen,
-                    Screen::Workspace { document: Some(canvas), files: FilesScreen::Browse(_), .. }
-                        if canvas.file_attachment.is_some() && canvas.files_mount.as_ref() == Some(&mount),
+                    Screen::Workspace { document: Some(canvas), .. } if canvas.file_attachment.is_some(),
+                ) && matches!(
+                    files_panel_test::panel_files(&state.screen, &files_panel), Some(FilesScreen::Browse(_)),
                 )).await.unwrap();
                 let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
                     unreachable!();
                 };
                 Arc::clone(canvas)
             };
-            let drop_to = |parent, page, canvas: Option<Arc<CanvasDocument>>, paths| {
-                let intent = FilesIntent::Action(FilesAction::ImportDropped {
-                    parent, page, canvas: canvas.clone(), paths, opened: None,
-                });
-                match canvas {
-                    Some(_) => Request::Files { folder: folder.clone(), intent },
-                    None => Request::CanvasFiles { folder: folder.clone(), mount: mount.clone(), intent },
-                }
+            let canvas_drop = |canvas, paths| Request::ImportCanvasDrop {
+                folder: folder.clone(), canvas, paths, opened: tokio::sync::oneshot::channel().0,
             };
-            let default = FilePath::Utf8(DEFAULT_DROP_PARENT.into());
+            let listing_drop = |parent, page, paths| Request::CanvasFiles {
+                folder: folder.clone(), panel: files_panel.clone(),
+                intent: FilesIntent::Action(FilesAction::ImportDropped { parent, page, paths }),
+            };
             let stale = Arc::new(CanvasDocument {
                 document: Arc::clone(&canvas.document),
                 layout: canvas.layout.clone(),
                 reveal_terminal: canvas.reveal_terminal.clone(),
                 file_attachment: canvas.file_attachment,
-                files_mount: canvas.files_mount.clone(),
                 open_file: None,
                 browser_opened: Arc::clone(&canvas.browser_opened),
                 browser_traversal: Default::default(),
             });
-            requests.send(drop_to(default.clone(), None, Some(stale), vec![dropped.join("stale")])).await.unwrap();
-            requests.send(drop_to(
-                FilePath::Utf8(".".into()), None, Some(canvas.clone()), vec![dropped.join("stale")],
-            )).await.unwrap();
-            requests.send(drop_to(
-                default.clone(), None, Some(canvas), vec![dropped.join("stale"); MAX_DROP_FILES + 1],
-            )).await.unwrap();
+            requests.send(canvas_drop(stale, vec![dropped.join("stale")])).await.unwrap();
+            requests.send(canvas_drop(canvas, vec![dropped.join("stale"); MAX_DROP_FILES + 1])).await.unwrap();
             snapshots.wait_for(|state| state.notice.as_deref().is_some_and(|notice|
                 notice.starts_with("Drop up to ")
             )).await.unwrap();
@@ -109,9 +102,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 };
                 Arc::clone(canvas)
             };
-            requests.send(drop_to(
-                default, None, Some(canvas), vec![dropped.join("canvas.bin"), dropped.join("link")],
-            )).await.unwrap();
+            requests.send(canvas_drop(canvas, vec![dropped.join("canvas.bin"), dropped.join("link")])).await.unwrap();
             snapshots.wait_for(|state| state.notice.as_deref().is_some_and(|notice|
                 notice.starts_with("Confirmed 1 of 2 imports into .cate/tmp.")
             )).await.unwrap();
@@ -122,10 +113,15 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             let inbox = FilePath::UnixBytes(b"inbox".to_vec());
             let (root, page, visible_canvas) = {
                 let shown = snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { document: Some(canvas), files: FilesScreen::Browse(files), .. }
-                        if canvas.file_attachment.is_some() && files.entry_actions_allowed && files.page.is_some(),
+                    &state.screen, Screen::Workspace { document: Some(canvas), .. } if canvas.file_attachment.is_some(),
+                ) && matches!(
+                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                        if files.entry_actions_allowed && files.page.is_some(),
                 )).await.unwrap();
-                let Screen::Workspace { document: Some(canvas), files: FilesScreen::Browse(files), .. } = &shown.screen else {
+                let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
+                    unreachable!();
+                };
+                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
                     unreachable!();
                 };
                 (files.directory.clone(), Arc::clone(files.page.as_ref().unwrap()), Arc::clone(canvas))
@@ -134,33 +130,29 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             // canvas drop opens the workspace's own file where it is.
             let (opened, fallback) = tokio::sync::oneshot::channel();
             let original_layout = Arc::clone(&visible_canvas.document);
-            requests.send(Request::Files {
+            requests.send(Request::ImportCanvasDrop {
                 folder: folder.clone(),
-                intent: FilesIntent::Action(FilesAction::ImportDropped {
-                    parent: FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
-                    page: None,
-                    canvas: Some(visible_canvas),
-                    paths: vec![project.join("a.ts")],
-                    opened: Some(opened),
-                }),
+                canvas: visible_canvas,
+                paths: vec![project.join("a.ts")],
+                opened,
             }).await.unwrap();
             assert_eq!(fallback.await.expect("the canvas drop opens the file").len(), 1);
             assert_eq!(fs::read(project.join("a.ts")).unwrap(), movable);
             assert!(!project.join("inbox/a.ts").exists());
             assert!(!project.join(".cate/tmp/a.ts").exists());
-            requests.send(drop_to(
-                FilePath::Utf8(".cate/tmp".into()), Some(page.clone()), None, vec![dropped.join("stale")],
+            requests.send(listing_drop(
+                FilePath::Utf8(".cate/tmp".into()), page.clone(), vec![dropped.join("stale")],
             )).await.unwrap();
             requests.send(Request::CanvasFiles {
-                folder: folder.clone(), mount: mount.clone(), intent: FilesIntent::Action(FilesAction::Refresh),
+                folder: folder.clone(), panel: files_panel.clone(), intent: FilesIntent::Action(FilesAction::Refresh),
             }).await.unwrap();
             let refreshed = {
                 let shown = snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
                         if files.directory == root && files.entry_actions_allowed && !files.listing_pending
                             && files.page.as_ref().is_some_and(|current| !Arc::ptr_eq(current, &page)),
                 )).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else {
+                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
                     unreachable!();
                 };
                 let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
@@ -169,14 +161,12 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 assert_eq!(canvas.document, original_layout);
                 Arc::clone(files.page.as_ref().unwrap())
             };
-            requests.send(drop_to(
-                inbox.clone(), Some(page), None, vec![dropped.join("stale")],
-            )).await.unwrap();
-            requests.send(drop_to(
-                inbox.clone(), Some(refreshed), None, vec![dropped.join("row.bin"), dropped.join("second-row.bin")],
+            requests.send(listing_drop(inbox.clone(), page, vec![dropped.join("stale")])).await.unwrap();
+            requests.send(listing_drop(
+                inbox.clone(), refreshed, vec![dropped.join("row.bin"), dropped.join("second-row.bin")],
             )).await.unwrap();
             snapshots.wait_for(|state| matches!(
-                &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
                     if files.directory == root && files.entry_actions_allowed && files.page.is_some(),
             ) && state.notice.as_deref() == Some("Imported 2 files.")).await.unwrap();
             assert_eq!(fs::read(project.join("inbox/row.bin")).unwrap(), bytes);
@@ -189,11 +179,10 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             let source_name = FilePath::UnixBytes(b"a.ts".to_vec());
             let (page, document) = {
                 let shown = snapshots.borrow();
-                let Screen::Workspace {
-                    document: Some(canvas),
-                    files: FilesScreen::Browse(files),
-                    ..
-                } = &shown.screen else {
+                let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
+                    unreachable!();
+                };
+                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
                     unreachable!();
                 };
                 let page = files.page.as_ref().unwrap();
@@ -205,7 +194,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             requests
                 .send(Request::CanvasFiles {
                     folder: folder.clone(),
-                    mount: mount.clone(),
+                    panel: files_panel.clone(),
                     intent: FilesIntent::Action(FilesAction::MoveEntry {
                         kind: FileEntryKind::File,
                         request: MoveEntryRequest {
@@ -226,7 +215,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 .unwrap();
             {
                 let shown = snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
                         if files.directory == root && files.entry_actions_allowed
                             && files.page.as_ref().is_some_and(|page| {
                                 page.entries.iter().all(|entry| entry.name != source_name)
@@ -241,24 +230,24 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             assert!(!project.join("a.ts").exists());
 
             requests.send(Request::CanvasFiles {
-                folder: folder.clone(), mount: mount.clone(),
+                folder: folder.clone(), panel: files_panel.clone(),
                 intent: FilesIntent::Action(FilesAction::Expand(inbox.clone())),
             }).await.unwrap();
             let page = {
                 let shown = snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
                         if files.directory == inbox && files.entry_actions_allowed && files.page.is_some(),
                 )).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else {
+                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
                     unreachable!();
                 };
                 Arc::clone(files.page.as_ref().unwrap())
             };
-            requests.send(drop_to(
-                inbox.clone(), Some(page), None, vec![dropped.join("occupied"), dropped.join("inbox.bin")],
+            requests.send(listing_drop(
+                inbox.clone(), page, vec![dropped.join("occupied"), dropped.join("inbox.bin")],
             )).await.unwrap();
             snapshots.wait_for(|state| matches!(
-                &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
                     if files.page.as_ref().is_some_and(|page| page.entries.iter().any(
                         |entry| entry.name == FilePath::UnixBytes(b"inbox.bin".to_vec())
                     )),
@@ -271,19 +260,19 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
 
             let destination_page = {
                 let shown = snapshots.wait_for(|state| matches!(
-                    &state.screen, Screen::Workspace { files: FilesScreen::Browse(files), .. }
+                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
                         if files.directory == inbox && files.entry_actions_allowed
                             && !files.listing_pending && files.page.is_some(),
                 )).await.unwrap();
-                let Screen::Workspace { files: FilesScreen::Browse(files), .. } = &shown.screen else {
+                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
                     unreachable!();
                 };
                 Arc::clone(files.page.as_ref().unwrap())
             };
             // A native OS file-path drag imports by copy, even when its source
             // already belongs to this workspace and a move could be authorized.
-            requests.send(drop_to(
-                inbox, Some(destination_page), None, vec![project.join("copy-only.bin")],
+            requests.send(listing_drop(
+                inbox, destination_page, vec![project.join("copy-only.bin")],
             )).await.unwrap();
             snapshots.wait_for(|state| state.notice.as_deref() == Some("Imported 1 file.")).await.unwrap();
             assert_eq!(fs::read(project.join("copy-only.bin")).unwrap(), copy_only);
