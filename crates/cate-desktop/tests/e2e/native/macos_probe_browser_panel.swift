@@ -1114,17 +1114,20 @@ extension MacOSProbeInput {
                     throw error
                 }
             }
-            let edit = try await control("Edit Address", value: "")
-            try press(edit, until: deadline, name: "Edit Address")
             let field = try await control("Web address", role: kAXTextFieldRole, value: "")
             let status = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, url as CFString)
             guard status == .success else {
                 throw ProbeError("the owned Browser denied an Accessibility address edit (AXError \(status.rawValue))")
             }
             _ = try await control("Web address", role: kAXTextFieldRole, value: url)
-            let go = try await control("Go")
-            try press(go, until: deadline, name: "Go")
-            _ = try await control("Edit Address", value: url)
+            let go = try await control("Open address")
+            try press(go, until: deadline, name: "Open address")
+            // The start page's Open address button leaves once the tab commits the address.
+            let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                                            failure: "the Browser tab did not leave its start page") {
+                try unique(in: window, pid: pid, role: kAXButtonRole, label: "Open address") == nil ? true : nil
+            }
+            _ = try await control("Web address", role: kAXTextFieldRole, value: url)
         }
 
         try await open(primaryAddress, in: windows.canvas)
@@ -1133,7 +1136,7 @@ extension MacOSProbeInput {
         func capture(_ name: String, in window: AXUIElement, id: CGWindowID, address: String,
                      palette: BrowserPanelPalette, timeout: Duration) async throws {
             func region() throws -> CGRect? {
-                guard let url = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address"),
+                guard let url = try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address"),
                       attribute(url, kAXValueAttribute) as? String == address,
                       let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page")
                 else { return nil }
@@ -1225,9 +1228,9 @@ extension MacOSProbeInput {
             ) {
                 guard exactWindows(), focused(windows.canvas),
                       try unique(in: windows.canvas, pid: pid, role: kAXButtonRole, label: "Hide Browser Settings") == nil,
-                      try unique(in: windows.canvas, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                      try unique(in: windows.canvas, pid: pid, role: kAXTextFieldRole, label: "Web address",
                                  expectedValue: primaryAddress) != nil,
-                      try unique(in: windows.detached, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                      try unique(in: windows.detached, pid: pid, role: kAXTextFieldRole, label: "Web address",
                                  expectedValue: peerAddress) != nil else { return nil }
                 return true
             }
@@ -1292,8 +1295,8 @@ extension MacOSProbeInput {
         }
         func currentAddress() throws -> AXUIElement? {
             guard ownsExactWindow(),
-                  let current = try unique(in: window, pid: pid, role: kAXButtonRole,
-                                           label: "Edit Address"),
+                  let current = try unique(in: window, pid: pid, role: kAXTextFieldRole,
+                                           label: "Web address"),
                   attribute(current, kAXValueAttribute) as? String == expectedAddress else { return nil }
             return current
         }
@@ -1452,13 +1455,67 @@ extension MacOSProbeInput {
             guard visited.count < 1024, pending.count < 1024 else {
                 throw ProbeError("the Browser start-page Accessibility tree exceeded its node budget")
             }
-            if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole,
-               hasLabel(element, "Edit Address"), (attribute(element, kAXValueAttribute) as? String ?? "").isEmpty {
+            if attribute(element, kAXRoleAttribute) as? String == kAXTextFieldRole,
+               hasLabel(element, "Web address"), (attribute(element, kAXValueAttribute) as? String ?? "").isEmpty {
                 addresses.append(element)
             }
             pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
         return addresses
+    }
+
+    /// Electron's address bar: focuses the Browser "Web address" field showing
+    /// `current`, writes `address` and submits it with the start page's
+    /// "Open address" button, or with Return in the focused field on any other
+    /// page. Pass `field` when several Browser panels show the same address.
+    static func openBrowserAddress(_ address: String, from current: String, field: AXUIElement? = nil,
+                                   app: AXUIElement, pid: Int32, until deadline: ContinuousClock.Instant,
+                                   activate: Bool = false) async throws {
+        let clock = ContinuousClock()
+        let target: AXUIElement
+        if let field {
+            target = field
+        } else {
+            target = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                              until: deadline, activate: activate, expectedValue: current).element
+        }
+        try DisplayState().requireInputSession()
+        let focus = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        guard focus == .success else {
+            throw ProbeError("the Browser Web address field did not accept focus (AXError \(focus.rawValue))")
+        }
+        let write = AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, address as CFString)
+        guard write == .success else {
+            throw ProbeError("the Browser denied the Web address edit (AXError \(write.rawValue))")
+        }
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(5))),
+            failure: "the Browser Web address field did not take the edited address with keyboard focus"
+        ) {
+            attribute(target, kAXValueAttribute) as? String == address
+                && attribute(target, kAXFocusedAttribute) as? Bool == true ? true : nil
+        }
+        guard current.isEmpty else {
+            try await pressShortcut(CGKeyCode(kVK_Return), flags: [], app: app, pid: pid, until: deadline)
+            return
+        }
+        // The start page's own toolbar holds the Open address button.
+        let open: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(5))),
+            failure: "the Browser start page did not offer Open address beside its Web address field"
+        ) {
+            var ancestor = target
+            for _ in 0..<4 {
+                guard let raw = attribute(ancestor, kAXParentAttribute),
+                      CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+                ancestor = raw as! AXUIElement
+                if let button = try unique(in: ancestor, pid: pid, role: kAXButtonRole, label: "Open address") {
+                    return attribute(button, kAXEnabledAttribute) as? Bool == true ? button : nil
+                }
+            }
+            return nil
+        }
+        try press(open, until: deadline, name: "Open address")
     }
 
     private static func browserHostFootprints(owner pid: Int32) throws -> [UInt64] {
@@ -1662,7 +1719,7 @@ extension MacOSProbeInput {
                 if try unique(in: window, pid: pid, role: kAXButtonRole, label: position) != nil {
                     return true
                 }
-                if try unique(in: window, pid: pid, role: kAXButtonRole, label: "Edit Address",
+                if try unique(in: window, pid: pid, role: kAXTextFieldRole, label: "Web address",
                               expectedValue: "") != nil {
                     return false
                 }
@@ -1679,6 +1736,7 @@ extension MacOSProbeInput {
         }
         var startPages = 0
         var initialHostCount = 0
+        var startField: AXUIElement?
         if startMemory {
             for count in 2...4 {
                 try await pressDesktopControl("Add Browser Panel", app: app, pid: pid, until: deadline)
@@ -1692,10 +1750,10 @@ extension MacOSProbeInput {
             let addresses = try blankBrowserAddresses(in: owned.window, pid: pid)
             startPages = addresses.count
             initialHostCount = try browserHostFootprints(owner: pid).count
-            guard initialHostCount == 0, startPages == 4, let address = addresses.last else {
+            guard initialHostCount == 0, startPages == 4, let field = addresses.last else {
                 throw ProbeError("mounting four unused Browser start pages launched a Browser host before demand")
             }
-            try press(address, until: deadline, name: "Edit Address")
+            startField = field
         }
         if verifyTitleDrag {
             try await panBrowserDragFixture(app: app, pid: pid, window: owned.window,
@@ -1716,12 +1774,8 @@ extension MacOSProbeInput {
             }
             cliCaller = caller
         } else {
-            if !startMemory {
-                try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
-            }
-            try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: "", to: address,
-                                         app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
+            try await openBrowserAddress(address, from: "", field: startField, app: app, pid: pid,
+                                         until: deadline)
         }
 
         var capturedWindow: CGWindowID?
@@ -1736,7 +1790,7 @@ extension MacOSProbeInput {
                 }
                 trace("verified frontmost Browser fixture pid \(pid), on-screen window \(foreground.id)")
             }
-            let url = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            let url = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                                until: deadline, expectedValue: address)
             let page = try await desktopControl("Browser page", role: kAXGroupRole, app: app,
                                                 pid: pid, until: deadline)
@@ -1987,7 +2041,7 @@ extension MacOSProbeInput {
                 if let failure = origin.failure { throw ProbeError(failure) }
                 return origin.mutationRequests == 1 ? true : nil
             }
-            let mounted = try await desktopControl("Edit Address", role: kAXButtonRole, app: app, pid: pid,
+            let mounted = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
                                                    until: deadline, expectedValue: address)
             let hosts = try browserHostFootprints(owner: pid)
             let unusedAfter = try blankBrowserAddresses(in: mounted.window, pid: pid).count
@@ -2287,9 +2341,6 @@ extension MacOSProbeInput {
                 )
                 evidence["browserFaviconBookmarkVisible"] = 1
                 evidence["browserFaviconHistoryVisible"] = 1
-                if !extraFaviconFormats.isEmpty {
-                    try await pressDesktopControl("Show Canvas", app: app, pid: pid, until: deadline)
-                }
             }
             var currentAddress = address
             for format in extraFaviconFormats {
@@ -2309,21 +2360,11 @@ extension MacOSProbeInput {
                     return source.port
                 }
                 let nextAddress = "http://127.0.0.1:\(port.rawValue)\(source.page)"
-                try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
-                try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: currentAddress,
-                                             to: nextAddress, app: app, pid: pid, until: deadline)
-                let _: Bool = try await waitFor(
-                    until: min(deadline, clock.now.advanced(by: .seconds(4))),
-                    failure: "the edited \(format.rawValue) favicon address did not have keyboard focus"
-                ) {
-                    guard let window = focusedWindow(app, pid: pid), CFEqual(window, initial.window),
-                          ownedWindowIDs(pid: pid) == [initial.id],
-                          let field = try unique(in: window, pid: pid, role: kAXTextFieldRole,
-                                                 label: "Web address", expectedValue: nextAddress),
-                          attribute(field, kAXFocusedAttribute) as? Bool == true else { return nil }
-                    return true
+                guard ownedWindowIDs(pid: pid) == [initial.id] else {
+                    throw ProbeError("the \(format.rawValue) favicon address left the original Browser window")
                 }
-                try await pressShortcut(CGKeyCode(kVK_Return), flags: [], app: app, pid: pid, until: deadline)
+                try await openBrowserAddress(nextAddress, from: currentAddress, app: app, pid: pid,
+                                             until: deadline)
                 _ = try await capture("browser-favicon-\(format.rawValue)-page.png",
                                       address: nextAddress, palette: .initial)
                 try await witnessFavicon(source, file: "browser-favicon-\(format.rawValue)-tab.png")
@@ -2389,10 +2430,7 @@ extension MacOSProbeInput {
                 try await click(initial.region)
                 try await witness("set-state", address: address, palette: .clicked, generation: 0)
             }
-            try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
-            try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: address, to: linkedAddress,
-                                         app: app, pid: pid, until: deadline)
-            try await pressShortcut(CGKeyCode(kVK_Return), flags: [], app: app, pid: pid, until: deadline)
+            try await openBrowserAddress(linkedAddress, from: address, app: app, pid: pid, until: deadline)
             try await witness("second-address", address: linkedAddress, palette: .changed, generation: 1)
 
             try await clickToolbar("Back")
@@ -2666,7 +2704,7 @@ extension MacOSProbeInput {
             func sceneGeometry() throws -> (chrome: CGRect, toolbar: CGRect)? {
                 guard let window = focusedWindow(app, pid: pid), CFEqual(window, changed.window),
                       ownedWindowIDs(pid: pid) == [changed.id], let bounds = screenBounds(window),
-                      let chrome = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Close Tab"),
+                      let chrome = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Browser menu"),
                       let toolbar = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Zoom Out"),
                       let chromeBounds = screenBounds(chrome), bounds.contains(chromeBounds),
                       let toolbarBounds = screenBounds(toolbar), bounds.contains(toolbarBounds) else { return nil }
@@ -2806,10 +2844,8 @@ extension MacOSProbeInput {
                 throw ProbeError("the page repaint or wheel input changed its History visit count")
             }
             let failedAddress = authority + origin.failedPage
-            try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline, activate: true)
-            try await replaceDesktopText("Web address", role: kAXTextFieldRole, from: address, to: failedAddress,
-                                         app: app, pid: pid, until: deadline)
-            try await pressShortcut(CGKeyCode(kVK_Return), flags: [], app: app, pid: pid, until: deadline)
+            try await openBrowserAddress(failedAddress, from: address, app: app, pid: pid, until: deadline,
+                                         activate: true)
             let failed = try await capture("browser-canvas-truncated.png", address: failedAddress, palette: .failed)
             guard failed.localRegion == initial.localRegion, origin.failedPageRequests == 1, origin.failure == nil else {
                 throw ProbeError("the truncated response did not appear once in the original Browser panel")
@@ -3171,7 +3207,7 @@ extension MacOSProbeInput {
             let trigger = try await desktopControl("Browser menu", role: kAXButtonRole, app: app, pid: pid,
                                                    until: deadline)
             guard CFEqual(trigger.window, window), let bounds = screenBounds(trigger.element) else {
-                throw ProbeError("the favicon Library's Browser menu changed its owned window")
+                throw ProbeError("the favicon Browser menu changed its owned window")
             }
             let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: windowID, page: bounds)
             defer { restore() }
@@ -3180,48 +3216,76 @@ extension MacOSProbeInput {
                                              deadline: deadline)
             let item = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
             guard CFEqual(item.window, window), ownedWindowIDs(pid: pid) == [windowID] else {
-                throw ProbeError("the favicon Library's menu item changed its owned window")
+                throw ProbeError("the favicon Browser menu item changed its owned window")
             }
             try press(item.element, until: deadline, name: label)
         }
-        func captureRow(_ section: String, file: String) async throws {
-            let action = try await desktopControl("Open in Workspace", role: kAXButtonRole, app: app, pid: pid,
-                                                  until: deadline)
-            guard CFEqual(action.window, window), let button = screenBounds(action.element) else {
+        func captureRow(_ section: String, role: String, in group: String? = nil, file: String) async throws {
+            let title = BrowserPanelOrigin.faviconTitle
+            // The tab chip carries the same title, so History rows are read
+            // inside the History page.
+            let row: (window: AXUIElement, element: AXUIElement)
+            if let group {
+                let page = try await desktopControl(group, role: kAXGroupRole, app: app, pid: pid,
+                                                    until: deadline)
+                let element: AXUIElement = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                    failure: "the \(group) page did not list the favicon page"
+                ) {
+                    try unique(in: page.element, pid: pid, role: role, label: title)
+                }
+                row = (page.window, element)
+            } else {
+                row = try await desktopControl(title, role: role, app: app, pid: pid, until: deadline)
+            }
+            guard CFEqual(row.window, window), let button = screenBounds(row.element) else {
                 throw ProbeError("the \(section) favicon row changed its owned window")
             }
-            // Each section has exactly one persisted URL. Its unique row button
-            // anchors the left-hand strip that holds the row's thumbnail.
+            // Each list has exactly one persisted URL. Its row, labeled with the
+            // page title, holds the thumbnail at its leading edge.
             try await MacOSWindowProbe.capture(
                 pid: pid, to: report.appendingPathComponent(file),
                 until: min(deadline, clock.now.advanced(by: .seconds(8))),
-                desktop: true, expectedLabels: [BrowserPanelOrigin.faviconTitle], windowID: windowID,
+                desktop: true, expectedLabels: [title], windowID: windowID,
                 pixelWitness: { image, windowBounds in
                     guard windowBounds.contains(button) else { return false }
-                    let row = CGRect(x: windowBounds.minX, y: button.midY - 9,
-                                     width: button.minX - windowBounds.minX, height: 18)
-                    return try browserFaviconColor(in: image, window: windowBounds, tab: row)
+                    let leading = max(windowBounds.minX, button.minX - 32)
+                    let strip = CGRect(x: leading, y: button.midY - 9,
+                                       width: min(button.maxX, button.minX + 32) - leading, height: 18)
+                    return try browserFaviconColor(in: image, window: windowBounds, tab: strip)
                 }
             )
         }
 
         guard try bookmarkURLs().isEmpty else {
-            throw ProbeError("the favicon Library witness requires empty private bookmarks")
+            throw ProbeError("the favicon bookmark witness requires empty private bookmarks")
         }
-        try await chooseMenu("Bookmark This Page")
+        // Electron's toolbar star bookmarks the displayed page.
+        try await pressDesktopControl("Bookmark this page", app: app, pid: pid, until: deadline)
         let _: Bool = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(6))),
             failure: "the favicon's exact page did not become the only Bookmark and History URL"
         ) {
             try bookmarkURLs() == [address] && history.observesSingleVisits(to: [address]) ? true : nil
         }
-        try await chooseMenu("Browser Library")
-        try await captureRow("Bookmark", file: "browser-favicon-bookmark.png")
-        try await pressDesktopControl("History", app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Search browsing history", role: kAXTextFieldRole,
+        _ = try await desktopControl("Remove bookmark", role: kAXButtonRole, app: app, pid: pid,
+                                     until: deadline)
+        try await chooseMenu("Bookmarks")
+        try await captureRow("Bookmark", role: kAXMenuItemRole, file: "browser-favicon-bookmark.png")
+        guard let windowBounds = screenBounds(window) else {
+            throw ProbeError("the favicon Browser window lost its bounds")
+        }
+        try postBrowserKeys(app: app, pid: pid, window: window, windowID: windowID,
+                            page: windowBounds, keys: [(CGKeyCode(kVK_Escape), nil)])
+        // History opens in its own Browser tab, like Electron's chrome://history/.
+        try await chooseMenu("History")
+        _ = try await desktopControl("Search history", role: kAXTextFieldRole,
                                      app: app, pid: pid, until: deadline, expectedValue: "")
-        try await captureRow("History", file: "browser-favicon-history.png")
-        trace("the exact Browser Library Bookmark and History rows painted the tab's favicon")
+        try await captureRow("History", role: kAXButtonRole, in: "History", file: "browser-favicon-history.png")
+        try await pressDesktopControl("Close History", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("Web address", role: kAXTextFieldRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: address)
+        trace("the exact Bookmarks submenu item and History row painted the tab's favicon")
     }
 
     @available(macOS 14.0, *)
@@ -3233,11 +3297,8 @@ extension MacOSProbeInput {
         guard let content = screenBounds(start.element), !content.isEmpty else {
             throw ProbeError("the Browser's start page had no visible content area")
         }
-        try await pressDesktopControl("Edit Address", app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Web address", role: kAXTextFieldRole,
-                                     from: "", to: "chrome://password-manager/passwords",
-                                     app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Go", app: app, pid: pid, until: deadline)
+        try await openBrowserAddress("chrome://password-manager/passwords", from: "", app: app, pid: pid,
+                                     until: deadline)
 
         let manager = try await desktopControl("Password manager", role: kAXHeadingRole, app: app,
                                                pid: pid, until: deadline, maximumWait: .seconds(10))
@@ -3296,7 +3357,7 @@ extension MacOSProbeInput {
                           width: page.width * 0.33, height: page.height - 20)
         let right = left.offsetBy(dx: page.width * 0.43, dy: 0)
         let regions = [(left, palette.left), (right, palette.right)]
-        let labels = ["New Tab", "Browser Library", "History", "Downloads", "Fit panel"]
+        let labels = ["New Tab", "Bookmarks", "History", "Passwords and autofill", "Fit panel"]
         var samples: [(CGRect, [Int])] = []
         for label in labels {
             guard let item = try unique(in: window, pid: pid, role: kAXMenuItemRole, label: label),
