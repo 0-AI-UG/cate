@@ -2,7 +2,8 @@
 //! `WorkspaceList`): Command-click toggles a row, Shift-click selects the
 //! range from the last clicked row, and a plain click opens the workspace
 //! and clears the selection. A selection of two or more rows offers "Close
-//! N Workspaces" on right-click; Escape clears it. Without a selection a
+//! N Workspaces" on right-click; Escape clears it, and Delete or Backspace
+//! in the focused list closes the selected rows. Without a selection a
 //! row drags onto another row to take its place. Clicking the shown row,
 //! double-clicking any row or Rename Workspace edits its name in place.
 
@@ -109,6 +110,8 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The list takes the keyboard so Delete closes the selection.
+        window.focus(&self.sidebar_focus, cx);
         let shown = matches!(&self.snapshot.screen, super::Screen::Workspace { folder, .. } if *folder == workspace);
         let plain = !(modifiers.shift || modifiers.platform || modifiers.control);
         if plain && (clicks >= 2 || shown) {
@@ -217,13 +220,34 @@ impl WorkspacesView {
 
     /// The selected rows still listed, when two or more are.
     pub(super) fn bulk_selection(&self) -> Option<Vec<DesktopWorkspace>> {
-        let selected: Vec<_> = self
-            .sidebar_selection
+        let selected = self.listed_selection();
+        (selected.len() >= 2).then_some(selected)
+    }
+
+    fn listed_selection(&self) -> Vec<DesktopWorkspace> {
+        self.sidebar_selection
             .iter()
             .filter(|workspace| self.snapshot.history.listed.contains(workspace))
             .cloned()
-            .collect();
-        (selected.len() >= 2).then_some(selected)
+            .collect()
+    }
+
+    /// Delete or Backspace in the workspace list (legacy `WorkspaceList`
+    /// keydown) closes the selected rows; true when there were any.
+    pub(super) fn delete_key_in_sidebar(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(event.keystroke.key.as_str(), "delete" | "backspace")
+            || event.keystroke.modifiers.modified()
+            || self.workspace_rename.is_some()
+            || self.listed_selection().is_empty()
+        {
+            return false;
+        }
+        self.close_selected_workspaces(cx);
+        true
     }
 
     /// Clears the multi-selection (Escape); true when there was one.
@@ -240,9 +264,10 @@ impl WorkspacesView {
     /// "Close N Workspaces" (legacy `closeSelected`): the shown workspace
     /// gives way to the nearest one left, else Welcome.
     pub(super) fn close_selected_workspaces(&mut self, cx: &mut Context<Self>) {
-        let Some(selected) = self.bulk_selection() else {
+        let selected = self.listed_selection();
+        if selected.is_empty() {
             return;
-        };
+        }
         self.sidebar_selection.clear();
         self.sidebar_anchor = None;
         if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen

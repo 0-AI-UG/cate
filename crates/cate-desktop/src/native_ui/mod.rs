@@ -465,6 +465,8 @@ struct WorkspacesView {
     snoozed_threads_open: bool,
     /// Wakes the sidebar when the soonest thread snooze ends.
     snooze_wake: Option<(i64, Task<()>)>,
+    /// Re-renders the keep-awake countdown while a timed request runs.
+    keep_awake_wake: Option<Task<()>>,
     /// Terminals seen running a program in the shown workspace.
     ran_terminals: Vec<cate_model::PanelId>,
     /// The running agent threads whose conversations the worker watches.
@@ -482,6 +484,9 @@ struct WorkspacesView {
     recording_shortcut: Option<(&'static str, gpui_kit::Subscription)>,
     /// The sidebar's multi-selected workspace rows and the last clicked row.
     sidebar_selection: Vec<DesktopWorkspace>,
+    /// The sidebar workspace list's keyboard focus (Delete closes the
+    /// selection).
+    sidebar_focus: gpui_kit::FocusHandle,
     sidebar_anchor: Option<DesktopWorkspace>,
     workspace_rename: Option<sidebar_selection::WorkspaceRename>,
     share_inputs: Option<workspace_share::ShareInputs>,
@@ -773,6 +778,7 @@ impl WorkspacesView {
             acknowledged_threads: Vec::new(),
             snoozed_threads_open: false,
             snooze_wake: None,
+            keep_awake_wake: None,
             ran_terminals: Vec::new(),
             watched_threads: Vec::new(),
             usage_price_editor: None,
@@ -784,6 +790,7 @@ impl WorkspacesView {
             shortcuts_expanded: false,
             recording_shortcut: None,
             sidebar_selection: Vec::new(),
+            sidebar_focus: cx.focus_handle(),
             sidebar_anchor: None,
             workspace_rename: None,
             share_inputs: None,
@@ -1893,6 +1900,7 @@ impl Render for WorkspacesView {
         }
         self.watch_running_threads(cx);
         self.wake_snoozed_threads(cx);
+        self.wake_keep_awake(cx);
         let sidebar_translucent = sidebar_settings::sync_window_background(
             matches!(self.snapshot.screen, Screen::Workspace { .. }) && !self.sidebar_hidden,
             &mut self.sidebar_translucent,

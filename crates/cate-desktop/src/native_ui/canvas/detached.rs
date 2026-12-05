@@ -452,6 +452,30 @@ fn first_stack(dock: &cate_model::Dock) -> (&DockId, &[PanelId]) {
     }
 }
 
+/// `bounds` (relative to its display) moved inside that display and shrunk
+/// to fit (legacy `clampToScreens`). A display that is gone falls back to
+/// the main one, as the window does.
+fn kept_on_display(bounds: Bounds<Pixels>, display: Option<DisplayId>, cx: &App) -> Bounds<Pixels> {
+    let Some(screen) = display
+        .and_then(|id| cx.find_display(id))
+        .or_else(|| cx.primary_display())
+    else {
+        return bounds;
+    };
+    clamped_to(bounds, screen.bounds().size)
+}
+
+fn clamped_to(bounds: Bounds<Pixels>, display: gpui_kit::Size<Pixels>) -> Bounds<Pixels> {
+    let local = Bounds::new(point(px(0.0), px(0.0)), display);
+    let frame = [
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+    ];
+    super::super::window_geometry::restorable(Some(frame), &[local]).unwrap_or(bounds)
+}
+
 fn open_detached(
     canvas: WeakEntity<WorkspaceCanvas>,
     id: WindowId,
@@ -463,7 +487,7 @@ fn open_detached(
     let display_id = placed.and_then(|placed| placed.display);
     let bounds = placed.map_or_else(
         || Bounds::centered(None, size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx),
-        |placed| placed.bounds,
+        |placed| kept_on_display(placed.bounds, display_id, cx),
     );
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
@@ -522,6 +546,28 @@ fn fresh_stack() -> Option<DockId> {
 mod tests {
     use super::*;
     use cate_model::{Canvas, CanvasId, CanvasNode, Dock, NodeId, Panel};
+
+    #[test]
+    fn a_detached_frame_is_kept_whole_on_its_display() {
+        let display = size(px(1440.0), px(900.0));
+        let frame =
+            |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        // Inside: unchanged.
+        assert_eq!(
+            clamped_to(frame(100.0, 80.0, 640.0, 480.0), display),
+            frame(100.0, 80.0, 640.0, 480.0)
+        );
+        // Dropped near the bottom right edge: moved back inside.
+        assert_eq!(
+            clamped_to(frame(1300.0, 850.0, 640.0, 480.0), display),
+            frame(800.0, 420.0, 640.0, 480.0)
+        );
+        // Larger than the display and off its top left: shrunk and moved.
+        assert_eq!(
+            clamped_to(frame(-50.0, -20.0, 2000.0, 1200.0), display),
+            frame(0.0, 0.0, 1440.0, 900.0)
+        );
+    }
 
     fn panel(kind: PanelKind, canvas: Option<&CanvasId>) -> Panel {
         Panel {
@@ -585,6 +631,7 @@ mod tests {
                 nodes: [(
                     NodeId::new("node").unwrap(),
                     CanvasNode {
+                        creation: 0,
                         rect: Rect {
                             x: 0.0,
                             y: 0.0,

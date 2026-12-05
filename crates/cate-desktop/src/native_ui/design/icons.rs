@@ -474,6 +474,7 @@ glyphs! {
     ChevronDown => "chevron-down",
     ChevronRight => "chevron-right",
     Close => "x",
+    Coffee => "coffee",
     Command => "command",
     FileText => "file-text",
     Files => "files",

@@ -1,7 +1,7 @@
 //! The left sidebar (legacy `app/sidebar`): resizable and hideable, with the
 //! Cate header, the agent threads, the workspace list with the shown
 //! workspace expanded into its views and panel tree, and the utilities bar
-//! (Usage, Settings, What's New, update) at the bottom.
+//! (Usage, Settings, Keep Awake, What's New, update) at the bottom.
 
 use super::{
     WorkspacesView, agent_threads, app_updates, bind_button_action,
@@ -16,6 +16,7 @@ use super::{
     sidebar_menu::MenuTarget,
     worker::{BrowserIntent, FilesIntent, RepositoryIntent, Request, SavedWorkspaceAction, Screen},
     workspace_label,
+    workspace_power::{self, PowerIntent},
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
@@ -677,6 +678,7 @@ impl WorkspacesView {
                 },
             )
         };
+        let keep_awake = self.keep_awake_button(folder, cx);
         let settings_shown = shown_page(self.settings_page, self.open_pages()).is_some();
         let settings = {
             let folder = folder.clone();
@@ -863,6 +865,12 @@ impl WorkspacesView {
             .child(
                 div()
                     .id("sidebar-workspaces")
+                    .track_focus(&self.sidebar_focus)
+                    .on_key_down(cx.listener(|view, event: &gpui_kit::KeyDownEvent, _, cx| {
+                        if view.delete_key_in_sidebar(event, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -883,6 +891,7 @@ impl WorkspacesView {
                     .pb_2()
                     .child(usage)
                     .child(settings)
+                    .child(keep_awake)
                     .child(div().flex_1())
                     .child(whats_new)
                     .children(update),
@@ -993,6 +1002,84 @@ impl WorkspacesView {
             self.request(Request::SaveUiState(state), cx);
         }
         cx.notify();
+    }
+
+    /// The keep-awake toggle (legacy toolbar `KeepAwakeButton`): filled
+    /// while the runtime's machine is kept awake, with the time left.
+    fn keep_awake_button(&self, folder: &DesktopWorkspace, cx: &Context<Self>) -> AnyElement {
+        use cate_protocol::runtime_rpc::KeepAwake;
+        let state = match &self.snapshot.screen {
+            Screen::Workspace { power, .. } => power.keep_awake(),
+            _ => None,
+        };
+        let now = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or_default();
+        let on = state.filter(|(mode, _)| *mode != KeepAwake::Off);
+        let theme = cx.cate().app.clone();
+        let folder = folder.clone();
+        div()
+            .relative()
+            .flex_none()
+            .child(bind_button_action(
+                design::icon_button(
+                    "keep-awake",
+                    Glyph::Coffee,
+                    workspace_power::keep_awake_label(state, now),
+                )
+                .selected(on.is_some()),
+                cx,
+                move |view, _, cx| {
+                    view.request(
+                        Request::Power {
+                            folder: folder.clone(),
+                            intent: PowerIntent::ToggleKeepAwake,
+                        },
+                        cx,
+                    )
+                },
+            ))
+            .children(on.map(|(_, end)| {
+                div()
+                    .absolute()
+                    .top(ui_px(-4.0))
+                    .left(ui_px(-8.0))
+                    .px_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .bg(theme.surface[3])
+                    .text_size(ui_px(9.0))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .whitespace_nowrap()
+                    .child(workspace_power::remaining_label(end, now))
+            }))
+            .into_any_element()
+    }
+
+    /// Re-renders the keep-awake countdown every 15 seconds (legacy) while a
+    /// timed request runs.
+    pub(super) fn wake_keep_awake(&mut self, cx: &mut Context<Self>) {
+        let timed = matches!(
+            &self.snapshot.screen,
+            Screen::Workspace { power, .. } if matches!(
+                power.keep_awake(),
+                Some((cate_protocol::runtime_rpc::KeepAwake::Timed { .. }, Some(_)))
+            )
+        );
+        if !timed {
+            self.keep_awake_wake = None;
+        } else if self.keep_awake_wake.is_none() {
+            let timer = cx
+                .background_executor()
+                .timer(std::time::Duration::from_secs(15));
+            self.keep_awake_wake = Some(cx.spawn(async move |view, cx| {
+                timer.await;
+                let _ = view.update(cx, |view, cx| {
+                    view.keep_awake_wake = None;
+                    cx.notify();
+                });
+            }));
+        }
     }
 
     /// Re-renders when the soonest thread snooze ends.

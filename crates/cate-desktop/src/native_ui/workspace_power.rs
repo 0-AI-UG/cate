@@ -92,9 +92,9 @@ impl WorkspacePower {
                 self.screen
                     .lifetime
                     .reset_observation(client.as_deref_mut());
-                if !self.screen.open
-                    && let Some(client) = client
-                {
+                // Both sides read afresh: the closed side keeps observing
+                // for the keep-awake indicator.
+                if let Some(client) = client {
                     client.cancel_power_observation();
                 }
             }
@@ -141,21 +141,42 @@ impl WorkspacePower {
         };
         let reply = client.take_power_reply();
         if !self.screen.open {
+            // Closed, the status stays observed for the keep-awake indicator.
             if let Some(reply) = reply {
                 self.screen.updating = false;
-                let reading = self.toggle == KeepAwakeToggle::Reading;
-                self.toggle = KeepAwakeToggle::Idle;
-                if reading
-                    && let Ok(snapshot) = reply
-                    && confirmed_epoch(client) == Some(&snapshot.epoch)
-                    && let Some(change) = toggled(&snapshot)
-                    && client.change_power(&change)
-                {
-                    self.toggle = KeepAwakeToggle::Changing;
+                self.toggle = match self.toggle {
+                    KeepAwakeToggle::Reading => KeepAwakeToggle::Requested,
+                    KeepAwakeToggle::Changing => KeepAwakeToggle::Idle,
+                    toggle => toggle,
+                };
+                match reply {
+                    Ok(snapshot) if confirmed_epoch(client) == Some(&snapshot.epoch) => {
+                        self.screen.snapshot = Some(Arc::new(snapshot));
+                    }
+                    _ => {
+                        self.screen.snapshot = None;
+                        self.retry = Some(Instant::now() + RETRY_DELAY);
+                    }
                 }
             }
-            if self.toggle == KeepAwakeToggle::Requested && client.observe_power(None) {
-                self.toggle = KeepAwakeToggle::Reading;
+            if self.toggle == KeepAwakeToggle::Requested {
+                // A known status changes at once; otherwise read it first.
+                match self.screen.snapshot.as_deref().map(toggled) {
+                    Some(Some(change)) if client.change_power(&change) => {
+                        self.toggle = KeepAwakeToggle::Changing;
+                    }
+                    Some(None) => self.toggle = KeepAwakeToggle::Idle,
+                    Some(Some(_)) => {}
+                    None if client.observe_power(None) => {
+                        self.toggle = KeepAwakeToggle::Reading;
+                    }
+                    None => {}
+                }
+            } else if self.toggle == KeepAwakeToggle::Idle
+                && self.retry.is_none_or(|retry| retry <= Instant::now())
+            {
+                self.retry = None;
+                client.observe_power(self.screen.snapshot.as_deref().map(PowerSnapshot::cursor));
             }
             return;
         }
@@ -233,6 +254,15 @@ fn toggled(snapshot: &PowerSnapshot) -> Option<PowerChange> {
 }
 
 impl PowerScreen {
+    /// The manual keep-awake request and its scheduled end (runtime Unix
+    /// milliseconds), once a supported status is known.
+    pub(super) fn keep_awake(&self) -> Option<(KeepAwake, Option<u64>)> {
+        self.snapshot
+            .as_deref()
+            .filter(|snapshot| snapshot.supported)
+            .map(|snapshot| (snapshot.mode, snapshot.expires_at_ms))
+    }
+
     fn accepts(&self, change: &PowerChange) -> bool {
         self.open
             && !self.updating
@@ -350,6 +380,31 @@ pub(super) fn render(
         .into_any_element()
 }
 
+/// The keep-awake button's time left (legacy `remainingLabel`): `∞` until
+/// the runtime stops, else whole minutes rounded up, as `2h 5m` past an hour.
+pub(super) fn remaining_label(expires_at_ms: Option<u64>, now_ms: u64) -> String {
+    let Some(end) = expires_at_ms else {
+        return "∞".into();
+    };
+    let minutes = end.saturating_sub(now_ms).div_ceil(60_000).max(1);
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, minutes) => format!("{hours}h {minutes}m"),
+    }
+}
+
+/// The keep-awake button's accessible name (legacy `KeepAwakeButton`).
+pub(super) fn keep_awake_label(state: Option<(KeepAwake, Option<u64>)>, now_ms: u64) -> String {
+    match state {
+        None | Some((KeepAwake::Off, _)) => "Keep awake: off".into(),
+        Some((KeepAwake::UntilStopped, _)) => "Keep awake: unlimited".into(),
+        Some((KeepAwake::Timed { .. }, end)) => {
+            format!("Keep awake: {} remaining", remaining_label(end, now_ms))
+        }
+    }
+}
+
 fn manual_status(mode: KeepAwake) -> String {
     match mode {
         KeepAwake::Off => "Manual keep-awake is off.".into(),
@@ -376,6 +431,33 @@ mod tests {
     use cate_test_support::{FixtureProcess, TestRun};
     use rustix::process::{Pid, Signal, kill_process};
     use std::{fs, path::Path, process::Command};
+
+    #[test]
+    fn the_keep_awake_button_names_its_state_and_time_left() {
+        let now = 1_000_000;
+        assert_eq!(remaining_label(None, now), "∞");
+        assert_eq!(remaining_label(Some(now + 1), now), "1m");
+        assert_eq!(remaining_label(Some(now - 5), now), "1m");
+        assert_eq!(remaining_label(Some(now + 30 * 60_000), now), "30m");
+        assert_eq!(remaining_label(Some(now + 60 * 60_000), now), "1h");
+        assert_eq!(remaining_label(Some(now + 125 * 60_000 - 1), now), "2h 5m");
+        assert_eq!(keep_awake_label(None, now), "Keep awake: off");
+        assert_eq!(
+            keep_awake_label(Some((KeepAwake::Off, None)), now),
+            "Keep awake: off"
+        );
+        assert_eq!(
+            keep_awake_label(Some((KeepAwake::UntilStopped, None)), now),
+            "Keep awake: unlimited"
+        );
+        assert_eq!(
+            keep_awake_label(
+                Some((KeepAwake::Timed { seconds: 3_600 }, Some(now + 59 * 60_000))),
+                now
+            ),
+            "Keep awake: 59m remaining"
+        );
+    }
 
     #[test]
     fn the_shortcut_turns_any_manual_request_off_and_otherwise_keeps_awake() {
@@ -463,6 +545,11 @@ mod tests {
             assert!(!power.screen().open);
             let enabled = observer.runtime_power_status().await.unwrap();
             assert_eq!(enabled.mode, KeepAwake::UntilStopped);
+            // The closed screen keeps the status for the indicator.
+            assert_eq!(
+                power.screen().keep_awake(),
+                Some((KeepAwake::UntilStopped, None))
+            );
             assert_eq!(enabled.revision, initial.revision + 1);
             assert_eq!(enabled.epoch, initial.epoch);
 
