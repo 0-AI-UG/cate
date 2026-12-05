@@ -41,7 +41,6 @@ import type { PanelRecord } from '@workspace/document/contract'
 import { OverlayHeader, OverlayModal } from '../chrome/chrome'
 import { registerOverlay, type OverlayViewProps } from '../overlays'
 import { useUIStore } from '../state/uiStore'
-import { openTextPreview } from './textPreview'
 
 // --- Overlays --------------------------------------------------------------------
 
@@ -158,7 +157,8 @@ export function registerWorkspaceViews(): () => void {
     useContextTransport: useAgentContextTransport,
     previewContext: agentContextPreview,
     pasteReference: pasteIntoTerminal,
-    openTextPreview,
+    // Lazy: the preview writes a Yjs buffer, and yjs stays out of the startup bundle.
+    openTextPreview: async (request) => (await import('./textPreview')).openTextPreview(request),
   })
   const stops = [
     registerOverlay('skills', SkillsOverlay),
