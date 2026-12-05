@@ -171,14 +171,9 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
                 editor.saved_as.as_ref().is_some_and(|receipt| receipt.destination == nested)
             }).await;
             assert_eq!(same_id, editor);
-            let receipt = saved.saved_as.clone().unwrap();
+            assert_eq!(saved.saved_as.as_ref().unwrap().destination, nested);
             assert_eq!(fs::read_to_string(project.join("exports/new/notes.txt")).unwrap(), draft);
             assert_eq!(fs::read_to_string(project.join("notes/existing.txt")).unwrap(), "Destination preimage\n");
-            requests.send(act(EditorAction::OpenSavedCopy(receipt.clone()))).await.unwrap();
-            let (_, opened) = editor_state(&mut snapshots, "distinct editor for the saved copy", |id, editor_state| {
-                id != editor && editor_state.text.as_deref() == Some(draft) && editor_state.save_source.is_some()
-            }).await;
-            assert_ne!(opened.save_source.as_ref().unwrap().buffer, receipt.buffer);
             assert_eq!(fs::read_to_string(project.join("notes/source.txt")).unwrap(), original);
             shutdown.send_replace(true);
         });

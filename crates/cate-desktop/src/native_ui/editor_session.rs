@@ -1,9 +1,8 @@
 use super::{
     editor::{
         ConflictChoice, ConflictObservation, DraftBasis, EditorAction, EditorSnapshot,
-        ObservedConflict, ObservedRecreation, ObservedReplace, ObservedSave,
-        ObservedSaveReconciliation, ObservedSaveSource, ObservedSavedCopy, OverwriteConfirmation,
-        PreviewScope,
+        ObservedConflict, ObservedRecreation, ObservedSave, ObservedSaveReconciliation,
+        ObservedSaveSource, ObservedSavedCopy, OverwriteConfirmation, PreviewScope,
     },
     editor_markdown::DiagramFeedback,
     editor_preview_resources::{PreviewImages, is_markdown},
@@ -11,7 +10,8 @@ use super::{
 };
 use cate_client::{
     EditorCommand, EditorFailure, EditorHistoryDirection, EditorResult, EditorValue,
-    EditorWatchUpdate, FileAttachment, FileConnectionIssue, FileReadId, FileReadResult,
+    EditorWatchUpdate, FileAttachment, FileConnectionIssue, FileReadFailure, FileReadId,
+    FileReadResult,
 };
 use cate_desktop::LocalReconnectSession;
 use cate_model::{TextBufferId, TextEdit, TextVersion, text_splice};
@@ -51,7 +51,6 @@ pub(super) struct EditorSession {
     busy_retries: u32,
     history: Option<(EditorHistoryDirection, ObservedSaveSource)>,
     sent_history: Option<(EditorHistoryDirection, Box<wire::Head>)>,
-    replacement: Option<ObservedReplace>,
     save_as: Option<SaveAsRequest>,
     destination_check: Option<DestinationCheck>,
     retired_destination: Option<FileReadId>,
@@ -105,7 +104,7 @@ enum EditorRequest {
 
 impl EditorSession {
     pub fn new(path: FilePath, line: Option<u32>) -> Self {
-        Self::opening(path, line, None)
+        Self::opening(path, line)
     }
 
     /// Places the opened file's cursor at this byte offset of its line.
@@ -126,16 +125,17 @@ impl EditorSession {
         session
     }
 
-    fn opening(path: FilePath, line: Option<u32>, recovered_buffer: Option<TextBufferId>) -> Self {
+    fn opening(path: FilePath, line: Option<u32>) -> Self {
         Self {
             snapshot: Arc::new(EditorSnapshot {
                 title: file_path_label(&path),
+                path: Some(path.clone()),
                 text: None,
                 draft_basis: None,
                 markdown_images: Arc::default(),
                 preview_scope: None,
                 diagram_feedback: None,
-                preview_visible: line.is_none() && recovered_buffer.is_none() && is_markdown(&path),
+                preview_visible: line.is_none() && is_markdown(&path),
                 line,
                 column: None,
                 edited_through: 0,
@@ -159,7 +159,7 @@ impl EditorSession {
             }),
             path,
             scoped_open: None,
-            buffer: recovered_buffer,
+            buffer: None,
             buffer_read_only: false,
             buffer_retired: false,
             ready: false,
@@ -184,16 +184,11 @@ impl EditorSession {
             busy_retries: 0,
             history: None,
             sent_history: None,
-            replacement: None,
             save_as: None,
             destination_check: None,
             retired_destination: None,
             overwrite: None,
         }
-    }
-
-    pub fn recovered(path: FilePath, buffer: TextBufferId) -> Self {
-        Self::opening(path, None, Some(buffer))
     }
 
     pub fn snapshot(&self) -> &Arc<EditorSnapshot> {
@@ -214,19 +209,6 @@ impl EditorSession {
                 buffer: head.buffer,
                 expected: head.version.clone(),
             })
-    }
-
-    pub(super) fn saved_copy_destination(
-        &mut self,
-        observed: ObservedSavedCopy,
-        attachment: Option<FileAttachment>,
-    ) -> Option<FilePath> {
-        (self.ready
-            && self.attachment == attachment
-            && attachment == Some(observed.attachment)
-            && self.snapshot.saved_as.as_ref() == Some(&observed)
-            && self.can_leave())
-        .then_some(observed.destination)
     }
 
     pub(super) fn preview_source(&self) -> Option<(&FilePath, &Arc<str>)> {
@@ -311,7 +293,6 @@ impl EditorSession {
             || self.in_flight
             || self.retry.is_some()
             || self.history.is_some()
-            || self.replacement.is_some()
             || self.save_as.is_some()
             || matches!(
                 self.destination_check,
@@ -427,11 +408,6 @@ impl EditorSession {
             {
                 self.reconcile_save = Some(observed);
             }
-            EditorAction::Replace(replace)
-                if !self.snapshot.busy && self.can_replace_observed(&replace) =>
-            {
-                self.replacement = Some(replace);
-            }
             EditorAction::History { direction, source }
                 if !self.snapshot.busy && self.save_source().as_ref() == Some(&source) =>
             {
@@ -465,7 +441,6 @@ impl EditorSession {
             self.busy_retries = 0;
             self.history = None;
             self.sent_history = None;
-            self.replacement = None;
             self.save_as = None;
             self.cancel_overwrite();
             self.resolve = None;
@@ -885,7 +860,7 @@ impl EditorSession {
         if self.save_source().as_ref() != Some(&source) {
             return;
         }
-        if let Ok(capture) = result.result
+        if let Ok(capture) = &result.result
             && let Ok(bytes) = u32::try_from(capture.bytes.len())
             && bytes <= wire::MAX_TEXT_BYTES
         {
@@ -898,8 +873,19 @@ impl EditorSession {
                     sha256: capture.sha256,
                 },
             });
+        } else if let Err(FileReadFailure::Remote(error)) = &result.result
+            && error.code == RpcErrorCode::Gone
+            && let Some(source) = self.copy_source()
+        {
+            // A free name: create the copy and any missing folders.
+            self.save_as = Some(SaveAsRequest {
+                destination,
+                source,
+                create_parents: true,
+                overwrite: None,
+            });
         } else {
-            self.fail("The destination could not be read. Use Create Copy for a new path.".into());
+            self.fail("The destination could not be read.".into());
         }
     }
 
@@ -1031,12 +1017,6 @@ impl EditorSession {
         {
             return None;
         }
-        if let EditorRequest::Command(EditorCommand::Replace(replace)) = &request
-            && !self.can_replace(replace)
-        {
-            self.replacement_changed();
-            return None;
-        }
         if let EditorRequest::Command(EditorCommand::Resolve(resolve)) = &request
             && !self.disk_conflict_observation().is_some_and(|observed| {
                 observed.buffer == resolve.buffer
@@ -1127,20 +1107,10 @@ impl EditorSession {
             if self.save_as.take().is_some() {
                 self.fail("Resolve the current file state before creating a copy.".into());
             }
-            if self.replacement.take().is_some() {
-                self.fail("Resolve the current file state before replacing text.".into());
-            }
             return None;
         }
         if self.save_as.is_some() {
             return self.take_save_as();
-        }
-        if let Some(request) = self.replacement.take() {
-            if self.can_replace_observed(&request) {
-                Arc::make_mut(&mut self.snapshot).error = None;
-                return Some(EditorCommand::Replace(request.request));
-            }
-            self.replacement_changed();
         }
         let head = self.head.as_ref()?;
         if let Some(desired) = &self.desired
@@ -1169,29 +1139,6 @@ impl EditorSession {
             }
         }
         self.take_save()
-    }
-
-    fn can_replace(&self, request: &wire::Replace) -> bool {
-        request.valid()
-            && self.settled_head().is_some_and(|head| {
-                head.buffer == request.buffer
-                    && head.version == request.replace.expected
-                    && head.external.is_none()
-            })
-    }
-
-    fn can_replace_observed(&self, observed: &ObservedReplace) -> bool {
-        observed.request.valid()
-            && observed.request.buffer == observed.source.buffer
-            && observed.request.replace.expected == observed.source.expected
-            && self.save_source().as_ref() == Some(&observed.source)
-    }
-
-    fn replacement_changed(&mut self) {
-        self.fail(
-            "The file changed before the replacement. Review the current matches and try again."
-                .into(),
-        );
     }
 
     fn take_save(&mut self) -> Option<EditorCommand> {
@@ -1730,8 +1677,6 @@ mod tests {
         let directed = EditorSession::new(path.clone(), Some(12));
         assert_eq!(directed.snapshot.line, Some(12));
         assert!(!directed.snapshot.preview_visible);
-        let recovered = EditorSession::recovered(path, TextBufferId::new([1; 16]).unwrap());
-        assert!(!recovered.snapshot.preview_visible);
         let source = EditorSession::new(FilePath::Utf8("src/main.rs".into()), None);
         assert!(!source.snapshot.preview_visible);
     }
@@ -2069,105 +2014,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_keeps_the_displayed_buffer_and_retires_on_a_new_draft() {
-        let (mut editor, _) = conflict();
-        let mut head = editor.head.clone().unwrap();
-        head.external = None;
-        capture(&mut editor, head.clone(), "base draft");
-        let request = wire::Replace {
-            buffer: head.buffer,
-            replace: cate_model::TextReplace {
-                expected: head.version.clone(),
-                query: "base".into(),
-                replacement: "next".into(),
-                target: cate_model::TextReplaceTarget::All,
-                whole_word: false,
-                ignore_case: false,
-                regex: false,
-            },
-        };
-        let source = editor.save_source().unwrap();
-        let observe = |request| {
-            EditorAction::Replace(ObservedReplace {
-                source: source.clone(),
-                request,
-            })
-        };
-        let mut other = request.clone();
-        other.buffer = TextBufferId::new([9; 16]).unwrap();
-        editor.act(observe(other));
-        assert!(editor.replacement.is_none());
-
-        editor.act(observe(request.clone()));
-        let result = || EditorResult {
-            command: EditorCommand::Replace(request.clone()),
-            outcome: Err(EditorFailure::Remote(RpcError {
-                code: RpcErrorCode::Conflict,
-                message: "text owner busy".into(),
-            })),
-        };
-        assert!(matches!(editor.next_action(&mut idle_client()),
-            Some(EditorCommand::Replace(sent)) if sent == request));
-        editor.receive(result());
-        assert!(matches!(editor.take_retry(None),
-            Some(EditorRequest::Command(EditorCommand::Replace(sent))) if sent == request));
-        editor.receive(result());
-        draft(&mut editor, 1, "base changed locally");
-        assert!(editor.take_retry(None).is_none());
-
-        let mut rebound = head;
-        rebound.buffer = TextBufferId::new([9; 16]).unwrap();
-        editor.desired = None;
-        capture(&mut editor, rebound, "base draft");
-        assert!(editor.settled_head().is_some());
-        editor.act(observe(request));
-        assert!(editor.replacement.is_none());
-    }
-
-    #[test]
-    fn reattaching_requires_a_fresh_replace_action_even_at_the_same_head() {
-        let (mut editor, _) = conflict();
-        let mut files = cate_client::FileConnection::default();
-        editor.attachment = Some(files.attach().unwrap());
-        let mut head = editor.head.clone().unwrap();
-        head.external = None;
-        capture(&mut editor, head.clone(), "base draft");
-        let old = ObservedReplace {
-            source: editor.save_source().unwrap(),
-            request: wire::Replace {
-                buffer: head.buffer,
-                replace: cate_model::TextReplace {
-                    expected: head.version.clone(),
-                    query: "base".into(),
-                    replacement: "updated".into(),
-                    target: cate_model::TextReplaceTarget::All,
-                    whole_word: false,
-                    ignore_case: false,
-                    regex: false,
-                },
-            },
-        };
-        editor.act(EditorAction::Replace(old.clone()));
-        assert!(editor.replacement.is_some());
-
-        let replacement = files.attach().unwrap();
-        editor.reconcile_attachment(Some(replacement), true, false, None);
-        capture(&mut editor, head, "base draft");
-        assert!(editor.replacement.is_none());
-        editor.act(EditorAction::Replace(old.clone()));
-        assert!(editor.next_action(&mut idle_client()).is_none());
-
-        let source = editor.save_source().unwrap();
-        assert_eq!(source.attachment, replacement);
-        editor.act(EditorAction::Replace(ObservedReplace {
-            request: old.request.clone(),
-            source,
-        }));
-        assert!(matches!(editor.next_action(&mut idle_client()),
-            Some(EditorCommand::Replace(sent)) if sent == old.request));
-    }
-
-    #[test]
     fn history_requires_the_observed_head_and_attachment_at_dispatch() {
         let (mut editor, _) = conflict();
         let mut files = cate_client::FileConnection::default();
@@ -2377,70 +2223,6 @@ mod tests {
         assert!(editor.retry.is_none());
         editor.receive(busy());
         assert!(editor.retry.is_none());
-    }
-
-    #[test]
-    fn open_copy_requires_current_save_receipt_and_attachment() {
-        let (mut editor, _) = conflict();
-        let mut files = cate_client::FileConnection::default();
-        let attachment = files.attach().unwrap();
-        editor.attachment = Some(attachment);
-        let mut head = editor.head.clone().unwrap();
-        head.external = None;
-        let destination = FilePath::Utf8("copy.txt".into());
-        let saved = |operation| {
-            let mut head = head.clone();
-            head.save_counter = operation;
-            EditorResult {
-                command: EditorCommand::Save(wire::Save {
-                    buffer: head.buffer,
-                    operation,
-                }),
-                outcome: Ok(EditorValue::Saved(wire::Saved {
-                    info: wire::SaveInfo {
-                        recreate: true,
-                        create_parents: false,
-                        destination: Some(destination.clone()),
-                        overwrite: None,
-                        operation,
-                        version: head.version.clone(),
-                        baseline: head.baseline,
-                        target: head.baseline,
-                        status: wire::SaveStatus::Saved,
-                    },
-                    head,
-                })),
-            }
-        };
-
-        editor.reconcile_attachment(Some(attachment), true, false, Some(saved(1)));
-        let old = editor.snapshot.saved_as.clone().unwrap();
-        editor.reconcile_attachment(Some(attachment), true, false, Some(saved(2)));
-        let current = editor.snapshot.saved_as.clone().unwrap();
-        assert!(
-            editor
-                .saved_copy_destination(old, Some(attachment))
-                .is_none()
-        );
-        assert_eq!(
-            editor.saved_copy_destination(current.clone(), Some(attachment)),
-            Some(destination.clone())
-        );
-
-        files.connection_lost(attachment);
-        let replacement = files.attach().unwrap();
-        assert!(
-            editor
-                .saved_copy_destination(current.clone(), Some(replacement))
-                .is_none()
-        );
-        editor.reconcile_attachment(Some(replacement), true, false, Some(saved(2)));
-        assert!(editor.snapshot.saved_as.is_none());
-        assert!(
-            editor
-                .saved_copy_destination(current, Some(replacement))
-                .is_none()
-        );
     }
 
     fn missing_file() -> (EditorSession, ObservedRecreation) {

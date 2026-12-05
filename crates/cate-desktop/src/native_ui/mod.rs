@@ -14,7 +14,6 @@ mod connection_problem;
 mod design;
 mod dev_process;
 mod editor;
-mod editor_find;
 mod editor_markdown;
 mod editor_preview_resources;
 mod editor_session;

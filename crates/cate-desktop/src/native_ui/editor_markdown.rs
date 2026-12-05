@@ -5,7 +5,10 @@ use cate_protocol::file_rpc::{FilePath, MAX_FILE_PATH_UNITS};
 use gpui_kit::{
     App, ClipboardItem, ImageSource, Overflow, ParentElement, SharedString, StyleRefinement,
     Styled, Window,
-    base::text::editor_host::{BlockNode, CodeBlock},
+    base::text::{
+        MarkdownExtensions,
+        editor_host::{BlockNode, CodeBlock, parse_markdown},
+    },
     component::{
         button::Button,
         text::{TextView, TextViewStyle},
@@ -43,12 +46,9 @@ pub(super) fn preview(
     images: Arc<PreviewImages>,
     scope: Option<Arc<PreviewScope>>,
     feedback: Option<DiagramFeedback>,
-    render: impl Fn(&Arc<MarkdownDiagramBlock>, &mut App) + Send + Sync + 'static,
     open_link: impl Fn(&SharedString, &mut Window, &mut App) + Send + Sync + 'static,
 ) -> TextView {
     let markdown = Arc::clone(text);
-    let render = Arc::new(render);
-    let can_render = scope.is_some();
     let mut code_block = StyleRefinement::default();
     code_block.overflow.x = Some(Overflow::Scroll);
     TextView::markdown("editor-markdown-preview", text)
@@ -80,23 +80,12 @@ pub(super) fn preview(
             let message = diagram
                 .as_ref()
                 .and_then(|diagram| feedback.as_ref()?.message_for(diagram));
-            let render_button = diagram.filter(|_| can_render).map(|diagram| {
-                let render = Arc::clone(&render);
-                let diagram = Arc::new(diagram);
-                Button::new("render-markdown-diagram")
-                    .label("Render diagram")
-                    .on_click(move |_, _, cx| {
-                        render(&diagram, cx);
-                        cx.stop_propagation();
-                    })
-            });
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .children(block.lang().map(|language| div().text_xs().child(language)))
                 .children(copy)
-                .children(render_button)
                 .children(message.map(|message| div().text_xs().child(message)))
         })
         .link(move |link, _| {
@@ -186,6 +175,30 @@ fn decode_link_component(component: &str) -> Option<Vec<u8>> {
         return None;
     }
     Some(decoded)
+}
+
+/// The Mermaid and math blocks of `markdown`, parsed like the preview.
+pub(super) fn diagram_blocks(markdown: &Arc<str>) -> Vec<MarkdownDiagramBlock> {
+    fn walk(markdown: &Arc<str>, nodes: &[BlockNode], blocks: &mut Vec<MarkdownDiagramBlock>) {
+        for node in nodes {
+            match node {
+                BlockNode::CodeBlock(block) => {
+                    blocks.extend(retained_diagram_block(markdown, block));
+                }
+                BlockNode::Root { children, .. }
+                | BlockNode::Blockquote { children, .. }
+                | BlockNode::Surface { children, .. }
+                | BlockNode::List { children, .. }
+                | BlockNode::ListItem { children, .. } => walk(markdown, children, blocks),
+                _ => {}
+            }
+        }
+    }
+    let mut blocks = Vec::new();
+    if let Ok(nodes) = parse_markdown(markdown, Arc::new(MarkdownExtensions::default())) {
+        walk(markdown, &nodes, &mut blocks);
+    }
+    blocks
 }
 
 fn retained_diagram_block(markdown: &Arc<str>, block: &CodeBlock) -> Option<MarkdownDiagramBlock> {

@@ -525,18 +525,7 @@ impl FilesSession {
         if let Some((current, editor)) = &mut self.editor
             && *current == id
         {
-            if let EditorAction::OpenSavedCopy(receipt) = action {
-                if self.epoch.is_some()
-                    && let Some(generation) = next_editor.checked_add(1)
-                    && let Some(path) = editor
-                        .saved_copy_destination(receipt, client.session().files().attachment())
-                {
-                    client.stop_editor_watch();
-                    self.preview.retire(client);
-                    *next_editor = generation;
-                    self.editor = Some((generation, EditorSession::new(path, None)));
-                }
-            } else if let EditorAction::SetPreview(visible) = action {
+            if let EditorAction::SetPreview(visible) = action {
                 if !visible {
                     self.preview.retire(client);
                 }

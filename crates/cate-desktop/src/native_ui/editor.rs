@@ -1,5 +1,5 @@
 use super::{
-    bind_button_action, browser_tabs::web_url, editor_find::EditorFind, editor_markdown,
+    bind_button_action, browser_tabs::web_url, editor_markdown,
     editor_preview_resources::PreviewImages, repository::file_path_label,
 };
 use cate_client::{EditorHistoryDirection, EditorHistoryState, FileAttachment, FileReadId};
@@ -7,19 +7,18 @@ use cate_desktop::MarkdownDiagramBlock;
 use cate_model::{TextBufferId, TextVersion, rebase_text_selection};
 use cate_protocol::file_rpc::{
     FilePath,
-    text::{DiskObservation, DiskVersion, MAX_TEXT_BYTES, Replace},
+    text::{DiskObservation, DiskVersion, MAX_TEXT_BYTES},
 };
 use gpui_kit::{
     AnyElement, App, Context, Entity, EntityInputHandler, IntoElement, KeyBinding, Render, Window,
     actions,
     base::{Disableable, StyledExt},
     component::{
-        ActiveTheme,
-        button::Button,
+        ActiveTheme, Sizable,
+        button::{Button, ButtonVariants},
         input::{
             Editor, EditorState, Escape as EscapeInput, Input, InputEditsEvent, InputEvent,
-            InputState, Position, Redo, Replace as ReplaceEditor, Rope, RopeExt,
-            Search as SearchEditor, Undo,
+            InputState, Position, Redo, Rope, RopeExt, Undo,
         },
     },
     div,
@@ -67,6 +66,8 @@ fn go_to_line_target(value: &str, lines: u32) -> Option<Position> {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct EditorSnapshot {
     pub title: String,
+    /// The open file's runtime path (Save As starts from it).
+    pub path: Option<FilePath>,
     pub text: Option<Arc<str>>,
     pub draft_basis: Option<DraftBasis>,
     pub markdown_images: Arc<PreviewImages>,
@@ -239,12 +240,6 @@ pub(super) struct ObservedSave {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct ObservedReplace {
-    pub source: ObservedSaveSource,
-    pub request: Replace,
-}
-
-#[derive(Clone, PartialEq, Eq)]
 pub(super) struct ObservedRecreation {
     pub source: ObservedSaveSource,
     pub operation: u64,
@@ -298,7 +293,6 @@ pub(super) enum EditorAction {
     },
     ConfirmOverwrite(OverwriteConfirmation),
     CancelOverwrite,
-    OpenSavedCopy(ObservedSavedCopy),
     ResolveConflict {
         observed: ConflictObservation,
         choice: ConflictChoice,
@@ -308,7 +302,6 @@ pub(super) enum EditorAction {
         direction: EditorHistoryDirection,
         source: ObservedSaveSource,
     },
-    Replace(ObservedReplace),
 }
 
 pub(super) struct MarkdownWebLink {
@@ -325,9 +318,13 @@ pub(super) struct EditorPane {
     open_web_link: Box<OpenWebLink>,
     input: Option<EditorInput>,
     revision: u64,
-    find: Option<Entity<EditorFind>>,
+    /// The Save As dialog's file name field while the dialog is open.
     save_as_path: Option<Entity<InputState>>,
     go_to_line: Option<Entity<InputState>>,
+    /// Dismiss on the deleted-file banner hides it until the file returns.
+    missing_dismissed: bool,
+    /// Diagram blocks of the shown preview already sent for rendering.
+    requested_diagrams: Vec<Arc<MarkdownDiagramBlock>>,
 }
 
 struct EditorInput {
@@ -348,9 +345,10 @@ impl EditorPane {
             on_action: Box::new(on_action),
             open_web_link: Box::new(open_web_link),
             input: None,
-            find: None,
             save_as_path: None,
             go_to_line: None,
+            missing_dismissed: false,
+            requested_diagrams: Vec::new(),
         }
     }
 
@@ -361,13 +359,16 @@ impl EditorPane {
         if snapshot.saved_as.is_some() && snapshot.saved_as != self.snapshot.saved_as {
             self.save_as_path = None;
         }
-        self.snapshot = snapshot;
-        if let Some(find) = &self.find {
-            let source = self.observed_save_source().cloned();
-            find.update(cx, |find, cx| {
-                find.sync(self.snapshot.text.clone(), source, cx);
-            });
+        if snapshot.disk != Some(DiskObservation::Missing) {
+            self.missing_dismissed = false;
         }
+        if snapshot.preview_scope.as_ref().map(Arc::as_ptr)
+            != self.snapshot.preview_scope.as_ref().map(Arc::as_ptr)
+            || !snapshot.preview_visible
+        {
+            self.requested_diagrams.clear();
+        }
+        self.snapshot = snapshot;
         cx.notify();
     }
 
@@ -434,18 +435,6 @@ impl EditorPane {
         })
     }
 
-    fn toggle_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.save_as_path.take().is_some() {
-            (self.on_action)(EditorAction::CancelOverwrite);
-            if let Some(input) = &self.input {
-                input.state.update(cx, |state, cx| state.focus(window, cx));
-            }
-            cx.notify();
-        } else {
-            self.open_save_as(window, cx);
-        }
-    }
-
     fn open_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = &self.save_as_path {
             path.update(cx, |path, cx| path.focus(window, cx));
@@ -454,13 +443,19 @@ impl EditorPane {
         if self.snapshot.busy || self.observed_copy_source().is_none() {
             return;
         }
-        let path = cx.new(|cx| InputState::new(window, cx).placeholder("folder/copy.txt"));
+        let name = self
+            .snapshot
+            .path
+            .as_ref()
+            .map(file_path_label)
+            .unwrap_or_default();
+        let path = cx.new(|cx| InputState::new(window, cx).default_value(name));
         cx.subscribe(&path, |view, path, event, cx| {
             if view.save_as_path.as_ref() != Some(&path) {
                 return;
             }
             match event {
-                InputEvent::PressEnter { .. } => view.submit_save_as(false, cx),
+                InputEvent::PressEnter { .. } => view.submit_save_as(cx),
                 InputEvent::Change => {
                     if view.snapshot.checking_destination || view.snapshot.overwrite.is_some() {
                         (view.on_action)(EditorAction::CancelOverwrite);
@@ -476,16 +471,37 @@ impl EditorPane {
         cx.notify();
     }
 
-    fn submit_save_as(&self, create_parents: bool, cx: &Context<Self>) {
+    /// Like legacy SavePathDialog, Save first checks the destination: an
+    /// existing file asks Replace it?, a new path creates the copy and any
+    /// missing folders.
+    fn submit_save_as(&self, cx: &Context<Self>) {
         let Some((destination, source)) = self.save_destination(cx) else {
             return;
         };
-        if !self.snapshot.checking_destination {
+        if self.snapshot.checking_destination || self.snapshot.overwrite.is_some() {
+            return;
+        }
+        if self.observed_save_source() == Some(&source) {
+            (self.on_action)(EditorAction::ReviewOverwrite {
+                destination,
+                source,
+            });
+        } else {
             (self.on_action)(EditorAction::SaveAs {
                 destination,
                 source,
-                create_parents,
+                create_parents: true,
             });
+        }
+    }
+
+    fn close_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.save_as_path.take().is_some() {
+            (self.on_action)(EditorAction::CancelOverwrite);
+            if let Some(input) = &self.input {
+                input.state.update(cx, |state, cx| state.focus(window, cx));
+            }
+            cx.notify();
         }
     }
 
@@ -502,127 +518,125 @@ impl EditorPane {
                 == Some((observed.destination.clone(), observed.source.clone()))
     }
 
-    fn save_as_form(&self, path: &Entity<InputState>, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Legacy SavePathDialog: a file name, Cancel and Save, then Replace it?
+    /// when the name is taken.
+    fn save_as_dialog(
+        &self,
+        path: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let value = path.read(cx).value();
         let valid = save_as_destination(value.as_ref()).is_some();
         let theme = cx.theme();
+        let (border, background, muted, danger) = (
+            theme.border,
+            theme.background,
+            theme.muted_foreground,
+            theme.danger,
+        );
+        let replacing = self.snapshot.overwrite.clone();
+        let footer = if let Some(observed) = replacing {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().child(format!(
+                    "\u{201c}{}\u{201d} already exists. Replace it?",
+                    file_path_label(&observed.destination)
+                )))
+                .child(bind_button_action(
+                    Button::new("editor-save-as-keep").label("Cancel"),
+                    cx,
+                    |view, _, _| (view.on_action)(EditorAction::CancelOverwrite),
+                ))
+                .child(bind_button_action(
+                    Button::new("editor-save-as-replace")
+                        .label("Replace")
+                        .disabled(!self.can_confirm_overwrite(&observed, cx)),
+                    cx,
+                    move |view, _, cx| {
+                        if view.can_confirm_overwrite(&observed, cx) {
+                            (view.on_action)(EditorAction::ConfirmOverwrite(observed.clone()));
+                        }
+                    },
+                ))
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(path)
+                            .id("editor-save-as-path")
+                            .aria_label("File name"),
+                    ),
+                )
+                .child(bind_button_action(
+                    Button::new("editor-save-as-cancel").label("Cancel"),
+                    cx,
+                    |view, window, cx| view.close_save_as(window, cx),
+                ))
+                .child(bind_button_action(
+                    Button::new("editor-save-as-save").label("Save").disabled(
+                        !valid
+                            || self.observed_copy_source().is_none()
+                            || self.snapshot.checking_destination,
+                    ),
+                    cx,
+                    |view, _, cx| view.submit_save_as(cx),
+                ))
+        };
         div()
+            .id("editor-save-as")
+            .absolute()
+            .inset_0()
+            .occlude()
             .flex()
-            .flex_col()
-            .flex_none()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
+            .items_center()
+            .justify_center()
+            .capture_action(cx.listener(|view, _: &EscapeInput, window, cx| {
+                if view.snapshot.overwrite.is_some() {
+                    (view.on_action)(EditorAction::CancelOverwrite);
+                } else {
+                    view.close_save_as(window, cx);
+                }
+                cx.stop_propagation();
+            }))
             .child(
                 div()
+                    .id("editor-save-as-dialog")
+                    .role(gpui_kit::Role::Dialog)
+                    .aria_label("Save As")
+                    .w(px(420.0))
+                    .max_w_full()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(path)
-                                .id("editor-save-as-path")
-                                .aria_label("Save As path"),
-                        ),
-                    )
-                    .child(
-                        Button::new("editor-create-copy")
-                            .label("Create Copy")
-                            .disabled(
-                                !valid
-                                    || self.observed_copy_source().is_none()
-                                    || self.snapshot.checking_destination,
-                            )
-                            .on_click(cx.listener(|view, _, _, cx| view.submit_save_as(false, cx))),
-                    )
-                    .child(bind_button_action(
-                        Button::new("editor-review-overwrite")
-                            .label("Review Existing File")
-                            .disabled(
-                                !valid
-                                    || self.observed_save_source().is_none()
-                                    || self.snapshot.checking_destination,
-                            ),
-                        cx,
-                        |view, _, cx| {
-                            if let Some((destination, source)) = view.save_destination(cx)
-                                && view.observed_save_source() == Some(&source)
-                                && !view.snapshot.checking_destination
-                            {
-                                (view.on_action)(EditorAction::ReviewOverwrite {
-                                    destination,
-                                    source,
-                                });
-                            }
-                        },
-                    )),
-            )
-            .when(valid && value.contains('/'), |form| {
-                form.child(
-                    Button::new("editor-create-copy-with-folders")
-                        .label("Create Copy and Folders")
-                        .disabled(
-                            self.observed_copy_source().is_none()
-                                || self.snapshot.checking_destination,
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(border)
+                    .bg(background)
+                    .shadow_lg()
+                    .child(div().font_semibold().child("Save As"))
+                    .when(!valid && !value.is_empty(), |dialog| {
+                        dialog.child(
+                            div()
+                                .id("editor-save-as-error")
+                                .role(gpui_kit::Role::Alert)
+                                .text_sm()
+                                .text_color(danger)
+                                .child(
+                                    "Use a relative path with / between folders and a file name.",
+                                ),
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.submit_save_as(true, cx))),
-                )
-            })
-            .child(div().text_sm().text_color(theme.muted_foreground).child(
-                if valid || value.is_empty() {
-                    "Enter a file path relative to this workspace."
-                } else {
-                    "Use a relative path with / between folders and a file name."
-                },
-            ))
-            .when(self.snapshot.checking_destination, |form| {
-                form.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().child("Checking the destination…"))
-                        .child(bind_button_action(
-                            Button::new("editor-cancel-overwrite-read").label("Cancel Overwrite"),
-                            cx,
-                            |view, _, _| (view.on_action)(EditorAction::CancelOverwrite),
-                        )),
-                )
-            })
-            .when_some(self.snapshot.overwrite.clone(), |form, observed| {
-                let label = format!(
-                    "Replace {} ({} bytes)?",
-                    file_path_label(&observed.destination),
-                    observed.preimage.bytes
-                );
-                form.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().child(label))
-                        .child(bind_button_action(
-                            Button::new("editor-confirm-overwrite")
-                                .label("Confirm Overwrite")
-                                .disabled(!self.can_confirm_overwrite(&observed, cx)),
-                            cx,
-                            move |view, _, cx| {
-                                if view.can_confirm_overwrite(&observed, cx) {
-                                    (view.on_action)(EditorAction::ConfirmOverwrite(
-                                        observed.clone(),
-                                    ));
-                                }
-                            },
-                        ))
-                        .child(bind_button_action(
-                            Button::new("editor-cancel-overwrite").label("Cancel Overwrite"),
-                            cx,
-                            |view, _, _| (view.on_action)(EditorAction::CancelOverwrite),
-                        )),
-                )
-            })
+                    })
+                    .when(self.snapshot.checking_destination, |dialog| {
+                        dialog.child(div().text_sm().text_color(muted).child("Checking…"))
+                    })
+                    .child(footer),
+            )
     }
 
     fn history_source(&self, direction: EditorHistoryDirection) -> Option<&ObservedSaveSource> {
@@ -697,46 +711,6 @@ impl EditorPane {
         )
     }
 
-    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(find) = &self.find {
-            find.update(cx, |find, cx| find.focus(window, cx));
-            return;
-        }
-        let Some(input) = &self.input else {
-            return;
-        };
-        let editor = input.state.clone();
-        let owner = cx.entity().downgrade();
-        let find = cx.new(|cx| {
-            let mut find = EditorFind::new(
-                editor,
-                move |find, replace, app| {
-                    let _ = owner.update(app, |view, _| {
-                        if view
-                            .find
-                            .as_ref()
-                            .is_some_and(|current| current.entity_id() == find)
-                            && view.observed_save_source() == Some(&replace.source)
-                        {
-                            (view.on_action)(EditorAction::Replace(replace));
-                        }
-                    });
-                },
-                window,
-                cx,
-            );
-            find.sync(
-                self.snapshot.text.clone(),
-                self.observed_save_source().cloned(),
-                cx,
-            );
-            find.focus(window, cx);
-            find
-        });
-        self.find = Some(find);
-        cx.notify();
-    }
-
     fn open_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(line) = &self.go_to_line {
             line.update(cx, |line, cx| line.focus(window, cx));
@@ -790,17 +764,6 @@ impl EditorPane {
         }
     }
 
-    fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find.take().is_some() {
-            if let Some(input) = &self.input {
-                input.state.update(cx, |state, cx| state.focus(window, cx));
-            }
-            cx.notify();
-        } else {
-            self.open_find(window, cx);
-        }
-    }
-
     fn update_draft(&mut self, state: &Entity<EditorState>, text: &Rope, cx: &mut Context<Self>) {
         if !self.can_edit() {
             return;
@@ -835,7 +798,6 @@ impl EditorPane {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(text) = &self.snapshot.text else {
             self.input = None;
-            self.find = None;
             let message = if self.snapshot.error.is_some() {
                 "File unavailable"
             } else {
@@ -844,7 +806,12 @@ impl EditorPane {
             return div().p_4().child(message).into_any_element();
         };
         if self.input.is_none() {
-            let state = cx.new(|cx| EditorState::new(window, cx).default_value(text.to_string()));
+            // Like legacy Monaco, Find and Replace is the editor's own panel.
+            let state = cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .searchable(true)
+                    .default_value(text.to_string())
+            });
             let committed = state.read(cx).text().clone();
             cx.subscribe(&state, |view, state, event: &InputEditsEvent, cx| {
                 // Each event carries its own immutable document after the edit.
@@ -910,25 +877,58 @@ impl EditorPane {
             )
             .into_any_element()
     }
+    /// Like legacy Mermaid blocks, a previewed diagram renders on its own:
+    /// each block of the shown preview is sent once.
+    fn render_diagrams(&mut self, cx: &mut Context<Self>) {
+        let (Some(scope), Some(text)) = (
+            self.snapshot.preview_scope.clone(),
+            self.snapshot.text.clone(),
+        ) else {
+            return;
+        };
+        if self.revision > self.snapshot.edited_through {
+            return;
+        }
+        for block in editor_markdown::diagram_blocks(&text) {
+            if self
+                .requested_diagrams
+                .iter()
+                .any(|requested| requested.matches(&block))
+                || !self
+                    .snapshot
+                    .admits_diagram_action(self.revision, &scope, &block)
+            {
+                continue;
+            }
+            let block = Arc::new(block);
+            self.requested_diagrams.push(Arc::clone(&block));
+            let scope = Arc::clone(&scope);
+            let editor = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = editor.update(cx, |view, _| {
+                    if view
+                        .snapshot
+                        .admits_diagram_action(view.revision, &scope, &block)
+                    {
+                        (view.on_action)(EditorAction::RenderDiagram { scope, block });
+                    }
+                });
+            });
+        }
+    }
 }
 
 impl Render for EditorPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = self.body(window, cx);
         let theme = cx.theme();
-        let (border, background, foreground, muted) = (
+        let (border, background, foreground, muted, danger) = (
             theme.border,
             theme.background,
             theme.foreground,
             theme.muted_foreground,
+            theme.danger,
         );
-        let status = if self.snapshot.busy {
-            Some("Syncing…")
-        } else if self.snapshot.read_only && self.snapshot.text.is_some() {
-            Some("Read-only")
-        } else {
-            None
-        };
         let unsaved = self.unsaved();
         // Like legacy tabs, a dot marks unsaved edits; Save, Undo and Redo
         // are shortcuts. Its accessible value names the shortcuts in effect.
@@ -960,13 +960,12 @@ impl Render for EditorPane {
             .size(px(8.0))
             .rounded_full()
             .when(unsaved, |dot| dot.bg(foreground));
-        let conflict = self.snapshot.conflict;
-        let reconcile = self.snapshot.save_needs_reconcile;
-        let save_reconciliation = self.snapshot.save_reconciliation.clone();
-        let disk_warning = match self.snapshot.disk {
-            Some(DiskObservation::Missing) => {
-                Some("This file is missing. The draft is still open.")
-            }
+        let save_reconciliation = self
+            .snapshot
+            .save_reconciliation
+            .clone()
+            .filter(|_| self.snapshot.save_needs_reconcile);
+        let unreadable = match self.snapshot.disk {
             Some(DiskObservation::Unavailable)
                 if self.unsaved() && self.observed_copy_source().is_some() =>
             {
@@ -979,39 +978,29 @@ impl Render for EditorPane {
             }
             _ => None,
         };
+        let missing =
+            self.snapshot.disk == Some(DiskObservation::Missing) && !self.missing_dismissed;
         let supports_preview = self
             .snapshot
             .title
             .rsplit_once('.')
             .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"));
+        if supports_preview && self.snapshot.preview_visible {
+            self.render_diagrams(cx);
+        }
         let preview = (supports_preview && self.snapshot.preview_visible)
             .then(|| self.snapshot.text.as_ref())
             .flatten()
             .map(|text| {
                 let observed = self.snapshot.preview_scope.clone();
-                let editor = cx.weak_entity();
-                let link_editor = editor.clone();
+                let link_editor = cx.weak_entity();
                 let link_scope = observed.clone();
                 let link_text = Arc::clone(text);
                 editor_markdown::preview(
                     text,
                     Arc::clone(&self.snapshot.markdown_images),
-                    observed.clone(),
+                    observed,
                     self.snapshot.diagram_feedback.clone(),
-                    move |block, cx| {
-                        let _ = editor.update(cx, |view, _| {
-                            if let Some(scope) = &observed
-                                && view
-                                    .snapshot
-                                    .admits_diagram_action(view.revision, scope, block)
-                            {
-                                (view.on_action)(EditorAction::RenderDiagram {
-                                    scope: Arc::clone(scope),
-                                    block: Arc::clone(block),
-                                });
-                            }
-                        });
-                    },
                     move |href, window, cx| {
                         let Some(scope) = &link_scope else { return };
                         let _ = link_editor.update(cx, |view, cx| {
@@ -1041,10 +1030,27 @@ impl Render for EditorPane {
                     },
                 )
             });
-        let error = if self.too_large() {
-            Some("This draft exceeds the 2 MiB limit. Reduce it before saving.".into())
-        } else {
-            self.snapshot.error.clone()
+        let banner = |label: &'static str| {
+            div()
+                .id("editor-banner")
+                .role(gpui_kit::Role::Alert)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(border)
+                .text_sm()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(muted)
+                        .child(label),
+                )
         };
         div()
             .id("workspace-editor")
@@ -1061,104 +1067,70 @@ impl Render for EditorPane {
                 view.open_go_to_line(window, cx);
                 cx.stop_propagation();
             }))
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .bg(background)
             .text_color(foreground)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_3()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_semibold()
-                                    .child(self.snapshot.title.clone()),
-                            )
-                            .child(dirty_dot),
-                    )
-                    .when_some(status, |bar, status| {
-                        bar.child(div().text_sm().text_color(muted).child(status))
+            .when(self.snapshot.conflict, |pane| {
+                let disk = matches!(self.snapshot.resolution, Some(ConflictObservation::Disk(_)));
+                pane.child(
+                    banner(if disk {
+                        "Changed on disk. Your unsaved edits are kept."
+                    } else {
+                        "The shared draft changed before your edit was confirmed."
                     })
-                    .when(supports_preview, |bar| {
-                        let button =
-                            Button::new("editor-preview").label(if self.snapshot.preview_visible {
-                                "Close Preview"
-                            } else {
-                                "Preview"
-                            });
-                        if self.snapshot.text.is_some() {
-                            bar.child(bind_button_action(button, cx, |view, _, _| {
-                                (view.on_action)(EditorAction::SetPreview(
-                                    !view.snapshot.preview_visible,
-                                ));
-                            }))
-                        } else {
-                            bar.child(button.disabled(true))
-                        }
-                    })
+                    .child(self.conflict_button(
+                        Button::new("editor-reload").ghost().small().label("Reload"),
+                        ConflictChoice::Reload,
+                        cx,
+                    ))
                     .child(
-                        Button::new("editor-find-toggle")
-                            .label(if self.find.is_some() {
-                                "Close Find"
-                            } else {
-                                "Find"
-                            })
-                            .disabled(self.snapshot.text.is_none())
-                            .on_click(
-                                cx.listener(|view, _, window, cx| view.toggle_find(window, cx)),
-                            ),
+                        self.conflict_button(
+                            Button::new("editor-keep")
+                                .ghost()
+                                .small()
+                                .label("Keep mine"),
+                            ConflictChoice::KeepDraft,
+                            cx,
+                        ),
                     )
-                    .child(
-                        Button::new("editor-save-as")
-                            .label(if self.save_as_path.is_some() {
-                                "Cancel Save As"
-                            } else {
-                                "Save As"
-                            })
-                            .disabled(
-                                self.snapshot.busy
-                                    || (self.save_as_path.is_none()
-                                        && self.observed_copy_source().is_none()),
-                            )
-                            .on_click(
-                                cx.listener(|view, _, window, cx| view.toggle_save_as(window, cx)),
+                    .when(disk, |row| {
+                        row.child(
+                            self.conflict_button(
+                                Button::new("editor-merge")
+                                    .ghost()
+                                    .small()
+                                    .label("Keep both"),
+                                ConflictChoice::Merge,
+                                cx,
                             ),
-                    ),
-            )
-            .when_some(disk_warning, |pane, message| {
-                let row = div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(div().flex_1().child(message));
-                if self.snapshot.disk == Some(DiskObservation::Missing) {
-                    let observed = self.recreation().cloned();
-                    pane.child(
-                        row.child(bind_button_action(
+                        )
+                    }),
+                )
+            })
+            .when(missing, |pane| {
+                let observed = self.recreation().cloned();
+                pane.child(
+                    banner("Deleted on disk. Save to restore, or lose it on close.")
+                        .child(bind_button_action(
+                            Button::new("editor-dismiss-missing")
+                                .ghost()
+                                .small()
+                                .label("Dismiss"),
+                            cx,
+                            |view, _, cx| {
+                                view.missing_dismissed = true;
+                                cx.notify();
+                            },
+                        ))
+                        .child(bind_button_action(
                             Button::new("editor-recreate")
-                                .label("Recreate File")
+                                .ghost()
+                                .small()
+                                .label("Save to restore")
                                 .disabled(observed.is_none()),
                             cx,
                             move |view, _, _| {
@@ -1169,136 +1141,59 @@ impl Render for EditorPane {
                                 }
                             },
                         )),
-                    )
-                } else {
-                    pane.child(row)
-                }
+                )
             })
-            .when_some(self.save_as_path.clone(), |pane, path| {
-                pane.child(self.save_as_form(&path, cx))
-            })
-            .when_some(
-                self.snapshot
-                    .saved_as
-                    .as_ref()
-                    .filter(|_| self.save_as_path.is_none()),
-                |pane, receipt| {
-                    let displayed = receipt.clone();
-                    pane.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_3()
-                            .px_4()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(border)
-                            .child(div().flex_1().min_w_0().truncate().child(format!(
-                                "Created {}",
-                                file_path_label(&receipt.destination)
-                            )))
-                            .child(
-                                Button::new("editor-open-saved-copy")
-                                    .label("Open Copy")
-                                    .disabled(
-                                        self.snapshot.busy
-                                            || self.snapshot.save_needs_reconcile
-                                            || self.revision > self.snapshot.edited_through
-                                            || self.too_large(),
-                                    )
-                                    .on_click(cx.listener(move |view, _, _, _| {
-                                        if view.snapshot.saved_as.as_ref() == Some(&displayed) {
-                                            (view.on_action)(EditorAction::OpenSavedCopy(
-                                                displayed.clone(),
-                                            ));
-                                        }
-                                    })),
-                            ),
-                    )
-                },
-            )
-            .when(conflict, |pane| {
-                let competing = matches!(
-                    self.snapshot.resolution,
-                    Some(ConflictObservation::CompetingDraft { .. })
-                );
-                pane.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_2()
-                        .px_4()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(border)
-                        .child(div().flex_1().child(if competing {
-                            "The shared draft changed before your edit could be confirmed."
-                        } else {
-                            "This file changed while you were editing."
-                        }))
-                        .when(
-                            matches!(self.snapshot.resolution, Some(ConflictObservation::Disk(_))),
-                            |row| {
-                                row.child(self.conflict_button(
-                                    Button::new("editor-merge").label("Merge Changes"),
-                                    ConflictChoice::Merge,
-                                    cx,
-                                ))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(div().flex_1())
+                    .child(dirty_dot)
+                    .when_some(save_reconciliation, |bar, observed| {
+                        bar.child(bind_button_action(
+                            Button::new("editor-save-retry")
+                                .ghost()
+                                .small()
+                                .label("Save failed · Retry")
+                                .text_color(danger)
+                                .disabled(self.snapshot.busy),
+                            cx,
+                            move |view, _, _| {
+                                if !view.snapshot.busy
+                                    && view.snapshot.save_reconciliation.as_ref() == Some(&observed)
+                                {
+                                    (view.on_action)(EditorAction::ReconcileSave(observed.clone()));
+                                }
                             },
-                        )
-                        .child(self.conflict_button(
-                            Button::new("editor-keep").label(if competing {
-                                "Apply My Draft"
-                            } else {
-                                "Keep Draft"
-                            }),
-                            ConflictChoice::KeepDraft,
-                            cx,
                         ))
-                        .child(self.conflict_button(
-                            Button::new("editor-reload").label(if competing {
-                                "Use Shared Draft"
+                    })
+                    .when(supports_preview, |bar| {
+                        let button = Button::new("editor-preview").ghost().small().label(
+                            if self.snapshot.preview_visible {
+                                "Close Preview"
                             } else {
-                                "Reload"
-                            }),
-                            ConflictChoice::Reload,
-                            cx,
-                        )),
-                )
-            })
-            .when(reconcile, |pane| {
-                pane.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_3()
-                        .px_4()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(border)
-                        .child(div().flex_1().child("A previous save needs verification."))
-                        .child(
-                            Button::new("editor-check-save")
-                                .label("Check Save")
-                                .disabled(self.snapshot.busy || save_reconciliation.is_none())
-                                .on_click(cx.listener(move |view, _, _, _| {
-                                    if let Some(observed) = &save_reconciliation
-                                        && !view.snapshot.busy
-                                        && view.snapshot.save_reconciliation.as_ref()
-                                            == Some(observed)
-                                    {
-                                        (view.on_action)(EditorAction::ReconcileSave(
-                                            observed.clone(),
-                                        ));
-                                    }
-                                })),
-                        ),
-                )
-            })
-            .when_some(error, |pane, error| {
+                                "Preview"
+                            },
+                        );
+                        if self.snapshot.text.is_some() {
+                            bar.child(bind_button_action(button, cx, |view, _, _| {
+                                (view.on_action)(EditorAction::SetPreview(
+                                    !view.snapshot.preview_visible,
+                                ));
+                            }))
+                        } else {
+                            bar.child(button.disabled(true))
+                        }
+                    }),
+            )
+            .when_some(unreadable, |pane, message| pane.child(banner(message)))
+            .when_some(self.snapshot.error.clone(), |pane, error| {
                 pane.child(
                     div()
                         .id("editor-status")
@@ -1312,7 +1207,6 @@ impl Render for EditorPane {
                         .child(error),
                 )
             })
-            .when_some(self.find.clone(), |pane, find| pane.child(find))
             .when_some(self.go_to_line.clone(), |pane, line| {
                 pane.child(
                     div()
@@ -1346,14 +1240,6 @@ impl Render for EditorPane {
                         view.use_history(EditorHistoryDirection::Redo);
                         cx.stop_propagation();
                     }))
-                    .capture_action(cx.listener(|view, _: &SearchEditor, window, cx| {
-                        view.open_find(window, cx);
-                        cx.stop_propagation();
-                    }))
-                    .capture_action(cx.listener(|view, _: &ReplaceEditor, window, cx| {
-                        view.open_find(window, cx);
-                        cx.stop_propagation();
-                    }))
                     .child(
                         div()
                             .flex_1()
@@ -1375,6 +1261,9 @@ impl Render for EditorPane {
                         )
                     }),
             )
+            .when_some(self.save_as_path.clone(), |pane, path| {
+                pane.child(self.save_as_dialog(&path, cx))
+            })
     }
 }
 
