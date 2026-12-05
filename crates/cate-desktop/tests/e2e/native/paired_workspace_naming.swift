@@ -221,13 +221,15 @@ struct PairedWorkspaceNamingProbe {
     private static func verifySidebarConnection(_ app: AXUIElement, pid: Int32, local: String,
                                                 offline: String, until deadline: ContinuousClock.Instant) async throws -> [String: Any] {
         let initial: String = try await waitFor(until: deadline, "the private local workspace did not open") {
-            ["Keep Restricted", "Show Canvas"].first { labelled($0, role: kAXButtonRole, app: app, pid: pid) != nil }
+            ["Keep Restricted", "Usage"].first { labelled($0, role: kAXButtonRole, app: app, pid: pid) != nil }
         }
         if initial == "Keep Restricted" {
             try press(try await control(initial, role: kAXButtonRole, app: app, pid: pid, until: deadline), pid: pid)
         }
         _ = try await control(local, role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        let ready = labelled("Show Canvas", role: kAXButtonRole, app: app, pid: pid) != nil
+        // The expanded workspace lists its panels, the root Canvas first.
+        let ready = (try? await control("Reveal Canvas", role: kAXButtonRole, app: app, pid: pid,
+                                        until: deadline)) != nil
         if let collapse = labelled("Collapse workspace", role: kAXButtonRole, app: app, pid: pid) {
             try press(collapse, pid: pid)
         }
@@ -235,7 +237,7 @@ struct PairedWorkspaceNamingProbe {
         var expandRevealsCanvas = false
         if let expand {
             try press(expand, pid: pid)
-            _ = try await control("Show Canvas", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            _ = try await control("Reveal Canvas", role: kAXButtonRole, app: app, pid: pid, until: deadline)
             expandRevealsCanvas = true
         }
 

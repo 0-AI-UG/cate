@@ -82,7 +82,7 @@ struct WorkspaceSkillsOwnerProbe {
 
     private func measure(_ mode: String, root: URL) async throws -> [String: Any] {
         var retry = clock.now
-        let ready = mode == "no-workspace" ? "Open Folder…" : "Show Canvas"
+        let ready = mode == "no-workspace" ? "Open Folder…" : "Usage"
         let _: AXUIElement = try await wait(.seconds(14), ready) {
             if !self.foreground, self.clock.now >= retry {
                 _ = NSRunningApplication(processIdentifier: self.pid)?.activate()
@@ -175,7 +175,7 @@ struct WorkspaceSkillsOwnerProbe {
         func returnedToWorkspace() async throws {
             let _: AXUIElement = try await wait(.seconds(5), "Skills to dismiss and return to the workspace") {
                 guard self.labelled("Skills catalog") == nil else { return nil }
-                return self.button("Show Canvas")
+                return self.button("Usage")
             }
         }
         let coveredWindowViaBack = try await open()
@@ -376,12 +376,12 @@ struct WorkspaceSkillsOwnerProbe {
         try await writePreference(true)
         try await press("Hide Sidebar")
         let _: AXUIElement = try await wait(.seconds(4), "the overview leaving the window") {
-            guard self.button("Show Canvas") == nil else { return nil }
+            guard self.button("Usage") == nil else { return nil }
             return self.button("Show Sidebar")
         }
         try await press("Show Sidebar")
         let _: AXUIElement = try await wait(.seconds(4), "the mounted workspace overview after restoration") {
-            self.button("Show Canvas")
+            self.button("Usage")
         }
         return ["persistedDisabled": true, "persistedEnabled": true, "sidebarRemounted": true,
                 "skillRowsWhileDisabled": disabled, "skillRowsAfterEnablingAndRemounting": workspaceSkillRows()]
