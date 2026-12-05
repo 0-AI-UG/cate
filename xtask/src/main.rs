@@ -57,6 +57,13 @@ fn test_target(
     let fixture_env = testing::native_fixtures(&root(), isolated.as_deref(), true)?;
     let mut command = cargo();
     command.args(["test", "--locked", "--package", package, kind, target]);
+    #[cfg(unix)]
+    if package == "cate-desktop" {
+        command.env(
+            "CATE_TEST_REVIEW_HISTORY_SEED",
+            testing::review_history_seed(isolated.as_deref())?,
+        );
+    }
     if let Some(features) = features {
         command.args(["--features", features]);
     }

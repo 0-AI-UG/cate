@@ -428,12 +428,43 @@ pub(crate) fn installed_agents(_: &[String]) -> Result {
 
 pub(crate) fn run() -> Result {
     let fixture_env = native_fixtures(&root(), None, true)?;
+    #[cfg(unix)]
+    let fixture_env = {
+        let mut fixtures = fixture_env;
+        fixtures.insert("CATE_TEST_REVIEW_HISTORY_SEED", review_history_seed(None)?);
+        fixtures
+    };
     crate::run(
         cargo()
             .args(["test", "--locked", "--workspace"])
             .env("CATE_BUILD_ID", "cate-test-fixture")
             .envs(fixture_env),
     )
+}
+
+#[cfg(unix)]
+pub(crate) fn review_history_seed(isolated_target: Option<&Path>) -> Result<PathBuf> {
+    let mut build = cargo();
+    build.args([
+        "test",
+        "--no-run",
+        "-p",
+        "cate-engine",
+        "--test",
+        "trusted_processes",
+    ]);
+    if let Some(target) = isolated_target {
+        isolated_fixture_build(&mut build, target);
+    }
+    let harness = crate::building::executables(
+        build,
+        Some("cate-test-fixture"),
+        "test",
+        &["trusted_processes"],
+    )?
+    .remove("trusted_processes")
+    .ok_or("Cargo did not report the Review fixture producer")?;
+    preserve_fixture(harness)
 }
 
 pub(crate) fn update(args: &[String]) -> Result {

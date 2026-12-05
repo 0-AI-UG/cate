@@ -56365,7 +56365,16 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [
+        {
+          "path": "crates/cate-desktop/src/layout/relations.rs",
+          "test": "a_dropped_connection_end_places_the_port_there_and_avoids_obstacles_and_edges"
+        },
+        {
+          "path": "crates/cate-desktop/src/native_ui/layout_session/related_panel_tests.rs",
+          "test": "the_picked_panel_and_its_relation_apply_as_one_batch"
+        }
+      ]
     },
     {
       "id": "src/shells/desktop/ui/workspace/repository/CreateWorktreeForm.test.tsx",
