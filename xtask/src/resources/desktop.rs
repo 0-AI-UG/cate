@@ -5,7 +5,9 @@
 //! roots, lets the workload load and settle, then samples every process the
 //! run owns. It opens windows: run it through the console lock.
 
-use super::{Sample, idle_wakeups, load_average, private_directory, round, sample, wait_ready};
+use super::{
+    READY, Sample, idle_wakeups, load_average, private_directory, round, sample, wait_ready,
+};
 use crate::{Result, building::binaries, cargo, dev::native, root};
 use cate_foundation::{
     JsonStore, local_runtime_command,
@@ -666,13 +668,21 @@ mod native_desktop {
 
     /// The desktop prints this once the workspace is open.
     pub(super) fn ready(desktop: &mut Child) -> Result {
-        let stdout = desktop
+        let mut stdout = desktop
             .stdout
-            .as_mut()
+            .take()
             .ok_or("missing desktop readiness pipe")?;
-        let mut record = [0; 15];
-        stdout.read_exact(&mut record)?;
-        if &record != b"CATE-DEV-READY\n" {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut record = [0; 15];
+            let result = stdout.read_exact(&mut record).map(|()| record);
+            let _ = sender.send((result, stdout));
+        });
+        let (record, stdout) = receiver
+            .recv_timeout(READY)
+            .map_err(|_| "desktop did not report workspace readiness")?;
+        desktop.stdout = Some(stdout);
+        if &record? != b"CATE-DEV-READY\n" {
             return Err("desktop did not confirm workspace readiness".into());
         }
         Ok(())
