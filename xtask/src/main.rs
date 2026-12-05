@@ -41,13 +41,26 @@ fn root() -> PathBuf {
         .to_owned()
 }
 
-/// One integration test target with the fixture engines `cargo xtask test`
-/// provides. With `CARGO_TARGET_DIR` set, the fixtures build there too.
-fn test_target(package: &str, target: &str, filter: &[String]) -> Result {
+const TEST_USAGE: &str = "expected no arguments or --package <name> (--test <target> | --bin <name>) [--features <list>] [-- <filter>]";
+
+/// One test target (integration test or binary unit tests) with the fixture
+/// engines `cargo xtask test` provides. With `CARGO_TARGET_DIR` set, the
+/// fixtures build there too.
+fn test_target(
+    package: &str,
+    kind: &str,
+    target: &str,
+    features: Option<&String>,
+    filter: &[String],
+) -> Result {
     let isolated = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     let fixture_env = testing::native_fixtures(&root(), isolated.as_deref(), true)?;
-    run(cargo()
-        .args(["test", "--locked", "--package", package, "--test", target])
+    let mut command = cargo();
+    command.args(["test", "--locked", "--package", package, kind, target]);
+    if let Some(features) = features {
+        command.args(["--features", features]);
+    }
+    run(command
         .args(filter)
         .env("CATE_BUILD_ID", "cate-test-fixture")
         .envs(fixture_env))
@@ -237,7 +250,7 @@ fn help() {
   test-installed-agents --agent opencode --release <version> --executable <path>  Run the pinned OpenCode fixture on arm64 macOS\n\
   test-installed-agents --agent grok --release <version> --archive <path>  Run the pinned Grok provider fixtures on arm64 macOS\n\
   test                          Build engine fixture and run workspace tests; no graphical runners\n\
-  test --package <name> --test <target> [-- <filter>]  Run one test target with the same fixture engines\n\
+  test --package <name> (--test <target> | --bin <name>) [--features <list>] [-- <filter>]  Run one test target with the same fixture engines\n\
   coverage [--package <name>]   Run instrumented headless tests and report LLVM coverage\n\
   test-e2e [--filter <id>]       Build isolated native fixtures and run the graphical gate\n\
   test-update --scenario engine-feed-recovery  Verify an interrupted signed engine update and retry\n\
@@ -532,14 +545,20 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "architecture" => architecture::check(target_arg(args)?.as_deref()),
         "test" if args.is_empty() => testing::run(),
         "test" => match args {
-            [package_flag, package, test_flag, target, filter @ ..]
-                if package_flag == "--package"
-                    && test_flag == "--test"
-                    && filter.first().is_none_or(|separator| separator == "--") =>
+            [package_flag, package, kind, target, rest @ ..]
+                if package_flag == "--package" && (kind == "--test" || kind == "--bin") =>
             {
-                test_target(package, target, filter)
+                let (features, filter) = match rest {
+                    [flag, features, filter @ ..] if flag == "--features" => (Some(features), filter),
+                    filter => (None, filter),
+                };
+                if filter.first().is_none_or(|separator| separator == "--") {
+                    test_target(package, kind, target, features, filter)
+                } else {
+                    Err(TEST_USAGE.into())
+                }
             }
-            _ => Err("expected no arguments or --package <name> --test <target> [-- <filter>]".into()),
+            _ => Err(TEST_USAGE.into()),
         },
         #[cfg(target_os = "macos")]
         "test-native" if args == ["--bonjour"] => testing::bonjour(),

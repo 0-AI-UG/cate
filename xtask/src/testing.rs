@@ -571,17 +571,37 @@ pub(crate) fn native_fixtures(
     )?;
     fixture_env.insert(
         "CATE_TEST_ENGINE",
-        executables
-            .remove("cate-engine")
-            .ok_or("Cargo did not report an engine executable")?,
+        preserve_fixture(
+            executables
+                .remove("cate-engine")
+                .ok_or("Cargo did not report an engine executable")?,
+        )?,
     );
     fixture_env.insert(
         "CATE_TEST_CLI",
-        executables
-            .remove("cate")
-            .ok_or("Cargo did not report a CLI executable")?,
+        preserve_fixture(
+            executables
+                .remove("cate")
+                .ok_or("Cargo did not report a CLI executable")?,
+        )?,
     );
     Ok(fixture_env)
+}
+
+/// Copy a fixture executable beside itself so a later build of the same
+/// binary without the fixture build identity, for example another `cargo test`
+/// in a shared target directory, cannot replace it while tests run.
+fn preserve_fixture(source: PathBuf) -> Result<PathBuf> {
+    let name = source
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or("non-UTF-8 fixture executable name")?;
+    let preserved = source.with_file_name(format!(
+        "{name}-test-fixture{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    std::fs::copy(&source, &preserved)?;
+    Ok(preserved)
 }
 
 fn isolated_fixture_build(command: &mut std::process::Command, target: &Path) {
