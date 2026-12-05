@@ -32,7 +32,10 @@ fn inside(viewport: [&Value; 2], bounds: &Value, padding: f64) {
 }
 
 #[test]
-#[ignore = "requires the signed GPUI shared controls fixture and the macOS console"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn mounted_tooltip_positioner_keeps_all_four_edges_inside_the_window() {
     let result = mounted_components("geometry");
     let before = result["before"].as_array().unwrap();
@@ -60,7 +63,10 @@ fn mounted_tooltip_keeps_the_legacy_eight_point_viewport_inset() {
 }
 
 #[test]
-#[ignore = "gap: native-tooltip-vertical-flip-verification"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn mounted_tooltip_flips_with_the_legacy_offsets_on_top_and_bottom_edges() {
     let result = mounted_components("geometry");
     let top = &result["before"][2];
@@ -73,7 +79,10 @@ fn mounted_tooltip_flips_with_the_legacy_offsets_on_top_and_bottom_edges() {
 }
 
 #[test]
-#[ignore = "requires the signed GPUI shared controls fixture and the macOS console"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn mounted_tooltip_positioner_flips_when_the_window_is_resized() {
     let result = mounted_components("geometry");
     assert!(result["resizedWidth"].as_f64().unwrap() < result["originalWidth"].as_f64().unwrap());
@@ -98,7 +107,10 @@ fn mounted_tooltip_positioner_flips_when_the_window_is_resized() {
 }
 
 #[test]
-#[ignore = "requires the signed GPUI shared controls fixture and the macOS console"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order() {
     let result = mounted_components("dialogs");
     assert_eq!(result["afterFirst"], json!(["child"]));
@@ -112,7 +124,10 @@ fn mounted_dialogs_dismiss_from_outside_and_escape_in_creation_order() {
 }
 
 #[test]
-#[ignore = "requires the signed GPUI shared controls fixture and the macOS console"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn mounted_tooltip_reflows_when_its_action_shortcut_changes_or_clears() {
     let result = mounted_components("bindings");
     let initial = result["initialBindingWidth"].as_f64().unwrap();
@@ -153,7 +168,10 @@ fn settings_dialog() -> &'static Value {
 }
 
 #[test]
-#[ignore = "requires a signed private desktop fixture and the macOS console"]
+#[cfg_attr(
+    not(feature = "signed-native-tests"),
+    ignore = "requires the signed desktop fixture and the macOS console"
+)]
 fn mounted_settings_names_the_dialog_and_owns_its_dismiss_button() {
     let result = settings_dialog();
     assert_eq!(result["dialogLabel"], "Settings");
