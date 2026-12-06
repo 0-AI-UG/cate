@@ -10,6 +10,8 @@ import { registerPanelCloseGuard, registerPanelDefinitions, requestPanelRename }
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../../../../../test/clientWorkspace'
 import { DockView } from './DockView'
+import { registerBuiltinActions } from '../../../app/actions/builtin'
+import { registerDockActions } from './actions'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -110,15 +112,38 @@ describe('DockView', () => {
     expect(ws.state.getSnapshot().activeTabs.s2).toBe(created[0])
   })
 
-  it('Move into New Window is offered only with `windows`, and detaches', async () => {
-    const menu = vi.fn().mockResolvedValue('move-window')
-    installMockClientUi({ showContextMenu: menu })
-    installClientIdentity(createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: ['windows'] }))
+  it('a tab menu is the panel menu: Move into New Window only with `windows`, and it detaches', async () => {
+    const stops = [registerBuiltinActions(), registerDockActions()]
+    try {
+      const menu = vi.fn().mockResolvedValue(null)
+      installMockClientUi({ showContextMenu: menu })
+      renderDock()
+      const ids = () => menu.mock.calls.at(-1)![0].map((item: { id?: string }) => item.id)
+      await act(async () => { tab('p2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+      expect(ids()).toEqual(expect.arrayContaining(['renamePanel', 'closePanel', 'closeOtherTabs']))
+      expect(ids()).not.toContain('moveIntoNewWindow')
+      expect(ids()).not.toContain('moveIntoDock')
+      installClientIdentity(createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: ['windows'] }))
+      menu.mockResolvedValue('moveIntoNewWindow')
+      await act(async () => { tab('p2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+      expect(ids()).toContain('moveIntoNewWindow')
+      const detached = Object.values(ws.confirmed().windows).find((w) => w.kind === 'detached')
+      expect(dockPanels(detached?.dock)).toEqual(['p2'])
+    } finally {
+      for (const stop of stops) stop()
+    }
+  })
+
+  it('Close Other Tabs asks once before closing several panels', async () => {
+    const stop = registerDockActions()
+    const confirm = vi.fn().mockResolvedValue(false)
+    installMockClientUi({ showContextMenu: vi.fn().mockResolvedValue('closeOtherTabs'), confirm })
+    act(() => ws.remote({ kind: 'addPanel', record: { id: 'p4', type: 'terminal', title: '', fields: {} }, at: { to: 'stack', dock: main, stackId: 's1' } }))
     renderDock()
     await act(async () => { tab('p2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
-    expect(menu.mock.calls[0][0].map((item: { id?: string }) => item.id)).toContain('move-window')
-    const detached = Object.values(ws.confirmed().windows).find((w) => w.kind === 'detached')
-    expect(dockPanels(detached?.dock)).toEqual(['p2'])
+    expect(confirm).toHaveBeenCalledWith('Close 2 panels?')
+    expect(ws.confirmed().panels.p1).toBeDefined()
+    stop()
   })
 
   it('maximize shows the stack alone for this client only; restore brings the split back', () => {
@@ -147,17 +172,17 @@ describe('DockView', () => {
 
   it('a divider drag redraws locally and commits one setSplitRatio at the end', () => {
     renderDock()
-    const handle = container.querySelector<HTMLElement>('.cursor-col-resize')!
+    const handle = container.querySelector<HTMLElement>('[role="separator"][aria-orientation="vertical"]')!
     const panes = Array.from(container.querySelectorAll<HTMLElement>('[data-dock-pane]')).filter((p) => p.dataset.dockPane === 's1' || p.dataset.dockPane === 's2')
     const parent = panes[0].parentElement as HTMLElement
     Object.defineProperty(parent, 'offsetWidth', { value: 1001, configurable: true })
     for (const pane of panes) Object.defineProperty(pane, 'offsetWidth', { value: 500, configurable: true })
     const seq = ws.document.seq
-    act(() => { handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 500 })) })
-    act(() => { document.dispatchEvent(new MouseEvent('mousemove', { clientX: 400 })) })
+    act(() => { handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 500 })) })
+    act(() => { document.dispatchEvent(new PointerEvent('pointermove', { clientX: 400 })) })
     expect(ws.document.seq).toBe(seq)
     expect(panes[0].style.width).toContain('0.4')
-    act(() => { document.dispatchEvent(new MouseEvent('mouseup')) })
+    act(() => { document.dispatchEvent(new PointerEvent('pointerup')) })
     expect(ws.document.seq).toBe(seq + 1)
     const ratios = findSplit(dockOf(ws.confirmed(), main), 'sp')!.ratios
     expect(ratios[0]).toBeCloseTo(0.4, 2)

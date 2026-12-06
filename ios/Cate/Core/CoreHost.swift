@@ -207,12 +207,16 @@ final class CoreHost {
 
     func open(_ workspaceId: String) async { await call("workspaces.open", ["workspaceId": workspaceId]) }
     /// What to ask before closing it, or nil when closing stops no running work.
-    func closeWarning(_ workspaceId: String) async -> CloseWarning? {
-        (try? await call("workspaces.closeWarning", ["workspaceId": workspaceId], as: CloseWarning?.self)) ?? nil
+    func closeWarning(_ workspaceId: String) async -> WorkspaceWarning? {
+        (try? await call("workspaces.closeWarning", ["workspaceId": workspaceId], as: WorkspaceWarning?.self)) ?? nil
     }
     /// Closes it on this phone, as every client closes a workspace: by
     /// default its runtime stops once nobody else uses it.
     func close(_ workspaceId: String) async { await call("workspaces.close", ["workspaceId": workspaceId]) }
+    /// What to ask before stopping it for everyone, in the core's words.
+    func stopWarning(_ workspaceId: String) async -> WorkspaceWarning? {
+        try? await call("workspaces.stopWarning", ["workspaceId": workspaceId], as: WorkspaceWarning.self)
+    }
     func stop(_ workspaceId: String) async { await call("workspaces.stop", ["workspaceId": workspaceId]) }
     func retry(_ workspaceId: String) async { await call("workspaces.retry", ["workspaceId": workspaceId]) }
     /// Updates the workspace's older runtime to this app's version; resolves

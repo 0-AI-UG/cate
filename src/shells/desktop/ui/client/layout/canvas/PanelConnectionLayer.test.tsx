@@ -95,8 +95,8 @@ describe('PanelConnectionLayer', () => {
     expect(path).not.toBeNull()
     expect(path?.classList.contains('cate-panel-connection')).toBe(true)
     expect(path?.classList.contains('cate-panel-connection-active')).toBe(false)
-    const selector = container.querySelector('[data-panel-relation-chip]')
-    expect(selector?.classList.contains('z-[500]')).toBe(true)
+    const zone = container.querySelector('[data-panel-relation-zone]')
+    expect(zone?.classList.contains('z-[500]')).toBe(true)
 
   })
 
@@ -160,25 +160,29 @@ describe('PanelConnectionLayer', () => {
     expect(arrows).toHaveLength(0)
   })
 
-  it('shows a midpoint control when an endpoint is selected', () => {
+  it('reveals the midpoint X only while the pointer is near it, regardless of selection', () => {
     const view = open(standardDocument(), true, [])
     addRelation(WS, 'agent', 'browser')
     render(view)
-    expect(container.querySelector('[data-panel-relation-chip]')).toBeNull()
-    act(() => view.setState({ selection: ['target'] }))
-    expect(container.querySelector('[data-panel-relation-chip]')).not.toBeNull()
+    const zone = container.querySelector('[data-panel-relation-zone]')!
+    const chip = container.querySelector('[data-panel-relation-chip]')!
+    expect(zone.classList.contains('group')).toBe(true)
+    expect(chip.classList.contains('opacity-0')).toBe(true)
+    expect(chip.classList.contains('group-hover:opacity-100')).toBe(true)
   })
 
-  it('draws idle lines neutral and outlines the panel a lit connection reaches', () => {
+  it('draws idle lines neutral and marks the ends of a lit connection as connected', () => {
     const view = open(standardDocument(), true, [])
     addRelation(WS, 'agent', 'browser')
     render(view)
     expect(container.querySelector('[data-panel-connection="relation"]')!.getAttribute('stroke')).toBe('var(--text-muted)')
-    expect(container.querySelector('[data-panel-connection-outline]')).toBeNull()
+    expect(view.getState().emphasis.connections).toBeUndefined()
     act(() => view.setState({ selection: ['source'] }))
     expect(container.querySelector('[data-panel-connection="relation"]')!.getAttribute('stroke')).toBe('var(--focus-blue)')
-    expect(container.querySelector('[data-panel-connection-outline="target"]')).not.toBeNull()
-    expect(container.querySelector('[data-panel-connection-outline="source"]')).toBeNull()
+    // Both ends; the selected one shows its stronger selection outline (emphasis.ts).
+    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['source', 'target'] })
+    act(() => view.setState({ selection: [] }))
+    expect(view.getState().emphasis.connections).toBeUndefined()
   })
 
   it('drags the relationship chip as a zoom-aware point on the curve, sending one op', () => {
@@ -192,21 +196,21 @@ describe('PanelConnectionLayer', () => {
     act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 620, clientY: 130 })))
     act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 640, clientY: 140 })))
     expect(propose).not.toHaveBeenCalled()
-    expect(container.querySelector<HTMLElement>('[data-panel-relation-chip]')!.style.left).toBe('320px')
+    expect(container.querySelector<HTMLElement>('[data-panel-relation-zone]')!.style.left).toBe('320px')
     act(() => window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true })))
     expect(propose).toHaveBeenCalledTimes(1)
     expect(relations()[0].waypoint).toEqual({ x: 320, y: 70 })
-    expect(container.querySelector<HTMLElement>('[data-panel-relation-chip]')!.style.left).toBe('320px')
+    expect(container.querySelector<HTMLElement>('[data-panel-relation-zone]')!.style.left).toBe('320px')
   })
 
-  it('removes a connection from its menu', async () => {
+  it('removes a connection with its X, without asking', () => {
     const view = open(standardDocument())
     addRelation(WS, 'agent', 'browser')
-    const showMenu = vi.fn(async () => 'remove')
+    const showMenu = vi.fn(async () => null)
     installRelationUiPort({ showMenu })
     render(view)
-    await act(async () => container.querySelector<HTMLElement>('[data-panel-relation-chip]')!.click())
-    expect(showMenu).toHaveBeenCalledWith([{ id: 'remove', label: 'Remove connection' }])
+    act(() => container.querySelector<HTMLElement>('[aria-label="Remove connection"]')!.click())
+    expect(showMenu).not.toHaveBeenCalled()
     expect(relations()).toEqual([])
   })
 

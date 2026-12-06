@@ -79,7 +79,7 @@ function PdfPage({ pdf, pageNumber, scale, placeholder, root, pageRef }: {
       style={{ width: size.width, height: size.height }}
     >
       {error
-        ? <span className="absolute inset-0 flex items-center justify-center text-red-400 text-sm">{error}</span>
+        ? <span className="absolute inset-0 flex items-center justify-center text-danger text-sm">{error}</span>
         : <canvas ref={canvasRef} width={0} height={0} className="block w-full h-full" />}
     </div>
   )
@@ -143,7 +143,7 @@ export default function PdfViewer({ data }: { data: Uint8Array }) {
   if (!pdf) return <LoadingState label="Opening PDF" className="flex-1 text-sm" />
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="flex items-center gap-2 px-3 py-1.5 bg-neutral-800/60 border-b border-subtle text-xs text-neutral-400">
+      <div className="flex items-center gap-2 px-3 py-1.5 bg-surface-2 border-b border-subtle text-xs text-muted">
         <button onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1} className="p-1 rounded-lg hover:bg-white/10 disabled:opacity-30" aria-label="Previous page"><ArrowLeft size={14} /></button>
         <span>{currentPage} / {numPages}</span>
         <button onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= numPages} className="p-1 rounded-lg hover:bg-white/10 disabled:opacity-30" aria-label="Next page"><ArrowRight size={14} /></button>
@@ -152,7 +152,7 @@ export default function PdfViewer({ data }: { data: Uint8Array }) {
         <span>{Math.round(scale * 100)}%</span>
         <button onClick={() => setScale((s) => Math.min(4, s + 0.25))} className="p-1 rounded-lg hover:bg-white/10" aria-label="Zoom in"><Plus size={14} /></button>
       </div>
-      <div ref={setScroller} onScroll={onScroll} className="relative flex-1 overflow-auto bg-neutral-900/50">
+      <div ref={setScroller} onScroll={onScroll} className="relative flex-1 overflow-auto bg-surface-0">
         <div className="flex flex-col items-center gap-4 p-4 w-max min-w-full">
           {Array.from({ length: numPages }, (_, i) => (
             <PdfPage

@@ -11,7 +11,11 @@ import type { StoredShortcut } from './shortcuts'
  *  custom shortcut. */
 export type ActionId = string
 
-/** When a matched key yields to what has focus instead of running. */
+/** When a matched key yields to what has focus instead of running. An
+ *  action with any policy, or one a panel type `claimsShortcuts`, gets no
+ *  native menu accelerator (the menu still shows its key): only the window's
+ *  keyboard runs its key, so the policy and claims always apply. A web page
+ *  keeps such a key unless the action runs `fromGuests`. */
 export interface ActionKeyPolicy {
   /** A held chord does not repeat it. */
   noRepeat?: boolean
@@ -23,12 +27,14 @@ export interface ActionKeyPolicy {
   yieldToOverlay?: boolean
   /** A focused list that handles its own keys (the sidebar) keeps the key. */
   yieldToList?: boolean
-  /** The key also runs while a web page has focus (it never reaches the
-   *  window otherwise). */
+  /** The key also runs while a web page has focus: the page never gets it,
+   *  the window runs it through the same policy and claims. */
   fromGuests?: boolean
-  /** Only the window's own keyboard handler runs it: no native menu
-   *  accelerator, which would take the key from a focused editor. */
-  windowOnly?: boolean
+}
+
+/** The action has a key policy: the window's keyboard alone runs its key. */
+export function hasKeyPolicy(spec: ActionSpec): boolean {
+  return !!spec.keys && Object.values(spec.keys).some(Boolean)
 }
 
 /** The native menu bar's menus, in bar order. */
@@ -46,17 +52,20 @@ export interface ActionMenuPlacement {
 }
 
 /** Context menus an action is offered in: the canvas's empty-space menu, a
- *  workspace's menu and actions list (the context names that workspace). */
-export type ActionContextMenu = 'canvas' | 'workspace'
+ *  workspace's menu and actions list (the context names that workspace), a
+ *  panel's menu (its tab, its sidebar row; the context names that panel). */
+export type ActionContextMenu = 'canvas' | 'workspace' | 'panel'
 
 export interface ActionSpec {
   title: string
   /** Default binding; none when omitted. */
   key?: StoredShortcut
-  /** Further fixed keys the native menu also answers (Cmd+Plus for zoom). */
+  /** Further fixed keys that also run it while it is bound (Cmd+Plus for
+   *  zoom). */
   aliasKeys?: readonly StoredShortcut[]
-  /** A key the focused panel handles itself, shown next to the title. */
-  keyHint?: string
+  /** A key the focused panel handles itself, shown next to the title. Not a
+   *  binding: it cannot be changed and never runs the action. */
+  keyHint?: StoredShortcut
   icon?: IconName
   /** Listed in the command palette (default true). */
   palette?: boolean

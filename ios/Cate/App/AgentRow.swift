@@ -75,10 +75,10 @@ struct AgentStatusIcon: View {
     }
 
     private var symbol: String {
-        if agent.needsYou { return "hand.raised.circle.fill" }
-        switch agent.status {
+        switch agent.phase {
+        case "blocked": return "hand.raised.circle.fill"
         case "running": return "circle.dotted.circle"
-        case "waitingForInput", "finished": return "arrowshape.turn.up.left.circle.fill"
+        case "attention", "finished": return "arrowshape.turn.up.left.circle.fill"
         default: return agent.present ? "pause.circle" : "stop.circle"
         }
     }
@@ -87,19 +87,19 @@ struct AgentStatusIcon: View {
 /// The words and color for an agent's state, the same everywhere.
 enum AgentState {
     static func label(_ agent: Agent) -> String {
-        if agent.needsYou { return "Needs you" }
-        switch agent.status {
+        switch agent.phase {
+        case "blocked": return "Needs you"
         case "running": return "Working"
-        case "waitingForInput", "finished": return "Your turn"
+        case "attention", "finished": return "Your turn"
         default: return agent.present ? "Idle" : "Stopped"
         }
     }
 
     static func color(_ agent: Agent) -> Color {
-        if agent.needsYou { return .orange }
-        switch agent.status {
+        switch agent.phase {
+        case "blocked": return .orange
         case "running": return .blue
-        case "waitingForInput", "finished": return .green
+        case "attention", "finished": return .green
         default: return .secondary
         }
     }

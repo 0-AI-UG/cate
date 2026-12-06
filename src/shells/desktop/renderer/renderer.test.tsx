@@ -36,7 +36,7 @@ vi.mock('monaco-editor', () => {
   })
   return {
     Uri: { file: (p: string) => ({ path: p, with: () => ({ path: p }) }) },
-    languages: { getLanguages: () => [] },
+    languages: { getLanguages: () => [], register: () => {}, onLanguage: () => {} },
     KeyMod: {}, KeyCode: {},
     editor: { defineTheme: () => {}, setTheme: () => {}, remeasureFonts: () => {}, getModel: () => null, createModel: model, create: editor, createDiffEditor: editor },
   }

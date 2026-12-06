@@ -1,7 +1,7 @@
 // A workspace's parallel checkouts on this phone: a panel that runs in one
 // can move to another (`WorktreePicker`, in its screen's toolbar and its
 // card's menu), and a canvas map shows each checkout's panels on a terraced
-// territory in its color, as the desktop's canvas does.
+// territory in its color.
 
 import SwiftUI
 
@@ -123,7 +123,7 @@ struct WorktreeTerritory: View {
     let color: Color
     let touch: MapTouch
 
-    // The desktop's look (territoryConfig), in canvas units.
+    // The territory's look, in canvas units.
     private static let reach: CGFloat = 70
     private static let innerRing: CGFloat = reach / 3
     private static let corner: CGFloat = 18
@@ -178,14 +178,14 @@ struct WorktreeTerritory: View {
         for shape in shapes.dropFirst() { union = union.union(shape) }
         guard shapes.count > 1 else { return union }
         // Grow, then shrink back: the inner corners where shapes fuse round
-        // off, as the desktop's smooth merge does.
+        // off.
         let k = fillet * scale
         let grown = union.union(union.copy(strokingWithWidth: k * 2, lineCap: .round, lineJoin: .round, miterLimit: 1))
         return grown.subtracting(grown.copy(strokingWithWidth: k * 2, lineCap: .round, lineJoin: .round, miterLimit: 1))
     }
 
     /// The shelf with the pockets it encloses filled: a ring of cards traps no
-    /// lake of background, as on the desktop.
+    /// lake of background.
     private static func filled(_ path: CGPath) -> CGPath {
         var contours: [CGMutablePath] = []
         path.applyWithBlock { element in
@@ -211,8 +211,7 @@ struct WorktreeTerritory: View {
         return result
     }
 
-    /// A bridge between two cards near enough to fuse (the desktop's
-    /// `buildBridges` and `bridgeCapsule`): between their facing edges, its
+    /// A bridge between two cards near enough to fuse: between their facing edges, its
     /// radius fading with the gap; negative while only the outer shelf joins.
     private static func bridge(_ a: CGRect, _ b: CGRect, scale: CGFloat) -> (from: CGPoint, to: CGPoint, radius: CGFloat)? {
         let gapX = max(a.minX - b.maxX, b.minX - a.maxX, 0)

@@ -10,7 +10,7 @@ import { createElectronRendererSink } from '@kernel/log/desktop/renderer'
 import { createClientSettingsStore, type ClientSettingsStore } from '@kernel/settings/client'
 import { clientSettingsTable } from '../settings'
 import { installClientSettings, workspaceSettingsFor } from '../ui/kernel/settings'
-import { applyTheme, applyUiScale, installAppearanceHost, installErrorReporter } from '../ui/kernel/interaction'
+import { applyTheme, applyUiScale, installAppearanceHost, installErrorReporter, showMessage } from '../ui/kernel/interaction'
 import { createShortcutRegistry, installClientUi, installShortcutRegistry } from '@kernel/interaction'
 import type { NotificationAction } from '@kernel/interaction/contract'
 import { eachConnection, watchForWake, type WorkspaceConnections } from '@client/connections'
@@ -19,22 +19,19 @@ import { documentStoreFor, noteClientActivity, setClientAttentive } from '@clien
 import { installLinkSettings } from '@client/host'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 import {
-  BUILTIN_WALLPAPERS,
   createCanvasE2E,
-  installCanvasBackgroundPort,
   installCanvasRelationHost,
   installCanvasSettings,
   installScreenshotPort,
 } from '../ui/client/layout/canvas'
-import { canDetach, domDropEnvironment, installDragShell, installGestureLockWatchdog, setupCrossWindowDrops } from '../ui/client/layout/drag'
-import { installWindowReveal, installWindowsPort, syncDetachedWindows } from '../ui/client/layout/windows'
+import { domDropEnvironment, installDragShell, installGestureLockWatchdog, setupCrossWindowDrops } from '../ui/client/layout/drag'
+import { canOpenWindow, installWindowReveal, installWindowsPort, syncDetachedWindows } from '../ui/client/layout/windows'
 import { onAgentsWorking } from '@services/agents/client'
 import { attachNotifications } from '@workspace/notifications/client'
 import {
   createNotificationDisplay,
   installClientApp,
   installDesktopPort,
-  installBuiltinWallpapers,
   installE2eHarness,
   openLocalFolder,
   openUrl,
@@ -45,7 +42,7 @@ import {
 } from '../ui/app'
 import { createUiStateStore, installUiState, TELEMETRY_NOTICE_VERSION } from '../ui/kernel/state'
 import { stoppingWorkspaces, type WorkspaceList } from '@client/workspaces'
-import { installEditorSettings, startFilesTreeOnOpen } from '../ui/panels/editor'
+import { installEditorSettings } from '../ui/panels/editor'
 import { installTerminalViewSettings } from '../ui/panels/terminal'
 import { RUNTIME_BUILD } from '@runtime/daemon/contract'
 import type { BrowserPageBridge } from '@services/browser/contract'
@@ -161,6 +158,8 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   // Quitting asks what would stop, then leaves every workspace on purpose (7.4).
   stops.push(api.app.onQuitPrepare(() => stoppingWorkspaces(workspaces, connections)))
   stops.push(api.app.onQuitLeave(() => connections.leaveAll()))
+  // Main's questions (quitting, manual updates) are in-app messages.
+  stops.push(api.app.onShowMessage((request) => showMessage(request)))
   // A connection may be dead without knowing it after sleep or a network change.
   const checkConnections = () => connections.checkAll()
   globalThis.addEventListener('online', checkConnections)
@@ -180,11 +179,11 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   installClientUi(createDesktopClientUi(api, info.features))
   stops.push(startClientUi())
 
-  // Notifications: OS notifications with `osNotifications`, else toasts.
+  // Notifications: OS notifications.
   const display = createNotificationDisplay({ settings })
   stops.push(
-    attachNotifications(connections, display.show),
-    onAgentsWorking(connections, display.cancel),
+    attachNotifications(connections, (workspaceId, event) => display.show(workspaceId, event)),
+    onAgentsWorking(connections, (workspaceId, panelId) => display.cancel(workspaceId, panelId)),
     () => display.dispose(),
   )
   stops.push(api.os.onNotificationAction((action) => {
@@ -195,23 +194,17 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   stops.push(registerDesktopRenderer(api))
   installTerminalViewSettings(settings)
   installEditorSettings(settings)
-  stops.push(startFilesTreeOnOpen())
 
   // Canvas.
   installCanvasSettings({ client: settings, workspace: workspaceSettingsFor })
   stops.push(installCanvasRelationHost())
-  installBuiltinWallpapers(BUILTIN_WALLPAPERS)
-  installCanvasBackgroundPort({
-    pickImage: () => api.dialogs.pickCanvasBackground(),
-    readImage: (path) => api.dialogs.readCanvasBackground(path),
-  })
   if (identity.features.has('screenCapture')) installScreenshotPort(createScreenshotPort(api))
 
   // Drags across windows, and detached windows.
   const dragShell = createDragShell(api, () => settings.get('snapToGrid'))
   stops.push(installDragShell(dragShell))
   stops.push(installGestureLockWatchdog())
-  if (dragShell.crossWindow) stops.push(setupCrossWindowDrops(dragShell.crossWindow, () => domDropEnvironment(canDetach)))
+  if (dragShell.crossWindow) stops.push(setupCrossWindowDrops(dragShell.crossWindow, () => domDropEnvironment(canOpenWindow)))
   stops.push(installWindowReveal())
   if (identity.features.has('windows')) {
     const port = createWindowsPort(api)

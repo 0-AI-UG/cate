@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Coffee } from 'lucide-react'
 import { mirrorChannel } from '@kernel/rpc/client'
 import { useRuntime } from '../../../kernel/rpc'
-import { AttachedFlyout, FloatingLayer, MENU_ROW, useDismissableLayer, useMenuNumbers } from '../../../kernel/interaction'
+import { AttachedFlyout, FloatingLayer, MenuList, useDismissableLayer } from '../../../kernel/interaction'
 import type { KeepAwakeDuration, PowerState } from '@runtime/power/contract/capability'
 import { CanvasToolbarButton } from './CanvasToolbarButton'
 
@@ -112,29 +112,20 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
   }
 
   const on = state.requested
-  const menuRef = useRef<HTMLDivElement>(null)
-  useMenuNumbers(menuRef, true)
+  const options = [
+    ...durations.map(({ label, minutes }) => ({ id: label, duration: minutes as KeepAwakeDuration, tip: `Keep awake for ${label}`, text: label })),
+    { id: 'unlimited', duration: null as KeepAwakeDuration, tip: 'Keep awake unlimited', text: 'Unlimited' },
+    ...(on ? [{ id: 'off', duration: false as KeepAwakeDuration, tip: 'Turn off', text: 'Turn off' }] : []),
+  ]
+  // Opens on hover, so it leaves focus where it is.
   const menu = (
-    <div ref={menuRef} role="menu" aria-label="Keep awake duration" className="flex min-w-[148px] flex-col gap-0.5 p-1">
-      {[
-        ...durations.map(({ label, minutes }) => ({ key: label, duration: minutes as KeepAwakeDuration, tip: `Keep awake for ${label}`, text: label })),
-        { key: 'unlimited', duration: null as KeepAwakeDuration, tip: 'Keep awake unlimited', text: 'Unlimited' },
-        ...(on ? [{ key: 'off', duration: false as KeepAwakeDuration, tip: 'Turn off', text: 'Turn off' }] : []),
-      ].map((item) => (
-        <button
-          key={item.key}
-          type="button"
-          role="menuitem"
-          aria-label={item.tip}
-          data-menu-item
-          disabled={pending}
-          onClick={() => void select(item.duration)}
-          className={`${MENU_ROW} hover:bg-hover active:bg-hover-strong`}
-        >
-          <span className="flex-1">{item.text}</span>
-        </button>
-      ))}
-    </div>
+    <MenuList
+      label="Keep awake duration"
+      autoFocus={false}
+      className="min-w-[148px] p-1"
+      entries={options.map((item) => ({ id: item.id, label: item.text, ariaLabel: item.tip, enabled: !pending }))}
+      onPick={(id) => { const item = options.find((option) => option.id === id); if (item) void select(item.duration) }}
+    />
   )
   return (
     <div className="flex shrink-0" onMouseEnter={hoverIn} onMouseLeave={hoverOut}>

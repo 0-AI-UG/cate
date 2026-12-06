@@ -64,15 +64,6 @@ export function subscribeTerminalStatuses(workspaceId: string, listener: () => v
   }
 }
 
-/** Panels with a terminal listening on a port. */
-export function panelsWithPorts(statuses: TerminalStatuses): Set<string> {
-  const out = new Set<string>()
-  for (const terminal of Object.values(statuses)) {
-    if (terminal.panelId && terminal.ports.length > 0) out.add(terminal.panelId)
-  }
-  return out
-}
-
 /** A working directory to copy for the workspace: the given panel's terminal,
  *  else any terminal's. */
 export function terminalCwd(statuses: TerminalStatuses, panelId?: string | null): string | null {

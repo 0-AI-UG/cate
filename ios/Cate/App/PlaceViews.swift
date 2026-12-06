@@ -122,13 +122,12 @@ struct PanelTile<Menu: View>: View {
                     }
                 }
             HStack(spacing: 10 * s) {
-                if let agent { AgentStatusMark(status: agent.status, size: TileMetrics.title * 0.6 * s) }
                 Text(agent?.title ?? panel.title)
                     .font(.system(size: TileMetrics.title * s, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                    .shimmering(agent?.status == "running")
-                    .accessibilityValue(agent?.status == "running" ? "Agent running" : "")
+                    .shimmering(agent?.working == true)
+                    .accessibilityValue(agent?.working == true ? "Agent running" : "")
             }
             if let place = place {
                 Text(place)
@@ -177,24 +176,6 @@ struct PanelTile<Menu: View>: View {
         case "review": .orange
         case "canvas": .indigo
         default: .gray
-        }
-    }
-}
-
-/// An agent's status mark as the desktop draws it on tabs: an orange dot
-/// while it waits for the person, nothing otherwise. A running agent's title
-/// shimmers instead (`shimmering`).
-struct AgentStatusMark: View {
-    let status: String
-    let size: CGFloat
-
-    var body: some View {
-        if status == "waitingForInput" {
-            Circle()
-                .fill(Color.orange.mix(with: .primary, by: 0.3))
-                .padding(size * 0.2)
-                .frame(width: size, height: size)
-                .accessibilityLabel("Awaiting input")
         }
     }
 }

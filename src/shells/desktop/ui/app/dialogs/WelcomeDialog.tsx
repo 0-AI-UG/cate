@@ -57,7 +57,7 @@ export function WelcomeDialog(): JSX.Element | null {
       className={`fixed inset-0 z-[60] flex items-center justify-center bg-canvas-bg transition-opacity duration-300 ease-out ${exiting ? 'opacity-0' : 'opacity-100'}`}
     >
       <AnimatedDotGrid className="absolute inset-0 w-full h-full pointer-events-none" />
-      <div className={`relative z-10 w-[440px] max-w-[92vw] rounded-[10px] overflow-hidden border border-white/[0.08] bg-surface-1 shadow-[0_16px_48px_-16px_rgb(0_0_0/0.8)] transition-all duration-300 ease-out ${exiting ? 'opacity-0 scale-[0.98] translate-y-1' : 'opacity-100 scale-100'}`}>
+      <div className={`relative z-10 w-[440px] max-w-[92vw] rounded-[10px] overflow-hidden border border-subtle bg-surface-1 shadow-[0_16px_48px_-16px_rgb(0_0_0/0.8)] transition-all duration-300 ease-out ${exiting ? 'opacity-0 scale-[0.98] translate-y-1' : 'opacity-100 scale-100'}`}>
         {/* Moebius landscape header, slightly blurred and fading out, so it's
             only visible at the very top of the card. */}
         <img
@@ -136,7 +136,7 @@ export function WelcomeDialog(): JSX.Element | null {
             <button
               type="button"
               onClick={() => openLink(PRIVACY_URL, 'privacy_policy')}
-              className="text-blue-400 hover:text-blue-300 font-medium"
+              className="text-accent hover:underline font-medium"
             >
               Privacy Policy
             </button>
@@ -145,7 +145,7 @@ export function WelcomeDialog(): JSX.Element | null {
           <button
             onClick={onContinue}
             disabled={saving}
-            className="mt-1 h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-500 text-white text-[13.5px] font-semibold hover:bg-blue-400 transition-colors disabled:opacity-50"
+            className="mt-1 h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent text-inverse text-[13.5px] font-semibold hover:brightness-110 transition-colors disabled:opacity-50"
           >
             {saving && <Spinner size={14} />}
             {saving ? 'Saving' : 'Continue'}

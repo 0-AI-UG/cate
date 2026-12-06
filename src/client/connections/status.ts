@@ -94,18 +94,18 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
     }
     case 'connected':
       return context.requiredUpdate
-        ? { title: 'Runtime update needed', message: `The workspace runs Cate ${state.runtimeVersion}. Update it to ${version} for this app's runtime fixes and features; that ends its terminals and running agents for everyone.`, remedies: ['updateRuntime'] }
+        ? { title: 'Workspace update ready', message: `The workspace runs Cate ${state.runtimeVersion}. Update it to ${version} for this app's runtime fixes and features; that ends its terminals and running agents for everyone.`, remedies: ['updateRuntime'] }
         : null
     case 'incompatible':
       return runtimeMismatch(state, version)?.update === 'app'
         ? { title: 'Update Cate', message: `The workspace runs Cate ${state.runtimeVersion}, newer than this app (${version}). Update Cate to use it.`, remedies: ['updateApp'] }
-        : { title: 'Runtime update needed', message: `The workspace runs Cate ${state.runtimeVersion}. Update it to ${version} to use it; that ends its terminals and running agents.`, remedies: ['updateRuntime'] }
+        : { title: 'Workspace update ready', message: `The workspace runs Cate ${state.runtimeVersion}. Update it to ${version} to use it; that ends its terminals and running agents.`, remedies: ['updateRuntime'] }
     case 'refused':
       if (state.overlaps) {
         const other = folderName(state.overlaps.root)
         return state.overlaps.inside
-          ? { title: `${other} is still running`, message: `This folder is inside ${other}, which is still running. Workspaces can't overlap: stop ${other} to open this folder, or open ${other} instead. This opens by itself once ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'openOverlapping', 'close'] }
-          : { title: `${other} is still running`, message: `This folder contains ${other}, which is still running. Workspaces can't overlap: stop ${other} to open this folder. This opens by itself once ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'close'] }
+          ? { title: `${other} is still running`, message: `This folder is inside ${other}, and workspaces can't overlap. It opens by itself once ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'openOverlapping', 'close'] }
+          : { title: `${other} is still running`, message: `This folder contains ${other}, and workspaces can't overlap. It opens by itself once ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'close'] }
       }
       if (state.unpaired) {
         return { title: 'Not paired', message: 'Pair again with a new code.', remedies: ['pair', 'close'] }
@@ -113,8 +113,8 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
       return { title: 'Connection refused', message: state.message, remedies: ['retry'] }
     case 'stopped':
       return startsRuntime
-        ? { title: 'Runtime stopped', message: 'Its terminals and agents have ended.', remedies: ['start'] }
-        : { title: 'Runtime stopped', message: 'It runs again when opened on its machine.', remedies: ['retry', 'close'] }
+        ? { title: 'Workspace stopped', message: 'Its terminals and agents have ended.', remedies: ['start'] }
+        : { title: 'Workspace stopped', message: 'It runs again when opened on its machine.', remedies: ['retry', 'close'] }
     default:
       return null
   }

@@ -52,11 +52,7 @@ export interface TerminalStatus {
   alive: boolean
   exitCode: number | null
   activity: TerminalActivity
-  /** Listening TCP ports anywhere in the PTY's process tree, ascending. */
-  ports: number[]
   cwd: string | null
-  /** SIGSTOPped by idle suspend. */
-  suspended: boolean
   viewers: number
 }
 
@@ -66,7 +62,6 @@ export type TerminalStatusChange = Record<string, TerminalStatus | null>
 
 export interface AttachParams {
   id: string
-  visible?: boolean
   /** The most scrollback lines the screen carries: a viewer that keeps
    *  fewer asks for no more. Default: all of it. */
   scrollback?: number
@@ -86,12 +81,6 @@ export type AttachEvent =
 export interface AttachEnd {
   reason: 'exit' | 'closed' | 'lagged'
   exitCode?: number
-}
-
-export interface ViewParams {
-  id: string
-  viewer: string
-  visible?: boolean
 }
 
 /** Sizes the PTY to a viewer's grid, so that viewer shows it whole. */
@@ -117,7 +106,6 @@ export const processCapability = defineCapability('process', {
   methods: {
     spawn: method<SpawnParams, SpawnResult>({ mutates: true }),
     /** Reports a viewer's visibility. */
-    view: method<ViewParams, void>(),
     fit: method<FitParams, void>(),
     /** Kills the PTY; the screen stays readable until `close`. */
     kill: method<{ id: string }, void>({ mutates: true }),

@@ -45,6 +45,15 @@ export function removeRelation(store: RelationDocument, relationId: string): boo
   return store.propose({ kind: 'removeRelation', id: relationId }).ok
 }
 
+/** Removes every connection between the two panels. */
+export function disconnectPanels(store: RelationDocument, panelId: string, otherId: string): void {
+  for (const relation of Object.values(store.getSnapshot().relations)) {
+    const between = (relation.fromPanelId === panelId && relation.toPanelId === otherId)
+      || (relation.fromPanelId === otherId && relation.toPanelId === panelId)
+    if (between) store.propose({ kind: 'removeRelation', id: relation.id })
+  }
+}
+
 export function setRelationContextMode(store: RelationDocument, panelId: string, mode: RelationContextMode): boolean {
   return store.propose({ kind: 'updatePanel', id: panelId, patch: { fields: { [RELATION_CONTEXT_MODE_FIELD]: mode } } }).ok
 }

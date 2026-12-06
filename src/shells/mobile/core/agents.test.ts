@@ -8,6 +8,7 @@ import type { NotificationEvent } from '@workspace/notifications/contract'
 import type { MobileBridge, MobileNotification, MobileViewEvent } from '../contract'
 import type { MobileClient } from './boot'
 import { registerPanelDefinitions } from '@client/host'
+import { setClientAttentive } from '@client/document'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { createActionHandlers, agentWorktreeName, wordsFor } from './actions'
 import { NOT_TAKEN } from './chatTimeline'
@@ -24,6 +25,7 @@ const state = (patch: Partial<PanelAgentState> = {}): PanelAgentState => ({
 })
 
 function setup(options: { active?: boolean } = {}) {
+  setClientAttentive(options.active ?? false)
   const panels = fakeStream<ChannelEvent<AgentPanelStates, AgentPanelStatesChange>>()
   const notifications = fakeStream<NotificationEvent>()
   const power = fakeStream<ChannelEvent<PowerState, Partial<PowerState>>>()
@@ -56,7 +58,6 @@ function setup(options: { active?: boolean } = {}) {
     connections: { getSnapshot: () => [connection], subscribe: () => () => {} },
     workspaces: { getSnapshot: () => ({ entries: [{ id: 'ws', kind: 'paired', runtimeId: 'rrrrrrrrrrrrrrrr' }] }) },
     settings: { get: (key: string) => ({ notificationsEnabled: true, notifyOnlyWhenUnfocused: true } as Record<string, boolean>)[key] },
-    isActive: () => options.active ?? false,
   } as unknown as MobileClient
   const shown: MobileNotification[] = []
   const withdrawn: string[] = []
@@ -73,19 +74,19 @@ function setup(options: { active?: boolean } = {}) {
 }
 
 let cleanup = () => {}
-afterEach(() => cleanup())
+afterEach(() => { cleanup(); setClientAttentive(true) })
 
 describe('mobile agents', () => {
   it('shows each agent with what it asked for, and hands its notification to the app', async () => {
     const t = setup()
     cleanup = t.stopResolver
     t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state() } })
-    expect(t.agents.agents('ws')).toMatchObject([{ panelId: 'p1', status: 'running', attention: null, checkout: '/repo/.cate/worktrees/a' }])
+    expect(t.agents.agents('ws')).toMatchObject([{ panelId: 'p1', phase: 'running', attention: null, checkout: '/repo/.cate/worktrees/a' }])
 
     t.notifications.emit({ kind: 'agent.needsPermission', panelId: 'p1', title: 'Claude Code needs permission', body: 'Bash: npm test' })
     t.panels.emit({ kind: 'change', rev: 1, change: { p1: state({ status: 'waitingForInput' }) } })
     await tick()
-    expect(t.agents.agents('ws')[0]).toMatchObject({ status: 'waitingForInput', attention: 'Bash: npm test' })
+    expect(t.agents.agents('ws')[0]).toMatchObject({ phase: 'blocked', attention: 'Bash: npm test' })
     await vi.waitFor(() => expect(t.shown).toHaveLength(1))
     expect(t.shown).toEqual([{
       id: 'rrrrrrrrrrrrrrrr.p1', workspaceId: 'ws', panelId: 'p1', kind: 'agent.needsPermission',

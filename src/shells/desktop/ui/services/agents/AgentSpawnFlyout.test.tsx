@@ -23,7 +23,7 @@ it('offers setup from the launcher when no agent is ready', async () => {
   try {
     await act(async () => { root.render(<AgentSpawnFlyout workspaceId="no-agents" side="up" onPick={() => {}} onShown={onShown} />) })
     expect(onShown).toHaveBeenCalledWith(true)
-    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Set up AI agents"]')!.click())
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.textContent === 'Set up agents')!.click())
     expect(openSettings).toHaveBeenCalledWith('agents')
     expect(host.querySelector('[aria-label="API provider"]')).toBeNull()
   } finally {

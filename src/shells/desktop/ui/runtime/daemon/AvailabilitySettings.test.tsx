@@ -37,12 +37,12 @@ beforeEach(() => {
   h.devices = []
 })
 
-async function render(run: (host: HTMLElement) => Promise<void>, props: { onAddDevice?: () => void } = {}) {
+async function render(run: (host: HTMLElement) => Promise<void>) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<AvailabilitySettings workspaceId="ws" {...props} />))
+    await act(async () => root.render(<AvailabilitySettings workspaceId="ws" />))
     await run(host)
   } finally {
     act(() => root.unmount())
@@ -100,17 +100,13 @@ it('warns that paired devices lose the workspace once it stops, until it stays a
   })
 })
 
-it('offers adding a device when none is paired, and names a custom list', async () => {
+it('names a custom list', async () => {
   h.info.mockResolvedValue(laptop)
   h.triggers = ['commands']
-  const onAddDevice = vi.fn()
   await render(async (host) => {
     expect(shown(host)).toBe('Custom')
     expect(host.textContent).toContain('Set by hand in this workspace\'s settings.json')
-    const add = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Share workspace…')!
-    await act(async () => add.click())
-    expect(onAddDevice).toHaveBeenCalled()
-  }, { onAddDevice })
+  })
 })
 
 it('replaces the spinner with the error and a retry when the runtime does not answer', async () => {

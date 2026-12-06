@@ -5,10 +5,10 @@
 // drop still importing) and the "Warn before quit" setting. A restart for an
 // update does not leave: the app is back within the runtimes' grace period.
 
-import { app, dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
+import { app } from 'electron'
 import { createLogger } from '@kernel/log/contract'
 import { stoppingWarning } from '@client/workspaces'
-import type { QuitStopping } from '../contract'
+import type { MessageBoxRequest, QuitStopping } from '../contract'
 
 const log = createLogger('lifecycle')
 
@@ -36,10 +36,11 @@ export interface QuitDeps {
   stopping(): Promise<QuitStopping[]>
   /** Leaves every workspace on purpose, once quitting is confirmed. */
   leave(): Promise<void>
-  parentWindow(): BrowserWindow | undefined
   /** Work before the app goes: flush device files and browser storage, close proxies. */
   beforeExit(): Promise<void>
-  showMessageBox?(parent: BrowserWindow | undefined, options: MessageBoxOptions): Promise<{ response: number }>
+  /** Asks in a main window: the chosen button, or null with no window open
+   *  (closing the last one quits while it is still open, so that is rare). */
+  showMessage(request: MessageBoxRequest): Promise<number | null>
 }
 
 export interface QuitController {
@@ -56,7 +57,6 @@ export function createQuitController(deps: QuitDeps): QuitController {
   let committed = false
   let finishing = false
   let updateRestart = false
-  const show = deps.showMessageBox ?? ((parent, options) => (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)))
 
   const finish = async (action: () => void, warn: boolean): Promise<boolean> => {
     if (finishing || committed) return false
@@ -67,16 +67,16 @@ export function createQuitController(deps: QuitDeps): QuitController {
       const stopping = leaving ? await deps.stopping().catch(() => []) : []
       const prompt = decideQuitPrompt({ warnBeforeQuit: warn && deps.warnBeforeQuit(), blockers: deps.blockers(), stopping })
       if (prompt) {
-        const { response } = await show(deps.parentWindow(), {
+        const response = await deps.showMessage({
           type: 'warning',
           message: prompt.message,
           detail: prompt.detail,
           buttons: [prompt.confirm ?? 'Quit', 'Cancel'],
           defaultId: 1,
           cancelId: 1,
-          noLink: true,
         })
-        if (response !== 0) return false
+        // No window to ask in: quit without asking.
+        if (response !== null && response !== 0) return false
       }
       if (leaving) await deps.leave().catch((error) => log.warn('leaving workspaces failed: %O', error))
       await deps.beforeExit().catch((error) => log.warn('quit cleanup failed: %O', error))

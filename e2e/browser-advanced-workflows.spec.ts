@@ -566,7 +566,7 @@ test('answers JavaScript alert, confirm and prompt dialogs, from the agent or th
   // The person answers in the panel (its first click focuses the panel).
   await act(page, browser, 'click', "Confirm")
   await page.locator(`[data-node-id="${browser.nodeId}"] [data-unfocused-overlay]`).click()
-  await dialogBox.getByRole('button', { name: 'Cancel' }).click()
+  await dialogBox.getByRole('option', { name: 'Cancel' }).click()
   await expect.poll(() => inspectFixture(app!, page, browser, "document.querySelector(\"#confirm-result\")?.textContent ?? ''", 'text'))
     .toMatchObject({ ok: true, result: { text: 'dismissed' } })
 })

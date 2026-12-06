@@ -2,11 +2,8 @@
 // shell: a native menu, the agent transport of an execution panel, and an
 // unsaved text panel for previews. Inert defaults keep it renderable.
 
+import type { ContextMenuItem, ContextMenuOptions } from '@kernel/interaction/contract'
 import type { PanelRecord } from '@workspace/document/contract'
-
-export type RelationMenuItem =
-  | { type: 'separator' }
-  | { type?: undefined; id?: string; label: string; enabled?: boolean }
 
 export interface RelationContextTransport {
   /** When context last went with the panel's prompt (epoch ms). */
@@ -17,8 +14,8 @@ export interface RelationContextTransport {
 }
 
 export interface RelationUiPort {
-  /** A context menu at the pointer; resolves the picked id. */
-  showMenu(items: RelationMenuItem[]): Promise<string | null>
+  /** The client's menu (`ClientUi.showContextMenu`); resolves the picked id. */
+  showMenu(items: ContextMenuItem[], options?: ContextMenuOptions): Promise<string | null>
   /** React hook: how the panel's running agent takes relation context, or
    *  null when no agent runs there (the toggle then hides). */
   useContextTransport(workspaceId: string, panel: PanelRecord): RelationContextTransport | null

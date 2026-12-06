@@ -6,6 +6,7 @@
 import { clientStateFor, documentStoreFor } from '@client/document'
 import type { Point } from '@workspace/canvas/contract'
 import type { NodeId, WorktreeMeta } from '@workspace/document/contract'
+import { readyWorktrees } from '@workspace/repository/contract'
 import { canvasViewFor } from './registry'
 import { activeNodePanelId, type CanvasViewStore } from './store'
 
@@ -94,7 +95,7 @@ export function createCanvasE2E(): CanvasE2E {
       const tags = store()?.getState().nodeActiveWorktreeId ?? {}
       const values = Object.values(tags).filter((v): v is string => !!v)
       return {
-        liveWorktrees: doc ? Object.values(doc.worktrees).filter((w) => w.status === 'ready').length : 0,
+        liveWorktrees: doc ? readyWorktrees(doc.worktrees).length : 0,
         metaWorktrees: doc ? Object.keys(doc.worktrees).length : 0,
         taggedNodes: values.length,
         distinctGroups: new Set(values).size,

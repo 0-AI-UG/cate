@@ -1,6 +1,7 @@
 // When a panel's agent goes back to work, what it asked for is answered: a
 // shell withdraws the notification it showed for it (architecture 10.4).
 
+import { agentPhase } from '../contract'
 import { acquireAgentPanels } from './panelStates'
 
 export interface AgentConnections {
@@ -16,7 +17,7 @@ export function onAgentsWorking(connections: AgentConnections, working: (workspa
     const panels = acquireAgentPanels(workspaceId)
     const off = panels.subscribe(() => {
       for (const [panelId, state] of Object.entries(panels.getSnapshot())) {
-        if (state.status === 'running') working(workspaceId, panelId)
+        if (agentPhase(state) === 'running') working(workspaceId, panelId)
       }
     })
     return () => {

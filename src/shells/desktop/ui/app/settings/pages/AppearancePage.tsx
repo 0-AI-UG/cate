@@ -115,10 +115,12 @@ export function AppearancePage(): JSX.Element {
       <SearchableBlock keywords={`theme appearance color dark light catalog import export system mode ${allThemes.map((theme) => theme.name).join(' ')}`}>
       <div className="flex items-center justify-between py-2">
         <span className="text-[13px] font-medium text-primary">Theme</span>
-        <SecondaryButton onClick={handleImport} title="Import a theme from a JSON file">
-          <Upload size={11} />
-          Import…
-        </SecondaryButton>
+        <Tooltip label="Import a theme from a JSON file">
+          <SecondaryButton onClick={handleImport}>
+            <Upload size={11} />
+            Import…
+          </SecondaryButton>
+        </Tooltip>
       </div>
 
       {importError && <InlineNotice tone="error" className="mb-2 border-0 bg-transparent px-0">{importError}</InlineNotice>}
@@ -274,7 +276,7 @@ function ThemeCard({
           <Tooltip label={confirmingDelete ? 'Confirm removal' : 'Remove theme'}>
             <button
               onClick={(e) => { e.stopPropagation(); onDelete() }}
-              className="p-0.5 rounded-lg text-muted hover:text-red-400"
+              className="p-0.5 rounded-lg text-muted hover:text-danger"
               aria-label={confirmingDelete ? 'Confirm removal' : 'Remove theme'}
             >
               <Trash size={12} />

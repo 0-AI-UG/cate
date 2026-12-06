@@ -4,7 +4,7 @@
 
 export { RepositoryUiProvider, useRepositoryUi } from './context'
 export { gitStatusStoreFor, useGitStatus } from './gitStatus'
-export { useJoinedWorktrees, useWorktrees, worktreeLabel } from './worktrees'
+export { useJoinedWorktrees, useWorktrees } from './worktrees'
 export { usePanelWorktrees, useParallelWorktrees } from './panelWorktrees'
 export { worktreeColor, worktreePalette, useTheme, useWorktreeColor } from './colors'
 export { humanStatus, useWorktreeStatuses, type WorktreeStatuses } from './worktreeStatuses'

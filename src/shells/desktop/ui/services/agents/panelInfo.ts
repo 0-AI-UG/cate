@@ -1,26 +1,26 @@
 // What sidebar rows, dock tabs and panel titles show about the agent a panel
-// hosts: its status, name and logo.
+// hosts: its phase, name and logo.
 
-import type { AgentPanelStates, AgentStatus, PanelAgentState } from '@services/agents/contract'
-import { isAgentFallbackTitle } from '@services/agents/client'
+import { agentPhase, type AgentPanelStates, type AgentPhase, type PanelAgentState } from '@services/agents/contract'
+import { openAgentName } from '@services/agents/client'
 import { agentLogo } from './logos'
 
 export interface AgentPanelInfo {
-  status: AgentStatus
-  /** The agent's label, or null once a terminal's agent exited. */
+  phase: AgentPhase | null
+  /** The open agent's name, or null once a terminal's agent exited. */
   name: string | null
   /** Logo URL for the agent, or null. */
   logo: string | null
 }
 
 export function agentPanelInfo(state: PanelAgentState): AgentPanelInfo {
-  // Name and logo go with the label, so the icon reverts to the panel's once
-  // the agent is gone; the status stays so finished and awaiting indicators
-  // still show.
+  // Name and logo go with the open agent, so the icon reverts to the panel's
+  // once the agent is gone.
+  const name = openAgentName(state)
   return {
-    status: state.status,
-    name: state.label,
-    logo: state.label ? agentLogo(state.agentId) : null,
+    phase: agentPhase(state),
+    name,
+    logo: name ? agentLogo(state.agentId) : null,
   }
 }
 
@@ -32,16 +32,10 @@ export function agentInfoByPanel(states: AgentPanelStates): Record<string, Agent
 
 export function agentInfoEqual(a: AgentPanelInfo | undefined, b: AgentPanelInfo | undefined): boolean {
   if (!a || !b) return a === b
-  return a.status === b.status && a.name === b.name && a.logo === b.logo
+  return a.phase === b.phase && a.name === b.name && a.logo === b.logo
 }
 
 export function recordEqual<T>(a: Record<string, T>, b: Record<string, T>, eq: (x: T, y: T) => boolean = Object.is): boolean {
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every((key) => key in b && eq(a[key], b[key]))
-}
-
-/** `agentPanelTitle` over the info a tab or sidebar row already holds: an
- *  agent names its panel only while it runs. */
-export function agentInfoTitle(title: string, info: AgentPanelInfo | undefined): string {
-  return info?.name && isAgentFallbackTitle(title) ? info.name : title
 }

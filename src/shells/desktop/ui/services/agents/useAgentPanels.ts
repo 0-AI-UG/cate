@@ -4,8 +4,7 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { AgentPanelStates, PanelAgentState } from '@services/agents/contract'
 import { acquireAgentPanels, peekAgentPanels } from '@services/agents/client'
-import { agentPanelTitle } from '@services/agents/client'
-import { agentInfoByPanel, agentInfoEqual, agentPanelInfo, recordEqual, type AgentPanelInfo } from './panelInfo'
+import { agentInfoByPanel, agentInfoEqual, recordEqual, type AgentPanelInfo } from './panelInfo'
 
 const EMPTY: AgentPanelStates = {}
 const noop = () => () => {}
@@ -42,7 +41,7 @@ export function useAgentPanels<T>(
 const selectInfo = (states: AgentPanelStates) => agentInfoByPanel(states)
 const infoMapEqual = (a: Record<string, AgentPanelInfo>, b: Record<string, AgentPanelInfo>) => recordEqual(a, b, agentInfoEqual)
 
-/** Status, name and logo of every agent panel, keyed by panel id. */
+/** Phase, name and logo of every agent panel, keyed by panel id. */
 export function useAgentInfoByPanel(workspaceId: string | null | undefined): Record<string, AgentPanelInfo> {
   return useAgentPanels(workspaceId, selectInfo, infoMapEqual)
 }
@@ -53,13 +52,3 @@ export function useAgentPanelState(workspaceId: string | null | undefined, panel
   return useAgentPanels(workspaceId, selector)
 }
 
-export function useAgentPanelInfo(workspaceId: string | null | undefined, panelId: string): AgentPanelInfo | undefined {
-  const state = useAgentPanelState(workspaceId, panelId)
-  return state ? agentPanelInfo(state) : undefined
-}
-
-/** The title a panel shows: its record title, or the open agent's name in
- *  place of a fallback title. */
-export function useAgentPanelTitle(workspaceId: string | null | undefined, panelId: string, title: string): string {
-  return agentPanelTitle(title, useAgentPanelState(workspaceId, panelId))
-}

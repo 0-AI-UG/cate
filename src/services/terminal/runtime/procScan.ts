@@ -1,9 +1,9 @@
-// Process scans behind terminal activity, ports and cwd. POSIX only: Linux
+// Process scans behind terminal activity and cwd. POSIX only: Linux
 // reads /proc (no fork, #246), macOS runs ps and lsof. Windows reports nothing.
 
 import { execFile } from 'node:child_process'
 import type { TerminalActivity } from '../contract'
-import { getCwdProc, listeningPortsByPidProc, snapshotProcessTreeProc, type ProcTree } from './procfs'
+import { getCwdProc, snapshotProcessTreeProc, type ProcTree } from './procfs'
 
 export type { ProcTree } from './procfs'
 
@@ -91,19 +91,6 @@ async function cwdsForPids(pids: number[]): Promise<Map<number, string>> {
   })
 }
 
-/** All descendant pids of `pid`, excluding `pid`. */
-export function descendantsOf(pid: number, tree: ProcTree): number[] {
-  const out: number[] = []
-  const stack = [...(tree.childrenByPid.get(pid) ?? [])]
-  while (stack.length > 0) {
-    const p = stack.pop()!
-    out.push(p)
-    const kids = tree.childrenByPid.get(p)
-    if (kids) stack.push(...kids)
-  }
-  return out
-}
-
 const SHELLS = new Set(['zsh', 'bash', 'fish', 'sh', 'tcsh', 'ksh', 'dash'])
 
 /** A login shell's name starts with a dash (`-zsh`). */
@@ -125,57 +112,17 @@ export function activityForPid(shellPid: number, tree: ProcTree): TerminalActivi
   return { type: 'idle' }
 }
 
-/** Listening TCP ports per root pid, over each root's whole process tree. */
-async function listeningPorts(roots: number[], tree: ProcTree): Promise<Map<number, number[]>> {
-  const result = new Map<number, number[]>()
-  if (roots.length === 0 || process.platform === 'win32') return result
-  const rootOf = new Map<number, number>()
-  for (const root of roots) {
-    rootOf.set(root, root)
-    for (const child of descendantsOf(root, tree)) rootOf.set(child, root)
-  }
-  const add = (pid: number, port: number): void => {
-    const root = rootOf.get(pid)
-    if (root === undefined) return
-    const ports = result.get(root) ?? []
-    if (!ports.includes(port)) ports.push(port)
-    result.set(root, ports)
-  }
-  const pids = [...rootOf.keys()]
-  if (isLinux) {
-    for (const [pid, ports] of await listeningPortsByPidProc(pids)) for (const port of ports) add(pid, port)
-    return result
-  }
-  const stdout = await new Promise<string>((resolve) => {
-    // `-a` ANDs the network filter with `-p`, so lsof looks only at these trees.
-    execFile('lsof', ['-iTCP', '-sTCP:LISTEN', '-P', '-n', '-a', '-p', pids.join(','), '-F', 'pn'], { timeout: 5000 },
-      // lsof exits 1 when some pids have no listeners but still prints the rest.
-      (_err, out) => resolve(typeof out === 'string' ? out : ''))
-  })
-  let currentPid: number | null = null
-  for (const line of stdout.split('\n')) {
-    if (line.startsWith('p')) currentPid = parseInt(line.slice(1), 10)
-    else if (line.startsWith('n') && currentPid != null) {
-      const match = line.match(/:(\d+)$/)
-      if (match) add(currentPid, parseInt(match[1], 10))
-    }
-  }
-  return result
-}
-
 export interface ProcessScanner {
   tree(): Promise<ProcTree>
   cwd(pid: number): Promise<string | null>
   /** Several pids in one scan; without it, `cwd` per pid. */
   cwds?(pids: number[]): Promise<Map<number, string>>
-  ports(roots: number[], tree: ProcTree): Promise<Map<number, number[]>>
 }
 
 export const systemScanner: ProcessScanner = {
   tree: snapshotProcessTree,
   cwd: cwdForPid,
   cwds: cwdsForPids,
-  ports: listeningPorts,
 }
 
 /** macOS scans run ps and lsof; Linux reads /proc; Windows does nothing. */
@@ -189,6 +136,5 @@ export function countingScanner(scanner: ProcessScanner, count: (name: string) =
     tree: () => { counted('spawnPs'); return scanner.tree() },
     cwd: (pid) => { counted('spawnLsof'); return scanner.cwd(pid) },
     ...(scanner.cwds ? { cwds: (pids: number[]) => { if (pids.length) counted('spawnLsof'); return scanner.cwds!(pids) } } : {}),
-    ports: (roots, tree) => { if (roots.length) counted('spawnLsof'); return scanner.ports(roots, tree) },
   }
 }

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { ConnectionState } from '@client/connections'
-import type { WorkspaceList } from '@client/workspaces'
+import { RECONNECT_GRACE_MS, type WorkspaceList } from '@client/workspaces'
 import { installClientApp, type ClientApp } from '../app'
 import { installDesktopPort, type DesktopPort, type InstallProgressEvent } from '../desktop'
 import { ConnectionBlocker } from './ConnectionBlocker'
@@ -70,18 +70,30 @@ describe('ConnectionBlocker', () => {
     const connection = fakeConnection({ kind: 'connected' })
     mount(connection)
     expect(host.querySelector('header')).toBeNull()
-    act(() => connection.set({ kind: 'offline', lastSeen: null, retrying: true }))
+    act(() => connection.set({ kind: 'offline', lastSeen: Date.now(), retrying: true }))
     expect(content().hasAttribute('inert')).toBe(true)
     act(() => { vi.advanceTimersByTime(400) })
     expect(cover()?.className).toContain('bg-transparent')
-    expect(cover()?.querySelector('details summary')?.textContent).toBe('Technical details')
+    // One quiet line: reconnecting, and since when.
+    expect(cover()?.textContent).toContain('Reconnecting…')
+    expect(cover()?.querySelector('[data-status-message]')?.textContent).toContain('Last connected just now.')
+  })
+
+  it('a dropped connection that stays down past the grace gets the full card', () => {
+    const connection = fakeConnection({ kind: 'connected' })
+    mount(connection)
+    act(() => connection.set({ kind: 'offline', lastSeen: Date.now(), retrying: true }))
+    act(() => { vi.advanceTimersByTime(RECONNECT_GRACE_MS + 100) })
+    expect(cover()?.className).not.toContain('bg-transparent')
+    expect(cover()?.textContent).toContain('Offline')
+    expect(cover()?.textContent).not.toContain('Reconnecting')
   })
 
   it('covers an incompatible workspace at once with the way to resolve it, and makes it inert', async () => {
     mount(fakeConnection({ kind: 'incompatible', runtimeVersion: '1.9.0' }))
     await act(async () => { await Promise.resolve() })
     expect(cover()?.textContent).toContain('Workspace update ready')
-    expect(cover()?.textContent).toContain('Update and Stop Work')
+    expect(cover()?.textContent).toContain('Update and stop work')
     expect(content().hasAttribute('inert')).toBe(true)
   })
 
@@ -97,23 +109,43 @@ describe('ConnectionBlocker', () => {
     const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { root: '/p', inside: true } })
     mount(connection)
     expect(cover()?.textContent).toContain('p is still running')
-    expect(cover()?.textContent).toContain('This opens by itself once p stops.')
-    const labels = [...cover()!.querySelectorAll('button')].map((b) => b.textContent)
+    expect(cover()?.textContent).toContain('It opens by itself once p stops.')
+    const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
+    expect(labels).toEqual(['Stop p', 'Open p', 'Close Workspace'])
     // The daemon's own sentence stays in the technical details (with Copy).
-    expect(labels).toEqual(['Stop p', 'Open p', 'Close Workspace', 'Copy'])
+    expect(cover()?.textContent).toContain('Technical details')
+    expect(cover()?.textContent).toContain('Copy diagnostic/p/app is inside the workspace /p')
+  })
+
+  it('moves through its remedies with the arrows and picks one by its digit', async () => {
+    const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { root: '/p', inside: true } })
+    mount(connection)
+    const list = cover()!.querySelector<HTMLElement>('[role="listbox"]')!
+    const press = (key: string) => act(() => { list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+    const active = () => cover()!.querySelector('[data-list-row][aria-selected="true"]')?.textContent
+    expect([...cover()!.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3'])
+    expect(cover()!.textContent).toContain('1–3Pick')
+    expect(active()).toBe('Stop p')
+    press('ArrowUp')
+    expect(active()).toBe('Close Workspace')
+    press('Home')
+    expect(active()).toBe('Stop p')
+    press('3')
+    await act(async () => {})
+    expect(close).toHaveBeenCalledWith('ws')
   })
 
   it('a folder containing a running workspace offers only to stop it', () => {
     mount(fakeConnection({ kind: 'refused', message: 'contains', overlaps: { root: '/p/app', inside: false } }))
-    const labels = [...cover()!.querySelectorAll('button')].map((b) => b.textContent)
-    expect(labels).toEqual(['Stop app', 'Close Workspace', 'Copy'])
+    const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
+    expect(labels).toEqual(['Stop app', 'Close Workspace'])
   })
 
   it('a folder that is gone offers to close it', async () => {
     mount(fakeConnection({ kind: 'offline', lastSeen: null, retrying: true, error: "ENOENT: no such file or directory, realpath '/p/app'" }))
     act(() => { vi.advanceTimersByTime(400) })
     expect(cover()?.textContent).toContain('Folder not found')
-    act(() => (cover()!.querySelector('button') as HTMLButtonElement).click())
+    act(() => (cover()!.querySelector('[data-menu-item]') as HTMLButtonElement).click())
     await act(async () => {})
     expect(close).toHaveBeenCalledWith('ws')
   })
@@ -124,9 +156,10 @@ describe('ConnectionBlocker', () => {
     act(() => connection.set({ kind: 'offline', lastSeen: null, retrying: false, error: 'connect ECONNREFUSED' }))
     expect(cover()).toBeNull()
     act(() => { vi.advanceTimersByTime(400) })
+    // It never connected: not available, the full card says why.
     expect(cover()?.textContent).toContain('The runtime did not start.')
     expect(cover()?.textContent).not.toContain('ECONNREFUSED')
-    act(() => (cover()?.querySelector('button') as HTMLButtonElement).click())
+    act(() => (cover()?.querySelector('[data-menu-item]') as HTMLButtonElement).click())
     expect(connection.retryNow).toHaveBeenCalled()
     act(() => connection.set({ kind: 'connected' }))
     expect(cover()).toBeNull()

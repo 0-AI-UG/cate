@@ -10,8 +10,8 @@
 // usable).
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { AlertTriangle, ArrowRight, Folder, RefreshCw } from 'lucide-react'
-import { ModalCard, ProgressBar, btn, Spinner } from '../../kernel/interaction'
+import { AlertTriangle, Download, RefreshCw } from 'lucide-react'
+import { ListRow, MUTED_TEXT, ModalCard, ProgressBar, Spinner } from '../../kernel/interaction'
 import { runtimeMismatch, type RuntimeMismatch, type RuntimeUpdateRun, type WorkspaceConnection } from '@client/connections'
 import { useConnectionState } from '../../client/connections'
 import { tryClientApp } from '../app'
@@ -55,15 +55,9 @@ function UpdateProgressCard({ run }: { run: RuntimeUpdateRun }): JSX.Element {
     ? (progress.total ? `${mb(progress.received)} of ${mb(progress.total)} MB` : `${mb(progress.received)} MB`)
     : run.phase === 'restarting' ? 'The workspace reconnects when it is back.' : null
   return (
-    <ModalCard className="w-[360px] max-w-[92%]" bodyClassName="px-4 py-3">
-      <div role="status" className="flex flex-col gap-2.5">
-        <p className="flex items-center gap-2 text-[13px] text-primary">
-          <Spinner size={13} />
-          {label}
-        </p>
-        <ProgressBar value={fraction} label={label} />
-        {detail && <p className="text-[12px] text-muted">{detail}</p>}
-      </div>
+    <ModalCard className="w-[360px] max-w-[92%]" icon={<Spinner size={14} />} title={<span role="status">{label}</span>} showClose={false} bodyClassName="flex flex-col gap-2 px-4 pb-3 pt-2">
+      <ProgressBar value={fraction} label={label} />
+      {detail && <p className={`m-0 text-[12px] ${MUTED_TEXT}`}>{detail}</p>}
     </ModalCard>
   )
 }
@@ -93,39 +87,31 @@ export function RuntimeMismatchCard({ connection }: { connection: WorkspaceConne
     if (failed && mounted.current) setError(failed)
   }
 
+  const from = updateApp ? version : mismatch.runtimeVersion
+  const to = updateApp ? mismatch.runtimeVersion : version
   return (
     <ModalCard
       className="w-[360px] max-w-[92%]"
       icon={updateApp ? icon : <RefreshCw size={16} />}
       title={updateApp ? 'Update Cate' : 'Workspace update ready'}
+      subtitle={<>{name} · <span className="font-mono"><span className="sr-only">Current version: </span>{from} → <span className="sr-only">Update version: </span>{to}</span></>}
       showClose={false}
-      bodyClassName="min-h-0 overflow-auto"
+      hints={[{ keys: ['Enter'], label: 'Update' }]}
+      footer="Other workspaces stay usable"
+      bodyClassName="min-h-0 overflow-auto px-1.5 pb-1.5 pt-1"
     >
-      <div className="space-y-3 px-4 py-3">
-        <div className="flex items-center gap-3 rounded-lg border border-subtle bg-surface-0/40 px-3 py-2.5">
-          <Folder size={18} className="shrink-0 text-secondary" aria-hidden="true" />
-          <div className="min-w-0 flex-1">
-            <p className="break-words text-[13px] font-medium text-primary">{name}</p>
-            <div className="mt-1 flex items-center gap-2 text-[11px]">
-              <span className="min-w-0 break-all font-mono text-muted"><span className="sr-only">Current version: </span>{updateApp ? version : mismatch.runtimeVersion}</span>
-              <ArrowRight size={12} className="shrink-0 text-muted" aria-hidden="true" />
-              <span className="min-w-0 break-all font-mono text-primary"><span className="sr-only">Update version: </span>{updateApp ? mismatch.runtimeVersion : version}</span>
-            </div>
-          </div>
-        </div>
-
-        {updateApp ? <p className="text-[12px] leading-relaxed text-secondary">Update Cate to open this workspace.</p> : <div className="flex items-start gap-2.5 text-[12px] leading-relaxed text-secondary">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
-          <p>Stops terminals and agents for everyone.</p>
-        </div>}
-
-        {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
-      </div>
-
-      <div className="flex justify-end border-t border-subtle bg-surface-0/40 px-4 py-2">
-        <button type="button" className={btn.primary} onClick={() => updateApp ? runWindowAction('checkForUpdates') : void confirm()}>
-          {updateApp ? 'Check for Updates…' : 'Update and Stop Work…'}
-        </button>
+      {error && <p role="alert" className="m-0 px-2.5 pb-1.5 text-[12px] text-danger">{error}</p>}
+      <div role="listbox" aria-label={updateApp ? 'Update Cate' : 'Workspace update'}>
+        <ListRow
+          autoFocus
+          tabIndex={0}
+          active
+          icon={updateApp ? <Download size={14} /> : <RefreshCw size={14} />}
+          label={updateApp ? 'Check for updates…' : 'Update and stop work'}
+          detail={updateApp ? undefined : 'ends terminals and agents for everyone'}
+          detailClassName="text-warning"
+          onClick={() => updateApp ? runWindowAction('checkForUpdates') : void confirm()}
+        />
       </div>
     </ModalCard>
   )

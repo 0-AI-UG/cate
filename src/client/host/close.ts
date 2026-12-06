@@ -1,10 +1,13 @@
 // Closing panels from generic UI (a tab's close button, Cmd+W, a window's
 // close). The view side asks the user before anything destructive (11.2 rule
-// 6): each panel type's view module registers a close guard, which runs with
-// a session handle whether or not the view is mounted. Then one
-// `removePanels` op goes to the runtime.
+// 6): closing several panels at once asks once first (`confirmBulkClose`,
+// every bulk close: Close All, Close Others, a multi-selection, a window),
+// then each panel type's view module's close guard runs with a session
+// handle whether or not the view is mounted. Then one `removePanels` op goes
+// to the runtime.
 
 import { removalSet, type PanelId, type PanelRecord } from '@workspace/document/contract'
+import { clientUi } from '@kernel/interaction'
 import type { SessionHandle } from '@client/connections'
 import { documentStoreFor } from '@client/document'
 import { acquireSession } from './sessions'
@@ -33,6 +36,15 @@ const guards = new Map<string, CloseGuard>()
 export function registerPanelCloseGuard(type: string, guard: CloseGuard): () => void {
   guards.set(type, guard)
   return () => { if (guards.get(type) === guard) guards.delete(type) }
+}
+
+/** The bulk-close rule: closing more than one panel at once, or a container
+ *  (`what`, "this window") with its panels, asks once before the guards.
+ *  True to go ahead. */
+export async function confirmBulkClose(count: number, what?: string): Promise<boolean> {
+  if (what ? count < 1 : count < 2) return true
+  const panels = `${count} ${count === 1 ? 'panel' : 'panels'}`
+  return clientUi().confirm(what ? `Close ${what} and its ${panels}?` : `Close ${panels}?`)
 }
 
 /** Asks every guard for the panels a close would remove, in document order.
@@ -65,15 +77,19 @@ export async function confirmClose(workspaceId: string, ids: readonly PanelId[])
   return { discard: discard.filter((id) => closing.has(id)) }
 }
 
-/** Closes panels after their guards agree. Resolves true once the op went. */
+/** Closes panels after the bulk question and their guards agree. Resolves
+ *  true once the op went. */
 export async function closePanels(workspaceId: string, ids: readonly PanelId[]): Promise<boolean> {
-  if (ids.length === 0) return false
-  const confirmed = await confirmClose(workspaceId, ids)
+  const doc = documentStoreFor(workspaceId)?.getSnapshot()
+  const known = doc ? ids.filter((id) => doc.panels[id]) : []
+  if (known.length === 0) return false
+  if (!(await confirmBulkClose(known.length))) return false
+  const confirmed = await confirmClose(workspaceId, known)
   if (!confirmed) return false
   const store = documentStoreFor(workspaceId)
-  const doc = store?.getSnapshot()
-  const remaining = ids.filter((id) => doc?.panels[id])
-  if (!store || !doc || remaining.length === 0) return false
+  const now = store?.getSnapshot()
+  const remaining = known.filter((id) => now?.panels[id])
+  if (!store || remaining.length === 0) return false
   const { discard } = confirmed
   return store.propose({ kind: 'removePanels', ids: remaining, ...(discard.length ? { discard } : {}) }).ok
 }

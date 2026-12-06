@@ -2,7 +2,6 @@
 // (architecture 15), declared once. Pure.
 
 export * from './contract/api'
-export * from './contract/canvasBackgrounds'
 export * from './contract/channels'
 export * from './contract/deviceFiles'
 export * from './contract/menu'

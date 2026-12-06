@@ -115,7 +115,7 @@ extension View {
 private struct CloseDialog: ViewModifier {
     @Environment(CoreHost.self) private var core
     @Binding var workspaceId: String?
-    @State private var warning: (id: String, warning: CloseWarning)?
+    @State private var warning: (id: String, warning: WorkspaceWarning)?
 
     func body(content: Content) -> some View {
         content

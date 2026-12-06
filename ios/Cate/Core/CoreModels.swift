@@ -26,8 +26,9 @@ struct ClosedWorkspace: Decodable, Equatable, Hashable, Identifiable {
 }
 
 /// What to ask before closing a workspace stops running work
-/// (`workspaces.closeWarning`), worded by the core as every client words it.
-struct CloseWarning: Decodable, Equatable {
+/// (`workspaces.closeWarning`) or before stopping it (`workspaces.stopWarning`),
+/// worded by the core as every client words it.
+struct WorkspaceWarning: Decodable, Equatable {
     let message: String
     let detail: String
 }
@@ -166,21 +167,23 @@ struct Agent: Decodable, Equatable, Hashable, Identifiable {
     /// The agent whose logo marks its panel (a CLI standing in for its
     /// terminal); nil shows the panel's own icon.
     let logo: String?
-    /// `notRunning`, `running`, `waitingForInput` or `finished`.
-    let status: String
+    /// What the agent means for the person, as the core decides it:
+    /// `running`, `attention` (its turn is over), `blocked` (a permission or
+    /// a question), `unknown` (no hooks report) or `finished`; nil while
+    /// none was observed.
+    let phase: String?
     let present: Bool
-    let canReceivePrompt: Bool
     /// What the agent asked for while it waits on the person.
     let attention: String?
-    /// When the status last changed, epoch ms.
+    /// When the phase last changed, epoch ms.
     let since: Double
     /// The checkout it works in; nil for the workspace root.
     let checkout: String?
     var id: String { panelId }
 
     /// Blocked on the person: a permission or a question.
-    var needsYou: Bool { status == "waitingForInput" && !canReceivePrompt }
-    var working: Bool { status == "running" }
+    var needsYou: Bool { phase == "blocked" }
+    var working: Bool { phase == "running" }
     var name: String { agentName ?? "Agent" }
 }
 

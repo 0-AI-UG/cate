@@ -18,7 +18,7 @@ export interface DropContext {
 }
 
 /** The changes a drop makes, in order; null for a no-op or a refused drop.
- *  `detach` targets are handled by `detachChange`. */
+ *  A `detach` target moves the panel into a new window (`moveIntoNewWindow`). */
 export function dropChanges(
   doc: WorkspaceDocument,
   source: DragSource,
@@ -93,11 +93,6 @@ export function dropChanges(
     case 'detach':
       return null
   }
-}
-
-/** The op that detaches a panel into the new window `windowId`. */
-export function detachChange(panel: DragPanel, windowId: string, newId: () => string): DocChange {
-  return { kind: 'placePanel', id: panel.id, at: { to: 'window', windowId, stackId: newId() } }
 }
 
 /** Where the detached window opens on this device: at the drop point. */

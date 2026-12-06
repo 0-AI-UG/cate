@@ -133,10 +133,10 @@ it('highlights the folder of the file row under a drag', async () => {
   const event = new Event('dragover', { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
   await act(async () => { row('/repo/dir/c.ts').dispatchEvent(event) })
-  expect(row('/repo/dir').className).toContain('ring-1')
-  expect(row('/repo/a.ts').className).not.toContain('ring-1')
+  expect(row('/repo/dir').className).toContain('drop-target')
+  expect(row('/repo/a.ts').className).not.toContain('drop-target')
   await act(async () => { window.dispatchEvent(new Event('dragend')) })
-  expect(row('/repo/dir').className).not.toContain('ring-1')
+  expect(row('/repo/dir').className).not.toContain('drop-target')
 })
 
 it('does not move files dropped on the panel outside the tree (#748)', async () => {

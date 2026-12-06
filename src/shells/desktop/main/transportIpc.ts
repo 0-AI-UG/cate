@@ -1,17 +1,16 @@
 // IPC for the client transports and web partitions. A dial answers with a
-// MessagePort posted to the calling renderer (one port per connection); the
-// loopback web proxy asks a renderer for a loopback pipe the same way.
+// MessagePort posted to the calling renderer (one port per connection), whose
+// other end the transport process holds; the loopback web proxy asks a
+// renderer for a loopback pipe the same way.
 
 import { randomUUID } from 'node:crypto'
-import { MessageChannelMain, type WebContents } from 'electron'
-import type { ByteDuplex } from '@kernel/rpc/contract'
+import { MessageChannelMain, type MessagePortMain, type WebContents } from 'electron'
+import type { LocalRuntime } from '@runtime/daemon/desktop'
 import { isMachine } from '@runtime/daemon/contract'
-import { pairingErrorMessage } from '@runtime/pairing/client'
-import { NetworkUnreachableError } from '@runtime/transports/client'
 import { DESKTOP_CHANNELS as C, type DesktopNetworkTarget } from '../contract'
 import { handle } from './ipc'
-import { awaitPortPipe, bridgePipe } from './pipes'
-import type { ShellTransportHost } from './transports'
+import { awaitPortPipe } from './pipes'
+import type { TransportHost } from './transportHost'
 import type { LoopbackDialer, WebPartitions } from './webPartitions'
 
 function pipeId(value: unknown): string {
@@ -19,19 +18,10 @@ function pipeId(value: unknown): string {
   return value
 }
 
-/** Hands a connected pipe to a renderer as a MessagePort. */
-function deliver(contents: WebContents, pipe: string, duplex: ByteDuplex): void {
-  if (contents.isDestroyed()) {
-    duplex.close('window closed')
-    return
-  }
-  const { port1, port2 } = new MessageChannelMain()
-  // The port closes when the renderer goes; this is the fallback.
-  const onGone = () => duplex.close('window closed')
-  contents.once('destroyed', onGone)
-  duplex.onClose(() => contents.removeListener('destroyed', onGone))
-  bridgePipe(duplex, port1)
-  contents.postMessage(C.pipePort, { pipe }, [port2])
+/** Hands a connection's port to the renderer that dialed it. */
+function deliver(contents: WebContents, pipe: string, port: MessagePortMain): void {
+  if (contents.isDestroyed()) port.close()
+  else contents.postMessage(C.pipePort, { pipe }, [port])
 }
 
 const releasing = new WeakSet<WebContents>()
@@ -49,37 +39,38 @@ function rendererDialer(contents: WebContents): LoopbackDialer {
   }
 }
 
-export function registerTransportIpc(deps: { host: ShellTransportHost; partitions: WebPartitions }): void {
-  const { host, partitions } = deps
+export function registerTransportIpc(deps: {
+  transports: TransportHost
+  /** The workspaces running on this machine now. */
+  listLocal(): Promise<Pick<LocalRuntime, 'root'>[]>
+  partitions: WebPartitions
+}): void {
+  const { transports, partitions } = deps
 
   handle(C.dialLocal, async (event, pipe: unknown, root: unknown, attachOnly: unknown) => {
     const id = pipeId(pipe)
     if (typeof root !== 'string' || !root) throw new Error('no workspace root')
-    deliver(event.sender, id, await host.dialLocal(root, attachOnly === true))
+    deliver(event.sender, id, await transports.dial({ kind: 'local', root, attachOnly: attachOnly === true }))
   })
-  handle(C.listLocal, () => host.listLocal())
+  handle(C.listLocal, () => deps.listLocal())
   handle(C.dialMachine, async (event, pipe: unknown, machine: unknown, root: unknown) => {
     const id = pipeId(pipe)
     if (!isMachine(machine)) throw new Error('invalid machine')
     if (typeof root !== 'string' || !root.startsWith('/') || /[\0\r\n]/.test(root)) throw new Error('invalid workspace root')
-    deliver(event.sender, id, await host.dialMachine(machine, root))
+    deliver(event.sender, id, await transports.dial({ kind: 'machine', machine, root }))
   })
   handle(C.dialNetwork, async (event, pipe: unknown, target: DesktopNetworkTarget) => {
     const id = pipeId(pipe)
-    deliver(event.sender, id, await host.dialNetwork(target))
+    deliver(event.sender, id, await transports.dial({ kind: 'network', target }))
   })
   handle(C.dialLoopbackTcp, async (event, pipe: unknown, port: unknown) => {
     const id = pipeId(pipe)
-    deliver(event.sender, id, await host.dialLoopbackTcp(Number(port)))
+    deliver(event.sender, id, await transports.dial({ kind: 'loopbackTcp', port: Number(port) }))
   })
   handle(C.pair, async (_event, request: { link: string; deviceName?: string }) => {
     if (!request || typeof request.link !== 'string') throw new Error('no pairing link or code')
-    // Only the message crosses to the renderer: send the words, not the reason.
-    try {
-      return await host.pair(request)
-    } catch (err) {
-      throw new Error(err instanceof NetworkUnreachableError ? err.message : pairingErrorMessage(err))
-    }
+    // The transport process answers with the words to show, never the reason.
+    return transports.pair({ link: request.link, ...(typeof request.deviceName === 'string' ? { deviceName: request.deviceName } : {}) })
   })
 
   handle(C.webPartition, (event, workspace: { runtimeId: string; reachesClientNetwork: boolean }) => {

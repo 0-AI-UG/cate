@@ -2,7 +2,7 @@ import React from 'react'
 import type { PanelViewProps } from '../../client/host/views'
 import { documentStoreFor } from '@client/document'
 import { useDocument } from '../../client/document'
-import { SurfaceChoiceList } from '../../client/layout/dock/SurfaceChoiceList'
+import { SurfaceChoiceList } from '../../client/layout/dock'
 import type { PanelType } from '@workspace/document/contract'
 import { surfaceChoices, surfaceReplacement } from '@panels/definitions'
 

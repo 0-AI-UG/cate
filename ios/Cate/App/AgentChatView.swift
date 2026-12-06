@@ -184,7 +184,7 @@ struct AgentChatView: View {
     /// not shown up yet.
     private func alive(_ agent: Agent?) -> Bool {
         guard let agent else { return startedAt != nil || conversation?.working == true }
-        return agent.present || agent.status == "running"
+        return agent.present || agent.working
     }
 
     /// Why nothing more happens here, when the agent is not running.

@@ -1,10 +1,11 @@
 // Recent workspaces first, followed by opening a folder, browsing another
-// computer and joining a shared workspace. Arrows and Enter pick an item.
+// computer and joining a shared workspace. Keys from `useListNavigation`.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Folder, Globe, Plus, Server, X } from 'lucide-react'
-import { clientUi, errorMessage, shortcutDisplay } from '@kernel/interaction'
-import { Kbd, useResolvedShortcuts } from '../../kernel/interaction'
+import { clientUi, errorMessage } from '@kernel/interaction'
+import type { ActionId } from '@kernel/interaction/contract'
+import { ActionKeys, useDialogHints, useListNavigation } from '../../kernel/interaction'
 import { useClientSetting } from '../../kernel/settings'
 import { formatSshTarget, parseSshCommand, type Machine, type SshConfigHost } from '@runtime/daemon/contract'
 import { clientApp } from '../app'
@@ -27,7 +28,8 @@ interface PickerItem {
   detail?: string
   hint?: string
   /** The bound key of the action this row runs. */
-  shortcut?: string
+  /** The action it does: its key is shown. */
+  action?: ActionId
   run(): void
   /** Forgets it (saved machines). */
   remove?: () => void
@@ -48,10 +50,8 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
   const saved = useClientSetting('sshMachines')
   const [hosts, setHosts] = useState<SshConfigHost[]>([])
   const [distros, setDistros] = useState<string[]>([])
-  const [active, setActive] = useState(0)
   const [adding, setAdding] = useState<string | null>(null)
   const [addError, setAddError] = useState<string | null>(null)
-  const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (request) { setAdding(null); setAddError(null) }
@@ -64,7 +64,6 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
     return () => { live = false }
   }, [setup])
 
-  const shortcuts = useResolvedShortcuts()
   const items = useMemo(() => {
     const ui = useUIStore.getState()
     // Machine folders open their own dialog; joining stays inline.
@@ -111,7 +110,7 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
       }
     })
     if (port) {
-      out.push({ key: 'this', section: 'Open', icon: <Folder size={14} />, label: 'Open Folder…', detail: 'This device', shortcut: shortcutDisplay(shortcuts, 'openFolder') ?? undefined, run: () => void pickFolder() })
+      out.push({ key: 'this', section: 'Open', icon: <Folder size={14} />, label: 'Open Folder…', detail: 'This device', action: 'openFolder', run: () => void pickFolder() })
     }
     if (setup) {
       const savedKeys = new Set(saved.map((m) => formatSshTarget(m.target)))
@@ -130,18 +129,18 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
       out.push({ key: 'add-ssh', section: 'Other computers', always: true, icon: <Plus size={14} />, label: 'Add an SSH machine…', run: () => { ui.closeJoinInput(); setAdding(''); setAddError(null) } })
     }
     if (app.pair) {
-      out.push({ key: 'join', section: 'Shared with you', always: true, icon: <Globe size={14} />, label: 'Join Workspace…', shortcut: shortcutDisplay(shortcuts, 'joinWorkspace') ?? undefined, run: () => ui.openJoinInput() })
+      out.push({ key: 'join', section: 'Shared with you', always: true, icon: <Globe size={14} />, label: 'Join Workspace…', action: 'joinWorkspace', run: () => ui.openJoinInput() })
     }
     // Sections stay contiguous; shared recents and joining close the list.
     const order = ['Recent workspaces', 'Open', 'Other computers', 'Shared with you']
     return out.sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section))
-  }, [entries, hosts, distros, saved, port, setup, onPicked, app, shortcuts])
+  }, [entries, hosts, distros, saved, port, setup, onPicked, app])
 
-  useEffect(() => { setActive((index) => Math.min(index, Math.max(0, items.length - 1))) }, [items.length])
-
-  useEffect(() => {
-    listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: 'nearest' })
-  }, [active])
+  // Joining and adding a machine become fields in place of their rows.
+  const inline = (item: PickerItem | undefined) => (item?.key === 'join' && !!request) || (item?.key === 'add-ssh' && adding !== null)
+  const nav = useListNavigation({ count: items.length, isEnabled: (index) => !inline(items[index]), onPick: (index) => items[index].run(), pickLabel: 'Open' })
+  useDialogHints(nav.hints)
+  const active = nav.active
 
   const addMachine = () => {
     const parsed = parseSshCommand(adding ?? '')
@@ -153,20 +152,12 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
   return (
     <div className="flex flex-col min-h-0">
       <div
-        ref={listRef}
         role="listbox"
         aria-label="Open a workspace"
         tabIndex={0}
         autoFocus={autoFocus}
-        onKeyDown={(e) => {
-          // The SSH command field and the rows' buttons keep their own keys.
-          if (e.target !== e.currentTarget) return
-          if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => Math.min(i + 1, items.length - 1)) }
-          if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)) }
-          if (e.key === 'Enter') { e.preventDefault(); items[active]?.run() }
-          // 1-9 pick the row with that number.
-          if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && items[Number(e.key) - 1]) { e.preventDefault(); items[Number(e.key) - 1].run() }
-        }}
+        // The SSH command field, the join form and the remove buttons keep their own keys.
+        onKeyDown={nav.onKeyDown}
         className={`min-h-0 overflow-y-auto outline-none ${listClassName}`}>
         {items.map((item, index) => {
           const header = item.section !== lastSection ? item.section : null
@@ -196,19 +187,14 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
                 ) : (
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={index === active}
-                    data-active={index === active}
-                    onMouseMove={() => setActive(index)}
-                    onClick={() => item.run()}
-                    className={`w-full min-h-8 flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${shared ? 'pr-[19px]' : 'pr-7'} ${index === active ? 'bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)]' : ''}`}
+                    {...nav.rowProps(index)}
+                    className={`w-full min-h-8 flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${shared ? 'pr-[19px]' : 'pr-7'} ${item.action || item.hint ? '[&::after]:!ml-2' : ''} ${index === active ? 'bg-row-selected' : ''}`}
                   >
                     <span className="shrink-0 text-muted">{item.icon}</span>
                     <span className={`text-[13px] truncate ${item.always ? 'text-secondary' : 'text-primary'}`}>{item.label}</span>
                     {item.detail && <span className="min-w-0 text-[12px] text-[color-mix(in_srgb,var(--text-muted)_85%,transparent)] truncate">{item.detail}</span>}
-                    {item.shortcut && <span className={`ml-auto flex shrink-0 items-center gap-1`}>{(item.shortcut.includes('+') ? item.shortcut.split('+') : [...item.shortcut]).map((key, n) => <Kbd key={n}>{key}</Kbd>)}</span>}
+                    {item.action && <ActionKeys action={item.action} className="ml-auto" />}
                     {item.hint && <span className={`ml-auto shrink-0 text-xs text-secondary ${index === active ? '' : 'opacity-0 group-hover:opacity-100'}`}>{item.hint}</span>}
-                    {index < 9 && <span className={`flex shrink-0 ${item.shortcut || item.hint ? 'ml-2' : 'ml-auto'}`}><Kbd>{index + 1}</Kbd></span>}
                   </button>
                 )}
                 {item.remove && (

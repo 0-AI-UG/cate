@@ -1,11 +1,14 @@
-// A workspace's connection as the sidebar shows it, as a dot in the row's
-// expand toggle: connecting, offline with when it was last seen, refused, or
-// incompatible. Whatever the trouble, it is resolved in that workspace (its
-// ConnectionBlocker), never in a dialog over the app (7.10).
+// A workspace's connection as the sidebar shows it: a spinner while a
+// workspace in use connects or reconnects, and a word or two on why a listed
+// one is not available (`workspacePlacement`). Whatever the trouble, it is
+// explained and resolved in that workspace (its ConnectionBlocker), never in
+// the sidebar or a dialog over the app (7.10).
 
+import { useSyncExternalStore } from 'react'
 import { useConnectionState } from '../../client/connections'
+import { Spinner } from '../../kernel/interaction'
 import { connectionStatus, folderName, type ConnectionRemedy, type ConnectionState, type ConnectionStatus, type WorkspaceConnection } from '@client/connections'
-import { stopOverlapping } from '@client/workspaces'
+import { isReconnecting, stopOverlapping, type WorkspaceEntry } from '@client/workspaces'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { tryClientApp } from '../app'
 import { runWindowAction } from '../actions/run'
@@ -14,23 +17,13 @@ import { useUIStore } from '../state/uiStore'
 import { useRequiredRuntimeUpdate } from '../workspace/RuntimeMismatch'
 import { confirmStop } from '../workspace/stopWorkspace'
 
-/** The dot color of a connection state. It pulses only while connecting:
- *  an offline connection that keeps retrying is a steady amber, since it
- *  retries for as long as the workspace is open and mostly waits. */
-export function connectionDotClass(state: ConnectionState): string {
-  if (state.kind === 'incompatible') return 'bg-amber-400'
-  if (state.kind === 'stopped') return 'bg-zinc-400'
-  if (state.kind === 'connecting') return 'bg-amber-400 animate-pulse motion-reduce:animate-none'
-  return state.kind === 'offline' && state.retrying ? 'bg-amber-400' : 'bg-red-500'
-}
+const noop = () => () => {}
 
 /** The connection's state in words; null when connected or there is no
  *  connection. */
 export function statusOf(connection: WorkspaceConnection | undefined, state: ConnectionState): ConnectionStatus | null {
   const app = tryClientApp()
-  const status = connection ? connectionStatus(state, { startsRuntime: connection.startsRuntime, version: app?.version ?? '', requiredUpdate: app?.runtimeUpdates.required(connection) }) : null
-  if (status && state.kind === 'stopped') return { ...status, title: 'Workspace stopped' }
-  return status
+  return connection ? connectionStatus(state, { startsRuntime: connection.startsRuntime, version: app?.version ?? '', requiredUpdate: app?.runtimeUpdates.required(connection) }) : null
 }
 
 export interface ConnectionAction {
@@ -82,27 +75,46 @@ export function connectionActions(connection: WorkspaceConnection | undefined, s
   return status.remedies.map((remedy) => remedyAction(connection, state, remedy)).filter((a): a is ConnectionAction => a !== null)
 }
 
-/** A workspace row's expand toggle. While the connection is not connected it
- *  is a status dot instead, and clicking it opens the workspace, whose
- *  ConnectionBlocker says what is wrong and how to fix it. */
-export function WorkspaceToggle({ connection }: {
-  connection: WorkspaceConnection | undefined
-}): JSX.Element | null {
+/** A workspace in use that is not connected yet: connecting, or reconnecting
+ *  after a drop (within `RECONNECT_GRACE_MS`). A spinner, nothing otherwise;
+ *  what is wrong is the workspace's own card (ConnectionBlocker). */
+export function WorkspaceProgress({ connection }: { connection: WorkspaceConnection | undefined }): JSX.Element | null {
   const state = useConnectionState(connection)
-  useRequiredRuntimeUpdate(connection)
-  const status = statusOf(connection, state)
-  if (!status || !connection) return null
-  const label = `${status.title}: ${status.message}`
+  const update = useRequiredRuntimeUpdate(connection)
+  if (connection && state.kind === 'connected' && update) {
+    const title = statusOf(connection, state)?.title ?? 'Update needed'
+    return <span className="max-w-32 shrink-0 truncate text-[11px] text-muted" data-connection-status="update" aria-label={title}>{title}</span>
+  }
+  if (!connection || (state.kind !== 'connecting' && !isReconnecting(state))) return null
+  const label = state.kind === 'connecting' ? 'Connecting' : 'Reconnecting'
   return (
-    <button
-      className="flex-shrink-0 w-4 h-4 flex items-center justify-center text-muted hover:text-primary focus:outline-none"
-      title={label}
-      aria-label={label}
-      onClick={(e) => { e.stopPropagation(); void selectWorkspace(connection.workspaceId) }}
-      data-connection-status={state.kind}
-    >
-      <span className={`w-2 h-2 rounded-full ${connectionDotClass(state)}`} />
-    </button>
+    <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-muted" data-connection-status={state.kind}>
+      <Spinner size={12} label={label} />
+    </span>
+  )
+}
+
+/** Why a listed workspace is not available, in a word or two: the title of
+ *  its status (`connectionStatus`), or, without a connection here, whether it
+ *  runs. The message and the remedies are the workspace's card, once opened. */
+export function unavailableReason(entry: WorkspaceEntry, connection: WorkspaceConnection | undefined, running: boolean): string {
+  if (!connection) {
+    if (entry.kind !== 'local') return 'Not connected'
+    return running ? 'Running, not open' : 'Stopped'
+  }
+  return statusOf(connection, connection.state)?.title ?? 'Not connected'
+}
+
+export function UnavailableReason({ entry, connection }: { entry: WorkspaceEntry; connection: WorkspaceConnection | undefined }): JSX.Element {
+  useConnectionState(connection)
+  useRequiredRuntimeUpdate(connection)
+  const background = tryClientApp()?.background
+  const running = useSyncExternalStore(background?.subscribe ?? noop, () => entry.kind === 'local' && !!background?.isRunning(entry.root))
+  const reason = unavailableReason(entry, connection, running)
+  return (
+    <span className="max-w-32 shrink-0 truncate text-[11px] text-muted" data-connection-status={connection?.state.kind ?? 'none'} aria-label={reason}>
+      {reason}
+    </span>
   )
 }
 

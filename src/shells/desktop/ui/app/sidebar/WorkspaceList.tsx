@@ -5,15 +5,16 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Globe, Plus } from 'lucide-react'
-import { SearchField, SidebarHeaderButton, SidebarSectionHeader } from '../../kernel/interaction'
+import { SearchField, SidebarHeaderButton, SidebarSectionHeader, showContextMenu } from '../../kernel/interaction'
 import { useWorkspaceList } from '../../client/workspaces'
 import { clientApp } from '../app'
 import { closeWorkspaces, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
-import { showMenu } from './menu'
 import { WorkspaceRow } from './WorkspaceRow'
 import { BackgroundWorkspaces } from './BackgroundWorkspaces'
 import { ThreadList } from './ThreadList'
+import { useWorkspacePlacements } from './placement'
+import { matchesSearch } from './search'
 
 /** The ids in their new order after moving `from` to insertion slot `to`
  *  (0..n, n is after the last). */
@@ -103,7 +104,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     if (multiSelected.size < 2 || !multiSelected.has(id)) return false
     e.preventDefault()
     e.stopPropagation()
-    const choice = await showMenu([{ id: 'close-selected', label: `Close ${multiSelected.size} Workspaces` }])
+    const choice = await showContextMenu([{ id: 'close-selected', label: `Close ${multiSelected.size} Workspaces` }])
     if (choice === 'close-selected') closeSelected()
     return true
   }
@@ -115,9 +116,18 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     return next
   })
 
+  // In use (connected, connecting, briefly reconnecting) or not available;
+  // the machine's other running workspaces are BackgroundWorkspaces.
+  const placements = useWorkspacePlacements(entries)
+  // The search narrows them by name, like the threads.
+  // Reordering a filtered list is ambiguous, so rows don't drag meanwhile.
+  const searching = query.trim() !== ''
+  const shown = entries.filter((e) => matchesSearch(query, e.name))
+  const inUse = shown.filter((e) => placements.get(e.id) === 'projects')
   const groups = [
-    { title: 'Projects', shared: false, entries: entries.filter((e) => e.kind !== 'paired') },
-    { title: 'Shared with you', shared: true, entries: entries.filter((e) => e.kind === 'paired') },
+    { title: 'Projects', shared: false, entries: inUse.filter((e) => e.kind !== 'paired') },
+    { title: 'Shared with you', shared: true, entries: inUse.filter((e) => e.kind === 'paired') },
+    { title: 'Not available', shared: false, entries: shown.filter((e) => placements.get(e.id) === 'unavailable') },
   ]
 
   const slotFor = (e: React.DragEvent, index: number): number => {
@@ -133,7 +143,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
         large
         leadingAction={headerLeadingAction}
         actions={(<>
-          <SidebarHeaderButton action="openWorkspace" onClick={toggleOpenPicker} title="Open Workspace…" aria-expanded={pickerOpen} className="!my-0" style={{ width: 24, height: 24 }}>
+          <SidebarHeaderButton action="openWorkspace" onClick={toggleOpenPicker} aria-label="Open Workspace…" aria-expanded={pickerOpen} className="!my-0" style={{ width: 24, height: 24 }}>
             <Plus size={16} />
           </SidebarHeaderButton>
           {headerTrailingAction}
@@ -141,7 +151,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
       />
       {entries.length > 0 && (
         <div className="shrink-0 px-2 pt-1 pb-1">
-          <SearchField aria-label="Search threads" value={query} onValueChange={setQuery}
+          <SearchField aria-label="Search" value={query} onValueChange={setQuery}
             containerClassName="!h-7 !px-1 !border-transparent !bg-transparent hover:!bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)] focus-within:!bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)]" />
         </div>
       )}
@@ -151,7 +161,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
           <BackgroundWorkspaces />
         </div>
       ) : (
-        <ThreadList entries={entries} open={open} query={query}>
+        <ThreadList entries={entries} open={open} query={query} footer={<BackgroundWorkspaces query={query} />}>
           <div className="pb-1" role="tree" aria-label="Workspaces">
             {groups.map((group) => group.entries.length > 0 && (
               <div key={group.title} className={group.shared ? 'mt-3 mx-2 rounded-lg border border-subtle bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] pb-1' : ''} role="group" aria-label={group.title}>
@@ -166,19 +176,20 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
             <div
               key={entry.id}
               className="relative"
-              draggable={multiSelected.size === 0}
+              draggable={multiSelected.size === 0 && !searching}
               onDragStart={(e) => {
                 draggingFrom.current = entry.id
                 e.dataTransfer.setData('text/plain', String(index))
                 e.dataTransfer.effectAllowed = 'move'
               }}
               onDragOver={(e) => {
-                if (!draggingFrom.current) return
+                if (!draggingFrom.current || searching) return
                 e.preventDefault()
                 e.dataTransfer.dropEffect = 'move'
                 setInsertIndex(slotFor(e, index))
               }}
               onDrop={(e) => {
+                if (searching) return
                 e.preventDefault()
                 const from = parseInt(e.dataTransfer.getData('text/plain'), 10)
                 const to = slotFor(e, index)
@@ -187,11 +198,12 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
               }}
               onDragEnd={() => { draggingFrom.current = null; setInsertIndex(null) }}
             >
-              {insertIndex === index && <div className="absolute left-0 right-0 top-0 h-0.5 bg-blue-400/60 z-10 pointer-events-none" />}
-              {isLast && insertIndex === index + 1 && <div className="absolute left-0 right-0 bottom-0 h-0.5 bg-blue-400/60 z-10 pointer-events-none" />}
+              {insertIndex === index && <div className="absolute left-0 right-0 top-0 h-0.5 bg-drop-line z-10 pointer-events-none" />}
+              {isLast && insertIndex === index + 1 && <div className="absolute left-0 right-0 bottom-0 h-0.5 bg-drop-line z-10 pointer-events-none" />}
               <WorkspaceRow
                 entry={entry}
                 isOpen={open.includes(entry.id)}
+                available={placements.get(entry.id) === 'projects'}
                 isSelected={entry.id === selectedId}
                 isMultiSelected={multiSelected.has(entry.id)}
                 isExpanded={!collapsed.has(entry.id)}
@@ -205,7 +217,6 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
               </div>
             ))}
           </div>
-          <BackgroundWorkspaces />
         </ThreadList>
       )}
     </div>

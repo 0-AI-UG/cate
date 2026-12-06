@@ -16,7 +16,9 @@ it('resolves with the button picked by its number', async () => {
   expect(document.body.textContent).toContain('Close this canvas?')
   const rows = [...document.querySelectorAll<HTMLElement>('[data-menu-item]')]
   expect(rows.map((row) => row.dataset.key)).toEqual(['1', '2'])
-  act(() => { document.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true })) })
+  expect(document.body.textContent).toContain('1–2Pick')
+  expect(document.body.textContent).toContain('EscCancel')
+  act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true })) })
   expect(await result!).toBe(0)
   expect(document.querySelector('[role="dialog"]')).toBeNull()
 })
@@ -26,4 +28,18 @@ it('resolves with the cancel button on Escape', async () => {
   act(() => { result = showMessage({ message: 'Discard?', buttons: ['Discard', 'Keep'], cancelId: 1 }) })
   act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
   expect(await result!).toBe(1)
+})
+
+it('moves between the buttons with the arrows from the default one and picks on Enter', async () => {
+  let result: Promise<number>
+  act(() => { result = showMessage({ message: 'Save changes?', buttons: ['Save', 'Discard', 'Cancel'], defaultId: 1, cancelId: 2 }) })
+  const key = (k: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })) })
+  const selected = () => document.querySelector('[aria-selected="true"]')?.textContent
+  expect(selected()).toBe('Discard')
+  key('ArrowDown')
+  expect(selected()).toBe('Cancel')
+  key('ArrowDown')
+  expect(selected()).toBe('Save')
+  key('Enter')
+  expect(await result!).toBe(0)
 })

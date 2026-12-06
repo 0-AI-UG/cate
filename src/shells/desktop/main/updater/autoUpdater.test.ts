@@ -24,7 +24,7 @@ function setup(overrides: Partial<AutoUpdaterDeps> & { packaged?: boolean; versi
     state: { get: () => record, set: (next) => { record = next } },
     track: vi.fn(),
     broadcast: (status) => { statuses.push(status) },
-    showMessageBox: vi.fn(() => Promise.resolve({ response: 1 })),
+    showMessage: vi.fn(async () => 1),
     openExternal: vi.fn(),
     canSelfUpdate: () => true,
     betaUpdatesEnabled: () => false,
@@ -53,13 +53,13 @@ describe('auto updater', () => {
   })
 
   it('does not get stuck checking an installation without an active updater', async () => {
-    const { auto, updater, deps } = setup({ showMessageBox: vi.fn(async () => ({ response: 0 })) })
+    const { auto, updater, deps } = setup({ showMessage: vi.fn(async () => 0) })
     updater.checkForUpdatesAndNotify.mockResolvedValue(null)
     auto.start()
     auto.checkManually()
     await flush()
     expect(auto.status()).toMatchObject({ state: 'disabled', message: expect.stringContaining('this installation') })
-    expect(deps.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({ message: 'Update Cate manually' }))
+    expect(deps.showMessage).toHaveBeenCalledWith(expect.objectContaining({ message: 'Update Cate manually' }))
     expect(deps.openExternal).toHaveBeenCalledWith(RELEASES_URL)
   })
 
@@ -119,22 +119,22 @@ describe('auto updater', () => {
   it('offers the manual download after repeated failed installs', () => {
     const { auto, deps } = setup({ record: { pendingVersion: '1.2.3', attempts: MAX_INSTALL_ATTEMPTS - 1 } })
     auto.start()
-    expect(deps.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(deps.showMessage).toHaveBeenCalledTimes(1)
     expect(deps.track).toHaveBeenCalledWith('update_install_failed_repeatedly', { version: '1.2.3' })
   })
 
   it('prompts once when ineligible and an update is found, and opens the releases page', async () => {
-    const { auto, updater, deps } = setup({ canSelfUpdate: () => false, showMessageBox: vi.fn(() => Promise.resolve({ response: 0 })) })
+    const { auto, updater, deps } = setup({ canSelfUpdate: () => false, showMessage: vi.fn(async () => 0) })
     auto.start()
     updater.emit('update-available', { version: '1.2.3' })
     updater.emit('update-available', { version: '1.2.3' })
     await flush()
-    expect(deps.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(deps.showMessage).toHaveBeenCalledTimes(1)
     expect(deps.openExternal).toHaveBeenCalledWith('https://github.com/0-AI-UG/cate/releases/tag/v1.2.3')
   })
 
   it('keeps the requested beta release in the manual fallback', async () => {
-    const { auto, updater, deps } = setup({ canSelfUpdate: () => false, showMessageBox: vi.fn(async () => ({ response: 0 })) })
+    const { auto, updater, deps } = setup({ canSelfUpdate: () => false, showMessage: vi.fn(async () => 0) })
     auto.start()
     updater.emit('update-available', { version: '2.1.0-beta.2' })
     await flush()
@@ -142,7 +142,7 @@ describe('auto updater', () => {
   })
 
   it('uses the latest release page when the failed staged update has no version', async () => {
-    const { auto, updater, deps } = setup({ showMessageBox: vi.fn(async () => ({ response: 0 })) })
+    const { auto, updater, deps } = setup({ showMessage: vi.fn(async () => 0) })
     auto.start()
     updater.emit('update-downloaded', {})
     updater.emit('error', new Error('Install failed'))
@@ -158,7 +158,7 @@ describe('auto updater', () => {
     updater.emit('error', new Error('ditto: could not read PKZip signature'))
     expect(auto.pendingInstall()).toBe(false)
     expect(deps.cancelUpdateRestart).toHaveBeenCalledOnce()
-    expect(deps.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(deps.showMessage).toHaveBeenCalledTimes(1)
     expect(statuses.at(-1)).toMatchObject({ state: 'error', message: 'ditto: could not read PKZip signature' })
   })
 
@@ -166,7 +166,7 @@ describe('auto updater', () => {
     const { auto, updater, deps } = setup()
     auto.start()
     updater.emit('error', new Error('net::ERR_CONNECTION_REFUSED'))
-    expect(deps.showMessageBox).not.toHaveBeenCalled()
+    expect(deps.showMessage).not.toHaveBeenCalled()
   })
 
   it('a manual check reopens the dismissed staged update for every window', () => {
@@ -230,7 +230,7 @@ describe('auto updater', () => {
   })
 
   it('handles a synchronous installer failure like an updater error', async () => {
-    const { auto, updater, deps } = setup({ showMessageBox: vi.fn(async () => ({ response: 0 })) })
+    const { auto, updater, deps } = setup({ showMessage: vi.fn(async () => 0) })
     auto.start()
     updater.emit('update-downloaded', { version: '2.1.0-beta.2' })
     updater.quitAndInstall.mockImplementation(() => { throw new Error('Cannot launch installer') })

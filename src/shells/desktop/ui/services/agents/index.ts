@@ -6,17 +6,10 @@
 export { agentLogo } from './logos'
 export { AgentMark } from './AgentMark'
 export { AgentFlyout } from './AgentFlyout'
-export {
-  agentPanelInfo,
-  agentInfoByPanel,
-  agentInfoTitle,
-  type AgentPanelInfo,
-} from './panelInfo'
+export type { AgentPanelInfo } from './panelInfo'
 export {
   useAgentPanels,
   useAgentPanelState,
-  useAgentPanelInfo,
-  useAgentPanelTitle,
   useAgentInfoByPanel,
 } from './useAgentPanels'
 export { useAgentPanelDecorations } from './panelDecorations'

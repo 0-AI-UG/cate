@@ -70,7 +70,7 @@ function render(store: CanvasViewStore, nodeIds: string[]) {
   act(() => root.render(
     <CanvasViewProvider store={store}>
       {nodeIds.map((id) => (
-        <CanvasNode key={id} workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" nodeId={id} isFocused={focusedNodeId(store.getState()) === id} />
+        <CanvasNode key={id} workspaceId="ws" canvasId="c1" nodeId={id} isFocused={focusedNodeId(store.getState()) === id} />
       ))}
     </CanvasViewProvider>,
   ))
@@ -169,7 +169,7 @@ describe('CanvasNode', () => {
 
   it('a locked node does not drag', () => {
     const store = open(twoNodes())
-    act(() => store.getState().togglePin('n1'))
+    act(() => store.getState().toggleLock('n1'))
     render(store, ['n1'])
     mouseDown(container.querySelector('[data-node-id="n1"] .dock-tab-bar')!)
     expect(drag.nodeDrags).toEqual([])

@@ -14,7 +14,6 @@ import { terminalClientSettings, terminalSettings } from '@services/terminal/con
 import { browserClientSettings, browserSettings } from '@services/browser/contract/settings'
 import { agentSettings } from '@services/agents/contract/settings'
 import { editorSettings } from '@panels/editor/contract/settings'
-import { reviewSettings } from '@panels/review/contract/settings'
 
 export const SHARED_SETTINGS_SLICES = [
   appearanceSettings,
@@ -31,7 +30,6 @@ export const SHARED_SETTINGS_SLICES = [
   browserSettings,
   agentSettings,
   editorSettings,
-  reviewSettings,
 ] as const
 
 type Slice = (typeof SHARED_SETTINGS_SLICES)[number]

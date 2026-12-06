@@ -1,37 +1,9 @@
-// Dock menu contributions, tab accessories and tab bar status items. Title
-// presentation is shared by every panel label through client/host.
+// Tab accessories and tab bar status items. Title presentation is shared by
+// every panel label through client/host; a panel's menu items are
+// client/host's (`registerPanelMenuItems`).
 
 import type { ComponentType } from 'react'
 import type { PanelRecord } from '@workspace/document/contract'
-import type { ContextMenuItem } from '@kernel/interaction/contract'
-
-// --- Tab menu items ------------------------------------------------------------
-
-export interface TabMenuContext {
-  workspaceId: string
-  record: PanelRecord
-}
-
-export interface TabMenuContribution {
-  /** Items shown above Rename, in order; ids must be unique across providers. */
-  items(context: TabMenuContext): ContextMenuItem[]
-  /** Runs a chosen item; returns true when it was this provider's. */
-  run(id: string, context: TabMenuContext): boolean | Promise<boolean>
-}
-
-const menuContributions: TabMenuContribution[] = []
-
-export function registerTabMenuItems(contribution: TabMenuContribution): () => void {
-  menuContributions.push(contribution)
-  return () => {
-    const index = menuContributions.indexOf(contribution)
-    if (index >= 0) menuContributions.splice(index, 1)
-  }
-}
-
-export function tabMenuContributions(): readonly TabMenuContribution[] {
-  return menuContributions
-}
 
 // --- Tab accessories ------------------------------------------------------------
 

@@ -36,7 +36,7 @@ export interface UIState {
 }
 
 export interface JoinRequest {
-  /** A pairing code or link to fill in (an opened `cate://pair` link). */
+  /** A pairing code or link to fill in (an opened pairing link). */
   code?: string
   /** The machine whose code to type (pairing again with a known one). */
   machine?: string
@@ -59,6 +59,7 @@ export interface UIActions {
   closeWorkspacePicker(): void
   setPickerOnPage(shown: boolean): void
   openMachineFolder(machine: Machine | null): void
+  /** Shows Share for a workspace (null closes it), its invite code shown if asked. */
   openShare(workspaceId: string | null): void
   renameWorkspace(workspaceId: string | null): void
 }

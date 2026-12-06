@@ -1,6 +1,7 @@
 // The review panel type: recorded agent edits. Pure.
 
 import { channel } from '@kernel/rpc/contract'
+import { storedShortcut } from '@kernel/interaction/contract'
 import { definePanel } from '@panels/framework/contract'
 import type { JsonObject } from '@workspace/document/contract'
 import {
@@ -19,7 +20,7 @@ function fields(repoPath: string, request: ReviewOpenRequest | undefined): JsonO
 
 export default definePanel({
   type: 'review',
-  label: 'Agent Review',
+  label: 'Review',
   icon: 'git-compare',
   defaultSize: { width: 640, height: 500 },
   minimumSize: { width: 320, height: 220 },
@@ -27,8 +28,8 @@ export default definePanel({
   canLiveOnCanvas: true,
   switchesWorktree: true,
   navigable: true,
-  creation: { order: 8, toolbar: true, inWorktree: true },
-  defaultTitle: 'Agent Review',
+  creation: { order: 8, key: storedShortcut('d', { command: true, shift: true }), toolbar: true, inWorktree: true },
+  defaultTitle: 'Review',
   channel: channel<ReviewSnapshot, Partial<ReviewSnapshot>, ReviewOp>(),
   fields: (options: ReviewCreateOptions) => fields(options.repoPath ?? '', options.request),
   create: (options: ReviewCreateOptions, kit) => {

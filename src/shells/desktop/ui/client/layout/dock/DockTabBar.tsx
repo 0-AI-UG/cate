@@ -90,9 +90,9 @@ export function DockTabBar(props: DockTabBarProps) {
       className={`flex flex-shrink-0 items-center justify-center whitespace-nowrap select-none rounded-[var(--node-tab-radius,6px)] ${compact ? 'h-[22px] px-2 text-[11px]' : 'h-6 px-3 text-[12px]'}`}
       style={{
         minWidth: 100,
-        color: 'var(--focus-blue, #3b82f6)',
-        backgroundColor: 'color-mix(in srgb, var(--focus-blue, #3b82f6) 18%, transparent)',
-        border: '1px dashed color-mix(in srgb, var(--focus-blue, #3b82f6) 70%, transparent)',
+        color: 'var(--drop-label)',
+        backgroundColor: 'var(--drop-fill)',
+        border: '1px dashed var(--drop-outline)',
       }}
     >
       + new tab
@@ -144,8 +144,9 @@ export function DockTabBar(props: DockTabBarProps) {
             onPointerEnter={() => {
               if (isActive || !useDragStore.getState().isDragging) return
               if (springLoadTimer.current) window.clearTimeout(springLoadTimer.current)
-              // A tab whose view is a drop surface (a canvas) opens sooner.
-              const delay = definition?.chrome?.floatingTabBar ? 250 : 600
+              // A tab showing a canvas (its record names one) is a drop
+              // surface: it opens sooner.
+              const delay = record?.canvasId ? 250 : 600
               springLoadTimer.current = window.setTimeout(() => setActiveTab(panelId), delay)
             }}
             onPointerLeave={() => {
@@ -189,7 +190,7 @@ export function DockTabBar(props: DockTabBarProps) {
             {onClosePanel && (
               <Tooltip label="Close panel" action={isActive ? 'closePanel' : undefined}>
                 <span
-                  className={`shrink-0 p-0.5 rounded-md text-muted hover:text-red-400 hover:bg-hover cursor-pointer transition-opacity ${
+                  className={`shrink-0 p-0.5 rounded-md text-muted hover:text-danger hover:bg-hover cursor-pointer transition-opacity ${
                     isActive ? 'opacity-70' : 'opacity-0 group-hover:opacity-100'
                   }`}
                   onClick={(e) => {

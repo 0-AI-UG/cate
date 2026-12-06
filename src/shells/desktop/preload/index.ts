@@ -8,7 +8,7 @@
 
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from 'electron'
 import { createBrowserPageBridge } from '@services/browser/desktop/preload'
-import type { DesktopApi, LoopbackRequest } from '../contract/api'
+import type { DesktopApi, LoopbackRequest, MessageBoxRequest } from '../contract/api'
 import { DESKTOP_CHANNELS as C } from '../contract/channels'
 import { sharedDeviceDocument } from '../contract/deviceFiles'
 import { isPipeControl, pipeBytes, type PipeMessage } from '../contract/pipe'
@@ -126,6 +126,12 @@ const api: DesktopApi = {
     setQuitBlockers: (labels) => ipcRenderer.send(C.quitBlockers, labels),
     onQuitPrepare: (handler) => answerQuit(C.quitPrepare, handler),
     onQuitLeave: (handler) => answerQuit(C.quitLeave, handler),
+    onShowMessage: (handler) => listen(C.showMessage, (token: unknown, request: MessageBoxRequest) => {
+      void handler(request).then(
+        (response) => ipcRenderer.send(C.showMessageReply, token, response),
+        () => ipcRenderer.send(C.showMessageReply, token, request.cancelId ?? null),
+      )
+    }),
     onOpenPath: (listener) => listen(C.openPath, listener),
     onOpenUrl: (listener) => listen(C.openUrl, listener),
     openRequestsReady: () => ipcRenderer.send(C.openRequestsReady),
@@ -171,9 +177,6 @@ const api: DesktopApi = {
   },
   dialogs: {
     open: (request) => invoke(C.dialogOpen, request),
-    pickCanvasBackground: () => invoke(C.canvasBackgroundPick),
-    readCanvasBackground: (path) => invoke(C.canvasBackgroundRead, path),
-    pruneCanvasBackgrounds: (keepPath) => invoke(C.canvasBackgroundPrune, keepPath),
   },
   os: {
     openExternal: (url) => invoke(C.osOpenExternal, url),

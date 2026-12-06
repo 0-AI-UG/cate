@@ -78,16 +78,6 @@ export interface PanelRelation {
   waypoint?: Point
 }
 
-/** Copy the stored connection fields, including any geometry. */
-export function copyRelation({ id, fromPanelId, toPanelId, fromSide, toSide, waypoint }: PanelRelation): PanelRelation {
-  return {
-    id, fromPanelId, toPanelId,
-    ...(fromSide ? { fromSide } : {}),
-    ...(toSide ? { toSide } : {}),
-    ...(waypoint ? { waypoint } : {}),
-  }
-}
-
 export type WorktreeStatus = 'creating' | 'ready' | 'removing'
 export const WORKTREE_STATUSES: readonly WorktreeStatus[] = ['creating', 'ready', 'removing']
 

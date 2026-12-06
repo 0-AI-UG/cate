@@ -18,7 +18,6 @@ test('alternate-screen jobs survive overview, culling and remount', async () => 
     const { electronApp: app, mainWindow: page } = launched
     await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setSize(1400, 950); w.show(); w.focus() })
     await installPerfHelpers(page)
-    await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'autoSuspendIdleTerminals', value: false }))
     const ids: string[] = [], nodes: string[] = [], ptyIds: string[] = []
     // String.raw preserves one backslash for Node to interpret as a JS escape.
     const script = String.raw`
@@ -42,7 +41,7 @@ draw();
     }
     await expect(page.locator('.xterm')).toHaveCount(3)
     await expect(page.locator('.xterm canvas')).toHaveCount(4)
-    const statuses = () => page.evaluate(() => window.__cateE2E!.call('process', 'list')) as Promise<Array<{ id: string; pid: number; alive: boolean; suspended: boolean }>>
+    const statuses = () => page.evaluate(() => window.__cateE2E!.call('process', 'list')) as Promise<Array<{ id: string; pid: number; alive: boolean }>>
     const readScreens = () => page.evaluate(ids => Promise.all(ids.map(id =>
       window.__cateE2E!.call('process', 'read', { id }),
     )), ptyIds) as Promise<Array<{ alt: boolean; text: string }>>
@@ -76,7 +75,7 @@ draw();
     expect(afterScreens.map(screen => screen.alt)).toEqual([true, true, true])
     const after = await statuses()
     expect(after.map(s => [s.id, s.pid])).toEqual(before.map(s => [s.id, s.pid]))
-    expect(after.every(s => s.alive && !s.suspended)).toBe(true)
+    expect(after.every(s => s.alive)).toBe(true)
     await terminal.locator('textarea').focus()
     await page.keyboard.type('x')
     await expectTerminalText(page, ids[2], 'INPUT=78')

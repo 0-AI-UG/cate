@@ -40,3 +40,8 @@ export function clientApp(): ClientApp {
 export function tryClientApp(): ClientApp | null {
   return installed
 }
+
+/** The workspace is one this client has open. */
+export function isWorkspaceOpen(workspaceId: string): boolean {
+  return !!tryClientApp()?.workspaces.getSnapshot().open.includes(workspaceId)
+}

@@ -2,7 +2,7 @@
 
 import { runtimeFor } from '@kernel/rpc/client'
 import { isRpcError } from '@kernel/rpc/contract'
-import { closeWarning, openTrusted, joinErrorMessage, joinWorkspace, trustStore } from '@client/workspaces'
+import { closeWarning, openTrusted, stopWorkspaceWarning, joinErrorMessage, joinWorkspace, trustStore } from '@client/workspaces'
 import { acquireSession, closePanel, createPanel, creatableDefinitions } from '@client/host'
 import { documentStoreFor, setClientAttentive } from '@client/document'
 import { surfaceChoices, surfaceReplacement } from '@panels/definitions'
@@ -60,7 +60,6 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
     ...createLinkHandlers(client, links),
     ...createReviewHandlers(views),
     async 'app.setActive'({ active }) {
-      client.setActive(active)
       setClientAttentive(active)
       // Back in front: a connection may have died while the app was away.
       if (active) connections.checkAll()
@@ -93,6 +92,9 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
     async 'workspaces.close'({ workspaceId }) {
       await workspaces.close(workspaceId)
       return null
+    },
+    async 'workspaces.stopWarning'({ workspaceId }) {
+      return stopWorkspaceWarning(workspaces, connections, workspaceId)
     },
     async 'workspaces.stop'({ workspaceId }) {
       try {

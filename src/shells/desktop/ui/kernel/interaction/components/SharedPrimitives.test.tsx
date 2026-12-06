@@ -2,7 +2,7 @@ import { act, useRef, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button } from './Button'
-import { CARD_SURFACE, DIALOG_TOP, Modal } from './Modal'
+import { CARD_SURFACE, DIALOG_TOP, ListDialog, Modal } from './Modal'
 import { POPOVER_SURFACE, useDismissableLayer } from './Popover'
 import { Tooltip } from './Tooltip'
 import { storedShortcut } from '@kernel/interaction/contract'
@@ -41,21 +41,32 @@ describe('shared UI primitives', () => {
     expect(CARD_SURFACE).toContain('rounded-[10px]')
   })
 
-  it('seats every modal at the same height and numbers its rows', () => {
-    const picked: string[] = []
-    render(<Modal title="Pick" numbered onClose={() => {}}>
-      <button type="button" data-menu-item onClick={() => picked.push('a')}>A</button>
-      <button type="button" data-menu-item disabled>B</button>
-      <button type="button" data-menu-item onClick={() => picked.push('c')}>C</button>
-    </Modal>)
+  it('seats every modal at the same height and hints its Escape only when Escape acts', () => {
+    render(<Modal title="Pick" onClose={() => {}}><button type="button">A</button></Modal>)
     const backdrop = document.querySelector('[role="dialog"]')!.parentElement!
     expect(backdrop.className).toContain('items-start')
     expect(backdrop.className).toContain(DIALOG_TOP)
-    const keys = [...document.querySelectorAll<HTMLElement>('[data-menu-item]')].map((row) => row.dataset.key)
-    expect(keys).toEqual(['1', undefined, '2'])
-    act(() => { document.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true })) })
-    expect(picked).toEqual(['c'])
-    expect(document.body.textContent).toContain('Esc')
+    expect(document.body.textContent).toContain('EscClose')
+    render(<Modal title="Pick" dismissable={false} escapeLabel="Later" onClose={() => {}}><button type="button">A</button></Modal>)
+    expect(document.body.textContent).not.toContain('Esc')
+  })
+
+  it('keeps Tab inside a list dialog: rows the arrows move through are not Tab stops', () => {
+    render(<ListDialog title="List" ariaLabel="List" onClose={() => {}}>
+      <div role="listbox" tabIndex={0}>
+        <button type="button" tabIndex={-1}>Row 1</button>
+        <button type="button" tabIndex={-1}>Row 2</button>
+      </div>
+      <button type="button">Last</button>
+    </ListDialog>)
+    const last = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Last')!
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
+    last.focus()
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    act(() => { last.dispatchEvent(tab) })
+    expect(tab.defaultPrevented).toBe(true)
+    expect(document.activeElement?.getAttribute('role')).toBe('listbox')
+    vi.restoreAllMocks()
   })
 
   it('shows an associated tooltip from keyboard focus and dismisses it with Escape', () => {
@@ -101,20 +112,49 @@ describe('shared UI primitives', () => {
   })
 })
 
+const setPlatform = (platform: string) => Object.defineProperty(navigator, 'platform', { value: platform, configurable: true })
+
+/** The open tooltip: its label, then each key cap. */
+function tip(): string[] {
+  const tooltip = document.querySelector('[role="tooltip"]')!
+  const keys = [...tooltip.querySelectorAll('kbd')].map((kbd) => kbd.textContent ?? '')
+  return [tooltip.textContent!.slice(0, tooltip.textContent!.length - keys.join('').length), ...keys]
+}
+
 it('keeps tooltip bindings current and omits cleared shortcuts', () => {
+  setPlatform('MacIntel')
   const undeclare = declareActions({ newTerminal: { title: 'New Terminal', key: storedShortcut('t', { command: true }) } })
   const registry = createMemoryShortcutRegistry()
   installShortcutRegistry(registry)
   vi.useFakeTimers()
   render(<Tooltip action="newTerminal" label="Terminal"><button>Terminal</button></Tooltip>)
   act(() => { host.querySelector('button')!.focus(); vi.runAllTimers() })
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Terminal (⌘T)')
+  expect(tip()).toEqual(['Terminal', '⌘', 'T'])
   act(() => registry.set('newTerminal', storedShortcut('j', { command: true })))
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Terminal (⌘J)')
+  expect(tip()).toEqual(['Terminal', '⌘', 'J'])
   act(() => registry.clear('newTerminal'))
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Terminal')
+  expect(tip()).toEqual(['Terminal'])
   act(() => registry.resetAll())
   undeclare()
+  setPlatform('')
+})
+
+it('draws tooltip keys for the keyboard, and a panel\'s own key (keyHint) when unbound', () => {
+  setPlatform('Win32')
+  const undeclare = declareActions({
+    newTerminal: { title: 'New Terminal', key: storedShortcut('t', { command: true }) },
+    reload: { title: 'Reload', keyHint: storedShortcut('r', { command: true, shift: true }) },
+  })
+  installShortcutRegistry(createMemoryShortcutRegistry())
+  vi.useFakeTimers()
+  render(<><Tooltip action="newTerminal" label="Terminal"><button>Terminal</button></Tooltip><Tooltip action="reload" label="Reload"><button>Reload</button></Tooltip></>)
+  const [terminal, reload] = host.querySelectorAll('button')
+  act(() => { terminal.focus(); vi.runAllTimers() })
+  expect(tip()).toEqual(['Terminal', 'Ctrl', 'T'])
+  act(() => { reload.focus(); vi.runAllTimers() })
+  expect(tip()).toEqual(['Reload', 'Ctrl', 'Shift', 'R'])
+  undeclare()
+  setPlatform('')
 })
 
 it.each(['left', 'right', 'top', 'bottom'] as const)('keeps a tooltip inside the %s window edge', (edge) => {
@@ -182,4 +222,21 @@ it('stacks nested dialogs by creation order and closes only the top dialog on Es
   expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
   expect(closeParent).toHaveBeenCalledOnce()
+})
+
+it('Escape closes a popover inside a dialog before the dialog', () => {
+  const closeDialog = vi.fn()
+  function Popover() {
+    const [open, setOpen] = useState(true)
+    const contentRef = useRef<HTMLDivElement>(null)
+    useDismissableLayer({ open, contentRef, onDismiss: () => setOpen(false) })
+    return open ? <div ref={contentRef}>Popover</div> : null
+  }
+  render(<Modal title="Dialog" onClose={closeDialog}><Popover /></Modal>)
+  expect(document.body.textContent).toContain('Popover')
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
+  expect(document.body.textContent).not.toContain('Popover')
+  expect(closeDialog).not.toHaveBeenCalled()
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
+  expect(closeDialog).toHaveBeenCalledOnce()
 })

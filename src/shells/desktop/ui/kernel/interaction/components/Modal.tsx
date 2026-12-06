@@ -17,13 +17,16 @@
 // exported so even hand-rolled overlays match without a component per element.
 // =============================================================================
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { createContext, forwardRef, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
-import { isTopDialogLayer, useDialogLayer } from './dialogLayers'
+import { isTopDialogLayer, useEscapeLayer } from './dialogLayers'
 import { Tooltip } from './Tooltip'
 import { buttonClassName } from './Button'
-import { useMenuNumbers } from './menuNumbers'
+import { ESCAPE_KEY, Kbd } from './Keys'
+
+/** The line under a dialog's title (where, which file, which version). */
+const SUBTITLE = 'truncate text-[11.5px] text-[color-mix(in_srgb,var(--text-muted)_85%,transparent)]'
 
 /** Dimmed, blurred backdrop shared by every full-screen modal. */
 export const BACKDROP = 'bg-black/60 backdrop-blur-[6px]'
@@ -85,23 +88,7 @@ function useRestoreFocusOnUnmount(): void {
   }, [previous])
 }
 
-interface PaletteDialogShellProps {
-  /** Dismiss when the backdrop (outside the card) is clicked. */
-  onClose: () => void
-  /** Classes on the inner card (sizing/positioning). CARD_SURFACE is applied. */
-  cardClassName: string
-  /** Extra props forwarded to the inner card (e.g. data-onboarding). */
-  cardProps?: HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string>
-  children: ReactNode
-  /** Optional detached card rendered as a sibling BELOW the main card (its own
-   *  CARD_SURFACE, own stop-propagation), separated by a gap. */
-  aside?: ReactNode
-  /** Sizing/positioning classes for the aside card. CARD_SURFACE is applied. */
-  asideClassName?: string
-  /** Accessible name for the palette dialog. */
-  ariaLabel?: string
-}
-
+// Rows a list moves through with the arrows (tabIndex -1) are not Tab stops.
 const FOCUSABLE = [
   'button:not([disabled])',
   'iframe',
@@ -109,8 +96,8 @@ const FOCUSABLE = [
   'input:not([disabled])',
   'select:not([disabled])',
   'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',')
+  '[tabindex]',
+].map((selector) => `${selector}:not([tabindex="-1"])`).join(',')
 
 function useDialogFocus(ref: RefObject<HTMLElement | null>, order?: number): void {
   useEffect(() => {
@@ -145,53 +132,14 @@ function trapDialogFocus(event: ReactKeyboardEvent<HTMLElement>): void {
   }
 }
 
-/** Top-anchored palette shell: full-screen dimmed backdrop that closes on an
- *  outside click, wrapping a centered card that stops propagation so clicks
- *  inside don't dismiss. Shared by the Cmd+K palette and palette-style dialogs;
- *  Escape handling stays with each caller. An optional `aside` renders as a
- *  second, detached card beside the main one (the pair is centered as a group). */
-export function PaletteDialogShell({
-  onClose,
-  cardClassName,
-  cardProps,
-  children,
-  aside,
-  asideClassName,
-  ariaLabel = 'Dialog',
-}: PaletteDialogShellProps) {
-  useRestoreFocusOnUnmount()
-  const dialogRef = useRef<HTMLDivElement>(null)
-  useDialogFocus(dialogRef)
-  return (
-    <div className={`fixed inset-0 flex flex-row items-start justify-center gap-2 z-50 ${DIALOG_TOP} ${BACKDROP}`} onClick={onClose}>
-      <div
-        {...cardProps}
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={ariaLabel}
-        tabIndex={-1}
-        className={`${cardClassName} ${CARD_SURFACE}`}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={trapDialogFocus}
-      >
-        {children}
-      </div>
-      {aside && (
-        <div
-          className={`${asideClassName ?? ''} ${CARD_SURFACE}`}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {aside}
-        </div>
-      )}
-    </div>
-  )
-}
-
 interface ModalCardProps {
   /** Header title. Omit (with no icon/actions) to render a headerless card. */
   title?: ReactNode
+  /** Smaller line under the title. */
+  subtitle?: ReactNode
+  /** Wrap a long title over several lines instead of truncating it (a
+   *  sentence, not a name). */
+  wrapTitle?: boolean
   /** Optional leading icon in the header. */
   icon?: ReactNode
   /** Optional controls rendered just left of the close button. */
@@ -206,16 +154,46 @@ interface ModalCardProps {
   children: ReactNode
   /** Internal id used to associate a surrounding dialog with its title. */
   titleId?: string
-  /** Keyboard hints for the footer. */
+  /** Keyboard hints for the footer, after those a list inside publishes
+   *  (`useDialogHints`) and before Escape's. */
   hints?: readonly DialogHint[]
   /** Shown at the right end of the footer. */
   footer?: ReactNode
+  /** Escape runs this while the card is the topmost layer (a card drawn in
+   *  place, not in a `Modal`). */
+  onEscape?: () => void
+  /** What Escape does, for its hint. Default "Close". */
+  escapeLabel?: string
+  /** Internal: the hint of the surrounding `Modal`'s Escape (null: none). */
+  escapeHint?: string | null
+}
+
+/** Where a list drawn inside a dialog publishes its keyboard hints. */
+const DialogHintsSlot = createContext<((hints: readonly DialogHint[]) => void) | null>(null)
+
+/** Shows `hints` in the footer of the dialog this is drawn in (a list
+ *  component that does not render the dialog itself). */
+export function useDialogHints(hints: readonly DialogHint[]): void {
+  const publish = useContext(DialogHintsSlot)
+  const key = JSON.stringify(hints)
+  useLayoutEffect(() => {
+    publish?.(JSON.parse(key) as DialogHint[])
+  }, [publish, key])
+  useLayoutEffect(() => () => publish?.([]), [publish])
+}
+
+/** The footer's hints: the published ones, the dialog's own, then Escape's. */
+function useFooterHints(hints: readonly DialogHint[], escape: string | null | undefined): [readonly DialogHint[], (hints: readonly DialogHint[]) => void] {
+  const [published, setPublished] = useState<readonly DialogHint[]>([])
+  return [[...published, ...hints, ...(escape ? [{ keys: ['Esc'], label: escape }] : [])], setPublished]
 }
 
 /** Bare card: shared surface + optional header + body. No portal or backdrop —
  *  the caller positions it. */
 export function ModalCard({
   title,
+  subtitle,
+  wrapTitle = false,
   icon,
   headerActions,
   showClose,
@@ -225,19 +203,27 @@ export function ModalCard({
   titleId,
   hints = [],
   footer,
+  onEscape,
+  escapeLabel = 'Close',
+  escapeHint,
   children,
 }: ModalCardProps) {
+  useEscapeLayer(() => onEscape?.(), !!onEscape)
+  const [footerHints, publish] = useFooterHints(hints, escapeHint !== undefined ? escapeHint : onEscape ? escapeLabel : null)
   const hasHeader = title != null || icon != null || headerActions != null
   const close = showClose ?? hasHeader
   return (
     <div className={`flex flex-col overflow-hidden ${CARD_SURFACE} ${className}`}>
       {hasHeader && (
-        <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-3">
+        <div className={`flex shrink-0 ${wrapTitle ? 'items-start' : 'items-center'} gap-2 px-4 pb-1 pt-3`}>
           {icon && <span className="shrink-0 text-muted">{icon}</span>}
-          <span id={titleId} className="flex-1 text-[13.5px] font-medium text-primary truncate">{title}</span>
+          <div className="min-w-0 flex-1">
+            <div id={titleId} className={`${wrapTitle ? 'whitespace-pre-wrap break-words leading-[1.4]' : 'truncate'} text-[13.5px] font-medium text-primary`}>{title}</div>
+            {subtitle && <div className={SUBTITLE}>{subtitle}</div>}
+          </div>
           {headerActions}
           {close && onClose && (
-            <Tooltip label="Close (Esc)">
+            <Tooltip label="Close" keys={ESCAPE_KEY}>
               <button
                 type="button"
                 onClick={onClose}
@@ -250,13 +236,13 @@ export function ModalCard({
           )}
         </div>
       )}
-      <div className={bodyClassName}>{children}</div>
-      <DialogFooter hints={hints} footer={footer} />
+      <div className={bodyClassName}><DialogHintsSlot.Provider value={publish}>{children}</DialogHintsSlot.Provider></div>
+      <DialogFooter hints={footerHints} footer={footer} />
     </div>
   )
 }
 
-interface ModalProps extends Omit<ModalCardProps, 'onClose' | 'className'> {
+interface ModalProps extends Omit<ModalCardProps, 'onClose' | 'className' | 'onEscape' | 'escapeLabel' | 'escapeHint'> {
   onClose: () => void
   /** Card width (px number or CSS string). */
   width?: number | string
@@ -267,12 +253,19 @@ interface ModalProps extends Omit<ModalCardProps, 'onClose' | 'className'> {
   /** Close on Escape. Defaults to `dismissable`. Set false when the caller owns
    *  Escape (e.g. to clear a search before closing). */
   closeOnEscape?: boolean
-  /** Rows marked `data-menu-item` get 1-9 badges and pick on the digit. */
-  numbered?: boolean
-  /** Accessible name when the card has no title. */
+  /** Accessible name; default: the title. */
   ariaLabel?: string
   /** Runs on Escape instead of closing (a search to clear first). */
   onEscape?: () => void
+  /** What Escape does, for its footer hint; null shows none. Default "Close". */
+  escapeLabel?: string | null
+  /** No action runs from the keyboard or the menu bar while it is open.
+   *  Default true; false for the application overlays (settings, the palette). */
+  blocksShortcuts?: boolean
+  /** Called for keys pressed in the dialog (not in a popover it portals). */
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void
+  /** `data-` attributes on the dialog (an onboarding target). */
+  dataAttributes?: Record<`data-${string}`, string>
 }
 
 /** Portaled, centered modal: dimmed blurred backdrop + entrance + the shared
@@ -284,31 +277,26 @@ export function Modal({
   dismissable = true,
   closeOnEscape,
   bodyClassName,
-  numbered = false,
-  hints,
-  ariaLabel = 'Dialog',
+  ariaLabel,
   onEscape,
+  escapeLabel = 'Close',
+  blocksShortcuts = true,
+  onKeyDown,
+  dataAttributes,
   ...card
 }: ModalProps) {
   useRestoreFocusOnUnmount()
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const escapeCloses = closeOnEscape ?? dismissable
-  const order = useDialogLayer((event) => {
-    event.preventDefault()
-    event.stopImmediatePropagation()
+  const order = useEscapeLayer(() => {
     if (onEscape) onEscape()
     else if (escapeCloses) onClose()
-  })
+  }, true, { modal: blocksShortcuts })
 
   useDialogFocus(dialogRef, order)
 
   const size: CSSProperties = { width, ...(height != null ? { height } : null) }
-  useMenuNumbers(dialogRef, numbered)
-  const footerHints = hints ?? [
-    ...(numbered ? [{ keys: ['1–9'], label: 'Pick' }] : []),
-    ...(escapeCloses ? [{ keys: ['Esc'], label: 'Close' }] : []),
-  ]
 
   return createPortal(
     <div
@@ -317,18 +305,24 @@ export function Modal({
       onClick={dismissable ? onClose : undefined}
     >
       <div
+        {...dataAttributes}
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={card.title != null ? titleId : undefined}
-        aria-label={card.title == null ? ariaLabel : undefined}
+        aria-labelledby={ariaLabel === undefined && card.title != null ? titleId : undefined}
+        aria-label={ariaLabel ?? (card.title == null ? 'Dialog' : undefined)}
         tabIndex={-1}
         className="modal-card-in flex flex-col max-w-[92vw] max-h-[76vh]"
         style={size}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={trapDialogFocus}
+        onKeyDown={(event) => {
+          // Keys from a popover portaled out of the dialog still bubble here through React.
+          if (!event.currentTarget.contains(event.target as Node)) return
+          trapDialogFocus(event)
+          onKeyDown?.(event)
+        }}
       >
-        <ModalCard {...card} titleId={titleId} onClose={onClose} bodyClassName={bodyClassName} hints={footerHints} className="flex-1 min-h-0" />
+        <ModalCard {...card} titleId={titleId} onClose={onClose} bodyClassName={bodyClassName} escapeHint={onEscape || escapeCloses ? escapeLabel : null} className="flex-1 min-h-0" />
       </div>
     </div>,
     document.body,
@@ -338,25 +332,16 @@ export function Modal({
 /** One keyboard hint in a dialog footer: its keys and what they do. */
 export interface DialogHint { keys: readonly string[]; label: string }
 
-/** A key cap: a quiet tinted chip, no border. */
-export function Kbd({ children }: { children: ReactNode }) {
-  return (
-    <kbd className="pointer-events-none inline-flex h-[18px] min-w-[18px] select-none items-center justify-center rounded px-1 font-sans text-[10.5px] font-medium leading-none text-primary bg-[color-mix(in_srgb,var(--text-primary)_9%,transparent)]">
-      {children}
-    </kbd>
-  )
-}
-
-/** The highlight of the row under the pointer or cursor in a list dialog. */
-export const LIST_ROW_HIGHLIGHT = 'bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)]'
-
 /** The footer every dialog shares: key hints on the left, an optional note on the right. */
 export function DialogFooter({ hints = [], footer }: { hints?: readonly DialogHint[]; footer?: ReactNode }) {
   if (hints.length === 0 && !footer) return null
   return (
-    <div className="flex shrink-0 flex-nowrap items-center gap-x-3 overflow-hidden whitespace-nowrap border-t border-white/[0.07] bg-white/[0.025] px-4 py-1.5 text-[11.5px] font-medium text-muted">
+    <div
+      // A mouse wheel scrolls the hints sideways when they overflow.
+      onWheel={(event) => { if (event.deltaX === 0 && event.deltaY !== 0) event.currentTarget.scrollLeft += event.deltaY }}
+      className="no-scrollbar flex shrink-0 flex-nowrap items-center gap-x-3 overflow-x-auto whitespace-nowrap border-t border-white/[0.07] bg-white/[0.025] px-4 py-1.5 text-[11.5px] font-medium text-muted">
       {hints.map((hint) => (
-        <span key={hint.label} className="inline-flex shrink-0 items-center gap-1.5">
+        <span key={`${hint.keys.join(' ')} ${hint.label}`} className="inline-flex shrink-0 items-center gap-1.5">
           <span className="inline-flex items-center gap-1">{hint.keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</span>
           {hint.label}
         </span>
@@ -366,66 +351,79 @@ export function DialogFooter({ hints = [], footer }: { hints?: readonly DialogHi
   )
 }
 
-interface ListDialogProps {
-  onClose: () => void
+type ListDialogProps = Pick<ModalProps, 'onClose' | 'icon' | 'subtitle' | 'hints' | 'height' | 'footer' | 'onKeyDown' | 'onEscape' | 'escapeLabel' | 'children'> & {
   ariaLabel: string
-  /** Card width in px. */
-  width?: number
-  /** Title row above the list. */
-  icon?: ReactNode
   title: ReactNode
-  /** Smaller line under the title. */
-  subtitle?: ReactNode
-  /** Keyboard hints shown in the footer. */
-  hints?: readonly DialogHint[]
-  /** A fixed card height (px number or CSS string), for lists that load. */
-  height?: number | string
-  /** Shown at the right end of the footer. */
-  footer?: ReactNode
-  /** Called for keys pressed anywhere in the dialog (arrows, Enter, digits). */
-  onKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void
-  children: ReactNode
+  /** Card width in px. Default 520. */
+  width?: number
 }
 
-/** The quiet list dialog: a dimmed backdrop, a solid card in the app's own surface, a title row, the list, and a footer of shortcuts.
- *  Used by the workspace picker and the workspace actions. */
-export function ListDialog({ onClose, ariaLabel, width = 520, height, icon, title, subtitle, hints = [], footer, onKeyDown, children }: ListDialogProps) {
-  useRestoreFocusOnUnmount()
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const order = useDialogLayer((event) => {
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    onClose()
-  })
-  useDialogFocus(dialogRef, order)
-  return createPortal(
-    <div
-      className={`modal-backdrop-in fixed inset-0 flex items-start justify-center ${DIALOG_TOP} ${BACKDROP}`}
-      style={{ zIndex: order }}
-      onClick={onClose}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={ariaLabel}
-        tabIndex={-1}
-        className={`modal-card-in flex max-h-[76vh] max-w-[92vw] flex-col overflow-hidden ${CARD_SURFACE}`}
-        style={{ width, ...(height != null ? { height } : null) }}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(event) => { trapDialogFocus(event); onKeyDown?.(event) }}
-      >
-        <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-3">
-          {icon && <span className="shrink-0 text-muted">{icon}</span>}
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[13.5px] font-medium text-primary">{title}</div>
-            {subtitle && <div className="truncate text-[11.5px] text-[color-mix(in_srgb,var(--text-muted)_85%,transparent)]">{subtitle}</div>}
-          </div>
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col px-1.5 pb-1.5 pt-0.5">{children}</div>
-        <DialogFooter hints={hints} footer={footer} />
-      </div>
-    </div>,
-    document.body,
+/** The list dialog: a `Modal` with a title row, no close button, a list
+ *  as its body and a footer of shortcuts. */
+export function ListDialog({ width = 520, children, ...props }: ListDialogProps) {
+  return (
+    <Modal {...props} width={width} showClose={false} bodyClassName="flex min-h-0 flex-1 flex-col px-1.5 pb-1.5 pt-0.5">
+      {children}
+    </Modal>
   )
 }
+
+/** Muted text for a row's detail and a dialog's one line of explanation. */
+export const MUTED_TEXT = 'text-[color-mix(in_srgb,var(--text-muted)_85%,transparent)]'
+
+/** One row of a list dialog: an answer, a place or an action. Spread a
+ *  list's `rowProps(index)` on it (`useListNavigation`): it is active while
+ *  `aria-selected`, unless `active` says otherwise. */
+export const ListRow = forwardRef<HTMLButtonElement, {
+  icon?: ReactNode
+  label: ReactNode
+  /** What picking it does, in a few words. */
+  detail?: ReactNode
+  /** Replaces the detail's muted colour (a warning, mono). */
+  detailClassName?: string
+  active?: boolean
+  danger?: boolean
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & Record<`data-${string}`, string | boolean | undefined>>(function ListRow({ icon, label, detail, detailClassName, active: activeProp, danger = false, className = '', ...button }, ref) {
+  const active = activeProp ?? button['aria-selected'] === true
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="option"
+      tabIndex={-1}
+      aria-selected={active}
+      data-active={active}
+      className={`flex min-h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none disabled:opacity-40 ${danger ? 'text-danger' : 'text-primary'} ${active ? 'bg-row-selected' : ''} ${className}`}
+      {...button}
+    >
+      {icon && <span className={`flex shrink-0 ${danger ? '' : 'text-muted'}`}>{icon}</span>}
+      <span className="truncate">{label}</span>
+      {detail && <span className={`min-w-0 truncate text-[12px] ${detailClassName ?? MUTED_TEXT}`}>{detail}</span>}
+    </button>
+  )
+})
+
+/** A group header inside a list dialog. */
+export function ListSection({ children, className = '' }: { children: ReactNode; className?: string }): JSX.Element {
+  return <div className={`flex min-w-0 items-center gap-1 px-2.5 pb-1 pt-3 text-[12px] font-medium text-muted ${className}`}>{children}</div>
+}
+
+/** A text field drawn as a row of a list dialog: row height, a tinted fill
+ *  and a focus ring (or the ring `active` asks for). */
+export const ListField = forwardRef<HTMLInputElement, {
+  icon?: ReactNode
+  mono?: boolean
+  /** Rings the row whatever has focus (false: never); default: while focused. */
+  active?: boolean
+  /** Shown at the row's end. */
+  trailing?: ReactNode
+} & InputHTMLAttributes<HTMLInputElement>>(function ListField({ icon, mono = false, active, trailing, className = '', ...input }, ref) {
+  const ring = active === undefined ? 'focus-within:ring-1 focus-within:ring-focus-blue' : active ? 'ring-1 ring-focus-blue' : ''
+  return (
+    <div className={`flex min-h-8 w-full shrink-0 items-center gap-2.5 rounded-md bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] px-2.5 ring-inset ${ring} ${className}`}>
+      {icon && <span className="flex shrink-0 text-muted">{icon}</span>}
+      <input ref={ref} spellCheck={false} autoComplete="off" className={`min-w-0 flex-1 bg-transparent py-1.5 text-[13px] text-primary outline-none placeholder:text-muted ${mono ? 'font-mono' : ''}`} {...input} />
+      {trailing}
+    </div>
+  )
+})

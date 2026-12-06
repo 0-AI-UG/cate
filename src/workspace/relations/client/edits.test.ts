@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyOp, createDocument, MAIN_WINDOW, type DocBatch, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 import { panelDefinition } from '@panels/definitions'
-import { addRelation, relationTargets, removeRelation, setRelationContextMode, type RelationDocument } from './edits'
+import { addRelation, disconnectPanels, relationTargets, removeRelation, setRelationContextMode, type RelationDocument } from './edits'
 
 const roleOf = (type: string) => panelDefinition(type)?.relation
 
@@ -48,6 +48,14 @@ describe('relation edits', () => {
     expect(store.doc.panels.a.fields.relationContextMode).toBe('always')
     expect(removeRelation(store, id)).toBe(true)
     expect(store.doc.relations).toEqual({})
+  })
+
+  it('disconnects a pair in either direction, leaving other connections', () => {
+    const store = storeWith('a', 'b', 'c')
+    addRelation(store, roleOf, 'b', 'a')
+    const kept = addRelation(store, roleOf, 'a', 'c')
+    disconnectPanels(store, 'a', 'b')
+    expect(Object.keys(store.doc.relations)).toEqual([kept])
   })
 
   it('allows cycles and only offers unconnected panels', () => {

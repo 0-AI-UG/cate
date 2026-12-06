@@ -34,14 +34,6 @@ export interface MachinePrompt {
   prompt: string
 }
 
-export interface MenuItem {
-  id?: string
-  label?: string
-  enabled?: boolean
-  type?: 'normal' | 'separator'
-  submenu?: MenuItem[]
-}
-
 export interface DesktopPort {
   // App updates.
   updateStatus(): Promise<UpdateStatus>
@@ -52,8 +44,9 @@ export interface DesktopPort {
   quitAndInstallUpdate(): Promise<boolean>
   // Native chrome.
   /** Resolves the chosen item id, or null. */
-  /** Native application menu picks, as shortcut action ids. */
-  onMenuAction(listener: (action: string) => void): () => void
+  /** Native application menu picks, as shortcut action ids; `guestKey` for
+   *  a key forwarded from a web page. */
+  onMenuAction(listener: (action: string, guestKey?: { repeat: boolean }) => void): () => void
   /** Space the window controls take at the top left, in px (0 when none). */
   windowControlsInset(): number
   onWindowControlsInsetChange(listener: () => void): () => void
@@ -67,8 +60,6 @@ export interface DesktopPort {
   openClientSettingsFile(): Promise<void>
   /** Asks for a folder to open as a workspace. */
   pickFolder(): Promise<string | null>
-  /** Asks for an image file; returns its path. */
-  pickImage(): Promise<string | null>
   // What ssh asks while it signs in to a machine (a password, a code).
   onMachinePrompt(listener: (prompt: MachinePrompt) => void): () => void
   /** Main withdrew a prompt (ssh stopped waiting, or it timed out). */

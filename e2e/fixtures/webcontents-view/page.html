@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:#00cc88;overflow:hidden;font:16px sans-serif}
+#b{position:fixed;inset:0;border:6px solid #0000ff;pointer-events:none}
+#bar{position:absolute;left:0;top:200px;width:60px;height:30px;background:#004433}
+#c{position:absolute;left:20px;top:20px}
+#i{position:absolute;left:20px;top:60px;width:200px}
+</style><div id="b"></div><span id="c"></span><input id="i"><div id="bar"></div>
+<script>
+window.drawnFrames = 0; window.keys = ''
+document.getElementById('i').addEventListener('input', e => { window.keys = e.target.value })
+function draw(t) {
+  document.getElementById('c').textContent = ++window.drawnFrames
+  document.getElementById('bar').style.transform = 'translateX(' + ((t / 4) % 400) + 'px)'
+  requestAnimationFrame(draw)
+}
+requestAnimationFrame(draw)
+</script>

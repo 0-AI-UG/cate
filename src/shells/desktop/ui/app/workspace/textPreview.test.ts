@@ -1,51 +1,39 @@
-import { stat } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installCanvasTargetPicker, registerPanelDefinitions } from '@client/host'
 import { setRuntimeResolver } from '@kernel/rpc/client'
 import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { MAIN_WINDOW, placementOf } from '@workspace/document/contract'
-import { makeWorkspace } from '@workspace/files/testing.test-helpers'
 import { add, attachTestWorkspace, buildDocument, type TestWorkspace } from '../../../../../test/clientWorkspace'
 import { openTextPreview } from './textPreview'
 
 const dock = { windowId: MAIN_WINDOW }
 const canvas = add('canvas', { to: 'stack', dock, stackId: 'main' }, 'canvas', { canvasId: 'canvas-id' })
 const request = { workspaceId: 'ws', sourcePanelId: 'terminal', title: 'Connected panel context.md', content: '## Connected panels\n\n- Editor\n' }
-let runtime: Awaited<ReturnType<typeof makeWorkspace>>
+const sessionOp = vi.fn(async () => undefined)
 let workspace: TestWorkspace
 let uninstall: () => void
 
-beforeEach(async () => {
+beforeEach(() => {
   registerPanelDefinitions(PANEL_DEFINITIONS)
-  runtime = await makeWorkspace()
-  const { file } = await runtime.connect()
-  uninstall = setRuntimeResolver(() => ({ file, workspace: { info: async () => ({ root: runtime.root }) } }) as RuntimeProxy)
+  sessionOp.mockClear()
+  uninstall = setRuntimeResolver(() => ({ session: { op: sessionOp } }) as unknown as RuntimeProxy)
 })
 
-afterEach(async () => {
+afterEach(() => {
   installCanvasTargetPicker(null)
   workspace?.detach()
   uninstall?.()
-  await runtime?.dispose()
 })
 
-it('opens the exact context in an unsaved editor beside the docked terminal', async () => {
+it('opens an untitled editor beside the docked terminal and hands its session the exact context', async () => {
   workspace = attachTestWorkspace('ws', buildDocument([add('terminal', { to: 'stack', dock, stackId: 'main' }, 'terminal')]))
   const id = await openTextPreview(request)
   expect(id).toBeTruthy()
   const doc = workspace.confirmed()
-  expect(doc.panels[id!]).toMatchObject({ type: 'editor', title: request.title })
+  expect(doc.panels[id!]).toMatchObject({ type: 'editor', title: request.title, fields: {} })
   expect(placementOf(doc, id!)).toMatchObject({ dock, stackId: 'main', index: 1 })
-  const file = doc.panels[id!].fields.filePath as string
-  const buffer = await runtime.files.buffers.open(file)
-  try {
-    expect(buffer.text.toString()).toBe(request.content)
-    expect(buffer.state().dirty).toBe(true)
-    await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
-  } finally {
-    buffer.close()
-  }
+  expect(sessionOp).toHaveBeenCalledWith({ panelId: id, op: { kind: 'setText', text: request.content } })
 })
 
 it('asks for placement on the terminal’s canvas and creates nothing when cancelled', async () => {
@@ -57,7 +45,7 @@ it('asks for placement on the terminal’s canvas and creates nothing when cance
   installCanvasTargetPicker({ pick })
   expect(await openTextPreview(request)).toBeNull()
   expect(Object.keys(workspace.confirmed().panels)).toHaveLength(2)
-  expect(runtime.files.buffers.openPaths()).toEqual([])
+  expect(sessionOp).not.toHaveBeenCalled()
   const id = await openTextPreview(request)
   expect(pick).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId: 'canvas-id', sourcePanelId: 'terminal', panelType: 'editor' }))
   expect(placementOf(workspace.confirmed(), id!)?.dock).toMatchObject({ canvasId: 'canvas-id' })

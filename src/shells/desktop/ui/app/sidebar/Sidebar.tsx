@@ -2,10 +2,9 @@
 // repository / usage / settings buttons (they open modals), What's New and
 // the update button at the bottom. Window controls (macOS traffic lights) inset its header.
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { ChartNoAxesCombined, GitPullRequest, Settings as Gear, FileText, type LucideIcon } from 'lucide-react'
-import { CateLogo, Tooltip, useShortcutLabel } from '../../kernel/interaction'
-import { useClientSetting } from '../../kernel/settings'
+import { CateLogo, Splitter, Tooltip } from '../../kernel/interaction'
 import type { ActionId } from '@kernel/interaction/contract'
 import { UpdateButton } from '../chrome/UpdateButton'
 import { useWhatsNewPending } from '../chrome/WhatsNew'
@@ -36,58 +35,27 @@ const DEFAULT_OVERLAY_BUTTONS: readonly SidebarOverlayButton[] = [
 ]
 
 export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, overlayButtons = DEFAULT_OVERLAY_BUTTONS }: SidebarProps): JSX.Element {
-  const tintOpacity = useClientSetting('sidebarTintOpacity')
   const hidden = useUIStore((s) => s.sidebarHidden)
   const settingsOpen = useUIStore((s) => s.overlay?.view === 'settings')
   const controlsInset = useWindowControlsInset()
-  const shortcutLabel = useShortcutLabel()
   const whatsNew = useWhatsNewPending()
   useOverlaysVersion()
   const [width, setWidth] = useState(defaultWidth)
   const [resizing, setResizing] = useState(false)
-  const startXRef = useRef(0)
   const startWidthRef = useRef(0)
 
-  const onResizeDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault()
-    setResizing(true)
-    startXRef.current = e.clientX
-    startWidthRef.current = width
-  }, [width])
-
-  useEffect(() => {
-    if (!resizing) return
-    let pendingX = startXRef.current
-    let raf = 0
-    const onMove = (e: MouseEvent) => {
-      pendingX = e.clientX
-      if (raf) return
-      raf = requestAnimationFrame(() => {
-        raf = 0
-        setWidth(Math.min(maxWidth, Math.max(minWidth, startWidthRef.current + pendingX - startXRef.current)))
-      })
-    }
-    const onUp = () => setResizing(false)
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-    return () => {
-      if (raf) cancelAnimationFrame(raf)
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-    }
-  }, [resizing, minWidth, maxWidth])
-
   const hideButton = (
+    <Tooltip action="toggleSidebar" label="Hide sidebar">
     <button
       type="button"
       className="flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-secondary hover:bg-hover transition-colors"
       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       onClick={() => useUIStore.getState().setSidebarHidden(true)}
       aria-label="Hide sidebar"
-      title={shortcutLabel('toggleSidebar', 'Hide sidebar')}
     >
       <SidebarToggleIcon filled={hidden} />
     </button>
+    </Tooltip>
   )
 
   const ui = useUIStore.getState
@@ -151,7 +119,7 @@ export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, ov
       className={`flex-shrink-0 relative flex flex-row h-full select-none overflow-hidden ${resizing ? '' : 'transition-[width] duration-200 ease-in-out'} ${
         sidebarWidth === 0 ? '' : 'border-r border-subtle'
       }`}
-      style={{ width: sidebarWidth, backgroundColor: `color-mix(in srgb, var(--surface-1) ${Math.round(tintOpacity * 100)}%, transparent)` }}
+      style={{ width: sidebarWidth, backgroundColor: 'var(--surface-1)' }}
     >
       {/* Drag strip beside the window controls. */}
       <div
@@ -170,9 +138,14 @@ export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, ov
         </div>
         {utilities}
       </div>
-      <div
-        className={`absolute top-0 right-0 w-[4px] h-full cursor-col-resize z-10 ${resizing ? 'bg-blue-500/30' : ''}`}
-        onMouseDown={onResizeDown}
+      <Splitter
+        orientation="vertical"
+        label="Resize sidebar"
+        value={{ now: width, min: minWidth, max: maxWidth }}
+        className="absolute top-0 right-0 h-full w-px z-10"
+        onResizeStart={() => { startWidthRef.current = width; setResizing(true) }}
+        onResize={(offset) => setWidth(Math.min(maxWidth, Math.max(minWidth, startWidthRef.current + offset)))}
+        onResizeEnd={() => setResizing(false)}
       />
     </div>
   )

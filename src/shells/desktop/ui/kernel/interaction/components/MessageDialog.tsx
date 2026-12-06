@@ -1,11 +1,12 @@
 // The message box, drawn in the app: a question or notice with its buttons as
-// numbered rows. `showMessage(request)` resolves with the index of the button
+// rows (keys from `useListNavigation`). `showMessage(request)` resolves with the index of the button
 // picked (Escape picks `cancelId`). `MessageDialogHost` is mounted once per
 // window and draws the oldest pending message.
 
 import { useEffect, useState } from 'react'
-import { MENU_ROW, MENU_ROW_HIGHLIGHT } from './OptionsMenu'
+import { MENU_ROW } from './Menu'
 import { Modal } from './Modal'
+import { useListNavigation } from '../listNavigation'
 
 export interface MessageRequest {
   type?: 'none' | 'info' | 'error' | 'question' | 'warning'
@@ -38,37 +39,33 @@ export function MessageDialogHost(): JSX.Element | null {
   }, [])
   const pending = queue[0]
   if (!pending) return null
-  const { request } = pending
+  return <Message key={queue.length + pending.request.message} pending={pending} done={(index) => { queue.shift(); pending.resolve(index); notify() }} />
+}
+
+function Message({ pending: { request }, done }: { pending: Pending; done(index: number): void }): JSX.Element {
   const buttons = request.buttons.length > 0 ? request.buttons : ['OK']
   const cancel = request.cancelId ?? buttons.length - 1
-  const done = (index: number) => { queue.shift(); pending.resolve(index); notify() }
-  const preferred = request.defaultId ?? 0
+  const nav = useListNavigation({ count: buttons.length, initial: request.defaultId ?? 0, onPick: done })
   return (
     <Modal
-      key={queue.length + request.message}
       title={request.message}
+      wrapTitle
       width={380}
       dismissable={false}
       closeOnEscape
-      numbered
+      escapeLabel={buttons[cancel] ?? 'Close'}
       onClose={() => done(cancel)}
-      hints={[
-        ...(buttons.length > 1 ? [{ keys: ['1–' + Math.min(9, buttons.length)], label: 'Pick' }] : []),
-        { keys: ['Enter'], label: 'Select' },
-        ...(buttons.length > 1 ? [{ keys: ['Esc'], label: 'Cancel' }] : []),
-      ]}
+      hints={nav.hints}
       showClose={false}
     >
       {request.detail && <p className="m-0 whitespace-pre-wrap break-words px-4 pb-2 text-[12px] leading-[1.45] text-muted">{request.detail}</p>}
-      <div className="flex flex-col gap-0.5 px-1.5 pb-1.5">
+      <div role="listbox" aria-label={request.message} tabIndex={0} data-autofocus onKeyDown={nav.onKeyDown} className="flex flex-col gap-0.5 px-1.5 pb-1.5 outline-none">
         {buttons.map((label, index) => (
           <button
             key={label}
             type="button"
-            data-menu-item
-            data-autofocus={index === preferred ? '' : undefined}
-            className={`${MENU_ROW} hover:bg-hover focus-visible:bg-hover ${index === preferred ? MENU_ROW_HIGHLIGHT : ''}`}
-            onClick={() => done(index)}
+            {...nav.rowProps(index)}
+            className={`${MENU_ROW} ${index === nav.active ? 'bg-row-selected' : ''}`}
           >
             <span className="flex-1 truncate">{label}</span>
           </button>

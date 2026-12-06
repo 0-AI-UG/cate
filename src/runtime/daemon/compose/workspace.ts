@@ -171,6 +171,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   let sessionOf: (panelId: string) => unknown = () => undefined
   let relationRole: RelationRoleOf = () => undefined
   let placeholderType: (type: string) => boolean = () => false
+  let hostsAgent: (type: string) => boolean = () => false
   const connectedEditors = createConnectedEditors({
     document: { get: () => document.get(), subscribe: (listener) => document.subscribe(() => listener()) },
     enabled: () => settings.get('panelRelationsEnabled'),
@@ -271,7 +272,6 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     settings: {
       agentHookInjection: () => settings.get('agentHookInjection'),
       panelRelationsEnabled: () => settings.get('panelRelationsEnabled'),
-      usagePriceOverrides: () => settings.get('usagePriceOverrides'),
     },
     env: baseEnv,
     onAgentSettingsChange: (listener) => settings.subscribe((_values, patch) => {
@@ -287,6 +287,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     notify: (event) => notifications.publish(event),
     flushConnected: (panelId) => connectedEditors.flush(panelId),
     relationRole: (type) => relationRole(type),
+    hostsAgent: (type) => hostsAgent(type),
     log: log.child('agents'),
     terminal,
     start: {
@@ -342,6 +343,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   const registry = createPanelRegistry(modules.map(({ definition, session }) => ({ definition, session })))
   relationRole = (type) => registry.get(type)?.definition.relation
   placeholderType = (type) => registry.get(type)?.definition.placeholder === true
+  hostsAgent = (type) => registry.get(type)?.definition.hostsAgent === true
   const broker = createSurfaceBroker({ presence })
   host = createSessionHost({
     document,

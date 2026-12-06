@@ -2,8 +2,8 @@
 // PTY and publishes its id; this view attaches to the terminal service's
 // stream with `bindTerminal` (serialized screen, then live output, with flow
 // control), and owns everything visual: the grid, render scale on a zoomed
-// canvas, search, links, keymaps and OSC 52. The agent overlay (warnings,
-// changes, connected context) floats over it, inside the panel.
+// canvas, search, links, keymaps and OSC 52. The agent status line (warnings,
+// changes, connected context) sits under the output, inside the panel.
 //
 // The xterm has the PTY's grid (parts/grid); a Fit button fits the PTY to
 // this view when it fits another.
@@ -11,26 +11,32 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { useWorkspaceSetting } from '../../kernel/settings'
-import { SearchField, Spinner, getActiveTheme, subscribeTheme } from '../../kernel/interaction'
+import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, SearchField, Spinner, subscribeTheme, Tooltip } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
+import { storedShortcut } from '@kernel/interaction/contract'
 import { bindTerminal, type TerminalBinding } from '@services/terminal/client'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../client/document'
+import { registerPanelPaste } from '../../client/host'
 import { type PanelViewProps } from '../../client/host/views'
-import { dropFilesInto, isFileDrag } from '../../client/layout/drag'
-import { focusPanel, openClickedLink } from '@client/host'
+import { dropFilesInto } from '../../client/layout/drag'
+import { isFileDrag } from '../../workspace/files'
+import { focusPanel, onPanelShortcut, openClickedLink, panelCommandActionId } from '@client/host'
 import { isCanvasDock, placementOf } from '@workspace/document/contract'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
 import { shouldAdjustTerminalCoords } from './parts/coordAdjust'
 import { formatTerminalPaste } from './parts/drop'
 import { snapRenderScale } from './parts/renderScale'
 import { holdFocus } from './parts/holdFocus'
-import { isMacKeyboard } from './parts/platform'
 import { terminalOptions, terminalViewSettings, useTerminalOptions } from './parts/settings'
 import { useTerminalGrid } from './parts/grid'
 import { createTerminalXterm, type TerminalXterm } from './parts/xterm'
-import { registerTerminalView } from './tabMenu'
-import { AgentOverlay } from './AgentStatusLine'
+import { registerTerminalView } from './viewActions'
+import { AgentStatusLine } from './AgentStatusLine'
+
+// The find bar's own keys, in its field.
+const NEXT_MATCH_KEY = storedShortcut('\r')
+const PREVIOUS_MATCH_KEY = storedShortcut('\r', { shift: true })
 
 const interacting = () => document.body.classList.contains('canvas-interacting')
 
@@ -39,7 +45,6 @@ export default function TerminalView({
   panelId,
   snapshot,
   send,
-  visible,
 }: PanelViewProps<TerminalSnapshot, TerminalOp>) {
   const runtime = useRuntime(workspaceId)
   const processProxy = runtime?.process ?? null
@@ -91,14 +96,14 @@ export default function TerminalView({
     xterm.open(renderBox)
     xtermRef.current = xterm
     const unregister = registerTerminalView(workspaceId, panelId, {
-      paste: (text) => {
-        if (!bindingRef.current) return
-        focusPanel(workspaceId, panelId)
-        xterm.terminal.paste(text)
-        xterm.terminal.focus()
-      },
       fit: () => fitRef.current(),
       resetRendering: () => xterm.resetRendering(),
+    })
+    const unregisterPaste = registerPanelPaste(workspaceId, panelId, (text) => {
+      if (!bindingRef.current) return
+      focusPanel(workspaceId, panelId)
+      xterm.terminal.paste(text)
+      xterm.terminal.focus()
     })
     const offTheme = subscribeTheme((theme) => xterm.setOptions({ theme: theme.terminal }))
     setReady(true)
@@ -106,6 +111,7 @@ export default function TerminalView({
       setReady(false)
       offTheme()
       unregister()
+      unregisterPaste()
       xtermRef.current = null
       xterm.dispose()
     }
@@ -124,7 +130,6 @@ export default function TerminalView({
       process: processProxy,
       id: ptyId,
       scrollback: xterm.terminal.options.scrollback,
-      visible,
       ...grid.bindingOptions(xterm),
     })
     bindingRef.current = binding
@@ -134,11 +139,9 @@ export default function TerminalView({
       if (bindingRef.current === binding) bindingRef.current = null
       binding.dispose()
     }
-    // `visible` is sent by its own effect; a new binding starts from the current value.
+    // `grid` is stable for the view's life.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, ptyId, processProxy, scrollback])
-
-  useEffect(() => { bindingRef.current?.setVisible(visible) }, [visible, ptyId])
 
   // ---- Focus ----------------------------------------------------------------
 
@@ -281,13 +284,15 @@ export default function TerminalView({
     xtermRef.current?.terminal.focus()
   }, [find])
 
+  // Find is the type's `find` command (its key is a binding).
+  useEffect(() => onPanelShortcut((ws, id, action) => {
+    if (ws !== workspaceId || id !== panelId || action !== panelCommandActionId('terminal', 'find')) return false
+    setShowSearch(true)
+    return true
+  }), [workspaceId, panelId])
+
   const onKeyDown = useCallback((event: React.KeyboardEvent) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'f') {
-      event.preventDefault()
-      setShowSearch(true)
-    } else if (event.key === 'Escape' && showSearch) {
-      closeSearch()
-    }
+    if (event.key === 'Escape' && showSearch) closeSearch()
   }, [showSearch, closeSearch])
 
   // ---- Drop ---------------------------------------------------------------------
@@ -342,9 +347,15 @@ export default function TerminalView({
             placeholder="Search terminal..."
             containerClassName="flex-1 min-w-0"
           />
-          <button type="button" onClick={() => find(query, 'previous')} className="text-secondary hover:text-primary text-xs px-1" title="Previous match (Shift+Enter)">↑</button>
-          <button type="button" onClick={() => find(query, 'next')} className="text-secondary hover:text-primary text-xs px-1" title="Next match (Enter)">↓</button>
-          <button type="button" onClick={closeSearch} className="text-secondary hover:text-primary text-xs px-1" title="Close (Escape)">✕</button>
+          <Tooltip label="Previous match" keys={PREVIOUS_MATCH_KEY}>
+            <button type="button" aria-label="Previous match" onClick={() => find(query, 'previous')} className="text-secondary hover:text-primary text-xs px-1">↑</button>
+          </Tooltip>
+          <Tooltip label="Next match" keys={NEXT_MATCH_KEY}>
+            <button type="button" aria-label="Next match" onClick={() => find(query, 'next')} className="text-secondary hover:text-primary text-xs px-1">↓</button>
+          </Tooltip>
+          <Tooltip label="Close" keys={ESCAPE_KEY}>
+            <button type="button" aria-label="Close search" onClick={closeSearch} className="text-secondary hover:text-primary text-xs px-1">✕</button>
+          </Tooltip>
         </div>
       )}
       <div
@@ -373,7 +384,6 @@ export default function TerminalView({
             ['--cell-scale' as string]: String(cellScale.w),
           }}
         />
-        {record && <AgentOverlay workspaceId={workspaceId} panel={record} />}
         {snapshot?.status === 'starting' && (
           <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
             <Spinner size={14} />
@@ -385,19 +395,14 @@ export default function TerminalView({
             <div className="max-w-md mx-6 rounded-lg border border-subtle bg-surface-3 p-4 text-center">
               <div className="text-[13px] font-semibold text-primary mb-1">Failed to start terminal</div>
               <div className="text-[12px] text-secondary mb-3 break-words whitespace-pre-wrap leading-snug">{snapshot?.error}</div>
-              <button
-                type="button"
-                onClick={retry}
-                disabled={retrying}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--focus-blue,#3b82f6)] text-white text-[12px] font-medium hover:brightness-110 disabled:opacity-60"
-              >
-                {retrying && <Spinner size={13} />}
-                {retrying ? 'Restarting' : 'Retry'}
-              </button>
+              <Button variant="primary" onClick={retry} loading={retrying} loadingLabel="Restarting">
+                Retry
+              </Button>
             </div>
           </div>
         )}
       </div>
+      {record && <AgentStatusLine workspaceId={workspaceId} panel={record} />}
     </div>
   )
 }

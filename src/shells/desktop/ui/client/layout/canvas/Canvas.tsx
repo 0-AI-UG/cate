@@ -6,7 +6,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { viewToCanvas, type Point } from '@workspace/canvas/contract'
-import { declaredActions } from '@kernel/interaction'
+import { clientUi, declaredActions } from '@kernel/interaction'
+import type { ContextMenuItem } from '@kernel/interaction/contract'
+import { accent } from '../../../kernel/interaction'
 import { useWorkspaceRoot } from '../../connections'
 import { useDocument } from '../../document'
 import { canRunAction, creationMenuItems, creationPick, runAction, worktreeChoices } from '@client/host'
@@ -15,13 +17,10 @@ import { registerCanvasDropSurface, useDockFileDrop } from '../drag'
 import { canvasHost } from './ports'
 import { createPanelOnCanvas } from './actions'
 import { useCanvasInteraction } from './useCanvasInteraction'
-import { useAutoFocusLargestVisible } from './useAutoFocusLargestVisible'
 import { CanvasTopOverlayContext, useCanvasView, useCanvasViewStore } from './context'
 import { canvasSlots } from './slots'
 import { useCanvasUi } from './uiState'
-import { showContextMenu, type ContextMenuItem } from './contextMenu'
 import CanvasGrid from './background/CanvasGrid'
-import CanvasBackgroundImage from './background/CanvasBackgroundImage'
 import SnapGuides from './SnapGuides'
 import PanelTargetLayer, { PlacementHint } from './PanelTargetLayer'
 
@@ -118,8 +117,8 @@ function Marquee(): React.ReactElement | null {
         top: Math.min(marquee.startY, marquee.currentY),
         width: Math.abs(marquee.currentX - marquee.startX),
         height: Math.abs(marquee.currentY - marquee.startY),
-        backgroundColor: 'rgba(74, 158, 255, 0.1)',
-        border: '1px solid rgba(74, 158, 255, 0.5)',
+        backgroundColor: accent(10),
+        border: `1px solid ${accent(50)}`,
         borderRadius: 2,
         pointerEvents: 'none',
         zIndex: 99999,
@@ -239,7 +238,6 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     }
   }, [])
 
-  useAutoFocusLargestVisible(store)
 
   // A passive React wheel listener would ignore preventDefault.
   const handleWheelRef = useRef(handleWheel)
@@ -377,9 +375,9 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
     const items: ContextMenuItem[] = [
       ...creationMenuItems(canvasHost().creatable(), worktreeList),
       ...(actions.length > 0 ? [{ type: 'separator' as const }] : []),
-      ...actions.map(({ id, spec }) => ({ id: `action:${id}`, label: spec.title })),
+      ...actions.map(({ id, spec }) => ({ id: `action:${id}`, label: spec.title, action: id })),
     ]
-    void showContextMenu(items).then((id) => {
+    void clientUi().showContextMenu(items).then((id) => {
       if (cancelled) return
       closeCanvasContextMenu()
       if (id?.startsWith('action:')) {
@@ -404,7 +402,7 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         data-filedrop-label="Drop to open on canvas"
         // overflow-clip, not hidden: a hidden box still scrolls
         // programmatically, and a caret at a panel's far edge would scroll
-        // the grid and wallpaper sideways. The canvas pans by transform only.
+        // the grid sideways. The canvas pans by transform only.
         className="relative w-full h-full overflow-clip bg-canvas-bg"
         style={{ cursor: handToolActive ? 'grab' : 'default' }}
         onMouseDown={handleMouseDown}
@@ -414,7 +412,6 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
         onDragOver={handleDragOver}
         onDrop={handleDrop}
       >
-        <CanvasBackgroundImage />
         {/* Screen space, so grid lines land on whole device pixels. */}
         <CanvasGrid containerWidth={containerSize.width} containerHeight={containerSize.height} />
         <div ref={worldRef} data-canvas-world style={WORLD_STYLE} onClick={handleWorldClick}>

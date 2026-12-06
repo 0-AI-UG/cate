@@ -2,7 +2,7 @@
 // `model_prices_and_context_window.json`, the table ccusage prices against;
 // fetching and caching it lives in the usage service.
 
-import type { UsageCostSource, UsageModelPriceOverride, UsageTokenTotals } from '../../contract'
+import type { UsageCostSource, UsageTokenTotals } from '../../contract'
 
 /** USD per token, base tier only: transcripts don't record which tier
  *  (`_above_272k`, `_flex`, `_priority`) served a request. */
@@ -14,16 +14,6 @@ export interface ModelRate {
 }
 
 export type RateTable = ReadonlyMap<string, ModelRate>
-
-/** Custom ids keep their case, provider prefix and variant suffix. */
-export function createOverrideRateTable(overrides: Readonly<Record<string, UsageModelPriceOverride>>): RateTable {
-  return new Map(Object.entries(overrides).map(([model, p]) => [model.trim(), {
-    inputCostPerToken: p.inputCostPerMillionTokens / 1_000_000,
-    outputCostPerToken: p.outputCostPerMillionTokens / 1_000_000,
-    cacheReadCostPerToken: (p.cacheReadCostPerMillionTokens ?? p.inputCostPerMillionTokens) / 1_000_000,
-    cacheCreationCostPerToken: (p.cacheWriteCostPerMillionTokens ?? p.inputCostPerMillionTokens) / 1_000_000,
-  }]))
-}
 
 const finiteNumber = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null
 const normalizeRateKey = (model: string) => model.trim().toLowerCase()
@@ -90,12 +80,11 @@ export interface PricedUsage {
   costSource: UsageCostSource
 }
 
-/** A custom price wins, then a cost the store reported, then the rate table.
- *  `reasoningTokens` is inside `outputTokens` and not charged again. */
-export function priceUsage(table: RateTable, model: string, totals: UsageTokenTotals, reportedCostUsd: number | null, overrides?: RateTable): PricedUsage {
-  const override = overrides?.get(model.trim())
-  if (override === undefined && reportedCostUsd !== null && Number.isFinite(reportedCostUsd)) return { costUsd: reportedCostUsd, costSource: 'providerReported' }
-  const rate = override ?? lookupRate(table, model)
+/** A cost the store reported wins, then the rate table. `reasoningTokens`
+ *  is inside `outputTokens` and not charged again. */
+export function priceUsage(table: RateTable, model: string, totals: UsageTokenTotals, reportedCostUsd: number | null): PricedUsage {
+  if (reportedCostUsd !== null && Number.isFinite(reportedCostUsd)) return { costUsd: reportedCostUsd, costSource: 'providerReported' }
+  const rate = lookupRate(table, model)
   if (!rate) return { costUsd: 0, costSource: 'unpriced' }
   return {
     costUsd: totals.uncachedInputTokens * rate.inputCostPerToken
@@ -107,7 +96,7 @@ export function priceUsage(table: RateTable, model: string, totals: UsageTokenTo
 }
 
 /** What the cached input would have cost at full input rates, minus what it cost. */
-export function cacheSavingsUsd(table: RateTable, model: string, totals: UsageTokenTotals, overrides?: RateTable): number {
-  const rate = overrides?.get(model.trim()) ?? lookupRate(table, model)
+export function cacheSavingsUsd(table: RateTable, model: string, totals: UsageTokenTotals): number {
+  const rate = lookupRate(table, model)
   return rate ? totals.cachedInputTokens * (rate.inputCostPerToken - rate.cacheReadCostPerToken) : 0
 }

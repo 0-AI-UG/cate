@@ -2,7 +2,7 @@
 // subscription limits of the shown workspace, as its runtime totals them.
 
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ChevronDown, CircleAlert, CircleDashed, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, CircleAlert, CircleDashed } from 'lucide-react'
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -18,11 +18,10 @@ import {
   type UsageSummary,
 } from '@services/agents/contract'
 import { createUsageReports, type UsageReport } from '@services/agents/client'
-import { Menu, MenuItem, MenuSeparator } from './Menu'
+import { PopoverButton } from '../../../kernel/interaction'
 import { setUiState, useUiState, type UsageMetric, type UsageWindowDays } from '../../../kernel/state'
 import { UsageChart } from './UsageChart'
 import { UsageLimitsSection } from './UsageLimits'
-import { UsagePriceOverrides } from './UsagePriceOverrides'
 import { AGENT_COLORS, Metric, RefreshButton, Segmented, Skeleton, agentLabel, agentsWithUsage } from './presentation'
 import { AgentMark } from '../AgentMark'
 
@@ -280,52 +279,51 @@ export function UsageOverview({ workspace, header }: {
 }
 
 /** The workspace and its scan progress in one header control; a failure and
- *  agents without token counts are explained inside it so the page does not
- *  move. */
+ *  agents without token counts are explained in a popover under it, so the
+ *  page does not move. Nothing to explain: a plain label. */
 function WorkspaceMenu({ workspace, usage, showUsageStatus }: {
   workspace: { id: string; label: string }
   usage: UsageReport<UsageSummary>
   showUsageStatus: boolean
 }) {
-  const [pricesOpen, setPricesOpen] = useState(false)
   const scanning = usage.error === null && (usage.isPending || usage.value === null)
   const failed = usage.error !== null
-  const coverage = [...(failed ? [`${workspace.label} could not report usage.`] : []), ...(usage.value?.notes ?? [])]
-
-  return (
+  const coverage = showUsageStatus ? [...(failed ? [`${workspace.label} could not report usage.`] : []), ...(usage.value?.notes ?? [])] : []
+  const status = showUsageStatus && scanning ? (
     <>
-      <Menu
-        triggerClassName="group inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-[13px] text-primary outline-none focus-visible:ring-2 focus-visible:ring-focus-blue"
-        trigger={(open) => (
-          <>
-            <span className="min-w-0 truncate">{workspace.label}</span>
-            <span className="flex size-3.5 shrink-0 items-center justify-center text-muted">
-              {showUsageStatus && scanning ? (
-                <>
-                  <CircleDashed size={14} aria-hidden />
-                  <span className="sr-only">Still scanning</span>
-                </>
-              ) : showUsageStatus && failed ? (
-                <CircleAlert size={14} className="text-[var(--activity-orange)]" aria-label="This workspace could not report usage" />
-              ) : (
-                <ChevronDown size={14} aria-hidden className={`transition-opacity ${open ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`} />
-              )}
-            </span>
-          </>
-        )}
-      >
-        {showUsageStatus && coverage.length > 0 && (
-          <>
-            <div className="flex flex-col gap-1 px-2 py-2 text-[12px] text-muted">
-              {coverage.map((line) => <span key={line}>{line}</span>)}
-            </div>
-            <MenuSeparator />
-          </>
-        )}
-        <MenuItem icon={<SlidersHorizontal size={14} aria-hidden />} onClick={() => setPricesOpen(true)}>Model prices</MenuItem>
-      </Menu>
-      {pricesOpen && <UsagePriceOverrides workspace={workspace} models={usage.value?.models.map((m) => m.model) ?? []} onClose={() => setPricesOpen(false)} />}
+      <CircleDashed size={14} aria-hidden />
+      <span className="sr-only">Still scanning</span>
     </>
+  ) : showUsageStatus && failed ? (
+    <CircleAlert size={14} className="text-[var(--activity-orange)]" aria-label="This workspace could not report usage" />
+  ) : null
+  const label = 'group inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm text-left text-[13px] text-primary outline-none focus-visible:ring-2 focus-visible:ring-focus-blue'
+
+  if (coverage.length === 0) {
+    return (
+      <span className={label}>
+        <span className="min-w-0 truncate">{workspace.label}</span>
+        {status && <span className="flex size-3.5 shrink-0 items-center justify-center text-muted">{status}</span>}
+      </span>
+    )
+  }
+  return (
+    <PopoverButton
+      label={`${workspace.label} usage notes`}
+      width={320}
+      align="start"
+      className={`${label} cursor-pointer`}
+      content={<div className="flex flex-col gap-1 text-[12px] text-muted">{coverage.map((line) => <span key={line}>{line}</span>)}</div>}
+    >
+      {(open) => (
+        <>
+          <span className="min-w-0 truncate">{workspace.label}</span>
+          <span className="flex size-3.5 shrink-0 items-center justify-center text-muted">
+            {status ?? <ChevronDown size={14} aria-hidden className={`transition-opacity ${open ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`} />}
+          </span>
+        </>
+      )}
+    </PopoverButton>
   )
 }
 

@@ -7,14 +7,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { rect } from '@workspace/canvas/contract'
 import { clientStateFor, documentStoreFor } from '@client/document'
-import { resetCanvasViews, setCanvasAnimations } from './registry'
+import { canvasViewFor, resetCanvasViews, setCanvasAnimations } from './registry'
 import { canvasDocument } from './testing.canvas'
 import { openTestDocument, testRelationHost } from './testing'
 import { createCanvasE2E } from './e2e'
 import { CanvasView } from './CanvasView'
 import { CanvasPanelList } from './CanvasPanelList'
-import { registerTabBarStatus } from '../dock'
-import { PanelRelationHandle } from '../../../workspace/relations'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -51,22 +49,17 @@ async function frames(n = 4) {
 }
 
 describe('CanvasView', () => {
-  it('renders the relation grip in the canvas node tab bar', async () => {
+  it('shows one relation port beside the focused node only', async () => {
     relations.uninstall()
     relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
-    const unregister = registerTabBarStatus(({ workspaceId, record, compact }) => (
-      <PanelRelationHandle workspaceId={workspaceId} sourcePanelId={record.id} compact={compact} />
-    ))
-    try {
-      act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
-      await frames()
-      const node = container.querySelector('[data-node-id="n1"][data-active-panel-id="p1"]')!
-      const grip = node.querySelector('.dock-tab-bar [data-tab-bar-status] button[aria-label="Connect panel"]')
-      expect(grip).not.toBeNull()
-      expect(node.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(1)
-    } finally {
-      unregister()
-    }
+    act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+    await frames()
+    expect(container.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(0)
+    act(() => canvasViewFor('ws', 'c1')!.getState().focusNode('n1'))
+    await frames()
+    const layer = container.querySelector('[data-panel-connection-handles-for="n1"]')!
+    expect(layer.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(1)
+    expect(container.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(1)
   })
 
   it('mounts the nodes and moves the world with the viewport', async () => {

@@ -1,8 +1,8 @@
 // document.json: the persisted document. Parsing is strict: a malformed file
-// or any other format is rejected. Connections are read using their stored geometry fields.
+// or any other format is rejected, never repaired or migrated.
 
 import { dockPanels, findStack, visitDock, type DockNode } from './dock'
-import { copyRelation, MAIN_WINDOW, type WorkspaceDocument } from './schema'
+import { MAIN_WINDOW, type WorkspaceDocument } from './schema'
 import { checkDock, checkRecord, checkRelation, checkWorktree, isId, isObject, isRect } from './validate'
 
 export const DOCUMENT_FILE_VERSION = 1
@@ -25,9 +25,7 @@ export function parseDocument(text: string): ParseResult {
   if (!isObject(value) || value.version !== DOCUMENT_FILE_VERSION) return { ok: false, error: 'not a version 1 document file' }
   const error = validateDocument(value.document)
   if (error) return { ok: false, error }
-  const doc = value.document as WorkspaceDocument
-  doc.relations = Object.fromEntries(Object.values(doc.relations).map((relation) => [relation.id, copyRelation(relation)]))
-  return { ok: true, doc }
+  return { ok: true, doc: value.document as WorkspaceDocument }
 }
 
 /** Every invariant applyOp keeps. Null when `value` is a valid document. */

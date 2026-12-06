@@ -1,6 +1,10 @@
 // The first-run tour's steps. `target` is a CSS selector of the element to
 // spotlight (omit it for a centered card); an anchored step whose target is
 // not on screen falls back to a centered card, so the tour never breaks.
+// Keys are never written out: `{action}` in a body is that action's current
+// key (`{mod}` the zoom modifier), drawn for this keyboard.
+
+import type { ActionId } from '@kernel/interaction/contract'
 
 export interface OnboardingStep {
   id: string
@@ -8,8 +12,8 @@ export interface OnboardingStep {
   body: string
   /** CSS selector of the element to highlight. Omit for a centered card. */
   target?: string
-  /** Optional keycap chips (e.g. ['⌘', 'K']). */
-  keys?: string[]
+  /** An action whose current key shows as a keycap chip. */
+  keyAction?: ActionId
   /** Clip the spotlight to the visible canvas area (between the sidebars),
    *  not the full canvas element which extends edge-to-edge behind them. */
   clipToVisibleCanvas?: boolean
@@ -17,7 +21,7 @@ export interface OnboardingStep {
    *  Use for large container targets (canvas, sidebar) where padding would
    *  overshoot the real boundary; small targets keep the breathing room. */
   tight?: boolean
-  /** Force the ⌘K command palette open while this step is active (and close it
+  /** Force the command palette open while this step is active (and close it
    *  again on leaving), so the step can spotlight the real palette. */
   openCommandPalette?: boolean
   /** Render the larger, image-topped "hero" card layout (used for the finale). */
@@ -31,7 +35,7 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
     clipToVisibleCanvas: true,
     tight: true,
     title: 'Your infinite canvas',
-    body: 'Everything lives here. Drag panels anywhere, two-finger drag to pan, and ⌘ + scroll to zoom in and out.',
+    body: 'Everything lives here. Drag panels anywhere, two-finger drag to pan, and {mod} + scroll to zoom in and out.',
   },
   {
     id: 'toolbar',
@@ -53,13 +57,20 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
     target: '[data-onboarding="command-palette"]',
     openCommandPalette: true,
     title: 'One shortcut for everything',
-    body: 'Press ⌘K to search files, jump between panels, and run any command. The fastest way to get around Cate.',
-    keys: ['⌘', 'K'],
+    body: 'Press {commandPalette} to search files, jump between panels, and run any command. The fastest way to get around Cate.',
+    keyAction: 'commandPalette',
+  },
+  {
+    id: 'phone',
+    // An open workspace row's Share button; with none, a centered card.
+    target: '[data-onboarding="share"]',
+    title: 'Take it with you',
+    body: 'Cate has an iPhone app. Open a workspace on your phone to follow your agents and answer them from anywhere. Share works the same way for another computer.',
   },
   {
     id: 'done',
     hero: true,
     title: 'You’re all set',
-    body: 'Make the canvas your own: drag panels around to arrange your workspace. Replay this tour anytime from **⌘K → “Show Tutorial”**.',
+    body: 'Make the canvas your own: drag panels around to arrange your workspace. Replay this tour anytime from **{commandPalette} → “Show Tutorial”**.',
   },
 ]

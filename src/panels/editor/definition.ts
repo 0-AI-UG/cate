@@ -33,7 +33,7 @@ export const editorDefinition = definePanel({
   canLiveOnCanvas: true,
   switchesWorktree: true,
   navigable: true,
-  opens: ['file'],
+  opens: ['file', 'text'],
   creation: { order: 0, title: 'New Files Panel', key: storedShortcut('n', { command: true }), toolbar: true, inWorktree: true },
   defaultTitle: 'Untitled',
   channel: channel<EditorSnapshot, Partial<EditorSnapshot>, EditorOp>(),

@@ -65,6 +65,8 @@ export function checkRelation(v: unknown): Problem {
   if (!isId(v.id) || !isId(v.fromPanelId) || !isId(v.toPanelId)) return 'relation ids are missing'
   if (!optional(v.fromSide, isSide) || !optional(v.toSide, isSide)) return 'unknown relation side'
   if (!optional(v.waypoint, isPoint)) return 'relation waypoint is not a point'
+  const known = ['id', 'fromPanelId', 'toPanelId', 'fromSide', 'toSide', 'waypoint']
+  if (Object.keys(v).some((key) => !known.includes(key))) return 'relation has unknown keys'
   return null
 }
 

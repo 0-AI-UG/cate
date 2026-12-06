@@ -1,7 +1,7 @@
 // Joining a workspace: scan the pairing QR code another device shows
 // (Share → Create code, or `cate serve`), or type its code. The
-// QR code's `cate://pair` link is only ever scanned, here or by the Camera
-// app (which opens Cate with it, `link`); it is never typed or pasted.
+// QR code's pairing link is only ever scanned, here or by the Camera app
+// (which opens Cate with it, `link`); it is never typed or pasted.
 
 import SwiftUI
 
@@ -88,7 +88,7 @@ struct JoinView: View {
 
     private func joinWithCode() async {
         guard !trimmedCode.isEmpty, !busy else { return }
-        if trimmedCode.lowercased().hasPrefix("cate://") {
+        if QRScanner.isPairingLink(trimmedCode) {
             error = "That is the QR code's link. Scan the QR code, or type the code shown below it."
             return
         }

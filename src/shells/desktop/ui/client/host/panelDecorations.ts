@@ -6,8 +6,6 @@ export interface PanelDecoration {
   /** Replaces the type icon. */
   logo?: string | null
   logoAlt?: string | null
-  /** The title takes the attention color (waiting for the user). */
-  attention?: boolean
   /** The title shimmers (work in progress). */
   busy?: boolean
   /** The title to show for the record's title. */

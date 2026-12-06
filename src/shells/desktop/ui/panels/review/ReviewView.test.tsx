@@ -180,7 +180,7 @@ it('scopes Review to the selected terminal and shows its panel title in the tool
   await act(async () => label.click())
   expect(revealPanel).toHaveBeenCalledWith('ws', 't1')
   expect(pickPanelPlace).toHaveBeenCalledTimes(1)
-  expect(host.querySelector('[data-review-summary]')?.textContent).toBe('1 file · 1 edit')
+  expect(host.querySelector('[data-review-summary]')?.textContent).toBe('1 file 1 edit')
   expect(host.querySelector('[data-review-group]')).toBeNull()
   expect(button('Expand src/a.ts')).not.toBeNull()
   h.doc = createDocument()
@@ -198,7 +198,7 @@ it('summarizes distinct terminals and paths alongside the total recorded edits',
     file, { ...file, recordId: 'same-path', panelIds: ['t2'] },
     { ...file, recordId: 'another-path', path: 'src/b.ts' },
   ] } })
-  expect(host.querySelector('[data-review-summary]')?.textContent).toBe('2 terminals · 2 files · 3 edits')
+  expect(host.querySelector('[data-review-summary]')?.textContent).toBe('2 terminals 2 files 3 edits')
   act(() => button('Search files and terminals').click())
   expect(host.querySelector('[data-review-summary]')).toBeNull()
   act(() => button('Close review search').click())

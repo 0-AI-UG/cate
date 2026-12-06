@@ -9,7 +9,7 @@
 // It is a modal over the workspace: the nav on the left of the card, the
 // pages beside it.
 
-import { DropdownSelect, SearchField } from '../../kernel/interaction'
+import { DropdownSelect, SearchField, Tooltip } from '../../kernel/interaction'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   Braces as BracketsCurly,
@@ -207,7 +207,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
                   quiet
                   matchTriggerWidth
                   label="Project"
-                  title={scopeDescription(shown)}
+                  tooltip={scopeDescription(shown)}
                   value={workspaceId}
                   onChange={setPicked}
                   options={openEntries.map((entry) => ({ value: entry.id, label: entry.name }))}
@@ -233,7 +233,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
                       onClick={() => jumpTo(children[0].id)}
                       aria-current={groupActive ? 'true' : undefined}
                       className={`w-full h-[30px] px-2 flex items-center gap-2 rounded-md text-[13px] font-medium ${
-                        groupActive ? 'bg-surface-3 text-primary' : 'text-secondary hover:bg-hover hover:text-primary'
+                        groupActive ? 'bg-row-selected text-primary' : 'text-secondary hover:bg-hover hover:text-primary'
                       }`}
                     >
                       <GroupIcon size={15} />
@@ -271,25 +271,27 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
     <main className="relative h-full min-w-0 flex-1 flex flex-col text-primary">
       <OverlayHeader title="Settings">
         {desktop && (
-          <button
-            onClick={() => void openSettingsFile()}
-            title="Open this device's settings.json"
-            className="flex items-center gap-1.5 px-2 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs"
-          >
-            <BracketsCurly size={14} />
-            Open settings.json
-          </button>
+          <Tooltip label="Open this device's settings.json">
+            <button
+              onClick={() => void openSettingsFile()}
+              className="flex items-center gap-1.5 px-2 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs"
+            >
+              <BracketsCurly size={14} />
+              Open settings.json
+            </button>
+          </Tooltip>
         )}
-        <button
-          type="button"
-          onClick={restoreDefaults}
-          title="Restore this device's settings to their defaults (workspace settings stay)"
-          aria-label={confirmingReset ? 'Confirm restore' : 'Restore defaults'}
-          className={`flex items-center justify-center gap-1.5 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs ${confirmingReset ? 'px-2' : 'w-7'}`}
-        >
-          <RotateCcw size={14} />
-          {confirmingReset && 'Confirm restore'}
-        </button>
+        <Tooltip label="Restore this device's settings to their defaults (workspace settings stay)">
+          <button
+            type="button"
+            onClick={restoreDefaults}
+            aria-label={confirmingReset ? 'Confirm restore' : 'Restore defaults'}
+            className={`flex items-center justify-center gap-1.5 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs ${confirmingReset ? 'px-2' : 'w-7'}`}
+          >
+            <RotateCcw size={14} />
+            {confirmingReset && 'Confirm restore'}
+          </button>
+        </Tooltip>
       </OverlayHeader>
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-6 py-5">
         <div className="w-full max-w-[860px] mx-auto flex flex-col gap-16 pb-12">

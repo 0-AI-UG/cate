@@ -19,7 +19,6 @@ import { SettingsWindow } from './settings/SettingsWindow'
 import { WelcomeDialog } from './dialogs/WelcomeDialog'
 import { UpdateReadyDialog } from './dialogs/UpdateReadyDialog'
 import { OnboardingTour } from './onboarding/OnboardingTour'
-import { NotificationToasts } from './notifications'
 import { useUIStore } from './state/uiStore'
 import { ContextMenuHost, MessageDialogHost } from '../kernel/interaction'
 import { useShownWorkspaceId } from './state/windowContent'
@@ -93,7 +92,6 @@ export function ClientOverlays({ firstRun = true }: ClientOverlaysProps): JSX.El
         </>
       )}
       <UpdateReadyDialog />
-      <NotificationToasts />
     </>
   )
 }

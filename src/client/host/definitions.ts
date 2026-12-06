@@ -59,6 +59,14 @@ export function creatableDefinitions(where: { onCanvas?: boolean } = {}): AnyPan
     .sort((a, b) => a.creation!.order - b.creation!.order)
 }
 
+/** The picker that becomes the type the user chooses (definition
+ *  `placeholder`): what a new tab, "Split Right" and a relation dropped on
+ *  empty canvas create. On a canvas, only one that can live there. Every
+ *  surface that creates a placeholder asks here. */
+export function placeholderDefinition(where: { onCanvas?: boolean } = {}): AnyPanelDefinition | undefined {
+  return panelDefinitions().find((definition) => definition.placeholder && (!where.onCanvas || definition.canLiveOnCanvas))
+}
+
 /** The type coding agents run in (definition `hostsAgent`). */
 export function agentHostType(): string | undefined {
   return panelDefinitions().find((definition) => definition.hostsAgent)?.type

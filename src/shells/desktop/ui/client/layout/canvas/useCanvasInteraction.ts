@@ -6,7 +6,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { rectsOverlap, viewToCanvas, type Point } from '@workspace/canvas/contract'
 import type { CanvasViewStore } from './store'
-import { canvasSetting } from './settings'
 import { canvasDrag } from './ports'
 import { focusedNodeId as focusedNodeIdOf } from './selection'
 import { clampZoom } from './constants'
@@ -240,15 +239,14 @@ export function useCanvasInteraction(
       }
 
       const { zoomLevel } = canvasStoreApi.getState()
-      const zoomSpeed = canvasSetting('zoomSpeed')
       // Accumulate from the in-flight target (or live zoom if idle) so rapid
       // input keeps building toward a single smooth destination.
       const base = targetZoom.current ?? zoomLevel
       const next = mouse
         // Discrete notch: proportional step so it feels consistent at any zoom.
-        ? base * (1 + Math.sign(-e.deltaY) * MOUSE_WHEEL_ZOOM_FACTOR * zoomSpeed)
+        ? base * (1 + Math.sign(-e.deltaY) * MOUSE_WHEEL_ZOOM_FACTOR)
         // Continuous gesture (pinch / Cmd+trackpad-scroll): delta-proportional.
-        : base + -e.deltaY * 0.01 * zoomSpeed
+        : base + -e.deltaY * 0.01
 
       targetZoom.current = clampZoom(next)
 

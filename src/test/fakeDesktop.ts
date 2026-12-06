@@ -63,6 +63,7 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
       setQuitBlockers: vi.fn(),
       onQuitPrepare: off,
       onQuitLeave: off,
+      onShowMessage: off,
       onOpenPath: off,
       onOpenUrl: off,
       onAttention: off,
@@ -92,9 +93,6 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
     },
     dialogs: {
       open: async () => null,
-      pickCanvasBackground: async () => null,
-      readCanvasBackground: async () => null,
-      pruneCanvasBackgrounds: async () => {},
     },
     os: {
       openExternal: vi.fn(async () => {}),

@@ -1,12 +1,12 @@
 // What the relation UI reads and writes, installed by the client
 // (ui/client/layout/canvas): the workspace documents, the setting it
-// uses, the panel kinds it offers and panel creation. This module sits below
+// uses, the panel kinds it offers, the placeholder and panel creation. This module sits below
 // the client layer, so everything arrives through here.
 
 import { createContext, createElement, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import type { Point, Size } from '@workspace/canvas/contract'
 import type { DocBatch, DocChange, PlaceTarget, WorkspaceDocument } from '@workspace/document/contract'
-import { takesPartInRelations, type RelationRole } from '@workspace/relations/contract'
+import type { RelationRole } from '@workspace/relations/contract'
 
 export interface RelationDocument {
   getSnapshot(): WorkspaceDocument
@@ -22,8 +22,6 @@ export interface RelationPanelKind {
   defaultSize: Size
   canLiveOnCanvas: boolean
   relation?: RelationRole
-  /** A placeholder type (the surface) that becomes the type the user picks. */
-  placeholder?: boolean
 }
 
 export interface RelationUiHost {
@@ -34,6 +32,10 @@ export interface RelationUiHost {
   /** Workspace setting `panelRelationsEnabled`; null while not open. */
   relationsEnabled(workspaceId: string): { get(): boolean; subscribe(listener: () => void): () => void } | null
   definitions(): readonly RelationPanelKind[]
+  /** The placeholder a connection dropped on empty canvas opens, which
+   *  becomes the type the user picks (client/host's `placeholderDefinition`
+   *  on a canvas). */
+  placeholder(): RelationPanelKind | undefined
   /** Creates a panel of `type` placed at `at`; returns its id or null. */
   createPanel(workspaceId: string, type: string, options: { at: PlaceTarget; worktreeId?: string }): string | null
 }
@@ -45,6 +47,7 @@ const NO_HOST: RelationUiHost = {
   subscribeDocuments: noSubscribe,
   relationsEnabled: () => null,
   definitions: () => [],
+  placeholder: () => undefined,
   createPanel: () => null,
 }
 
@@ -70,12 +73,6 @@ function subscribeHost(listener: () => void): () => void {
 /** A panel type's relation role, from its definition. */
 export function relationRoleOf(type: string): RelationRole | undefined {
   return host.definitions().find((definition) => definition.type === type)?.relation
-}
-
-/** Whether panels of a type take part in relations: only those get a
- *  handle, "Connect to…" or a relation's end. */
-export function relatable(type: string): boolean {
-  return takesPartInRelations(type, relationRoleOf)
 }
 
 export function relationsEnabled(workspaceId: string): boolean {
@@ -105,6 +102,11 @@ function useDocumentValue<T>(workspaceId: string, read: (doc: WorkspaceDocument 
     return () => { stopHost(); stopDocs(); stopDoc() }
   }, [workspaceId])
   return useSyncExternalStore(subscribe, () => read(host.document(workspaceId)?.getSnapshot() ?? null))
+}
+
+/** One panel's type, re-read as the document changes. */
+export function useRelationPanelType(workspaceId: string, panelId: string): string | undefined {
+  return useDocumentValue(workspaceId, (doc) => doc?.panels[panelId]?.type)
 }
 
 export function useRelationPanels(workspaceId: string): WorkspaceDocument['panels'] {
@@ -142,6 +144,8 @@ export interface RelationCanvas {
     placeTarget(size: Size, options?: { position?: Point; exact?: boolean }): PlaceTarget
     selectNodes(ids: readonly string[], additive?: boolean): void
     focusNode(nodeId: string): void
+    /** Outlines nodes through the canvas's emphasis (the node draws it). */
+    setNodeEmphasis(source: string, kind: 'dropTarget', nodeIds: readonly string[]): void
   }
 }
 

@@ -1,45 +1,45 @@
 // The raw sockets behind the renderer's `ShellTransports` (architecture 7.5,
-// 15). Local runtimes: find or start the workspace's daemon and connect to its
-// socket. Network runtimes: the portable network dialer (runtime/transports)
-// over Node's WebSocket, mDNS and WebRTC, so the renderer only ever sees a
-// message pipe that is already encrypted. The device key never leaves main.
+// 15), run in the transport process so no connection's bytes pass main.
+// Local runtimes: connect to the socket main started (or found). Machines:
+// the bridge over ssh or wsl.exe. Network runtimes: the portable network
+// dialer (runtime/transports) over Node's WebSocket, mDNS and WebRTC, so the
+// renderer only ever sees a message pipe that is already encrypted.
 
 import type { ByteDuplex } from '@kernel/rpc/contract'
-import { createLogger } from '@kernel/log/contract'
-import type { Machine } from '@runtime/daemon/contract'
-import { attachLocalRuntime, listLocalRuntimes, type LocalRuntime } from '@runtime/daemon/desktop'
-import type { KnownRuntimes } from '@runtime/pairing/client'
+import { isMachine, machineKey, type Machine } from '@runtime/daemon/contract'
+import { dialMachine as dialMachineBridge, NotInstalledError, type SshPrompting } from '@runtime/daemon/desktop'
+import { runtimeIdFromCanonicalRoot } from '@runtime/data/contract'
+import { canonicalRoot, ensureLocalEndpointFor } from '@runtime/data/node'
+import { pairingErrorMessage, type KnownRuntimes } from '@runtime/pairing/client'
 import type { KeyPair, MessagePortLike } from '@runtime/security/contract'
-import { createNetworkDialer, type SameNetworkDialer } from '@runtime/transports/client'
-import { connectLoopback, discoverRuntime, loadNodePeerConnection, nodeWebSocketFactory, socketDuplex } from '@runtime/transports/node'
-import type { DesktopNetworkTarget, PairResult } from '../contract'
-
-const log = createLogger('transports')
+import { createNetworkDialer, NetworkUnreachableError, type SameNetworkDialer } from '@runtime/transports/client'
+import { connectLoopback, dialLocal, discoverRuntime, loadNodePeerConnection, nodeWebSocketFactory, socketDuplex } from '@runtime/transports/node'
+import type { PairResult } from '../contract'
+import type { TransportTarget } from './transportProtocol'
 
 export interface ShellTransportDeps {
-  /** Connects to a workspace's runtime, starting it when nothing answers. */
-  startLocal(root: string): Promise<LocalRuntime>
-  /** The same on a machine this device runs commands on, through its bridge. */
-  dialMachine(machine: Machine, root: string): Promise<ByteDuplex>
+  /** Main starts the workspace's runtime, or finds it running: its socket. */
+  startLocal(root: string): Promise<string>
+  /** Main installs the runtime on a machine (with its progress). */
+  ensureMachineRuntime(machine: Machine): Promise<void>
+  /** The runtime build machines run. */
+  build?: string
+  prompting?: SshPrompting
   deviceKeys(): KeyPair
   deviceName(): string
-  /** known-runtimes.json, through main's device files. */
+  /** known-runtimes.json, written by main. */
   pins: KnownRuntimes
   connectUrl?: string
   /** Seams for tests. */
+  dialSocket?: (endpoint: string) => Promise<ByteDuplex>
+  dialBridge?: typeof dialMachineBridge
   sameNetwork?: SameNetworkDialer
   cateConnect?: (runtimeId: string) => Promise<MessagePortLike>
 }
 
 export interface ShellTransportHost {
-  dialLocal(root: string, attachOnly?: boolean): Promise<ByteDuplex>
-  /** The workspaces running on this machine now. */
-  listLocal(): Promise<{ root: string }[]>
-  dialMachine(machine: Machine, root: string): Promise<ByteDuplex>
-  /** Starts the workspace's runtime ahead of the first dial (app launch). */
-  prestartLocal(root: string): void
-  dialLoopbackTcp(port: number): Promise<ByteDuplex>
-  dialNetwork(target: DesktopNetworkTarget): Promise<ByteDuplex>
+  dial(target: TransportTarget): Promise<ByteDuplex>
+  /** Pairs; a failure carries only the words to show. */
   pair(request: { link: string; deviceName?: string }): Promise<PairResult>
 }
 
@@ -49,7 +49,8 @@ export async function dialLoopbackTcp(port: number): Promise<ByteDuplex> {
 }
 
 export function createShellTransportHost(deps: ShellTransportDeps): ShellTransportHost {
-  const connectUrl = deps.connectUrl ?? process.env.CATE_CONNECT_URL
+  const dialSocket = deps.dialSocket ?? dialLocal
+  const dialBridge = deps.dialBridge ?? dialMachineBridge
   const network = createNetworkDialer({
     deviceKeys: deps.deviceKeys,
     deviceName: deps.deviceName,
@@ -57,44 +58,55 @@ export function createShellTransportHost(deps: ShellTransportDeps): ShellTranspo
     webSocket: nodeWebSocketFactory,
     discover: (id, signal) => discoverRuntime(id, { signal }),
     createPeer: loadNodePeerConnection,
-    ...(connectUrl ? { connectUrl } : {}),
+    ...(deps.connectUrl ? { connectUrl: deps.connectUrl } : {}),
     ...(deps.cateConnect ? { cateConnect: deps.cateConnect } : {}),
     ...(deps.sameNetwork ? { sameNetwork: deps.sameNetwork } : {}),
   })
 
-  // One start per root at a time: a dial that finds one in flight waits for
-  // it, then connects to the runtime it started instead of spawning another.
-  // A failed start fails its waiters too.
-  const starting = new Map<string, Promise<LocalRuntime>>()
-  async function startLocal(root: string): Promise<LocalRuntime> {
-    const pending = starting.get(root)
-    if (pending) await pending
-    const start = deps.startLocal(root)
-    starting.set(root, start)
-    try {
-      const local = await start
-      if (local.started) log.info('started runtime %s for %s', local.runtimeId, local.root)
-      return local
-    } finally {
-      if (starting.get(root) === start) starting.delete(root)
-    }
+  async function dialLocalRuntime(root: string, attachOnly: boolean): Promise<ByteDuplex> {
+    const endpoint = attachOnly
+      ? await ensureLocalEndpointFor(runtimeIdFromCanonicalRoot(await canonicalRoot(root)))
+      : await deps.startLocal(root)
+    return dialSocket(endpoint)
+  }
+
+  // One dial per machine at a time: the first signs in (and asks for a
+  // password once), the next ones reuse its shared connection.
+  const dialingMachines = new Map<string, Promise<unknown>>()
+  function dialMachine(machine: Machine, root: string): Promise<ByteDuplex> {
+    if (!isMachine(machine)) return Promise.reject(new Error('invalid machine'))
+    const { build, prompting } = deps
+    const key = machineKey(machine)
+    const dial = (dialingMachines.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      if (!build) throw new Error('This build of Cate has no build id, so it cannot run its runtime on another machine.')
+      try {
+        return await dialBridge(machine, root, { build, prompting })
+      } catch (err) {
+        if (!(err instanceof NotInstalledError)) throw err
+        await deps.ensureMachineRuntime(machine)
+        return dialBridge(machine, root, { build, prompting })
+      }
+    })
+    dialingMachines.set(key, dial)
+    void dial.finally(() => { if (dialingMachines.get(key) === dial) dialingMachines.delete(key) }).catch(() => {})
+    return dial
   }
 
   return {
-    async dialLocal(root, attachOnly) {
-      if (attachOnly) return attachLocalRuntime(root)
-      return (await startLocal(root)).duplex
+    dial(target) {
+      switch (target.kind) {
+        case 'local': return dialLocalRuntime(target.root, target.attachOnly)
+        case 'machine': return dialMachine(target.machine, target.root)
+        case 'network': return network.dialNetwork(target.target)
+        case 'loopbackTcp': return dialLoopbackTcp(target.port)
+      }
     },
-    listLocal: () => listLocalRuntimes(),
-    prestartLocal(root) {
-      startLocal(root).then(
-        (local) => local.duplex.close(),
-        (err: Error) => log.warn('could not start the runtime for %s: %s', root, err.message),
-      )
+    async pair(request) {
+      try {
+        return await network.pair(request)
+      } catch (err) {
+        throw new Error(err instanceof NetworkUnreachableError ? err.message : pairingErrorMessage(err))
+      }
     },
-    dialMachine: (machine, root) => deps.dialMachine(machine, root),
-    dialLoopbackTcp: (port) => dialLoopbackTcp(port),
-    dialNetwork: (target) => network.dialNetwork(target),
-    pair: (request) => network.pair(request),
   }
 }

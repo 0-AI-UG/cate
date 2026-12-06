@@ -11,16 +11,20 @@
 //
 // A dip that recovers quickly (a reconnect) is not worth a flash, so
 // connecting and offline cover only after a short grace; incompatible,
-// refused and stopped cover at once.
+// refused and stopped cover at once. A dropped connection shows a compact
+// "Reconnecting" line for as long as the workspace counts as in use
+// (`RECONNECT_GRACE_MS`); after that, or when it never connected, it is not
+// available and gets the full card with its remedies.
 //
 // It covers a workspace that was shown already; until then WorkspaceGate
 // (opening/) shows the workspace's opening surface, with the same cards.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AlertCircle, ChevronRight, Copy } from 'lucide-react'
+import { AlertCircle, ArrowRight, ChevronRight, Copy } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { BACKDROP, Spinner } from '../../kernel/interaction'
+import { BACKDROP, CARD_SURFACE, ListRow, ListSection, MUTED_TEXT, ModalCard, Spinner, useListNavigation } from '../../kernel/interaction'
 import { connectionUsable, type ConnectionState, type WorkspaceConnection } from '@client/connections'
+import { isReconnecting, placementChangesAt } from '@client/workspaces'
 import { machineLabel } from '@runtime/daemon/contract'
 import { useConnectionState } from '../../client/connections'
 import { tryClientApp } from '../app'
@@ -55,6 +59,14 @@ export function useWorkspaceBlock(workspaceId: string | null): { blocked: boolea
     const timer = setTimeout(() => setGraced(true), GRACE_MS)
     return () => clearTimeout(timer)
   }, [state, immediate])
+  // Re-rendered when a dropped connection runs out of grace.
+  const [, setTick] = useState(0)
+  const changesAt = placementChangesAt(state)
+  useEffect(() => {
+    if (changesAt === null) return
+    const timer = setTimeout(() => setTick((t) => t + 1), Math.max(0, changesAt - Date.now()) + 50)
+    return () => clearTimeout(timer)
+  }, [changesAt])
   return { blocked: !!connection && state.kind !== 'closed' && !connectionUsable(state, mismatch, updating) && (immediate || graced), connection, state, updating }
 }
 
@@ -64,7 +76,8 @@ export function ConnectionBlocker({ workspaceId, children }: { workspaceId: stri
   const mismatch = useRequiredRuntimeUpdate(connection)
   const content = useRef<HTMLDivElement>(null)
   const unavailable = !!connection && (blocks(state) || blocked)
-  const quiet = !updating && !mismatch && (state.kind === 'connecting' || state.kind === 'offline')
+  // Reconnecting after a drop: a quiet line; anything else is a card.
+  const quiet = !updating && !mismatch && isReconnecting(state)
 
   // `inert` keeps focus, typing and shortcuts out of the covered panels.
   useEffect(() => {
@@ -97,14 +110,14 @@ export function ConnectionStatusCard({ workspaceId, connection, state, compact =
   const install = useInstallProgress(state.kind === 'connecting' ? installTargetOf(entry) : null)
   return (
     <StatusCard
-      title={install ? 'Preparing workspace' : state.kind === 'connecting' ? compact ? 'Reconnecting…' : 'Opening workspace' : status?.title}
-      message={install ? 'Setting up what this workspace needs to open.' : compact ? (state.kind === 'offline' && !state.retrying ? 'Your workspace is unavailable. Try connecting again.' : 'Your workspace is temporarily unavailable. Cate will reconnect automatically.') : status?.message}
-      details={status?.details ?? (compact ? status?.message : undefined)}
-      busy={state.kind === 'connecting'}
+      title={install ? 'Preparing workspace' : compact ? 'Reconnecting…' : state.kind === 'connecting' ? 'Opening workspace' : status?.title}
+      message={install ? 'Setting up what this workspace needs to open.' : compact ? (state.kind === 'offline' ? status?.message : undefined) : status?.message}
+      details={status?.details}
+      busy={state.kind === 'connecting' || compact}
       actions={actions}
       compact={compact}
     >
-      {install && <div className="mt-1"><InstallProgressView progress={install} where={entry?.kind === 'machine' ? machineLabel(entry.machine) : undefined} /></div>}
+      {install && <div className="px-2.5 pb-1.5"><InstallProgressView progress={install} where={entry?.kind === 'machine' ? machineLabel(entry.machine) : undefined} /></div>}
     </StatusCard>
   )
 }
@@ -120,41 +133,80 @@ export function StatusCard({ title, message, details, busy = false, actions = []
 }): JSX.Element {
   const [copied, setCopied] = useState(false)
   const [copyFailed, setCopyFailed] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const nav = useListNavigation({ count: actions.length, onPick: (index) => actions[index].run() })
   useEffect(() => { setCopied(false); setCopyFailed(false) }, [details])
   const copyDetails = async () => {
     try { await clientUi().writeClipboard?.(details ?? ''); setCopied(true); setCopyFailed(false) }
     catch { setCopyFailed(true) }
   }
-  return (
-    <section aria-label={title} aria-busy={busy} className={`w-[400px] max-w-full min-w-0 text-left ${compact ? 'rounded-[10px] border border-white/[0.08] bg-surface-1 p-4 shadow-[0_16px_48px_-16px_rgb(0_0_0/0.8)]' : 'px-2 py-4'}`}>
-      <div className="mb-4 flex h-9 w-9 items-center justify-center rounded-lg border border-subtle bg-surface-1 text-secondary" aria-hidden="true">
-        {busy ? <Spinner size={17} /> : <AlertCircle size={18} />}
-      </div>
-      <div className="flex flex-col gap-2.5">
-        <div role="status" aria-live="polite">
-          <h2 className="text-[18px] font-medium tracking-[-0.02em] text-primary">{title}</h2>
-          {message && <p data-status-message className="mt-2 text-[13px] leading-[1.65] text-secondary break-words">{message}</p>}
+  const icon = busy ? <Spinner size={14} /> : <AlertCircle size={16} />
+  const status = <span role="status" aria-live="polite">{title}</span>
+  const messageLine = message && <span data-status-message className="whitespace-normal break-words">{message}</span>
+  const actionRows = actions.length > 0 && (
+    <div role="listbox" aria-label={title} tabIndex={0} className="flex flex-col gap-px outline-none" onKeyDown={nav.onKeyDown}>
+      {actions.map((action, i) => (
+        <ListRow key={action.label} {...nav.rowProps(i)} icon={<ArrowRight size={14} />} label={action.label} />
+      ))}
+    </div>
+  )
+
+  const firstLine = details?.split('\n').find((line) => line.trim()) ?? ''
+  const copyRow = details && clientUi().writeClipboard && (
+    <ListRow
+      role="button"
+      icon={<Copy size={14} />}
+      label={copyFailed ? 'Try copying again' : copied ? 'Copied' : 'Copy diagnostic'}
+      detail={firstLine}
+      detailClassName={`font-mono ${MUTED_TEXT}`}
+      onClick={() => void copyDetails()}
+    />
+  )
+  const fullText = expanded && details && <pre className="mx-2.5 mb-1 mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] p-2.5 font-mono text-[11px] leading-relaxed text-secondary select-text">{details}</pre>
+
+  // Reconnecting: one quiet line over the canvas (its details behind a
+  // disclosure), and what to do if anything.
+  if (compact) {
+    return (
+      <section aria-label={title} aria-busy={busy} className={`w-[400px] max-w-full min-w-0 px-1.5 py-1.5 text-left ${CARD_SURFACE}`}>
+        <div className="flex min-h-8 min-w-0 items-center gap-2.5 px-2.5">
+          <span className="flex shrink-0 text-muted">{icon}</span>
+          <span className="shrink-0 text-[13px] text-primary">{status}</span>
+          {message && <span className={`min-w-0 flex-1 truncate text-[12px] ${MUTED_TEXT}`} title={message}>{messageLine}</span>}
+          {details && (
+            <button type="button" aria-expanded={expanded} aria-label="Technical details" onClick={() => setExpanded((open) => !open)} className="ml-auto flex shrink-0 rounded p-0.5 text-muted hover:text-primary">
+              <ChevronRight size={14} className={`transition-transform ${expanded ? 'rotate-90' : ''}`} />
+            </button>
+          )}
         </div>
         {children}
-        {actions.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {actions.map((action, i) => (
-              <button key={action.label} type="button" className={`inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-blue ${i === 0 ? 'bg-primary text-inverse hover:opacity-90' : 'text-secondary hover:bg-hover hover:text-primary'}`} onClick={action.run}>
-                {action.label}
-              </button>
-            ))}
-          </div>
+        {expanded && copyRow}
+        {fullText}
+        {actionRows}
+      </section>
+    )
+  }
+
+  return (
+    <section aria-label={title} aria-busy={busy} className="w-[400px] max-w-full min-w-0 text-left">
+      <ModalCard icon={icon} title={status} subtitle={messageLine} showClose={false} hints={nav.hints} bodyClassName="min-h-0 px-1.5 pb-1.5 pt-1">
+        {children}
+        {actionRows}
+        {details && (
+          <>
+            <ListSection>Technical details</ListSection>
+            {copyRow}
+            <ListRow
+              role="button"
+              aria-expanded={expanded}
+              icon={<ChevronRight size={14} className={`transition-transform ${expanded ? 'rotate-90' : ''}`} />}
+              label={expanded ? 'Hide full text' : 'Show full text'}
+              onClick={() => setExpanded((open) => !open)}
+            />
+            {fullText}
+          </>
         )}
-        {details && <details className="group mt-3 min-w-0 border-t border-subtle pt-3 text-[11px] text-muted">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded hover:text-primary focus-visible:outline-focus-blue [&::-webkit-details-marker]:hidden"><ChevronRight size={12} className="transition-transform group-open:rotate-90" />Technical details</summary>
-          <div className="mt-3 overflow-hidden rounded-md border border-subtle bg-surface-1">
-            <div className="flex min-h-8 items-center justify-between gap-2 border-b border-subtle px-3"><span>Connection diagnostic</span>
-              {clientUi().writeClipboard && <button type="button" onClick={() => void copyDetails()} className="inline-flex items-center gap-1.5 py-1 text-secondary hover:text-primary"><Copy size={11} />{copyFailed ? 'Try copying again' : copied ? 'Copied' : 'Copy'}</button>}
-            </div>
-            <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-secondary select-text">{details}</pre>
-          </div>
-        </details>}
-      </div>
+      </ModalCard>
     </section>
   )
 }

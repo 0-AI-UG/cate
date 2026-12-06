@@ -9,7 +9,7 @@ import { trustStore, type PairedWorkspace } from '@client/workspaces'
 import { panelCheckoutHooks } from '@client/host'
 import { panelDefinition } from '@panels/definitions'
 import { canvasOf, dockPanels, type WorkspaceDocument, type WorktreeMeta } from '@workspace/document/contract'
-import { mainWorktree, panelCheckout, parallelWorktrees } from '@workspace/repository/contract'
+import { panelCheckout, parallelWorktrees, primaryFirst, worktreeLabel } from '@workspace/repository/contract'
 import type { MobileCanvas, MobileConnection, MobileConnectionAction, MobileCoreState, MobilePanel, MobileWorkspace, MobileWorktree } from '../contract'
 import type { MobileClient } from './boot'
 import type { MobileAgents } from './agents'
@@ -42,14 +42,8 @@ function canvasOfDoc(doc: WorkspaceDocument, canvasId: string | undefined): Mobi
   }
 }
 
-function worktreesOf(worktrees: WorktreeMeta[], root: string): MobileWorktree[] {
-  const primary = root ? mainWorktree(worktrees, root) : undefined
-  return worktrees.sort((a, b) => Number(b === primary) - Number(a === primary)).map((w) => ({
-    id: w.id,
-    label: w.label || (w === primary ? 'main' : w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.path),
-    color: w.color,
-    isPrimary: w === primary,
-  }))
+function worktreesOf(worktrees: readonly WorktreeMeta[], root: string): MobileWorktree[] {
+  return primaryFirst(worktrees, root).map((w) => ({ id: w.id, label: worktreeLabel(w), color: w.color, isPrimary: w.isPrimary }))
 }
 
 function panelsOf(doc: WorkspaceDocument, worktrees: readonly WorktreeMeta[], root: string): MobilePanel[] {

@@ -20,7 +20,6 @@ export {
   type DesktopPort,
   type UpdateStatus,
   type UpdateState,
-  type MenuItem,
 } from './desktop'
 
 // State.
@@ -36,14 +35,11 @@ export {
   closeWorkspace,
   cycleWorkspace,
   revealPanel,
-  closePanels,
-  renamePanel,
-  detachPanel,
   openUrl,
   installNavigationHooks,
 } from './navigation'
 export { runWindowAction, windowActionContext } from './actions/run'
-export { useShortcuts, registerKeyHandler, shouldRunShortcut, keyContext, isTextSurfaceFocused, type KeyHandler, type KeyContext } from './actions/useShortcuts'
+export { useShortcuts, registerKeyHandler, shouldRunShortcut, keyContext, type KeyHandler, type KeyContext } from './actions/useShortcuts'
 
 // Views.
 export { ClientOverlays, OverlayHost, registerOverlay, hasOverlay, type OverlayViewProps, type ClientOverlaysProps } from './overlays'
@@ -52,7 +48,7 @@ export { Sidebar, type SidebarProps, type SidebarOverlayButton } from './sidebar
 export { WorkspaceList } from './sidebar/WorkspaceList'
 export { WorkspaceRow, WorkspacePanelRow } from './sidebar/WorkspaceRow'
 export { workspacePanelTree, sortByWorktree, type WorkspacePanelTree, type WindowTree, type CanvasGroup } from './sidebar/panelTree'
-export { ConnectionNotice, WorkspaceToggle } from './sidebar/connectionStatus'
+export { ConnectionNotice, WorkspaceProgress } from './sidebar/connectionStatus'
 export { WelcomePage } from './chrome/WelcomePage'
 export { OverlayHeader, LeftSidebarReopen, useLeftChromeInset, useWindowControlsInset } from './chrome/chrome'
 export { UpdateButton } from './chrome/UpdateButton'
@@ -85,7 +81,6 @@ export {
   type SettingsScope,
 } from './settings/registry'
 export { DEFAULT_SETTINGS_PAGES, registerDefaultSettingsPages } from './settings/defaultPages'
-export { installBuiltinWallpapers, BUILTIN_WALLPAPER_PREFIX, type BuiltinWallpaper } from './settings/pages/CanvasPage'
 
 // Pairing.
 export { DevicesPage, PairingCode, WorkspaceDevices } from './pairing/DevicesPage'

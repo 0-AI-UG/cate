@@ -58,7 +58,7 @@ beforeEach(async () => {
   installClientApp({
     runtimeUpdates: noRuntimeUpdates,
     workspaces: list as unknown as WorkspaceList,
-    connections: { get: () => undefined } as unknown as ClientApp['connections'],
+    connections: { get: () => undefined, getSnapshot: () => [], subscribe: () => () => {} } as unknown as ClientApp['connections'],
     version: '2.1.0',
   })
   useUIStore.setState(INITIAL_UI_STATE)
@@ -78,7 +78,7 @@ describe('Sidebar', () => {
     installClientApp({
       runtimeUpdates: noRuntimeUpdates,
       workspaces: empty as unknown as WorkspaceList,
-      connections: { get: () => undefined } as unknown as ClientApp['connections'],
+      connections: { get: () => undefined, getSnapshot: () => [], subscribe: () => () => {} } as unknown as ClientApp['connections'],
       version: '2.1.0',
     })
     act(() => root.render(<Sidebar />))
@@ -104,9 +104,23 @@ describe('Sidebar', () => {
 
   it('shows threads above the project tree in one list', () => {
     act(() => root.render(<Sidebar />))
-    expect(host.querySelector('[aria-label="Search threads"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Search"]')).not.toBeNull()
     expect(host.querySelector('[aria-label="Threads"] [aria-label="Workspaces"]')).not.toBeNull()
-    expect(host.querySelector('[aria-label="Settled threads"]')).not.toBeNull()
+  })
+
+  it('filters the project tree by workspace name', () => {
+    act(() => root.render(<Sidebar />))
+    const input = host.querySelector('[aria-label="Search"]') as HTMLInputElement
+    const type = (text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    type('SIT')
+    expect([...host.querySelectorAll('[role="treeitem"]')].map((el) => el.textContent)).toEqual([expect.stringContaining('site')])
+    expect(rowOf('site').closest('[draggable]')!.getAttribute('draggable')).toBe('false')
+    type('')
+    expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(3)
+    expect(rowOf('site').closest('[draggable]')!.getAttribute('draggable')).toBe('true')
   })
 
   it('reorders a paired workspace across local workspaces', () => {
@@ -168,6 +182,13 @@ describe('Sidebar', () => {
     act(() => { (host.querySelector('[aria-label="Hide sidebar"]') as HTMLButtonElement).click() })
     expect(useUIStore.getState().sidebarHidden).toBe(true)
     expect((host.querySelector('[data-app-sidebar]') as HTMLElement).style.width).toBe('0px')
+  })
+
+  it('has no Share or iPhone button in the header (Share lives on the workspace row)', () => {
+    act(() => root.render(<Sidebar />))
+    act(() => useUIStore.getState().setSelectedWorkspace('local:/p/cate'))
+    expect(host.querySelector('[aria-label="Share this workspace"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Open on iPhone"]')).toBeNull()
   })
 
   it('shows buttons only for registered overlay views', () => {

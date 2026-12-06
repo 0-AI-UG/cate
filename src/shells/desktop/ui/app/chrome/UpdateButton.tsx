@@ -3,7 +3,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, CircleAlert, Download, RefreshCw, RotateCw, X } from 'lucide-react'
-import { FloatingLayer, Spinner, Tooltip } from '../../kernel/interaction'
+import { FloatingLayer, Spinner, Tooltip, useEscapeLayer } from '../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { useWhatsNewPending } from './WhatsNew'
 import { useDesktopPort, type DesktopPort, type UpdateStatus } from '../desktop'
@@ -40,12 +40,7 @@ function UpdateButtonWith({ port, className }: { port: DesktopPort; className: s
     return () => { active = false; unsubscribe() }
   }, [port])
 
-  useEffect(() => {
-    if (!feedback) return
-    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') setFeedback(null) }
-    document.addEventListener('keydown', dismiss)
-    return () => document.removeEventListener('keydown', dismiss)
-  }, [feedback])
+  useEscapeLayer(() => setFeedback(null), !!feedback)
 
   useLayoutEffect(() => {
     const button = buttonRef.current

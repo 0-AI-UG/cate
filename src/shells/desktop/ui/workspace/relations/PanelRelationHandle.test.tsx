@@ -7,7 +7,7 @@ import { openTestDocument, testRelationHost } from '../../client/layout/canvas/t
 import { panelConnectionAnchor } from '@workspace/canvas/contract'
 import { MAIN_WINDOW, createDocument, type PanelRecord, type PanelType, type WorkspaceDocument } from '@workspace/document/contract'
 import { RelationCanvasProvider, type RelationPanelKind } from './host'
-import { PanelRelationHandle } from './PanelRelationHandle'
+import { PanelRelationHandle, nearestPort } from './PanelRelationHandle'
 import { installRelationUiHost } from './host'
 import { installRelationUiPort } from './port'
 import { panelDefinition } from '@panels/definitions'
@@ -17,12 +17,14 @@ import { panelDefinition } from '@panels/definitions'
 const definition = (type: PanelType, label: string, width: number, height: number, canLiveOnCanvas = true) =>
   ({ type, label, icon: 'grid', defaultSize: { width, height }, canLiveOnCanvas, relation: panelDefinition(type)?.relation }) satisfies RelationPanelKind
 
+const PLACEHOLDER = definition('surface', 'Open a surface', 540, 500)
+
 const DEFINITIONS = [
   definition('editor', 'Files', 600, 500),
   definition('terminal', 'Terminal', 640, 400),
   definition('browser', 'Browser', 800, 600),
   definition('canvas', 'Canvas', 800, 600, false),
-  { ...definition('surface', 'Open a surface', 540, 500), placeholder: true },
+  PLACEHOLDER,
 ]
 
 let container: HTMLDivElement
@@ -50,6 +52,7 @@ beforeEach(() => {
   root = createRoot(container)
   testRelationHost({
     definitions: DEFINITIONS,
+    placeholder: PLACEHOLDER,
     createPanel: (workspaceId, type, { at }) => {
       const id = `${type}-new`
       const result = documentStoreFor(workspaceId)!.propose({
@@ -75,7 +78,19 @@ afterEach(() => {
 })
 
 describe('PanelRelationHandle', () => {
-  it('renders one grip, only on a canvas', () => {
+  it('picks the closest edge-middle port, only within reach', () => {
+    const r = { left: 100, top: 100, right: 300, bottom: 200, width: 200, height: 100 }
+    expect(nearestPort(r, 320, 130)).toEqual({ side: 'right', x: 314, y: 150 })
+    expect(nearestPort(r, 290, 150)).toEqual({ side: 'right', x: 314, y: 150 })
+    expect(nearestPort(r, 170, 80)).toEqual({ side: 'top', x: 200, y: 86 })
+    expect(nearestPort(r, 60, 160)).toEqual({ side: 'left', x: 86, y: 150 })
+    // A large panel's corner is out of reach of every port.
+    const large = { left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400 }
+    expect(nearestPort(large, 0, 0)).toBeNull()
+    expect(nearestPort(r, 500, 150)).toBeNull()
+  })
+
+  it('renders one port, only on a canvas', () => {
     openDocument([{ id: 'source', type: 'terminal', title: 'Terminal', fields: {} }])
     act(() => root.render(<PanelRelationHandle workspaceId="ws" sourcePanelId="source" />))
     expect(container.querySelectorAll('[data-panel-connection-handle]')).toHaveLength(0)
@@ -86,6 +101,37 @@ describe('PanelRelationHandle', () => {
       </RelationCanvasProvider>,
     ))
     expect(container.querySelectorAll('[data-panel-connection-handle]')).toHaveLength(1)
+  })
+
+  it('shows the closest port as the pointer nears it, placed once a frame', async () => {
+    openDocument([{ id: 'source', type: 'terminal', title: 'Terminal', fields: {} }])
+    view = createCanvasView({ workspaceId: 'ws', canvasId: 'c', document: documentStoreFor('ws')!, clientState: clientStateFor('ws'), animate: false })
+    const frame = document.createElement('div')
+    frame.dataset.panelConnectionHandlesFor = 'node'
+    frame.getBoundingClientRect = rect(100, 100, 200, 100)
+    Object.defineProperty(frame, 'offsetWidth', { value: 100 })
+    Object.defineProperty(frame, 'offsetHeight', { value: 50 })
+    frame.appendChild(container)
+    document.body.appendChild(frame)
+    act(() => root.render(
+      <RelationCanvasProvider canvas={view!}>
+        <PanelRelationHandle workspaceId="ws" sourcePanelId="source" />
+      </RelationCanvasProvider>,
+    ))
+    const port = container.querySelector<HTMLElement>('[data-panel-connection-handle]')!
+    const nextFrame = () => act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+    expect(port.dataset.visible).toBeUndefined()
+    act(() => window.dispatchEvent(new MouseEvent('pointermove', { clientX: 310, clientY: 130 })))
+    await nextFrame()
+    expect(port.dataset.visible).toBe('')
+    // Zoom 2: the middle of the right edge plus the gap, in the frame's own px, zoomed with it.
+    expect(port.style.left).toBe('114px')
+    expect(port.style.top).toBe('25px')
+    expect(port.style.transform).toBe('')
+    act(() => window.dispatchEvent(new MouseEvent('pointermove', { clientX: 600, clientY: 130 })))
+    await nextFrame()
+    expect(port.dataset.visible).toBeUndefined()
+    frame.remove()
   })
 
   it('connects to the panel it is dropped on, on the sides that face each other', async () => {
@@ -117,7 +163,7 @@ describe('PanelRelationHandle', () => {
     act(() => grip.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 150, clientY: 110 })))
     const overlay = document.body.querySelector<HTMLElement>('[data-panel-connection-drag]')!
     act(() => overlay.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 })))
-    expect(document.body.querySelector('[data-panel-connection-target="browser"]')).not.toBeNull()
+    expect(view.getState().emphasis['connection-drag']).toEqual({ kind: 'dropTarget', nodeIds: ['browser-node'] })
     await act(async () => {
       overlay.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 400, clientY: 300 }))
     })
@@ -131,7 +177,10 @@ describe('PanelRelationHandle', () => {
   })
 
   it('picks an existing panel from a menu on a click', async () => {
-    openDocument([{ id: 'source', type: 'terminal', title: 'Terminal', fields: {} }])
+    openDocument([
+      { id: 'source', type: 'terminal', title: 'Terminal', fields: {} },
+      { id: 'browser', type: 'browser', title: 'Browser', fields: {} },
+    ])
     view = createCanvasView({ workspaceId: 'ws', canvasId: 'c', document: documentStoreFor('ws')!, clientState: clientStateFor('ws'), animate: false })
     const showMenu = vi.fn(async () => null)
     installRelationUiPort({ showMenu })
@@ -146,7 +195,7 @@ describe('PanelRelationHandle', () => {
       document.body.querySelector<HTMLElement>('[data-panel-connection-drag]')!
         .dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 11, clientY: 10 }))
     })
-    expect(showMenu).toHaveBeenCalledWith([{ label: 'No panels available to connect', enabled: false }])
+    expect(showMenu).toHaveBeenCalledWith([{ id: 'connect:browser', label: 'Browser' }], expect.objectContaining({ anchor: expect.any(Object) }))
   })
 
   it('opens a linked surface where the drag stopped, whose link follows the picked type', async () => {

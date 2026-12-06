@@ -5,7 +5,7 @@ vi.mock('@kernel/rpc/client', () => ({ tryRuntimeFor: () => ({ session: { op } }
 vi.mock('../../client/layout/canvas', () => ({ activeCanvasId: () => null, createPanelOnCanvas: vi.fn() }))
 vi.mock('@client/host', () => ({
   createPanel: vi.fn((_ws: string, _type: string, options: { filePath: string }) => `panel:${options.filePath}`),
-  focusedPanelId: () => null,
+  newPanelNear: () => null,
   panelShowingFile: () => null,
   panelTypeOpening: () => 'editor',
   revealPanel: vi.fn(),

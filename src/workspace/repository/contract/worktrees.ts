@@ -64,6 +64,24 @@ interface WorktreeLike {
   isPrimary?: boolean
 }
 
+// Which checkouts count, asked by every list of them. Two answers, because
+// listing and using differ: a checkout Cate is still creating or removing, or
+// one made outside Cate, is shown and its changes can be viewed, but panels
+// are created in and moved to only ready ones.
+
+/** Git lists it, or Cate is still creating it: what the worktree management
+ *  views list and changes can be viewed in. Orphaned metadata is not live. */
+export function isLiveWorktree(worktree: { isOrphan?: boolean }): boolean {
+  return !worktree.isOrphan
+}
+
+/** A live checkout with ready metadata, or the primary while it has none:
+ *  where panels are created and which they move between. Works on metadata
+ *  records and joined worktrees alike. */
+export function isReadyWorktree(worktree: { isOrphan?: boolean; isPrimary?: boolean; status?: WorktreeMeta['status'] }): boolean {
+  return isLiveWorktree(worktree) && (worktree.status === 'ready' || (!!worktree.isPrimary && !worktree.status))
+}
+
 /** A panel's `worktreeId` is the record's stable id; a path is never an id. */
 export function resolveWorktree<W extends WorktreeLike>(
   worktreeId: string | undefined,
@@ -83,7 +101,7 @@ export function worktreeForPath<W extends WorktreeLike>(
   let best: W | undefined
   let bestLength = -1
   for (const worktree of worktrees) {
-    if (worktree.isOrphan) continue
+    if (!isLiveWorktree(worktree)) continue
     const root = checkoutPathKey(worktree.path)
     if (key !== root && !key.startsWith(`${root}/`)) continue
     if (root.length > bestLength) {
@@ -99,8 +117,22 @@ export function mainWorktree<W extends WorktreeLike>(worktrees: readonly W[], ro
   return worktrees.find((w) => samePath(w.path, root))
 }
 
+/** The document's metadata records that are ready (`isReadyWorktree`). */
 export function readyWorktrees(worktrees: Readonly<Record<WorktreeId, WorktreeMeta>> | undefined): WorktreeMeta[] {
-  return Object.values(worktrees ?? {}).filter((worktree) => worktree.status === 'ready')
+  return Object.values(worktrees ?? {}).filter(isReadyWorktree)
+}
+
+/** How every client names a checkout: its label, else its branch, else its
+ *  folder's name. */
+export function worktreeLabel(worktree: { label?: string; branch?: string; path: string }): string {
+  return worktree.label || worktree.branch || worktree.path.split(/[\\/]/).filter(Boolean).pop() || worktree.path
+}
+
+/** Checkouts in the order every client lists them: the primary first. */
+export function primaryFirst<W extends WorktreeLike>(worktrees: readonly W[], root: string): Array<W & { isPrimary: boolean }> {
+  const primary = root ? mainWorktree(worktrees, root) : undefined
+  return worktrees.map((worktree) => ({ ...worktree, isPrimary: worktree === primary }))
+    .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
 }
 
 /** A worktree still being created or removed does not count toward parallel work. */
@@ -175,9 +207,9 @@ export function selectedWorktree<W extends WorktreeLike>(
   worktrees: readonly W[],
   selectedId: string | undefined,
 ): W | undefined {
-  return worktrees.find((worktree) => !worktree.isOrphan && worktree.id === selectedId)
-    ?? worktrees.find((worktree) => !worktree.isOrphan && worktree.isPrimary)
-    ?? worktrees.find((worktree) => !worktree.isOrphan)
+  return worktrees.find((worktree) => isLiveWorktree(worktree) && worktree.id === selectedId)
+    ?? worktrees.find((worktree) => isLiveWorktree(worktree) && worktree.isPrimary)
+    ?? worktrees.find(isLiveWorktree)
 }
 
 export function panelsBoundTo(doc: Pick<WorkspaceDocument, 'panels'>, worktreeId: WorktreeId): PanelRecord[] {

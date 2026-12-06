@@ -219,7 +219,7 @@ Passwords captured when an agent submits a login form are saved or updated
 without an approval prompt. Manual submissions still ask before saving or
 updating a password.
 
-Both are off unless the person turns on Browser passwords (on top of Browser
+Both are off unless the person turns on Browser passwords (on top of Allow
 control) in Settings > CLI (`browser-passwords-disabled`). When it is refused
 or there is no saved login, ask the person to sign in; never ask them for a
 password.

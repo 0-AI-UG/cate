@@ -1,17 +1,16 @@
 // What agents add to every panel label, registered into the client's slot by
-// the workspace views: a detected agent's logo and name, the working shimmer
-// and the waiting-for-input attention. Everything else an agent shows is drawn
+// the workspace views: a detected agent's logo and name and the working
+// shimmer. Everything else an agent shows is drawn
 // inside its panel (the terminal's agent overlay).
 
 import { useMemo } from 'react'
-import { agentInfoTitle } from './panelInfo'
+import { agentTitle } from '@services/agents/client'
 import { useAgentInfoByPanel } from './useAgentPanels'
 
-/** Agent status on every panel label: logo, working shimmer, awaiting-input color, title. */
+/** Agent status on every panel label: logo, working shimmer, title. */
 export function useAgentPanelDecorations(workspaceId: string): Record<string, {
   logo: string | null
   logoAlt: string | null
-  attention: boolean
   busy: boolean
   retitle: (title: string) => string
 }> {
@@ -22,9 +21,8 @@ export function useAgentPanelDecorations(workspaceId: string): Record<string, {
       out[panelId] = {
         logo: agent.logo,
         logoAlt: agent.name,
-        attention: agent.status === 'waitingForInput',
-        busy: agent.status === 'running',
-        retitle: (title) => agentInfoTitle(title, agent),
+        busy: agent.phase === 'running',
+        retitle: (title) => agentTitle(title, agent.name),
       }
     }
     return out

@@ -108,10 +108,19 @@ export function isAgentFallbackTitle(title: string): boolean {
   return /^Terminal(?: \d+)?$/.test(title) || AGENTS.some((agent) => agent.displayName === title)
 }
 
+/** The open agent's display name, or null while none is open. */
+export function openAgentName(state: PanelAgentState | undefined): string | null {
+  return openAgentOf(state) ? state?.agentName ?? null : null
+}
+
+/** A record title with the open agent's name in place of a fallback title. */
+export function agentTitle(title: string, agentName: string | null | undefined): string {
+  return agentName && isAgentFallbackTitle(title) ? agentName : title
+}
+
 /** The title to show for a panel: the agent's name while an agent is open
  *  and the record carries only a fallback title. */
 export function agentPanelTitle(title: string, state: PanelAgentState | undefined): string {
-  const open = openAgentOf(state)
-  if (!open || !state?.agentName || !isAgentFallbackTitle(title)) return title
-  return state.agentName
+  return agentTitle(title, openAgentName(state))
 }
+

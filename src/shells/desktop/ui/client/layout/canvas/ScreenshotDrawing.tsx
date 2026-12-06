@@ -1,11 +1,20 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Spinner } from '../../../kernel/interaction'
-import { ArrowCounterClockwise, ChatCircleText, DotsSix, DownloadSimple, PencilSimple, Trash } from '@phosphor-icons/react'
+import { CARD_SURFACE, MEDIA_CALLOUT, MEDIA_CALLOUT_CONTROL, MEDIA_PLACEHOLDER, Spinner, Tooltip, buttonClassName } from '../../../kernel/interaction'
+import { Check, GripHorizontal, MessageSquareText, Pencil, Trash2, Undo2 } from 'lucide-react'
 import type { RecentScreenshot } from './screenshots'
 
 // Pen strokes and speech-bubble comments over a screenshot, composited into a
-// PNG on save. Where it is stored is the caller's (`onSave`).
+// PNG on save. Where it is stored is the caller's (`onSave`). The tools are a
+// quiet segment drawn into the caller's `toolbarHost` (the viewer's title row).
+
+/** A tool or choice in the segment: filled while on, like the action bar's. */
+const toolButton = (on: boolean) =>
+  `flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors disabled:pointer-events-none disabled:opacity-30 ${on ? 'bg-hover-strong text-primary' : 'text-muted hover:bg-hover-strong hover:text-primary'}`
+/** A pen colour: ringed while chosen. */
+const swatch = (chosen: boolean) =>
+  `h-3.5 w-3.5 rounded-full ring-offset-2 ring-offset-[var(--surface-1)] transition-shadow ${chosen ? 'ring-2 ring-[var(--text-primary)]' : 'ring-1 ring-[var(--border-subtle)] hover:ring-[var(--border-strong)]'}`
+const DIVIDER = 'mx-0.5 h-3 w-px shrink-0 bg-surface-5'
 
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
@@ -90,8 +99,8 @@ function drawCallout(context: CanvasRenderingContext2D, callout: Callout, imageH
   context.restore()
 }
 
-export function ScreenshotDrawing({ url, width, height, toolbarHost, onClose, onSave, onSaved }: {
-  id: string; url: string; width: number; height: number; toolbarHost: HTMLElement | null; onClose: () => void
+export function ScreenshotDrawing({ url, width, height, toolbarHost, onSave, onSaved }: {
+  id: string; url: string; width: number; height: number; toolbarHost: HTMLElement | null
   /** Stores the annotated PNG and returns the saved screenshot. */
   onSave: (dataUrl: string) => Promise<RecentScreenshot>
   onSaved: (screenshot: RecentScreenshot, url: string) => void
@@ -152,7 +161,6 @@ export function ScreenshotDrawing({ url, width, height, toolbarHost, onClose, on
       setSaving(false)
     }
   }
-  const buttonClass = 'flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white'
   return <>
     <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} aria-label="Annotate screenshot"
       className="absolute inset-0 h-full w-full touch-none cursor-crosshair rounded-xl"
@@ -193,9 +201,10 @@ export function ScreenshotDrawing({ url, width, height, toolbarHost, onClose, on
         return <g key={callout.id} transform={`rotate(${callout.rotation} ${center.x} ${center.y})`}>
           <foreignObject x={callout.x} y={callout.y} width={callout.width} height={callout.height}
             onClick={event => event.stopPropagation()}>
-          <div className="group relative h-full w-full overflow-hidden rounded-2xl bg-black/30 text-white shadow-xl backdrop-blur-sm">
-            <button type="button" aria-label={`Move comment ${index + 1}`} title="Drag comment"
-              className="absolute left-1.5 top-1/2 z-10 -translate-y-1/2 cursor-grab rounded-full p-1 text-white/65 hover:bg-white/15 hover:text-white active:cursor-grabbing"
+          <div className={`group relative h-full w-full overflow-hidden ${MEDIA_CALLOUT}`}>
+            <Tooltip label="Drag comment">
+            <button type="button" aria-label={`Move comment ${index + 1}`}
+              className={`absolute left-1.5 top-1/2 z-10 -translate-y-1/2 cursor-grab active:cursor-grabbing ${MEDIA_CALLOUT_CONTROL}`}
               onClick={event => event.stopPropagation()}
               onPointerDown={event => {
                 event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId)
@@ -212,9 +221,10 @@ export function ScreenshotDrawing({ url, width, height, toolbarHost, onClose, on
                 } : value))
               }}
               onPointerUp={event => { if (calloutDrag.current?.pointerId === event.pointerId) calloutDrag.current = null }}
-              onPointerCancel={() => { calloutDrag.current = null }}><DotsSix size={15} weight="bold" /></button>
-            <button type="button" aria-label={`Delete comment ${index + 1}`} className="absolute right-1.5 top-1/2 z-10 -translate-y-1/2 rounded-full p-1 text-white/65 opacity-0 transition-opacity hover:bg-white/15 hover:text-white group-hover:opacity-100 group-focus-within:opacity-100"
-              onPointerDown={event => event.stopPropagation()} onClick={() => setCallouts(current => current.filter(value => value.id !== callout.id))}><Trash size={12} /></button>
+              onPointerCancel={() => { calloutDrag.current = null }}><GripHorizontal size={15} strokeWidth={2.5} /></button>
+            </Tooltip>
+            <button type="button" aria-label={`Delete comment ${index + 1}`} className={`absolute right-1.5 top-1/2 z-10 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${MEDIA_CALLOUT_CONTROL}`}
+              onPointerDown={event => event.stopPropagation()} onClick={() => setCallouts(current => current.filter(value => value.id !== callout.id))}><Trash2 size={12} /></button>
             <textarea autoFocus={index === callouts.length - 1} aria-label={`Comment ${index + 1}`} placeholder="Add a comment…" value={callout.text}
               onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
               onChange={event => {
@@ -223,7 +233,7 @@ export function ScreenshotDrawing({ url, width, height, toolbarHost, onClose, on
                   ...value, ...(value.manuallySized ? {} : sizeCallout(text, width, height)), text,
                 } : value))
               }}
-              className="h-full w-full resize-none overflow-auto bg-transparent py-2.5 pl-9 pr-8 font-semibold leading-tight text-white outline-none placeholder:text-white/55"
+              className={`h-full w-full resize-none overflow-auto bg-transparent py-2.5 pl-9 pr-8 font-semibold leading-tight outline-none ${MEDIA_PLACEHOLDER}`}
               style={{ fontSize: calloutFontSize(height) }} />
           </div>
           </foreignObject>
@@ -284,31 +294,37 @@ export function ScreenshotDrawing({ url, width, height, toolbarHost, onClose, on
       })}
     </svg>
     {toolbarHost && createPortal(
-    <div role="toolbar" aria-label="Screenshot drawing tools" className="titlebar-no-drag flex max-w-[calc(100vw-160px)] flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/10 bg-neutral-800/90 px-3 py-2 shadow-xl backdrop-blur-md"
+    <div role="toolbar" aria-label="Screenshot drawing tools" className="titlebar-no-drag relative flex items-center gap-0.5 rounded-xl bg-surface-1 p-1 bar-outline"
       onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-      <button type="button" aria-label="Draw with pen" title="Pen" aria-pressed={tool === 'pen'} onClick={() => setTool('pen')}
-        className={`flex h-9 w-9 items-center justify-center rounded-full ${tool === 'pen' ? 'bg-white text-neutral-900' : 'bg-white/10 text-white/70 hover:bg-white/20 hover:text-white'}`}><PencilSimple size={17} /></button>
-      <button type="button" aria-label="Add comment" title="Comment" aria-pressed={tool === 'comment'} onClick={() => setTool('comment')}
-        className={`flex h-9 w-9 items-center justify-center rounded-full ${tool === 'comment' ? 'bg-white text-neutral-900' : 'bg-white/10 text-white/70 hover:bg-white/20 hover:text-white'}`}><ChatCircleText size={17} /></button>
-      <div className="flex items-center gap-2" aria-label="Pen colors">
+      <Tooltip label="Pen">
+        <button type="button" aria-label="Draw with pen" aria-pressed={tool === 'pen'} onClick={() => setTool('pen')}
+          className={toolButton(tool === 'pen')}><Pencil size={15} /></button>
+      </Tooltip>
+      <Tooltip label="Comment">
+        <button type="button" aria-label="Add comment" aria-pressed={tool === 'comment'} onClick={() => setTool('comment')}
+          className={toolButton(tool === 'comment')}><MessageSquareText size={15} /></button>
+      </Tooltip>
+      <span className={DIVIDER} />
+      <div className="flex items-center gap-2 px-1.5" aria-label="Pen colors">
         {['#ff453a', '#ffcc00', '#30d158', '#0a84ff', '#ffffff'].map(value => <button key={value} type="button"
           aria-label={`Pen color ${value}`} aria-pressed={color === value} onClick={() => setColor(value)}
-          className={`h-5 w-5 rounded-full border border-white/20 transition-shadow ${color === value ? 'ring-2 ring-white ring-offset-2 ring-offset-neutral-800' : 'hover:ring-2 hover:ring-white/40'}`}
+          className={swatch(color === value)}
           style={{ backgroundColor: value }} />)}
       </div>
-      <span className="mx-1 h-5 w-px bg-white/10" />
+      <span className={DIVIDER} />
       <div className="flex items-center gap-0.5" aria-label="Pen thickness">
         {[2, 4, 8].map(value => <button key={value} type="button" aria-label={`Pen thickness ${value}`} aria-pressed={brush === value}
-          className={`flex h-8 w-8 items-center justify-center rounded-full ${brush === value ? 'bg-white/15' : 'hover:bg-white/10'}`}
-          onClick={() => setBrush(value)}><span className="rounded-full bg-white" style={{ width: value + 2, height: value + 2 }} /></button>)}
+          className={toolButton(brush === value)}
+          onClick={() => setBrush(value)}><span className="rounded-full bg-current" style={{ width: value + 2, height: value + 2 }} /></button>)}
       </div>
-      <button type="button" aria-label="Undo drawing" title="Undo last stroke" className={buttonClass} disabled={!strokes.length || saving}
-        onClick={() => setStrokes(current => current.slice(0, -1))}><ArrowCounterClockwise size={17} /></button>
-      <span className="h-5 w-px bg-white/10" />
-      <button type="button" className={buttonClass} disabled={saving} onClick={onClose}>Cancel</button>
-      <button type="button" className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold text-neutral-900 transition-colors hover:bg-white/90 disabled:opacity-35"
-        disabled={(!strokes.length && !callouts.some(callout => callout.text.trim())) || saving} onClick={() => { void save() }}>{saving ? <Spinner size={15} /> : <DownloadSimple size={15} />}{saving ? 'Saving' : 'Save'}</button>
-      {message && <span role="status" className="absolute left-1/2 top-full mt-2 w-max max-w-[80vw] -translate-x-1/2 rounded-lg bg-neutral-800 px-3 py-2 text-sm text-white">{message}</span>}
+      <span className={DIVIDER} />
+      <Tooltip label="Undo last stroke">
+        <button type="button" aria-label="Undo drawing" className={toolButton(false)} disabled={!strokes.length || saving}
+          onClick={() => setStrokes(current => current.slice(0, -1))}><Undo2 size={15} /></button>
+      </Tooltip>
+      <button type="button" className={`ml-0.5 rounded-lg ${buttonClassName('primary', 'sm')}`}
+        disabled={(!strokes.length && !callouts.some(callout => callout.text.trim())) || saving} onClick={() => { void save() }}>{saving ? <Spinner size={12} /> : <Check size={13} />}{saving ? 'Saving' : 'Save'}</button>
+      {message && <span role="status" className={`absolute left-1/2 top-full z-10 mt-2 w-max max-w-[60vw] -translate-x-1/2 px-3 py-2 text-[12.5px] text-primary ${CARD_SURFACE}`}>{message}</span>}
     </div>, toolbarHost)}
   </>
 }

@@ -68,7 +68,7 @@ async function cli(argv: string[], env: Record<string, string | undefined>) {
 
 describe('cate CLI over the local socket', () => {
   it('calls the router as the caller its token names', async () => {
-    const { socketPath, tokens } = await startRuntime({ cliEnabled: true, cliTerminalReadEnabled: true })
+    const { socketPath, tokens } = await startRuntime({ cliEnabled: true })
     const { token } = tokens.issue({ kind: 'cli', panelId: 'term-123456789' })
     const env = { CATE_SOCKET: socketPath, CATE_TOKEN: token }
 
@@ -80,11 +80,11 @@ describe('cate CLI over the local socket', () => {
   })
 
   it('reports permission denials as API errors', async () => {
-    const { socketPath, tokens } = await startRuntime({ cliEnabled: true })
+    const { socketPath, tokens } = await startRuntime({ cliEnabled: false })
     const { token } = tokens.issue({ kind: 'cli' })
     const result = await cli(['terminal', 'read', '--panel', 'term-1'], { CATE_SOCKET: socketPath, CATE_TOKEN: token })
     expect(result.code).toBe(1)
-    expect(result.err[0]).toMatch(/^cate: cate\.terminal\.read: terminal-read-disabled/)
+    expect(result.err[0]).toMatch(/^cate: cate\.terminal\.read: cli-disabled/)
   })
 
   it('refuses an unknown token at hello', async () => {

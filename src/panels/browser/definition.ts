@@ -4,7 +4,7 @@ import { channel } from '@kernel/rpc/contract'
 import { storedShortcut } from '@kernel/interaction/contract'
 import { definePanel, type PanelCreateOptions } from '@panels/framework/contract'
 import type { JsonObject } from '@workspace/document/contract'
-import { BROWSER_SURFACE_FEATURES, browserApi } from '@services/browser/contract'
+import { BROWSER_KEYS, BROWSER_SURFACE_FEATURES, browserApi } from '@services/browser/contract'
 import type { BrowserOp, BrowserSnapshot } from './contract'
 
 /** A browser on `url`; the start page when omitted. */
@@ -31,13 +31,13 @@ export default definePanel({
   fields: (options: BrowserCreateOptions): JsonObject => (options.url ? { url: options.url } : {}),
   channel: channel<BrowserSnapshot, Partial<BrowserSnapshot>, BrowserOp>(),
   api: browserApi,
-  // Cmd+R reloads; Cmd+=/- zoom the page, not the canvas.
+  // Cmd+R reloads; Cmd+=/-/0 zoom the page, not the canvas.
   claimsShortcuts: ['renamePanel', 'zoomIn', 'zoomOut', 'zoomReset'],
   commands: [
-    { id: 'reload', title: 'Browser: Reload', keyHint: '⌘R', menu: true, op: { kind: 'history', action: 'reload' } },
-    { id: 'reloadHard', title: 'Browser: Force Reload', keyHint: '⇧⌘R', menu: true, op: { kind: 'history', action: 'reloadHard' } },
-    { id: 'back', title: 'Browser: Back', keyHint: '⌘[', menu: true, op: { kind: 'history', action: 'back' } },
-    { id: 'forward', title: 'Browser: Forward', keyHint: '⌘]', menu: true, op: { kind: 'history', action: 'forward' } },
+    { id: 'reload', title: 'Browser: Reload', keyHint: BROWSER_KEYS.reload, menu: true, op: { kind: 'history', action: 'reload' } },
+    { id: 'reloadHard', title: 'Browser: Force Reload', keyHint: BROWSER_KEYS.reloadHard, menu: true, op: { kind: 'history', action: 'reloadHard' } },
+    { id: 'back', title: 'Browser: Back', keyHint: BROWSER_KEYS.back, menu: true, op: { kind: 'history', action: 'back' } },
+    { id: 'forward', title: 'Browser: Forward', keyHint: BROWSER_KEYS.forward, menu: true, op: { kind: 'history', action: 'forward' } },
   ],
   describe: (record) => (typeof record.fields.url === 'string' ? record.fields.url : undefined),
   relation: {

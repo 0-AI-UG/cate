@@ -1,24 +1,15 @@
 import { defineSettings, setting } from '@kernel/settings/contract/define'
 
-// The master switch plus the permission matrix (surface x read/control); the
-// method to cell mapping lives with the API specs.
+// The CLI switches: on, control on top of it, and the opt-ins methods
+// declare with their API specs.
 export const cateApiSettings = defineSettings({
   scope: 'workspace',
   keys: {
     cliEnabled: setting(true),
     cliSkillInstallEnabled: setting(true),
-    cliBrowserReadEnabled: setting(true),
-    cliBrowserControlEnabled: setting(true),
+    /** `control` methods: acting on panels, terminals, editors, browsers and agents. */
+    cliControlEnabled: setting(true),
     /** Agents using and saving browser passwords (`cate browser login / signup`) is a separate opt-in. */
     cliBrowserPasswordsEnabled: setting(false),
-    cliTerminalReadEnabled: setting(true),
-    /** Sending keystrokes to a live shell is a separate opt-in. */
-    cliTerminalInputEnabled: setting(false),
-    cliPanelReadEnabled: setting(true),
-    cliPanelControlEnabled: setting(true),
-    cliEditorReadEnabled: setting(true),
-    cliEditorControlEnabled: setting(true),
-    cliAgentReadEnabled: setting(true),
-    cliAgentControlEnabled: setting(true),
   },
 })

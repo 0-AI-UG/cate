@@ -1,10 +1,10 @@
 // Opening workspace files and terminals from file views, the palette and
 // drops: a panel already showing the file is revealed, else a new one opens
-// next to the focused panel (or on the active canvas).
+// beside the focused leaf (`newPanelNear`), or on the active canvas.
 
 import type { PanelPlacementOptions } from '@panels/framework/contract'
 import { tryRuntimeFor } from '@kernel/rpc/client'
-import { createPanel, createPanelFrom, focusedPanelId, openLink, panelShowingFile, panelTypeOpening, revealPanel } from '@client/host'
+import { createPanel, createPanelFrom, newPanelNear, openLink, panelShowingFile, panelTypeOpening, revealPanel } from '@client/host'
 import { activeCanvasId, createPanelOnCanvas } from '../../client/layout/canvas'
 import type { FileLineLocation } from '@workspace/files/contract'
 import type { FileViewsHost } from '../../workspace/files'
@@ -22,7 +22,7 @@ export function openFile(workspaceId: string, path: string, placement: PanelPlac
   const { canvas, ...rest } = placement
   const canvasId = canvas ? activeCanvasId(workspaceId) : null
   if (canvasId) return createPanelOnCanvas(workspaceId, canvasId, type, { filePath: path })
-  return createPanel(workspaceId, type, { near: focusedPanelId(workspaceId) ?? undefined, ...rest, filePath: path })
+  return createPanel(workspaceId, type, { near: newPanelNear(workspaceId), ...rest, filePath: path })
 }
 
 /** Opens dropped files; a dropped search match (`location`) opens at its line. */
@@ -50,7 +50,7 @@ export function openTerminal(workspaceId: string, cwd: string, fromPanelId?: str
   const type = panelTypeOpening('directory')
   if (!type) return
   if (fromPanelId) void createPanelFrom(workspaceId, fromPanelId, type, { cwd })
-  else createPanel(workspaceId, type, { cwd, near: focusedPanelId(workspaceId) ?? undefined })
+  else createPanel(workspaceId, type, { cwd, near: newPanelNear(workspaceId) })
 }
 
 export const fileViewsHost: FileViewsHost = {

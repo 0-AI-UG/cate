@@ -1,17 +1,15 @@
 // Moving between workspaces: selecting one opens its connection (and asks for
 // trust the first time), closing one leaves it (asking first when that stops
-// running work) and drops it from the list. Revealing and closing
-// panels are client/host's; this module plugs workspace selection and window
+// running work) and drops it from the list. Revealing, renaming, moving and
+// closing panels are client/host's; this module plugs workspace selection and window
 // raising into its reveal hooks.
 
 import { closeWarning, openTrusted, reconcileWindow } from '@client/workspaces'
-import { documentStoreFor } from '@client/document'
-import { focusedPanelId, installRevealHooks, openLink, panelTypeOpening, closePanels as closeHostPanels, revealPanel as revealHostPanel } from '@client/host'
-import { MAIN_WINDOW, renamePanelChange, type PanelId } from '@workspace/document/contract'
+import { installRevealHooks, newPanelNear, openLink, panelTypeOpening, revealPanel as revealHostPanel } from '@client/host'
+import { MAIN_WINDOW, type PanelId } from '@workspace/document/contract'
 import { isLoopbackUrl } from '@runtime/tunnel/contract'
 import { isPairingLink } from '@runtime/pairing/contract'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { openWindowAt } from '../client/layout/windows'
 import { showMessage } from '../kernel/interaction'
 import { clientApp, tryClientApp } from './app'
 import { desktopPort } from './desktop'
@@ -151,29 +149,6 @@ export function revealPanel(workspaceId: string, panelId: PanelId): Promise<bool
   return revealHostPanel(workspaceId, panelId, { retry: true })
 }
 
-/** Closes panels after their close guards. */
-export function closePanels(workspaceId: string, panelIds: PanelId[]): Promise<boolean> {
-  return closeHostPanels(workspaceId, panelIds)
-}
-
-export function renamePanel(workspaceId: string, panelId: PanelId, title: string): boolean {
-  const store = documentStoreFor(workspaceId)
-  if (!store) return false
-  return store.propose(renamePanelChange(panelId, title)).ok
-}
-
-/** Moves a panel into a new detached window (a placement op every client
- *  sees; a client without `windows` shows it as a stack). Its position is
- *  this device's. */
-export function detachPanel(workspaceId: string, panelId: PanelId): boolean {
-  const store = documentStoreFor(workspaceId)
-  if (!store) return false
-  const id = () => globalThis.crypto.randomUUID()
-  const windowId = id()
-  openWindowAt(workspaceId, windowId, { origin: { x: 120, y: 120 }, size: { width: 900, height: 640 } })
-  return store.propose({ kind: 'placePanel', id: panelId, at: { to: 'window', windowId, stackId: id() } }).ok
-}
-
 /** Files open where a panel type opens them; without one the palette lists
  *  no files. */
 export function canOpenFiles(): boolean {
@@ -185,7 +160,7 @@ export async function openWorkspaceFile(workspaceId: string, path: string): Prom
   openFile(workspaceId, path)
 }
 
-/** A URL opened with the app: a `cate://pair` link fills in "Join with a
+/** A URL opened with the app: a pairing link fills in "Join with a
  *  Code" (joining stays the person's click); a web URL opens in the shown
  *  workspace, placed from its focused panel, else outside the app. */
 export function openUrl(url: string): void {
@@ -195,7 +170,7 @@ export function openUrl(url: string): void {
   }
   const workspaceId = useUIStore.getState().selectedWorkspaceId
   if (/^https?:/i.test(url) && workspaceId) {
-    void openLink(workspaceId, { kind: 'url', url }, { from: focusedPanelId(workspaceId) ?? undefined })
+    void openLink(workspaceId, { kind: 'url', url }, { from: newPanelNear(workspaceId) })
     return
   }
   // A loopback URL means a runtime's machine: without a workspace to open it

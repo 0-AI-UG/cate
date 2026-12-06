@@ -2,23 +2,8 @@
 // workspace/document's runtime side. `cate.panel.focus` is gone: focus is
 // client state.
 
-import { bool, defineCateApi, defineCliArea, num, obj, opt, panel, path, str } from '@kernel/api/contract'
+import { bool, defineCateApi, num, obj, opt, panel, path, str } from '@kernel/api/contract'
 import { PANEL_TYPES } from './schema'
-
-/** The CLI permission area of these methods. */
-export const panelCliArea = defineCliArea({
-  label: 'Panels',
-  read: {
-    key: 'cliPanelReadEnabled',
-    code: 'panel-read-disabled',
-    detail: '`cate panel list / current / set / clear`: enumerate the open panels, including each browser panel\'s url, and pick the caller\'s own target panel.',
-  },
-  control: {
-    key: 'cliPanelControlEnabled',
-    code: 'panel-control-disabled',
-    detail: '`cate panel create / close / title`: add, close and rename panels.',
-  },
-})
 
 export const panelApi = defineCateApi(
   'panel',
@@ -70,7 +55,7 @@ export const panelApi = defineCateApi(
       cli: { command: ['panel', 'clear'] },
     },
   },
-  { area: panelCliArea, summary: 'List, create, select, rename and close panels' },
+  { summary: 'List, create, select, rename and close panels' },
 )
 
 export const canvasApi = defineCateApi(
@@ -90,5 +75,4 @@ export const canvasApi = defineCateApi(
       cli: { command: ['panel', 'create'] },
     },
   },
-  { area: panelCliArea },
 )

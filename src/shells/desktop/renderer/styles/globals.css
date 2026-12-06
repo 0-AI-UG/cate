@@ -45,16 +45,15 @@
   --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
 
   --surface-0: #141414;
-  --surface-1: #101010;
-  --surface-2: #1b1b1b;
-  --surface-3: #222222;
-  --surface-4: #292929;
-  --surface-5: #303030;
-  --surface-6: #373737;
-  --titlebar-bg: #101010;
-  --canvas-bg: #0b0b0b;
-  --canvas-bg-alt: #0c0c0c;
-  --canvas-backdrop-scrim: rgba(0, 0, 0, 0.35);
+  --surface-1: #171717;
+  --surface-2: #202020;
+  --surface-3: #272727;
+  --surface-4: #2e2e2e;
+  --surface-5: #363636;
+  --surface-6: #3e3e3e;
+  --titlebar-bg: #171717;
+  --canvas-bg: #121212;
+  --canvas-bg-alt: #131313;
   --grid-dot: rgba(255, 255, 255, 0.07);
   --grid-line: rgba(255, 255, 255, 0.03);
   --border-subtle: rgba(255, 255, 255, 0.09);
@@ -63,16 +62,16 @@
      standard displays; overridden to 0.5px on hi-DPI (see the @media rule below)
      so panels get the same true 1-device-pixel line as the utility borders. */
   --hairline: 1px;
-  --border-focus: #a9b8cf;
+  --border-focus: #b0b8c4;
   --text-primary: #ececec;
   --text-secondary: #b0b0b0;
   --text-muted: #858585;
   --text-inverse: #101010;
-  --focus-blue: #a9b8cf;
+  --focus-blue: #b0b8c4;
   --activity-green: #5cae72;
   --activity-orange: #cc8a4a;
   --shadow-node: rgba(0, 0, 0, 0.55);
-  --shadow-node-focused: rgba(169, 184, 207, 0.30);
+  --shadow-node-focused: rgba(176, 184, 196, 0.30);
   --node-bg-active: #141414;
   --node-dim-overlay: rgba(0, 0, 0, 0.22);
   --scrollbar-thumb: rgba(255, 255, 255, 0.14);
@@ -82,17 +81,30 @@
   --git-added: #5cae72;
   --git-modified: #c9a24b;
   --git-deleted: #d16a6a;
-  --git-untracked: #a9b8cf;
+  --git-untracked: #b0b8c4;
   --git-renamed: #a884c0;
   /* Minimap panel rects — muted variants tinted toward the active theme.
      :root follows Graphite for any un-themed render. */
   --panel-terminal: #5c9e7e;
-  --panel-browser: #8a9bb8;
+  --panel-browser: #8f9bb0;
   --panel-editor: #b0834a;
-  --panel-canvas: #a9b8cf;
+  --panel-canvas: #b0b8c4;
   /* Agent accent — RGB channels for Tailwind alpha modifier support. */
-  --agent-rgb: 169 184 207;
-  --agent-light-rgb: 205 214 228;
+  --agent-rgb: 176 184 196;
+  --agent-light-rgb: 214 220 230;
+}
+
+/* Interaction states, derived from the theme tokens above. applyTheme() writes
+   those inline on <html> (the :root element), so these resolve against the
+   active theme and every theme gets them without keys of its own. */
+:root {
+  /* Drag and drop: where a drop would land (outline, fill, label). */
+  --drop-outline: color-mix(in srgb, var(--focus-blue) 70%, transparent);
+  --drop-fill: color-mix(in srgb, var(--focus-blue) 12%, transparent);
+  --drop-label: var(--focus-blue);
+  /* The selected or keyboard-active row of a list, tree or menu. Hover rows
+     use --surface-hover (`bg-hover`). */
+  --row-selected: color-mix(in srgb, var(--text-primary) 7%, transparent);
 }
 
 /* Semantic utility classes. Declared directly (not via Tailwind colors) so
@@ -156,6 +168,15 @@
   .active\:bg-hover-strong:active { background-color: var(--surface-hover-strong); }
   .group:hover .group-hover\:bg-hover { background-color: var(--surface-hover); }
 
+  /* Selected rows (see --row-selected). */
+  .bg-row-selected { background-color: var(--row-selected); }
+  .hover\:bg-row-selected:hover { background-color: var(--row-selected); }
+
+  /* A drop target drawn as a class: an inset outline and a fill. */
+  .drop-target { background-color: var(--drop-fill); box-shadow: inset 0 0 0 1px var(--drop-outline); }
+  /* An insertion line between rows. */
+  .bg-drop-line { background-color: var(--drop-outline); }
+
   /* Semantic status colors. Agent error/warning UI maps onto the theme's
      palette (the canonical red/orange) instead of fixed Tailwind shades, so it
      tracks the active theme — including light themes. */
@@ -163,6 +184,17 @@
   .text-warning { color: var(--activity-orange); }
   .hover\:text-danger:hover { color: var(--git-deleted); }
   .bg-danger { background-color: var(--git-deleted); }
+  .hover\:bg-danger:hover { background-color: var(--git-deleted); }
+  .text-success { color: var(--git-added); }
+  .bg-success { background-color: var(--git-added); }
+  /* A status that is neither good nor bad (stopped, idle). */
+  .bg-idle { background-color: var(--text-muted); }
+  /* Git file states, one class per state (the file tree, the git views). */
+  .text-git-added { color: var(--git-added); }
+  .text-git-modified { color: var(--git-modified); }
+  .text-git-deleted { color: var(--git-deleted); }
+  .text-git-renamed { color: var(--git-renamed); }
+  .text-git-untracked { color: var(--git-untracked); }
   .bg-warning { background-color: var(--activity-orange); }
   .bg-danger-tint { background-color: color-mix(in srgb, var(--git-deleted) 14%, transparent); }
   .bg-warning-tint { background-color: color-mix(in srgb, var(--activity-orange) 14%, transparent); }
@@ -279,7 +311,7 @@
 /* Canvas headers stay transparent while sharing the height of
    other dock headers. The canvas owns its full viewport beneath the overlay. */
 .dock-tab-bar-floating.drop-active {
-  background-color: color-mix(in srgb, var(--focus-blue, #4a9eff) 14%, transparent);
+  background-color: var(--drop-fill);
 }
 
 /* Hairline borders on hi-DPI: render the 1px border utilities as a true
@@ -327,12 +359,6 @@
 @keyframes onboarding-card-in {
   from { opacity: 0; transform: translateY(6px) scale(0.98); }
   to   { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .skill-fill {
-    animation: none;
-  }
 }
 
 /* Spawn flyout (the agents over the new-terminal button): the column springs
@@ -403,24 +429,6 @@
 }
 
 
-/* Skill install progress — an indeterminate left-to-right fill on an agent pill
-   while a skill downloads/installs. The pill sets position:relative;overflow:hidden
-   and renders <span class="skill-fill"> behind its label. Fills, fades, repeats
-   (the fade avoids a hard snap back to empty on loop). */
-@keyframes skill-fill {
-  0%   { transform: scaleX(0);   opacity: .9; }
-  70%  { transform: scaleX(1);   opacity: .9; }
-  100% { transform: scaleX(1);   opacity: 0;  }
-}
-.skill-fill {
-  position: absolute;
-  inset: 0;
-  transform-origin: left center;
-  background: var(--accent, #5b8cff);
-  animation: skill-fill 1.15s ease-in-out infinite;
-  pointer-events: none;
-}
-
 /* Shared modal entrance — a soft backdrop fade plus a card that rises and
    settles. Used by the <Modal> primitive (ui/Modal.tsx) so every dialog opens
    the same way. */
@@ -444,12 +452,12 @@
    mixes with the text's normal color so it works on tinted titles too. */
 @keyframes cate-shimmer-band {
   0%   { transform: translateX(-80%); animation-timing-function: ease-in-out; }
-  45%  { transform: translateX(80%); }
+  65%  { transform: translateX(80%); }
   100% { transform: translateX(80%); }
 }
 @keyframes cate-shimmer-copy {
   0%   { transform: translateX(80%); animation-timing-function: ease-in-out; }
-  45%  { transform: translateX(-80%); }
+  65%  { transform: translateX(-80%); }
   100% { transform: translateX(-80%); }
 }
 .cate-shimmer {
@@ -463,17 +471,17 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 25%, #000 50%, transparent 75%);
-  mask-image: linear-gradient(90deg, transparent 25%, #000 50%, transparent 75%);
-  animation: cate-shimmer-band 2.6s infinite;
+  -webkit-mask-image: linear-gradient(90deg, transparent 15%, #000 50%, transparent 85%);
+  mask-image: linear-gradient(90deg, transparent 15%, #000 50%, transparent 85%);
+  animation: cate-shimmer-band 2s infinite;
 }
 .cate-shimmer-copy {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: color-mix(in srgb, currentColor 50%, var(--shimmer-highlight));
-  animation: cate-shimmer-copy 2.6s infinite;
+  color: color-mix(in srgb, currentColor 15%, var(--shimmer-highlight));
+  animation: cate-shimmer-copy 2s infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .cate-shimmer-band { display: none; }
@@ -601,9 +609,13 @@
 }
 
 
-/* Menu and list-dialog rows that opt in with data-menu-item show their digit
-   (set by useMenuNumbers) as a quiet key chip at the row's end. */
-[data-menu-item][data-key]::after {
+/* Menu and list-dialog rows show their digit (data-key, set by
+   useListNavigation) as a quiet key chip at the row's end. Every row of a
+   numbered list (data-menu-item) keeps the chip's room, digit or not, so
+   the row's own keys stay put while scrolling renumbers the rows. A menu
+   (data-menu-keys) shows the digits only while it has focus: its keys work
+   only then. */
+[data-menu-item]::after {
   content: attr(data-key);
   margin-left: auto;
   flex-shrink: 0;
@@ -619,4 +631,9 @@
   line-height: 1;
   color: var(--text-muted);
   background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+[data-menu-item]:not([data-key])::after,
+[data-menu-keys]:not(:focus-within) [data-menu-item]::after {
+  content: '0';
+  visibility: hidden;
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { createDocument, type PanelRecord, type WorktreeMeta } from '@workspace/document/contract'
 import {
   inheritWorktree,
+  isLiveWorktree,
+  isReadyWorktree,
   panelCheckout,
   parallelWorktrees,
   joinWorktrees,
@@ -169,5 +171,20 @@ describe('joinWorktrees', () => {
       ['wt-new', false, false, 'creating'],
     ])
     expect(joined[1].label).toBe('F')
+  })
+
+  it('lists live checkouts, and uses only ready ones or the primary without metadata', () => {
+    const joined = joinWorktrees('/repo', [
+      meta('wt-f', '/repo/.cate/worktrees/f'),
+      meta('wt-gone', '/repo/.cate/worktrees/gone'),
+      meta('wt-new', '/repo/.cate/worktrees/new', { status: 'creating' }),
+    ], [
+      { path: '/repo', branch: 'main', isBare: false, isCurrent: true },
+      { path: '/repo/.cate/worktrees/f', branch: 'f', isBare: false, isCurrent: false },
+      { path: '/elsewhere', branch: 'x', isBare: false, isCurrent: false },
+    ])
+    expect(joined.filter(isLiveWorktree).map((w) => w.id)).toEqual(['/repo', 'wt-f', '/elsewhere', 'wt-new'])
+    expect(joined.filter(isReadyWorktree).map((w) => w.id)).toEqual(['/repo', 'wt-f'])
+    expect([meta('a', '/a'), meta('b', '/b', { status: 'removing' })].filter(isReadyWorktree).map((w) => w.id)).toEqual(['a'])
   })
 })

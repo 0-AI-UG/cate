@@ -1,7 +1,8 @@
 // The iOS shell (architecture 15): native SwiftUI over the client core, which
 // runs headless in a hidden web view (CoreHost). One stack: the workspaces,
-// then a workspace's places (its dock and canvases) and its panels. A `cate://pair` link, from a
-// QR code scanned with the Camera app, opens the join sheet and joins; a
+// then a workspace's places (its dock and canvases) and its panels. A pairing link (the QR
+// code's universal link scanned with the Camera app, or `cate://pair` from its web page)
+// opens the join sheet and joins; a
 // notification opens its workspace and the agent it is about.
 
 import SwiftUI

@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; overflow: hidden; background: #1e1e1e; }
+  #viewport { position: fixed; left: 0; top: 0; width: 1400px; height: 820px; overflow: hidden; }
+  #world { position: absolute; left: 0; top: 0; width: 1400px; height: 820px; transform-origin: 700px 410px; }
+  .ring { position: absolute; background: #ff00ff; }
+  .content { position: absolute; background: #1e1e1e; overflow: hidden; }
+  .content img { display: block; width: 100%; height: 100%; }
+  .content webview { display: inline-flex; width: 100%; height: 100%; }
+  #menu { position: fixed; left: 300px; top: 200px; width: 220px; height: 160px; background: #ff8800; z-index: 10; display: none; }
+</style>
+</head>
+<body>
+<div id="viewport"><div id="world"></div></div>
+<div id="menu"></div>
+<script src="host.js"></script>
+</body>
+</html>

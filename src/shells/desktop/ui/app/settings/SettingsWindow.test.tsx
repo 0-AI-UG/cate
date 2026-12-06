@@ -7,7 +7,7 @@ import { createClientSettingsStore } from '@kernel/settings/client'
 import { installClientSettings, useClientSetting, setClientSetting } from '../../kernel/settings'
 import { SettingsWindow } from './SettingsWindow'
 import { registerSettingsPage, resolveSectionId, settingsPages, visiblePages, type SettingsPage } from './registry'
-import { SidebarPage } from './pages/clientPages'
+import { NotificationsPage } from './pages/clientPages'
 import { clientSettingsTable } from '../../../settings'
 
 let host: HTMLDivElement
@@ -133,11 +133,11 @@ describe('client settings hooks and pages', () => {
     const store = createClientSettingsStore(device, clientSettingsTable)
     await store.load()
     installClientSettings(store)
-    act(() => root.render(<SidebarPage />))
+    act(() => root.render(<NotificationsPage />))
     const toggles = [...host.querySelectorAll('[role="switch"]')] as HTMLButtonElement[]
     expect(toggles[0].getAttribute('aria-checked')).toBe('true')
     act(() => { toggles[0].click() })
-    expect(store.get('showSkillsInWorkspaceOverview')).toBe(false)
+    expect(store.get('notificationsEnabled')).toBe(false)
     expect(host.querySelectorAll('[role="switch"]')[0].getAttribute('aria-checked')).toBe('false')
   })
 

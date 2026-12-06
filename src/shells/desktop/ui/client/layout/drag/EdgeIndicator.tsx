@@ -4,8 +4,7 @@
 import React from 'react'
 import type { SplitSide } from '@workspace/document/contract'
 
-const STRIP = 'rgba(74, 158, 255, 0.15)'
-const LINE = '2px solid rgba(74, 158, 255, 0.6)'
+const LINE = '2px solid var(--drop-outline)'
 
 export function EdgeDropIndicator({ edge }: { edge: SplitSide }) {
   const style: React.CSSProperties = {
@@ -13,7 +12,7 @@ export function EdgeDropIndicator({ edge }: { edge: SplitSide }) {
     zIndex: 9999,
     pointerEvents: 'none',
     transition: 'all 150ms ease',
-    backgroundColor: STRIP,
+    backgroundColor: 'var(--drop-fill)',
   }
   switch (edge) {
     case 'left':

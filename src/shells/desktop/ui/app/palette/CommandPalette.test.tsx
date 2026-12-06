@@ -84,6 +84,44 @@ describe('CommandPalette', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
+  it('numbers the results while the list has focus; typing goes to the search, whose arrows hand focus back', () => {
+    const runs: string[] = []
+    stops.push(registerActions(
+      { 'test.one': { title: 'Zebra one' }, 'test.two': { title: 'Zebra two' } },
+      { 'test.one': { run: () => { runs.push('one') } }, 'test.two': { run: () => { runs.push('two') } } },
+    ))
+    act(() => root.render(<CommandPalette />))
+    const input = document.body.querySelector('input') as HTMLInputElement
+    const list = document.body.querySelector('[role="listbox"]') as HTMLElement
+    expect(document.activeElement).toBe(list)
+    // A key typed on the list moves focus to the search.
+    key(list as HTMLInputElement, 'z')
+    expect(document.activeElement).toBe(input)
+    type(input, 'zebra')
+    // In the search the digits are typed: no chips.
+    expect(document.body.querySelector('[data-key]')).toBeNull()
+    expect(document.body.textContent).not.toContain('Pick')
+    key(input, 'ArrowUp')
+    expect(document.activeElement).toBe(list)
+    expect(document.body.textContent).toContain('1–2Pick')
+    expect([...document.body.querySelectorAll('[data-key]')].map((row) => row.getAttribute('data-key'))).toEqual(['1', '2'])
+    key(list as HTMLInputElement, 'Enter')
+    expect(runs).toEqual(['two'])
+  })
+
+  it('picks a result by its digit', () => {
+    const runs: string[] = []
+    stops.push(registerActions(
+      { 'test.one': { title: 'Zebra one' }, 'test.two': { title: 'Zebra two' } },
+      { 'test.one': { run: () => { runs.push('one') } }, 'test.two': { run: () => { runs.push('two') } } },
+    ))
+    act(() => root.render(<CommandPalette />))
+    type(document.body.querySelector('input') as HTMLInputElement, 'zebra')
+    act(() => (document.body.querySelector('[role="listbox"]') as HTMLElement).focus())
+    key(document.body.querySelector('[role="listbox"]') as HTMLInputElement, '1')
+    expect(runs).toEqual(['one'])
+  })
+
   it('closes on Escape', () => {
     act(() => root.render(<CommandPalette />))
     key(document.body.querySelector('input') as HTMLInputElement, 'Escape')

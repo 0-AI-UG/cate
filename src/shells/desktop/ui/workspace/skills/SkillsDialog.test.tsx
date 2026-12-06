@@ -101,10 +101,9 @@ it('installs through the agent menu and updates installed copies per target', as
   expect(fake.skills.install).toHaveBeenCalledWith({ entry: expect.objectContaining({ id: 'Example skill' }), targetId: 'codex' })
 
   const agents = buttons().find((b) => b.textContent?.startsWith('Agents'))!
-  vi.spyOn(agents, 'getBoundingClientRect').mockReturnValue({ bottom: 10, left: 10 } as DOMRect)
   await act(async () => agents.click())
   const codex = buttons().find((b) => b.textContent === 'Codex')!
-  expect(codex.title).toBe('Uninstall skill')
+  expect(codex.getAttribute('aria-checked')).toBe('true')
   await act(async () => codex.click())
   expect(fake.skills.uninstall).toHaveBeenCalledWith({ skillId: 'Example skill', targetId: 'codex' })
 })
@@ -113,7 +112,6 @@ it('shows an install failure', async () => {
   fake.skills.install.mockRejectedValue(new Error('disk full'))
   await act(async () => root.render(<SkillsDialog workspaceId="ws" onClose={() => {}} />))
   const install = buttons().find((b) => b.textContent?.startsWith('Install'))!
-  vi.spyOn(install, 'getBoundingClientRect').mockReturnValue({ bottom: 10, left: 10 } as DOMRect)
   await act(async () => install.click())
   await act(async () => buttons().find((b) => b.textContent === 'Claude Code')!.click())
   expect(document.body.textContent).toContain('disk full')

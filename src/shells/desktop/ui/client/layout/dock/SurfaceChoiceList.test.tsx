@@ -17,7 +17,7 @@ it('picks a type when its key is pressed', () => {
   try {
     act(() => root.render(<SurfaceChoiceList choices={[{ type: 'terminal', label: 'Terminal', icon: 'terminal' }, { type: 'browser', label: 'Browser', icon: 'globe' }]} onPick={onPick} />))
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', cancelable: true })) })
-    expect(onPick).toHaveBeenCalledWith('browser')
+    expect(onPick).toHaveBeenCalledWith('browser', expect.any(Object))
   } finally {
     rects.mockRestore()
     act(() => root.unmount())

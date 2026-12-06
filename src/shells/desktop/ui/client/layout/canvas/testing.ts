@@ -48,6 +48,7 @@ export function openTestDocument(workspaceId: string, doc: WorkspaceDocument): (
  *  settings, for tests. */
 export function testRelationHost(options: {
   definitions?: RelationPanelKind[]
+  placeholder?: RelationPanelKind
   /** Defaults to the definitions that can live on a canvas. */
   createPanel?: RelationUiHost['createPanel']
   enabled?: boolean
@@ -61,6 +62,7 @@ export function testRelationHost(options: {
     subscribeDocuments: subscribeDocumentStores,
     relationsEnabled: () => ({ get: () => enabled, subscribe }),
     definitions: () => options.definitions ?? [],
+    placeholder: () => options.placeholder,
     createPanel: options.createPanel ?? (() => null),
   }
   installRelationUiHost(host)

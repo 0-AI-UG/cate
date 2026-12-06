@@ -1,15 +1,16 @@
 // "What are you working on?" form for starting a new parallel branch, used by
 // the canvas worktree menu. Presentational: it owns the name input and the
-// base-branch / PR picker and reports the choice through onSubmit /
-// onCheckoutPr; useParallelWork does the work.
+// base-branch / PR picker (a `MenuList` with a search field, so it has every
+// list's keys, expanding inside the menu) and reports the choice through
+// onSubmit / onCheckoutPr; useParallelWork does the work.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { errorMessage } from '@kernel/interaction'
-import { Spinner, Tooltip } from '../../kernel/interaction'
+import { MenuList, Spinner, Tooltip, type MenuEntry } from '../../kernel/interaction'
 import type { PrSummary } from '@workspace/repository/contract'
-import { GitBranch, Check, X, GitPullRequest, RefreshCw } from 'lucide-react'
-import { ChevronRight as CaretRight, ChevronDown as CaretDown } from 'lucide-react'
+import { GitBranch, Check, X, GitPullRequest, RefreshCw, Search } from 'lucide-react'
+import { ChevronDown as CaretDown } from 'lucide-react'
 
 export type PrListItem = PrSummary
 
@@ -21,17 +22,6 @@ export const CreateWorktreeForm: React.FC<{
   workspaceId: string
   /** The repository whose branches and pull requests the picker lists. */
   rootPath: string
-  /** Which way the floating base-branch / PR picker opens. Defaults to 'down'
-   *  (sidebar). Ignored when `inlinePicker` is set. */
-  pickerPlacement?: 'up' | 'down'
-  /** When true the picker expands inline — growing the dialog height with a
-   *  smooth transition — instead of floating in an absolute dropdown. Used by
-   *  the canvas drop-up, where a floating layer would spill out of the menu. */
-  inlinePicker?: boolean
-  /** When true the input + picker drop their solid card surfaces and blend into
-   *  the surrounding panel (used inside the translucent canvas drop-up, where
-   *  nested cards look heavy). */
-  flat?: boolean
 }> = ({
   onSubmit,
   onCheckoutPr,
@@ -39,9 +29,6 @@ export const CreateWorktreeForm: React.FC<{
   defaultBaseBranch,
   workspaceId,
   rootPath,
-  pickerPlacement = 'down',
-  inlinePicker = false,
-  flat = false,
 }) => {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -51,9 +38,7 @@ export const CreateWorktreeForm: React.FC<{
   const [prs, setPrs] = useState<PrListItem[]>([])
   const [selectedPr, setSelectedPr] = useState<PrListItem | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [localExpanded, setLocalExpanded] = useState(true)
   const [remoteExpanded, setRemoteExpanded] = useState(false)
-  const [prsExpanded, setPrsExpanded] = useState(true)
   const [filter, setFilter] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [optionsLoading, setOptionsLoading] = useState(true)
@@ -61,7 +46,6 @@ export const CreateWorktreeForm: React.FC<{
   const busyRef = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const filterRef = useRef<HTMLInputElement>(null)
-  const pickerRef = useRef<HTMLDivElement>(null)
   const runtime = useRuntime(workspaceId)
 
   useEffect(() => { inputRef.current?.focus() }, [])
@@ -107,18 +91,6 @@ export const CreateWorktreeForm: React.FC<{
     }
   }, [loadOptions, refreshing, runtime, rootPath])
 
-  useEffect(() => {
-    if (!pickerOpen) return
-    filterRef.current?.focus()
-    const handler = (e: MouseEvent) => {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
-        setPickerOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [pickerOpen])
-
   const displayBase = baseRef || defaultBaseBranch || 'HEAD'
 
   const { localBranches, remoteBranches } = useMemo(() => {
@@ -139,6 +111,32 @@ export const CreateWorktreeForm: React.FC<{
   }, [prs, filter])
 
   const canSubmit = selectedPr ? true : !!name.trim()
+
+  // The picker's rows: local branches, remote ones (behind a row until asked
+  // for or searched), then pull requests. The current pick is checked.
+  const currentBase = baseRef || defaultBaseBranch
+  const heading = (key: string, text: string): MenuEntry => ({ type: 'custom', key, node: <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted select-none">{text}</div> })
+  const branchRow = (b: { name: string }): MenuEntry => ({ id: `branch:${b.name}`, label: b.name, checked: !selectedPr && b.name === currentBase })
+  const showRemote = remoteExpanded || !!filter
+  const pickerEntries: MenuEntry[] = !runtime || optionsLoading || optionsError ? [] : [
+    ...(localBranches.length > 0 ? [heading('local', 'Local'), ...localBranches.map(branchRow)] : []),
+    ...(remoteBranches.length > 0 ? [
+      heading('remote', 'Remote'),
+      ...(showRemote ? remoteBranches.map(branchRow) : [{ id: 'show-remote', label: `Show ${remoteBranches.length} remote branches` }]),
+    ] : []),
+    ...(filteredPrs.length > 0 ? [heading('prs', 'Pull requests'), ...filteredPrs.map((p): MenuEntry => ({
+      id: `pr:${p.number}`,
+      label: `#${p.number} ${p.title}${p.isFork ? ` · ${p.author}` : ''}`,
+      icon: <GitPullRequest size={11} className="flex-shrink-0 opacity-50" />,
+      checked: selectedPr?.number === p.number,
+    }))] : []),
+  ]
+  const pickOption = (id: string) => {
+    if (id === 'show-remote') { setRemoteExpanded(true); return }
+    if (id.startsWith('branch:')) { setBaseRef(id.slice('branch:'.length)); setSelectedPr(null) }
+    else if (id.startsWith('pr:')) setSelectedPr(prs.find((p) => `pr:${p.number}` === id) ?? null)
+    setPickerOpen(false)
+  }
 
   const submit = useCallback(async () => {
     if (busyRef.current || !canSubmit) return
@@ -163,17 +161,15 @@ export const CreateWorktreeForm: React.FC<{
     <div className="px-1.5">
       <div
         data-input-frame
-        className={`flex items-center gap-1 ${flat ? 'h-7 rounded-md' : 'h-8 rounded-[10px]'} px-1 border border-transparent text-secondary transition-colors ${
-          flat ? 'bg-white/[0.05] focus-within:bg-white/[0.08]' : 'bg-surface-3 focus-within:bg-surface-4'
-        }`}
+        className="flex items-center gap-1 h-7 rounded-md px-1 border border-transparent text-secondary transition-colors bg-white/[0.05] focus-within:bg-white/[0.08]"
       >
         {selectedPr ? (
-          <GitPullRequest size={flat ? 12 : 14} className="flex-shrink-0 opacity-60 ml-1" />
+          <GitPullRequest size={12} className="flex-shrink-0 opacity-60 ml-1" />
         ) : (
-          <GitBranch size={flat ? 12 : 14} className="flex-shrink-0 opacity-60 ml-1" />
+          <GitBranch size={12} className="flex-shrink-0 opacity-60 ml-1" />
         )}
         {selectedPr ? (
-          <div className={`flex-1 min-w-0 flex items-center gap-1.5 ${flat ? 'text-[12px]' : 'text-[14px]'} text-primary`}>
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 text-[12px] text-primary">
             <span className="text-muted tabular-nums flex-shrink-0">#{selectedPr.number}</span>
             <span className="truncate">{selectedPr.title}</span>
           </div>
@@ -188,31 +184,32 @@ export const CreateWorktreeForm: React.FC<{
             }}
             placeholder="What are you working on?"
             disabled={busy}
-            className={`flex-1 min-w-0 ${flat ? 'text-[12px]' : 'text-[14px]'} bg-transparent outline-none text-primary placeholder:text-muted`}
+            className="flex-1 min-w-0 text-[12px] bg-transparent outline-none text-primary placeholder:text-muted"
           />
         )}
         <Tooltip label={selectedPr ? 'Check out pull request' : 'Start'}>
           <button
             onClick={submit}
             disabled={!canSubmit || busy}
-            className={`flex-shrink-0 ${flat ? 'w-5 h-5' : 'w-6 h-6'} flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-hover disabled:opacity-30 disabled:hover:bg-transparent transition-colors`}
+            className="flex-shrink-0 w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-hover disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
             aria-label={selectedPr ? 'Check out pull request' : 'Start'}
           >
-            {busy ? <Spinner size={flat ? 12 : 14} /> : <Check size={flat ? 12 : 14} />}
+            {busy ? <Spinner size={12} /> : <Check size={12} />}
           </button>
         </Tooltip>
         <Tooltip label="Cancel">
           <button
             onClick={onCancel}
-            className={`flex-shrink-0 ${flat ? 'w-5 h-5' : 'w-6 h-6'} flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-hover transition-colors`}
+            className="flex-shrink-0 w-5 h-5 flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-hover transition-colors"
             aria-label="Cancel"
           >
-            <X size={flat ? 12 : 14} />
+            <X size={12} />
           </button>
         </Tooltip>
       </div>
-      <div className="relative px-2 pt-1.5 pb-1" ref={pickerRef}>
+      <div className="px-2 pt-1.5 pb-1">
         <button
+          aria-expanded={pickerOpen}
           onClick={() => { setPickerOpen((v) => !v); setFilter('') }}
           className="flex items-center gap-0.5 text-[11px] text-muted hover:text-secondary transition-colors"
         >
@@ -222,154 +219,54 @@ export const CreateWorktreeForm: React.FC<{
           </span>
           <CaretDown size={10} className="flex-shrink-0 opacity-60" />
         </button>
-        {(() => {
-          const panel = (
-            <div
-              className={
-                flat
-                  ? 'flex flex-col border-t border-subtle'
-                  : 'rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)] flex flex-col overflow-hidden'
-              }
-              style={
-                flat
-                  ? undefined
-                  : {
-                      background: 'color-mix(in srgb, var(--surface-2) 85%, transparent)',
-                      backdropFilter: 'blur(24px) saturate(1.5)',
-                      WebkitBackdropFilter: 'blur(24px) saturate(1.5)',
-                    }
-              }
-            >
-              <div className="flex items-center gap-1 px-2 py-1 border-b border-subtle">
-                <input
-                  ref={filterRef}
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setPickerOpen(false)
-                  }}
-                  placeholder="Filter branches & PRs…"
-                  className="w-full text-[12px] bg-transparent outline-none text-primary placeholder:text-muted"
+        {/* Expands inside the menu (a floating layer would spill out of it),
+            growing its height with the grid 0fr→1fr transition. */}
+        <div className="grid transition-[grid-template-rows] duration-200 ease-out" style={{ gridTemplateRows: pickerOpen ? '1fr' : '0fr' }}>
+          <div className="min-h-0 overflow-hidden">
+            {pickerOpen && (
+              <div className="mt-1 flex flex-col border-t border-subtle" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setPickerOpen(false) } }}>
+                <MenuList
+                  role="listbox"
+                  label="Base branch or pull request"
+                  typeInto={filterRef}
+                  entries={pickerEntries}
+                  onPick={pickOption}
+                  rowsClassName="overflow-y-auto max-h-[220px] p-1"
+                  header={<div className="flex items-center gap-1.5 px-2 py-1 border-b border-subtle text-muted">
+                    <Search size={12} className="flex-shrink-0" />
+                    <input
+                      ref={filterRef}
+                      data-list-field=""
+                      aria-label="Filter branches and pull requests"
+                      value={filter}
+                      onChange={(e) => setFilter(e.target.value)}
+                      placeholder="Filter branches & PRs…"
+                      className="w-full text-[12px] bg-transparent outline-none text-primary placeholder:text-muted"
+                    />
+                    <Tooltip label="Refresh branches and pull requests">
+                      <button
+                        onClick={() => void refreshOptions()}
+                        disabled={refreshing}
+                        className="flex-shrink-0 p-0.5 rounded-lg text-muted hover:text-primary hover:bg-hover disabled:opacity-40"
+                        aria-label="Refresh branches and pull requests"
+                      >
+                        {refreshing ? <Spinner size={12} /> : <RefreshCw size={12} />}
+                      </button>
+                    </Tooltip>
+                  </div>}
+                  empty={!runtime || optionsLoading
+                    ? <div className="flex justify-center py-6"><Spinner size={16} label="Loading branches and pull requests" /></div>
+                    : optionsError
+                      ? <p role="alert" className="px-3 py-4 text-xs text-muted">{optionsError}</p>
+                      : <div className="px-2 py-2 text-[11px] text-muted text-center">No matches</div>}
                 />
-                <Tooltip label="Refresh branches and pull requests">
-                  <button
-                    onClick={() => void refreshOptions()}
-                    disabled={refreshing}
-                    className="flex-shrink-0 p-0.5 rounded-lg text-muted hover:text-primary hover:bg-hover disabled:opacity-40"
-                    aria-label="Refresh branches and pull requests"
-                  >
-                    {refreshing ? <Spinner size={12} /> : <RefreshCw size={12} />}
-                  </button>
-                </Tooltip>
               </div>
-              <div className="overflow-y-auto max-h-[220px]">
-                {!runtime || optionsLoading ? <div className="flex justify-center py-6"><Spinner size={16} label="Loading branches and pull requests" /></div> : optionsError ? <p role="alert" className="px-3 py-4 text-xs text-muted">{optionsError}</p> : <>
-
-                {localBranches.length > 0 && (
-                  <div>
-                    <button
-                      onClick={() => setLocalExpanded((v) => !v)}
-                      className="w-full flex items-center gap-1 px-2 pt-1.5 pb-0.5 text-[11px] text-muted select-none hover:text-secondary transition-colors"
-                    >
-                      <CaretRight size={8} className={`flex-shrink-0 ${localExpanded ? 'rotate-90' : ''}`} />
-                      Local
-                      <span className="text-muted/60 normal-case tracking-normal">({localBranches.length})</span>
-                    </button>
-                    {localExpanded && localBranches.map((b) => (
-                      <button
-                        key={b.name}
-                        onClick={() => { setBaseRef(b.name); setSelectedPr(null); setPickerOpen(false) }}
-                        className={`block w-[calc(100%-8px)] mx-1 text-left px-2 py-1 text-[12px] truncate rounded-lg hover:bg-hover transition-colors ${
-                          b.name === (baseRef || defaultBaseBranch) ? 'text-primary bg-hover' : 'text-secondary'
-                        }`}
-                      >
-                        {b.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {remoteBranches.length > 0 && (
-                  <div>
-                    <button
-                      onClick={() => setRemoteExpanded((v) => !v)}
-                      className={`w-full flex items-center gap-1 px-2 pt-1.5 pb-0.5 text-[11px] text-muted select-none hover:text-secondary transition-colors ${localBranches.length > 0 ? 'border-t border-subtle mt-1' : ''}`}
-                    >
-                      <CaretRight size={8} className={`flex-shrink-0 ${remoteExpanded ? 'rotate-90' : ''}`} />
-                      Remote
-                      <span className="text-muted/60 normal-case tracking-normal">({remoteBranches.length})</span>
-                    </button>
-                    {remoteExpanded && remoteBranches.map((b) => (
-                      <button
-                        key={b.name}
-                        onClick={() => { setBaseRef(b.name); setSelectedPr(null); setPickerOpen(false) }}
-                        className={`block w-[calc(100%-8px)] mx-1 text-left px-2 py-1 text-[12px] truncate rounded-lg hover:bg-hover transition-colors opacity-70 ${
-                          b.name === (baseRef || defaultBaseBranch) ? 'text-primary bg-hover' : 'text-secondary'
-                        }`}
-                      >
-                        {b.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {filteredPrs.length > 0 && (
-                  <div>
-                    <button
-                      onClick={() => setPrsExpanded((v) => !v)}
-                      className={`w-full flex items-center gap-1 px-2 pt-1.5 pb-0.5 text-[11px] text-muted select-none hover:text-secondary transition-colors ${localBranches.length > 0 || remoteBranches.length > 0 ? 'border-t border-subtle mt-1' : ''}`}
-                    >
-                      <CaretRight size={8} className={`flex-shrink-0 ${prsExpanded ? 'rotate-90' : ''}`} />
-                      Pull requests
-                      <span className="text-muted/60 normal-case tracking-normal">({filteredPrs.length})</span>
-                    </button>
-                    {prsExpanded && filteredPrs.map((p) => (
-                      <button
-                        key={p.number}
-                        onClick={() => { setSelectedPr(p); setPickerOpen(false) }}
-                        title={p.isFork ? `${p.headRefName} — fork by ${p.author}` : p.headRefName}
-                        className={`flex w-[calc(100%-8px)] mx-1 items-center gap-1.5 px-2 py-1 text-[12px] rounded-lg hover:bg-hover transition-colors ${
-                          selectedPr?.number === p.number ? 'bg-hover' : ''
-                        }`}
-                      >
-                        <GitPullRequest size={11} className="flex-shrink-0 opacity-50" />
-                        <span className="text-muted tabular-nums flex-shrink-0">#{p.number}</span>
-                        <span className="truncate flex-1 text-left text-secondary">{p.title}</span>
-                        {p.isFork && (
-                          <span className="flex-shrink-0 text-[9px] text-muted truncate max-w-[80px]">{p.author}</span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {localBranches.length === 0 && remoteBranches.length === 0 && filteredPrs.length === 0 && (
-                  <div className="px-2 py-2 text-[11px] text-muted text-center">No matches</div>
-                )}
-                </>}
-              </div>
-            </div>
-          )
-          // Inline (drop-up): expand within the dialog, animating height via the
-          // grid 0fr→1fr trick so the panel grows smoothly. Floating (sidebar):
-          // an absolute layer that opens up or down.
-          return inlinePicker ? (
-            <div
-              className="grid transition-[grid-template-rows] duration-200 ease-out"
-              style={{ gridTemplateRows: pickerOpen ? '1fr' : '0fr' }}
-            >
-              <div className="min-h-0 overflow-hidden">
-                <div className="pt-1">{panel}</div>
-              </div>
-            </div>
-          ) : pickerOpen ? (
-            <div
-              className={`absolute left-0 right-0 z-50 mx-1 ${pickerPlacement === 'up' ? 'bottom-full mb-0.5' : 'top-full mt-0.5'}`}
-            >
-              {panel}
-            </div>
-          ) : null
-        })()}
+            )}
+          </div>
+        </div>
       </div>
       {error && (
-        <div className="px-2 pb-1 text-[11px] text-red-400/80">{error}</div>
+        <div className="px-2 pb-1 text-[11px] text-danger">{error}</div>
       )}
     </div>
   )

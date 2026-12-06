@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { PresenceReport } from '@workspace/document/contract'
 import { createClientStateStore } from './clientState'
-import { reportPresence, setClientAttentive } from './presence'
+import { setClientAttentive } from './attention'
+import { reportPresence } from './presence'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 

@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { popoverLayer } from './dialogLayers'
+import { popoverLayer, useEscapeLayer } from './dialogLayers'
 
 type DismissEvent = 'mousedown' | 'click'
 
@@ -40,6 +40,9 @@ export function useDismissableLayer({
   const triggerRefsRef = useRef(triggerRefs)
   triggerRefsRef.current = triggerRefs
 
+  // Escape closes the topmost layer first (this popover over its dialog).
+  useEscapeLayer(() => dismissRef.current(), open && closeOnEscape)
+
   useEffect(() => {
     if (!open) return
     const onOutside = (event: MouseEvent): void => {
@@ -58,16 +61,9 @@ export function useDismissableLayer({
       if (triggerRefsRef.current.some((ref) => ref.current?.contains(target))) return
       dismissRef.current()
     }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (closeOnEscape && event.key === 'Escape') dismissRef.current()
-    }
     document.addEventListener(outsideEvent, onOutside)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener(outsideEvent, onOutside)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [closeOnEscape, contentRef, open, outsideEvent])
+    return () => document.removeEventListener(outsideEvent, onOutside)
+  }, [contentRef, open, outsideEvent])
 }
 
 export const POPOVER_SURFACE =
@@ -196,21 +192,4 @@ export function PopoverSurface({
       {children}
     </FloatingLayer>
   )
-}
-
-/** Open-state scaffold used by composer controls anchored to a button. */
-export function useNodePopover(
-  triggerRef: RefObject<HTMLButtonElement | null>,
-  layout: (rect: DOMRect, scale: number) => { left: number; gap: number; height?: number },
-) {
-  const [open, setOpen] = useState(false)
-  const popoverRef = useRef<HTMLDivElement>(null)
-  const { pos, portalTarget } = useViewportPopoverPosition(triggerRef, open, layout, popoverRef)
-  useDismissableLayer({
-    open,
-    contentRef: popoverRef,
-    triggerRefs: [triggerRef],
-    onDismiss: () => setOpen(false),
-  })
-  return { open, setOpen, popoverRef, pos, portalTarget }
 }

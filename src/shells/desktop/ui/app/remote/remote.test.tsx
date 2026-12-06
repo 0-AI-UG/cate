@@ -101,13 +101,13 @@ it('adds a machine once it answers, then opens the picked folder as a workspace'
   expect(document.body.querySelector('[role="listbox"][aria-label="Folders"]')).not.toBeNull()
   expect(setup.listDir).toHaveBeenCalledWith(box, '/home/u')
 
-  // A double click opens a folder; a click selects one for Open.
-  await act(async () => button('app').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+  // A folder row goes into the folder; the first row opens the folder shown.
+  await act(async () => option('app').click())
   expect(setup.listDir).toHaveBeenLastCalledWith(box, '/home/u/app')
   expect([...document.body.querySelectorAll('nav[aria-label="Folder"] button')].map((b) => b.textContent)).toEqual(['/', 'home', 'u', 'app'])
-  await act(async () => button('site').click())
-  expect((document.body.querySelector('input[aria-label="Folder path"]') as HTMLInputElement).value).toBe('/home/u/app/site')
-  await act(async () => button('Open').click())
+  await act(async () => option('site').click())
+  expect(option('Open this folder').textContent).toContain('/home/u/app/site')
+  await act(async () => option('Open this folder').click())
 
   expect(workspaces.addMachine).toHaveBeenCalledWith(box, '/home/u/app/site')
   expect(store.get('sshMachines')[0].lastPath).toBe('/home/u/app/site')
@@ -135,7 +135,7 @@ it('shows why a machine cannot be set up and retries', async () => {
   expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('refused the login')
   await act(async () => button('Try again').click())
   expect(setup.ensureRuntime).toHaveBeenCalledTimes(2)
-  expect(button('Open')).toBeTruthy()
+  expect(option('Open this folder')).toBeTruthy()
 })
 
 it('falls back to the home folder when the last one is gone, and opens a typed path', async () => {
@@ -146,10 +146,14 @@ it('falls back to the home folder when the last one is gone, and opens a typed p
 
   await act(async () => root.render(<Picker />))
   await act(async () => option('u@box').click())
+  expect(option('Open this folder').textContent).toContain('/home/u')
+  await act(async () => option('Go to a path…').click())
   const path = document.body.querySelector('input[aria-label="Folder path"]') as HTMLInputElement
   expect(path.value).toBe('/home/u')
   await act(async () => type(path, '/srv/site'))
-  await act(async () => button('Open').click())
+  await act(async () => path.form!.requestSubmit())
+  expect(option('Open this folder').textContent).toContain('/srv/site')
+  await act(async () => option('Open this folder').click())
   expect(workspaces.addMachine).toHaveBeenCalledWith(ssh({ destination: 'u@box' }), '/srv/site')
 })
 
@@ -242,11 +246,11 @@ it('the Open dialog steps aside for a machine\'s folders and comes back when the
   await act(async () => root.render(<><OpenWorkspaceDialog /><MachineFolderHost /></>))
   await act(async () => option('Ubuntu').click())
   expect(option('Ubuntu')).toBeUndefined()
-  await act(async () => button('Cancel').click())
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   expect(option('Ubuntu')).toBeTruthy()
   // Opening a folder there closes both.
   await act(async () => option('Ubuntu').click())
-  await act(async () => button('Open').click())
+  await act(async () => option('Open this folder').click())
   expect(useUIStore.getState().openDialogOpen).toBe(false)
   expect(document.body.querySelector('[role="dialog"]')).toBeNull()
 })
@@ -258,7 +262,7 @@ it('closing the dialog stops what still runs on the machine', async () => {
   installClientApp({ runtimeUpdates: noRuntimeUpdates, workspaces: fakeWorkspaces(), connections: {} as ClientApp['connections'], version: '2.0.5', machines: setup })
   await act(async () => root.render(<Picker />))
   await act(async () => option('u@box').click())
-  await act(async () => button('Cancel').click())
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   expect(setup.cancel).toHaveBeenCalledWith(ssh({ destination: 'u@box' }))
 })
 

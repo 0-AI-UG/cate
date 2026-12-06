@@ -11,4 +11,4 @@ export {
   type MachineRunner,
   type MachineRunResult,
 } from './machine'
-export { startAskpass, type AskpassServer, type SshPrompting } from './askpass'
+export { askpassPrompting, startAskpass, type AskpassPaths, type AskpassServer, type SshPrompting } from './askpass'

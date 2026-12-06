@@ -264,7 +264,7 @@ struct SettingsView: View {
     @Environment(CoreHost.self) private var core
     let workspaceId: String
     @State private var closing: String?
-    @State private var confirmingStop = false
+    @State private var stopWarning: WorkspaceWarning?
 
     var body: some View {
         let workspace = core.workspace(workspaceId)
@@ -292,18 +292,24 @@ struct SettingsView: View {
                 Section {
                     Button("Close Workspace", systemImage: "xmark.circle") { closing = workspaceId }
                     if workspace.connection.kind == .connected {
-                        Button("Stop Workspace", systemImage: "stop.circle", role: .destructive) { confirmingStop = true }
+                        Button("Stop Workspace", systemImage: "stop.circle", role: .destructive) {
+                            Task { stopWarning = await core.stopWarning(workspaceId) }
+                        }
                     }
                 }
             }
         }
         .navigationTitle("Settings")
         .closeDialog($closing)
-        .alert("Stop this workspace?", isPresented: $confirmingStop) {
+        .alert(
+            stopWarning?.message ?? "",
+            isPresented: Binding(get: { stopWarning != nil }, set: { if !$0 { stopWarning = nil } }),
+            presenting: stopWarning
+        ) { _ in
             Button("Stop", role: .destructive) { Task { await core.stop(workspaceId) } }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Its terminals and agents end for everyone. Only its own computer can start it again.")
+        } message: { warning in
+            Text(warning.detail)
         }
     }
 }

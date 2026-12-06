@@ -7,11 +7,13 @@ import type { Page } from 'playwright'
 import { call, describeShared, doc, propose, seedShared, snapshot, terminalText, type SharedClient } from '../fixtures/shared-workspace'
 import type { CanvasE2EHooks } from '../../src/shells/desktop/ui/app/e2e/e2eHarness'
 
-/** Drags `nodeId`'s right connection handle `dx` px to the right and drops it on empty canvas. */
+/** Drags `nodeId`'s connection port from its right edge `dx` px to the right and drops it on empty canvas. */
 async function dragHandleToEmpty(page: Page, nodeId: string, dx: number): Promise<void> {
-  // The focused node has a connect grip in its tab bar.
+  // The focused node shows its port beside the edge the pointer is near.
   await page.locator(`[data-node-id="${nodeId}"] [data-tab-panel-id]`).first().click()
-  const handle = page.locator(`[data-node-id="${nodeId}"] [data-panel-connection-handle]`)
+  const node = (await page.locator(`[data-node-id="${nodeId}"]`).boundingBox())!
+  await page.mouse.move(node.x + node.width + 14, node.y + node.height / 2, { steps: 4 })
+  const handle = page.locator(`[data-panel-connection-handles-for="${nodeId}"] [data-panel-connection-handle][data-visible]`)
   await expect(handle).toBeVisible({ timeout: 10_000 })
   const box = (await handle.boundingBox())!
   const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 }

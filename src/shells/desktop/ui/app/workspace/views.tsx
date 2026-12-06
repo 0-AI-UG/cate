@@ -8,8 +8,8 @@ import { tryRuntimeFor } from '@kernel/rpc/client'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
 import type { AgentId } from '@services/agents/contract'
-import { registerPanelDecorations } from '../../client/host'
-import { registerTabAccessory, registerTabBarStatus } from '../../client/layout/dock'
+import { pasteIntoPanel, registerPanelDecorations } from '../../client/host'
+import { registerTabAccessory } from '../../client/layout/dock'
 import {
   CanvasToolbarButton,
   canvasViewFor,
@@ -35,10 +35,10 @@ import {
   type RepositoryTab,
 } from '../../workspace/repository'
 import { openPullRequest, pullRequestNotOpenMessage, type ReviewRequest } from '@workspace/repository/client'
-import { PanelRelationHandle, installRelationUiPort } from '../../workspace/relations'
-import { pasteIntoTerminal } from '../../panels/terminal'
+import { installRelationUiPort } from '../../workspace/relations'
 import type { PanelRecord } from '@workspace/document/contract'
 import { OverlayHeader, OverlayModal } from '../chrome/chrome'
+import { openTextPreview } from './textPreview'
 import { registerOverlay, type OverlayViewProps } from '../overlays'
 import { useUIStore } from '../state/uiStore'
 
@@ -99,9 +99,6 @@ function UsageOverlay({ workspaceId, onClose }: OverlayViewProps) {
 // --- Panel chrome and canvas toolbar -------------------------------------------------
 
 const WorktreeSwitch = ({ record, compact }: { workspaceId: string; record: PanelRecord; compact: boolean }) => <WorktreeTabSwitch panel={record} compact={compact} />
-const RelationGrip = ({ workspaceId, record, compact }: { workspaceId: string; record: PanelRecord; compact: boolean }) => (
-  <PanelRelationHandle workspaceId={workspaceId} sourcePanelId={record.id} compact={compact} />
-)
 
 /** Opens a toolbar item's menu from its shortcut by clicking its trigger. */
 function useShortcutTrigger(action: CanvasToolbarAction, canvasPanelId: string) {
@@ -153,12 +150,11 @@ function AgentTerminalFlyout({ workspaceId, canvasId, side, onClose, onShown }: 
 /** Registers the workspace views once per window; returns the undo. */
 export function registerWorkspaceViews(): () => void {
   installRelationUiPort({
-    showMenu: async (items) => (await clientUi().showContextMenu?.(items.map((item) => (item.type === 'separator' ? { type: 'separator' } : { id: item.id, label: item.label, enabled: item.enabled })))) ?? null,
+    showMenu: (items, options) => clientUi().showContextMenu(items, options),
     useContextTransport: useAgentContextTransport,
     previewContext: agentContextPreview,
-    pasteReference: pasteIntoTerminal,
-    // Lazy: the preview writes a Yjs buffer, and yjs stays out of the startup bundle.
-    openTextPreview: async (request) => (await import('./textPreview')).openTextPreview(request),
+    pasteReference: pasteIntoPanel,
+    openTextPreview,
   })
   const stops = [
     registerOverlay('skills', SkillsOverlay),
@@ -166,7 +162,6 @@ export function registerWorkspaceViews(): () => void {
     registerOverlay('usage', UsageOverlay),
     registerPanelDecorations(useAgentPanelDecorations),
     registerTabAccessory(WorktreeSwitch),
-    registerTabBarStatus(RelationGrip),
     registerCanvasToolbarItem({ id: 'worktrees', group: 'tools', order: 10, Component: WorktreeToolbarItem }),
     registerSpawnFlyout({ panelType: 'terminal', Component: AgentTerminalFlyout }),
   ]

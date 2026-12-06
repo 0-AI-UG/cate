@@ -124,10 +124,9 @@ private struct PanelTitle: ViewModifier {
                             PanelGlyph(icon: mark.panel.icon, logo: mark.agent?.logo)
                                 .foregroundStyle(.primary)
                                 .frame(width: 18, height: 18)
-                            if let agent = mark.agent { AgentStatusMark(status: agent.status, size: 11) }
                             Text(words).font(.headline).lineLimit(1)
-                                .shimmering(mark.agent?.status == "running")
-                                .accessibilityValue(mark.agent?.status == "running" ? "Agent running" : "")
+                                .shimmering(mark.agent?.working == true)
+                                .accessibilityValue(mark.agent?.working == true ? "Agent running" : "")
                         }
                         .accessibilityElement(children: .combine)
                     }

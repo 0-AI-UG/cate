@@ -141,7 +141,7 @@ describe('WorkspaceGate', () => {
     await act(async () => { opened = await openTrusted({ workspaces, connections, store }, 'ws') })
     expect(host.textContent).toContain('Do you trust this workspace?')
     expect(host.textContent).not.toContain('panel')
-    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Trust and open')!.click() })
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Trust and open'))!.click() })
     await expect(opened.trusted).resolves.toBe(true)
     await act(async () => { vi.advanceTimersByTime(300) })
     expect(host.textContent).toContain('panel')

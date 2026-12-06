@@ -1,10 +1,10 @@
 // The signed-in GitHub account's open pull requests (authored and review
 // requested), with search, filters and "Open in Cate".
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, ListFilter, CheckCircle2, CircleX, GitPullRequest, Github, Settings2, ExternalLink, RefreshCw, Search } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
-import { Button, DropdownSelect, IconButton, LoadingState, Spinner, PaletteTextInput, PopoverSurface, useNodePopover } from '../../kernel/interaction'
+import { Button, DropdownSelect, IconButton, LoadingState, MenuButton, Spinner, PaletteTextInput, PopoverButton, buttonClassName } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { PullRequestItem, GitHubLoginState, PullRequestsResult } from '@workspace/repository/contract'
 
@@ -49,6 +49,7 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
   const [repository, setRepository] = useState(initialRepository)
   useEffect(() => setRepository(initialRepository), [initialRepository])
   const [filter, setFilter] = useState('all')
+  const filtersActive = filter !== 'all' || !!repository
   const [sort, setSort] = useState('updated')
   const [login, setLogin] = useState<GitHubLoginState>({ status: 'idle' })
   const load = async (refresh = false) => {
@@ -91,12 +92,11 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center gap-2 pb-4">
           <PaletteTextInput icon={<Search size={14} />} aria-label="Search pull requests" placeholder="Search pull requests, repository, or author" value={query} onChange={(e) => setQuery(e.target.value)} containerClassName="min-w-[180px] flex-1" />
-          <ToolbarPopover label="Sort" icon={<ArrowDownUp size={14} />}>
-            <div className="flex flex-col gap-2 text-xs text-secondary">Sort pull requests
-              <DropdownSelect label="Sort pull requests" value={sort} onChange={setSort} options={SORT_OPTIONS} matchTriggerWidth className={FIELD_SELECT} />
-            </div>
-          </ToolbarPopover>
-          <ToolbarPopover label="Filters" icon={<ListFilter size={14} />} active={filter !== 'all' || !!repository}>
+          <MenuButton label="Sort pull requests" buttonLabel="Sort" align="start" className={buttonClassName()} openClassName="bg-hover"
+            entries={SORT_OPTIONS.map((option) => ({ id: option.value, label: option.label, checked: option.value === sort }))} onPick={setSort}>
+            <ArrowDownUp size={14} />Sort
+          </MenuButton>
+          <PopoverButton label="Filters" className={`${buttonClassName()} ${filtersActive ? 'bg-hover' : ''}`} openClassName="bg-hover" content={<>
             <div className="flex flex-col gap-2 text-xs text-secondary">Show
               <DropdownSelect label="Filter pull requests" value={filter} onChange={setFilter} options={FILTER_OPTIONS} matchTriggerWidth className={FIELD_SELECT} />
             </div>
@@ -104,8 +104,10 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
               <DropdownSelect label="Repository" value={repository} onChange={setRepository} searchable={repositories.length > 8} matchTriggerWidth className={FIELD_SELECT}
                 options={[{ value: '', label: 'All repositories' }, ...repositories.map((repo) => ({ value: repo, label: repo }))]} />
             </div>
-            {(filter !== 'all' || repository) && <Button variant="ghost" size="sm" className="mt-3" onClick={() => { setFilter('all'); setRepository('') }}>Reset filters</Button>}
-          </ToolbarPopover>
+            {filtersActive && <Button variant="ghost" size="sm" className="mt-3" onClick={() => { setFilter('all'); setRepository('') }}>Reset filters</Button>}
+          </>}>
+            <ListFilter size={14} />Filters{filtersActive && <span aria-label="Filters active" className="h-1.5 w-1.5 rounded-full bg-focus-blue" />}
+          </PopoverButton>
           <IconButton label="GitHub settings" size={32} onClick={() => clientUi().openSettings('github')}><Settings2 size={14} /></IconButton>
           <IconButton label="Refresh pull requests" size={32} loading={loading} onClick={() => void load(true)} className="border border-subtle"><RefreshCw size={14} /></IconButton>
         </div>
@@ -139,7 +141,7 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
                   <time dateTime={pr.updatedAt} title={new Date(pr.updatedAt).toLocaleString()} className="ml-1 min-w-[54px] text-right text-muted">{relativeDate(pr.updatedAt)}</time>
                 </span>
                   <Button size="sm" loading={opening === pr.id} disabled={opening !== null} onClick={() => void openInCate(pr)}>{opening === pr.id ? 'Opening' : 'Open in Cate'}</Button>
-                  <IconButton label={`Open pull request #${pr.number} on GitHub`} title="Open pull request on GitHub" onClick={() => clientUi().openExternal(pr.url)}><ExternalLink size={14} /></IconButton>
+                  <IconButton label={`Open pull request #${pr.number} on GitHub`} onClick={() => clientUi().openExternal(pr.url)}><ExternalLink size={14} /></IconButton>
               </div>)}
             </section>
           })}
@@ -154,17 +156,4 @@ export function PullRequestsOverview({ workspaceId, initialRepository = '', onOp
 function relativeDate(value: string): string {
   const days = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 86_400_000))
   return days === 0 ? 'Today' : `${days}d ago`
-}
-
-function ToolbarPopover({ label, icon, active, children }: { label: string; icon: ReactNode; active?: boolean; children: ReactNode }) {
-  const trigger = useRef<HTMLButtonElement>(null)
-  const popover = useNodePopover(trigger, (rect, scale) => ({ left: Math.max(8, Math.min(rect.right - 240 * scale, window.innerWidth - 248 * scale)), gap: 6 }))
-  return <>
-    <Button ref={trigger} aria-expanded={popover.open} aria-haspopup="dialog" onClick={() => popover.setOpen(!popover.open)} className={active ? 'bg-hover' : ''}>
-      {icon}{label}{active && <span aria-label="Filters active" className="h-1.5 w-1.5 rounded-full bg-focus-blue" />}
-    </Button>
-    {popover.open && <PopoverSurface popoverRef={popover.popoverRef} pos={popover.pos} portalTarget={popover.portalTarget} width={240} className="p-3">
-      <div role="dialog" aria-label={label}>{children}</div>
-    </PopoverSurface>}
-  </>
 }

@@ -20,7 +20,7 @@ function ImageViewer({ data, mimeType, fileName }: { data: Uint8Array; mimeType:
     return () => URL.revokeObjectURL(url)
   }, [data, mimeType])
   return (
-    <div className="flex-1 flex items-center justify-center overflow-auto p-4 bg-neutral-900/50">
+    <div className="flex-1 flex items-center justify-center overflow-auto p-4 bg-surface-0">
       <img src={src} alt={fileName} className="max-w-full max-h-full object-contain rounded" draggable={false} />
     </div>
   )
@@ -43,7 +43,7 @@ function DocxViewer({ data }: { data: Uint8Array }) {
   if (error) return <DocumentErrorState message={error} onRetry={() => setReloadKey((k) => k + 1)} />
   if (!html) return <LoadingState label="Converting document" className="flex-1 text-sm" />
   return (
-    <div className="flex-1 overflow-auto p-6 bg-neutral-900/50">
+    <div className="flex-1 overflow-auto p-6 bg-surface-0">
       <div className="prose prose-invert prose-sm max-w-3xl mx-auto" dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   )

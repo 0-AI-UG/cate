@@ -16,7 +16,8 @@ export {
   type Intent,
   type Viewport,
 } from './clientState'
-export { noteClientActivity, reportPresence, setClientAttentive, watchOtherClients, type PresenceLink } from './presence'
+export { isClientAttentive, onClientAttention, setClientAttentive } from './attention'
+export { noteClientActivity, reportPresence, watchOtherClients, type PresenceLink } from './presence'
 export {
   attachDocument,
   attachDocuments,

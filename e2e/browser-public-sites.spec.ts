@@ -46,10 +46,6 @@ async function runCate(panelId: string, ...args: string[]): Promise<string> {
 
 test.beforeEach(async () => {
   ;({ electronApp: app, mainWindow: page } = await launchApp())
-  await page.evaluate(async () => {
-    await window.__cateE2E!.call('settings', 'set', { key: 'cliTerminalInputEnabled', value: true })
-    await window.__cateE2E!.call('settings', 'set', { key: 'cliBrowserControlEnabled', value: true })
-  })
 })
 
 test.afterEach(async () => {

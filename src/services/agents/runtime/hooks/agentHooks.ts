@@ -35,7 +35,7 @@ import { createAgentChangesStore, type AgentChangeTerminal, type StoredAgentChan
 import { AGENT_SESSION_STORES, createAgentTitleTracker } from '../sessions'
 import type { AgentSessionStores } from '../sessions/types'
 import { APPROVAL_CONFIG_READERS, type ApprovalConfigReader } from './approvalConfig'
-import { readCodexHookTrust } from './hookTrust'
+import { HOOK_TRUST_READERS, type HookTrustReader } from './hookTrust'
 import {
   AGENTS,
   AGENT_APPROVAL_DETECTION,
@@ -179,6 +179,8 @@ export interface AgentHooksDeps {
   onChangeError?: (error: unknown) => void
   /** Readers of each config-detected CLI's approval config (tests replace them). */
   approvalConfigReaders?: Partial<Record<AgentId, ApprovalConfigReader>>
+  /** Readers of each CLI's hook trust (tests replace them). */
+  hookTrustReaders?: Partial<Record<AgentId, HookTrustReader>>
 }
 
 interface HookState {
@@ -329,12 +331,14 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   const cliEnvs = new Map<string, NodeJS.ProcessEnv>()
   const approvalCache = new Map<string, { time: number; value: Promise<AgentApprovalDetection> }>()
   const hookTrustReads = new Map<string, Promise<AgentHookTrust>>()
-  const inspectCodexHookTrust = (cwd: string, env?: NodeJS.ProcessEnv): Promise<AgentHookTrust> => {
-    if (disposed || deps.isTrusted?.() === false) return Promise.resolve('unknown')
-    const key = JSON.stringify([cwd, ...CLI_CONFIG_ENV.map((name) => env?.[name] ?? process.env[name])])
+  const hookTrustReader = (agentId: AgentId): HookTrustReader | undefined => (deps.hookTrustReaders ?? HOOK_TRUST_READERS)[agentId]
+  const inspectHookTrust = (agentId: AgentId, cwd: string, env?: NodeJS.ProcessEnv): Promise<AgentHookTrust> => {
+    const reader = hookTrustReader(agentId)
+    if (!reader || disposed || deps.isTrusted?.() === false) return Promise.resolve('unknown')
+    const key = JSON.stringify([agentId, cwd, ...CLI_CONFIG_ENV.map((name) => env?.[name] ?? process.env[name])])
     const pending = hookTrustReads.get(key)
     if (pending) return pending
-    const read = readCodexHookTrust(cwd, env)
+    const read = reader(cwd, env)
       .catch((): AgentHookTrust => 'unknown')
       .finally(() => { hookTrustReads.delete(key) })
     hookTrustReads.set(key, read)
@@ -896,7 +900,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         const approval = AGENT_APPROVAL_DETECTION[agent.id]
         states.push({
           agentId: agent.id, displayName: agent.displayName, folderPresent, injected,
-          ...(agent.id === 'codex' && injected && options.approvals ? { hookTrust: await inspectCodexHookTrust(cwd) } : {}),
+          ...(hookTrustReader(agent.id) && injected && options.approvals ? { hookTrust: await inspectHookTrust(agent.id, cwd) } : {}),
           approvalDetection: approval.source === 'config' && repoLocal && options.approvals ? await approvalConfig(agent.id, cwd, undefined, true) : approval,
         })
       }
@@ -917,8 +921,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
 
     async hookTrust(cwd, agentId, terminalId) {
       const env = cliEnvs.get(terminalId)
-      return agentId === 'codex' && env && isRepoLocalCwd(cwd, homeDir)
-        ? inspectCodexHookTrust(cwd, env) : 'unknown'
+      return env && isRepoLocalCwd(cwd, homeDir) ? inspectHookTrust(agentId, cwd, env) : 'unknown'
     },
 
     subscribe(onEvent) {

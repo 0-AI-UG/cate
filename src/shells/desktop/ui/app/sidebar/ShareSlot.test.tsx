@@ -13,7 +13,7 @@ let root: Root
 const render = (isOpen = true, onShare = vi.fn(), onRow = vi.fn()) => {
   act(() => root.render(
     <div onClick={onRow}>
-      <ShareSlot workspaceId="ws-1" isOpen={isOpen} isSelected={false} onShare={onShare} />
+      <ShareSlot workspaceId="ws-1" isOpen={isOpen} onShare={onShare} />
     </div>,
   ))
   return host.querySelector('button')
@@ -35,8 +35,14 @@ afterEach(() => {
 })
 
 describe('ShareSlot', () => {
-  it('shows nothing for a workspace nobody else can join (inviting is in its menu)', () => {
-    expect(render()).toBeNull()
+  it('offers Share for an open workspace nobody else can join', () => {
+    const button = render()!
+    expect(button.getAttribute('aria-label')).toBe('Share this workspace')
+    expect(button.textContent).toBe('Share')
+  })
+
+  it('shows nothing for a closed workspace', () => {
+    expect(render(false)).toBeNull()
   })
 
   it('shows who can join a shared workspace', () => {

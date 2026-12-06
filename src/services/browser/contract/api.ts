@@ -12,7 +12,7 @@ import {
   bool,
   custom,
   defineCateApi,
-  defineCliArea,
+  defineCliOptIn,
   num,
   oneOf,
   opt,
@@ -99,31 +99,13 @@ const locator = {
 const target = opt(elementTarget).pos('id').help('Element id from the latest snapshot, or [x,y]; or use --role/--name')
 const located = { target, ...locator }
 
-/** The CLI permission area of these methods. */
-export const browserCliArea = defineCliArea({
-  label: 'Browser',
-  read: {
-    key: 'cliBrowserReadEnabled',
-    code: 'browser-read-disabled',
-    detail:
-      'Accessibility state, element attributes, screenshots, tabs and waits: inspect the page in the built-in browser panel, which shows your live logged-in sessions.',
-  },
-  control: {
-    key: 'cliBrowserControlEnabled',
-    code: 'browser-control-disabled',
-    detail: 'Browser actions and tabs: act on the page through the live browser panel.',
-  },
-})
-
-/** `cate browser login` and `signup` need this on top of browser control;
- *  off unless the person turns it on. */
-export const browserPasswordsCliArea = defineCliArea({
+/** `cate browser login` and `signup` need this on top of control; off
+ *  unless the person turns it on. */
+export const browserPasswordsCliOptIn = defineCliOptIn({
+  key: 'cliBrowserPasswordsEnabled',
+  code: 'browser-passwords-disabled',
   label: 'Browser passwords',
-  control: {
-    key: 'cliBrowserPasswordsEnabled',
-    code: 'browser-passwords-disabled',
-    detail: '`cate browser login / signup`: fill a password saved in the browser into a sign-in form, or a supplied or generated one into a sign-up form and save it. Saved and generated passwords are never returned to the agent, but it can sign in with them.',
-  },
+  detail: '`cate browser login / signup`: fill a password saved in the browser into a sign-in form, or a supplied or generated one into a sign-up form and save it. Saved and generated passwords are never returned to the agent, but it can sign in with them.',
 })
 
 export const browserApi = defineCateApi(
@@ -232,12 +214,12 @@ export const browserApi = defineCateApi(
     login: { ...page('control', {
       target: opt(elementTarget).pos('id').help('The password or username field, or the sign-in form (default: the page\'s)'),
       username: opt(str).flag('user', 'name').help('Which saved login, when the site has several'),
-    }, command('login', 'Fill a saved login into the sign-in form (the password never reaches you)')), optIn: browserPasswordsCliArea },
+    }, command('login', 'Fill a saved login into the sign-in form (the password never reaches you)')), optIn: browserPasswordsCliOptIn },
     signup: { ...page('control', {
       target: opt(elementTarget).pos('id').help('The password field or the sign-up form (default: the page\'s)'),
       username: str.nonEmpty().flag('user', 'name').help('The username or email the account signs in with, to save the login under'),
       password: opt(str.nonEmpty()).flag('password').help('Use this password instead of generating one'),
-    }, command('signup', 'Fill a supplied or generated password into the sign-up form and save it as this site\'s login (generated passwords are never returned)')), optIn: browserPasswordsCliArea },
+    }, command('signup', 'Fill a supplied or generated password into the sign-up form and save it as this site\'s login (generated passwords are never returned)')), optIn: browserPasswordsCliOptIn },
     dialog: page('control', {
       action: oneOf('accept', 'dismiss').pos('action').help('accept (OK) or dismiss (Cancel)'),
       text: opt(str).help('The answer to a prompt (default: its default text)'),
@@ -267,5 +249,5 @@ export const browserApi = defineCateApi(
       height: num.min(1).pos('height').help('Panel height'),
     }, command('resize', 'Resize the browser panel on its canvas')),
   },
-  { area: browserCliArea, summary: 'Control browser panels' },
+  { summary: 'Control browser panels' },
 )

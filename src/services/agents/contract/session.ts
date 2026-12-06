@@ -57,6 +57,29 @@ export interface PanelAgentState {
   changedLines?: ChangedLines
 }
 
+/** What a panel's agent means for the user, from the runtime's status only.
+ *  `attention`: its turn is over and it waits at its prompt; `blocked`: it
+ *  asks a question or a permission; `unknown`: present but its hooks report
+ *  nothing; `finished`: it exited. Null while no agent was observed. Every
+ *  client view of agent activity (titles, threads, the phone) reads this. */
+export type AgentPhase = 'running' | 'attention' | 'blocked' | 'unknown' | 'finished'
+
+export function agentPhase(state: PanelAgentState | undefined): AgentPhase | null {
+  if (!state) return null
+  if (state.status === 'running') return 'running'
+  if (state.status === 'waitingForInput') return state.canReceivePrompt || state.resumeObserved ? 'attention' : 'blocked'
+  if (state.status === 'finished') return 'finished'
+  return state.present ? 'unknown' : null
+}
+
+/** Why a present agent's status does not reach Cate: its hooks are off, or
+ *  installed but not yet approved in the agent. Null when neither. */
+export type AgentHooksIssue = 'off' | 'needsApproval'
+
+export function agentHooksIssue(state: PanelAgentState | undefined): AgentHooksIssue | null {
+  return state?.hooksMissing ? 'off' : state?.hooksNeedApproval ? 'needsApproval' : null
+}
+
 /** `typed`: the prompt was typed but no turn started, so it may still be in
  *  the terminal's input. */
 export type AgentSendResult = { ok: true } | { ok: false; error: string; typed?: true }

@@ -64,6 +64,6 @@ test('stopping the running workspace opens the folder inside it', async () => {
   // Nothing runs in the outer one, so it stops without asking.
   await blocker.getByRole('button', { name: `Stop ${path.basename(outer)}` }).click({ timeout: 30_000 })
   // The inner folder opens: as a new workspace it asks about trust first.
-  await expect(page.locator('[data-workspace-opening]').getByRole('button', { name: 'Trust and open' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('[data-workspace-opening]').getByRole('option', { name: 'Trust and open' })).toBeVisible({ timeout: 30_000 })
   await expect(blocker).toHaveCount(0)
 })

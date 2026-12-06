@@ -263,7 +263,7 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
     const keys = generateKeyPair()
     const host = createShellTransportHost({
       startLocal: () => Promise.reject(new Error('a paired device has no local runtime')),
-      dialMachine: () => Promise.reject(new Error('a paired device runs no commands on the machine')),
+      ensureMachineRuntime: () => Promise.reject(new Error('a paired device runs no commands on the machine')),
       deviceKeys: () => keys,
       deviceName: () => name,
       pins: new KnownRuntimes(createMemoryDeviceStore()),
@@ -281,7 +281,7 @@ export async function startSharedWorkspace(opts: SharedWorkspaceOptions = {}): P
       target: { kind: 'network', runtimeId: paired.runtimeId, endpoints: paired.endpoints },
       transports: {
         dialLocal: () => Promise.reject(new Error('no local runtime')),
-        dialNetwork: link.wrap((target) => host.dialNetwork(target)),
+        dialNetwork: link.wrap((target) => host.dial({ kind: 'network', target })),
         dialLoopbackTcp: () => Promise.reject(new Error('no loopback in tests')),
       },
       identity: createClientIdentity({ device: { name, publicKey: encodePublicKey(keys.publicKey) }, features: ['canvas'] }),

@@ -29,6 +29,3 @@ export function useWorktrees(root?: string): JoinedWorktree[] {
   return useJoinedWorktrees(host.workspaceId, host.root, host.worktrees, root ?? host.root)
 }
 
-export function worktreeLabel(worktree: Pick<JoinedWorktree, 'label' | 'branch' | 'isPrimary'>): string {
-  return worktree.label || worktree.branch || (worktree.isPrimary ? 'main' : '(detached)')
-}

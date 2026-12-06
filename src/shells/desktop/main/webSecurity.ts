@@ -5,10 +5,11 @@
 
 import { app, session as electronSession, type Session, type WebContents } from 'electron'
 import { createLogger } from '@kernel/log/contract'
-import { shortcutMatches, type ActionId } from '@kernel/interaction/contract'
-import type { BrowserShortcutAction } from '@services/browser/contract'
+import { shortcutMatches, type ActionId, type ShortcutKeyEvent } from '@kernel/interaction/contract'
+import { browserShortcutFor, type BrowserShortcutAction } from '@services/browser/contract'
 import { isAgentKeyInput, sendBrowserShortcut, sendOpenTabRequest } from '@services/browser/desktop'
 import { DESKTOP_CHANNELS as C, type MenuModel } from '../contract'
+import { APP_ORIGIN } from './appProtocol'
 
 const log = createLogger('security')
 
@@ -35,37 +36,31 @@ export function isAllowedGuestUrl(url: string): boolean {
 }
 
 export function isTrustedAppUrl(url: string, rendererUrl?: string): boolean {
-  if (url.startsWith('file://')) return true
+  if (url.startsWith(`${APP_ORIGIN}/`)) return true
   if (!rendererUrl) return false
   try { return new URL(url).origin === new URL(rendererUrl).origin } catch { return false }
 }
 
-/** A guest key that drives the browser panel rather than the page. */
-export function browserActionForInput(input: Pick<Electron.Input, 'type' | 'meta' | 'control' | 'shift' | 'code'>, platform: NodeJS.Platform): BrowserShortcutAction | null {
+type GuestInput = Pick<Electron.Input, 'type' | 'key' | 'code' | 'meta' | 'control' | 'alt' | 'shift'>
+
+/** A guest key press in the shortcut contract's terms. */
+function keyEvent(input: GuestInput): ShortcutKeyEvent {
+  return { key: input.key, code: input.code, metaKey: input.meta, ctrlKey: input.control, altKey: input.alt, shiftKey: input.shift }
+}
+
+/** A guest key that drives the browser panel rather than the page
+ *  (`BROWSER_KEYS`). */
+export function browserActionForInput(input: GuestInput, platform: NodeJS.Platform): BrowserShortcutAction | null {
   if (input.type !== 'keyDown') return null
-  if (!(platform === 'darwin' ? input.meta : input.control)) return null
-  switch (input.code) {
-    case 'KeyR': return input.shift ? 'reloadHard' : 'reload'
-    case 'KeyL': return input.shift ? null : 'focusUrl'
-    case 'BracketLeft': return input.shift ? null : 'back'
-    case 'BracketRight': return input.shift ? null : 'forward'
-    default: return null
-  }
+  return browserShortcutFor(keyEvent(input), platform === 'darwin')
 }
 
 /** A key pressed inside a guest that the window runs instead (an action
- *  declared `fromGuests`); it never bubbles to the host otherwise. */
-export function forwardedActionForInput(input: Pick<Electron.Input, 'type' | 'key' | 'meta' | 'control' | 'alt' | 'shift'>, guestKeys: MenuModel['guestKeys'], platform: NodeJS.Platform): ActionId | null {
+ *  declared `fromGuests`); the window applies its key policy and claims. */
+export function forwardedActionForInput(input: GuestInput, guestKeys: MenuModel['guestKeys'], platform: NodeJS.Platform): ActionId | null {
   if (input.type !== 'keyDown') return null
-  const event = {
-    key: input.key,
-    // Stored shortcuts say "command" for the platform's primary modifier.
-    metaKey: platform === 'darwin' ? input.meta : input.control,
-    ctrlKey: platform === 'darwin' ? input.control : false,
-    altKey: input.alt,
-    shiftKey: input.shift,
-  }
-  return guestKeys.find(({ shortcut }) => shortcutMatches(event, shortcut))?.action ?? null
+  const event = keyEvent(input)
+  return guestKeys.find(({ shortcut }) => shortcutMatches(event, shortcut, platform === 'darwin'))?.action ?? null
 }
 
 const guestSessions = new WeakSet<Session>()
@@ -126,7 +121,7 @@ function hardenGuest(contents: WebContents, options: WebSecurityOptions, platfor
     const forwarded = forwardedActionForInput(input, options.guestKeys(), platform)
     if (forwarded) {
       event.preventDefault()
-      host.send(C.menuAction, forwarded)
+      host.send(C.menuAction, forwarded, { repeat: input.isAutoRepeat })
       return
     }
     const action = browserActionForInput(input, platform)
@@ -183,22 +178,19 @@ export function installWebSecurity(options: WebSecurityOptions): void {
   })
 }
 
-/** The app's own pages: a strict CSP on the renderer's documents. */
-export function installAppCsp(rendererUrl: string | undefined): void {
+/** The CSP of the renderer's documents; the dev server needs inline and eval. */
+export function appCsp(dev: boolean): string {
+  const devScript = dev ? " 'unsafe-inline' 'unsafe-eval'" : ''
+  return `default-src 'self'; script-src 'self'${devScript}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https: ws: wss: sentry-ipc:; font-src 'self' data:; frame-src https: http://localhost:* http://127.0.0.1:*; base-uri 'self'`
+}
+
+/** The dev server's pages: the CSP the app scheme sets itself (appProtocol). */
+export function installDevServerCsp(rendererUrl: string): void {
   electronSession.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    const url = details.url
-    if (!url.startsWith('file://') && !(rendererUrl && url.startsWith(rendererUrl))) {
+    if (!details.url.startsWith(rendererUrl)) {
       callback({})
       return
     }
-    const dev = rendererUrl ? " 'unsafe-inline' 'unsafe-eval'" : ''
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [
-          `default-src 'self'; script-src 'self'${dev}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https: ws: wss: sentry-ipc:; font-src 'self' data:; frame-src https: http://localhost:* http://127.0.0.1:*; base-uri 'self'`,
-        ],
-      },
-    })
+    callback({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [appCsp(true)] } })
   })
 }

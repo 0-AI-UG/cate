@@ -2,8 +2,8 @@
 // under the `customShortcuts` client setting), matching and editing.
 
 import {
-  displayString,
   parseStoredShortcut,
+  platformShortcut,
   sameShortcut,
   shortcutMatches,
   storedShortcut,
@@ -29,8 +29,12 @@ export interface ShortcutSettings {
 
 export interface ShortcutRegistry {
   resolved(): ResolvedShortcuts
-  /** The first declared action bound to this key press. */
-  match(event: ShortcutKeyEvent): ActionId | null
+  /** The first declared action bound to this key press on this keyboard
+   *  (`mac`: a Mac keyboard, see `platformShortcut`). */
+  match(event: ShortcutKeyEvent, mac: boolean): ActionId | null
+  /** Declared actions other than `except` bound to this shortcut on this
+   *  keyboard (a recorder's conflict). */
+  boundTo(shortcut: StoredShortcut, mac: boolean, except?: ActionId): ActionId[]
   set(action: ActionId, shortcut: StoredShortcut): void
   /** Disables the binding (an empty key never matches). */
   clear(action: ActionId): void
@@ -65,9 +69,21 @@ export function createShortcutRegistry(settings: ShortcutSettings): ShortcutRegi
   }
   return {
     resolved,
-    match(event) {
+    // An action's fixed `aliasKeys` answer while it is bound.
+    match(event, mac) {
       const table = resolved()
-      return declaredActions().find(({ id }) => table[id] && shortcutMatches(event, table[id]))?.id ?? null
+      const declared = declaredActions()
+      return declared.find(({ id }) => table[id] && shortcutMatches(event, table[id], mac))?.id
+        ?? declared.find(({ id, spec }) => table[id]?.key && spec.aliasKeys?.some((alias) => shortcutMatches(event, alias, mac)))?.id
+        ?? null
+    },
+    boundTo(shortcut, mac, except) {
+      if (!shortcut.key) return []
+      const table = resolved()
+      const wanted = platformShortcut(shortcut, mac)
+      return declaredActions()
+        .filter(({ id }) => id !== except && table[id]?.key && sameShortcut(platformShortcut(table[id], mac), wanted))
+        .map(({ id }) => id)
     },
     set: (action, shortcut) => persist(action, shortcut),
     clear: (action) => persist(action, UNBOUND),
@@ -125,10 +141,3 @@ export function subscribeShortcuts(cb: () => void): () => void {
     unsubscribe()
   }
 }
-
-/** The display string of an action's binding, or null when unbound. */
-export function shortcutDisplay(shortcuts: ResolvedShortcuts, action: ActionId | undefined): string | null {
-  const binding = action ? shortcuts[action] : undefined
-  return binding?.key ? displayString(binding) : null
-}
-

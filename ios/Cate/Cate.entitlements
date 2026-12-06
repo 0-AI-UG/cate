@@ -5,6 +5,11 @@
 	<!-- Agent alerts while the app is closed (Cate Connect, APNs). -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- The pairing QR code's universal link opens the app straight into Join. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:connect.cate.cero-ai.com</string>
+	</array>
 	<!-- The push key, shared with the notification extension. -->
 	<key>keychain-access-groups</key>
 	<array>

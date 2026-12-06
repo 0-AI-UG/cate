@@ -29,7 +29,6 @@ test('viewport overscan memory and pan readiness', async () => {
         return result
       } as typeof original
       window.__cateE2E!.setSidebarHidden(true)
-      await window.__cateE2E!.call('settings', 'set', { key: 'autoSuspendIdleTerminals', value: false })
       window.__cateE2E!.setZoom(1)
     })
     const ids: string[] = [], ptys: string[] = []
@@ -53,7 +52,7 @@ setInterval(draw,200); draw();
       const screens = await Promise.all(ptys.map(id => window.__cateE2E!.call('process', 'read', { id }))) as Array<{ alt: boolean; text: string }>
       return screens.filter(s => s.alt && s.text.includes('AGENT-TUI')).length
     }, ptys), { timeout: 30000 }).toBe(48)
-    const statuses = () => page.evaluate(() => window.__cateE2E!.call('process', 'list')) as Promise<Array<{ id: string; pid: number; alive: boolean; suspended: boolean }>>
+    const statuses = () => page.evaluate(() => window.__cateE2E!.call('process', 'list')) as Promise<Array<{ id: string; pid: number; alive: boolean }>>
     const before = await statuses()
     await page.evaluate(() => {
       // Read view-owned xterms without retaining disposed views in the harness.
@@ -149,7 +148,7 @@ setInterval(draw,200); draw();
     await expect.poll(() => page.evaluate(id => (window as any).__overscan.terms().get(id)?.buffer.active.getLine(1)?.translateToString(true), chosen.id)).toContain('INPUT=7a')
     const after = await statuses()
     expect(after.map(s => [s.id, s.pid])).toEqual(before.map(s => [s.id, s.pid]))
-    expect(after.every(s => s.alive && !s.suspended)).toBe(true)
+    expect(after.every(s => s.alive)).toBe(true)
     const captureState = process.env.CATE_OVERSCAN_SCREENSHOT === '1' ? await app.evaluate(({ app, BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0]
       const before = { visible: win.isVisible(), focused: win.isFocused(), minimized: win.isMinimized() }

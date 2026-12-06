@@ -8,10 +8,10 @@ import { defineActions } from '@kernel/interaction/contract'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { cachedWorkspaceRoot } from '@client/connections'
 import { documentStoreFor } from '@client/document'
-import { focusedLeafPanelId, registerActions } from '@client/host'
+import { closePanels, focusedLeafPanelId, registerActions } from '@client/host'
 import { terminalCwd, terminalStatuses } from '@services/terminal/client'
-import { tryClientApp } from '../app'
-import { closePanels, closeWorkspace, selectWorkspace } from '../navigation'
+import { isWorkspaceOpen } from '../app'
+import { closeWorkspace, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 
 export const WORKSPACE_ACTIONS = defineActions({
@@ -22,11 +22,9 @@ export const WORKSPACE_ACTIONS = defineActions({
   closeWorkspace: { title: 'Close Workspace', icon: 'log-out', contextMenus: ['workspace'], danger: true },
 })
 
-const isOpen = (workspaceId: string): boolean => !!tryClientApp()?.workspaces.getSnapshot().open.includes(workspaceId)
-
 /** The focused terminal's directory, else the workspace root. */
 function workingDirectory(workspaceId: string): string | undefined {
-  if (!isOpen(workspaceId)) return undefined
+  if (!isWorkspaceOpen(workspaceId)) return undefined
   return terminalCwd(terminalStatuses(workspaceId), focusedLeafPanelId(workspaceId))
     ?? (cachedWorkspaceRoot(tryRuntimeFor(workspaceId)) || undefined)
 }
@@ -47,21 +45,21 @@ export function registerWorkspaceActions(): () => void {
       async run({ workspaceId: id }) {
         if (id && await selectWorkspace(id)) useUIStore.getState().openSettings('runtime')
       },
-      enabled: ({ workspaceId: id }) => !!id && isOpen(id),
+      enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id),
     },
     copyWorkingDirectory: {
       run({ workspaceId: id }) {
         const cwd = id ? workingDirectory(id) : undefined
         if (cwd) void clientUi().writeClipboard?.(cwd)
       },
+      requires: ['clipboard'],
       enabled: ({ workspaceId: id }) => !!id && !!workingDirectory(id),
-      detail: ({ workspaceId: id }) => (id ? workingDirectory(id) : undefined),
     },
     closeAllPanels: {
       async run({ workspaceId: id }) {
         if (id) await closePanels(id, panelIds(id))
       },
-      enabled: ({ workspaceId: id }) => !!id && isOpen(id) && panelIds(id).length > 0,
+      enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id) && panelIds(id).length > 0,
     },
     closeWorkspace: {
       async run({ workspaceId: id }) {

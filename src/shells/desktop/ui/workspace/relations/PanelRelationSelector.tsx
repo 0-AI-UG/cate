@@ -1,9 +1,9 @@
-import { Link2 } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useRef, useState } from 'react'
+import { Tooltip } from '../../kernel/interaction'
 import type { Point } from '@workspace/canvas/contract'
 import { moveRelation, removeRelation } from './actions'
 import { useRelationCanvas } from './host'
-import { relationUiPort } from './port'
 import { useRelationUi } from './state'
 
 export function PanelRelationSelector({ workspaceId, relationId, position }: {
@@ -51,31 +51,34 @@ export function PanelRelationSelector({ workspaceId, relationId, position }: {
     window.addEventListener('pointercancel', finish)
   }
 
+  // The X shows only while the pointer is near it: a round zone around the
+  // midpoint reveals it, and it stays while it is being dragged or focused.
   return (
-    <button
-      type="button"
-      data-panel-relation-chip
-      aria-label="Connection options"
-      title="Drag to bend the connection"
-      className={`pointer-events-auto absolute z-[500] grid size-[18px] place-items-center rounded-md bg-surface-1/80 text-secondary ring-1 ring-white/[0.06] hover:text-primary ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+    <div
+      data-panel-relation-zone
+      className="group pointer-events-auto absolute z-[500] grid size-12 place-items-center rounded-full"
       style={{ left: position.x, top: position.y, transform: 'translate(-50%, -50%)' }}
-      onMouseDown={(event) => event.stopPropagation()}
-      onPointerDown={beginDrag}
-      onClick={(event) => {
-        event.stopPropagation()
-        if (suppressClickRef.current) {
-          suppressClickRef.current = false
-          return
-        }
-        void manageConnection(workspaceId, relationId)
-      }}
     >
-      <Link2 size={12} />
-    </button>
+      <Tooltip label="Click to remove, drag to bend" suppressed={dragging}>
+      <button
+        type="button"
+        data-panel-relation-chip
+        aria-label="Remove connection"
+        className={`grid size-[18px] place-items-center rounded-md bg-surface-1/80 text-secondary ring-1 ring-white/[0.06] transition-opacity duration-150 hover:text-primary focus-visible:opacity-100 group-hover:opacity-100 ${dragging ? 'cursor-grabbing opacity-100' : 'cursor-grab opacity-0'}`}
+        onMouseDown={(event) => event.stopPropagation()}
+        onPointerDown={beginDrag}
+        onClick={(event) => {
+          event.stopPropagation()
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false
+            return
+          }
+          removeRelation(workspaceId, relationId)
+        }}
+      >
+        <X size={12} />
+      </button>
+      </Tooltip>
+    </div>
   )
-}
-
-export async function manageConnection(workspaceId: string, relationId: string): Promise<void> {
-  const choice = await relationUiPort().showMenu([{ id: 'remove', label: 'Remove connection' }])
-  if (choice === 'remove') removeRelation(workspaceId, relationId)
 }

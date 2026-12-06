@@ -6,18 +6,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { RotateCw as ArrowClockwise, FilePlus, FolderPlus, Search as MagnifyingGlass } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { LoadingState, SearchField, SidebarSectionHeader, SidebarHeaderButton } from '../../kernel/interaction'
-import { hasFileRefDrag, joinPath, parentDir, pathDisplayName, readFileRefDrag, type FileEntry as FileTreeNodeType } from '@workspace/files/contract'
+import { LoadingState, SearchField, SidebarSectionHeader, SidebarHeaderButton, isTextEntry } from '../../kernel/interaction'
+import { joinPath, parentDir, pathDisplayName, readFileRefDrag, type FileEntry as FileTreeNodeType } from '@workspace/files/contract'
 import { VirtualFileRows, type VirtualFileRowsHandle } from './VirtualFileRows'
 import type { FileTreeModel } from '@workspace/files/client'
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { useFileViewsHost } from './FileViewsContext'
 import { FileTreeNode } from './FileTreeNode'
 import { CreateFileForm } from './CreateFileForm'
-import { isNavKey, resolveTreeNavAction } from './treeKeyboardNav'
+import { TREE_KEYS, isNavKey, resolveTreeNavAction } from './treeKeyboardNav'
 import { useGitTree } from './gitTree'
 import { canCopyFiles, clipboardFileRefs, copyFileRefs } from './fileClipboard'
-import { droppedImport, isExternalFileDrag, refDropMode, takeDroppedItems } from './droppedEntries'
+import { droppedImport, isFileDrag, isOsFileDrag, refDropMode, takeDroppedItems } from './droppedEntries'
 import { setTreeDropDir, useTreeDropDir } from './treeDropDir'
 
 // -----------------------------------------------------------------------------
@@ -317,7 +317,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
 
   const handleTreeKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Inline rename/create inputs handle their own keys.
-    if (e.target instanceof HTMLInputElement) return
+    if (isTextEntry(e.target)) return
 
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === 'c' || e.key === 'v') && canCopyFiles()) {
       e.preventDefault()
@@ -404,12 +404,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
       { id: 'open-terminal', label: 'Open in Integrated Terminal' },
       { type: 'separator' },
       ...(clipboard
-        ? ([{ id: 'paste', label: 'Paste', accelerator: 'Cmd+V', enabled: pasteable }, { type: 'separator' }] as ContextMenuItem[])
+        ? ([{ id: 'paste', label: 'Paste', accelerator: TREE_KEYS.paste, enabled: pasteable }, { type: 'separator' }] as ContextMenuItem[])
         : []),
       { id: 'find-in-folder', label: 'Find in Folder…' },
-      { type: 'separator' },
-      { id: 'copy-path', label: 'Copy Path' },
-      { id: 'copy-rel-path', label: 'Copy Relative Path' },
+      ...(ui.writeClipboard ? ([{ type: 'separator' }, { id: 'copy-path', label: 'Copy Path' }] as ContextMenuItem[]) : []),
     ]
     const id = await ui.showContextMenu(items)
     switch (id) {
@@ -420,8 +418,6 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
       case 'paste': void pasteInto(rootPath); break
       case 'find-in-folder': openSearch(); break
       case 'copy-path': void ui.writeClipboard?.(rootPath); break
-      // The root relative to itself.
-      case 'copy-rel-path': void ui.writeClipboard?.('.'); break
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rootPath, startRootCreate, selectedWorkspaceId, panelId, openSearch, host, pasteInto])
@@ -455,8 +451,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
       // handler (which forces dropEffect='none').
       data-filedrop="files"
       onDragOver={(e) => {
-        const external = isExternalFileDrag(e)
-        if (!external && !hasFileRefDrag(e.dataTransfer)) return
+        if (!isFileDrag(e)) return
+        const external = isOsFileDrag(e)
         e.preventDefault()
         e.stopPropagation()
         if (!inRootDropArea(e)) {
@@ -472,8 +468,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
       }}
       onDrop={(e) => {
         setTreeDropDir(null)
-        const external = isExternalFileDrag(e)
-        if (!external && !hasFileRefDrag(e.dataTransfer)) return
+        if (!isFileDrag(e)) return
+        const external = isOsFileDrag(e)
         e.preventDefault()
         e.stopPropagation()
         if (!inRootDropArea(e)) return
@@ -505,11 +501,11 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
                   return next
                 })
               }}
-              title="Filter Files"
+              aria-label="Filter Files"
             >
               <MagnifyingGlass size={13} />
             </SidebarHeaderButton>
-            <SidebarHeaderButton onClick={handleReload} title="Reload">
+            <SidebarHeaderButton onClick={handleReload} aria-label="Reload">
               <ArrowClockwise size={12} />
             </SidebarHeaderButton>
           </>
@@ -521,7 +517,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
           <SearchField ref={searchInputRef} value={searchQuery} onValueChange={setSearchQuery}
             onKeyDown={(e) => e.stopPropagation()} placeholder="Filter files" containerClassName="flex-1 min-w-0" />
           <div className="shrink-0 flex items-center gap-1">
-            <SidebarHeaderButton onClick={handleReload} title="Reload"><ArrowClockwise size={14} /></SidebarHeaderButton>
+            <SidebarHeaderButton onClick={handleReload} aria-label="Reload"><ArrowClockwise size={14} /></SidebarHeaderButton>
           </div>
         </div>
       )}
@@ -552,7 +548,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
         <LoadingState label="Loading files" size={14} className="flex-1 text-xs" />
       ) : nodes.length === 0 && loadError && !rootCreating ? null : nodes.length === 0 && !rootCreating ? (
         <div
-          className={`flex flex-col items-center justify-center flex-1 text-muted text-xs gap-2 p-4 ${rootIsDropTarget ? 'ring-1 ring-inset ring-blue-500/60 bg-blue-500/5' : ''}`}
+          className={`flex flex-col items-center justify-center flex-1 text-muted text-xs gap-2 p-4 ${rootIsDropTarget ? 'drop-target' : ''}`}
           data-tree-drop
           onContextMenu={handleRootContextMenu}
         >
@@ -562,7 +558,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
       ) : (
         <div
           ref={treeContainerRef}
-          className={`relative flex-1 min-h-0 overflow-y-auto overscroll-none pt-1 pb-4 outline-none ${rootIsDropTarget ? 'ring-1 ring-inset ring-blue-500/60 bg-blue-500/5' : ''}`}
+          className={`relative flex-1 min-h-0 overflow-y-auto overscroll-none pt-1 pb-4 outline-none ${rootIsDropTarget ? 'drop-target' : ''}`}
           data-tree-drop
           // Focusable + tagged so Delete/Backspace (incl. Cmd+Backspace) deletes
           // the selection here instead of being swallowed by the canvas-level
@@ -630,8 +626,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ resource, rootPath, 
       )}
       <div className="relative shrink-0 h-10 flex items-center justify-end gap-1 px-2">
         <div className="pointer-events-none absolute inset-x-0 -top-4 h-4" style={{ background: 'linear-gradient(to bottom, transparent, var(--file-explorer-bg, var(--surface-1)))' }} />
-        <SidebarHeaderButton onClick={() => startRootCreate('file')} title="New File"><FilePlus size={14} /></SidebarHeaderButton>
-        <SidebarHeaderButton onClick={() => startRootCreate('folder')} title="New Folder"><FolderPlus size={14} /></SidebarHeaderButton>
+        <SidebarHeaderButton onClick={() => startRootCreate('file')} aria-label="New File"><FilePlus size={14} /></SidebarHeaderButton>
+        <SidebarHeaderButton onClick={() => startRootCreate('folder')} aria-label="New Folder"><FolderPlus size={14} /></SidebarHeaderButton>
       </div>
     </div>
   )

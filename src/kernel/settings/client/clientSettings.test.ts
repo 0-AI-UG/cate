@@ -4,12 +4,12 @@ import { CLIENT_SETTINGS_DOCUMENT, createClientSettingsStore } from './clientSet
 import { clientSettingsTable } from '../../../shells/desktop/settings'
 
 it('loads the device document over defaults and persists valid edits', async () => {
-  const device = createMemoryDeviceStore({ [CLIENT_SETTINGS_DOCUMENT]: { uiScale: 1.2, zoomSpeed: 99 } })
+  const device = createMemoryDeviceStore({ [CLIENT_SETTINGS_DOCUMENT]: { uiScale: 1.2, editorFontSize: 99 } })
   const store = createClientSettingsStore(device, clientSettingsTable)
   expect(store.get('uiScale')).toBe(clientSettingsTable.defaults.uiScale)
   await store.load()
   expect(store.get('uiScale')).toBe(1.2)
-  expect(store.get('zoomSpeed')).toBe(1)
+  expect(store.get('editorFontSize')).toBe(12)
 
   const cb = vi.fn()
   store.subscribe(cb)

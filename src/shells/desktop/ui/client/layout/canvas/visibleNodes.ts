@@ -1,5 +1,5 @@
 // Viewport culling: only nodes near the visible area mount, so off-screen
-// terminals and editors hold no live xterm or Monaco. Focused, pinned and
+// terminals and editors hold no live xterm or Monaco. Focused, locked and
 // keep-mounted nodes (native surfaces, whose guest would reload) are exempt.
 
 import { useEffect, useState } from 'react'
@@ -88,7 +88,7 @@ function selectVisibleNodeIds(
 
   const result: NodeId[] = []
   for (const n of sorted) {
-    if (n.id === focused || n.isPinned || keepAlive.has(n.id)) {
+    if (n.id === focused || n.isLocked || keepAlive.has(n.id)) {
       result.push(n.id)
       continue
     }

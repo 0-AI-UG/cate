@@ -5,11 +5,11 @@ import {
   bool,
   cateApiTimeoutMs,
   cliAccessDenied,
-  cliAreasOf,
+  cliOptInsOf,
   custom,
   DEFAULT_API_TIMEOUT_MS,
   defineCateApi,
-  defineCliArea,
+  defineCliOptIn,
   indexCateApi,
   num,
   obj,
@@ -22,24 +22,8 @@ import {
 } from '../contract'
 import { versionApi } from './api'
 
-// Areas as modules declare them (the kernel knows none).
-const TEST_AREAS = {
-  terminal: defineCliArea({
-    label: 'Terminal',
-    read: { key: 'cliTerminalReadEnabled', code: 'terminal-read-disabled', detail: 'read' },
-    control: { key: 'cliTerminalInputEnabled', code: 'terminal-input-disabled', detail: 'input' },
-  }),
-  panel: defineCliArea({
-    label: 'Panels',
-    read: { key: 'cliPanelReadEnabled', code: 'panel-read-disabled', detail: 'read' },
-    control: { key: 'cliPanelControlEnabled', code: 'panel-control-disabled', detail: 'control' },
-  }),
-  notify: defineCliArea({
-    label: 'Notifications',
-    control: { key: 'cliNotifyEnabled', code: 'notify-disabled', detail: 'notify' },
-  }),
-}
-
+// An opt-in as a module declares it (the kernel knows none).
+const NOTIFY = defineCliOptIn({ key: 'cliNotifyEnabled', code: 'notify-disabled', label: 'Notifications', detail: 'notify' })
 
 const demo = defineCateApi(
   'demo',
@@ -62,26 +46,23 @@ const demo = defineCateApi(
     'note.add': { access: 'read', handler: 'session', args: { body: str } },
     loose: { access: 'read', handler: 'session', extraArgs: true, args: { tabId: str } },
   },
-  { area: TEST_AREAS.terminal },
 )
 
 describe('defineCateApi', () => {
-  it('names methods, keeps area and derives the session panel type', () => {
+  it('names methods and derives the session panel type', () => {
     expect(demo.methods.run.method).toBe('cate.demo.run')
     expect(demo.methods['note.add'].method).toBe('cate.demo.note.add')
     expect(demo.methods['note.add'].panelType).toBe('demo')
     expect(demo.methods.run.panelType).toBeUndefined()
-    expect(demo.methods.run.area).toBe(TEST_AREAS.terminal)
     expect(versionApi.methods.version.method).toBe('cate.version')
   })
 
-  it('lists a method\'s opt-in area with the namespaces\' areas', () => {
+  it('lists the methods\' opt-ins', () => {
     const api = defineCateApi('own', {
-      special: { access: 'control', handler: 'service', optIn: TEST_AREAS.notify },
-    }, { area: TEST_AREAS.panel })
-    expect(api.methods.special.area).toBe(TEST_AREAS.panel)
-    expect(api.methods.special.optIn).toBe(TEST_AREAS.notify)
-    expect(cliAreasOf([demo, api])).toEqual([TEST_AREAS.terminal, TEST_AREAS.panel, TEST_AREAS.notify])
+      special: { access: 'control', handler: 'service', optIn: NOTIFY },
+    })
+    expect(api.methods.special.optIn).toBe(NOTIFY)
+    expect(cliOptInsOf([demo, api])).toEqual([NOTIFY])
   })
 
   it('rejects malformed declarations', () => {
@@ -141,28 +122,21 @@ describe('cliAccessDenied', () => {
   const settings = (values: Record<string, unknown>) => (key: string) => values[key]
 
   it('requires the master switch', () => {
-    expect(cliAccessDenied(TEST_AREAS.terminal, 'read', settings({ cliTerminalReadEnabled: true }))).toMatch(/^cli-disabled/)
-    expect(cliAccessDenied(undefined, 'read', settings({ cliEnabled: true }))).toBeNull()
+    expect(cliAccessDenied('read', settings({ cliControlEnabled: true }))).toMatch(/^cli-disabled/)
+    expect(cliAccessDenied('read', settings({ cliEnabled: true }))).toBeNull()
   })
 
-  it('checks the area cell for the access class', () => {
-    const on = settings({ cliEnabled: true, cliTerminalReadEnabled: true })
-    expect(cliAccessDenied(TEST_AREAS.terminal, 'read', on)).toBeNull()
-    expect(cliAccessDenied(TEST_AREAS.terminal, 'control', on)).toBe(
-      'terminal-input-disabled: enable Terminal → Control in Cate Settings → CLI',
+  it('requires the control switch for control methods', () => {
+    expect(cliAccessDenied('control', settings({ cliEnabled: true }))).toBe(
+      'cli-control-disabled: enable Allow control in Cate Settings → CLI',
     )
+    expect(cliAccessDenied('control', settings({ cliEnabled: true, cliControlEnabled: true }))).toBeNull()
   })
 
-  it('leaves read methods of an area without a read cell behind the master switch only', () => {
-    expect(cliAccessDenied(TEST_AREAS.notify, 'read', settings({ cliEnabled: true }))).toBeNull()
-    expect(cliAccessDenied(TEST_AREAS.notify, 'control', settings({ cliEnabled: true }))).toMatch(/^notify-disabled/)
-  })
-
-  it('needs both the area cell and the opt-in cell', () => {
-    const check = (values: Record<string, unknown>) =>
-      cliAccessDenied(TEST_AREAS.panel, 'control', settings({ cliEnabled: true, ...values }), TEST_AREAS.notify)
-    expect(check({ cliPanelControlEnabled: true, cliNotifyEnabled: true })).toBeNull()
-    expect(check({ cliNotifyEnabled: true })).toMatch(/^panel-control-disabled/)
-    expect(check({ cliPanelControlEnabled: true })).toMatch(/^notify-disabled/)
+  it('needs the opt-in on top of the access switches', () => {
+    const check = (values: Record<string, unknown>) => cliAccessDenied('control', settings({ cliEnabled: true, ...values }), NOTIFY)
+    expect(check({ cliControlEnabled: true, cliNotifyEnabled: true })).toBeNull()
+    expect(check({ cliNotifyEnabled: true })).toMatch(/^cli-control-disabled/)
+    expect(check({ cliControlEnabled: true })).toBe('notify-disabled: enable Notifications in Cate Settings → CLI')
   })
 })

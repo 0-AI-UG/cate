@@ -29,23 +29,22 @@ export interface CanvasViewProps {
 interface NodeSlotProps {
   workspaceId: string
   canvasId: string
-  canvasPanelId: string
   nodeId: NodeId
 }
 
 // Reads its own focus flag so a focus change re-renders two nodes, not all.
-const NodeSlot = React.memo(function NodeSlot({ workspaceId, canvasId, canvasPanelId, nodeId }: NodeSlotProps) {
+const NodeSlot = React.memo(function NodeSlot({ workspaceId, canvasId, nodeId }: NodeSlotProps) {
   const exists = useCanvasView((s) => !!s.nodes[nodeId])
   const isFocused = useCanvasView((s) => focusedNodeId(s) === nodeId)
   if (!exists) return null
   return (
     <NodeErrorBoundary nodeId={nodeId}>
-      <CanvasNode workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} nodeId={nodeId} isFocused={isFocused} />
+      <CanvasNode workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} isFocused={isFocused} />
     </NodeErrorBoundary>
   )
 })
 
-function CanvasNodes({ workspaceId, canvasId, canvasPanelId, store }: CanvasViewProps & {
+function CanvasNodes({ workspaceId, canvasId, store }: Omit<CanvasViewProps, 'canvasPanelId'> & {
   store: NonNullable<ReturnType<typeof canvasViewFor>>
 }) {
   const keepMounted = useKeepMountedPanelIds(workspaceId)
@@ -55,7 +54,7 @@ function CanvasNodes({ workspaceId, canvasId, canvasPanelId, store }: CanvasView
     <>
       <PanelConnectionLayer workspaceId={workspaceId} />
       {staged.map((nodeId) => (
-        <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} nodeId={nodeId} />
+        <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} />
       ))}
     </>
   )
@@ -126,7 +125,7 @@ export function CanvasView({ workspaceId, canvasId, canvasPanelId }: CanvasViewP
           canvasPanelId={canvasPanelId}
           overlayChildren={<CanvasToolbar workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} />}
         >
-          <CanvasNodes workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} store={store} />
+          <CanvasNodes workspaceId={workspaceId} canvasId={canvasId} store={store} />
         </Canvas>
       </div>
     </CanvasViewProvider>

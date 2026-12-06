@@ -106,15 +106,16 @@ export function useAgentHookSettings(workspaceId: string | null | undefined): Ag
   return { available: !!runtime, config, rows, states, loading: !!runtime && (inspecting || !settingsReady), error: inspectionError ?? writeError, refresh, setMode }
 }
 
-/** A compact control in an existing agent row; identity belongs to its parent. */
-/** One row of an expanded agent's settings: label, value, action, on the
- *  grid every row of the block shares. */
+/** One row of an expanded agent's settings, laid out like a settings row:
+ *  label with its value under it, action on the right. */
 export function AgentSetupRow({ label, children, action }: { label: string; children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="grid grid-cols-[88px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2">
-      <span className="text-[11px] text-muted">{label}</span>
-      <span className="min-w-0 truncate text-xs text-primary">{children}</span>
-      {action ?? <span />}
+    <div className="flex min-h-12 items-center justify-between gap-4 border-t border-subtle py-2">
+      <div className="flex min-w-0 flex-col">
+        <span className="text-[13px] text-primary">{label}</span>
+        <span className="mt-0.5 min-w-0 truncate text-xs text-muted">{children}</span>
+      </div>
+      {action && <div className="shrink-0">{action}</div>}
     </div>
   )
 }
@@ -133,7 +134,7 @@ export function AgentHookControl({ agentId, name, controller, onChanged }: { age
       <AgentSetupRow
         label="Integration"
         action={
-          <DropdownSelect label={`${name} integration`} title="Cate hooks for new terminals" value={mode} disabled={!controller.available || controller.loading}
+          <DropdownSelect label={`${name} integration`} tooltip="Cate hooks for new terminals" value={mode} disabled={!controller.available || controller.loading}
             onChange={(value) => { void controller.setMode(agentId, value as AgentHookMode).then(onChanged) }}
             options={MODE_OPTIONS} className={agentSetupActionClass} />
         }
@@ -143,8 +144,8 @@ export function AgentHookControl({ agentId, name, controller, onChanged }: { age
           <span className="truncate">{status}</span>
         </span>
       </AgentSetupRow>
-      {needsApproval && <p role="status" className="px-3 pb-2 pl-[112px] text-[11px] text-muted">In the Codex terminal, open <code>/hooks</code> and review and trust Cate’s hooks. Then send a message to enable status tracking.</p>}
-      {row.hookTrust === 'unknown' && mode !== 'off' && <p className="px-3 pb-2 pl-[112px] text-[11px] text-muted">Open <code>/hooks</code> in Codex to check whether Cate’s hooks need approval.</p>}
+      {needsApproval && <p role="status" className="pb-2 text-[11px] text-muted">In the Codex terminal, open <code>/hooks</code> and review and trust Cate’s hooks. Then send a message to enable status tracking.</p>}
+      {row.hookTrust === 'unknown' && mode !== 'off' && <p className="pb-2 text-[11px] text-muted">Open <code>/hooks</code> in Codex to check whether Cate’s hooks need approval.</p>}
       {row.approvalDetection.source === 'config' && !controller.loading && (
         <div title={row.approvalDetection.detail}>
           <AgentSetupRow label="Approvals">{APPROVAL_LABELS[row.approvalDetection.mode]}</AgentSetupRow>

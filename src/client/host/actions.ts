@@ -2,20 +2,31 @@
 // button runs an action by id. A module declares its actions (kernel/interaction's
 // catalog: title, default key, menu placement) and binds what they do in one
 // `registerActions` call; panel types get theirs from their definitions
-// (panelActions.ts). The host also owns the panel rename and claimed-key
-// requests.
+// (panelActions.ts). An action about one panel runs on the panel its
+// context names (a panel menu's) or else on the focused leaf (`actionPanel`).
+// The host also owns the panel rename and claimed-key requests.
 
 import type { ClientFeature } from '@kernel/rpc/contract'
 import { clientUi, declareActions, declaredActions, errorMessage, subscribeDeclaredActions, type DeclaredAction } from '@kernel/interaction'
 import type { ActionId, ActionSpecs } from '@kernel/interaction/contract'
 import type { PanelId } from '@workspace/document/contract'
 import { clientHas } from '@client/connections'
+import { focusedLeafPanelId } from './focus'
 
 export interface ActionContext {
   /** The workspace the window shows, or null. */
   workspaceId: string | null
   /** The canvas the request came from (its context menu), when one did. */
   canvasId?: string
+  /** The panel the request is about (its context menu), when one is. */
+  panelId?: PanelId
+}
+
+/** The panel an action about one panel acts on: the one its context names,
+ *  else the focused leaf. */
+export function actionPanel(context: ActionContext): PanelId | null {
+  if (context.panelId) return context.panelId
+  return context.workspaceId ? focusedLeafPanelId(context.workspaceId) : null
 }
 
 export interface ActionBinding {
@@ -24,8 +35,6 @@ export interface ActionBinding {
   requires?: readonly ClientFeature[]
   /** Hidden from the palette and menus, and not run, while this is false. */
   enabled?: (context: ActionContext) => boolean
-  /** A short value shown beside the title in context menus (the path it copies). */
-  detail?: (context: ActionContext) => string | undefined
 }
 
 const bindings = new Map<ActionId, ActionBinding>()
@@ -75,10 +84,6 @@ export async function runAction(id: ActionId, context: ActionContext): Promise<b
   return true
 }
 
-export function actionDetail(id: ActionId, context: ActionContext): string | undefined {
-  return bindings.get(id)?.detail?.(context)
-}
-
 /** Declared actions that can run for `context`, in declaration order. */
 export function availableActions(context: ActionContext): DeclaredAction[] {
   return declaredActions().filter(({ id }) => canRunAction(id, context))
@@ -97,10 +102,29 @@ export function actionsVersion(): number {
 
 type RenameListener = (workspaceId: string, panelId: PanelId) => void
 const renameListeners = new Set<RenameListener>()
+let renameAnswer: { workspaceId: string; panelId: PanelId; rename: () => void } | null = null
 
-/** Asks the dock showing the panel's tab to start an inline rename. */
+/** Asks for an inline rename of the panel: the surface whose panel menu
+ *  asked (`runPanelMenuItem`) edits the title where it is, else the dock
+ *  showing the panel's tab. */
 export function requestPanelRename(workspaceId: string, panelId: PanelId): void {
+  if (renameAnswer?.workspaceId === workspaceId && renameAnswer.panelId === panelId) {
+    renameAnswer.rename()
+    return
+  }
   for (const listener of [...renameListeners]) listener(workspaceId, panelId)
+}
+
+/** Runs `body` with `rename` answering rename requests for the panel. */
+export async function answeringRename<T>(workspaceId: string, panelId: PanelId, rename: (() => void) | undefined, body: () => Promise<T>): Promise<T> {
+  if (!rename) return body()
+  const previous = renameAnswer
+  renameAnswer = { workspaceId, panelId, rename }
+  try {
+    return await body()
+  } finally {
+    renameAnswer = previous
+  }
 }
 
 export function onPanelRenameRequest(listener: RenameListener): () => void {

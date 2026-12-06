@@ -45,11 +45,10 @@ describe('pricing', () => {
     expect(lookupRate(table, 'sonnet')).toBeNull()
   })
 
-  it('prefers a custom price, then a recorded cost, then the rate table', () => {
+  it('prefers a recorded cost, then the rate table', () => {
     const totals = { uncachedInputTokens: 1_000_000, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 0, reasoningTokens: 0 }
     expect(priceUsage(table, 'gpt-5', totals, null)).toEqual({ costUsd: 1.25, costSource: 'modelPriced' })
     expect(priceUsage(table, 'gpt-5', totals, 9)).toEqual({ costUsd: 9, costSource: 'providerReported' })
-    expect(priceUsage(table, 'gpt-5', totals, 9, new Map([['gpt-5', { inputCostPerToken: 2e-6, outputCostPerToken: 0, cacheReadCostPerToken: 0, cacheCreationCostPerToken: 0 }]])).costUsd).toBe(2)
     expect(priceUsage(table, 'mystery', totals, null).costSource).toBe('unpriced')
   })
 })
@@ -162,7 +161,6 @@ describe('workspace usage', () => {
 
   const service = (options: { fetchRates?: () => Promise<unknown> } = {}) => createAgentUsage({
     root, dataDir: data, homeDir: home, stores: AGENT_SESSION_STORES, env: () => ({}),
-    priceOverrides: () => ({ 'gpt-5': { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 10 } }),
     fetchRates: options.fetchRates ?? (async () => RATES), now: () => Date.parse('2026-10-11T00:00:00Z'),
   })
 

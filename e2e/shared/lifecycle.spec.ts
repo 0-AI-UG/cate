@@ -93,8 +93,10 @@ for (const transport of TRANSPORTS) {
       expect(existsSync(runtimeJson)).toBe(true)
 
       await p.b.page.evaluate(() => window.__cateE2E!.openSettings('runtime'))
-      await p.b.page.getByRole('button', { name: 'Stop…' }).click()
-      await p.b.page.getByRole('button', { name: 'Stop workspace' }).click()
+      await p.b.page.getByRole('button', { name: 'Stop Workspace…' }).click()
+      // The one stop confirmation, asked only when work would end.
+      const confirm = p.b.page.getByRole('button', { name: 'Stop', exact: true })
+      await confirm.waitFor({ timeout: 3_000 }).then(() => confirm.click(), () => {})
 
       const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
       await expect.poll(() => alive(pid), { timeout: 20_000 }).toBe(false)
@@ -113,14 +115,14 @@ for (const transport of TRANSPORTS) {
       await expect.poll(() => alive(daemonPid), { timeout: 20_000 }).toBe(false)
 
       // A starts it again; B follows when it asks to.
-      await p.a.page.locator('[data-connection-blocker]').getByRole('button', { name: 'Start again' }).click()
+      await p.a.page.locator('[data-connection-blocker]').getByRole('option', { name: 'Start again' }).click()
       await expect.poll(() => connectionState(p.a.page, p.a.workspaceId), { timeout: 30_000 }).toBe('connected')
       await expect(p.a.page.locator('[data-connection-blocker]')).toHaveCount(0)
       // B is still in the Settings it stopped from. A paired device cannot
       // start the runtime, so it offers trying again once it runs.
       await p.b.page.keyboard.press('Escape')
       const bStart = transport === 'network' ? 'Try again' : 'Start again'
-      await p.b.page.locator('[data-connection-blocker]').getByRole('button', { name: bStart }).click()
+      await p.b.page.locator('[data-connection-blocker]').getByRole('option', { name: bStart }).click()
       await expect.poll(() => connectionState(p.b.page, p.b.workspaceId), { timeout: 30_000 }).toBe('connected')
       // The terminal comes back with a new shell for both.
       for (const c of [p.a, p.b]) await expect.poll(() => terminalText(c, panelId), { timeout: 20_000 }).toMatch(/\S/)

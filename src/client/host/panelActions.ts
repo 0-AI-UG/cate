@@ -1,13 +1,14 @@
 // Every panel type's actions, from its definition: `panel.new.<type>` for a
 // creatable type (File > New, its default key, the palette) and
-// `panel.<type>.<command>` for each command (sent to the focused panel of
-// the type; listed in the palette while one is focused, and under the type in
-// the menu bar's Panel menu when the command asks).
+// `panel.<type>.<command>` for each command (its op sent to the focused
+// panel of the type, or run by that panel's view; listed in the palette while
+// one is focused, and under the type in the menu bar's Panel menu when the
+// command asks).
 
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { isIconName, type ActionId, type ActionSpecs } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
-import { registerActions, type ActionBinding, type ActionContext } from './actions'
+import { registerActions, requestPanelShortcut, type ActionBinding, type ActionContext } from './actions'
 import { panelDefinitions } from './definitions'
 import { focusedLeafPanelId } from './focus'
 
@@ -37,6 +38,8 @@ export function registerPanelActions(create: (type: string, context: ActionConte
         ...(creation.key ? { key: creation.key } : {}),
         ...(isIconName(definition.icon) ? { icon: definition.icon } : {}),
         menu: { bar: 'file', group: 'new', order: creation.order },
+        // A held chord makes one panel; pages don't keep Cmd+T.
+        keys: { noRepeat: true, fromGuests: true },
       }
       bound[id] = { run: (context) => create(type, context) }
     }
@@ -44,6 +47,7 @@ export function registerPanelActions(create: (type: string, context: ActionConte
       const id = panelCommandActionId(type, command.id)
       specs[id] = {
         title: command.title,
+        ...(command.key ? { key: command.key } : {}),
         ...(command.keyHint ? { keyHint: command.keyHint } : {}),
         ...(isIconName(definition.icon) ? { icon: definition.icon } : {}),
         ...(command.menu ? { menu: { bar: 'panel', group: type, submenu: definition.label } } : {}),
@@ -53,7 +57,9 @@ export function registerPanelActions(create: (type: string, context: ActionConte
         enabled: (context) => !!focusedOfType(context, type),
         async run(context) {
           const panelId = focusedOfType(context, type)
-          if (panelId && context.workspaceId) await tryRuntimeFor(context.workspaceId)?.session.op({ panelId, op: command.op })
+          if (!panelId || !context.workspaceId) return
+          if (command.op === undefined) requestPanelShortcut(context.workspaceId, panelId, id)
+          else await tryRuntimeFor(context.workspaceId)?.session.op({ panelId, op: command.op })
         },
       }
     }

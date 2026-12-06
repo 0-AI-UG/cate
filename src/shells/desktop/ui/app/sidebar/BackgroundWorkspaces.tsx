@@ -4,12 +4,14 @@
 // stopped, so nothing keeps running unseen.
 
 import { useEffect, useSyncExternalStore } from 'react'
-import { Square } from 'lucide-react'
+import { Folder, Square } from 'lucide-react'
+import { isClientAttentive, onClientAttention } from '@client/document'
 import type { BackgroundRuntimes, BackgroundWorkspace } from '@client/workspaces'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { tryClientApp } from '../app'
 import { openLocalFolder } from '../navigation'
 import { confirmStop } from '../workspace/stopWorkspace'
+import { matchesSearch } from './search'
 
 /** How often the list is read again while the app has attention. */
 const REFRESH_MS = 15_000
@@ -22,20 +24,20 @@ function useBackground(background: BackgroundRuntimes | undefined): readonly Bac
   useEffect(() => {
     if (!background) return
     void background.refresh()
-    const refresh = () => { if (document.hasFocus()) void background.refresh() }
+    const refresh = () => { if (isClientAttentive()) void background.refresh() }
     const timer = setInterval(refresh, REFRESH_MS)
-    window.addEventListener('focus', refresh)
+    const stopAttention = onClientAttention(refresh)
     return () => {
       clearInterval(timer)
-      window.removeEventListener('focus', refresh)
+      stopAttention()
     }
   }, [background])
   return list
 }
 
-export function BackgroundWorkspaces(): JSX.Element | null {
+export function BackgroundWorkspaces({ query = '' }: { query?: string }): JSX.Element | null {
   const background = tryClientApp()?.background
-  const list = useBackground(background)
+  const list = useBackground(background).filter((workspace) => matchesSearch(query, workspace.name))
   if (!background || list.length === 0) return null
 
   const stop = (workspace: BackgroundWorkspace) => {
@@ -50,7 +52,7 @@ export function BackgroundWorkspaces(): JSX.Element | null {
       </div>
       {list.map((workspace) => (
         <div key={workspace.root} className="group mx-1.5 flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-secondary hover:bg-hover" title={workspace.root} data-background-workspace={workspace.root}>
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted opacity-45" aria-hidden="true"><Folder size={15} /></span>
           <button type="button" className="min-w-0 flex-1 truncate text-left hover:text-primary focus:outline-none" onClick={() => void openLocalFolder(workspace.root)} aria-label={`Open ${workspace.name}`}>
             {workspace.name}
           </button>

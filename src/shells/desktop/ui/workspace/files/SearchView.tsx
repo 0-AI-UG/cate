@@ -14,14 +14,14 @@ import { SearchStoreContext, useSearchStoreContext as useSearchStore } from './S
 interface ToggleBtnProps {
   active: boolean
   onClick: () => void
-  title: string
+  label: string
   children: React.ReactNode
 }
-const ToggleBtn: React.FC<ToggleBtnProps> = ({ active, onClick, title, children }) => (
-  <Tooltip label={title}>
+const ToggleBtn: React.FC<ToggleBtnProps> = ({ active, onClick, label, children }) => (
+  <Tooltip label={label}>
     <button
       type="button"
-      aria-label={title}
+      aria-label={label}
       aria-pressed={active}
       onClick={onClick}
       className={`flex items-center justify-center w-5 h-5 rounded-lg text-[11px] leading-none transition-colors ${
@@ -136,13 +136,13 @@ function SearchContent({ workspaceId, rootPath, scopeControl, onOpenMatch, focus
               className="w-full bg-surface-2 text-primary text-xs pl-7 pr-[70px] h-7 rounded-lg border border-subtle focus:border-focus outline-none"
             />
             <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-              <ToggleBtn active={matchCase} onClick={() => setOptions({ matchCase: !matchCase })} title="Match Case">
+              <ToggleBtn active={matchCase} onClick={() => setOptions({ matchCase: !matchCase })} label="Match Case">
                 Aa
               </ToggleBtn>
-              <ToggleBtn active={wholeWord} onClick={() => setOptions({ wholeWord: !wholeWord })} title="Match Whole Word">
+              <ToggleBtn active={wholeWord} onClick={() => setOptions({ wholeWord: !wholeWord })} label="Match Whole Word">
                 <span className="underline">ab</span>
               </ToggleBtn>
-              <ToggleBtn active={isRegex} onClick={() => setOptions({ isRegex: !isRegex })} title="Use Regular Expression">
+              <ToggleBtn active={isRegex} onClick={() => setOptions({ isRegex: !isRegex })} label="Use Regular Expression">
                 .*
               </ToggleBtn>
             </div>
@@ -207,7 +207,7 @@ function SearchContent({ workspaceId, rootPath, scopeControl, onOpenMatch, focus
       {hasQuery && (
         <div className="px-3 py-1 text-[11px] text-muted flex items-center gap-2 min-h-[22px]">
           {error ? (
-            <span className="text-red-400 truncate" title={error}>{error}</span>
+            <span className="text-danger truncate" title={error}>{error}</span>
           ) : status === 'searching' && matchCount === 0 ? (
             <span className="flex items-center gap-1.5"><Spinner size={11} />Searching</span>
           ) : matchCount === 0 ? (

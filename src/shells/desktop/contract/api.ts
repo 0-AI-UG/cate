@@ -6,11 +6,10 @@
 import type { ClientFeature, DeviceInfo } from '@kernel/rpc/contract'
 import type { DeviceStore } from '@kernel/state/contract'
 import type { ActionId, ContextMenuItem } from '@kernel/interaction/contract'
-import type { MenuModel } from './menu'
+import type { GuestKeyPress, MenuModel } from './menu'
 import type { FileRef } from '@workspace/files/contract'
 import type { Machine, MachineSetup, RunningWork, RuntimeInstallProgress } from '@runtime/daemon/contract'
 import type { PipeMessage } from './pipe'
-import type { CanvasBackgroundData } from './canvasBackgrounds'
 
 export type DesktopWindowKind = 'main' | 'detached'
 
@@ -37,6 +36,17 @@ export interface QuitStopping {
   name: string
   work: RunningWork[]
   startsAgain: boolean
+}
+
+/** A message main asks a main window to show in-app; the answer is the
+ *  index of the button chosen. */
+export interface MessageBoxRequest {
+  type?: 'none' | 'info' | 'error' | 'question' | 'warning'
+  message: string
+  detail?: string
+  buttons: string[]
+  defaultId?: number
+  cancelId?: number
 }
 
 /** A detached window of a workspace document (`DocWindow` id). */
@@ -99,6 +109,20 @@ export interface DragPayload {
   /** An inline `<svg>` icon, or empty. */
   iconSvg?: string
   size?: { width: number; height: number }
+  /** The theme's colours, so the ghost window (which has no stylesheet of
+   *  its own) looks like the drop feedback inside the app. */
+  theme?: DragGhostTheme
+}
+
+/** CSS colour values the drag ghost draws with, read from the theme. */
+export interface DragGhostTheme {
+  /** `--drop-outline`, `--drop-fill`, `--drop-label`. */
+  outline: string
+  fill: string
+  label: string
+  /** The title strip: `--surface-2` behind `--text-primary`. */
+  chrome: string
+  text: string
 }
 
 export interface DragPointer {
@@ -174,6 +198,9 @@ export interface DesktopApi {
     onQuitPrepare(handler: () => Promise<QuitStopping[]>): () => void
     /** Quitting is confirmed: leave every workspace on purpose (7.4). */
     onQuitLeave(handler: () => Promise<void>): () => void
+    /** Main asks this window to show a message (quitting, updates); the
+     *  handler answers with the chosen button's index. */
+    onShowMessage(handler: (request: MessageBoxRequest) => Promise<number>): () => void
     /** A path opened with the app (Finder, dock, argv): add and open it as a
      *  local workspace. Delivered once the renderer called `openRequestsReady`. */
     onOpenPath(listener: (path: string) => void): () => void
@@ -219,15 +246,12 @@ export interface DesktopApi {
     runNativeAction(action: NativeAction): Promise<void>
     /** Replaces the native menu bar (and the keys it answers). */
     setModel(model: MenuModel): Promise<void>
-    /** A menu pick or a key forwarded from a web page: an action to run. */
-    onAction(listener: (action: ActionId) => void): () => void
+    /** A menu pick, or a key forwarded from a web page (`guestKey`): an
+     *  action to run. */
+    onAction(listener: (action: ActionId, guestKey?: GuestKeyPress) => void): () => void
   }
   dialogs: {
     open(request: OpenDialogRequest): Promise<string[] | null>
-    /** Picks an image and copies it into `canvas-backgrounds/`; the managed path. */
-    pickCanvasBackground(): Promise<string | null>
-    readCanvasBackground(path: string): Promise<CanvasBackgroundData | null>
-    pruneCanvasBackgrounds(keepPath: string): Promise<void>
   }
   os: {
     openExternal(url: string): Promise<void>
@@ -279,7 +303,7 @@ export interface DesktopApi {
     dialMachine(machine: Machine, root: string): Promise<string>
     dialNetwork(target: DesktopNetworkTarget): Promise<string>
     dialLoopbackTcp(port: number): Promise<string>
-    /** Pairs with a runtime from a `cate://pair` link or a typed code. */
+    /** Pairs with a runtime from a pairing link or a typed code. */
     pair(request: { link: string; deviceName?: string }): Promise<PairResult>
     /** Main's loopback web proxy needs a pipe to a port of a runtime's machine. */
     onLoopbackRequest(listener: (request: LoopbackRequest) => void): () => void

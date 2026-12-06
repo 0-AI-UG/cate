@@ -62,7 +62,7 @@ for (const untitled of [true, false]) {
       await editorNode.getByRole('button', { name: 'Save As…', exact: true }).dispatchEvent('click')
       // The in-app save dialog opens in the draft's checkout.
       await page.getByRole('textbox', { name: 'File name' }).fill('saved.md')
-      await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await page.getByRole('textbox', { name: 'File name' }).press('Enter')
       await expect.poll(async () => (await snapshot(editor.panelId))?.filePath).toBe(promoted)
       expect(readFileSync(promoted, 'utf8')).toBe('User updated this')
       writeFileSync(promoted, 'Agent updated saved file')

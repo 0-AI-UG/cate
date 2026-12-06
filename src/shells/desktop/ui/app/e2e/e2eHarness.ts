@@ -188,8 +188,8 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
     },
     async writeTerminal(panelId, data, workspaceId) {
       const id = await ptyOf(panelId, workspaceId)
-      // As a view types: through an attach of its own, as a hidden viewer.
-      const attach = connectionOf(workspaceId).runtime.process.attach({ id, visible: false })
+      // As a view types: through an attach of its own.
+      const attach = connectionOf(workspaceId).runtime.process.attach({ id })
       await new Promise<void>((resolve) => {
         const off = attach.onEvent((event) => {
           if (event.kind !== 'screen') return

@@ -79,11 +79,12 @@ it('dismisses the overlay, then opens the working file through the placement flo
 it('automatically expands the requested file and reloads full context only when requested', async () => {
   await render('a.ts')
   expect(rt.vcs.fileDiff).toHaveBeenCalledWith(expect.objectContaining({ path: 'a.ts', contextLines: 3 }))
-  ui.showContextMenu.mockResolvedValueOnce('context')
+  const option = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((row) => row.textContent?.includes(label))!
   await act(async () => m.button('Display').click())
-  expect(ui.showContextMenu).toHaveBeenCalledWith(expect.arrayContaining([{ id: 'context', label: 'Full file context', type: 'checkbox', checked: false }]))
+  expect(option('Full file context').getAttribute('aria-checked')).toBe('false')
+  await act(async () => option('Full file context').click())
   await act(async () => m.button('Display').click())
-  expect(ui.showContextMenu).toHaveBeenLastCalledWith(expect.arrayContaining([{ id: 'context', label: 'Full file context', type: 'checkbox', checked: true }]))
+  expect(option('Full file context').getAttribute('aria-checked')).toBe('true')
   expect(rt.vcs.fileDiff).toHaveBeenLastCalledWith(expect.objectContaining({ contextLines: 999_999 }))
 })
 

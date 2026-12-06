@@ -8,7 +8,7 @@
 import type { ByteDuplex } from '@kernel/rpc/contract'
 import { dialCateConnect } from '../../connect/client'
 import { DEFAULT_CATE_CONNECT_URL } from '../../connect/contract'
-import { decodePairingUri, parsePairingCode, type PairingMode } from '../../pairing/contract'
+import { decodePairingUri, isPairingLink, parsePairingCode, type PairingMode } from '../../pairing/contract'
 import { pairWithRuntime, type KnownRuntimes } from '../../pairing/client'
 import { secureChannelDuplex, type KeyPair, type MessagePortLike } from '../../security/contract'
 import { formatAddress, pairingEndpoints, type NetworkEndpoint, type NetworkTarget, type PeerConnectionFactory, type WebSocketFactory } from '../contract'
@@ -46,7 +46,7 @@ export type SameNetworkDialer = <T>(options: SameNetworkDialOptions<T> & { verif
 export interface NetworkDialer {
   /** A message pipe to a paired runtime, already inside the security layer. */
   dialNetwork(target: NetworkTarget): Promise<ByteDuplex>
-  /** Pairs from a `cate://pair` link or a typed code and pins the runtime key. */
+  /** Pairs from a pairing link or a typed code and pins the runtime key. */
   pair(request: { link: string; deviceName?: string }): Promise<NetworkPairResult>
 }
 
@@ -124,7 +124,7 @@ export function createNetworkDialer(deps: NetworkDialerDeps): NetworkDialer {
       let fingerprint: string | undefined
       let addresses: string[] = []
       let mode: PairingMode | undefined
-      if (link.startsWith('cate://')) {
+      if (isPairingLink(link)) {
         const payload = decodePairingUri(link)
         ;({ runtimeId, secretId, secret, fingerprint, addresses, mode } = payload)
       } else {

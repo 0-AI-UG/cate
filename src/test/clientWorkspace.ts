@@ -111,8 +111,8 @@ const base = (type: string, extra: Partial<AnyPanelDefinition> = {}): AnyPanelDe
 /** Terminal, editor, browser (a surface), canvas and surface. */
 export function testPanelDefinitions(): AnyPanelDefinition[] {
   return [
-    base('terminal', { creation: { order: 1 }, opens: ['directory'] }),
-    base('editor', { icon: 'folders', creation: { order: 2 }, opens: ['file'], chrome: { flushTabBar: true } }),
+    base('terminal', { switchesWorktree: true, creation: { order: 1 }, opens: ['directory'] }),
+    base('editor', { icon: 'folders', switchesWorktree: true, creation: { order: 2 }, opens: ['file'], chrome: { flushTabBar: true } }),
     base('browser', { icon: 'globe', opens: ['url'], surface: { ops: {} } }),
     base('canvas', { icon: 'grid', canLiveOnCanvas: false, chrome: { floatingTabBar: true } }),
     base('surface', { icon: 'plus', placeholder: true }),

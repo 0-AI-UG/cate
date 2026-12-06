@@ -26,12 +26,12 @@ Panels, terminals, editors and Review panels are covered below.
 
 ## Permissions
 
-Each area needs its permission in the workspace's Settings → CLI: the master
-switch "Command-line control (cate CLI)" plus a Read and a Control cell per
-area (Browser, Browser passwords, Terminal, Panels, Files,
-Agents & reviews). Sending keystrokes to terminals (Terminal, Control) and
-using saved browser passwords are off by default. A denied call fails with an error naming the setting: tell the
-person which one to turn on instead of working around it.
+The workspace's Settings → CLI has the master switch "Command-line control
+(cate CLI)", which every call needs, and "Allow control", which every call
+that acts (creates, types, clicks, opens, starts or prompts) needs on top.
+Using saved browser passwords is a separate opt-in, off by default. A denied
+call fails with an error naming the setting: tell the person which one to
+turn on instead of working around it.
 
 ## Help, output and exit codes
 

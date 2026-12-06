@@ -3,7 +3,7 @@
 // closes the workspace or Cate, as three choices over `keepRunningWhile` worded for the machine
 // (one that sleeps, or a server), with a hint about paired devices.
 // The settings window hands it the workspace; the client adds what only it
-// knows (who is connected, the connection's state, adding a device) through
+// knows (who is connected, the connection's state) through
 // props.
 
 import { useEffect, useState, type ReactNode } from 'react'
@@ -13,7 +13,6 @@ import { setWorkspaceSetting, useWorkspaceSetting } from '../../kernel/settings'
 import { closeChoiceOf, closeChoiceTriggers, type CloseChoice, type KeepRunningTrigger, type RuntimeNetwork, type RuntimeStatus } from '@runtime/daemon/contract'
 import type { WorkspaceDevice } from '@runtime/pairing/contract'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { RunningWorkConfirm } from './RunningWork'
 
 const REACH: Record<RuntimeNetwork, number> = { off: 0, sameNetwork: 1, cateConnect: 2 }
 
@@ -39,18 +38,16 @@ function deviceNames(devices: readonly WorkspaceDevice[]): string {
 
 export interface AvailabilitySettingsProps {
   workspaceId: string | null
-  /** Panel titles for the running-work list. */
-  panelTitle?: (panelId: string) => string | undefined
-  renderPanelTitle?: (panelId: string) => ReactNode
+  /** Stops the workspace, asking first what would end (the client's one
+ *  stop confirmation). */
+  onStop?: () => void
   /** Names of the devices connected now, this one first. */
   connected?: readonly string[]
-  /** Opens adding a device (Share). */
-  onAddDevice?: () => void
   /** Extra rows the client adds (its connection notice). */
   children?: ReactNode
 }
 
-export function AvailabilitySettings({ workspaceId, panelTitle, renderPanelTitle, connected, onAddDevice, children }: AvailabilitySettingsProps): JSX.Element | null {
+export function AvailabilitySettings({ workspaceId, onStop, connected, children }: AvailabilitySettingsProps): JSX.Element | null {
   const runtime = useRuntime(workspaceId)
   const triggers = useWorkspaceSetting(workspaceId, 'keepRunningWhile')
   const [info, setInfo] = useState<RuntimeStatus | null>(null)
@@ -58,7 +55,6 @@ export function AvailabilitySettings({ workspaceId, panelTitle, renderPanelTitle
   const [infoError, setInfoError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [devices, setDevices] = useState<WorkspaceDevice[] | null>(null)
-  const [confirmingStop, setConfirmingStop] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -117,10 +113,6 @@ export function AvailabilitySettings({ workspaceId, panelTitle, renderPanelTitle
       {deviceNames(paired)} cannot connect once the workspace stops{server ? '' : ` or ${machine} sleeps`}.{' '}
       <button type="button" className={link} onClick={() => set(closeChoiceTriggers('always'))}>Stay available</button>
     </span>
-  ) : paired.length === 0 && devices && onAddDevice ? (
-    <span className="block text-xs text-muted">
-      Work together or connect your other device. <button type="button" className={link} onClick={onAddDevice}>Share workspace…</button>
-    </span>
   ) : undefined
 
   const connectedLine = connected && connected.length > 0
@@ -156,26 +148,10 @@ export function AvailabilitySettings({ workspaceId, panelTitle, renderPanelTitle
           {!info && (infoError
             ? <SecondaryButton onClick={() => setAttempt((n) => n + 1)}>Retry</SecondaryButton>
             : <Spinner size={14} label="Asking the runtime" className="text-muted" />)}
-          <SecondaryButton onClick={() => setConfirmingStop(true)} disabled={confirmingStop}>Stop Workspace…</SecondaryButton>
+          {onStop && <SecondaryButton onClick={onStop}>Stop Workspace…</SecondaryButton>}
         </div>
       </SettingRow>
       {children}
-      {confirmingStop && (
-        <div data-srow className="py-2">
-          <RunningWorkConfirm
-            runtime={runtime}
-            actionLabel="Stop workspace"
-            consequence="Stopping ends everything below for everyone in this workspace. Opening the workspace on its machine, or over SSH or WSL, starts it again; paired devices cannot."
-            title={panelTitle}
-            renderPanelTitle={renderPanelTitle}
-            onCancel={() => setConfirmingStop(false)}
-            onConfirm={async () => {
-              await runtime.runtime.stop()
-              setConfirmingStop(false)
-            }}
-          />
-        </div>
-      )}
     </div>
   )
 }

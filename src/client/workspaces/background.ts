@@ -32,18 +32,23 @@ async function gone(connection: WorkspaceConnection, timeoutMs: number): Promise
   })
 }
 
-/** Stops the running runtime at `target`, one this client need not show,
- *  asking `confirm` first when work would end. Resolves once it went away;
- *  false when the person kept it. */
+/** Stops the runtime `connection` is connected to, for everyone, asking
+ *  `confirm` first when work would end. Every stop goes through this: the
+ *  workspace's own settings, the background list, an overlapping workspace.
+ *  Resolves once it went away; false when the person kept it. */
+export async function stopConnected(connection: WorkspaceConnection, confirm: ConfirmStop): Promise<boolean> {
+  const outcome = await connection.runtime.runtime.whenLeft().catch(() => null)
+  const work = outcome?.work ?? []
+  if (work.length > 0 && !(await confirm(work))) return false
+  await connection.runtime.runtime.stop()
+  await gone(connection, 6000)
+  return true
+}
+
+/** Stops the running runtime at `target`, one this client need not show
+ *  (`stopConnected` over a short-lived connection). */
 export async function stopRunningAt(connections: WorkspaceConnections, target: ConnectionTarget, confirm: ConfirmStop): Promise<boolean> {
-  return connections.reach(target, async (connection) => {
-    const outcome = await connection.runtime.runtime.whenLeft().catch(() => null)
-    const work = outcome?.work ?? []
-    if (work.length > 0 && !(await confirm(work))) return false
-    await connection.runtime.runtime.stop()
-    await gone(connection, 6000)
-    return true
-  })
+  return connections.reach(target, (connection) => stopConnected(connection, confirm))
 }
 
 /** Stops the running workspace a refused connection overlaps (its folder
@@ -76,6 +81,8 @@ async function reopen(connection: WorkspaceConnection, attempts = 10, gapMs = 50
 
 export class BackgroundRuntimes {
   private snapshot: readonly BackgroundWorkspace[] = []
+  /** Every root with a live runtime on this machine, listed or not. */
+  private live: ReadonlySet<string> = new Set()
   private readonly listeners = new Set<() => void>()
   private refreshing: Promise<void> | null = null
   private again = false
@@ -96,6 +103,9 @@ export class BackgroundRuntimes {
   get supported(): boolean { return !!this.opts.transports.listLocal }
 
   getSnapshot = (): readonly BackgroundWorkspace[] => this.snapshot
+
+  /** Whether a runtime for `root` runs on this machine, as last listed. */
+  isRunning(root: string): boolean { return this.live.has(root) }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -162,8 +172,11 @@ export class BackgroundRuntimes {
       .filter((r) => !shown.has(r.root))
       .map((r) => ({ root: r.root, name: names.get(r.root) ?? folderName(r.root) }))
       .sort((a, b) => a.name.localeCompare(b.name))
-    if (JSON.stringify(next) === JSON.stringify(this.snapshot)) return
-    this.snapshot = next
+    const live = new Set(running.map((r) => r.root))
+    const liveChanged = live.size !== this.live.size || [...live].some((root) => !this.live.has(root))
+    if (!liveChanged && JSON.stringify(next) === JSON.stringify(this.snapshot)) return
+    this.live = live
+    if (JSON.stringify(next) !== JSON.stringify(this.snapshot)) this.snapshot = next
     for (const listener of [...this.listeners]) {
       try { listener() } catch { /* isolate listeners */ }
     }

@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Point } from '@workspace/canvas/contract'
 import { dockStacks, type DockNode, type PanelId, type PanelRelation } from '@workspace/document/contract'
 import { panelConnectionCurve, panelConnectionCurvePath, panelConnectionMidpoint } from '@workspace/canvas/contract'
 import {
   PanelRelationSelector,
-  manageConnection,
   RelationCanvasProvider,
   useRelationUi,
   useRelationsEnabled,
@@ -77,20 +76,20 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
     return [...byNodePair.values()]
   }, [activeTabs, dragGhost, dragSourceNodeId, nodes, panelRelationsEnabled, relations, waypointPreview])
 
-  if (connections.length === 0) return null
-
   const isEmphasized = (connection: RenderedConnection) =>
     hoveredId === connection.relation.id || selection.includes(connection.source.id) || selection.includes(connection.target.id)
-  const outlined = new Map<string, ViewNode>()
-  for (const connection of connections) {
-    if (!isEmphasized(connection)) continue
-    for (const node of [connection.source, connection.target]) {
-      if (!selection.includes(node.id)) outlined.set(node.id, node)
-    }
-  }
+  // The ends of an emphasised connection are outlined by the nodes themselves.
+  const connectedIds = [...new Set(connections.filter(isEmphasized).flatMap((c) => [c.source.id, c.target.id]))].sort()
+  const connectedKey = connectedIds.join('\n')
+  useEffect(() => {
+    const store = canvasStore.getState()
+    store.setNodeEmphasis('connections', 'connected', connectedKey ? connectedKey.split('\n') : [])
+  }, [canvasStore, connectedKey])
+  useEffect(() => () => canvasStore.getState().setNodeEmphasis('connections', 'connected', []), [canvasStore])
+
+  if (connections.length === 0) return null
 
   const selectors = connections.map((connection) => {
-    if (!selection.includes(connection.source.id) && !selection.includes(connection.target.id)) return null
     const position = panelConnectionMidpoint(
       { origin: connection.source.origin, size: connection.source.size },
       { origin: connection.target.origin, size: connection.target.size },
@@ -118,23 +117,6 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
         height="1"
         style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 500 }}
       >
-        {[...outlined.values()].map((node) => (
-          <rect
-            key={`outline-${node.id}`}
-            data-panel-connection-outline={node.id}
-            x={node.origin.x - 3}
-            y={node.origin.y - 3}
-            width={node.size.width + 6}
-            height={node.size.height + 6}
-            rx={13}
-            fill="none"
-            stroke="var(--focus-blue)"
-            strokeWidth={1}
-            strokeOpacity={0.4}
-            vectorEffect="non-scaling-stroke"
-            style={{ pointerEvents: 'none' }}
-          />
-        ))}
         {connections.map((connection) => {
           const fullCurve = panelConnectionCurve(
             { origin: connection.source.origin, size: connection.source.size },
@@ -155,15 +137,11 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
                 fill="none"
                 stroke="transparent"
                 strokeWidth={14}
-                vectorEffect="non-scaling-stroke"
-                style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                style={{ pointerEvents: 'stroke' }}
                 onMouseEnter={() => setHoveredId(connection.relation.id)}
                 onMouseLeave={() => setHoveredId((id) => (id === connection.relation.id ? null : id))}
                 onMouseDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  void manageConnection(workspaceId, connection.relation.id)
-                }}
+                onClick={(event) => event.stopPropagation()}
               />
               <path
                 data-panel-connection="relation"
@@ -172,7 +150,6 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
                 fill="none"
                 stroke={color}
                 strokeWidth={emphasized ? 1.75 : 1.25}
-                vectorEffect="non-scaling-stroke"
                 className="cate-panel-connection"
                 style={{ transition: 'stroke-width 150ms ease, stroke 150ms ease', pointerEvents: 'none' }}
               />

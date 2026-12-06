@@ -23,7 +23,6 @@ import { opChanges } from './ops'
 import { docIndex, dockOf, isCanvasDock, placementOf, sameDockRef } from './placement'
 import { canvasPanelOf } from './selectors'
 import {
-  copyRelation,
   MAIN_WINDOW,
   type DocWindow,
   type PanelId,
@@ -368,7 +367,7 @@ function addRelation(doc: Doc, change: Extract<DocChange, { kind: 'addRelation' 
       || (r.fromPanelId === relation.toPanelId && r.toPanelId === relation.fromPanelId))) {
     rejected('these panels are already related')
   }
-  return { ...doc, relations: { ...doc.relations, [relation.id]: copyRelation(relation) } }
+  return { ...doc, relations: { ...doc.relations, [relation.id]: { ...relation } } }
 }
 
 function updateRelation(doc: Doc, change: Extract<DocChange, { kind: 'updateRelation' }>): Doc {

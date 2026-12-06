@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PanelRecord } from '@workspace/document/contract'
 import { connectedPanelIds, panelReference, relationContextMode, type RelationContextMode } from '@workspace/relations/contract'
-import { removeRelation, setRelationContextMode } from './actions'
+import { disconnectPanels, setRelationContextMode } from './actions'
 import { relationRoleOf, useRelationMap, useRelationPanels, useRelationsEnabled } from './host'
 import { relationUiPort, type RelationContextTransport } from './port'
 
@@ -52,12 +52,7 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   const insert = useCallback((target: PanelRecord) => {
     relationUiPort().pasteReference(workspaceId, panel.id, `${panelReference(target, relationRoleOf)} `)
   }, [workspaceId, panel.id])
-  const disconnect = useCallback((target: PanelRecord) => {
-    for (const relation of Object.values(relationMap)) {
-      const between = (relation.fromPanelId === panel.id && relation.toPanelId === target.id) || (relation.toPanelId === panel.id && relation.fromPanelId === target.id)
-      if (between) removeRelation(workspaceId, relation.id)
-    }
-  }, [workspaceId, panel.id, relationMap])
+  const disconnect = useCallback((target: PanelRecord) => disconnectPanels(workspaceId, panel.id, target.id), [workspaceId, panel.id])
   const setMode = useCallback((next: RelationContextMode) => setRelationContextMode(workspaceId, panel.id, next), [workspaceId, panel.id])
   const preview = useCallback(async () => {
     // What the runtime would send, guidance included.

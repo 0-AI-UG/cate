@@ -118,8 +118,8 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
   )
 }
 
-/** The card while the workspace is not ready: the connection's status, that
- *  it is loading once connected, or that it is not open here. */
+/** The card while the workspace is not ready: the connection's status, or
+ *  that it is not open here (connected and loading is the logo, above). */
 function OpeningStatus({ workspaceId, connection, state }: { workspaceId: string; connection: WorkspaceConnection | undefined; state: ConnectionState }): JSX.Element {
   if (!connection || state.kind === 'closed') {
     return (
@@ -133,6 +133,5 @@ function OpeningStatus({ workspaceId, connection, state }: { workspaceId: string
       />
     )
   }
-  if (state.kind === 'connected') return <StatusCard title="Opening" message="Loading the workspace." busy />
   return <ConnectionStatusCard workspaceId={workspaceId} connection={connection} state={state} />
 }

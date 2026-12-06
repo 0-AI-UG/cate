@@ -3,7 +3,7 @@
 // workspace views, the review and agent changes openers, file drops, native
 // window actions, the menu bar sync and the desktop settings pages.
 
-import { SettingRow, Toggle } from '../ui/kernel/interaction'
+import { SettingRow, Toggle, keyLabel } from '../ui/kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { setClientSetting, useClientSetting } from '../ui/kernel/settings'
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
@@ -27,11 +27,14 @@ import '../ui/panels/surface'
 
 // --- Desktop settings pages -------------------------------------------------------
 
+/** The native Quit item's key (an Electron role, not an action). */
+const QUIT_KEY = storedShortcut('q', { command: true })
+
 function GeneralPage() {
   const warnBeforeQuit = useClientSetting('warnBeforeQuit')
   return (
     <div className="flex flex-col gap-1">
-      <SettingRow label="Warn before quit" description="Ask before quitting with Cmd+Q">
+      <SettingRow label="Warn before quit" description={`Ask before quitting with ${keyLabel(QUIT_KEY)}`}>
         <Toggle checked={warnBeforeQuit} onChange={(v) => setClientSetting('warnBeforeQuit', v)} />
       </SettingRow>
       <SettingRow
@@ -41,7 +44,7 @@ function GeneralPage() {
         <button
           type="button"
           onClick={() => clientUi().openExternal('https://cate.cero-ai.com/privacy')}
-          className="text-blue-400 hover:text-blue-300 text-[12px] font-medium whitespace-nowrap"
+          className="text-accent hover:underline text-[12px] font-medium whitespace-nowrap"
         >
           Privacy Policy
         </button>
@@ -73,7 +76,7 @@ function UpdatesPage() {
 /** What the main process runs for this window. */
 const WINDOW_ACTIONS = defineActions({
   newWindow: { title: 'New Window', key: storedShortcut('n', { command: true, shift: true }), menu: { bar: 'file', group: 'window' } },
-  closeWindow: { title: 'Close Window', key: storedShortcut('w', { command: true, shift: true }), menu: { bar: 'file', group: 'close', order: 1 } },
+  closeWindow: { title: 'Close Window', key: storedShortcut('w', { command: true, shift: true }), menu: { bar: 'file', group: 'close', order: 1 }, keys: { noRepeat: true, fromGuests: true } },
   showMainWindow: { title: 'Main Window', menu: { bar: 'window', group: 'main' } },
   toggleFullscreen: { title: 'Toggle Full Screen', key: storedShortcut('f', { command: true, control: true }), menu: { bar: 'view', group: 'window' } },
   reloadWindow: { title: 'Force Reload Window', menu: { bar: 'view', group: 'dev' } },

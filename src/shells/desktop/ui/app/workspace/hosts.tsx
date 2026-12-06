@@ -7,7 +7,7 @@ import { tryRuntimeFor } from '@kernel/rpc/client'
 import { isIconName } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { useDocument } from '../../client/document'
-import { confirmClose, createPanel, creatableDefinitions, focusedPanelId, panelDefinition } from '@client/host'
+import { confirmClose, createPanel, creatableDefinitions, newPanelNear, panelDefinition } from '@client/host'
 import { activeCanvasId, createPanelOnCanvas, useCanvasUi } from '../../client/layout/canvas'
 import { useWorkspaceRoot } from '../../client/connections'
 import { panelsBoundTo } from '@workspace/repository/contract'
@@ -58,7 +58,7 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
       const doc = documentStoreFor(workspaceId)?.getSnapshot()
       const canvasId = opts?.canvasPanelId ? doc?.panels[opts.canvasPanelId]?.canvasId : activeCanvasId(workspaceId)
       if (canvasId) return createPanelOnCanvas(workspaceId, canvasId, type, options) !== null
-      return createPanel(workspaceId, type, { ...options, near: focusedPanelId(workspaceId) ?? undefined }) !== null
+      return createPanel(workspaceId, type, { ...options, near: newPanelNear(workspaceId) }) !== null
     },
     worktreePanelSummary(worktreeId) {
       const doc = documentStoreFor(workspaceId)?.getSnapshot()

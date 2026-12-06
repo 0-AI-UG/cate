@@ -66,7 +66,7 @@ it('prefetches new nodes during pan and prunes trailing nodes after settling', a
   } finally { act(() => root.unmount()); store.getState().dispose(); vi.useRealTimers() }
 })
 
-it('keeps focused, pinned and native-surface nodes mounted beyond the margin', async () => {
+it('keeps focused, locked and native-surface nodes mounted beyond the margin', async () => {
   const { createCanvasView } = await import('./store')
   const { fakeDocument, canvasDocument } = await import('./testing.canvas')
   const { rect } = await import('@workspace/canvas/contract')
@@ -75,7 +75,7 @@ it('keeps focused, pinned and native-surface nodes mounted beyond the margin', a
   const store = createCanvasView({ workspaceId: 'test', canvasId: 'c1', document, animate: false })
   store.getState().setContainerSize({ width: 1000, height: 800 })
   store.getState().focusNode('n0')
-  store.getState().togglePin('n1')
+  store.getState().toggleLock('n1')
   const host = globalThis.document.createElement('div')
   const root = createRoot(host)
   const keep = new Set(['p2'])
@@ -85,7 +85,7 @@ it('keeps focused, pinned and native-surface nodes mounted beyond the margin', a
     expect(host.textContent).toBe('n0,n1,n2')
     act(() => store.getState().unfocus())
     expect(host.textContent).toBe('n1,n2')
-    act(() => store.getState().togglePin('n1'))
+    act(() => store.getState().toggleLock('n1'))
     expect(host.textContent).toBe('n2')
   } finally { act(() => root.unmount()); store.getState().dispose() }
 })

@@ -163,7 +163,7 @@ export async function openWorkspace(page: Page, dir: string): Promise<string> {
   const opened = page.evaluate((root) => window.__cateE2E!.addWorkspace(undefined, root), dir)
     .then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }))
     .then((result) => { done = true; return result })
-  const trust = page.getByRole('button', { name: 'Trust and open' })
+  const trust = page.getByRole('option', { name: 'Trust and open' })
   await expect.poll(async () => done || await trust.isVisible(), { timeout: 30_000, message: 'workspace opens or asks for trust' }).toBe(true)
   if (!done) await trust.click({ noWaitAfter: true })
   const result = await opened

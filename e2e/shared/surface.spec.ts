@@ -7,7 +7,7 @@ import { describeShared, doc, nodeOf, propose, seedShared, snapshot, type Shared
 const typeOf = async (c: SharedClient, id: string) => (await doc(c))?.panels[id]?.type
 
 describeShared('surface', (pair) => {
-  test('a surface made in A shows its picker in B; B picks Agent Review through the UI', async () => {
+  test('a surface made in A shows its picker in B; B picks Review through the UI', async () => {
     const { a, b } = pair()
     const { panelId, nodeId } = await seedShared(pair(), a, 'surface', { x: 80, y: 80 })
     const picker = b.page.locator(`[data-node-id="${nodeId}"] [role="group"][aria-label="Open a surface"]`)
@@ -15,7 +15,7 @@ describeShared('surface', (pair) => {
     // The first click focuses the node (its unfocused overlay takes it).
     const overlay = b.page.locator(`[data-node-id="${nodeId}"] [data-unfocused-overlay]`)
     if (await overlay.count()) await overlay.click()
-    await picker.getByRole('button', { name: /Agent Review/ }).click()
+    await picker.getByRole('button', { name: /Review/ }).click()
     for (const c of [a, b]) await expect.poll(() => typeOf(c, panelId)).toBe('review')
     // Same node, now rendering the review.
     await expect.poll(async () => (await nodeOf(a, nodeId))?.panelId).toBe(panelId)

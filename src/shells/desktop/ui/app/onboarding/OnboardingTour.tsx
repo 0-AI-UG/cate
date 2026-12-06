@@ -8,6 +8,8 @@ import { ArrowLeft, ArrowRight, X } from 'lucide-react'
 import { track } from '../desktop'
 import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../../kernel/state'
 import { useUIStore } from '../state/uiStore'
+import { actionSpec } from '@kernel/interaction'
+import { isMacKeyboard, useActionKeyLabel } from '../../kernel/interaction'
 import { ONBOARDING_STEPS, type OnboardingStep } from './steps'
 import doneHeader from '../assets/done-header.jpg'
 
@@ -104,9 +106,16 @@ const clampY = (y: number, vh: number): number => Math.max(12, Math.min(y, vh - 
 
 /** Render a step body with minimal **bold** support, segments wrapped in
  *  double asterisks become <strong>, everything else stays plain text. */
+/** A step's text with `{mod}` and `{action}` filled in for this keyboard (an
+ *  unbound action reads as its title). */
+function withKeys(body: string, keyLabel: (action: string) => string | null): string {
+  return body.replace(/\{([\w.]+)\}/g, (_, name: string) =>
+    name === 'mod' ? (isMacKeyboard() ? '⌘' : 'Ctrl') : keyLabel(name) ?? actionSpec(name)?.title ?? name)
+}
+
 function renderBody(body: string) {
   return body.split(/\*\*(.+?)\*\*/g).map((seg, i) =>
-    i % 2 === 1 ? <strong key={i} className="font-semibold text-white">{seg}</strong> : seg,
+    i % 2 === 1 ? <strong key={i} className="font-semibold text-primary">{seg}</strong> : seg,
   )
 }
 
@@ -136,6 +145,8 @@ export function OnboardingTour(): JSX.Element | null {
   const active = loaded && noticeAcknowledgedVersion >= TELEMETRY_NOTICE_VERSION && !completed
 
   const current = ONBOARDING_STEPS[step]
+  const keyLabel = useActionKeyLabel()
+  const chip = current.keyAction ? keyLabel(current.keyAction) : null
 
   // Re-measure the target on step change, scroll, and resize so the spotlight
   // tracks the live layout.
@@ -226,7 +237,7 @@ export function OnboardingTour(): JSX.Element | null {
             width: box.width,
             height: box.height,
             boxShadow: '0 0 0 9999px rgba(0,0,0,0.45)',
-            outline: '2px solid rgba(96,165,250,0.95)',
+            outline: '2px solid var(--focus-blue)',
             outlineOffset,
           }}
         />
@@ -236,13 +247,13 @@ export function OnboardingTour(): JSX.Element | null {
 
       {/* Card */}
       <div
-        className="absolute rounded-[10px] bg-surface-1 border border-white/[0.08] shadow-[0_16px_48px_-16px_rgb(0_0_0/0.8)] overflow-hidden flex flex-col"
+        className="absolute rounded-[10px] bg-surface-1 border border-subtle shadow-[0_16px_48px_-16px_rgb(0_0_0/0.8)] overflow-hidden flex flex-col"
         style={{ left, top, bottom, width: cardWidth, animation: 'onboarding-card-in 0.18s ease-out' }}
       >
         <button
           onClick={() => finish('skipped')}
           className={`absolute top-3 right-3 z-10 w-6 h-6 flex items-center justify-center rounded-full transition-colors ${
-            hero ? 'text-white/80 bg-black/30 hover:bg-black/50 hover:text-white' : 'text-[#777] hover:text-white hover:bg-white/[0.06]'
+            hero ? 'text-white/80 bg-black/30 hover:bg-black/50 hover:text-white' : 'text-muted hover:text-primary hover:bg-hover'
           }`}
           aria-label="Skip tour"
         >
@@ -268,20 +279,15 @@ export function OnboardingTour(): JSX.Element | null {
 
         <div className={`relative flex flex-col gap-3 ${hero ? 'px-6 pb-5 -mt-10' : 'p-5'}`}>
           <div>
-            <h2 className={`text-white font-bold leading-tight pr-6 ${hero ? 'text-[20px] tracking-tight [text-shadow:0_2px_12px_rgba(0,0,0,0.6)]' : 'text-[15px]'}`}>{current.title}</h2>
-            <p className={`text-[#9a9a9f] leading-relaxed mt-1.5 ${hero ? 'text-[13px]' : 'text-[12.5px]'}`}>{renderBody(current.body)}</p>
+            <h2 className={`text-primary font-bold leading-tight pr-6 ${hero ? 'text-[20px] tracking-tight [text-shadow:0_2px_12px_rgba(0,0,0,0.6)]' : 'text-[15px]'}`}>{current.title}</h2>
+            <p className={`text-secondary leading-relaxed mt-1.5 ${hero ? 'text-[13px]' : 'text-[12.5px]'}`}>{renderBody(withKeys(current.body, keyLabel))}</p>
           </div>
 
-          {current.keys && (
+          {chip && (
             <div className="flex items-center gap-1.5">
-              {current.keys.map((k) => (
-                <kbd
-                  key={k}
-                  className="px-2 py-1 rounded-md bg-white/[0.06] border border-white/[0.1] text-white text-[12px] font-semibold min-w-[24px] text-center"
-                >
-                  {k}
-                </kbd>
-              ))}
+              <kbd className="px-2 py-1 rounded-md bg-hover border border-subtle text-primary text-[12px] font-semibold min-w-[24px] text-center">
+                {chip}
+              </kbd>
             </div>
           )}
 
@@ -291,7 +297,7 @@ export function OnboardingTour(): JSX.Element | null {
             {ONBOARDING_STEPS.map((_, i) => (
               <span
                 key={i}
-                className={`h-1.5 rounded-full transition-all ${i === step ? 'w-4 bg-blue-400' : 'w-1.5 bg-white/[0.18]'}`}
+                className={`h-1.5 rounded-full transition-all ${i === step ? 'w-4 bg-accent' : 'w-1.5 bg-[var(--border-strong)]'}`}
               />
             ))}
           </div>
@@ -299,7 +305,7 @@ export function OnboardingTour(): JSX.Element | null {
             {step > 0 && (
               <button
                 onClick={back}
-                className="w-7 h-7 flex items-center justify-center rounded-full text-[#999] hover:text-white hover:bg-white/[0.06] transition-colors"
+                className="w-7 h-7 flex items-center justify-center rounded-full text-muted hover:text-primary hover:bg-hover transition-colors"
                 aria-label="Previous"
               >
                 <ArrowLeft size={14} />
@@ -307,7 +313,7 @@ export function OnboardingTour(): JSX.Element | null {
             )}
             <button
               onClick={next}
-              className="inline-flex items-center gap-1.5 text-[12px] font-semibold pl-4 pr-3 py-1.5 rounded-full bg-blue-500 text-white hover:bg-blue-400 transition-all"
+              className="inline-flex items-center gap-1.5 text-[12px] font-semibold pl-4 pr-3 py-1.5 rounded-full bg-accent text-inverse hover:brightness-110 transition-all"
             >
               {isLast ? 'Get started' : 'Next'}
               {!isLast && <ArrowRight size={13} />}

@@ -7,7 +7,7 @@ import { workspaceSettingsTable, type WorkspaceSettings } from '@panels/settings
 import { installMockClientUi } from '../../../../../test/clientUi'
 import type { WorkspaceDevice } from '@runtime/pairing/contract'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
-import { DevicesPage, formatCountdown } from './DevicesPage'
+import { DevicesPage } from './DevicesPage'
 import { SharePanel } from './ShareDialog'
 
 type Event = ChannelEvent<WorkspaceSettings, Partial<WorkspaceSettings>>
@@ -85,29 +85,40 @@ afterEach(() => {
   installClientIdentity(null)
 })
 
+const row = (label: string) => button(label)!
+
 describe('Share and Devices', () => {
-  it('asks first, turns network access on before creating a code, then shows the code, QR and expiry', async () => {
+  it('makes nothing until an invite is picked; the invite turns on access from anywhere, then shows the code, QR and expiry', async () => {
     const { runtime, calls } = fakeRuntime()
     uninstall = setRuntimeResolver((id) => (id === 'w1' ? runtime : null))
     installMockClientUi()
-    const cancel = vi.fn()
-    act(() => root.render(<SharePanel workspaceId="w1" onCancel={cancel} />))
+    act(() => root.render(<SharePanel workspaceId="w1" />))
     await flush()
     expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Host computer only')
-    // Nothing is made or turned on before the person confirms.
-    expect(host.textContent).toContain('Anyone who joins can use this computer as you')
-    expect(host.textContent).toContain('Turns on same-network access first')
+    expect(host.textContent).toContain('Devices you invite can run commands and read files as you.')
     expect(calls).toEqual([])
-    await act(async () => { button('Cancel')!.click() })
-    expect(cancel).toHaveBeenCalled()
-    expect(calls).toEqual([])
-    await act(async () => { button('Create Invite')!.click() })
+    await act(async () => { row('Invite a device').click() })
     await flush()
-    expect(calls).toEqual(['set runtimeNetwork=sameNetwork', 'createSecret sameNetwork'])
+    expect(calls).toEqual(['set runtimeNetwork=cateConnect', 'createSecret cateConnect'])
     expect(host.textContent).toContain('ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567')
-    expect(host.textContent).toMatch(/Expires in (9:59|10:00)/)
+    expect(host.textContent).toContain('Scan with your iPhone camera, or type the code in Join Workspace')
     expect(host.querySelector('[data-testid="pairing-qr"] svg')).not.toBeNull()
-    expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Nearby only')
+    expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Anywhere')
+    expect(row('Invite a device').getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('a digit picks a row', async () => {
+    const { runtime, calls } = fakeRuntime()
+    uninstall = setRuntimeResolver(() => runtime)
+    installMockClientUi()
+    act(() => root.render(<SharePanel workspaceId="w1" />))
+    await flush()
+    const list = host.querySelector('[data-list-row]')!.closest('[tabindex="-1"]:not([data-list-row])') as HTMLElement
+    expect([...host.querySelectorAll<HTMLElement>('[data-list-row]')].map((row) => row.dataset.key)).toEqual(['1', '2', '3', '4'])
+    await act(async () => { list.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true })) })
+    await flush()
+    expect(row('Invite a device').getAttribute('aria-expanded')).toBe('true')
+    expect(calls).toEqual(['set runtimeNetwork=cateConnect', 'createSecret cateConnect'])
   })
 
   it('copies the displayed pairing code and confirms the copy', async () => {
@@ -116,7 +127,8 @@ describe('Share and Devices', () => {
     const ui = installMockClientUi()
     act(() => root.render(<SharePanel workspaceId="w1" />))
     await flush()
-    await act(async () => { button('Create Invite')!.click() })
+    await act(async () => { row('Invite a device').click() })
+    await flush()
     const copy = host.querySelector('[aria-label="Copy pairing code"]') as HTMLButtonElement
     expect(copy).not.toBeNull()
     await act(async () => copy.click())
@@ -131,37 +143,35 @@ describe('Share and Devices', () => {
     const ui = installMockClientUi()
     act(() => root.render(<SharePanel workspaceId="w1" />))
     await flush()
-    await act(async () => { button('Create Invite')!.click() })
+    await act(async () => { row('Invite a device').click() })
+    await flush()
     const copy = host.querySelector('[aria-label="Copy pairing code"]') as HTMLButtonElement
     expect(copy.disabled).toBe(true)
+    expect(button('New code')).toBeDefined()
     act(() => copy.click())
     expect(ui.writeClipboard).not.toHaveBeenCalled()
   })
 
-  it('asks again for every new code, after New code and after the access changes', async () => {
-    const { runtime, calls } = fakeRuntime()
+  it('renews the code when it runs out; changing the access drops the shown code', async () => {
+    const { runtime, calls } = fakeRuntime(50)
     uninstall = setRuntimeResolver(() => runtime)
-    installMockClientUi()
+    installMockClientUi({ confirm: vi.fn(async () => true) })
     act(() => root.render(<SharePanel workspaceId="w1" />))
     await flush()
-    await act(async () => { button('Create Invite')!.click() })
+    await act(async () => { row('Invite a device').click() })
     await flush()
     expect(host.textContent).toContain('ABCD-EFGH')
 
-    await act(async () => { button('New code')!.click() })
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)) })
     await flush()
-    expect(host.textContent).not.toContain('ABCD-EFGH')
-    expect(host.textContent).toContain('Anyone who joins can use this computer as you')
-    await act(async () => { button('Create Invite')!.click() })
-    await flush()
-    expect(host.textContent).toContain('ABCD-EFGH')
+    expect(calls.slice(0, 3)).toEqual(['set runtimeNetwork=cateConnect', 'createSecret cateConnect', 'createSecret cateConnect'])
 
-    const anywhere = [...host.querySelectorAll('[role="radio"]')].find((b) => b.textContent?.includes('Anywhere')) as HTMLButtonElement
-    await act(async () => { anywhere.click() })
+    const nearby = [...host.querySelectorAll('[role="radio"]')].find((b) => b.textContent?.includes('Nearby')) as HTMLButtonElement
+    await act(async () => { nearby.click() })
     await flush()
     expect(host.textContent).not.toContain('ABCD-EFGH')
-    expect(host.textContent).toContain('Anyone who joins can use this computer as you')
-    expect(calls).toEqual(['set runtimeNetwork=sameNetwork', 'createSecret sameNetwork', 'createSecret sameNetwork', 'set runtimeNetwork=cateConnect'])
+    expect(row('Invite a device').getAttribute('aria-expanded')).toBe('false')
+    expect(calls.at(-1)).toBe('set runtimeNetwork=sameNetwork')
   })
 
   it('widens access at once and asks before narrowing it', async () => {
@@ -196,10 +206,5 @@ describe('Share and Devices', () => {
     expect(runtime.pairing.revoke).toHaveBeenCalledWith({ deviceKey: 'aa' })
     expect(host.textContent).not.toContain('Anton phone')
     expect(host.textContent).toContain('Laptop')
-  })
-
-  it('formats the countdown', () => {
-    expect(formatCountdown(599)).toBe('9:59')
-    expect(formatCountdown(5)).toBe('0:05')
   })
 })

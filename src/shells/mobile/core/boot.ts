@@ -28,9 +28,6 @@ export interface MobileClient {
   pair: NonNullable<ShellTransports['pair']>
   /** This device's client settings (the shared slices). */
   settings: ClientSettingsStore<SharedClientSettings>
-  /** Whether the app is in front of the person (`app.setActive`). */
-  isActive(): boolean
-  setActive(active: boolean): void
 }
 
 export async function bootMobileClient(bridge: MobileBridge): Promise<MobileClient> {
@@ -59,7 +56,6 @@ export async function bootMobileClient(bridge: MobileBridge): Promise<MobileClie
   const settings = createClientSettingsStore(device, sharedClientSettingsTable)
   await settings.load()
   installLinkSettings(settings)
-  let active = true
   return {
     connections,
     workspaces,
@@ -67,7 +63,5 @@ export async function bootMobileClient(bridge: MobileBridge): Promise<MobileClie
     version: RUNTIME_VERSION,
     pair: transports.pair!,
     settings,
-    isActive: () => active,
-    setActive: (next) => { active = next },
   }
 }

@@ -50,6 +50,9 @@ export type EditorOp =
   /** Shows another file in this panel. Fails `dirty` with unsaved edits
    *  unless `discard`. */
   | { kind: 'openFile'; path: string; line?: number; column?: number; discard?: boolean }
+  /** Replaces the open file's text. Fails `dirty` with unsaved edits unless
+   *  `discard`. */
+  | { kind: 'setText'; text: string; discard?: boolean }
   /** Shows the same file in another worktree's checkout; where it is missing
    *  (or the panel shows a draft), a draft there with the current text.
    *  Null is the workspace root. Fails `dirty` with unsaved edits unless

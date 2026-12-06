@@ -8,6 +8,11 @@
 // single action the explorer should perform — or null for a no-op.
 // =============================================================================
 
+/** The keys the explorer's tree handles itself (FileExplorer's
+ *  `handleTreeKeyDown`), as context menu accelerators. Enter opens, so no key
+ *  renames. */
+export const TREE_KEYS = { copy: 'CmdOrCtrl+C', paste: 'CmdOrCtrl+V', delete: 'Backspace' } as const
+
 /** Subset of FileExplorer's FlatRow needed to make navigation decisions. */
 export interface NavRow {
   path: string

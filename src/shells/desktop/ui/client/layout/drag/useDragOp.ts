@@ -8,9 +8,8 @@ import { viewToCanvas, type Point, type Size } from '@workspace/canvas/contract'
 import { isCanvasDock, placementOf, type DocChange, type WorkspaceDocument } from '@workspace/document/contract'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { newId, panelDefaultSize, panelDropSize } from '@client/host'
-import { windowsPort } from '../windows/ports'
-import { openWindowAt } from '../windows/windowSync'
-import { detachBounds, detachChange, dropChanges } from './commit'
+import { canOpenWindow, moveIntoNewWindow } from '../windows/detach'
+import { detachBounds, dropChanges } from './commit'
 import { acquireBodyClass, releaseBodyClass } from './dom'
 import { dockTabGrabOffset } from './geometry'
 import { dragShell, type CrossWindowDrag } from './ports'
@@ -45,12 +44,8 @@ let active: ActiveDispatch | null = null
 let listenersAttached = false
 const wasDragged = { current: false }
 
-export function canDetach(): boolean {
-  return windowsPort()?.canOpen?.() ?? true
-}
-
 function dropEnvironment(): DropEnvironment {
-  return domDropEnvironment(canDetach)
+  return domDropEnvironment(canOpenWindow)
 }
 
 /** Tests only. */
@@ -196,11 +191,8 @@ export async function commitDrop(
       await movedOrTimeout(workspaceId, before, panel.id)
       return
     }
-    if (!canDetach()) return
     const grab = { x: geometry.grab.x * geometry.ghostZoom, y: geometry.grab.y * geometry.ghostZoom }
-    const windowId = newId()
-    openWindowAt(workspaceId, windowId, detachBounds(target.screen, grab, geometry.ghostSize))
-    proposeDrop(workspaceId, [detachChange(panel, windowId, newId)], panel.id, true)
+    moveIntoNewWindow(workspaceId, panel.id, detachBounds(target.screen, grab, geometry.ghostSize))
   } finally {
     endPendingDetach(panel.id)
   }

@@ -12,7 +12,7 @@
 import type { CloseChoice } from '@runtime/daemon/contract'
 import type { PowerState, KeepAwakeDuration } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
-import type { AgentId, AgentStatus, AgentStep, AgentTypeInfo } from '@services/agents/contract'
+import type { AgentId, AgentPhase, AgentStatus, AgentStep, AgentTypeInfo } from '@services/agents/contract'
 import type { BrowserCredentialSuggestion, BrowserCredentialFill, BrowserCredentialSaveInput, BrowserCredentialSaveDisposition, BrowserCredentialSaveResult, LinkOpenTarget } from '@services/browser/contract'
 import type { Point } from '@workspace/canvas/contract'
 import type { RelationContextMode } from '@workspace/relations/contract'
@@ -176,7 +176,7 @@ export interface MobilePanel {
 /** A checkout of the workspace's repository, as the app shows it. */
 export interface MobileWorktree {
   id: string
-  /** Its label, else its folder's name; the main checkout is `main`. */
+  /** `worktreeLabel`: its label, else its folder's name. */
   label: string
   /** A theme palette key (`green`, `brightCyan`, ...): its territory on a
    *  canvas and its mark on a panel. */
@@ -241,12 +241,13 @@ export interface MobileAgent {
    *  standing in for its terminal while it runs; null shows the panel's
    *  own icon. */
   logo: AgentId | null
-  status: AgentStatus
+  /** What the agent means for the person (`agentPhase`); null while none
+   *  was observed. */
+  phase: AgentPhase | null
   present: boolean
-  canReceivePrompt: boolean
   /** What the agent asked for while it waits on the person, else null. */
   attention: string | null
-  /** When the status last changed, epoch ms (as this device saw it). */
+  /** When the phase last changed, epoch ms (as this device saw it). */
   since: number
   /** The checkout the agent works in; null for the workspace root. */
   checkout: string | null
@@ -408,7 +409,7 @@ export interface MobileCoreMethods {
   /** The app came to the front or went away (its scene phase): a client in
    *  front shows no notifications when `notifyOnlyWhenUnfocused` is on. */
   'app.setActive': { params: { active: boolean }; result: null }
-  /** Pairs from a `cate://pair` link or a typed code and opens the workspace. */
+  /** Pairs from a pairing link or a typed code and opens the workspace. */
   'workspaces.join': { params: { input: string }; result: MobileJoinResult }
   'workspaces.open': { params: { workspaceId: string }; result: null }
   /** The person's answer to `trustPrompt`. */
@@ -420,6 +421,9 @@ export interface MobileCoreMethods {
    *  runtime on purpose (by default it stops once nobody else uses it, 7.4)
    *  and drops it from the list. It stays in `closed`, to open again. */
   'workspaces.close': { params: { workspaceId: string }; result: null }
+  /** What to ask before stopping it for everyone (client/workspaces
+   *  `stopWorkspaceWarning`): what still runs ends with it. */
+  'workspaces.stopWarning': { params: { workspaceId: string }; result: { message: string; detail: string } }
   /** Stops the workspace's runtime for everyone (`runtime.stop`), then closes it. */
   'workspaces.stop': { params: { workspaceId: string }; result: null }
   'workspaces.retry': { params: { workspaceId: string }; result: null }

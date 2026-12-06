@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { ConnectionState, WorkspaceConnection } from '@client/connections'
-import { selectWorkspace } from '../navigation'
-import { WorkspaceToggle, connectionDotClass } from './connectionStatus'
+import type { WorkspaceEntry } from '@client/workspaces'
+import { WorkspaceProgress, unavailableReason } from './connectionStatus'
 
 vi.mock('../navigation', () => ({ selectWorkspace: vi.fn(async () => {}), openLocalFolder: vi.fn(async () => {}) }))
 
@@ -23,9 +23,9 @@ function fakeConnection(state: ConnectionState) {
 
 const render = (connection: ReturnType<typeof fakeConnection> | undefined) => {
   act(() => root.render(
-    <WorkspaceToggle connection={connection as unknown as WorkspaceConnection} />,
+    <WorkspaceProgress connection={connection as unknown as WorkspaceConnection} />,
   ))
-  return host.querySelector('button')
+  return host.querySelector<HTMLElement>('[data-connection-status]')
 }
 
 beforeEach(() => {
@@ -39,25 +39,35 @@ afterEach(() => {
   host.remove()
 })
 
-describe('WorkspaceToggle', () => {
-  it('shows nothing while connected (the folder icon expands the card)', () => {
+describe('WorkspaceProgress', () => {
+  it('shows nothing while connected', () => {
     expect(render(fakeConnection({ kind: 'connected' }))).toBeNull()
   })
 
-  it('while not connected, is a status dot that opens the workspace', () => {
-    const toggle = render(fakeConnection({ kind: 'offline', lastSeen: null, retrying: false, error: 'ECONNREFUSED' }))!
-    expect(toggle.getAttribute('aria-label')).toBe('Not reachable: Its machine may be off or offline.')
-    expect(toggle.title).toBe(toggle.getAttribute('aria-label'))
-    expect(toggle.dataset.connectionStatus).toBe('offline')
-    act(() => toggle.click())
-    expect(selectWorkspace).toHaveBeenCalledWith('ws-1')
+  it('is a spinner while connecting or reconnecting, never a dot', () => {
+    expect(render(fakeConnection({ kind: 'connecting' }))?.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Connecting')
+    const reconnecting = render(fakeConnection({ kind: 'offline', lastSeen: Date.now() - 1000, retrying: true }))
+    expect(reconnecting?.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Reconnecting')
+    expect(host.querySelector('.rounded-full')).toBeNull()
+  })
+
+  it('shows nothing once the workspace is not available (its reason is in its row)', () => {
+    expect(render(fakeConnection({ kind: 'offline', lastSeen: null, retrying: true }))).toBeNull()
   })
 })
 
-describe('connectionDotClass', () => {
-  it('pulses while connecting, not while an offline connection waits to retry', () => {
-    expect(connectionDotClass({ kind: 'connecting' })).toContain('animate-pulse')
-    expect(connectionDotClass({ kind: 'offline', lastSeen: null, retrying: true })).toBe('bg-amber-400')
-    expect(connectionDotClass({ kind: 'offline', lastSeen: null, retrying: false })).toBe('bg-red-500')
+describe('unavailableReason', () => {
+  const local = { kind: 'local', id: 'local:/p', root: '/p', name: 'p', lastOpenedAt: null } as unknown as WorkspaceEntry
+  const paired = { kind: 'paired', id: 'paired:r', runtimeId: 'r', name: 'r' } as unknown as WorkspaceEntry
+
+  it('says whether a local workspace without a connection runs', () => {
+    expect(unavailableReason(local, undefined, false)).toBe('Stopped')
+    expect(unavailableReason(local, undefined, true)).toBe('Running, not open')
+    expect(unavailableReason(paired, undefined, false)).toBe('Not connected')
+  })
+
+  it('uses the status title of a connection', () => {
+    const connection = fakeConnection({ kind: 'offline', lastSeen: null, retrying: true, error: 'ECONNREFUSED' }) as unknown as WorkspaceConnection
+    expect(unavailableReason(paired, connection, false)).toBe('Not reachable')
   })
 })

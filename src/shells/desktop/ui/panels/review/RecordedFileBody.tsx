@@ -47,7 +47,7 @@ export function RecordedFileBody({ readPage, file, display, page, setPage }: {
     return () => { live = false }
   }, [readPage, page, attempt, file])
   return <div ref={root} className="w-full min-w-0 font-mono text-[11px] leading-[1.45]">
-    {failed ? <div role="alert" className="px-3 py-2 font-sans text-red-400">Could not load this recorded edit. <button type="button" className="underline" onClick={() => setAttempt((value) => value + 1)}>Retry</button></div>
+    {failed ? <div role="alert" className="px-3 py-2 font-sans text-danger">Could not load this recorded edit. <button type="button" className="underline" onClick={() => setAttempt((value) => value + 1)}>Retry</button></div>
       : !body ? <p role="status" className="px-3 py-3 font-sans text-xs text-muted">Loading recorded diff…</p>
       : <>
         {file.coverage === 'unavailable' && <p className="px-3 py-2 text-muted">No patch was reported for this file.</p>}

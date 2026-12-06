@@ -26,7 +26,7 @@ export function UrlSuggestions({ items, activeIndex, onPick, onHover }: Props): 
             onMouseDown={(e) => { e.preventDefault(); onPick(item.url) }}
             onMouseEnter={() => onHover(i)}
             className={`w-full flex items-center gap-2.5 rounded-lg px-2 h-8 text-left text-[13px] transition-colors duration-100 motion-reduce:transition-none ${
-              i === activeIndex ? 'bg-hover' : ''
+              i === activeIndex ? 'bg-row-selected' : ''
             }`}
           >
             <span className="opacity-60"><BrowserFavicon src={faviconForUrl(item.url)} size={14} /></span>

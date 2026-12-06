@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { Modal, Tooltip } from '../../kernel/interaction'
+import { ESCAPE_KEY, Modal, Tooltip } from '../../kernel/interaction'
 import { desktopPort, subscribeDesktopPort } from '../desktop'
 import { useUIStore } from '../state/uiStore'
 
@@ -85,7 +85,7 @@ export function OverlayModal({ onClose, label, width = 'min(1040px, 92vw)', heig
   children: ReactNode
 }): JSX.Element {
   return (
-    <Modal onClose={onClose} width={width} height={height} onEscape={onEscape} hints={[]} ariaLabel={label} bodyClassName="relative flex min-h-0 flex-1 flex-col text-primary">
+    <Modal onClose={onClose} width={width} height={height} onEscape={onEscape} escapeLabel={null} blocksShortcuts={false} ariaLabel={label} bodyClassName="relative flex min-h-0 flex-1 flex-col text-primary">
       <OverlayCloseContext.Provider value={onClose}>{children}</OverlayCloseContext.Provider>
     </Modal>
   )
@@ -107,7 +107,7 @@ export function OverlayHeader({ title, children, toolbar, fade = true }: {
         <h1 className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{title}</h1>
         {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
         {close && (
-          <Tooltip label="Close (Esc)">
+          <Tooltip label="Close" keys={ESCAPE_KEY}>
             <button
               type="button"
               aria-label="Close"

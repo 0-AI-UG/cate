@@ -2,7 +2,7 @@
 // stand-in (fixtures/fake-claude.cjs) runs in a real Cate terminal connected
 // to a browser panel and runs whatever hooks Cate installed for it. With the
 // hooks, a typed prompt and `cate agent send` both carry the context once;
-// without them the terminal's agent overlay warns Hooks off, under an agent
+// without them the terminal's agent status line warns Hooks off, under an agent
 // that cannot take context (Grok) it warns the context is not sent, and
 // nothing is sent.
 
@@ -35,13 +35,12 @@ type Turn = { prompt: string; context: string | null }
 const turns = (): Turn[] => existsSync(out)
   ? readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Turn)
   : []
-const chip = () => page.getByRole('button', { name: /^Agent overlay:.*connected panels?,/ })
-/** Focuses the canvas node holding the overlay, then opens its details. */
-async function openOverlay(): Promise<void> {
-  const node = page.locator('[data-node-id]', { has: page.locator('[data-agent-overlay]') })
+const context = () => page.getByRole('button', { name: /^Connected context:/ })
+/** Focuses the canvas node holding the status line, so its controls take clicks. */
+async function focusStatusLine(): Promise<void> {
+  const node = page.locator('[data-node-id]', { has: page.locator('[data-agent-status-line]') })
   const unfocused = node.locator('[data-unfocused-overlay]')
   if (await unfocused.isVisible()) await unfocused.click()
-  await chip().click()
 }
 
 /** A terminal connected to a browser panel, running the stand-in under the
@@ -71,14 +70,15 @@ async function typePrompt(terminal: string, prompt: string): Promise<void> {
 
 test('an agent without Cate hooks gets a Hooks off warning and no context', async () => {
   const terminal = await startConnectedAgent(false)
-  await expect(chip()).toHaveAccessibleName(/^Agent overlay: Hooks off,/, { timeout: 20_000 })
+  await expect(page.getByRole('button', { name: 'Hooks off' })).toBeVisible({ timeout: 20_000 })
   await typePrompt(terminal, 'hello')
   expect(turns()).toEqual([{ prompt: 'hello', context: null }])
 })
 
 test('an agent that cannot take context gets a context warning', async () => {
   const terminal = await startConnectedAgent(false, 'grok')
-  await expect(chip()).toHaveAccessibleName(/not sent: Not supported/, { timeout: 20_000 })
+  await expect(context()).toHaveAccessibleName('Connected context: Not sent', { timeout: 20_000 })
+  await expect(context()).toHaveAttribute('title', /Not supported/)
   await typePrompt(terminal, 'hello')
   expect(turns()).toEqual([{ prompt: 'hello', context: null }])
 })
@@ -86,10 +86,10 @@ test('an agent that cannot take context gets a context warning', async () => {
 test('with Cate hooks a typed prompt carries the context once', async () => {
   await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'agentHookInjection', value: { 'claude-code': 'on' } }))
   const terminal = await startConnectedAgent(true)
-  await expect(chip()).toHaveAccessibleName(/auto · next/, { timeout: 20_000 })
+  await expect(context()).toHaveAccessibleName('Connected context: Next message', { timeout: 20_000 })
   await page.evaluate((id) => window.__cateE2E!.writeTerminal(id, 'Use '), terminal)
   await expectTerminalText(page, terminal, /^Use *$/m)
-  await openOverlay()
+  await focusStatusLine()
   const reference = page.getByRole('button', { name: 'Insert reference to Browser' })
   await reference.click()
   expect(turns()).toEqual([])
@@ -99,15 +99,16 @@ test('with Cate hooks a typed prompt carries the context once', async () => {
   expect(first.prompt).toMatch(/^Use "Browser" \(browser, panel [^)]+\) check this$/)
   expect(first.context).toContain('- "Browser" (browser, panel ')
   expect(second).toEqual({ prompt: 'second', context: null })
-  await expect(chip()).toHaveAccessibleName(/up to date/)
+  await expect(context()).toHaveAccessibleName('Connected context: Auto')
 })
 
 test('Preview sent context opens an editor at the chosen canvas spot', async () => {
   await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'agentHookInjection', value: { 'claude-code': 'on' } }))
   await startConnectedAgent(true)
-  await expect(chip()).toHaveAccessibleName(/auto · next/, { timeout: 20_000 })
-  await openOverlay()
-  await page.getByRole('button', { name: 'Preview sent context' }).click()
+  await expect(context()).toHaveAccessibleName('Connected context: Next message', { timeout: 20_000 })
+  await focusStatusLine()
+  await context().click()
+  await page.getByRole('button', { name: 'Preview context' }).click()
   await page.getByRole('button', { name: 'Create new editor at position 1', exact: true }).click()
   const title = 'Connected panel context.md'
   const previewId = () => page.evaluate((name) => window.__cateE2E!.panels().find((panel) => panel.title === name)?.id, title)

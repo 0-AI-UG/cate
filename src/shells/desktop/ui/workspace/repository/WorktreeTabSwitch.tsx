@@ -7,12 +7,14 @@
 import { useEffect, useState } from 'react'
 import { GitFork } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
+import type { MenuAnchor } from '@kernel/interaction/contract'
+import { menuAnchorOf, Tooltip } from '../../kernel/interaction'
 import { panelCheckoutHooks } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'
-import { panelCheckout } from '@workspace/repository/contract'
+import { isReadyWorktree, panelCheckout, worktreeLabel } from '@workspace/repository/contract'
 import { useTheme, worktreeColor } from './colors'
 import { useRepositoryUi } from './context'
-import { useWorktrees, worktreeLabel } from './worktrees'
+import { useWorktrees } from './worktrees'
 
 const FOCUS = '__focus'
 
@@ -26,7 +28,7 @@ export function WorktreeTabSwitch({ panel, compact = false }: { panel: PanelReco
   // Clear the hover highlight if this switch unmounts while hovered.
   useEffect(() => () => setHoveredWorktree(null), [setHoveredWorktree])
 
-  const live = worktrees.filter((w) => !w.isOrphan && (w.status === 'ready' || (w.isPrimary && !w.status)))
+  const live = worktrees.filter(isReadyWorktree)
   if (!panelCheckoutHooks.bound?.(panel.type) || live.length < 2) return null
   const current = panelCheckout(panel, live, host.root, panelCheckoutHooks)
   if (!current) return null
@@ -35,18 +37,22 @@ export function WorktreeTabSwitch({ panel, compact = false }: { panel: PanelReco
   const color = worktreeColor(current.color, theme) || 'var(--text-muted)'
   const label = worktreeLabel(current)
 
-  const openMenu = async () => {
-    const ui = clientUi()
-    if (menuOpen || !ui.showContextMenu) return
+  // The current checkout is checked and cannot be picked again.
+  const openMenu = async (anchor: MenuAnchor) => {
     setMenuOpen(true)
     try {
-      const choice = await ui.showContextMenu([
+      const choice = await clientUi().showContextMenu([
         { id: FOCUS, label: focused ? 'Clear focus' : `Focus “${label}” on canvas` },
         { type: 'separator' },
-        ...live.map((worktree) => ({ id: worktree.id, label: worktreeLabel(worktree) + (worktree.id === current.id ? '  ✓' : '') })),
-      ], { onHighlight: (id) => previewPanelWorktree(panel.id, id && live.some((worktree) => worktree.id === id) ? id : null) })
+        ...live.map((worktree) => worktree.id === current.id
+          ? { id: worktree.id, label: worktreeLabel(worktree), type: 'checkbox' as const, checked: true, enabled: false }
+          : { id: worktree.id, label: worktreeLabel(worktree) }),
+      ], {
+        anchor,
+        onHighlight: (id) => previewPanelWorktree(panel.id, id && live.some((worktree) => worktree.id === id) ? id : null),
+      })
       if (choice === FOCUS) focusWorktree(focused ? null : current.id)
-      else if (choice && choice !== current.id && live.some((worktree) => worktree.id === choice)) await switchPanelWorktree(panel.id, choice)
+      else if (choice && live.some((worktree) => worktree.id === choice)) await switchPanelWorktree(panel.id, choice)
     } finally {
       previewPanelWorktree(panel.id, null)
       setMenuOpen(false)
@@ -54,6 +60,7 @@ export function WorktreeTabSwitch({ panel, compact = false }: { panel: PanelReco
   }
 
   return (
+    <Tooltip label={`Worktree: ${label}`} suppressed={menuOpen}>
     <button
       type="button"
       aria-label="Worktree"
@@ -61,10 +68,9 @@ export function WorktreeTabSwitch({ panel, compact = false }: { panel: PanelReco
       aria-haspopup="menu"
       aria-expanded={menuOpen}
       data-value={current.id}
-      title={`Worktree: ${label}`}
       className={`flex min-w-0 shrink items-center gap-1 rounded-md px-1 transition-colors hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${compact ? 'h-4 max-w-[96px] text-[10px]' : 'h-[18px] max-w-[120px] text-[11px]'} ${menuOpen ? 'bg-hover' : ''}`}
       style={{ color, filter: focused ? `drop-shadow(0 0 3px ${color})` : undefined }}
-      onClick={(event) => { event.stopPropagation(); void openMenu() }}
+      onClick={(event) => { event.stopPropagation(); void openMenu(menuAnchorOf(event.currentTarget)) }}
       onMouseDown={(event) => event.stopPropagation()}
       onMouseEnter={() => setHoveredWorktree(current.id)}
       onMouseLeave={() => setHoveredWorktree(null)}
@@ -72,5 +78,6 @@ export function WorktreeTabSwitch({ panel, compact = false }: { panel: PanelReco
       <GitFork size={compact ? 10 : 11} className="shrink-0" />
       <span className="min-w-0 truncate">{label}</span>
     </button>
+    </Tooltip>
   )
 }

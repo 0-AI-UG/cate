@@ -49,7 +49,6 @@ test('terminal history round2 real workload', async () => {
         return { cols: t.cols, rows: t.rows, tail: Array.from({length: Math.min(100,b.length)}, (_,i) => b.getLine(Math.max(0,b.length-100)+i).translateToString(true)).join('\n'), lines: b.length, cells, first: b.getLine(0).translateToString(true), last: b.getLine(b.length - 2).translateToString(true) }
       })
     })
-    await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'autoSuspendIdleTerminals', value: false }))
     const ids: string[] = []
     const count = Number(process.env.CATE_HISTORY_COUNT ?? 20)
     for (let i = 0; i < count; i++) {
@@ -120,7 +119,7 @@ test('terminal history round2 real workload', async () => {
     }
     const after = await status() as any[]
     expect(after.map(s=>[s.id,s.pid])).toEqual((before as any[]).map(s=>[s.id,s.pid]))
-    expect(after.every(s=>s.alive&&!s.suspended)).toBe(true)
+    expect(after.every(s=>s.alive)).toBe(true)
     writeFileSync(test.info().outputPath('history.json'),JSON.stringify({variant:process.env.CATE_HISTORY_VARIANT,count,fillMs,selectAllMs,searchMs,scrollMs,samples},null,2))
     console.log('HISTORY_ROUND2',JSON.stringify({variant:process.env.CATE_HISTORY_VARIANT,count,fillMs,selectAllMs,searchMs,scrollMs}))
   } finally {

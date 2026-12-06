@@ -1,6 +1,6 @@
 import React, { useRef } from 'react'
 import { Terminal, X } from 'lucide-react'
-import { SearchField, Spinner, Tooltip, useDismissableLayer } from '../../kernel/interaction'
+import { ESCAPE_KEY, SearchField, Spinner, Tooltip, useDismissableLayer } from '../../kernel/interaction'
 import type { AgentId } from '@services/agents/contract'
 import type { ReviewAgentChoice } from '@panels/review/contract'
 import { AgentFlyout } from '../../services/agents'
@@ -35,8 +35,10 @@ export function ReviewSearch({ value, autoFocus, onChange, onClose }: {
     <SearchField autoFocus={autoFocus} value={value} onValueChange={onChange} placeholder="Search files and terminals"
       clearOnEscape={false} containerClassName="!h-[var(--ctl-h)] min-w-0 flex-1 !gap-1.5 !px-2 [&_input]:!text-xs"
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }} />
-    <button type="button" aria-label="Close review search" title="Close review search" onClick={onClose}
-      className="flex size-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary"><X size={12} aria-hidden="true" /></button>
+    <Tooltip label="Close review search" keys={ESCAPE_KEY}>
+      <button type="button" aria-label="Close review search" onClick={onClose}
+        className="flex size-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary"><X size={12} aria-hidden="true" /></button>
+    </Tooltip>
   </div>
 }
 
@@ -71,6 +73,7 @@ export function ReviewAgentButton({ label, disabled = false, busy, open, choices
             label="Choose terminal review CLI"
             itemLabel={(name) => `Review with ${name}`}
             disabled={busy}
+            autoFocus
             onPick={onPick}
           >
             {choices === null || busy

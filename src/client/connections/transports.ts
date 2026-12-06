@@ -38,7 +38,7 @@ export interface ShellTransports {
   dialNetwork?(target: NetworkTarget): Promise<ByteDuplex>
   /** A TCP connection to a loopback port of this machine (12.3). */
   dialLoopbackTcp(port: number): Promise<ByteDuplex>
-  /** Pairs with the runtime behind a `cate://pair` link or a typed code
+  /** Pairs with the runtime behind a pairing link or a typed code
    *  (7.7), where the device key lives, and pins the runtime's key. A shell
    *  that cannot join network workspaces leaves it out; one without a
    *  privileged process implements it with `pairWithRuntime` from

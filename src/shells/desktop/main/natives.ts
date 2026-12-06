@@ -5,12 +5,10 @@
 
 import { app, BrowserWindow, clipboard, dialog, Notification, shell, type IpcMainInvokeEvent } from 'electron'
 import {
-  CANVAS_WALLPAPER_PICKER_EXTENSIONS,
   DESKTOP_CHANNELS as C,
   type NotificationRequest,
   type OpenDialogRequest,
 } from '../contract'
-import type { CanvasBackgrounds } from './canvasBackgrounds'
 import { handle } from './ipc'
 import type { WindowRegistry } from './windowRegistry'
 import { externalUrl } from './externalUrl'
@@ -20,7 +18,6 @@ export interface NativesDeps {
   registry: WindowRegistry<BrowserWindow>
   /** The device `settings.json`, opened by "Open settings file". */
   settingsFile: string
-  backgrounds: CanvasBackgrounds
   focusWindow(win: BrowserWindow): void
 }
 
@@ -64,20 +61,6 @@ export function registerNatives(deps: NativesDeps): void {
     // `C:`) is one workspace.
     return request.directory ? result.filePaths.map(realPath) : result.filePaths
   })
-
-  handle(C.canvasBackgroundPick, async (event) => {
-    const win = windowOf(event)
-    const options: Electron.OpenDialogOptions = {
-      title: 'Choose Canvas Background Image',
-      properties: ['openFile'],
-      filters: [{ name: 'Images', extensions: [...CANVAS_WALLPAPER_PICKER_EXTENSIONS] }],
-    }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    return deps.backgrounds.importImage(result.filePaths[0])
-  })
-  handle(C.canvasBackgroundRead, (_event, filePath: unknown) => deps.backgrounds.read(filePath as string))
-  handle(C.canvasBackgroundPrune, (_event, keep: unknown) => deps.backgrounds.prune(typeof keep === 'string' ? keep : ''))
 
   handle(C.osOpenExternal, async (_event, url: unknown) => {
     await shell.openExternal(externalUrl(url))

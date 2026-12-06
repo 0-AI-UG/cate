@@ -5,7 +5,7 @@
 import type { Point } from '@workspace/canvas/contract'
 import type { AnyPanelDefinition, PanelCreateOptions } from '@panels/framework/contract'
 import type { NodeId, PanelId } from '@workspace/document/contract'
-import { closePanels, createPanel, creatableDefinitions, panelDefinitions } from '@client/host'
+import { canMoveIntoDock, closePanels, createPanel, creatableDefinitions, moveIntoDock, panelDefinitions } from '@client/host'
 import { beginDrag, useDragStore } from '../drag'
 
 // --- Panels ---------------------------------------------------------------------
@@ -24,6 +24,9 @@ export interface CanvasHost {
   /** Closes panels after the usual confirmations (dirty editors, running
    *  terminals). Resolves true when they were closed. */
   closePanels(workspaceId: string, panelIds: readonly PanelId[]): Promise<boolean>
+  /** The one Move into Dock rule and move (client/host). */
+  canMoveIntoDock(workspaceId: string, panelId: PanelId): boolean
+  moveIntoDock(workspaceId: string, panelId: PanelId): boolean
 }
 
 const CLIENT_HOST: CanvasHost = {
@@ -31,6 +34,8 @@ const CLIENT_HOST: CanvasHost = {
   creatable: (where) => creatableDefinitions(where),
   createPanel: (workspaceId, type, options) => createPanel(workspaceId, type, options),
   closePanels: (workspaceId, panelIds) => closePanels(workspaceId, panelIds),
+  canMoveIntoDock: (workspaceId, panelId) => canMoveIntoDock(workspaceId, panelId),
+  moveIntoDock: (workspaceId, panelId) => moveIntoDock(workspaceId, panelId),
 }
 
 export function canvasHost(): CanvasHost {

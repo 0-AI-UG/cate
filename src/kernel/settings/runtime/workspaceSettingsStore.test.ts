@@ -37,10 +37,10 @@ it('refuses unknown keys and invalid values with rejected', () => {
 })
 
 it('drops invalid keys from a hand-edited file', () => {
-  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ terminalScrollback: 5, browserHomepage: 'https://x.dev', junk: 1 }))
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ terminalScrollback: 5, defaultShellPath: '/bin/x', junk: 1 }))
   const store = createWorkspaceSettingsStore({ dataDir, table: workspaceSettingsTable })
   expect(store.get('terminalScrollback')).toBe(2000)
-  expect(store.get('browserHomepage')).toBe('https://x.dev')
+  expect(store.get('defaultShellPath')).toBe('/bin/x')
   store.dispose()
 })
 

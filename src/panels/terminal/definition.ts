@@ -46,6 +46,8 @@ export const terminalDefinition = definePanel({
   commands: [
     { id: 'terminal.restart', title: 'Restart Terminal', op: { kind: 'restart' } },
     { id: 'terminal.terminate', title: 'Kill Terminal Process', op: { kind: 'terminate' } },
+    // The view's search bar. Cmd+F on a Mac (Ctrl+F stays the shell's), Ctrl+F elsewhere.
+    { id: 'find', title: 'Find in Terminal', key: storedShortcut('f', { command: true }) },
   ],
   describe: (record) => cwdOf(record.fields),
 })

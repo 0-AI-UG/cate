@@ -12,12 +12,7 @@ export function OpenWorkspaceDialog(): JSX.Element | null {
   if (!open) return null
   const close = () => useUIStore.getState().closeWorkspacePicker()
   return (
-    <ListDialog onClose={close} ariaLabel="Open a workspace" width={560} icon={<FolderOpen size={16} />} title="Open a workspace"
-      hints={[
-        { keys: ['↑', '↓'], label: 'Navigate' },
-        { keys: ['Enter'], label: 'Open' },
-        { keys: ['Esc'], label: 'Close' },
-      ]}>
+    <ListDialog onClose={close} ariaLabel="Open a workspace" width={560} icon={<FolderOpen size={16} />} title="Open a workspace">
       <WorkspacePicker autoFocus onPicked={close} listClassName="max-h-[54vh]" />
     </ListDialog>
   )

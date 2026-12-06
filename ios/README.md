@@ -72,14 +72,15 @@ SwiftUI; the client core runs headless in a hidden `WKWebView`
   moves the panel to another worktree (as its screen's toolbar does). A
   card shows an agent as the desktop's tabs do (its logo and status mark);
   agents themselves live only in the Agents screen. With two or more worktrees, each one's
-  cards sit on a terraced territory in its color (`Worktrees`), as on the
-  desktop. Connections are made only on the map. `+` adds a
+  cards sit on a terraced territory in its color (`Worktrees`). Connections
+  are made only on the map. `+` adds a
   panel to the dock, or places it on the canvas on screen: the map zooms out
   to the desktop's recommended spots (`canvas.suggest`) and a tap on one puts
   it there. A new agent goes where you are looking. Agents (`AgentsView`, each a chat:
   `AgentChatView`, a new agent starts from an empty chat whose box picks a
   terminal agent and a worktree), the workspace's own
-  screen (who else is here, keep-awake and alerts, disconnecting);
+  screen (who else is here, keep-awake and alerts, closing or stopping it,
+  each asked in the core's words);
   notifications (`Notifier`: banners, push registration, Reply); and one view
   per panel type: terminal (SwiftTerm), files (the shared buffer as text,
   previews, a file browser), browser (a `WKWebView` in the workspace's

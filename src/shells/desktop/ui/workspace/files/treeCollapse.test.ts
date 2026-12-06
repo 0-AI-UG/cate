@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { UI_STATE_DOCUMENT, createUiStateStore, installUiState } from '../../kernel/state'
-import { canvasKey, skillAgentKey, skillsKey, toggleCollapsed, useTreeCollapseStore } from './treeCollapse'
+import { canvasKey, toggleCollapsed, useTreeCollapseStore } from './treeCollapse'
 
 describe('treeCollapse', () => {
   let device: ReturnType<typeof createMemoryDeviceStore>
@@ -18,12 +18,11 @@ describe('treeCollapse', () => {
 
   it('keys are workspace-scoped', () => {
     expect(canvasKey('w1', 'c1')).not.toBe(canvasKey('w2', 'c1'))
-    expect(skillAgentKey('w1', 'claude-code')).not.toBe(skillAgentKey('w2', 'claude-code'))
-    expect(skillsKey('w1')).toBe('w1:skills')
+    expect(canvasKey('w1', 'c1')).toBe('w1:canvas:c1')
   })
 
   it('defaults to expanded and toggles both ways', () => {
-    const key = skillAgentKey('w1', 'claude-code')
+    const key = canvasKey('w1', 'c1')
     expect(useTreeCollapseStore.getState().collapsed.has(key)).toBe(false)
     toggleCollapsed(key)
     expect(useTreeCollapseStore.getState().collapsed.has(key)).toBe(true)
@@ -32,16 +31,16 @@ describe('treeCollapse', () => {
   })
 
   it('writes collapsed keys to the device ui-state so they survive a restart', async () => {
-    toggleCollapsed(skillsKey('w1'))
+    toggleCollapsed(canvasKey('w1', 'c1'))
     await Promise.resolve()
-    expect(await device.get(UI_STATE_DOCUMENT)).toMatchObject({ sidebarTreeCollapsed: ['w1:skills'] })
-    toggleCollapsed(skillsKey('w1'))
+    expect(await device.get(UI_STATE_DOCUMENT)).toMatchObject({ sidebarTreeCollapsed: ['w1:canvas:c1'] })
+    toggleCollapsed(canvasKey('w1', 'c1'))
     await Promise.resolve()
     expect(await device.get(UI_STATE_DOCUMENT)).toMatchObject({ sidebarTreeCollapsed: [] })
   })
 
   it('follows an external edit of ui-state', () => {
-    device.change(UI_STATE_DOCUMENT, { sidebarTreeCollapsed: ['w1:skills'] })
-    expect(useTreeCollapseStore.getState().collapsed.has('w1:skills')).toBe(true)
+    device.change(UI_STATE_DOCUMENT, { sidebarTreeCollapsed: ['w1:canvas:c1'] })
+    expect(useTreeCollapseStore.getState().collapsed.has('w1:canvas:c1')).toBe(true)
   })
 })

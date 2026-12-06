@@ -1,6 +1,5 @@
 // Per-client state and agent selection for recorded-edit reviews.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { setClientSetting, useClientSetting } from '../../kernel/settings'
 import { useAgentAvailability } from '../../services/agents'
 import { usePanelView } from '../../client/document'
 import type { RecordedFileSummary, ReviewAgentChoice, ReviewDisplay, ReviewOp, ReviewSnapshot } from '@panels/review/contract'
@@ -26,11 +25,7 @@ export function useAgentPicker(workspaceId: string): AgentPicker {
   return { open, choices, show: useCallback(() => setOpen(true), []), close: useCallback(() => setOpen(false), []) }
 }
 
-const DISPLAY_SETTINGS = {
-  split: 'reviewSplitDiff',
-  wordDiff: 'reviewWordDiff',
-  wrap: 'reviewWrapLines',
-} as const satisfies Record<keyof ReviewDisplay, string>
+const DEFAULT_DISPLAY: ReviewDisplay = { split: false, wordDiff: true, wrap: false }
 
 
 const NO_KEYS: string[] = []
@@ -47,11 +42,7 @@ export const terminalGroupKey = (id: string) => `terminal:${id}`
 export const terminalFileKey = (id: string, path: string) => JSON.stringify([terminalGroupKey(id), path])
 
 export function useReviewView(workspaceId: string, panelId: string, snapshot: ReviewSnapshot) {
-  const display: ReviewDisplay = {
-    split: useClientSetting('reviewSplitDiff'),
-    wordDiff: useClientSetting('reviewWordDiff'),
-    wrap: useClientSetting('reviewWrapLines'),
-  }
+  const [display, setDisplay] = usePanelView(workspaceId, panelId, 'display', DEFAULT_DISPLAY)
   const [pages, setPages] = usePanelView(workspaceId, panelId, 'diffPages', NO_PAGES)
   const [keys, setKeys] = usePanelView(workspaceId, panelId, 'expandedFiles', NO_KEYS)
   const expanded = useMemo(() => new Set(keys), [keys])
@@ -80,9 +71,7 @@ export function useReviewView(workspaceId: string, panelId: string, snapshot: Re
     pageFor: (key: string) => pages[key] ?? 0,
     setPage: (key: string, page: number) => setPages({ ...pages, [key]: page }),
     display,
-    updateDisplay: (patch: Partial<ReviewDisplay>) => {
-      for (const name of Object.keys(patch) as Array<keyof ReviewDisplay>) setClientSetting(DISPLAY_SETTINGS[name], patch[name]!)
-    },
+    updateDisplay: (patch: Partial<ReviewDisplay>) => setDisplay({ ...display, ...patch }),
     expanded,
     collapseAll: () => setKeys([]),
     toggleExpanded: (key: string) => setKeys(expanded.has(key) ? keys.filter((item) => item !== key) : [...keys, key]),

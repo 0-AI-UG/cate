@@ -7,6 +7,7 @@ import { installMockClientUi } from '../../../../../test/clientUi'
 import type { PanelViewProps } from '../../client/host/views'
 import type { SessionHandle } from '@client/connections'
 import { FILE_REFS_MIME } from '@workspace/files/contract'
+import { panelCommandActionId, requestPanelShortcut } from '@client/host'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
 
 const historySettings = vi.hoisted(() => ({ scrollback: 2000 }))
@@ -82,7 +83,7 @@ vi.mock('@workspace/files/client', async (importOriginal) => ({
 vi.mock('@xterm/addon-webgl', () => { throw new Error('no WebGL in jsdom') })
 
 import TerminalView from './TerminalView'
-import { pasteIntoTerminal } from './tabMenu'
+import { pasteIntoPanel } from '../../client/host'
 import { createTerminalXterm } from './parts/xterm'
 import { applyTheme, getActiveTheme } from '../../kernel/interaction'
 
@@ -156,9 +157,9 @@ describe('TerminalView', () => {
   it('pastes a connection reference into the addressed terminal and restores focus', () => {
     render(<TerminalView {...props(snapshotOf())} />)
     const reference = '"Docs" (browser, panel docs) '
-    pasteIntoTerminal('another-workspace', 'p1', reference)
-    pasteIntoTerminal(WS, 'other-panel', reference)
-    pasteIntoTerminal(WS, 'p1', reference)
+    pasteIntoPanel('another-workspace', 'p1', reference)
+    pasteIntoPanel(WS, 'other-panel', reference)
+    pasteIntoPanel(WS, 'p1', reference)
     expect(xterms[0].pasted).toEqual([reference])
     expect(xterms[0].focus).toHaveBeenCalled()
   })
@@ -210,7 +211,7 @@ describe('TerminalView', () => {
   })
   it('gives the grid the whole width, with or without history', () => {
     const xterm = createTerminalXterm({
-      options: { fontFamily: 'monospace', fontSize: 13, scrollSensitivity: 1, minimumContrastRatio: 1, cursorBlink: false, macOptionIsMeta: false },
+      options: { fontFamily: 'monospace', fontSize: 13, minimumContrastRatio: 1, cursorBlink: false, macOptionIsMeta: false },
       theme: {}, isMac: false, links: { links: async () => [], open() {} },
     })
     xterm.open(host)
@@ -258,9 +259,11 @@ describe('TerminalView', () => {
     expect(send).toHaveBeenCalledWith({ kind: 'restart' })
   })
 
-  it('opens search on Cmd/Ctrl+F and closes it on Escape', () => {
+  it('opens search on its find command (not on a raw Ctrl+F, the shell\'s) and closes it on Escape', () => {
     render(<TerminalView {...props(snapshotOf())} />)
     dispatch(host.firstElementChild!, new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }))
+    expect(q('input[placeholder="Search terminal..."]')).toBeNull()
+    act(() => { requestPanelShortcut(WS, 'p1', panelCommandActionId('terminal', 'find')) })
     const input = q('input[placeholder="Search terminal..."]')!
     expect(input).toBeTruthy()
     dispatch(input, new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))

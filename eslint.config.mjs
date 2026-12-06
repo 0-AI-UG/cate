@@ -134,7 +134,7 @@ export default tseslint.config(
       'src/shells/desktop/ui/client/layout/canvas/CanvasNode.tsx',
       'src/shells/desktop/ui/client/layout/canvas/CanvasToolbar.tsx',
       'src/shells/desktop/ui/client/layout/canvas/PanelTargetLayer.tsx',
-      'src/shells/desktop/ui/client/layout/canvas/RecentScreenshotButton.tsx',
+      'src/shells/desktop/ui/client/layout/canvas/ScreenshotViewer.tsx',
       'src/shells/desktop/ui/client/layout/canvas/ScreenshotDrawing.tsx',
       'src/shells/desktop/ui/client/layout/dock/DockLayout.tsx',
       'src/shells/desktop/ui/client/layout/drag/Overlay.tsx',

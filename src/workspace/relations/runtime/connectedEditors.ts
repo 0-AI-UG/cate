@@ -1,6 +1,5 @@
-// Connected editors (9.7, docs/connected-editors.md): an editor reachable
-// directly to a terminal panel shares a working file
-// with the agent. This service decides which editors are shared, tells their
+// Connected editors (9.7, docs/connected-editors.md): an editor directly
+// connected to an execution panel shares a working file with the agent. This service decides which editors are shared, tells their
 // sessions, and flushes them before a prompt is submitted. Editor sessions
 // live in a higher layer; the composition root passes the lookup.
 
@@ -31,7 +30,7 @@ export interface ConnectedEditorsDeps {
 }
 
 export interface ConnectedEditors {
-  /** The text editors reachable from an execution panel's relations. */
+  /** The text editors directly connected to an execution panel. */
   connected(sourceId: PanelId): PanelRecord[]
   /** Tells every editor whether it is shared now. Runs on document and
    *  setting changes; exposed for tests and for late editor sessions. */

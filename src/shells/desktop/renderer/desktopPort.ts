@@ -44,7 +44,6 @@ export function createDesktopPort(api: DesktopApi, info: DesktopAppInfo): Deskto
       const picked = await api.dialogs.open({ title: 'Open Workspace', directory: true })
       return picked?.[0] ?? null
     },
-    pickImage: () => api.dialogs.pickCanvasBackground(),
     onMachinePrompt: (listener) => api.machines.onPrompt(listener),
     onMachinePromptCancel: (listener) => api.machines.onPromptCancel(listener),
     answerMachinePrompt: (id, answer) => api.machines.answerPrompt(id, answer),

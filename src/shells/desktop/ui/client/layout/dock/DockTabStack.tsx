@@ -12,12 +12,13 @@ import {
   type DockStack,
   type PanelRecord,
 } from '@workspace/document/contract'
-import { Tooltip, useShortcutLabel } from '../../../kernel/interaction'
+import { Tooltip } from '../../../kernel/interaction'
+import { registerStackCommands } from './actions'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
 import { PanelPlacementContext } from '../../host/PanelHost'
 import { PanelVisibilityContext } from '../../host/PanelSessionBoundary'
-import { activeTabOf, keepsMounted, moveIntoDock, panelDefinition } from '@client/host'
+import { activeTabOf, canMoveIntoDock, keepsMounted, moveIntoDock, panelDefinition } from '@client/host'
 import { registerDropZone } from '../drag/registry'
 import { useDragStore } from '../drag/store'
 import { useDragOp } from '../drag/useDragOp'
@@ -60,12 +61,14 @@ export function DockTabStack({
   onTabBarMouseDown, compact, dropDisabled, leadingInset,
 }: DockTabStackProps) {
   const activePanelId = useClientState(workspaceId, (s) => activeTabOf(s.activeTabs, stack))
+  // The one rule the action and the panel menu ask too, re-asked on every
+  // document change (a nested canvas's node cannot move into a dock).
+  const dockable = useDocument(workspaceId, () => !!activePanelId && canMoveIntoDock(workspaceId, activePanelId))
   const records = useStackRecords(workspaceId, stack)
   const recordOf = useCallback((id: string) => records[stack.panels.indexOf(id)], [records, stack.panels])
   const activeRecord = activePanelId ? recordOf(activePanelId) : undefined
   const stackRef = useRef<HTMLDivElement>(null)
   const onCanvas = isCanvasDock(dock)
-  const shortcutLabel = useShortcutLabel()
 
   // --- Maximize / restore -----------------------------------------------------------
   // Client state: a window stack shows alone in its window. Nobody else's
@@ -118,6 +121,17 @@ export function DockTabStack({
   const placementLimits = useMemo(() => ({ onCanvas }), [onCanvas])
 
   const actions = useDockTabActions({ workspaceId, dock, stack, activePanelId, canSplit })
+  // The dock's tab actions (split, maximize, closes) run on this stack while it is shown.
+  const live = useRef({ stack, canSplit, split: actions.splitPanel, maximizable, restorable, toggleMaximized })
+  live.current = { stack, canSplit, split: actions.splitPanel, maximizable, restorable, toggleMaximized }
+  useEffect(() => registerStackCommands({
+    workspaceId,
+    panels: () => live.current.stack.panels,
+    canSplit: () => live.current.canSplit(),
+    split: () => live.current.split(),
+    canToggleMaximized: () => live.current.maximizable || live.current.restorable,
+    toggleMaximized: () => live.current.toggleMaximized(),
+  }), [workspaceId])
   const { handleDragStart } = useDragOp()
   const onEmptyContextMenu = useCallback((e: React.MouseEvent) => { void actions.handleTabBarContextMenu(e) }, [actions])
 
@@ -201,7 +215,7 @@ export function DockTabStack({
           showTabPlaceholder={showTabPlaceholder}
           selfTabDrag={selfTabDrag}
           onTabBarMouseDown={onTabBarMouseDown}
-          newTabControl={newTabControl ?? <NewTabButton compact={compact} onNewTab={() => actions.addTabOfType('surface')} />}
+          newTabControl={newTabControl ?? <NewTabButton compact={compact} onNewTab={actions.newTab} />}
         />
 
         {activeRecord && tabBarStatuses().length > 0 && (
@@ -211,7 +225,7 @@ export function DockTabStack({
         )}
 
         {activePanelId && (
-          <Tooltip label={splitAllowed ? 'Split right' : 'Not enough space to split'}>
+          <Tooltip action={splitAllowed ? 'splitRight' : undefined} label={splitAllowed ? 'Split right' : 'Not enough space to split'}>
             <button
               className={`flex items-center justify-center self-center rounded-[var(--node-tab-radius,6px)] text-muted hover:text-primary hover:bg-hover cursor-pointer ${buttonSize}`}
               aria-label="Split Right"
@@ -225,7 +239,7 @@ export function DockTabStack({
         )}
 
         {(restorable || maximizable) && (
-          <Tooltip label={restorable ? 'Restore' : 'Maximize'}>
+          <Tooltip action="toggleMaximizedStack" label={restorable ? 'Restore' : 'Maximize'}>
             <button
               type="button"
               aria-label={restorable ? 'Restore' : 'Maximize'}
@@ -239,8 +253,8 @@ export function DockTabStack({
           </Tooltip>
         )}
 
-        {onCanvas && activePanelId && (
-          <Tooltip label={shortcutLabel('moveIntoDock', 'Move into Dock')}>
+        {dockable && activePanelId && (
+          <Tooltip action="moveIntoDock" label="Move into Dock">
             <button
               type="button"
               aria-label="Move into Dock"

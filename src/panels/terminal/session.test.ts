@@ -30,7 +30,7 @@ function fakeTerminal() {
       const id = `pty-${++seq}`
       statuses[id] = {
         id, panelId: params.panelId ?? null, pid: 100 + seq, shell: '/bin/zsh', alive: true, exitCode: null,
-        activity: { type: 'idle' }, ports: [], cwd: params.cwd ?? null, suspended: false, viewers: 0,
+        activity: { type: 'idle' }, cwd: params.cwd ?? null, viewers: 0,
       }
       return { id, pid: 100 + seq, shell: '/bin/zsh', command: params.launch?.kind === 'command' }
     },

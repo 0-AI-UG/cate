@@ -34,7 +34,7 @@ vi.mock('monaco-editor', () => {
   }
   return {
     Uri: { file: (p: string) => ({ path: p, with: () => ({ path: p }) }) },
-    languages: { getLanguages: () => [] },
+    languages: { getLanguages: () => [], register: () => {}, onLanguage: () => {} },
     editor: {
       defineTheme: vi.fn(), setTheme: vi.fn(), remeasureFonts: vi.fn(), getModel: () => null,
       createModel: (value: string) => model(value),
@@ -104,6 +104,9 @@ vi.mock('../../workspace/repository', () => ({
 vi.mock('./FilePreview', () => ({ default: () => <div data-testid="file-preview" /> }))
 
 import EditorView from './EditorView'
+
+// A Mac keyboard: `command` keys are Cmd.
+Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
 
 // ui/app declares the save key; the view runs the actions its definition claims.
 declareActions({ saveFile: { title: 'Save', key: storedShortcut('s', { command: true }) } })
@@ -314,15 +317,6 @@ describe('EditorView', () => {
     await act(async () => h.explorerOpen!([`${ROOT}/b.ts`]))
     expect(h.propose).toHaveBeenCalledWith({ kind: 'updatePanel', id: 'p1', patch: { fields: { treeOnly: null } } })
     expect(sent).toEqual([{ kind: 'openFile', path: `${ROOT}/b.ts` }])
-  })
-
-  it('opens a file from a tree-only panel beside it when set to', async () => {
-    installClientSettings({ get: (key: string) => (key === 'filesTreeOpenFileIn' ? 'beside' : undefined), subscribe: () => () => {} } as unknown as ClientSettingsStore<never>)
-    await show(snapshotOf(), { fields: { treeOnly: true } })
-    await act(async () => h.explorerOpen!([`${ROOT}/b.ts`], 'dock', { line: 3 }))
-    expect(h.openDropped).toHaveBeenCalledWith('ws', [`${ROOT}/b.ts`], { near: 'p1' }, { path: `${ROOT}/b.ts`, line: 3, column: 1 })
-    expect(sent).toEqual([])
-    expect(h.propose).not.toHaveBeenCalled()
   })
 
   it('confirms unsaved edits before opening another file from the explorer', async () => {

@@ -21,7 +21,9 @@ export interface StoppingWorkspace {
 /** How long a runtime has to answer before it is left without a warning. */
 const ASK_MS = 2000
 
-async function ask(connection: WorkspaceConnection): Promise<RunningWork[] | null> {
+/** The runtime's answer to `runtime.whenLeft`, or null when it is not
+ *  connected or does not answer in time. */
+async function whenLeft(connection: WorkspaceConnection) {
   if (connection.state.kind !== 'connected') return null
   let timer: ReturnType<typeof setTimeout> | undefined
   const outcome = await Promise.race([
@@ -29,6 +31,11 @@ async function ask(connection: WorkspaceConnection): Promise<RunningWork[] | nul
     new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ASK_MS) }),
   ])
   clearTimeout(timer)
+  return outcome
+}
+
+async function ask(connection: WorkspaceConnection): Promise<RunningWork[] | null> {
+  const outcome = await whenLeft(connection)
   return outcome?.stops && outcome.work.length > 0 ? outcome.work : null
 }
 
@@ -60,6 +67,31 @@ export async function closeWarning(
 ): Promise<{ message: string; detail: string } | null> {
   const stopping = await stoppingWorkspaces(workspaces, connections, ids)
   return stopping.length > 0 ? stoppingWarning(stopping, verb) : null
+}
+
+/** The question before stopping `name` for everyone, in words every shell
+ *  can show: what still runs there ends with it, and who can start it again. */
+export function stopWarning(name: string, work: readonly RunningWork[], startsAgain: boolean): { message: string; detail: string } {
+  const ends = work.length === 0 ? 'Its terminals and agents end' : work.length === 1 ? 'It ends' : 'They end'
+  return {
+    message: `Stop ${name}?`,
+    detail: [
+      ...(work.length > 0 ? [`Still running: ${workSummary(work)}.`] : []),
+      `${ends} for everyone in the workspace.`,
+      ...(startsAgain ? [] : ['Only its own machine can start it again.']),
+    ].join(' '),
+  }
+}
+
+/** The question before stopping the connected workspace `workspaceId`. */
+export async function stopWorkspaceWarning(
+  workspaces: WorkspaceList,
+  connections: WorkspaceConnections,
+  workspaceId: string,
+): Promise<{ message: string; detail: string }> {
+  const connection = connections.get(workspaceId)
+  const outcome = connection ? await whenLeft(connection) : null
+  return stopWarning(workspaces.get(workspaceId)?.name ?? workspaceId, outcome?.work ?? [], connection?.startsRuntime ?? false)
 }
 
 /** "Claude, npm and 2 more". */

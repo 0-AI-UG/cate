@@ -51,7 +51,7 @@ test('a new folder asks about trust in its place, then shows', async () => {
     await watch(page)
     const project = makeProject(home, { name: 'second' })
     const opened = page.evaluate((root) => window.__cateE2E!.addWorkspace(undefined, root), project)
-    const trust = page.locator(OPENING).getByRole('button', { name: 'Trust and open' })
+    const trust = page.locator(OPENING).getByRole('option', { name: 'Trust and open' })
     await expect(trust).toBeVisible({ timeout: 30_000 })
     // No modal on top, and nothing of the workspace drawn before the answer.
     await expect(page.locator('[role="dialog"][aria-modal="true"]')).toHaveCount(0)

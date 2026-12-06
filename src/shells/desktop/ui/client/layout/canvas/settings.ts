@@ -1,5 +1,4 @@
-// The settings the canvas reads: client settings (zoom speed, grid, snapping,
-// wallpaper, ...) and, per workspace, the shared workspace settings. The
+// The settings the canvas reads: client settings (grid, snapping, ...) and, per workspace, the shared workspace settings. The
 // client shell installs its stores; until then defaults apply.
 
 import { workspaceSettingsTable, type WorkspaceSettingKey, type WorkspaceSettings } from '@panels/settings'

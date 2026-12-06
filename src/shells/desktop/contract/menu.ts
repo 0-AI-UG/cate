@@ -20,8 +20,8 @@ export type MenuModelItem =
     action: ActionId
     label: string
     shortcut?: StoredShortcut
-    /** False: the key is shown, but the window's own keyboard handler runs
-     *  it (a focused editor keeps the key). */
+    /** False: the key is shown, but only the window's own keyboard runs it
+     *  (its key policy and panel claims apply). */
     registerShortcut: boolean
   }
   | { type: 'submenu'; label: string; items: MenuModelItem[] }
@@ -37,8 +37,15 @@ export interface MenuModel {
   /** Keys without a visible item that still answer while a web page has
    *  focus (native accelerators reach guests). */
   hidden: { action: ActionId; label: string; shortcut: StoredShortcut }[]
-  /** Keys a web page never gets: the window runs these actions. */
+  /** Keys a web page never gets: main forwards them and the window runs
+   *  these actions through their key policy and panel claims. */
   guestKeys: { action: ActionId; shortcut: StoredShortcut }[]
+}
+
+/** A key pressed inside a web page that main forwarded (`guestKeys`) rather
+ *  than a menu pick. */
+export interface GuestKeyPress {
+  repeat: boolean
 }
 
 /** One block of a menu: roles and action groups, separated from the next

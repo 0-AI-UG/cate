@@ -10,7 +10,7 @@ vi.mock('../../kernel/interaction', () => ({
   subscribeTheme: (callback: (theme: unknown) => void) => { state.listeners.add(callback); return () => state.listeners.delete(callback) },
 }))
 vi.mock('y-monaco', () => ({ MonacoBinding: class {} }))
-vi.mock('monaco-editor', () => ({ editor: {
+vi.mock('monaco-editor', () => ({ languages: { register: vi.fn(), onLanguage: vi.fn() }, editor: {
   defineTheme: vi.fn(), setTheme: vi.fn(), remeasureFonts: vi.fn(),
   create: vi.fn(() => {
     const editor = { updateOptions: vi.fn(), dispose: vi.fn(), layout: vi.fn() }

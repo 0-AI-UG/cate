@@ -1,14 +1,15 @@
 // BrowserTabStrip: a horizontal Safari-style tab bar rendered directly above
 // the URL bar. Pinned tabs come first as compact favicon-only chips; the rest
 // render as favicon + title, with the active tab lifted onto a lighter surface.
-// A trailing "+" opens a new tab. Middle-click closes a tab; right-click toggles
-// its pinned state (keeping the gestures the old vertical sidebar used).
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+// A trailing "+" opens a new tab. Middle-click closes a tab; right-click opens
+// its menu (pin or unpin, close).
+import { useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Plus, X } from 'lucide-react'
 import { BROWSER_NEW_TAB_URL } from '@services/browser/contract'
 import type { BrowserTab as SessionTab } from '@panels/browser/contract'
 import { BrowserFavicon } from './BrowserFavicon'
 import { faviconForUrl } from '@panels/browser/contract'
+import { clientUi } from '@kernel/interaction'
 import { Tooltip } from '../../../kernel/interaction'
 
 type BrowserTab = Pick<SessionTab, 'id' | 'url' | 'title'> & { favicon?: string | null; pinned?: boolean }
@@ -36,6 +37,21 @@ export function BrowserTabStrip({ tabs, activeTabId, onSelect, onClose, onNewTab
   const [isDragging, setIsDragging] = useState(false)
   const labelFor = (tab: BrowserTab): string =>
     tab.title || (tab.url === BROWSER_NEW_TAB_URL ? 'New Tab' : tab.url) || 'New Tab'
+
+  const openTabMenu = async (event: ReactMouseEvent, tab: BrowserTab): Promise<void> => {
+    event.preventDefault()
+    event.stopPropagation()
+    const others = tabs.filter((other) => other.id !== tab.id)
+    const id = await clientUi().showContextMenu([
+      { id: 'pin', label: tab.pinned ? 'Unpin Tab' : 'Pin Tab' },
+      { type: 'separator' },
+      { id: 'close', label: 'Close Tab' },
+      { id: 'close-others', label: 'Close Other Tabs', enabled: others.length > 0 },
+    ])
+    if (id === 'pin') onTogglePin(tab.id)
+    else if (id === 'close') onClose(tab.id)
+    else if (id === 'close-others') for (const other of others) onClose(other.id)
+  }
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return
@@ -103,11 +119,11 @@ export function BrowserTabStrip({ tabs, activeTabId, onSelect, onClose, onNewTab
       {pinned.map((tab) => {
         const isActive = tab.id === activeTabId
         return (
-          <Tooltip key={tab.id} label={`${labelFor(tab)} · right-click to unpin`}>
+          <Tooltip key={tab.id} label={labelFor(tab)}>
             <button
               onClick={() => onSelect(tab.id)}
               onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(tab.id) } }}
-              onContextMenu={(e) => { e.preventDefault(); onTogglePin(tab.id) }}
+              onContextMenu={(e) => void openTabMenu(e, tab)}
               className={`flex h-[var(--ctl-h)] w-7 shrink-0 items-center justify-center rounded-[var(--node-tab-radius,6px)] transition-colors ${
                 isActive ? 'bg-surface-2 text-primary' : 'text-muted hover:bg-hover'
               }`}
@@ -132,8 +148,8 @@ export function BrowserTabStrip({ tabs, activeTabId, onSelect, onClose, onNewTab
             key={tab.id}
             onClick={() => onSelect(tab.id)}
             onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(tab.id) } }}
-            onContextMenu={(e) => { e.preventDefault(); onTogglePin(tab.id) }}
-            title={`${labelFor(tab)} · right-click to pin`}
+            onContextMenu={(e) => void openTabMenu(e, tab)}
+            title={labelFor(tab)}
             className={`group flex h-[var(--ctl-h)] min-w-[104px] max-w-[200px] cursor-pointer select-none items-center gap-1.5 rounded-[var(--node-tab-radius,6px)] pl-2.5 pr-1 transition-colors ${
               isActive ? 'bg-surface-2 text-primary' : 'text-muted hover:text-secondary hover:bg-hover'
             }`}

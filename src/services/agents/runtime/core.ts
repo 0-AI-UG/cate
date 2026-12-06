@@ -20,7 +20,6 @@ import type {
   AgentSession,
   AgentStep,
   PanelAgentState,
-  UsageModelPriceOverride,
 } from '../contract'
 import type { StoredAgentChange } from './changes/store'
 import { createChangedLineTotals } from './changes/lineTotals'
@@ -42,7 +41,6 @@ export interface TrustGate {
 export interface AgentsSettingsReader {
   agentHookInjection(): AgentHookConfig
   panelRelationsEnabled(): boolean
-  usagePriceOverrides(): Readonly<Record<string, UsageModelPriceOverride>>
 }
 
 export interface AgentsCoreDeps {
@@ -66,6 +64,8 @@ export interface AgentsCoreDeps {
   flushConnected?(panelId: string): Promise<void>
   /** Each panel type's relation role, for prompt context. */
   relationRole: RelationRoleOf
+  /** Coding agents run in panels of the type (definition `hostsAgent`). */
+  hostsAgent(type: string): boolean
   log?: Logger
   /** Tests: the host home dir and hook internals. */
   homeDir?: string
@@ -139,7 +139,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
   let titleRevision = ''
   const rememberTitles = () => {
     const next = { ...titles.get() }
-    for (const panel of deps.document.panels()) if (deps.relationRole(panel.type)?.execution) next[panel.id] = panel.title
+    for (const panel of deps.document.panels()) if (deps.hostsAgent(panel.type)) next[panel.id] = panel.title
     const revision = createHash('sha256').update(JSON.stringify(next)).digest('hex')
     if (revision !== titleRevision) {
       titles.set(next)
@@ -206,7 +206,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
   const stopLineWatch = hooks.onChanges(reloadLines)
   const checkouts = new Set<string | undefined>([undefined])
   for (const panel of deps.document.panels()) {
-    if (deps.relationRole(panel.type)?.execution && panel.worktreeId) checkouts.add(deps.document.worktreePath(panel.worktreeId))
+    if (deps.hostsAgent(panel.type) && panel.worktreeId) checkouts.add(deps.document.worktreePath(panel.worktreeId))
   }
   for (const checkout of checkouts) reloadLines(checkout)
 

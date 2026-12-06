@@ -32,8 +32,6 @@ import {
 } from '@workspace/canvas/contract'
 import type { CanvasModel } from '@workspace/document/contract'
 import {
-  canvasOf,
-  canvasPanelOf,
   dockPanels,
   dockStacks,
   type DocBatch,
@@ -48,6 +46,9 @@ import type { CanvasSelection, ClientState, Viewport } from '@client/document'
 import { clampZoom, PAN_STEP, ZOOM_DEFAULT, ZOOM_MAX, ZOOM_MIN } from './constants'
 import { canvasHost, panelDefaultSize } from './ports'
 import { focusedNodeId, withLead } from './selection'
+import { canMoveNode } from './rules'
+import { releaseCanvasFocus } from './focus'
+import type { LayeredEmphasis, NodeEmphasis } from './emphasis'
 import { zoomEaseForElapsed } from './parts/zoomAnimation'
 
 // --- State ---------------------------------------------------------------------
@@ -67,7 +68,7 @@ export interface ViewNode {
   /** Position in the document's record order (creation order). */
   creationIndex: number
   /** Locked on this client: no drag, no resize. */
-  isPinned: boolean
+  isLocked: boolean
   animationState: NodeAnimation
 }
 
@@ -143,6 +144,8 @@ export interface CanvasViewState {
   marquee: Marquee | null
   /** Rects of a gesture in progress, sent as one op when it ends. */
   preview: Record<NodeId, Rect>
+  /** Nodes other layers emphasise, by layer (emphasis.ts). */
+  emphasis: LayeredEmphasis
 }
 
 export interface CanvasViewActions {
@@ -181,7 +184,9 @@ export interface CanvasViewActions {
   restoreViewport(offset: Point): void
   moveToFront(nodeId: NodeId): void
   moveToBack(nodeId: NodeId): void
-  togglePin(nodeId: NodeId): void
+  toggleLock(nodeId: NodeId): void
+  /** Marks `nodeIds` with `kind` for the layer `source`; none clears it. */
+  setNodeEmphasis(source: string, kind: NodeEmphasis, nodeIds: readonly NodeId[]): void
   setNodeAnimationState(nodeId: NodeId, state: NodeAnimation): void
   /** Drops a node whose exit animation finished. */
   finalizeRemoveNode(nodeId: NodeId): void
@@ -279,8 +284,8 @@ export function activeNodePanelId(dock: DockNode | null | undefined, activeTabs:
   return active && stack.panels.includes(active) ? active : stack.panels[0] ?? null
 }
 
-function viewNode(id: NodeId, rect: Rect, dock: DockNode, zOrder: number, creationIndex: number, isPinned: boolean, animationState: NodeAnimation): ViewNode {
-  return { id, rect, origin: rect.origin, size: rect.size, dock, zOrder, creationIndex, isPinned, animationState }
+function viewNode(id: NodeId, rect: Rect, dock: DockNode, zOrder: number, creationIndex: number, isLocked: boolean, animationState: NodeAnimation): ViewNode {
+  return { id, rect, origin: rect.origin, size: rect.size, dock, zOrder, creationIndex, isLocked, animationState }
 }
 
 function fitRects(rects: readonly Rect[], container: Size, padding: number, maxZoom: number, capAt?: number): { zoom: number; offset: Point } | null {
@@ -316,7 +321,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
   // Client-only bookkeeping, outside the reactive state.
   const zOrders = new Map<NodeId, number>()
   let nextZOrder = 0
-  const pinned = new Set<NodeId>()
+  const locked = new Set<NodeId>()
   let lastCanvas: CanvasModel | undefined
   let lastPanels: WorkspaceDocument['panels'] | undefined
   let synced = false
@@ -359,15 +364,15 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         const animation: NodeAnimation = old
           ? (old.animationState === 'exiting' ? 'idle' : old.animationState)
           : (synced && animate ? 'entering' : 'idle')
-        const isPinned = pinned.has(id)
+        const isLocked = locked.has(id)
         if (
           old && old.dock === node.dock && old.zOrder === z && old.creationIndex === index
-          && old.isPinned === isPinned && old.animationState === animation
+          && old.isLocked === isLocked && old.animationState === animation
           && (old.rect === rect || sameRect(old.rect, rect))
         ) {
           next[id] = old
         } else {
-          next[id] = viewNode(id, rect, node.dock, z, index, isPinned, animation)
+          next[id] = viewNode(id, rect, node.dock, z, index, isLocked, animation)
           changed = true
         }
         index++
@@ -385,7 +390,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
           }
         } else {
           zOrders.delete(id)
-          pinned.delete(id)
+          locked.delete(id)
           changed = true
         }
       }
@@ -550,6 +555,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       pendingPanelTarget: null,
       marquee: null,
       preview: {},
+      emphasis: {},
 
       // --- Viewport ---
       cancelZoomAnimation: cancelZoomAnim,
@@ -792,12 +798,24 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         set({ nodes: { ...get().nodes, [nodeId]: { ...node, zOrder: min - 1 } } })
       },
 
-      togglePin(nodeId) {
+      toggleLock(nodeId) {
         const node = get().nodes[nodeId]
         if (!node) return
-        if (pinned.has(nodeId)) pinned.delete(nodeId)
-        else pinned.add(nodeId)
-        set({ nodes: { ...get().nodes, [nodeId]: { ...node, isPinned: pinned.has(nodeId) } } })
+        if (locked.has(nodeId)) locked.delete(nodeId)
+        else locked.add(nodeId)
+        set({ nodes: { ...get().nodes, [nodeId]: { ...node, isLocked: locked.has(nodeId) } } })
+      },
+
+      setNodeEmphasis(source, kind, nodeIds) {
+        const current = get().emphasis[source]
+        if (nodeIds.length === 0) {
+          if (!current) return
+          const { [source]: _cleared, ...rest } = get().emphasis
+          set({ emphasis: rest })
+          return
+        }
+        if (current && current.kind === kind && current.nodeIds.length === nodeIds.length && current.nodeIds.every((id, i) => id === nodeIds[i])) return
+        set({ emphasis: { ...get().emphasis, [source]: { kind, nodeIds: [...nodeIds] } } })
       },
 
       setNodeAnimationState(nodeId, animationState) {
@@ -811,7 +829,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
         if (!node || node.animationState !== 'exiting') return
         const { [nodeId]: _gone, ...nodes } = get().nodes
         zOrders.delete(nodeId)
-        pinned.delete(nodeId)
+        locked.delete(nodeId)
         set({ nodes })
       },
 
@@ -932,18 +950,18 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
           width: s.containerSize.width > 0 ? s.containerSize.width / s.zoomLevel : 0,
           height: s.containerSize.height > 0 ? s.containerSize.height / s.zoomLevel : 0,
         }
-        const rects = autoLayoutRects(get().sortedNodesByCreationOrder(), area)
+        const rects = autoLayoutRects(get().sortedNodesByCreationOrder().filter(canMoveNode), area)
         if (rects.length === 0) return
         get().setNodeRects(rects)
         get().zoomToFit()
       },
 
       stackSelected(axis, gap = 16) {
-        get().setNodeRects(stackRects(selectedNodes(), axis, gap))
+        get().setNodeRects(stackRects(selectedNodes().filter(canMoveNode), axis, gap))
       },
 
       tidyGridSelected(gap = 16) {
-        get().setNodeRects(tidyGridRects(selectedNodes(), gap))
+        get().setNodeRects(tidyGridRects(selectedNodes().filter(canMoveNode), gap))
       },
 
       // --- Placement ---
@@ -1066,14 +1084,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
 
   // Mirror the viewport (once it settles) and selection into the client state.
   // Disposing or unloading flushes a pending viewport, so the last pan is kept.
-  // A selection that loses its active node leaves attention on the canvas:
-  // focus held by a panel on it returns to the canvas panel.
-  const releaseFocus = (sink: CanvasClientStateSink) => {
-    const doc = document.getSnapshot()
-    const focused = sink.getSnapshot().focusedPanelId
-    const host = canvasPanelOf(doc, canvasId)
-    if (host && focused && canvasOf(doc, focused) === canvasId) sink.focus(host.id)
-  }
+  // A selection that loses its active node releases panel focus (focus.ts).
   let viewportTimer: ReturnType<typeof setTimeout> | undefined
   const copyViewport = () => {
     viewportTimer = undefined
@@ -1093,7 +1104,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       const wasActive = focusedNodeId(prev)
       if (state.selection !== prev.selection || active !== wasActive) {
         clientState.setSelection(canvasId, { nodes: state.selection, active })
-        if (wasActive && !active) releaseFocus(clientState)
+        if (wasActive && !active) releaseCanvasFocus(document.getSnapshot(), canvasId, clientState)
       }
       if (state.zoomLevel !== prev.zoomLevel || state.viewportOffset !== prev.viewportOffset) {
         if (viewportTimer) clearTimeout(viewportTimer)

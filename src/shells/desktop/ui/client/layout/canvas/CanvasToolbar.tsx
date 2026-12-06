@@ -1,6 +1,7 @@
-// The floating canvas toolbar: tools, new panel buttons, zoom, and the
-// minimap pill. It lays out as a bottom-centred bar on a wide canvas and
-// collapses to one expandable button on a narrow one.
+// The floating canvas toolbar: tools, new panel buttons, keep awake, the
+// recent screenshots, zoom, and the minimap pill. It lays out as a
+// bottom-centred bar on a wide canvas and collapses to one expandable button
+// on a narrow one.
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
@@ -21,7 +22,7 @@ import { useCanvasToolbarAction } from './toolbarAction'
 import { useCanvasUi } from './uiState'
 import Minimap from './Minimap'
 import { KeepAwakeButton } from './KeepAwakeButton'
-import { RecentScreenshotButton } from './RecentScreenshotButton'
+import { ScreenshotsButton } from './ScreenshotsButton'
 import { originCentredOn } from '@workspace/canvas/contract'
 
 interface CanvasToolbarProps {
@@ -152,8 +153,8 @@ function SpawnButton({ definition, workspaceId, canvasId, placement }: {
             position: 'fixed',
             left: ghost.x, top: ghost.y, width: ghost.w, height: ghost.h,
             borderRadius: 8,
-            border: '1.5px solid rgba(74, 158, 255, 0.75)',
-            background: 'rgba(74, 158, 255, 0.1)',
+            border: '1.5px solid var(--drop-outline)',
+            background: 'var(--drop-fill)',
             boxShadow: '0 12px 32px rgba(0,0,0,0.4)',
             pointerEvents: 'none',
             zIndex: 2147483000,
@@ -162,9 +163,9 @@ function SpawnButton({ definition, workspaceId, canvasId, placement }: {
           }}
         >
           <div style={{
-            height: 22, background: 'rgba(74, 158, 255, 0.22)',
+            height: 22, background: 'var(--drop-fill)',
             display: 'flex', alignItems: 'center', gap: 6, padding: '0 8px',
-            color: 'rgba(255,255,255,0.9)', fontSize: 11, fontWeight: 600,
+            color: 'var(--text-primary)', fontSize: 11, fontWeight: 600,
             fontFamily: 'var(--font-sans)',
           }}>
             <DefinitionIcon definition={definition} size={12} /> {definition.label}
@@ -299,9 +300,11 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
       {renderItems('create')}
       {divider}
       <KeepAwakeButton workspaceId={workspaceId} tooltipPlacement={place} />
+      <ScreenshotsButton workspaceId={workspaceId} tooltipPlacement={place} />
     </>
   ) : (
     <>
+      <ScreenshotsButton workspaceId={workspaceId} tooltipPlacement={place} />
       <KeepAwakeButton workspaceId={workspaceId} tooltipPlacement={place} />
       {divider}
       <CanvasToolbarButton onClick={() => setActiveTool('select')} action="selectTool" label="Select tool" active={activeTool === 'select'} tooltipPlacement={place}>
@@ -416,15 +419,6 @@ function CanvasToolbar({ workspaceId, canvasId, canvasPanelId }: CanvasToolbarPr
           transition: 'width 220ms cubic-bezier(0.2, 0.8, 0.2, 1)',
         }}
       >
-        <div
-          className="absolute"
-          style={{
-            ...(mmBottom ? { bottom: 'calc(100% + 8px)' } : { top: 'calc(100% + 8px)' }),
-            ...(mmRight ? { right: 2 } : { left: 2 }),
-          }}
-        >
-          <RecentScreenshotButton workspaceId={workspaceId} expandDown={!mmBottom} />
-        </div>
         <div
           data-testid="minimap-toggle"
           className={`flex ${mmBottom ? 'flex-col' : 'flex-col-reverse'} overflow-hidden bg-surface-1 bar-outline p-1`}

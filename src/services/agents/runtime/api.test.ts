@@ -65,8 +65,9 @@ beforeEach(() => {
     root: '/repo',
     agentsDir: dir,
     trust: { isTrusted: () => true, requireTrusted: () => {} },
-    settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true, usagePriceOverrides: () => ({}) },
+    settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true },
     relationRole: () => undefined,
+    hostsAgent: () => false,
     document: {
       panel: (id) => panels.find((panel) => panel.id === id),
       panels: () => panels,

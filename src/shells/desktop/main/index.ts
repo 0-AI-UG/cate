@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { app, BrowserWindow, dialog, nativeTheme, net, session, shell } from 'electron'
+import { app, BrowserWindow, nativeTheme, net, session, shell } from 'electron'
 import { autoUpdater as electronUpdater } from 'electron-updater'
 import { localRootOf } from '@client/workspaces'
 import { createLogger, installLogSink } from '@kernel/log/contract'
@@ -15,14 +15,13 @@ import { createJsonStateFile } from '@kernel/state/node'
 import { createElectronMainSink } from '@kernel/log/desktop/main'
 import { clientSettingsTable, type ClientSettings } from '../settings'
 import { machineKey, RUNTIME_BUILD, RUNTIME_VERSION } from '@runtime/daemon/contract'
-import { createMachineProvisioner, dialMachine, listSshHosts, listWslDistros, NotInstalledError, startAskpass, startLocalRuntime, type SshPrompting } from '@runtime/daemon/desktop'
+import { createMachineProvisioner, listLocalRuntimes, listSshHosts, listWslDistros, startAskpass, startLocalRuntime, type AskpassServer } from '@runtime/daemon/desktop'
 import { isRuntimeInstalled } from '@runtime/daemon/node'
-import { KnownRuntimes } from '@runtime/pairing/client'
+import { KNOWN_RUNTIMES_DOCUMENT } from '@runtime/pairing/client'
 import { createBrowserDesktop, flushPersistentSessions, installPersistentSessionTracking } from '@services/browser/desktop'
-import { CANVAS_BACKGROUNDS_DIR, DESKTOP_CHANNELS as C, desktopClientFeatures, PRIVATE_DEVICE_FILES, type UpdateStatus } from '../contract'
+import { DESKTOP_CHANNELS as C, desktopClientFeatures, PRIVATE_DEVICE_FILES, type UpdateStatus } from '../contract'
 import { ANALYTICS_ENDPOINT, createAnalytics, type CommonContext } from './analytics/analytics'
 import { registerAppIpc } from './appIpc'
-import { createCanvasBackgrounds } from './canvasBackgrounds'
 import { registerCapture } from './capture'
 import { createDeviceFiles } from './deviceFiles'
 import { deviceStoreOf, registerDeviceIpc } from './deviceIpc'
@@ -34,15 +33,17 @@ import { createOpenRequests } from './openRequests'
 import { startPerfMonitor } from './perf'
 import { captureException, captureMessage, flushSentry, initSentry } from './sentry'
 import { installThemeBootCache } from './themeBoot'
+import { createTransportHost } from './transportHost'
+import { createLocalRuntimeStarter } from './localRuntimes'
 import { registerTransportIpc } from './transportIpc'
-import { createShellTransportHost } from './transports'
 import { canSelfUpdate, createAutoUpdater } from './updater/autoUpdater'
 import { installBundledRuntime, machineRuntimeTarball } from './updater/runtimeInstall'
 import { createMachinePrompts, registerMachineIpc } from './machineIpc'
 import { createInstallProgress } from './installProgress'
 import { DEFAULT_UPDATE_RECORD, normalizeUpdateRecord } from './updater/updateState'
 import { createWebPartitions } from './webPartitions'
-import { installAppCsp, installWebSecurity } from './webSecurity'
+import { appCsp, installDevServerCsp, installWebSecurity } from './webSecurity'
+import { registerAppScheme, serveAppScheme } from './appProtocol'
 import { createWindowFactory, shellPaths } from './windowFactory'
 import { WindowRegistry } from './windowRegistry'
 
@@ -129,6 +130,9 @@ if (!app.isPackaged && (simulate === 'major' || simulate === 'minor' || simulate
 }
 
 initSentry({ isPackaged: app.isPackaged, version: app.getVersion(), home: app.getPath('home'), context })
+// Before ready (code cache), and after Sentry: its own scheme registration
+// replaces earlier ones and merges later ones.
+registerAppScheme()
 installPersistentSessionTracking()
 
 process.on('uncaughtException', (error) => {
@@ -217,7 +221,6 @@ void ensureRuntime().catch(() => {})
 // absent (`wx`); the device store writes it from then on.
 const settingsFile = path.join(userData, 'settings.json')
 try { fs.writeFileSync(settingsFile, '{}\n', { flag: 'wx' }) } catch { /* exists */ }
-const backgrounds = createCanvasBackgrounds(path.join(userData, CANVAS_BACKGROUNDS_DIR))
 const partitions = createWebPartitions({
   session: (partition) => session.fromPartition(partition),
   upstream: () => settings().browserProxyUrl || undefined,
@@ -226,10 +229,10 @@ const partitions = createWebPartitions({
 const quit = createQuitController({
   warnBeforeQuit: () => settings().warnBeforeQuit,
   blockers: () => appIpc?.blockers() ?? [],
-  // Nobody answers a native dialog in e2e: quitting there leaves without asking.
+  // Nobody answers the quit prompt in e2e: quitting there leaves without asking.
   stopping: async () => (IS_E2E ? [] : appIpc?.quitStopping() ?? []),
   leave: async () => { await appIpc?.quitLeave() },
-  parentWindow: () => registry.focused()?.win ?? registry.activeMain()?.win,
+  showMessage: async (request) => appIpc?.showMessage(request) ?? null,
   beforeExit: async () => {
     device.flushSync()
     await Promise.allSettled([flushPersistentSessions(), partitions.close(), flushSentry()])
@@ -245,7 +248,8 @@ app.whenReady().then(() => {
   if (process.platform === 'darwin') {
     app.setAboutPanelOptions({ applicationName: app.getName(), applicationVersion: app.getVersion(), version: app.getVersion(), copyright: `© ${new Date().getFullYear()} Cate` })
   }
-  installAppCsp(rendererUrl)
+  if (rendererUrl) installDevServerCsp(rendererUrl)
+  else serveAppScheme(paths.rendererDir, appCsp(false))
   // This device's key exists from the first launch on (device-key.json, 0600).
   device.deviceKeys()
 
@@ -276,7 +280,6 @@ app.whenReady().then(() => {
     device,
     preload: paths.preload,
     rendererUrl,
-    rendererFile: paths.rendererFile,
     icon: paths.icon,
     quitCommitted: () => quit.committed(),
     requestQuit: () => app.quit(),
@@ -294,7 +297,7 @@ app.whenReady().then(() => {
     }),
     track: (name, props) => { void analytics.send(name, props) },
     broadcast: (status: UpdateStatus) => registry.broadcast(C.updateStatus, [status]),
-    showMessageBox: (options) => dialog.showMessageBox(options),
+    showMessage: async (request) => appIpc?.showMessage(request) ?? null,
     openExternal: (url) => { void shell.openExternal(url) },
     canSelfUpdate: () => canSelfUpdate(app),
     betaUpdatesEnabled: () => settings().betaUpdatesEnabled,
@@ -311,14 +314,12 @@ app.whenReady().then(() => {
     newMainWindow: () => { revealWindow(factory.createMainWindow()) },
   })
 
-  const pins = new KnownRuntimes(deviceStoreOf(device))
   const e2ePath = IS_E2E ? process.env.CATE_E2E_PATH_PREPEND : undefined
   const runtimeEnv = e2ePath ? { ...process.env, PATH: `${e2ePath}${path.delimiter}${process.env.PATH ?? ''}` } : process.env
   const machinePrompts = createMachinePrompts(registry)
-  const dialingMachines = new Map<string, Promise<unknown>>()
   // ssh asks for passwords and codes in the app; Windows' OpenSSH cannot
   // share a connection, so there it stays keys and agent only.
-  let prompting: SshPrompting | undefined
+  let prompting: AskpassServer | undefined
   if (process.platform !== 'win32') {
     try {
       prompting = startAskpass({
@@ -340,52 +341,49 @@ app.whenReady().then(() => {
     wslDistros: listWslDistros,
     sshHosts: () => listSshHosts(),
   })
-  const host = createShellTransportHost({
-    startLocal: async (root) => {
-      let installDir = await ensureRuntime()
-      // Another app's pruning may have removed it since (a checkout and the
-      // packaged app on one machine): install again.
-      if (installDir && !isRuntimeInstalled(installDir)) {
-        runtimeInstall = null
-        installDir = await ensureRuntime()
-      }
-      const bundle = process.env.CATE_RUNTIME_BUNDLE
-      return startLocalRuntime({
-        root,
-        env: runtimeEnv,
-        ...(bundle ? { launch: { node: process.env.CATE_RUNTIME_NODE || 'node', bundle } } : { installDir }),
-      })
+  const localRuntimes = createLocalRuntimeStarter(async (root) => {
+    let installDir = await ensureRuntime()
+    // Another app's pruning may have removed it since (a checkout and the
+    // packaged app on one machine): install again.
+    if (installDir && !isRuntimeInstalled(installDir)) {
+      runtimeInstall = null
+      installDir = await ensureRuntime()
+    }
+    const bundle = process.env.CATE_RUNTIME_BUNDLE
+    return startLocalRuntime({
+      root,
+      env: runtimeEnv,
+      ...(bundle ? { launch: { node: process.env.CATE_RUNTIME_NODE || 'node', bundle } } : { installDir }),
+    })
+  })
+  // Every connection's bytes run in the transport process; main starts and
+  // installs runtimes, asks ssh's questions and writes known-runtimes.json.
+  const pins = deviceStoreOf(device)
+  const transports = createTransportHost({
+    entry: path.join(__dirname, 'transportProcess.js'),
+    init: () => ({
+      deviceKeys: device.deviceKeys(),
+      deviceName: os.hostname().replace(/\.local$/, ''),
+      ...(RUNTIME_BUILD ? { build: RUNTIME_BUILD } : {}),
+      ...(process.env.CATE_CONNECT_URL ? { connectUrl: process.env.CATE_CONNECT_URL } : {}),
+      ...(prompting ? { askpass: prompting.paths } : {}),
+    }),
+    services: {
+      startLocal: (root) => localRuntimes.endpoint(root),
+      ensureMachineRuntime: async (machine) => { await machines.ensureRuntime(machine, { keep: true }) },
+      readKnownRuntimes: () => pins.get(KNOWN_RUNTIMES_DOCUMENT),
+      writeKnownRuntimes: (value) => pins.set(KNOWN_RUNTIMES_DOCUMENT, value as never),
+      withdrawPrompts: async (owner) => prompting?.withdraw(owner),
     },
-    // One dial per machine at a time: the first signs in (and asks for a
-    // password once), the next ones reuse its shared connection.
-    dialMachine: (machine, root) => {
-      const key = machineKey(machine)
-      const dial = (dialingMachines.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
-        if (!RUNTIME_BUILD) throw new Error('This build of Cate has no build id, so it cannot run its runtime on another machine.')
-        try {
-          return await dialMachine(machine, root, { build: RUNTIME_BUILD, prompting })
-        } catch (err) {
-          if (!(err instanceof NotInstalledError)) throw err
-          await machines.ensureRuntime(machine, { keep: true })
-          return dialMachine(machine, root, { build: RUNTIME_BUILD, prompting })
-        }
-      })
-      dialingMachines.set(key, dial)
-      void dial.finally(() => { if (dialingMachines.get(key) === dial) dialingMachines.delete(key) }).catch(() => {})
-      return dial
-    },
-    deviceKeys: () => device.deviceKeys(),
-    deviceName: () => os.hostname().replace(/\.local$/, ''),
-    pins,
   })
   // The last workspace's runtime starts while the window loads.
   const lastRoot = localRootOf(device.boot().lastWorkspace ?? '')
-  if (lastRoot) host.prestartLocal(lastRoot)
+  if (lastRoot) localRuntimes.prestart(lastRoot)
 
   registerDeviceIpc(device, registry)
-  registerNatives({ registry, settingsFile, backgrounds, focusWindow })
+  registerNatives({ registry, settingsFile, focusWindow })
   registerCapture(registry)
-  registerTransportIpc({ host, partitions })
+  registerTransportIpc({ transports, listLocal: () => listLocalRuntimes(), partitions })
   registerMachineIpc(machines, installs)
   const perf = startPerfMonitor(featureFlags.perf())
   appIpc = registerAppIpc({
@@ -410,7 +408,6 @@ app.whenReady().then(() => {
 
   installThemeBootCache(device, nativeTheme)
   let previous = settings()
-  backgrounds.prune(previous.canvasBackgroundImagePath)
   device.subscribe((name) => {
     if (name !== 'settings') return
     const next = settings()
@@ -418,7 +415,6 @@ app.whenReady().then(() => {
       void partitions.refresh().catch((error: unknown) => log.warn('could not update browser proxy settings: %s', error))
     }
     if (next.betaUpdatesEnabled !== previous.betaUpdatesEnabled) updater.setBetaUpdates(next.betaUpdatesEnabled)
-    if (next.canvasBackgroundImagePath !== previous.canvasBackgroundImagePath) backgrounds.prune(next.canvasBackgroundImagePath)
     previous = next
   })
 

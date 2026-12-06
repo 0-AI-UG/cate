@@ -22,8 +22,8 @@ async function focusEditor(c: SharedClient, nodeId: string) {
   await monaco(c, nodeId).locator('textarea').first().focus()
 }
 
-// Cmd+Arrow is the app's "navigate to panel" shortcut, so move the cursor
-// with select-all and an arrow key.
+// Move the cursor with select-all and an arrow key (the same on every
+// keyboard).
 async function cursorTo(c: SharedClient, where: 'start' | 'end') {
   await c.page.keyboard.press(`${mod}+a`)
   await c.page.keyboard.press(where === 'end' ? 'ArrowRight' : 'ArrowLeft')

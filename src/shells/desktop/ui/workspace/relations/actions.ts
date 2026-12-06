@@ -13,7 +13,7 @@ export function addPlaceholderRelation(workspaceId: string, fromPanelId: string,
   const host = relationUiHost()
   const store = host.document(workspaceId)
   if (store) edits.addRelation(store, relationRoleOf, fromPanelId, placeholderId, fromSide, toSide,
-    (type) => host.definitions().some((definition) => definition.type === type && definition.placeholder))
+    (type) => type === host.placeholder()?.type)
 }
 
 export function moveRelation(workspaceId: string, relationId: string, waypoint: Point): void {
@@ -24,6 +24,11 @@ export function moveRelation(workspaceId: string, relationId: string, waypoint: 
 export function removeRelation(workspaceId: string, relationId: string): void {
   const store = relationUiHost().document(workspaceId)
   if (store) edits.removeRelation(store, relationId)
+}
+
+export function disconnectPanels(workspaceId: string, panelId: string, otherId: string): void {
+  const store = relationUiHost().document(workspaceId)
+  if (store) edits.disconnectPanels(store, panelId, otherId)
 }
 
 export function setRelationContextMode(workspaceId: string, panelId: string, mode: RelationContextMode): void {

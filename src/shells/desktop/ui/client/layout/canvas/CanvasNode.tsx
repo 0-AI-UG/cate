@@ -1,4 +1,4 @@
-// A floating node on the canvas: its frame (border, focus glow, resize
+// A floating node on the canvas: its frame (border, emphasis outline, resize
 // band, lock and close) around the node's mini dock, which the dock
 // layer renders. Moving the whole node or detaching a tab goes through the
 // drag layer.
@@ -6,24 +6,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Lock, LockOpen, X } from 'lucide-react'
-import { Tooltip, actionAccelerator } from '../../../kernel/interaction'
+import { Tooltip } from '../../../kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
-import { dockPanels, placementOf, stackOfPanel, findStack, type NodeId, type PanelId } from '@workspace/document/contract'
-import { connectPanelToExisting, relatable } from '../../../workspace/relations'
+import { dockPanels, stackOfPanel, type NodeId, type PanelId } from '@workspace/document/contract'
+import type { ActionId } from '@kernel/interaction/contract'
+import { PanelRelationHandle, useCanConnectFrom } from '../../../workspace/relations'
+import { showPanelMenu } from '../../host'
 import { canvasDrag, canvasHost, panelMinimumSize } from './ports'
-import { useWorkspaceSetting } from './settingsHooks'
 import { activeNodePanelId, type ViewNode } from './store'
 import { isGroupDragMember, isSelected as isNodeSelected } from './selection'
+import { canMoveNode } from './rules'
+import { useNodeFocus } from './focus'
+import { layeredEmphasisOf, nodeEmphasis } from './emphasis'
 import { useCanvasTopOverlayTarget, useCanvasView, useCanvasViewStore } from './context'
 import { useIsDragging, useIsDragSource } from './dragState'
-import { isFileDrag } from '../drag'
+import { isFileDrag } from '../../../workspace/files'
 import { useCanvasNodeStyle } from './useCanvasNodeStyle'
 import { useNodeResize } from './useNodeResize'
 import { NodeResizeOverlay } from './NodeResizeOverlay'
 import { canvasSlots } from './slots'
 import { useCanvasUi } from './uiState'
-import { showContextMenu } from './contextMenu'
 import { usePanelWorktrees, useWorktreeColor } from '../../../workspace/repository'
 import type { ResizeEdge } from './parts/resizeEdge'
 
@@ -61,17 +64,18 @@ function handToolPanShouldWin(e: React.MouseEvent): boolean {
   return e.button === 0 && useCanvasUi.getState().activeTool === 'hand'
 }
 
-function GrabButton({ title, onClick, color, children }: {
-  title: string
+function GrabButton({ label, action, onClick, color, children }: {
+  label: string
+  action?: ActionId
   onClick: (e: React.MouseEvent) => void
   color?: string
   children: React.ReactNode
 }): React.ReactElement {
   return (
-    <Tooltip label={title} action={title === 'Close' ? 'closePanel' : undefined}>
+    <Tooltip label={label} action={action}>
       <button
         data-grab-button
-        aria-label={title}
+        aria-label={label}
         onClick={onClick}
         className="flex items-center justify-center self-center rounded-[10px] text-muted hover:text-primary hover:bg-hover w-[22px] h-[22px]"
         style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: color ?? 'var(--text-secondary)' }}
@@ -87,19 +91,18 @@ function sameNodeView(a: ViewNode | undefined, b: ViewNode | undefined): boolean
   if (!a || !b) return false
   return a.origin.x === b.origin.x && a.origin.y === b.origin.y
     && a.size.width === b.size.width && a.size.height === b.size.height
-    && a.zOrder === b.zOrder && a.isPinned === b.isPinned
+    && a.zOrder === b.zOrder && a.isLocked === b.isLocked
     && a.animationState === b.animationState && a.dock === b.dock
 }
 
 interface CanvasNodeProps {
   workspaceId: string
   canvasId: string
-  canvasPanelId: string
   nodeId: NodeId
   isFocused: boolean
 }
 
-function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }: CanvasNodeProps): React.ReactElement | null {
+function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProps): React.ReactElement | null {
   ensureStyles()
   const store = useCanvasViewStore()
   const topOverlayTarget = useCanvasTopOverlayTarget()
@@ -140,8 +143,7 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
   // Only this node's active tab: a tab switch elsewhere does not re-render it.
   const activePanelId = useClientState(workspaceId, (s) => (dock ? activeNodePanelId(dock, s.activeTabs) : null))
   const activePanel = useDocument(workspaceId, (d) => (activePanelId ? d.panels[activePanelId] : undefined))
-  const relationsEnabled = useWorkspaceSetting(workspaceId, 'panelRelationsEnabled')
-  const canConnect = Boolean(relationsEnabled && activePanel && relatable(activePanel.type))
+  const canConnect = useCanConnectFrom(workspaceId, activePanelId)
 
   // --- Worktree identity follows the visible tab --------------------------------
   // Only with 2+ worktrees, so single-branch work shows no tint.
@@ -180,7 +182,7 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
     const state = store.getState()
     const current = state.nodes[nodeId]
     const panelId = current ? activeNodePanelId(current.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs) : null
-    if (!current || current.isPinned || !panelId) return
+    if (!current || !canMoveNode(current) || !panelId) return
     // A member of a multi-selection carries the group, so the drag layer
     // moves all of it by the anchor's delta.
     const grouped = isGroupDragMember(state.selection, nodeId)
@@ -188,7 +190,7 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
       ? state.selection
         .filter((id) => id !== nodeId)
         .map((id) => state.nodes[id])
-        .filter((n): n is ViewNode => !!n && !n.isPinned)
+        .filter((n): n is ViewNode => canMoveNode(n))
         .map((n) => ({ nodeId: n.id, startOrigin: { x: n.origin.x, y: n.origin.y } }))
       : undefined
     canvasDrag().beginNodeDrag(e.nativeEvent, {
@@ -239,71 +241,16 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
     if (current) void canvasHost().closePanels(workspaceId, dockPanels(current.dock))
   }, [store, nodeId, workspaceId])
 
-  const handleTogglePin = useCallback(() => store.getState().togglePin(nodeId), [store, nodeId])
+  const handleToggleLock = useCallback(() => store.getState().toggleLock(nodeId), [store, nodeId])
 
   // Moves the panel out of the node into the dock stack holding this canvas,
-  // next to the canvas tab. Shared placement: every client sees the move.
+  // next to the canvas tab (client/host's one rule and move).
   const moveIntoDock = useCallback((panelId: PanelId) => {
-    const documentStore = documentStoreFor(workspaceId)
-    const doc = documentStore?.getSnapshot()
-    const host = doc ? placementOf(doc, canvasPanelId) : null
-    if (!documentStore || !host) return
-    const ok = documentStore.propose({ kind: 'placePanel', id: panelId, at: { to: 'stack', dock: host.dock, stackId: host.stackId, after: canvasPanelId } }).ok
-    if (!ok) return
-    const clientState = clientStateFor(workspaceId)
-    clientState?.setActiveTab(host.stackId, panelId)
-    clientState?.focus(panelId)
-  }, [workspaceId, canvasPanelId])
+    canvasHost().moveIntoDock(workspaceId, panelId)
+  }, [workspaceId])
 
-  // --- Focus ------------------------------------------------------------------------
-  // The pane last pressed inside a split node: the first stack's tab is not
-  // always what the user is working in.
-  const pressedLeafRef = useRef<PanelId | null>(null)
-
-  const preferredLeaf = useCallback((): PanelId | null => {
-    const current = store.getState().nodes[nodeId]
-    if (!current) return null
-    const pressed = pressedLeafRef.current
-    if (pressed && dockPanels(current.dock).includes(pressed)) return pressed
-    pressedLeafRef.current = null
-    return activeNodePanelId(current.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs)
-  }, [store, nodeId, workspaceId])
-
-  const focusThisNode = useCallback(() => {
-    store.getState().focusNode(nodeId)
-    const leaf = preferredLeaf()
-    if (leaf) clientStateFor(workspaceId)?.focus(leaf)
-  }, [store, nodeId, preferredLeaf, workspaceId])
-
-  // Every press records the pane it landed in and points focus at it, so
-  // moving between panes of a focused node moves the focused panel too.
-  const recordPressedLeaf = useCallback((target: EventTarget | null) => {
-    const el = target as HTMLElement | null
-    const stackId = el?.closest?.<HTMLElement>('[data-dock-stack-id]')?.dataset.dockStackId
-    const current = store.getState().nodes[nodeId]
-    if (!stackId || !current) return
-    const stack = findStack(current.dock, stackId)
-    const clicked = el?.closest?.<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId
-    const activeTab = stack ? clientStateFor(workspaceId)?.getSnapshot().activeTabs[stack.id] : undefined
-    const leaf = clicked ?? (activeTab && stack?.panels.includes(activeTab) ? activeTab : stack?.panels[0])
-    if (!leaf) return
-    pressedLeafRef.current = leaf
-    clientStateFor(workspaceId)?.focus(leaf)
-  }, [store, nodeId, workspaceId])
-
-  // While focused, a tab switch or close in the node moves focus to the new
-  // visible panel.
-  const lastActiveRef = useRef(activePanelId)
-  useEffect(() => {
-    const changed = lastActiveRef.current !== activePanelId
-    lastActiveRef.current = activePanelId
-    if (changed) pressedLeafRef.current = null
-    if (!isFocused) return
-    const leaf = preferredLeaf()
-    if (leaf && (changed || clientStateFor(workspaceId)?.getSnapshot().focusedPanelId !== leaf)) {
-      clientStateFor(workspaceId)?.focus(leaf)
-    }
-  }, [isFocused, activePanelId, preferredLeaf, workspaceId])
+  // --- Focus (focus.ts) -------------------------------------------------------------
+  const { preferredLeaf, focusThisNode, recordPressedLeaf } = useNodeFocus({ store, workspaceId, nodeId, isFocused, activePanelId })
 
   const handleClick = useCallback((e: React.MouseEvent) => {
     if (canvasDrag().wasDragged()) return
@@ -329,44 +276,47 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
     startNodeDrag(e)
   }, [preferredLeaf, moveIntoDock, startNodeDrag])
 
+  // The node's menu: its visible panel's menu (the same as its tab's), then
+  // what only a canvas node does.
   const handleGrabStripContextMenu = useCallback(async (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    const pinned = store.getState().nodes[nodeId]?.isPinned
-    const id = await showContextMenu([
-      { id: 'dock', label: 'Move into Dock' },
-      { id: 'pin', label: pinned ? 'Unlock' : 'Lock' },
-      ...(canConnect ? [{ id: 'connect', label: 'Connect to…' }] : []),
-      { type: 'separator' },
-      { id: 'front', label: 'Move to Front' },
-      { id: 'back', label: 'Move to Back' },
-      { type: 'separator' },
-      { id: 'close', label: 'Close', accelerator: actionAccelerator('closePanel') },
-    ])
+    if (!activePanelId) return
+    const nodes = store.getState().nodes
+    const node = nodes[nodeId]
+    if (!node) return
+    const others = Object.values(nodes).filter((other) => other.id !== nodeId)
+    const id = await showPanelMenu(workspaceId, activePanelId, {
+      extra: [
+        [{ id: 'node:lock', label: node.isLocked ? 'Unlock' : 'Lock' }],
+        [
+          { id: 'node:front', label: 'Move to Front', enabled: others.some((other) => other.zOrder >= node.zOrder) },
+          { id: 'node:back', label: 'Move to Back', enabled: others.some((other) => other.zOrder <= node.zOrder) },
+        ],
+      ],
+    })
     switch (id) {
-      case 'dock': {
-        const leaf = preferredLeaf()
-        if (leaf) moveIntoDock(leaf)
-        break
-      }
-      case 'pin': handleTogglePin(); break
-      case 'connect': if (activePanelId) void connectPanelToExisting(workspaceId, activePanelId); break
-      case 'front': store.getState().moveToFront(nodeId); break
-      case 'back': store.getState().moveToBack(nodeId); break
-      case 'close': handleClose(); break
+      case 'node:lock': handleToggleLock(); break
+      case 'node:front': store.getState().moveToFront(nodeId); break
+      case 'node:back': store.getState().moveToBack(nodeId); break
     }
-  }, [store, nodeId, canConnect, preferredLeaf, moveIntoDock, handleTogglePin, activePanelId, workspaceId, handleClose])
+  }, [store, nodeId, activePanelId, workspaceId, handleToggleLock])
 
-  const { containerStyle, glowStyle } = useCanvasNodeStyle({
+  const layered = useCanvasView((s) => layeredEmphasisOf(s.emphasis, nodeId))
+  const emphasis = nodeEmphasis({
+    ...(layered ? { [layered]: true } : {}),
+    worktree: worktreeHighlight && !!worktreeTint,
+    peek: peeked,
+    focused: isFocused,
+    selected: isSelected,
+  })
+  const { containerStyle, emphasisStyle } = useCanvasNodeStyle({
     node,
-    isFocused,
-    isSelected,
+    emphasis,
     isHovered,
     isWholeNodeDragSource,
     worktreeColor: worktreeTint,
-    worktreeHighlight,
     worktreeDim,
-    peeked,
   })
 
   if (!node) return null
@@ -375,13 +325,13 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
   const controls = (
     <>
       <GrabButton
-        title={node.isPinned ? 'Unlock' : 'Lock'}
-        onClick={(e) => { e.stopPropagation(); handleTogglePin() }}
-        color={node.isPinned ? 'var(--focus-blue)' : undefined}
+        label={node.isLocked ? 'Unlock' : 'Lock'}
+        onClick={(e) => { e.stopPropagation(); handleToggleLock() }}
+        color={node.isLocked ? 'var(--focus-blue)' : undefined}
       >
-        {node.isPinned ? <Lock size={TAB_ICON_SIZE} /> : <LockOpen size={TAB_ICON_SIZE} />}
+        {node.isLocked ? <Lock size={TAB_ICON_SIZE} /> : <LockOpen size={TAB_ICON_SIZE} />}
       </GrabButton>
-      <GrabButton title="Close" onClick={(e) => { e.stopPropagation(); handleClose() }}>
+      <GrabButton label="Close" action="closePanel" onClick={(e) => { e.stopPropagation(); handleClose() }}>
         <X size={TAB_ICON_SIZE} />
       </GrabButton>
     </>
@@ -389,9 +339,9 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
 
   return (
     <>
-      {glowStyle && (topOverlayTarget
-        ? createPortal(<div aria-hidden data-glow-for={nodeId} style={glowStyle} />, topOverlayTarget)
-        : <div aria-hidden data-glow-for={nodeId} style={glowStyle} />)}
+      {emphasisStyle && (topOverlayTarget
+        ? createPortal(<div aria-hidden data-emphasis-for={nodeId} data-emphasis={emphasis ?? undefined} style={emphasisStyle} />, topOverlayTarget)
+        : <div aria-hidden data-emphasis-for={nodeId} data-emphasis={emphasis ?? undefined} style={emphasisStyle} />)}
       <div
         ref={nodeRef}
         data-node-id={nodeId}
@@ -521,6 +471,25 @@ function CanvasNode({ workspaceId, canvasId, canvasPanelId, nodeId, isFocused }:
           </div>
         </div>
       </div>
+
+      {/* The relation port sits outside the node, so it is a sibling of the
+          clipped node box, stacked above the resize band. */}
+      {!isWholeNodeDragSource && isFocused && activePanelId && canConnect && (
+        <div
+          data-panel-connection-handles-for={nodeId}
+          style={{
+            position: 'absolute',
+            left: node.origin.x,
+            top: node.origin.y,
+            width: node.size.width,
+            height: node.size.height,
+            zIndex: 1200 + node.zOrder,
+            pointerEvents: 'none',
+          }}
+        >
+          <PanelRelationHandle workspaceId={workspaceId} sourcePanelId={activePanelId} />
+        </div>
+      )}
 
       {/* The resize band overhangs the border into the gutter, so it is a
           sibling of the clipped node box, positioned and stacked with it. */}

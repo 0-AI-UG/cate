@@ -1,7 +1,8 @@
 import React from 'react'
 import { useCanvasView } from './context'
+import { accent } from '../../../kernel/interaction'
 
-const COLOR = 'rgba(74, 158, 255, 0.7)'
+const COLOR = accent(70)
 const EXTENT = 100000
 
 function SnapGuides(): React.ReactElement | null {

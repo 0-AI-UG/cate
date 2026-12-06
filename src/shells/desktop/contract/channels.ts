@@ -31,9 +31,6 @@ export const DESKTOP_CHANNELS = {
   browserShortcut: 'cate-desktop:menu:browser-shortcut',
 
   dialogOpen: 'cate-desktop:dialog:open',
-  canvasBackgroundPick: 'cate-desktop:canvas-background:pick',
-  canvasBackgroundRead: 'cate-desktop:canvas-background:read',
-  canvasBackgroundPrune: 'cate-desktop:canvas-background:prune',
 
   osOpenExternal: 'cate-desktop:os:open-external',
   osOpenSettingsFile: 'cate-desktop:os:open-settings-file',
@@ -97,6 +94,9 @@ export const DESKTOP_CHANNELS = {
   /** Main tells a window to leave its workspaces; it answers on `quitReply`. */
   quitLeave: 'cate-desktop:lifecycle:quit-leave',
   quitReply: 'cate-desktop:lifecycle:quit-reply',
+  /** Main asks a main window to show a message; it answers on `showMessageReply`. */
+  showMessage: 'cate-desktop:app:show-message',
+  showMessageReply: 'cate-desktop:app:show-message-reply',
   openPath: 'cate-desktop:lifecycle:open-path',
   openUrl: 'cate-desktop:lifecycle:open-url',
   openRequestsReady: 'cate-desktop:lifecycle:open-requests-ready',
