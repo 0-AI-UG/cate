@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.1] - 2026-12-06
+
+Beta of the Cate redesign (#857), built from the `redesign` branch before it merges.
+
 ## [2.1.3] - 2026-11-29
 
 This patch fixes mouse input in reattached terminals and preserves panel title colors while agents work. Connection compatibility version remains 2.
