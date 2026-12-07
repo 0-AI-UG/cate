@@ -10,8 +10,9 @@ import type { ContextMenuItem, ContextMenuOptions, MenuAnchor } from '@kernel/in
 import { MenuList, unplaced, type MenuEntry } from './Menu'
 import { POPOVER_SURFACE } from './Popover'
 import { popoverLayer, useEscapeLayer } from './dialogLayers'
+import { ownLayer } from './layerOwnership'
 
-interface Open { seq: number; items: ContextMenuItem[]; x: number; y: number; anchor?: MenuAnchor; onHighlight?(id: string | null): void; resolve(id: string | null): void }
+interface Open { seq: number; items: ContextMenuItem[]; x: number; y: number; anchor?: MenuAnchor; origin: Element | null; onHighlight?(id: string | null): void; resolve(id: string | null): void }
 
 let current: Open | null = null
 let seq = 0
@@ -24,6 +25,14 @@ const sameAnchor = (a: MenuAnchor | undefined, b: MenuAnchor | undefined): boole
 const inAnchor = (anchor: MenuAnchor | undefined, x: number, y: number): boolean =>
   !!anchor && x >= anchor.left && x <= anchor.right && y >= anchor.top && y <= anchor.bottom
 const inMenu = (element: Element | null): boolean => !!element?.closest?.('[data-context-menu], [data-menu-submenu]')
+/** What the menu was opened from: the control under its anchor, else what is
+ *  under the pointer. A popover holding it treats the menu as its own. */
+function originOf(x: number, y: number, anchor: MenuAnchor | undefined): Element | null {
+  if (typeof document.elementFromPoint !== 'function') return null
+  return anchor
+    ? document.elementFromPoint((anchor.left + anchor.right) / 2, (anchor.top + anchor.bottom) / 2)
+    : document.elementFromPoint(x, y)
+}
 
 /** Opens a menu at the pointer, or under `options.anchor`. Opening another
  *  dismisses this one; opening one at the open menu's anchor only closes it
@@ -40,6 +49,7 @@ export function showContextMenu(items: ContextMenuItem[], options: ContextMenuOp
       x: pointer.x,
       y: pointer.y,
       anchor: options.anchor,
+      origin: originOf(pointer.x, pointer.y, options.anchor),
       onHighlight: options.onHighlight,
       resolve: (id) => {
         if (current !== entry) return
@@ -95,6 +105,7 @@ function PointMenu({ open }: { open: Open }): JSX.Element {
     const box = ref.current?.getBoundingClientRect()
     if (box) setPos(menuPosition(open, box))
   }, [open])
+  useLayoutEffect(() => (ref.current && open.origin ? ownLayer(ref.current, open.origin) : undefined), [open])
   return (
     <div
       ref={ref}

@@ -102,12 +102,12 @@ export async function resolveDriverAgent(
     if (!preferredState || !ready(preferredState)) {
       throw new AgentCliHookError(
         'preferred-not-ready',
-        `${preferredState?.agent.displayName ?? normalized} is selected as the engineering agent, but its Cate hooks are not enabled in this worktree.`,
+        `${preferredState?.agent.displayName ?? normalized} is selected as the engineering agent, but its Cate integration is not on in this worktree.`,
       )
     }
     return preferredState.agent
   }
   const first = states.find(ready)?.agent
   if (first) return first
-  throw new AgentCliHookError('none-ready', 'No agent CLI has Cate hooks enabled in this worktree.')
+  throw new AgentCliHookError('none-ready', 'No agent CLI has Cate integration on in this worktree.')
 }

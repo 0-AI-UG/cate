@@ -61,16 +61,31 @@ covers all registered CLIs and notification behavior;
 `runtime/terminal.test.ts` exercises ordered hook/PTY delivery; the
 fake-provider lifecycle suite
 (`runtime/live/hookLifecycle.itest.ts`) verifies the human permission
-notification against each installed CLI.
+notification against each installed CLI. `runtime/settle.test.ts` covers the
+settle time, and `runtime/live/threads.itest.ts` what clients see of each
+installed CLI from open to the end of its first turn, opened or launched with
+a prompt.
 
 
-On terminal restoration, a Codex resume without an initial prompt opens its
-normal input prompt, but Codex defers SessionStart until the next submission.
-Cate seeds Ready only for a deliberately restored panel with a matching saved
-checkout binding, after the exact live CLI process confirms that it opened the
-requested saved session. A process name or an unrelated discovered session does
-not establish readiness. The seed emits no completion notification and never
-overrides a hook event; subsequent turns and permissions remain hook-driven.
+An agent just opened (by its hooks, or by its command running in the
+terminal before its first hook: Codex, Grok, OpenCode and Kiro fire none until
+the first prompt) shows Ready like any agent at its prompt, unless its hooks
+cannot report (off or not approved), which shows the integration warning
+instead. An agent Cate launched with a prompt (`agents.start`) shows Running
+from launch instead, until its first hook: OpenCode and Kiro take seconds to
+send one, and must not show Ready before their turn. Showing Ready never
+allows prompt delivery: Cate types a prompt only once a lifecycle hook proved
+the agent at its prompt. On terminal restoration,
+a Codex resume without an initial prompt also defers SessionStart until the
+next submission; Cate confirms the requested saved session through the exact
+live CLI process for display only.
+
+Clients see a panel start to wait (Ready or a question) only once it has
+waited 1.5 seconds without a break, and its attention notification goes out
+then too (`services/agents/runtime/settle.ts`). A queued prompt that starts the
+next turn, or a CLI that reports its session just before its first prompt's
+turn, therefore never flashes Ready or notifies. Going to work and exiting show
+at once. The status machine itself stays event-driven with no timers.
 
 In Threads view, the desktop reconnects remembered local workspaces in the
 background so their threads remain visible after restarting Cate. Background

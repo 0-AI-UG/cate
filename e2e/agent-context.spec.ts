@@ -2,7 +2,7 @@
 // stand-in (fixtures/fake-claude.cjs) runs in a real Cate terminal connected
 // to a browser panel and runs whatever hooks Cate installed for it. With the
 // hooks, a typed prompt and `cate agent send` both carry the context once;
-// without them the terminal's agent status line warns Hooks off, under an agent
+// without them the terminal's agent status line warns Cate integration off, under an agent
 // that cannot take context (Grok) it warns the context is not sent, and
 // nothing is sent.
 
@@ -68,9 +68,9 @@ async function typePrompt(terminal: string, prompt: string): Promise<void> {
   await expect.poll(() => turns().length, { timeout: 20_000 }).toBe(before + 1)
 }
 
-test('an agent without Cate hooks gets a Hooks off warning and no context', async () => {
+test('an agent without Cate hooks gets a Cate integration off warning and no context', async () => {
   const terminal = await startConnectedAgent(false)
-  await expect(page.getByRole('button', { name: 'Hooks off' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: 'Cate integration off' })).toBeVisible({ timeout: 20_000 })
   await typePrompt(terminal, 'hello')
   expect(turns()).toEqual([{ prompt: 'hello', context: null }])
 })

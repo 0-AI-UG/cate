@@ -151,7 +151,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
     snapshots.set(cwd, snapshot)
     return snapshot
   }
-  const readShared = async (cwd: string, knownRevision?: string): Promise<StoredChangesSnapshot> => {
+  const readShared = async (cwd: string, knownRevision?: string, throughVersion?: number): Promise<StoredChangesSnapshot> => {
     cwd = canonical(cwd)
     let current = reading.get(cwd)
     if (!current) {
@@ -161,11 +161,11 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
     const { task, version } = current
     try {
       const snapshot = await task
-      // A hook saved an edit during this read: join one fresh pass instead of
-      // allowing a post-ingestion reader to consume the older snapshot.
-      if (version !== (versions.get(cwd) ?? 0)) {
+      // Review waits for the latest edits. The badge only needs this refresh's
+      // edits and will get another notification for anything saved during it.
+      if (version < (throughVersion ?? versions.get(cwd) ?? 0)) {
         if (reading.get(cwd) === current) reading.delete(cwd)
-        return readShared(cwd, knownRevision)
+        return readShared(cwd, knownRevision, throughVersion)
       }
       return knownRevision === snapshot.revision ? { revision: snapshot.revision } : snapshot
     } finally { if (reading.get(cwd) === current) reading.delete(cwd) }
@@ -181,7 +181,11 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
     registerTerminal(terminalId: string, terminal: AgentChangeTerminal) { terminals.set(terminalId, { ...terminal, cwd: canonical(terminal.cwd) }) },
     unregisterTerminal(terminalId: string) { terminals.delete(terminalId) },
     list,
-    readChanges: readShared,
+    async listForTotals(cwd: string) {
+      cwd = canonical(cwd)
+      return (await readShared(cwd, undefined, versions.get(cwd) ?? 0)).records!
+    },
+    readChanges: (cwd: string, knownRevision?: string) => readShared(cwd, knownRevision),
     async ingestHook(terminalId: string, agentId: AgentId, event: AgentHookEvent | null, call: AgentToolCall | null) {
       const terminal = terminals.get(terminalId)
       if (!terminal) return

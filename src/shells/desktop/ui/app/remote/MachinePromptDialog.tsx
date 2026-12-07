@@ -4,8 +4,7 @@
 // into it goes with it.
 
 import { useEffect, useState } from 'react'
-import { KeyRound, LockKeyhole } from 'lucide-react'
-import { ListField, Modal } from '../../kernel/interaction'
+import { COMPACT_DIALOG_WIDTH, ListField, Modal } from '../../kernel/interaction'
 import { useDesktopPort, type MachinePrompt } from '../desktop'
 
 export function MachinePromptDialog(): JSX.Element | null {
@@ -35,12 +34,11 @@ function PromptDialog({ prompt: current, reply }: { prompt: MachinePrompt; reply
   return (
     <Modal
       onClose={() => reply(null)}
-      width={400}
+      width={COMPACT_DIALOG_WIDTH}
       hints={[{ keys: ['Enter'], label: 'Continue' }]}
       escapeLabel="Cancel"
-      icon={<KeyRound size={16} />}
       title={current.machine ? `Sign in to ${current.machine}` : 'Sign in'}
-      subtitle={<span title={current.prompt.trim() || undefined}>{current.prompt.trim() || 'Password:'}</span>}
+      subtitle={<span className="block whitespace-pre-wrap break-words">{current.prompt.trim() || 'Password:'}</span>}
       showClose={false}
       bodyClassName="px-1.5 pb-1.5 pt-1"
     >
@@ -50,7 +48,7 @@ function PromptDialog({ prompt: current, reply }: { prompt: MachinePrompt; reply
           reply(answer)
         }}
       >
-        <ListField autoFocus type="password" aria-label="Answer" icon={<LockKeyhole size={14} />} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+        <ListField autoFocus type="password" aria-label="Answer" value={answer} onChange={(e) => setAnswer(e.target.value)} />
       </form>
     </Modal>
   )

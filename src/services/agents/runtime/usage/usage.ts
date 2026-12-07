@@ -18,7 +18,7 @@ import { limitsReport } from './limits'
 import { CliMissingError } from './probe'
 import { summarizeUsage } from './summary'
 import { dedupeWithinFile, decodeScanCache, encodeScanCache, pruneScanCache, type ScanCache } from './scanCache'
-import { listTranscripts, readTranscript } from './transcripts'
+import { listTranscripts, readTranscript } from '../transcripts'
 
 export const LITELLM_RATES_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json'
 

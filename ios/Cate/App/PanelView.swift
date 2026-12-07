@@ -37,10 +37,22 @@ struct PanelView: View {
                 ContentUnavailableView("The panel was closed", systemImage: "xmark.rectangle")
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.theme(\.canvas))
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectHidden(for: .top)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .environment(\.panelInWorkspace, inWorkspace)
         .environment(\.panelMark, panel.map { PanelMark(panel: $0, agent: agent) })
         .onChange(of: panel, initial: true) { known = panel }
         .toolbar {
+            if onScreen, !inWorkspace, agent != nil, workspace?.connection.usable == true {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink(value: viewing) {
+                        Label("Open Chat", systemImage: "bubble.left")
+                    }
+                }
+            }
             if onScreen, let panel, let worktrees = workspace?.worktrees, !worktrees.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     WorktreeMenu(panel: panel, worktrees: worktrees)
@@ -91,8 +103,8 @@ extension EnvironmentValues {
 }
 
 /// A panel's title as the desktop's tabs show it: a panel that takes prompts
-/// (a terminal) carries its icon, or its agent's logo while one
-/// stands in for it, and the agent's status mark.
+/// (a terminal) carries its icon, or its agent's logo while one stands in
+/// for it; a running agent's title shimmers. Neutral, no status marks.
 struct PanelMark: Equatable {
     let panel: Panel
     let agent: Agent?
@@ -122,10 +134,11 @@ private struct PanelTitle: ViewModifier {
                     ToolbarItem(placement: .principal) {
                         HStack(spacing: 6) {
                             PanelGlyph(icon: mark.panel.icon, logo: mark.agent?.logo)
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(.theme(\.textSecondary))
                                 .frame(width: 18, height: 18)
                             Text(words).font(.headline).lineLimit(1)
                                 .shimmering(mark.agent?.working == true)
+                                .foregroundStyle(.theme(\.textPrimary))
                                 .accessibilityValue(mark.agent?.working == true ? "Agent running" : "")
                         }
                         .accessibilityElement(children: .combine)

@@ -17,6 +17,8 @@ import { createMobileConversations } from './conversations'
 import { createMobileRelations } from './relations'
 import { createMobileAvailability } from './availability'
 import { createMobileWorkspaceSettings } from './workspaceSettings'
+import { createMobileThreads } from './threads'
+import { createMobileAppearance } from './theme'
 import { installClientUi } from '@kernel/interaction'
 import { createMobileClientUi } from './clientUi'
 import { createMobileLinks } from './links'
@@ -40,6 +42,8 @@ async function start(): Promise<void> {
   const workspaceSettings = createMobileWorkspaceSettings(client)
   const relations = createMobileRelations(workspaceSettings)
   const availability = createMobileAvailability(client, workspaceSettings)
+  const threads = createMobileThreads(client)
+  const appearance = createMobileAppearance(client)
   const api = createCoreApi(client, {
     terminals: createMobileTerminals(client, bridge),
     views,
@@ -50,6 +54,8 @@ async function start(): Promise<void> {
     conversations: createMobileConversations(bridge),
     links,
     workspaceSettings,
+    threads,
+    appearance,
   })
   window.cateCore = {
     async call(method, paramsJson) {
@@ -60,15 +66,16 @@ async function start(): Promise<void> {
       return JSON.stringify(await handler(JSON.parse(paramsJson)))
     },
   }
+  const parts = { agents, relations, availability, links, threads, appearance }
   // A change that leaves the state as it was is not pushed.
   let pushed = ''
   const push = () => {
-    const json = JSON.stringify(snapshotOf(client, agents, relations, availability, links))
+    const json = JSON.stringify(snapshotOf(client, parts))
     if (json === pushed) return
     pushed = json
     void bridge('core.state', { json })
   }
-  watchState(client, agents, relations, availability, links, push)
+  watchState(client, parts, push)
   push()
   await bridge('core.ready', {})
 }

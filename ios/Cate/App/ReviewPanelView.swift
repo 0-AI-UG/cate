@@ -146,14 +146,14 @@ struct ReviewPanelView: View {
                             run(["kind": "updateFilter", "patch": ["panelId": NSNull(), "sessionId": NSNull(), "turnId": NSNull()]])
                         }
                         .labelStyle(.iconOnly)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.theme(\.textMuted))
                     } label: {
                         Label(label, systemImage: "line.3.horizontal.decrease.circle.fill")
                     }
                 }
             }
             if let error = snapshot.recorded.error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.theme(\.textSecondary))
             }
             if snapshot.recorded.loading && snapshot.recorded.files.isEmpty {
                 ProgressView()
@@ -165,7 +165,7 @@ struct ReviewPanelView: View {
                     let previousGroup = previous.map { $0.commit?.hash ?? ($0.uncommitted == true ? "uncommitted" : "unattributed") }
                     if group != previousGroup {
                         Label(file.commit.map { "\($0.message) · \(String($0.hash.prefix(7)))" } ?? (file.uncommitted == true ? "Uncommitted changes" : "Other recorded edits"), systemImage: "point.3.connected.trianglepath.dotted")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(.theme(\.textSecondary))
                     }
                     NavigationLink {
                         diffView(snapshot, path: file.path, oldPath: file.oldPath, source: .recorded(file.recordId))
@@ -220,6 +220,7 @@ struct ReviewPanelView: View {
 }
 
 private struct FileRow: View {
+    @Environment(\.palette) private var palette
     let status: String?
     let path: String
     let additions: Int?
@@ -228,7 +229,7 @@ private struct FileRow: View {
     var body: some View {
         HStack {
             if let status {
-                Text(Self.label(status)).font(.caption.monospaced()).foregroundStyle(Self.color(status)).frame(width: 14)
+                Text(Self.label(status)).font(.caption.monospaced()).foregroundStyle(Self.color(status, palette)).frame(width: 14)
             }
             Text(path)
                 .font(.callout.monospaced())
@@ -251,12 +252,13 @@ private struct FileRow: View {
         }
     }
 
-    static func color(_ status: String) -> Color {
+    /// The theme's git colors, the one place color means something here.
+    static func color(_ status: String, _ palette: Palette) -> Color {
         switch status {
-        case "added": .green
-        case "deleted": .red
-        case "unmerged": .orange
-        default: .yellow
+        case "added": palette.added
+        case "deleted", "unmerged": palette.destructive
+        case "renamed", "copied": palette.color("git-renamed") ?? palette.textSecondary
+        default: palette.color("git-modified") ?? palette.textSecondary
         }
     }
 }
@@ -267,10 +269,11 @@ private struct Totals: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text("+\(additions.map(String.init) ?? "–")").foregroundStyle(.green)
-            Text("-\(deletions.map(String.init) ?? "–")").foregroundStyle(.red)
+            Text("+\(additions.map(String.init) ?? "–")")
+            Text("−\(deletions.map(String.init) ?? "–")")
         }
         .font(.caption.monospacedDigit())
+        .foregroundStyle(.theme(\.textSecondary))
     }
 }
 
@@ -366,11 +369,11 @@ private struct DiffContent: View {
                         ForEach(diff.hunks) { hunk in
                             Text(hunk.header)
                                 .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.theme(\.textMuted))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.blue.opacity(0.08))
+                                .background(.theme(\.surface))
                             ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
                                 DiffLine(line: line, wrap: wrap, numbered: diff.coverage == "patch")
                                     .contextMenu { lineMenu(line) }
@@ -392,20 +395,21 @@ private struct DiffContent: View {
 }
 
 private struct DiffLine: View {
+    @Environment(\.palette) private var palette
     let line: FileDiff.Line
     let wrap: Bool
     let numbered: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            Text(numbered ? line.oldLine.map(String.init) ?? "" : "").frame(width: 34, alignment: .trailing).foregroundStyle(.secondary)
-            Text(numbered ? line.newLine.map(String.init) ?? "" : "").frame(width: 34, alignment: .trailing).foregroundStyle(.secondary)
+            Text(numbered ? line.oldLine.map(String.init) ?? "" : "").frame(width: 34, alignment: .trailing).foregroundStyle(palette.textMuted)
+            Text(numbered ? line.newLine.map(String.init) ?? "" : "").frame(width: 34, alignment: .trailing).foregroundStyle(palette.textMuted)
             Text(marker + line.text)
                 .fixedSize(horizontal: !wrap, vertical: false)
                 .frame(maxWidth: wrap ? .infinity : nil, alignment: .leading)
         }
         .font(.caption.monospaced())
-        .foregroundStyle(line.kind == "meta" ? .secondary : .primary)
+        .foregroundStyle(line.kind == "meta" ? palette.textSecondary : palette.textPrimary)
         .padding(.horizontal, 8)
         .padding(.vertical, 1)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -423,8 +427,8 @@ private struct DiffLine: View {
 
     private var background: Color {
         switch line.kind {
-        case "add": .green.opacity(0.15)
-        case "delete": .red.opacity(0.15)
+        case "add": palette.added.opacity(0.15)
+        case "delete": palette.destructive.opacity(0.15)
         default: .clear
         }
     }

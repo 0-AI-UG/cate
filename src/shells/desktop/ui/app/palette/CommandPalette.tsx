@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileText, Search as MagnifyingGlass } from 'lucide-react'
-import { ActionKeys, Icon, LoadingState, Modal, PaletteTextInput, useListNavigation } from '../../kernel/interaction'
+import { ActionKeys, Icon, LoadingState, Modal, ModalCard, PaletteTextInput, useListNavigation } from '../../kernel/interaction'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
@@ -30,7 +30,11 @@ export function CommandPalette(): JSX.Element | null {
   return <OpenPalette />
 }
 
-function OpenPalette(): JSX.Element {
+export function CommandPalettePreview(): JSX.Element {
+  return <OpenPalette preview />
+}
+
+function OpenPalette({ preview = false }: { preview?: boolean }): JSX.Element {
   const setOpen = useUIStore((s) => s.setCommandPaletteOpen)
   const workspaceId = useUIStore((s) => s.selectedWorkspaceId)
   const windowId = useWindowId()
@@ -111,18 +115,9 @@ function OpenPalette(): JSX.Element {
   ]
 
   let index = 0
-  return (
-    <Modal
-      onClose={close}
-      ariaLabel="Command palette"
-      width={600}
-      bodyClassName="flex min-h-0 flex-1 flex-col"
-      hints={nav.hints}
-      onKeyDown={nav.onKeyDown}
-      // Actions keep running while it is open, as from the window.
-      blocksShortcuts={false}
-      dataAttributes={{ 'data-onboarding': 'command-palette' }}
-    >
+  const bodyClassName = 'flex min-h-0 flex-1 flex-col'
+  const content = (
+    <>
       <div className="p-1.5 shrink-0">
         <PaletteTextInput
           ref={searchRef}
@@ -165,6 +160,30 @@ function OpenPalette(): JSX.Element {
           )
         })}
       </div>
+    </>
+  )
+
+  if (preview) {
+    return (
+      <div data-onboarding="command-palette" aria-hidden="true" ref={(element) => { if (element) element.inert = true }} className="w-[600px] max-w-full">
+        <ModalCard bodyClassName={bodyClassName} className="max-h-[min(44vh,380px)]" hints={nav.hints} escapeHint="Close">
+          {content}
+        </ModalCard>
+      </div>
+    )
+  }
+
+  return (
+    <Modal
+      onClose={close}
+      ariaLabel="Command palette"
+      width={600}
+      bodyClassName={bodyClassName}
+      hints={nav.hints}
+      onKeyDown={nav.onKeyDown}
+      blocksShortcuts={false}
+    >
+      {content}
     </Modal>
   )
 }

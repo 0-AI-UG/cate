@@ -131,7 +131,7 @@ struct EditorPanelView: View {
                 }
             }
         } else {
-            ProgressView()
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -168,7 +168,7 @@ private struct ConflictBanner: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(.yellow.opacity(0.15))
+        .background(.theme(\.raised))
     }
 }
 
@@ -181,7 +181,8 @@ struct Banner: View {
             .font(.callout)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(.yellow.opacity(0.15))
+            .foregroundStyle(.theme(\.textPrimary))
+            .background(.theme(\.raised))
     }
 }
 
@@ -206,7 +207,7 @@ struct FileBrowser: View {
                         }
                     } else {
                         Button { open(entry.path) } label: {
-                            Label(entry.name, systemImage: "doc.text").foregroundStyle(.primary)
+                            Label(entry.name, systemImage: "doc.text").foregroundStyle(.theme(\.textPrimary))
                         }
                     }
                 }
@@ -409,6 +410,7 @@ private struct BufferEditor: View {
 /// the range it replaced, and text from elsewhere keeps the selection where
 /// it was.
 private struct BufferTextView: UIViewRepresentable {
+    @Environment(\.palette) private var palette
     let model: BufferModel
     let initial: String
 
@@ -429,10 +431,19 @@ private struct BufferTextView: UIViewRepresentable {
         view.text = initial
         view.delegate = context.coordinator
         context.coordinator.attach(view)
+        colors(view)
         return view
     }
 
-    func updateUIView(_ view: UITextView, context: Context) {}
+    func updateUIView(_ view: UITextView, context: Context) {
+        colors(view)
+    }
+
+    /// The theme's background and text.
+    private func colors(_ view: UITextView) {
+        view.backgroundColor = UIColor(palette.canvas)
+        view.textColor = UIColor(palette.textPrimary)
+    }
 
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {

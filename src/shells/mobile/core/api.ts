@@ -24,6 +24,8 @@ import { createReviewHandlers } from './review'
 import { loopbackPort, type MobileStreams } from './streams'
 import type { MobileTerminals } from './terminals'
 import type { MobileViews } from './views'
+import type { MobileThreads } from './threads'
+import type { MobileAppearance } from './theme'
 
 /** How many sessions one `panel.warm` opens. */
 const WARM_LIMIT = 8
@@ -40,6 +42,8 @@ export interface CoreParts {
   conversations: MobileConversations
   links: MobileLinks
   workspaceSettings: MobileWorkspaceSettings
+  threads: MobileThreads
+  appearance: MobileAppearance
 }
 
 const choice = (definition: AnyPanelDefinition): MobilePanelChoice => ({
@@ -63,6 +67,14 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       setClientAttentive(active)
       // Back in front: a connection may have died while the app was away.
       if (active) connections.checkAll()
+      return null
+    },
+    async 'app.setAppearance'({ dark }) {
+      parts.appearance.setDark(dark)
+      return null
+    },
+    async 'search.set'({ query }) {
+      parts.threads.setQuery(query)
       return null
     },
     async 'workspaces.join'({ input }) {

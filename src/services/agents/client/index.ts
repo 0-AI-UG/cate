@@ -9,7 +9,7 @@ export {
   type AgentPanelsHandle,
 } from './panelStates'
 export { onAgentsWorking, type AgentConnections } from './working'
-export { ThreadWatch, groupThreads, threadActivity, threadActivityText, type ThreadActivity, type ThreadPhase } from './threads'
+export { ThreadWatch, mergeThreads, threadKey, waitsOnPerson, type Thread, type Threads, type UnreportedAgents, type WorkspaceThreads } from './threads'
 export { watchAgentChat, type AgentChatHandle } from './conversation'
 export { createUsageReports, type UsageReport, type UsageReports } from './usage'
 

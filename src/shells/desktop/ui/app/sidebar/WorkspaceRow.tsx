@@ -18,7 +18,7 @@ import { clientApp } from '../app'
 import { revealPanel, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { useWindowId } from '../state/windowContext'
-import { UnavailableReason, WorkspaceProgress } from './connectionStatus'
+import { WorkspaceStatus } from './connectionStatus'
 import { ShareSlot } from './ShareSlot'
 import { workspacePanelTree, type WindowTree } from './panelTree'
 
@@ -27,7 +27,7 @@ const isMiddleClick = (e: React.MouseEvent): boolean => e.button === 1
 interface WorkspaceRowProps {
   entry: WorkspaceEntry
   isOpen: boolean
-  /** In use (`workspacePlacement`); false: listed under Not available. */
+  /** In use (`workspacePlacement`); false: listed under Not open. */
   available?: boolean
   isSelected: boolean
   isMultiSelected?: boolean
@@ -43,7 +43,7 @@ interface RenameState {
   value: string
 }
 
-/** A folder for this computer's projects, a server for another computer's and a link for shared ones. */
+/** A folder for this computer's workspaces, a server for another computer's and a link for shared ones. */
 function WorkspaceGlyph({ kind }: { kind: string }): JSX.Element {
   if (kind === 'paired') return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] text-primary"><Globe size={13} /></span>
   if (kind === 'local') return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center text-muted"><Folder size={15} /></span>
@@ -245,9 +245,7 @@ export function WorkspaceRow({
             {displayTitle}
           </span>
         )}
-        {available
-          ? <WorkspaceProgress connection={isOpen ? connection : undefined} />
-          : <UnavailableReason entry={entry} connection={isOpen ? connection : undefined} />}
+        <WorkspaceStatus connection={isOpen ? connection : undefined} />
         {entry.kind !== 'local' && (
           <span className="flex max-w-28 shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] px-1.5 py-0.5 text-[10px] text-secondary" title={entry.kind === 'paired' ? 'Shared workspace, running on another computer' : 'Workspace on another computer'}>
             {entry.kind === 'paired' ? <Globe size={10} className="shrink-0" /> : <Server size={10} className="shrink-0" />}

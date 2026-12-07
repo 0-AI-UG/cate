@@ -58,18 +58,22 @@ export interface PanelAgentState {
 }
 
 /** What a panel's agent means for the user, from the runtime's status only.
- *  `attention`: its turn is over and it waits at its prompt; `blocked`: it
- *  asks a question or a permission; `unknown`: present but its hooks report
- *  nothing; `finished`: it exited. Null while no agent was observed. Every
- *  client view of agent activity (titles, threads, the phone) reads this. */
+ *  `attention`: it waits at its prompt, its turn over or none started yet (an
+ *  agent just opened, before its first hook, is ready like any other);
+ *  `running`: at work, also from launch for an agent Cate launched with a
+ *  prompt; `blocked`: it asks a question or a permission; `unknown`: present
+ *  but its hooks cannot report (`agentHooksIssue`); `finished`: it exited.
+ *  Null while no agent was observed. Every client view of agent activity
+ *  (titles, threads, the phone) reads this. */
 export type AgentPhase = 'running' | 'attention' | 'blocked' | 'unknown' | 'finished'
 
 export function agentPhase(state: PanelAgentState | undefined): AgentPhase | null {
   if (!state) return null
+  if (state.present && agentHooksIssue(state)) return 'unknown'
   if (state.status === 'running') return 'running'
   if (state.status === 'waitingForInput') return state.canReceivePrompt || state.resumeObserved ? 'attention' : 'blocked'
   if (state.status === 'finished') return 'finished'
-  return state.present ? 'unknown' : null
+  return state.present ? 'attention' : null
 }
 
 /** Why a present agent's status does not reach Cate: its hooks are off, or
@@ -78,6 +82,16 @@ export type AgentHooksIssue = 'off' | 'needsApproval'
 
 export function agentHooksIssue(state: PanelAgentState | undefined): AgentHooksIssue | null {
   return state?.hooksMissing ? 'off' : state?.hooksNeedApproval ? 'needsApproval' : null
+}
+
+/** A hooks issue in a few words, as every client labels it. */
+export const AGENT_HOOKS_LABELS: Record<AgentHooksIssue, string> = { off: 'Cate integration off', needsApproval: 'Cate integration needs approval' }
+
+/** What a hooks issue means for the agent named `agentName`, in a sentence. */
+export function agentHooksIssueText(issue: AgentHooksIssue, agentName: string): string {
+  return issue === 'off'
+    ? `${agentName} runs without Cate integration, so its status and connected panels do not reach Cate.`
+    : `${agentName} has not approved Cate integration yet.`
 }
 
 /** `typed`: the prompt was typed but no turn started, so it may still be in

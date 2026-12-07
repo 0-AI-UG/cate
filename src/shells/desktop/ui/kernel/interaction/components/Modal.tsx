@@ -38,6 +38,9 @@ export const CARD_SURFACE =
 /** Where every dialog sits: the top of the card at the same height on screen. */
 export const DIALOG_TOP = 'pt-[12vh]'
 
+/** Width of compact confirmations, pickers and workspace status cards. */
+export const COMPACT_DIALOG_WIDTH = 380
+
 // Controls mirror the Settings form components (SettingsComponents.tsx): solid
 // surface-5 wells, rounded-md, hairline border, focus-blue ring. Kept here as
 // class tokens so modal forms match Settings without importing fixed-width
@@ -112,10 +115,10 @@ function useDialogFocus(ref: RefObject<HTMLElement | null>, order?: number): voi
   }, [ref, order])
 }
 
-function trapDialogFocus(event: ReactKeyboardEvent<HTMLElement>): void {
+export function trapDialogFocus(event: ReactKeyboardEvent<HTMLElement>): void {
   if (event.key !== 'Tab') return
   const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE))
-    .filter((element) => element.getClientRects().length > 0)
+    .filter((element) => !element.closest('[inert]') && element.getClientRects().length > 0)
   if (focusable.length === 0) {
     event.preventDefault()
     event.currentTarget.focus()
@@ -137,8 +140,7 @@ interface ModalCardProps {
   title?: ReactNode
   /** Smaller line under the title. */
   subtitle?: ReactNode
-  /** Wrap a long title over several lines instead of truncating it (a
-   *  sentence, not a name). */
+  /** Wrap a long title over several lines. */
   wrapTitle?: boolean
   /** Optional leading icon in the header. */
   icon?: ReactNode
@@ -351,7 +353,7 @@ export function DialogFooter({ hints = [], footer }: { hints?: readonly DialogHi
   )
 }
 
-type ListDialogProps = Pick<ModalProps, 'onClose' | 'icon' | 'subtitle' | 'hints' | 'height' | 'footer' | 'onKeyDown' | 'onEscape' | 'escapeLabel' | 'children'> & {
+type ListDialogProps = Pick<ModalProps, 'onClose' | 'icon' | 'subtitle' | 'wrapTitle' | 'hints' | 'height' | 'footer' | 'onKeyDown' | 'onEscape' | 'escapeLabel' | 'children'> & {
   ariaLabel: string
   title: ReactNode
   /** Card width in px. Default 520. */

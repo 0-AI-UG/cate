@@ -4,6 +4,7 @@ import type { RuntimeUpdates } from './runtimeUpdate'
 export const noRuntimeUpdates: RuntimeUpdates = {
   required: () => null,
   run: () => null,
+  failure: () => null,
   subscribe: () => () => {},
   update: async () => null,
   dispose() {},

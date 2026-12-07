@@ -1,10 +1,11 @@
 // One workspace as Cate lays it out: one of its dock's panels on screen at a
-// time, picked in the title menu; a canvas panel shows its map (PlaceViews).
-// The last few panels shown stay open behind it, so switching back is
-// instant, and the dock's sessions are opened ahead (`panel.warm`).
-// `+` adds a panel to the dock, or on a canvas at a spot picked on its map. On a
-// canvas the bottom bar lists the workspace's agents and starts a new one
-// there; elsewhere the title menu does. The workspace's own screen shows who
+// time, picked in the row of chips under the title; a canvas panel shows its
+// map (PlaceViews). The last few panels shown stay open behind it, so
+// switching back is instant, and the dock's sessions are opened ahead
+// (`panel.warm`). `+` adds a panel to the dock, or on a canvas at a spot
+// picked on its map. On a canvas the bottom bar starts a new agent there.
+// The title menu adds a surface picker to the dock, opens the selected
+// panel's agent chat, starts an agent or closes the panel. Workspace settings show who
 // else is here, the computer it runs on, and closing or stopping it.
 
 import SwiftUI
@@ -12,6 +13,7 @@ import UIKit
 
 struct WorkspaceView: View {
     @Environment(CoreHost.self) private var core
+    @Environment(\.palette) private var palette
     let workspaceId: String
     /// The dock panel on screen.
     @State private var selected: String?
@@ -19,7 +21,6 @@ struct WorkspaceView: View {
     @State private var center: CGPoint?
     /// A new panel's type, while it waits for its spot on the canvas.
     @State private var placing: PanelChoice?
-    /// Opens a screen on the app's stack (the title menu's agents).
     @Environment(\.navigate) private var navigate
     /// The dock panels shown last, the one on screen last; they stay open.
     @State private var kept: [String] = []
@@ -35,6 +36,7 @@ struct WorkspaceView: View {
         let docked = (workspace?.panels ?? []).filter { $0.onCanvas == nil }
         let panel = selected.flatMap { id in docked.first { $0.id == id } }
         let canvas = panel?.type == "canvas" ? panel : nil
+        let agent = workspace?.agents.first { $0.panelId == panel?.id }
         let placement = canvas.map { Placement(canvasPanelId: $0.id, point: center) }
         Group {
             if let workspace, workspace.panels != nil {
@@ -56,10 +58,14 @@ struct WorkspaceView: View {
                         ContentUnavailableView("Nothing in the dock", systemImage: "rectangle.stack", description: Text("Add a panel with +, or start an agent."))
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .disabled(!connected)
                 .allowsHitTesting(connected)
-                .safeAreaInset(edge: .top) {
-                    if !connected { ConnectionBanner(workspace: workspace) }
+                .safeAreaInset(edge: .top, spacing: canvas == nil ? nil : 0) {
+                    VStack(spacing: 0) {
+                        if !docked.isEmpty { PlaceSwitcher(panels: docked, selected: $selected) }
+                        if !connected { ConnectionBanner(workspace: workspace) }
+                    }
                 }
             } else if let workspace {
                 ConnectionState(workspace: workspace)
@@ -67,29 +73,43 @@ struct WorkspaceView: View {
                 ContentUnavailableView("Workspace not found", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
             }
         }
+        .background { palette.canvas.ignoresSafeArea() }
+        .scrollEdgeEffectHidden(for: .top)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .navigationTitle(workspace?.name ?? "Workspace")
-        .navigationSubtitle(workspace?.panels == nil ? workspace?.connection.text ?? "" : panel?.title ?? "")
+        .navigationSubtitle(workspace.map { subtitle($0, panels: docked.count) } ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarTitleMenu {
-            if workspace?.panels != nil {
-                Picker("Panel", selection: $selected) {
-                    ForEach(docked) { panel in
-                        Label(panel.title, systemImage: PanelIcon.symbol(panel.icon)).tag(Optional(panel.id))
-                    }
-                }
-                if connected, canvas == nil {
+        // A title menu only while it has something (every item needs the
+        // connection), set from a background so the screen keeps its
+        // identity when it comes and goes.
+        .background {
+            if workspace?.panels != nil, connected {
+                Color.clear.toolbarTitleMenu {
                     Section {
-                        Button("Agents", systemImage: "sparkles") { navigate(AgentsRoute(workspaceId: workspaceId)) }
-                        Button("New Agent", systemImage: "square.and.pencil") { navigate(NewAgentRoute(workspaceId: workspaceId)) }
+                        Button("New Panel", systemImage: "plus") {
+                            Task {
+                                if let id = await core.createPanel(workspaceId, type: "surface", at: nil) {
+                                    selected = id
+                                }
+                            }
+                        }
+                        if canvas == nil {
+                            if let agent {
+                                Button("Open Chat", systemImage: "bubble.left") {
+                                    navigate(AgentRoute(workspaceId: workspaceId, panelId: agent.panelId))
+                                }
+                            }
+                            Button("New Agent", systemImage: "square.and.pencil") { navigate(NewAgentRoute(workspaceId: workspaceId)) }
+                        }
                     }
-                }
-                if connected, let panel {
-                    Section {
-                        Button("Close \(panel.title)", systemImage: "xmark", role: .destructive) {
-                            if panel.type == "canvas", panel.canvas?.nodes.isEmpty == false {
-                                closingCanvas = panel
-                            } else {
-                                Task { await core.removePanel(workspaceId, panelId: panel.id) }
+                    if let panel {
+                        Section {
+                            Button("Close \(panel.title)", systemImage: "xmark", role: .destructive) {
+                                if panel.type == "canvas", panel.canvas?.nodes.isEmpty == false {
+                                    closingCanvas = panel
+                                } else {
+                                    Task { await core.removePanel(workspaceId, panelId: panel.id) }
+                                }
                             }
                         }
                     }
@@ -119,19 +139,11 @@ struct WorkspaceView: View {
                     }
                 }
             }
-            if let workspace, connected, canvas != nil {
-                ToolbarItem(placement: .bottomBar) {
-                    let waiting = workspace.agents.filter(\.needsYou).count
-                    NavigationLink(value: AgentsRoute(workspaceId: workspaceId)) {
-                        Label(waiting > 0 ? "\(waiting) Need You" : "Agents", systemImage: waiting > 0 ? "hand.raised.fill" : "sparkles")
-                            .labelStyle(.titleAndIcon)
-                    }
-                    .tint(waiting > 0 ? .orange : nil)
-                }
+            if connected, let placement {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
                     NavigationLink(value: NewAgentRoute(workspaceId: workspaceId, placement: placement)) {
-                        Label("New Agent", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
+                        Label("New agent here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(.glassProminent)
                 }
@@ -166,6 +178,59 @@ struct WorkspaceView: View {
             while connected, !Task.isCancelled {
                 await core.call("panel.warm", ["workspaceId": workspaceId, "panelIds": docked.map(\.id)])
                 try? await Task.sleep(for: .seconds(25))
+            }
+        }
+    }
+
+    /// Under the title: the connection's words until the workspace's
+    /// panels arrive, then the machine it runs on and its dock's panels.
+    private func subtitle(_ workspace: Workspace, panels: Int) -> String {
+        guard workspace.panels != nil else { return workspace.connection.text }
+        let count = panels == 1 ? "1 panel" : "\(panels) panels"
+        return workspace.machineName.isEmpty ? count : "\(workspace.machineName) · \(count)"
+    }
+}
+
+/// The dock's panels as a row of chips under the title, the one on screen
+/// filled: the workspace's switcher.
+private struct PlaceSwitcher: View {
+    @Environment(\.palette) private var palette
+    let panels: [Panel]
+    @Binding var selected: String?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(panels) { panel in
+                        let on = panel.id == selected
+                        Button {
+                            selected = panel.id
+                        } label: {
+                            Label(panel.title, systemImage: PanelIcon.symbol(panel.icon))
+                                .labelStyle(.titleAndIcon)
+                                .font(.subheadline.weight(on ? .semibold : .medium))
+                                .lineLimit(1)
+                                .foregroundStyle(on ? palette.background : palette.textPrimary)
+                                .padding(.horizontal, 12)
+                                .frame(height: 30)
+                                .background(on ? palette.textPrimary : palette.surface, in: .capsule)
+                                .overlay {
+                                    if !on { Capsule().strokeBorder(palette.border, lineWidth: 0.5) }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .id(panel.id)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: selected, initial: true) { _, id in
+                guard let id else { return }
+                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
             }
         }
     }
@@ -214,45 +279,6 @@ private struct ConnectionBanner: View {
     }
 }
 
-struct AgentsRoute: Hashable {
-    let workspaceId: String
-}
-
-/// The workspace's agents, needs-you first, wherever they sit.
-struct AgentsView: View {
-    @Environment(CoreHost.self) private var core
-    let workspaceId: String
-
-    var body: some View {
-        let workspace = core.workspace(workspaceId)
-        List {
-            if workspace?.agents.isEmpty != false {
-                ContentUnavailableView {
-                    Label("No agents running", systemImage: "sparkles")
-                } description: {
-                    Text("Start one here, or run an agent in a terminal on your computer.")
-                }
-            }
-            ForEach(AgentState.sorted(workspace?.agents ?? [])) { agent in
-                AgentRow(workspaceId: workspaceId, agent: agent)
-            }
-        }
-        .navigationTitle("Agents")
-        .navigationSubtitle(workspace?.name ?? "")
-        .toolbar {
-            if workspace?.connection.usable == true {
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    NavigationLink(value: NewAgentRoute(workspaceId: workspaceId)) {
-                        Label("New Agent", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
-                    }
-                    .buttonStyle(.glassProminent)
-                }
-            }
-        }
-    }
-}
-
 struct SettingsRoute: Hashable {
     let workspaceId: String
 }
@@ -262,6 +288,7 @@ struct SettingsRoute: Hashable {
 /// (`DeviceSettingsView`).
 struct SettingsView: View {
     @Environment(CoreHost.self) private var core
+    @Environment(\.palette) private var palette
     let workspaceId: String
     @State private var closing: String?
     @State private var stopWarning: WorkspaceWarning?
@@ -269,36 +296,41 @@ struct SettingsView: View {
     var body: some View {
         let workspace = core.workspace(workspaceId)
         List {
-            if let workspace {
-                Section {
-                    ConnectionLabel(connection: workspace.connection)
-                    if workspace.connection.kind == .closed {
-                        Button("Connect") { Task { await core.open(workspaceId) } }
-                    } else {
-                        ConnectionActions(workspace: workspace, compact: true)
-                    }
-                }
-                if !workspace.others.isEmpty {
+            Group {
+                if let workspace {
                     Section {
-                        PresenceRow(others: workspace.others)
+                        ConnectionLabel(connection: workspace.connection)
+                        if workspace.connection.kind == .closed {
+                            Button("Connect") { Task { await core.open(workspaceId) } }
+                        } else {
+                            ConnectionActions(workspace: workspace, compact: true)
+                        }
                     }
-                }
-                if let whenClosed = workspace.whenClosed {
-                    AvailabilitySection(workspaceId: workspace.id, whenClosed: whenClosed)
-                }
-                if workspace.power != nil || workspace.push != nil {
-                    ComputerSection(workspace: workspace)
-                }
-                Section {
-                    Button("Close Workspace", systemImage: "xmark.circle") { closing = workspaceId }
-                    if workspace.connection.kind == .connected {
-                        Button("Stop Workspace", systemImage: "stop.circle", role: .destructive) {
-                            Task { stopWarning = await core.stopWarning(workspaceId) }
+                    if !workspace.others.isEmpty {
+                        Section {
+                            PresenceRow(others: workspace.others)
+                        }
+                    }
+                    if let whenClosed = workspace.whenClosed {
+                        AvailabilitySection(workspaceId: workspace.id, whenClosed: whenClosed)
+                    }
+                    if workspace.power != nil || workspace.push != nil {
+                        ComputerSection(workspace: workspace)
+                    }
+                    Section {
+                        Button("Close Workspace", systemImage: "xmark.circle") { closing = workspaceId }
+                        if workspace.connection.kind == .connected {
+                            Button("Stop Workspace", systemImage: "stop.circle", role: .destructive) {
+                                Task { stopWarning = await core.stopWarning(workspaceId) }
+                            }
                         }
                     }
                 }
             }
+            .listRowBackground(palette.surface)
         }
+        .scrollContentBackground(.hidden)
+        .background(palette.background)
         .navigationTitle("Settings")
         .closeDialog($closing)
         .alert(
@@ -316,6 +348,7 @@ struct SettingsView: View {
 
 /// Who else is here, as overlapping initials.
 private struct PresenceAvatars: View {
+    @Environment(\.palette) private var palette
     let others: [OtherClient]
 
     var body: some View {
@@ -323,8 +356,10 @@ private struct PresenceAvatars: View {
             ForEach(others.prefix(3)) { client in
                 Text(client.initials)
                     .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.textPrimary)
                     .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color(.secondarySystemFill)))
+                    .background(Circle().fill(palette.elevated))
+                    .overlay(Circle().stroke(palette.background, lineWidth: 1.5))
                     .opacity(client.attentive ? 1 : 0.6)
             }
         }
@@ -337,6 +372,7 @@ private struct PresenceAvatars: View {
 /// Who else is in the workspace: one avatar per other client, its device's
 /// initials, faded while it does not have its person's attention.
 private struct PresenceRow: View {
+    @Environment(\.palette) private var palette
     let others: [OtherClient]
 
     var body: some View {
@@ -345,9 +381,10 @@ private struct PresenceRow: View {
                 ForEach(others.prefix(4)) { client in
                     Text(client.initials)
                         .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.textPrimary)
                         .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color(.secondarySystemFill)))
-                        .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+                        .background(Circle().fill(palette.elevated))
+                        .overlay(Circle().stroke(palette.surface, lineWidth: 1.5))
                         .opacity(client.attentive ? 1 : 0.6)
                 }
             }
@@ -439,6 +476,7 @@ private struct AvailabilitySection: View {
 /// phone gets alerts from the workspace when the app is closed.
 private struct ComputerSection: View {
     @Environment(CoreHost.self) private var core
+    @Environment(\.palette) private var palette
     let workspace: Workspace
     @State private var failure: OpFailure?
 
@@ -463,7 +501,7 @@ private struct ComputerSection: View {
                         Label("Keep awake", systemImage: power.holding ? "cup.and.saucer.fill" : "cup.and.saucer")
                     }
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(palette.textPrimary)
             }
             if let push = workspace.push {
                 LabeledContent {
@@ -515,3 +553,122 @@ private struct ComputerSection: View {
     }
 }
 
+extension View {
+    /// Closes the workspace `workspaceId` names, asking first, in the core's
+    /// words, when that stops running work (as every client closes one).
+    func closeDialog(_ workspaceId: Binding<String?>) -> some View {
+        modifier(CloseDialog(workspaceId: workspaceId))
+    }
+}
+
+private struct CloseDialog: ViewModifier {
+    @Environment(CoreHost.self) private var core
+    @Binding var workspaceId: String?
+    @State private var warning: (id: String, warning: WorkspaceWarning)?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: workspaceId) { _, id in
+                guard let id else { return }
+                Task {
+                    if let found = await core.closeWarning(id) {
+                        warning = (id, found)
+                    } else {
+                        await core.close(id)
+                    }
+                    workspaceId = nil
+                }
+            }
+            .alert(
+                warning?.warning.message ?? "",
+                isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
+                presenting: warning
+            ) { pending in
+                Button("Stop and Close", role: .destructive) { Task { await core.close(pending.id) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text(pending.warning.detail)
+            }
+    }
+}
+
+/// The actions the core offers for a connection state, main action first.
+struct ConnectionActions: View {
+    @Environment(CoreHost.self) private var core
+    @Environment(\.joinWorkspace) private var join
+    let workspace: Workspace
+    var compact = false
+    /// Asking before an update ends the workspace's terminals and agents.
+    @State private var confirmingUpdate = false
+    @State private var updateFailure: String?
+
+    var body: some View {
+        if workspace.connection.updating {
+            ProgressView(compact ? "Updating" : "Updating the runtime")
+                .controlSize(compact ? .small : .regular)
+        } else {
+            ForEach(Array(workspace.connection.actions.enumerated()), id: \.element) { index, action in
+                button(action)
+                    .buttonStyle(index == 0 && !compact ? AnyPrimitiveButtonStyle(.glassProminent) : AnyPrimitiveButtonStyle(.glass))
+                    .controlSize(compact ? .small : .regular)
+            }
+            .confirmationDialog("Update the runtime?", isPresented: $confirmingUpdate, titleVisibility: .visible) {
+                Button("Update Runtime", role: .destructive) { updateRuntime() }
+            } message: {
+                Text("Updating ends the workspace's terminals and running agents for everyone connected to it.")
+            }
+            .alert("The runtime was not updated", isPresented: Binding(get: { updateFailure != nil }, set: { if !$0 { updateFailure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(updateFailure ?? "")
+            }
+        }
+    }
+
+    private func updateRuntime() {
+        Task {
+            let result = await core.updateRuntime(workspace.id)
+            if !result.ok { updateFailure = result.message ?? "The runtime did not answer." }
+        }
+    }
+
+    @ViewBuilder private func button(_ action: Connection.Action) -> some View {
+        switch action {
+        case .updateRuntime: Button(compact ? "Update" : "Update Runtime") { confirmingUpdate = true }
+        case .retry: Button(compact ? "Retry" : "Try Again") { Task { await core.retry(workspace.id) } }
+        case .pair: Button("Pair Again", action: join)
+        case .forget: Button("Forget", role: .destructive) { Task { await core.forget(workspace.id) } }
+        }
+    }
+}
+
+/// A type-erased button style, to pick one per button.
+struct AnyPrimitiveButtonStyle: PrimitiveButtonStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: PrimitiveButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+}
+
+/// A connection in the core's words, marked by a neutral symbol.
+struct ConnectionLabel: View {
+    let connection: Connection
+
+    var body: some View {
+        Label {
+            Text(connection.text).lineLimit(2)
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .font(.subheadline)
+        .foregroundStyle(.theme(\.textSecondary))
+    }
+
+    private var symbol: String {
+        switch connection.kind {
+        case .connected: "checkmark.circle"
+        case .connecting: "arrow.triangle.2.circlepath"
+        case .closed, .stopped: "pause.circle"
+        case .offline, .incompatible, .refused: "exclamationmark.triangle"
+        }
+    }
+}

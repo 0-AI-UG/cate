@@ -92,8 +92,8 @@ describe('ConnectionBlocker', () => {
   it('covers an incompatible workspace at once with the way to resolve it, and makes it inert', async () => {
     mount(fakeConnection({ kind: 'incompatible', runtimeVersion: '1.9.0' }))
     await act(async () => { await Promise.resolve() })
-    expect(cover()?.textContent).toContain('Workspace update ready')
-    expect(cover()?.textContent).toContain('Update and stop work')
+    expect(cover()?.textContent).toContain('Update workspace runtime')
+    expect(cover()?.textContent).toContain('Update and restart')
     expect(content().hasAttribute('inert')).toBe(true)
   })
 
@@ -109,12 +109,16 @@ describe('ConnectionBlocker', () => {
     const connection = fakeConnection({ kind: 'refused', message: '/p/app is inside the workspace /p, which is already running.', overlaps: { root: '/p', inside: true } })
     mount(connection)
     expect(cover()?.textContent).toContain('p is still running')
-    expect(cover()?.textContent).toContain('It opens by itself once p stops.')
+    expect(cover()?.textContent).toContain('It opens when p stops.')
     const labels = [...cover()!.querySelectorAll('[data-menu-item]')].map((b) => b.textContent)
     expect(labels).toEqual(['Stop p', 'Open p', 'Close Workspace'])
     // The daemon's own sentence stays in the technical details (with Copy).
     expect(cover()?.textContent).toContain('Technical details')
-    expect(cover()?.textContent).toContain('Copy diagnostic/p/app is inside the workspace /p')
+    const buttons = [...cover()!.querySelectorAll('button')]
+    expect(buttons.find((button) => button.textContent === 'Copy diagnostic')).toBeDefined()
+    expect(cover()?.textContent).not.toContain('/p/app is inside the workspace /p')
+    act(() => buttons.find((button) => button.textContent === 'Show full text')!.click())
+    expect(cover()?.querySelector('pre')?.textContent).toContain('/p/app is inside the workspace /p')
   })
 
   it('moves through its remedies with the arrows and picks one by its digit', async () => {

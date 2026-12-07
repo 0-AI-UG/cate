@@ -11,7 +11,7 @@ import { clientUi, errorMessage } from '@kernel/interaction'
 import { tryClientApp } from '../app'
 import { openLocalFolder } from '../navigation'
 import { confirmStop } from '../workspace/stopWorkspace'
-import { matchesSearch } from './search'
+import { matchesSearch } from '@kernel/interaction/contract'
 
 /** How often the list is read again while the app has attention. */
 const REFRESH_MS = 15_000

@@ -14,7 +14,7 @@ import { WorkspaceRow } from './WorkspaceRow'
 import { BackgroundWorkspaces } from './BackgroundWorkspaces'
 import { ThreadList } from './ThreadList'
 import { useWorkspacePlacements } from './placement'
-import { matchesSearch } from './search'
+import { matchesSearch } from '@kernel/interaction/contract'
 
 /** The ids in their new order after moving `from` to insertion slot `to`
  *  (0..n, n is after the last). */
@@ -116,18 +116,18 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
     return next
   })
 
-  // In use (connected, connecting, briefly reconnecting) or not available;
+  // In use (connected, connecting, briefly reconnecting) or not open;
   // the machine's other running workspaces are BackgroundWorkspaces.
   const placements = useWorkspacePlacements(entries)
   // The search narrows them by name, like the threads.
   // Reordering a filtered list is ambiguous, so rows don't drag meanwhile.
   const searching = query.trim() !== ''
   const shown = entries.filter((e) => matchesSearch(query, e.name))
-  const inUse = shown.filter((e) => placements.get(e.id) === 'projects')
+  const inUse = shown.filter((e) => placements.get(e.id) === 'inUse')
   const groups = [
-    { title: 'Projects', shared: false, entries: inUse.filter((e) => e.kind !== 'paired') },
+    { title: 'Workspaces', shared: false, entries: inUse.filter((e) => e.kind !== 'paired') },
     { title: 'Shared with you', shared: true, entries: inUse.filter((e) => e.kind === 'paired') },
-    { title: 'Not available', shared: false, entries: shown.filter((e) => placements.get(e.id) === 'unavailable') },
+    { title: 'Not open', shared: false, entries: shown.filter((e) => placements.get(e.id) === 'notOpen') },
   ]
 
   const slotFor = (e: React.DragEvent, index: number): number => {
@@ -203,7 +203,7 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
               <WorkspaceRow
                 entry={entry}
                 isOpen={open.includes(entry.id)}
-                available={placements.get(entry.id) === 'projects'}
+                available={placements.get(entry.id) === 'inUse'}
                 isSelected={entry.id === selectedId}
                 isMultiSelected={multiSelected.has(entry.id)}
                 isExpanded={!collapsed.has(entry.id)}

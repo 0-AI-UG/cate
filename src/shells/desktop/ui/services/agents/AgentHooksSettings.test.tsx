@@ -76,15 +76,15 @@ describe('agent activity controls', () => {
     inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'approval-required', approvalDetection: { source: 'config', mode: 'automatic', detail: 'test' } }])
     await render(<HookHarness workspaceId="ws" />, install({ codex: 'on' }))
     const row = host.querySelector('[data-agent-hook-id="codex"]')!
-    expect(row.textContent).toContain('Hooks need approval')
+    expect(row.textContent).toContain('Cate integration needs approval')
     expect(row.textContent).toContain('/hooks')
     expect(row.textContent).toContain('Automatic')
-    expect(row.querySelector('[aria-label="Codex integration status"] span')?.getAttribute('style')).toContain('--activity-orange')
-    expect(row.querySelector('[aria-label="Codex integration"]')?.textContent).toBe('On')
+    expect(row.querySelector('[aria-label="Codex Cate integration status"] span')?.getAttribute('style')).toContain('--activity-orange')
+    expect(row.querySelector('[aria-label="Codex Cate integration"]')?.textContent).toBe('On')
     inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'trusted' }])
     await act(async () => host.querySelector<HTMLButtonElement>('button')!.click())
-    expect(row.textContent).not.toContain('Hooks need approval')
-    expect(row.querySelector('[aria-label="Codex integration status"] span')?.getAttribute('style')).toContain('--git-added')
+    expect(row.textContent).not.toContain('Cate integration needs approval')
+    expect(row.querySelector('[aria-label="Codex Cate integration status"] span')?.getAttribute('style')).toContain('--git-added')
   })
 
   it('shows a neutral status when Auto has no agent config folder', async () => {
@@ -96,7 +96,7 @@ describe('agent activity controls', () => {
   it('shows when explicitly enabled hooks will be installed', async () => {
     inspectHooks.mockResolvedValue([{ agentId: 'claude-code', displayName: 'Claude Code', folderPresent: false, injected: false }])
     await render(<HookHarness workspaceId="ws" />, install({ 'claude-code': 'on' }))
-    expect(host.querySelector('[data-agent-hook-id="claude-code"]')?.textContent).toContain('Will install when a terminal opens')
+    expect(host.querySelector('[data-agent-hook-id="claude-code"]')?.textContent).toContain('Installs when a terminal opens')
   })
 
   it('writes the sparse per-agent mode to the workspace setting', async () => {
@@ -115,7 +115,7 @@ describe('agent activity controls', () => {
   it('shows an error when inspection fails', async () => {
     inspectHooks.mockRejectedValue(new Error('boom'))
     await render(<HookHarness workspaceId="ws" />, install())
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not check agent activity')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not check Cate integration')
   })
 
   it('renders compact activity controls without repeating agent names or logos', async () => {
@@ -130,9 +130,9 @@ describe('agent activity controls', () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install({ codex: 'off' }))
     set.mockRejectedValueOnce(new Error('refused'))
-    await choose(host.querySelector<HTMLButtonElement>('[aria-label="Codex integration"]')!, 'On')
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not update agent activity')
-    expect(host.querySelector('[aria-label="Codex integration"]')?.textContent).toBe('Off')
+    await choose(host.querySelector<HTMLButtonElement>('[aria-label="Codex Cate integration"]')!, 'On')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not update Cate integration')
+    expect(host.querySelector('[aria-label="Codex Cate integration"]')?.textContent).toBe('Off')
   })
 
   it.each([
@@ -147,7 +147,7 @@ describe('agent activity controls', () => {
     expect(host.textContent).not.toContain('/home/test/.codex/config.toml')
     expect(host.querySelector('[title="/home/test/.codex/config.toml"]')).not.toBeNull()
     expect(host.querySelector('[aria-label="Codex approval mode"]')).toBeNull()
-    expect(host.querySelector('[aria-label="Codex integration"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Codex Cate integration"]')).not.toBeNull()
     expect(set).not.toHaveBeenCalled()
     expect(host.textContent).not.toContain('human permission-prompt notification')
   })

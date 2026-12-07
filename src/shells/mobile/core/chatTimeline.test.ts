@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AgentConversation, AgentConversationMessage, AgentPrompt, AgentStatus, AgentStep } from '@services/agents/contract'
 import { NOT_TAKEN, createChatTimeline } from './chatTimeline'
 
@@ -13,6 +13,21 @@ function chat(status: AgentStatus | null, messages: AgentConversationMessage[], 
 }
 
 describe('chat timeline', () => {
+  it('only reads text for rendered messages while retaining older step anchors', () => {
+    const timeline = createChatTimeline()
+    const olderText = vi.fn(() => 'Earlier prompt')
+    const older: AgentConversationMessage = { role: 'user', createdAt: at(1), get text() { return olderText() } }
+    const steps = [step('Read', 3)]
+    const visible = timeline.update(chat('waitingForInput', [older, reply('Earlier answer', 4), user('Next', 5)], { steps }), 2)
+    expect(visible.items.map((item) => item.id)).toEqual(['m2'])
+    expect(olderText).not.toHaveBeenCalled()
+
+    const delayed = [older, reply('Read late', 2), reply('Earlier answer', 4), user('Next', 5)]
+    const paged = timeline.update(chat('waitingForInput', delayed, { steps }))
+    expect(paged.items.map((item) => item.id)).toEqual(['m0', 's1', 'm1', 'm2', 'm3'])
+    expect(olderText).toHaveBeenCalledOnce()
+  })
+
   it('drops a held prompt when an empty conversation is replaced by another empty one', () => {
     const timeline = createChatTimeline()
     timeline.update(chat('waitingForInput', [], { prompts: [prompt('a', 'old pending prompt', 'sending')] }))

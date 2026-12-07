@@ -69,12 +69,27 @@ describe('PanelHost', () => {
     await render(<PanelHost workspaceId="w" panelId="t1" />)
     expect(sessions.refs('t1')).toBe(1)
     expect(container.textContent).toBe('empty')
-    act(() => sessions.publish('t1', { text: 'hello' }))
+    act(() => sessions.publish('t1', { text: 'hello' }, 'terminal'))
     expect(container.textContent).toBe('hello')
     const props = seen[seen.length - 1]
     expect(props).toMatchObject({ workspaceId: 'w', panelId: 't1', visible: true, focused: false })
     await props.send({ kind: 'ping' })
     expect(sessions.sent).toEqual([{ panelId: 't1', op: { kind: 'ping' } }])
+  })
+
+  it('never hands a view the snapshot of the session its panel replaced', async () => {
+    // A surface picked as a terminal: the document says terminal at once,
+    // the channel holds the surface session's snapshot until the runtime
+    // restarts it with the terminal's.
+    act(() => ws.remote(add('p1', { to: 'stack', dock: main, stackId: 's1' }, 'surface')))
+    await render(<PanelHost workspaceId="w" panelId="p1" />)
+    act(() => sessions.publish('p1', { text: 'of the surface' }, 'surface'))
+    await act(async () => { ws.document.propose({ kind: 'replacePanel', record: { ...ws.document.getSnapshot().panels.p1!, type: 'terminal', title: 'Terminal' } }) })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(container.textContent).toBe('empty')
+    expect(seen.every((props) => (props.snapshot as { text: string } | null)?.text !== 'of the surface')).toBe(true)
+    act(() => sessions.publish('p1', { text: 'of the terminal' }, 'terminal'))
+    expect(container.textContent).toBe('of the terminal')
   })
 
   it('keeps the view and its session when another workspace connects', async () => {

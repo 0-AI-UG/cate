@@ -22,7 +22,8 @@ import type { MobileChat, MobileChatItem } from '../contract'
 export const NOT_TAKEN = 'The agent did not take it. It may still be in its terminal\'s input.'
 
 export interface ChatTimeline {
-  update(conversation: AgentConversation | null): MobileChat
+  /** Render the requested window without losing the anchors of older steps. */
+  update(conversation: AgentConversation | null, start?: number): MobileChat
 }
 
 const stepKey = (step: AgentStep): string => `${step.at}\0${step.tool}\0${step.subject ?? ''}`
@@ -41,7 +42,7 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
   let generation: number | null = null
 
   return {
-    update(conversation) {
+    update(conversation, start = 0) {
       if (conversation) {
         if (generation !== null && generation !== conversation.generation) {
           held = null
@@ -73,14 +74,18 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
       let lastStep: { step: AgentStep; before: number } | null = null
       for (const group of groups) {
         if (group.ghost) {
-          ghosts.add(group.before)
+          if (group.before >= start) ghosts.add(group.before)
           continue
         }
         for (const step of group.steps) {
           const key = stepKey(step)
           const before = Math.min(anchors.get(key) ?? group.before, messages.length)
           next.set(key, before)
-          byAnchor.set(before, [...(byAnchor.get(before) ?? []), step])
+          if (before >= start) {
+            const at = byAnchor.get(before)
+            if (at) at.push(step)
+            else byAnchor.set(before, [step])
+          }
           lastStep = { step, before }
         }
       }
@@ -92,12 +97,13 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         if (steps) items.push({ kind: 'steps', id: `s${before}`, steps, ghost: false })
         else if (ghosts.has(before)) items.push({ kind: 'steps', id: `s${before}`, steps: [], ghost: true })
       }
-      messages.forEach((message, index) => {
+      for (let index = start; index < messages.length; index++) {
+        const message = messages[index]
         stepsAt(index)
         items.push(message.role === 'user'
           ? { kind: 'prompt', id: `m${index}`, text: message.text, sent: true }
           : { kind: 'reply', id: `m${index}`, text: message.text, ...(message.createdAt ? { createdAt: message.createdAt } : {}) })
-      })
+      }
       stepsAt(messages.length)
       const outgoing = held?.text ?? first
       if (outgoing !== null) items.push({ kind: 'prompt', id: `m${messages.length}`, text: outgoing, sent: false })

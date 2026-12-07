@@ -6,8 +6,8 @@
 // (`changeNetwork`). Keys from `useListNavigation`.
 
 import { useState } from 'react'
-import { Check, UserPlus } from 'lucide-react'
-import { Button, ListDialog, useDialogHints, useListNavigation } from '../../kernel/interaction'
+import { Check } from 'lucide-react'
+import { Button, ListDialog, COMPACT_DIALOG_WIDTH, useDialogHints, useListNavigation } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { useWorkspaceSetting } from '../../kernel/settings'
 import type { RuntimeNetwork } from '@runtime/daemon/contract'
@@ -19,8 +19,8 @@ import { clientApp } from '../app'
 import { useUIStore } from '../state/uiStore'
 import { PairingCode, WorkspaceDevices } from './DevicesPage'
 
-const ACCESS: { value: RuntimeNetwork; label: string; detail: string }[] = [
-  { value: 'off', label: 'Host computer only', detail: 'nobody else' },
+const ACCESS: { value: RuntimeNetwork; label: string; detail?: string }[] = [
+  { value: 'off', label: 'Host computer only' },
   { value: 'sameNetwork', label: 'Nearby', detail: 'same network' },
   { value: 'cateConnect', label: 'Anywhere', detail: 'any network' },
 ]
@@ -42,8 +42,9 @@ function OpenShareDialog({ workspaceId }: { workspaceId: string }): JSX.Element 
     <ListDialog
       onClose={close}
       ariaLabel={`Share ${name}`}
-      width={420}
+      width={COMPACT_DIALOG_WIDTH}
       title={`Share "${name}"`}
+      wrapTitle
       subtitle={others.length > 0 ? `${others.length} here now` : undefined}
     >
       <SharePanel workspaceId={workspaceId} />
@@ -92,9 +93,9 @@ export function SharePanel({ workspaceId }: { workspaceId: string }): JSX.Elemen
               aria-checked={on}
               className={`${ROW_CLASS} ${rowState(index, false)}`}
             >
-              <span className="flex w-3.5 shrink-0 justify-center">{on && <Check size={13} />}</span>
               <span className="min-w-0 flex-1 truncate">{option.label}</span>
-              <span className="shrink-0 text-[12px] text-muted">{option.detail}</span>
+              {option.detail && <span className="shrink-0 text-[12px] text-muted">{option.detail}</span>}
+              <span className="flex w-3.5 shrink-0 justify-center text-muted">{on && <Check size={13} />}</span>
             </button>
           )
         })}
@@ -113,9 +114,7 @@ export function SharePanel({ workspaceId }: { workspaceId: string }): JSX.Elemen
         aria-expanded={invite}
         className={`${ROW_CLASS} mt-1 ${rowState(INVITE_ROW, invite)}`}
       >
-        <UserPlus size={14} className="shrink-0 text-muted" />
         <span className="min-w-0 flex-1 truncate">Invite a device</span>
-        <span className="shrink-0 text-[12px] text-muted">iPhone or computer</span>
       </button>
       {invite && (
         <PairingCode
@@ -124,7 +123,7 @@ export function SharePanel({ workspaceId }: { workspaceId: string }): JSX.Elemen
           onStale={() => setInvite(false)}
         />
       )}
-      <span className="px-2 pb-1 pt-1 text-[11px] text-muted">Devices you invite can run commands and read files as you.</span>
+      <span className="px-2 pb-1 pt-1 text-[11px] text-muted">Invited devices can read files and run commands as you.</span>
 
       <WorkspaceDevices workspaceId={workspaceId} />
     </div>

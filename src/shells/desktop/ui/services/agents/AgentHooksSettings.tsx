@@ -1,4 +1,5 @@
-// Workspace activity integration shared by the unified Agents settings.
+// Cate integration (the hooks Cate installs for agent CLIs), shared by the
+// unified Agents settings.
 // Native approval policy is inspected, never changed here.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRuntime } from '../../kernel/rpc'
@@ -11,8 +12,8 @@ import {
 
 const MODE_OPTIONS = [
   { value: 'auto', label: 'Auto', description: 'Enable when the agent is configured in this workspace' },
-  { value: 'on', label: 'On', description: 'Install hooks for new terminals' },
-  { value: 'off', label: 'Off', description: 'Disable hooks for new terminals' },
+  { value: 'on', label: 'On', description: 'Turn on Cate integration for new terminals' },
+  { value: 'off', label: 'Off', description: 'Turn off Cate integration for new terminals' },
 ] as const
 const APPROVAL_LABELS = { automatic: 'Automatic', manual: 'Manual', unknown: 'Unknown' } as const
 
@@ -42,9 +43,9 @@ function agentHookStatus(row: AgentHookRow, config: AgentHookConfig): string {
   const inUse = agentHookInUse(row.agent.id, { folderPresent: row.folderPresent })
   if (mode === 'off') return 'Off for new terminals'
   if (!agentHooksEnabled(mode, inUse)) return 'Not configured in this workspace'
-  if (row.injected && row.hookTrust === 'approval-required') return 'Hooks need approval'
-  if (row.injected && row.hookTrust === 'unknown') return 'Hooks installed; trust could not be checked'
-  return row.injected ? 'Hooks installed' : 'Will install when a terminal opens'
+  if (row.injected && row.hookTrust === 'approval-required') return 'Cate integration needs approval'
+  if (row.injected && row.hookTrust === 'unknown') return 'Cate integration installed; approval could not be checked'
+  return row.injected ? 'Cate integration installed' : 'Installs when a terminal opens'
 }
 function withHookMode(config: AgentHookConfig, agentId: AgentId, mode: AgentHookMode): AgentHookConfig {
   const next = { ...config }
@@ -83,7 +84,7 @@ export function useAgentHookSettings(workspaceId: string | null | undefined): Ag
       const states = await runtime.agents.inspectHooks({})
       if (active.current && generation.current === request) setRows(agentHookRows(states))
     } catch {
-      if (active.current && generation.current === request) setInspectionError('Could not check agent activity. Refresh agents to try again.')
+      if (active.current && generation.current === request) setInspectionError('Could not check Cate integration. Refresh agents to try again.')
     } finally {
       if (active.current && generation.current === request) setInspecting(false)
     }
@@ -99,7 +100,7 @@ export function useAgentHookSettings(workspaceId: string | null | undefined): Ag
     try {
       await setWorkspaceSetting(workspaceId, 'agentHookInjection', withHookMode(settings.get('agentHookInjection'), agentId, mode))
     } catch {
-      if (active.current) setWriteError('Could not update agent activity. Try again.')
+      if (active.current) setWriteError('Could not update Cate integration. Try again.')
     }
   }, [workspaceId])
   const states = useMemo(() => Object.fromEntries(rows.map((row) => [row.agent.id, row])), [rows])
@@ -126,26 +127,26 @@ export const agentSetupActionClass = 'inline-flex h-[26px] items-center gap-1.5 
 export function AgentHookControl({ agentId, name, controller, onChanged }: { agentId: AgentId; name: string; controller: AgentHookController; onChanged?(): void }) {
   const row = controller.states[agentId] ?? { agent: AGENT_DEFS[agentId], folderPresent: false, injected: false, approvalDetection: AGENT_APPROVAL_DETECTION[agentId] }
   const mode = resolveAgentHookMode(controller.config, agentId)
-  const status = controller.loading ? 'Checking agent activity' : agentHookStatus(row, controller.config)
+  const status = controller.loading ? 'Checking Cate integration' : agentHookStatus(row, controller.config)
   const installed = mode !== 'off' && row.injected && !controller.loading && (!row.hookTrust || row.hookTrust === 'trusted')
   const needsApproval = mode !== 'off' && row.injected && row.hookTrust === 'approval-required' && !controller.loading
   return (
     <div data-agent-hook-id={agentId}>
       <AgentSetupRow
-        label="Integration"
+        label="Cate integration"
         action={
-          <DropdownSelect label={`${name} integration`} tooltip="Cate hooks for new terminals" value={mode} disabled={!controller.available || controller.loading}
+          <DropdownSelect label={`${name} Cate integration`} tooltip="Cate integration for new terminals" value={mode} disabled={!controller.available || controller.loading}
             onChange={(value) => { void controller.setMode(agentId, value as AgentHookMode).then(onChanged) }}
             options={MODE_OPTIONS} className={agentSetupActionClass} />
         }
       >
-        <span aria-label={`${name} integration status`} title={status} className="inline-flex items-center gap-1.5">
+        <span aria-label={`${name} Cate integration status`} title={status} className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: needsApproval ? 'var(--activity-orange)' : installed ? 'var(--git-added)' : 'currentColor', opacity: needsApproval || installed ? 1 : 0.4 }} />
           <span className="truncate">{status}</span>
         </span>
       </AgentSetupRow>
-      {needsApproval && <p role="status" className="pb-2 text-[11px] text-muted">In the Codex terminal, open <code>/hooks</code> and review and trust Cate’s hooks. Then send a message to enable status tracking.</p>}
-      {row.hookTrust === 'unknown' && mode !== 'off' && <p className="pb-2 text-[11px] text-muted">Open <code>/hooks</code> in Codex to check whether Cate’s hooks need approval.</p>}
+      {needsApproval && <p role="status" className="pb-2 text-[11px] text-muted">In the Codex terminal, open <code>/hooks</code> and approve Cate integration, then send a message.</p>}
+      {row.hookTrust === 'unknown' && mode !== 'off' && <p className="pb-2 text-[11px] text-muted">Open <code>/hooks</code> in Codex to check whether Cate integration needs approval.</p>}
       {row.approvalDetection.source === 'config' && !controller.loading && (
         <div title={row.approvalDetection.detail}>
           <AgentSetupRow label="Approvals">{APPROVAL_LABELS[row.approvalDetection.mode]}</AgentSetupRow>

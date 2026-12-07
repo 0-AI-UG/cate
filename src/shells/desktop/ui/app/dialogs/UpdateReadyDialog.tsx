@@ -4,8 +4,7 @@
 // person checks for updates again.
 
 import { useCallback, useEffect, useState } from 'react'
-import { Clock, RotateCw as ArrowClockwise } from 'lucide-react'
-import { ListRow, Modal, Spinner, useListNavigation } from '../../kernel/interaction'
+import { COMPACT_DIALOG_WIDTH, ListRow, Modal, Spinner, useListNavigation } from '../../kernel/interaction'
 import { useDesktopPort, type DesktopPort, type UpdateStatus } from '../desktop'
 
 export function UpdateReadyDialog(): JSX.Element | null {
@@ -72,8 +71,7 @@ function UpdateReadyDialogWith({ port }: { port: DesktopPort }): JSX.Element | n
     <Modal
       title="Cate update ready"
       subtitle={<>Version <span className="font-mono">{version}</span> is downloaded</>}
-      icon={<ArrowClockwise size={16} />}
-      width={380}
+      width={COMPACT_DIALOG_WIDTH}
       showClose={false}
       dismissable={!restarting}
       onClose={later}
@@ -90,14 +88,13 @@ function UpdateReadyDialogWith({ port }: { port: DesktopPort }): JSX.Element | n
         onKeyDown={nav.onKeyDown}
       >
         <ListRow
-          icon={restarting ? <Spinner size={14} /> : <ArrowClockwise size={14} />}
+          icon={restarting ? <Spinner size={14} /> : undefined}
           label={restarting ? 'Restarting…' : 'Restart now'}
           detail={restarting ? undefined : 'workspaces keep running'}
           {...nav.rowProps(0)}
           active={nav.active === 0}
         />
         <ListRow
-          icon={<Clock size={14} />}
           label="Install when I quit"
           {...nav.rowProps(1)}
         />

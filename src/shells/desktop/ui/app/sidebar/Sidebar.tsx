@@ -1,9 +1,9 @@
 // The sidebar frame: the workspace list; resizable, hideable, with the
-// repository / usage / settings buttons (they open modals), What's New and
+// skills / repository / usage / settings buttons (they open modals), What's New and
 // the update button at the bottom. Window controls (macOS traffic lights) inset its header.
 
 import React, { useRef, useState } from 'react'
-import { ChartNoAxesCombined, GitPullRequest, Settings as Gear, FileText, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesCombined, GitPullRequest, Puzzle, Settings as Gear, FileText, type LucideIcon } from 'lucide-react'
 import { CateLogo, Splitter, Tooltip } from '../../kernel/interaction'
 import type { ActionId } from '@kernel/interaction/contract'
 import { UpdateButton } from '../chrome/UpdateButton'
@@ -30,6 +30,7 @@ export interface SidebarOverlayButton {
 }
 
 const DEFAULT_OVERLAY_BUTTONS: readonly SidebarOverlayButton[] = [
+  { view: 'skills', label: 'Skills', action: 'skills', icon: Puzzle },
   { view: 'pullRequests', label: 'Repository', action: 'openRepository', icon: GitPullRequest },
   { view: 'usage', label: 'Usage', action: 'openUsage', icon: ChartNoAxesCombined },
 ]

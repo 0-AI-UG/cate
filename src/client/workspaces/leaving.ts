@@ -105,15 +105,15 @@ export function workSummary(work: readonly RunningWork[], max = 3): string {
  *  `verb` is what the person does (close the workspaces, quit the app). */
 export function stoppingWarning(stopping: readonly StoppingWorkspace[], verb: 'close' | 'quit'): { message: string; detail: string } {
   const one = stopping.length === 1 ? stopping[0] : null
+  const action = verb === 'quit' ? 'Quitting' : 'Closing'
   const message = one
-    ? `${verb === 'quit' ? 'Quitting' : 'Closing'} stops ${one.name}. Stop it now?`
-    : `${verb === 'quit' ? 'Quitting' : 'Closing'} stops ${stopping.length} workspaces. Stop them now?`
+    ? `${action} stops ${one.name}`
+    : `${action} stops ${stopping.length} workspaces`
   const lines = one ? [`Still running: ${workSummary(one.work)}.`] : ['Still running:', ...stopping.map((w) => `${w.name}: ${workSummary(w.work)}`)]
   const remote = stopping.filter((w) => !w.startsAgain)
   const notes = [
-    one ? 'It ends with the workspace.' : 'It ends with them.',
     ...(remote.length > 0 ? [`${remote.map((w) => w.name).join(', ')} can only be started again on ${remote.length === 1 ? 'its' : 'their'} own machine.`] : []),
-    'To keep a workspace running after you close it, change "After closing" in its Availability settings.',
+    'Keep workspaces running via Availability → After closing.',
   ]
   return { message, detail: [...lines, '', ...notes].join('\n') }
 }

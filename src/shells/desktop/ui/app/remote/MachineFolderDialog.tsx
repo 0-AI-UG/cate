@@ -4,7 +4,6 @@
 // bridge, which starts the runtime whenever nothing answers.
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { AlertCircle, CornerDownRight, FolderOpen, RotateCw, Server } from 'lucide-react'
 import { FolderList } from '../../workspace/files'
 import { ListDialog, ListField, ListRow, MUTED_TEXT, Spinner, isMacKeyboard, isTextEntry, keyLabel, useListNavigation, type ListRowNavProps } from '../../kernel/interaction'
 import { shortcutMatches, storedShortcut } from '@kernel/interaction/contract'
@@ -199,7 +198,6 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
       onEscape={onEscape}
       ariaLabel={`Open a workspace on ${where}`}
       width={560}
-      icon={<Server size={16} />}
       title={`Open a workspace on ${where}`}
       subtitle={`${kind} · ${step === 'checking' ? (error ? 'not ready' : 'connecting') : 'runtime ready'}`}
       hints={nav.hints}
@@ -216,7 +214,7 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
       ) : (
         <div ref={listRef} role="listbox" aria-label="Folders" tabIndex={0} className="flex max-h-[54vh] min-h-0 flex-col gap-px overflow-y-auto outline-none">
           <ListRow
-            icon={step === 'opening' ? <Spinner size={14} /> : <FolderOpen size={14} />}
+            icon={step === 'opening' ? <Spinner size={14} /> : undefined}
             label={step === 'opening' ? 'Opening…' : 'Open this folder'}
             detail={listing?.path}
             detailClassName={`font-mono ${MUTED_TEXT}`}
@@ -242,7 +240,6 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
               <ListField
                 autoFocus
                 mono
-                icon={<CornerDownRight size={14} />}
                 aria-label="Folder path"
                 placeholder={home}
                 value={pathInput}
@@ -252,7 +249,6 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
             </form>
           ) : (
             <ListRow
-              icon={<CornerDownRight size={14} />}
               label="Go to a path…"
               detail={keyLabel(GOTO_KEY)}
               {...nav.rowProps(gotoRow)}
@@ -277,22 +273,20 @@ function MachineSetupView({ where, install, error, retry }: {
     <div className="flex flex-col gap-1.5 px-2.5 pb-1.5 pt-1">
       {error ? (
         <>
-          <span className="flex items-center gap-2 text-[13px] text-primary"><AlertCircle size={14} className="shrink-0 text-danger" />Could not set up {where}</span>
+          <span className="text-[13px] text-primary">Could not set up {where}</span>
           <span role="alert" className={`break-words text-[12px] leading-relaxed ${MUTED_TEXT}`}>{error}</span>
           <div role="listbox" aria-label="Setup" tabIndex={0} autoFocus className="-mx-2.5 mt-1 outline-none">
-            <ListRow icon={<RotateCw size={14} />} label="Try again" {...retry} />
+            <ListRow label="Try again" {...retry} />
           </div>
         </>
       ) : install ? (
         <>
           <span className="text-[13px] text-primary">Setting up {where}</span>
-          <span className={`text-[12px] ${MUTED_TEXT}`}>Cate installs its runtime there once. This can take a few minutes.</span>
           <div className="mt-2 w-full text-left"><InstallProgressView progress={install} where={where} /></div>
         </>
       ) : (
         <>
           <span role="status" className="flex items-center gap-2 text-[13px] text-primary"><Spinner size={14} />Connecting to {where}</span>
-          <span className={`text-[12px] ${MUTED_TEXT}`}>Checking for the Cate runtime there.</span>
         </>
       )}
     </div>

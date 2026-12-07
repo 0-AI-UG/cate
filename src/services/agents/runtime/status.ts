@@ -17,6 +17,10 @@
 // each activity scan. Hooks cannot report a crash or exit (codex never fires
 // SessionEnd), so notRunning and finished come from presence's falling edge.
 // An agent whose hooks never speak is simply not detected.
+//
+// Before its first hook an agent is known only by its process: idle at its
+// prompt, unless Cate launched it with a prompt, which it is working on (a
+// CLI may take seconds to boot before its first hook).
 
 import { AGENT_APPROVAL_DETECTION, type AgentApprovalMode, type AgentHookEvent, type AgentId, type AgentStatus } from '../contract'
 
@@ -32,12 +36,14 @@ export interface StatusSignals {
   /** Present only by foreground process name: no hook has spoken for this
    *  launch, so idle vs busy is unknown. */
   processOnly?: boolean
+  /** Launched with a prompt: busy until a hook says otherwise. */
+  launchPrompt?: boolean
 }
 
 export function resolveAgentStatus(s: StatusSignals): AgentStatus {
   if (!s.present && s.wasPresent) return 'finished'
   if (!s.present) return 'notRunning'
-  if (s.processOnly) return 'notRunning'
+  if (s.processOnly) return s.launchPrompt ? 'running' : 'notRunning'
   if (s.permission === 'waiting') return 'waitingForInput'
   if (s.active) return 'running'
   return 'waitingForInput'
@@ -60,6 +66,8 @@ interface Tracker {
   lifecycleKnown: boolean
   /** A deliberate resume identified its saved session. For display only. */
   resumeObserved?: true
+  /** Launched with a prompt; until the process goes. */
+  launchPrompt?: true
   /** Current CLI session; a replayed session-start of the same session must
    *  not overwrite a turn event that already arrived. */
   sessionId: string | null
@@ -78,6 +86,8 @@ interface Tracker {
 
 export interface AgentStatusMachine {
   noteHookEvent(event: AgentHookEvent): void
+  /** The terminal's agent was launched with a prompt (`agents.start`). */
+  noteLaunchPrompt(terminalId: string): void
   /** A deliberate resume opened its exact saved session. */
   noteResumedSession(terminalId: string, agentId: AgentId): void
   clearResumeObservation(terminalId: string): void
@@ -139,6 +149,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         && !!t.agentId && AGENT_APPROVAL_DETECTION[t.agentId].source === 'config'
         ? 'waiting' : t.permission,
       processOnly: !t.lifecycleKnown && !t.resumeObserved,
+      launchPrompt: t.launchPrompt,
     })
     if (t.status === status && !resumeChanged) return
     const previous = t.status
@@ -166,6 +177,10 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
   }
 
   return {
+    noteLaunchPrompt(terminalId) {
+      trackerFor(terminalId).launchPrompt = true
+      recompute(terminalId)
+    },
     noteResumedSession(terminalId, agentId) {
       const t = trackers.get(terminalId)
       if (!t?.present || t.lifecycleKnown || t.agentId !== agentId) return
@@ -273,6 +288,9 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       if (resumeChanged) t.resumeObserved = undefined
       if (present && !processOnly && !t.resumeObserved) t.lifecycleKnown = true
       if (!present) {
+        // Its launch prompt went with the process (a scan before the process
+        // shows is no falling edge).
+        if (t.wasPresent) t.launchPrompt = undefined
         t.lifecycleKnown = false
         // The process is gone and any in-flight turn died with it. The next
         // launch starts idle and proves itself through fresh hook events.

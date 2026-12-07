@@ -30,13 +30,13 @@ it('lists running workspaces the sidebar does not show, by their remembered name
 it('warns once for one workspace and lists several', () => {
   const work = [{ kind: 'agents' as const, label: 'Claude' }, { kind: 'commands' as const, label: 'npm' }]
   const one = stoppingWarning([{ workspaceId: 'a', name: 'cate', work, startsAgain: true }], 'close')
-  expect(one.message).toBe('Closing stops cate. Stop it now?')
+  expect(one.message).toBe('Closing stops cate')
   expect(one.detail).toContain('Still running: Claude and npm.')
   const two = stoppingWarning([
     { workspaceId: 'a', name: 'cate', work, startsAgain: true },
     { workspaceId: 'b', name: 'server', work: work.slice(0, 1), startsAgain: false },
   ], 'quit')
-  expect(two.message).toBe('Quitting stops 2 workspaces. Stop them now?')
+  expect(two.message).toBe('Quitting stops 2 workspaces')
   expect(two.detail).toContain('server: Claude')
   expect(two.detail).toContain('server can only be started again on its own machine.')
 })

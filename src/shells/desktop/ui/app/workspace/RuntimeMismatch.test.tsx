@@ -86,9 +86,9 @@ describe('RuntimeMismatchCard', () => {
     const connection = fakeConnection({ kind: 'connected', runtimeVersion: '2.0.3' })
     await render(connection)
     expect(connection.runtime.runtime.update).toHaveBeenCalledWith({ version: '2.0.4', build: '2.0.4+new', ifIdle: true })
-    expect(card()?.textContent).toContain('ends terminals and agents for everyone')
+    expect(card()?.textContent).toContain('This stops the workspace’s terminals and running agents for everyone.')
     expect(card()?.textContent).not.toContain("can't talk to")
-    await act(async () => button('Update and stop work').click())
+    await act(async () => button('Update and restart').click())
     expect(connection.runtime.runtime.update).toHaveBeenLastCalledWith({ version: '2.0.4', build: '2.0.4+new' })
     expect(card()?.textContent).toContain('Reopening')
     await act(async () => connection.set({ kind: 'connected', runtimeVersion: '2.0.4' }))
@@ -116,14 +116,14 @@ describe('RuntimeMismatchCard', () => {
     const connection = fakeConnection({ kind: 'connected', runtimeVersion: '2.0.3' })
     await render(connection)
     expect(card()?.textContent).toContain('Reopening')
-    expect(button('Update and stop work')).toBeUndefined()
+    expect(button('Update and restart')).toBeUndefined()
     await act(async () => connection.set({ kind: 'connected', runtimeVersion: '2.0.4' }))
     expect(card()).toBeNull()
   })
 
   it('asks inside the workspace only: no dialog over the app, the sidebar stays usable', async () => {
     await render(fakeConnection({ kind: 'incompatible', runtimeVersion: '1.9.0' }))
-    expect(card()?.textContent).toContain('Workspace update ready')
+    expect(card()?.textContent).toContain('Update workspace runtime')
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
     expect(host.querySelector('[data-sidebar]')!.closest('[inert]')).toBeNull()
   })
@@ -133,7 +133,7 @@ describe('RuntimeMismatchCard', () => {
     await render(connection)
     expect(connection.runtime.runtime.update).toHaveBeenCalledWith({ version: '2.0.4', build: '2.0.4+new', ifIdle: true })
     expect(card()?.textContent).toContain('1.9.0')
-    await act(async () => button('Update and stop work').click())
+    await act(async () => button('Update and restart').click())
     expect(connection.runtime.runtime.update).toHaveBeenLastCalledWith({ version: '2.0.4', build: '2.0.4+new' })
     await act(async () => connection.set({ kind: 'connected' }))
     expect(card()).toBeNull()
@@ -146,19 +146,19 @@ describe('RuntimeMismatchCard', () => {
       const connection = fakeConnection({ kind: 'incompatible', runtimeVersion: '2.0.3' })
       await render(connection)
       connection.runtime.runtime.update.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve }))
-      await act(async () => button('Update and stop work').click())
+      await act(async () => button('Update and restart').click())
       expect(card()?.textContent).toContain('Updating the workspace')
 
       progress = { phase: 'download', received: 5_000_000, total: 20_000_000 }
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
       expect(card()?.textContent).toContain('Downloading workspace update')
       expect(card()?.textContent).toContain('5.0 of 20.0 MB')
-      expect(card()?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('20')
+      expect(card()?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('25')
 
       progress = { phase: 'install' }
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
       expect(card()?.textContent).toContain('Installing workspace update')
-      expect(card()?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('85')
+      expect(card()?.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
 
       await act(async () => finish())
       await act(async () => connection.set({ kind: 'offline', lastSeen: 1, retrying: true }))
@@ -173,19 +173,34 @@ describe('RuntimeMismatchCard', () => {
     }
   })
 
+  it('keeps an update failure visible when reconnect is refused, then clears it on recovery', async () => {
+    const connection = fakeConnection({ kind: 'connected', runtimeVersion: '2.0.3' })
+    await render(connection)
+    await act(async () => button('Update and restart').click())
+    await act(async () => connection.set({ kind: 'refused', message: 'Pairing was removed on the host' }))
+    expect(card()?.querySelector('[role="alert"]')?.textContent).toContain('did not reconnect after updating')
+    expect(card()?.textContent).toContain('Pairing was removed on the host')
+    await act(async () => button('Try again').click())
+    expect(connection.retryNow).toHaveBeenCalledOnce()
+    await act(async () => connection.set({ kind: 'connecting' }))
+    expect(card()?.textContent).toContain('did not reconnect after updating')
+    await act(async () => connection.set({ kind: 'connected', runtimeVersion: '2.0.4' }))
+    expect(card()).toBeNull()
+  })
+
   it('asks once the idle update is refused under StrictMode', async () => {
     await render(fakeConnection({ kind: 'incompatible', runtimeVersion: '1.9.0' }), true)
-    expect(button('Update and stop work')).toBeTruthy()
+    expect(button('Update and restart')).toBeTruthy()
   })
 
   it('says so when the runtime does not restart', async () => {
     vi.useFakeTimers()
     try {
       await render(fakeConnection({ kind: 'incompatible', runtimeVersion: '1.9.0' }))
-      await act(async () => button('Update and stop work').click())
+      await act(async () => button('Update and restart').click())
       await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
       expect(card()?.textContent).toContain('The runtime did not restart. Stop it (process 727)')
-      expect(button('Update and stop work').disabled).toBe(false)
+      expect(button('Update and restart').disabled).toBe(false)
     } finally {
       vi.useRealTimers()
     }
@@ -193,8 +208,8 @@ describe('RuntimeMismatchCard', () => {
 
   it('offers an update for another version', async () => {
     await render(fakeConnection({ kind: 'incompatible', runtimeVersion: '1.7.0' }))
-    expect(card()?.textContent).toContain('Workspace update ready')
-    expect(button('Update and stop work')).toBeTruthy()
+    expect(card()?.textContent).toContain('Update workspace runtime')
+    expect(button('Update and restart')).toBeTruthy()
   })
 
   it('updates a runtime nothing else uses without asking', async () => {
@@ -204,7 +219,7 @@ describe('RuntimeMismatchCard', () => {
     expect(connection.runtime.runtime.update).toHaveBeenCalledWith({ version: '2.0.4', build: '2.0.4+new', ifIdle: true })
     // The fake update returns at once: it is restarting.
     expect(card()?.textContent).toContain('Reopening the workspace')
-    expect(button('Update and stop work')).toBeUndefined()
+    expect(button('Update and restart')).toBeUndefined()
   })
 
   it('never moves a newer runtime back to this app', async () => {
@@ -213,6 +228,6 @@ describe('RuntimeMismatchCard', () => {
     await render(connection)
     expect(connection.runtime.runtime.update).not.toHaveBeenCalled()
     expect(card()?.textContent).toContain('Update Cate')
-    expect(button('Update and stop work')).toBeUndefined()
+    expect(button('Update and restart')).toBeUndefined()
   })
 })

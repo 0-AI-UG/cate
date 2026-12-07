@@ -10,3 +10,11 @@ export function relationContextMode(fields: Readonly<Record<string, unknown>>): 
   const mode = fields[RELATION_CONTEXT_MODE_FIELD]
   return mode === 'once' || mode === 'always' || mode === 'off' ? mode : 'auto'
 }
+
+/** Each mode as every client names it. */
+export const CONTEXT_MODE_LABELS: Record<RelationContextMode, string> = {
+  auto: 'Auto',
+  once: 'Next',
+  always: 'Always',
+  off: 'Off',
+}

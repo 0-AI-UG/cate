@@ -8,7 +8,7 @@ import type { SessionHandle } from '@client/connections'
 import { useClientState } from '../document'
 import { LoadingState } from '../../kernel/interaction'
 import type { PanelViewProps } from './views'
-import { acquireSession, sessionOwner, subscribeSessions } from '@client/host'
+import { acquireSession, sessionOwner, sessionSnapshot, subscribeSessions } from '@client/host'
 
 /** A panel's loading label shows only when the wait is long enough to notice. */
 export const PANEL_LOADING_DELAY_MS = 300
@@ -50,7 +50,7 @@ export function PanelSessionBoundary({
   const focused = useClientState(workspaceId, (s) => s.focusedPanelId === record.id)
   const snapshot = useSyncExternalStore(
     handle ? handle.subscribe : noSubscribe,
-    handle ? () => handle.getSnapshot()?.snapshot ?? null : noSnapshot,
+    handle ? () => sessionSnapshot(handle, record.type) : noSnapshot,
   )
   if (!handle) return <LoadingState label="Connecting" className="h-full w-full bg-surface-4 text-sm" delayMs={PANEL_LOADING_DELAY_MS} />
   return <>{children({

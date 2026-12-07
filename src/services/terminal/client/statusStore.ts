@@ -53,11 +53,21 @@ export function terminalStatuses(workspaceId: string): TerminalStatuses {
 }
 
 /** Calls `listener` when the workspace's terminal statuses or its runtime
- *  change; returns the unsubscribe. */
+ *  change, following it to each new runtime; returns the unsubscribe. */
 export function subscribeTerminalStatuses(workspaceId: string, listener: () => void): () => void {
-  const offRuntimes = subscribeRuntimes(listener)
-  const entry = entryFor(workspaceId)
-  entry?.listeners.add(listener)
+  let entry: Entry | null = null
+  const follow = () => {
+    const next = entryFor(workspaceId)
+    if (next === entry) return
+    entry?.listeners.delete(listener)
+    entry = next
+    entry?.listeners.add(listener)
+  }
+  const offRuntimes = subscribeRuntimes(() => {
+    follow()
+    listener()
+  })
+  follow()
   return () => {
     entry?.listeners.delete(listener)
     offRuntimes()

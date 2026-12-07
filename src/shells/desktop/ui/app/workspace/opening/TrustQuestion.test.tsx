@@ -42,7 +42,10 @@ describe('WorkspaceTrustDialog', () => {
     const { store, setTrust } = setup()
     let gate!: Promise<boolean>
     await act(async () => { gate = store.ensureTrusted('ws', '/Users/me/repo') })
-    expect(document.body.textContent).toContain('/Users/me/repo')
+    const dialog = document.querySelector('[aria-modal="true"]')!
+    expect(dialog.textContent).toContain('/Users/me/repo')
+    expect(dialog.textContent).toContain('Trust lets this workspace run code on its host.')
+    expect(dialog.querySelector('svg')).toBeNull()
     // The safe answer is active: a stray Enter declines.
     expect(document.activeElement?.getAttribute('role')).toBe('listbox')
     expect(button('Don\'t open').getAttribute('aria-selected')).toBe('true')
@@ -58,7 +61,8 @@ describe('WorkspaceTrustDialog', () => {
     function Place({ id }: { id: string }) { useTrustInPlace(id, true); return <WorkspaceTrustCard workspaceId={id} store={store} /> }
     act(() => root.render(<><WorkspaceTrustDialog store={store} /><Place id="ws" /></>))
     await act(async () => { void store.ensureTrusted('ws', '/repo') })
-    expect(document.body.textContent).toContain('/repo')
+    expect(host.textContent).toContain('/repo')
+    expect(host.querySelector('svg')).toBeNull()
     expect(document.querySelector('[aria-modal="true"]')).toBeNull()
     await act(async () => { void store.ensureTrusted('other', '/other') })
     await act(async () => { await store.answer(false) })

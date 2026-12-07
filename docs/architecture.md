@@ -812,10 +812,13 @@ All agent logic runs in the runtime.
     attribute commits; missing evidence never deletes a record.
   - session store readers and conversation reads. Identity comes from hooks,
     or from the transcript the exact agent process holds open; it is never
-    guessed from cwd or recency.
+    guessed from cwd or recency. A watched Codex, Claude Code or Cursor Agent
+    transcript resumes parsing at the last complete line when the file grows.
   - resume stamps: a restored terminal resumes its stamped session.
   - live conversations (the `conversation` channel), with a generation that a
-    conversation reset advances.
+    conversation reset advances. Incremental transcript readers keep their
+    checkpoints with the runtime's active watch and discard them on reset
+    or release.
   - **prompts**: every prompt takes one path, `sendToAgent`, from the CLI,
     any client, or another module. It is refused only when nothing could ever
     take it; otherwise the runtime owns it from then on (`queued`, `sending`,
@@ -893,9 +896,13 @@ in each shell.
    is kept for a day so undo restores it.
 2. **Views render snapshots and send ops.** Snapshots are plain JSON. A view
    attaches through the session handles of `client/host` (in the desktop UI
-   only via `PanelSessionBoundary`). Where a service already serves a stream,
+   only via `PanelSessionBoundary`). A snapshot names its session's panel
+   type (`subject`), and a view gets only one of its record's type
+   (`sessionSnapshot`): a panel replaced under its id changes type in the
+   document before its channel restarts with the new session. Where a service already serves a stream,
    the view attaches to it directly: the terminal to `process.attach`, the
-   editor to `file.buffer`.
+   editor to `file.buffer`. The mobile shell validates the payload shape
+   when a connected runtime omits the optional session subject.
 3. **One set of operations.** UI, other sessions and the `cate` API call the
    same typed ops.
 4. **Native surfaces.** Operations that need a webview run through
@@ -1063,10 +1070,20 @@ code, **share** a workspace.
 - **Share.** One dialog sets who can join (this machine, the same network,
   anywhere), offers an invite (opening it is the person's consent and creates
   the code) and lists devices with revoke. Narrowing access asks first.
-- **The sidebar** opens on Threads (terminal and agent activity across open
-  workspaces, those waiting for the person first) and also shows Projects
-  (the workspace list and panel tree). `workspacePlacement` puts each listed
-  workspace in use or under **Not available** with a word on why; the
+- **The sidebar** opens on Threads: the panels across open workspaces that
+  wait on the person (an agent at its prompt, just opened or with its turn
+  over, or that asks something; a command that finished), in one list, and one warning for every agent whose
+  status does not reach Cate (hooks off or not approved). Both are built by
+  `ThreadWatch` and `mergeThreads` in `services/agents/client`, the same on
+  every shell; a thread names its machine with `machineName` from
+  `client/workspaces`. Working agents are no threads: Workspaces (the
+  workspace list and panel tree) shows them, their titles shimmering.
+  Clients see an agent start to wait only once it has waited 1.5 seconds
+  (`createSettledAgentPanels` in the agents runtime, which also delays its
+  attention notification), so a wait that a turn ends at once never shows.
+  `workspacePlacement` puts each listed
+  workspace in use or under **Not open**; its row shows a spinner while it
+  connects and a warning triangle while it needs the person, and the
   explanation and remedies are the workspace's own cover. **Running in
   background** lists unlisted live runtimes.
 - **What a window shows** is one rule (`windowContent`): the selected
@@ -1086,6 +1103,10 @@ shown, has one home; callers ask it and never re-derive it.
 | The client has the person's attention | `client/document` (9.1) |
 | A text field has focus; the keyboard platform | `isTextEntry`, `isMacKeyboard` |
 | Which worktrees count | `isLiveWorktree`, `isReadyWorktree` (9.5) |
+| A worktree's color in the active theme | `worktreeColor`, `worktreePalette` (`workspace/repository` contract) |
+| Which panels get a worktree tint, in which color | `panelWorktreeTint` (`workspace/repository` contract): the checkout's color (`panelCheckout`, the primary included) while there are parallel worktrees and `worktreeTint` is on |
+| What a list search matches (threads, workspaces) | `matchesSearch` (`kernel/interaction` contract) |
+| How a relation context mode and an agent hooks issue are named | `CONTEXT_MODE_LABELS` (`workspace/relations`), `AGENT_HOOKS_LABELS`, `agentHooksIssueText` (`services/agents`) |
 | What a drag carries | `ui/workspace/files` |
 
 **Visual states are named once.** Interaction and status colours derive from
@@ -1216,10 +1237,23 @@ name; there is no page evaluation.
   (`contract.ts`) carries what the core asks the app for (native primitives
   only: storage, Keychain, mDNS, URLs, banners, features) and the core API the
   app calls. The core dials with the web view's WebSocket and WebRTC. The app
-  shows a workspace one place at a time (a dock or a canvas map), has a native
-  view for every panel type, shows each agent as a chat over the same prompt
-  path as every client, consumes notifications through the same gate, and
-  receives pushes through a notification extension.
+  uses one navigation stack rooted in a list of threads followed by
+  workspaces, including workspaces closed on this device. It shows a workspace one place at a time
+  (a dock panel or a canvas map) and has a native view for every panel type.
+  Agent chats open from threads, agent panels and notifications and use the
+  same prompt path as every client. The mobile core projects the requested
+  message window before passing rows to Swift. The app consumes notifications
+  through the same gate and receives pushes through a notification extension.
+  The core's state carries
+  what the app shows and would otherwise re-derive: the home's threads across
+  every connected workspace and the warning for agents without status
+  (core-built, filtered by the search the app sets),
+  the active theme (this device's theme settings resolved as on the desktop,
+  colors as `#rrggbbaa`, following the app's appearance), worktree colors
+  resolved for that theme, each panel's worktree tint (`panelWorktreeTint`),
+  and each agent's
+  status line data (changed lines, hooks issue, connected panels, context
+  mode label).
 
 ## 16. Persistence
 

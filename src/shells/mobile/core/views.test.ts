@@ -3,28 +3,34 @@ import { installClientIdentity } from '@client/connections'
 import type { BrowserSnapshot, BrowserTab } from '@panels/browser/contract'
 import type { MobileBridge, MobileViewEvent } from '../contract'
 import { attachSessions } from '@client/host'
+import { MAIN_WINDOW } from '@workspace/document/contract'
+import { add, attachTestWorkspace, buildDocument } from '../../../test/clientWorkspace'
 import { createMobileBrowsers } from './browser'
 import { createMobileViews, type MobileViews } from './views'
 
 let detach = () => {}
+let detachWorkspace = () => {}
 const created: MobileViews[] = []
 // Views follow the attached sessions; a test's views close with it.
 afterEach(() => {
   for (const views of created.splice(0)) views.get('v')?.close()
   detach()
+  detachWorkspace()
 })
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
 installClientIdentity({ clientId: 'me', device: { name: 'phone', publicKey: 'k' }, features: [] } as never)
 
-function setup<S>(initial: S) {
+/** A session of panel p1, a `type` panel in workspace ws1. */
+function setup<S>(initial: S, type = 'editor', tagged = true) {
+  detachWorkspace = attachTestWorkspace('ws1', buildDocument([add('p1', { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' }, type)])).detach
   let snapshot: S = initial
   const listeners = new Set<() => void>()
   const sent: unknown[] = []
   const session = {
     released: false,
-    getSnapshot: () => ({ rev: 1, snapshot }),
+    getSnapshot: () => ({ rev: 1, snapshot, subject: tagged ? type : undefined }),
     subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l) },
     send: vi.fn(async (op: unknown) => { sent.push(op); return 'done' }),
     release() { this.released = true },
@@ -46,6 +52,13 @@ function setup<S>(initial: S) {
 }
 
 describe('mobile panel views', () => {
+  it('delivers an editor snapshot from a runtime that omits its session subject', async () => {
+    const t = setup({ filePath: '/repo/README.md' }, 'editor', false)
+    t.views.open({ viewId: 'v', workspaceId: 'ws1', panelId: 'p1' })
+    await tick()
+    expect(t.events.map((e) => e.event)).toEqual([{ kind: 'snapshot', snapshot: { filePath: '/repo/README.md' } }])
+  })
+
   it('pushes the session snapshot and runs ops', async () => {
     const t = setup({ n: 1 })
     t.views.open({ viewId: 'v', workspaceId: 'ws1', panelId: 'p1' })
@@ -71,8 +84,23 @@ const browserSnapshot = (tabs: BrowserTab[]): BrowserSnapshot => ({
 })
 
 describe('mobile browser views', () => {
+  it('ignores a replaced surface when following tabs on a runtime that omits subjects', async () => {
+    const staleSurface = {}
+    const t = setup<BrowserSnapshot | typeof staleSurface>(staleSurface, 'browser', false)
+    const browsers = createMobileBrowsers(t.views)
+    browsers.open({ viewId: 'v', workspaceId: 'ws1', panelId: 'p1' })
+    await tick()
+    const snapshot = browserSnapshot([tab()])
+    t.set(snapshot)
+    await tick()
+    expect(t.events.map((e) => e.event)).toEqual([
+      { kind: 'snapshot', snapshot: staleSurface },
+      { kind: 'snapshot', snapshot },
+    ])
+  })
+
   it('loads URLs other clients navigated to, never its own', async () => {
-    const t = setup(browserSnapshot([tab()]))
+    const t = setup(browserSnapshot([tab()]), 'browser')
     const browsers = createMobileBrowsers(t.views)
     browsers.open({ viewId: 'v', workspaceId: 'ws1', panelId: 'p1' })
     await tick()
@@ -84,7 +112,7 @@ describe('mobile browser views', () => {
   })
 
   it('reports its own navigations, and only the history of a followed load', async () => {
-    const t = setup(browserSnapshot([tab()]))
+    const t = setup(browserSnapshot([tab()]), 'browser')
     const browsers = createMobileBrowsers(t.views)
     browsers.open({ viewId: 'v', workspaceId: 'ws1', panelId: 'p1' })
     await tick()

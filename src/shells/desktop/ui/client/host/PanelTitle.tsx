@@ -3,7 +3,8 @@ import type { PanelRecord } from '@workspace/document/contract'
 import { panelDefinition, panelRowLabel } from '@client/host'
 import { isIconName } from '@kernel/interaction/contract'
 import { Icon, ShimmerText } from '../../kernel/interaction'
-import { usePanelWorktrees, useTheme, useWorktreeColor, worktreeColor } from '../../workspace/repository'
+import { worktreeColor } from '@workspace/repository/contract'
+import { usePanelWorktrees, useTheme, useWorktreeColor } from '../../workspace/repository'
 import { usePanelDecorations, type PanelDecoration } from './panelDecorations'
 
 type TitleRecord = { type: string; title: string }

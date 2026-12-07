@@ -92,7 +92,7 @@ private struct TailLine: View {
         case .stopping:
             ShimmerText(text: "Stopping").font(.subheadline)
         case .note(let note):
-            Text(note).font(.callout).foregroundStyle(.secondary)
+            Text(note).font(.callout).foregroundStyle(.theme(\.textSecondary))
         }
     }
 }

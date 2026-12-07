@@ -10,6 +10,8 @@ import { createCanvasView, type CanvasViewStore } from './store'
 import { installCanvasDrag, type CanvasDragState } from './ports'
 import { CanvasViewProvider } from './context'
 import { PanelConnectionLayer } from './PanelConnectionLayer'
+import { useDragStore } from '../drag'
+import { INITIAL_DRAG_STATE } from '../drag/types'
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const WS = 'ws-connections'
@@ -101,7 +103,7 @@ describe('PanelConnectionLayer', () => {
   })
 
   it('moves connections with the drag ghost and hides them away from the canvas', () => {
-    let state: CanvasDragState = { dragging: false, sourceNodeId: null }
+    let state: CanvasDragState = { dragging: false, ghosted: {} }
     const listeners = new Set<() => void>()
     const setDrag = (next: CanvasDragState) => { state = next; for (const l of [...listeners]) l() }
     installCanvasDrag({
@@ -116,14 +118,55 @@ describe('PanelConnectionLayer', () => {
     render(view)
     const initialPath = container.querySelector('[data-panel-connection="relation"]')?.getAttribute('d')
 
-    act(() => setDrag({ dragging: true, sourceNodeId: 'source', ghostOrigin: { x: 120, y: 180 } }))
+    act(() => setDrag({ dragging: true, ghosted: { source: { x: 120, y: 180 } } }))
     expect(container.querySelector('[data-panel-connection="relation"]')?.getAttribute('d')).not.toBe(initialPath)
 
-    act(() => setDrag({ dragging: true, sourceNodeId: 'source', ghostOrigin: null }))
+    act(() => setDrag({ dragging: true, ghosted: { source: null } }))
     expect(container.querySelector('[data-panel-connection="relation"]')).toBeNull()
 
-    act(() => setDrag({ dragging: true, sourceNodeId: 'source', ghostOrigin: { x: 160, y: 220 } }))
+    act(() => setDrag({ dragging: true, ghosted: { source: { x: 160, y: 220 } } }))
     expect(container.querySelector('[data-panel-connection="relation"]')).not.toBeNull()
+  })
+
+  it('moves the connections of every node in a group drag, not just the anchor', () => {
+    // Regression: only the anchor's connections followed the ghost. Here the
+    // anchor is an unrelated node, so only the members carry the relation.
+    // Real drag store through the real port.
+    const base = standardDocument()
+    const doc = docWith(
+      [...Object.values(base.panels).filter((p) => p.id !== 'canvas'), panel('notes', 'terminal')],
+      { ...base.canvases.c.nodes, anchor: { id: 'anchor', rect: { origin: { x: 0, y: 300 }, size: { width: 200, height: 120 } }, dock: { kind: 'stack', id: 'anchor-tabs', panels: ['notes'] } } },
+    )
+    const view = open(doc)
+    addRelation(WS, 'agent', 'browser')
+    render(view)
+    const path = () => container.querySelector('[data-panel-connection="relation"]')?.getAttribute('d') ?? null
+    const initialPath = path()
+    expect(initialPath).not.toBeNull()
+
+    const source = {
+      workspaceId: WS,
+      panelId: 'notes',
+      origin: {
+        kind: 'canvas-node' as const, canvasId: 'c', nodeId: 'anchor', startOrigin: { x: 0, y: 300 },
+        members: [{ nodeId: 'source', startOrigin: { x: 0, y: 0 } }, { nodeId: 'target', startOrigin: { x: 400, y: 0 } }],
+      },
+    }
+    try {
+      act(() => useDragStore.getState().applyDragState({
+        ...INITIAL_DRAG_STATE, isDragging: true, source,
+        target: { kind: 'canvas-reposition', workspaceId: WS, canvasId: 'c', nodeId: 'anchor', origin: { x: 100, y: 350 }, zoom: 1 },
+      }))
+      const moved = path()
+      expect(moved).not.toBeNull()
+      expect(moved).not.toBe(initialPath)
+
+      act(() => useDragStore.getState().applyDragState({ ...INITIAL_DRAG_STATE, isDragging: true, source, target: null }))
+      expect(path()).toBeNull()
+    } finally {
+      act(() => useDragStore.getState().applyDragState(INITIAL_DRAG_STATE))
+    }
+    expect(path()).toBe(initialPath)
   })
 
   it('hides relations when disabled', () => {

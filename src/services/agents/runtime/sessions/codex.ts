@@ -3,7 +3,8 @@ import path from 'node:path'
 import type { AgentConversationMessage, UsageAgentLimits, UsageLimitWindow } from '../../contract'
 import { isoInstant, parseJsonLine, tokenCount, totalTokens, totalsFromInclusiveInput } from '../usage/records'
 import { MONTH_WINDOW_MINS, SESSION_WINDOW_MINS, WEEK_WINDOW_MINS, clampPercent, probeJsonLines, sortLimitWindows } from '../usage/probe'
-import { SAFE_SESSION_ID, exists, forEachJsonlRecord, isoTimestamp, object, withReadOnlySqlite } from './storeFiles'
+import { SAFE_SESSION_ID, exists, isoTimestamp, object, withReadOnlySqlite } from './storeFiles'
+import { conversationParser, createConversationLog } from './conversationLog'
 import type { AgentSessionContext, AgentSessionStore, AgentUsage, AgentUsageLineParser, AgentUsageRecord } from './types'
 
 interface CodexSessionIndexEntry {
@@ -133,28 +134,27 @@ function itemText(content: unknown): string {
  * - legacy threads: `user_message {message}` / `agent_message {message}`.
  * Tool, reasoning, compaction, and file-change records are not turns.
  */
+const parseConversation = conversationParser({}, (record, _state, edits) => {
+  if (record.type !== 'event_msg') return
+  const payload = object(record.payload)
+  const createdAt = isoTimestamp(record.timestamp)
+  let role: AgentConversationMessage['role'] | undefined
+  let text = ''
+  if (payload?.type === 'item_completed') {
+    const item = object(payload.item)
+    if (item?.type === 'UserMessage') role = 'user'
+    else if (item?.type === 'AgentMessage') role = 'assistant'
+    text = itemText(item?.content)
+  } else if (payload?.type === 'user_message' || payload?.type === 'agent_message') {
+    role = payload.type === 'user_message' ? 'user' : 'assistant'
+    text = typeof payload.message === 'string' ? payload.message.trim() : ''
+  }
+  if (role && text) edits.push({ role, text, createdAt })
+})
+
 async function conversation(context: AgentSessionContext): Promise<AgentConversationMessage[] | null> {
   const file = await locateRollout(context)
-  if (!file) return null
-  const messages: AgentConversationMessage[] = []
-  const read = await forEachJsonlRecord(file, (record) => {
-    if (record.type !== 'event_msg') return
-    const payload = object(record.payload)
-    const createdAt = isoTimestamp(record.timestamp)
-    let role: AgentConversationMessage['role'] | undefined
-    let text = ''
-    if (payload?.type === 'item_completed') {
-      const item = object(payload.item)
-      if (item?.type === 'UserMessage') role = 'user'
-      else if (item?.type === 'AgentMessage') role = 'assistant'
-      text = itemText(item?.content)
-    } else if (payload?.type === 'user_message' || payload?.type === 'agent_message') {
-      role = payload.type === 'user_message' ? 'user' : 'assistant'
-      text = typeof payload.message === 'string' ? payload.message.trim() : ''
-    }
-    if (role && text) messages.push({ role, text, createdAt })
-  })
-  return read ? messages : null
+  return file ? (context.conversationLog ?? createConversationLog()).read(file, parseConversation) : null
 }
 
 const files = async (context: AgentSessionContext): Promise<string[]> => {

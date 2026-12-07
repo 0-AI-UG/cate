@@ -2,7 +2,6 @@
 
 import { useState } from 'react'
 import { joinErrorMessage, joinWorkspace } from '@client/workspaces'
-import { KeyRound } from 'lucide-react'
 import { InlinePickerInput } from '../remote/InlinePickerInput'
 import { clientApp } from '../app'
 import { selectWorkspace } from '../navigation'
@@ -29,7 +28,6 @@ export function InlineJoinForm({ request }: { request: JoinRequest }): JSX.Eleme
 
   return (
     <InlinePickerInput
-      icon={<KeyRound size={14} />}
       label="Pairing code"
       placeholder="Pairing code or link"
       value={code}

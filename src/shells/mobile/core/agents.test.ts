@@ -81,7 +81,7 @@ describe('mobile agents', () => {
     const t = setup()
     cleanup = t.stopResolver
     t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state() } })
-    expect(t.agents.agents('ws')).toMatchObject([{ panelId: 'p1', phase: 'running', attention: null, checkout: '/repo/.cate/worktrees/a' }])
+    expect(t.agents.agents('ws')).toMatchObject([{ panelId: 'p1', phase: 'running', attention: null, checkout: '/repo/.cate/worktrees/a', changedLines: null, hooks: null }])
 
     t.notifications.emit({ kind: 'agent.needsPermission', panelId: 'p1', title: 'Claude Code needs permission', body: 'Bash: npm test' })
     t.panels.emit({ kind: 'change', rev: 1, change: { p1: state({ status: 'waitingForInput' }) } })
@@ -97,6 +97,16 @@ describe('mobile agents', () => {
     t.panels.emit({ kind: 'change', rev: 2, change: { p1: state({ status: 'running' }) } })
     expect(t.agents.agents('ws')[0].attention).toBeNull()
     expect(t.withdrawn).toEqual(['rrrrrrrrrrrrrrrr.p1'])
+  })
+
+  it('carries what the agent status line shows: changed lines and a hooks issue', () => {
+    const t = setup()
+    cleanup = t.stopResolver
+    t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ changedLines: { additions: 42, deletions: 8 }, hooksMissing: true }) } })
+    expect(t.agents.agents('ws')[0]).toMatchObject({
+      changedLines: { additions: 42, deletions: 8 },
+      hooks: { issue: 'off', label: 'Cate integration off', text: 'Claude Code runs without Cate integration, so its status and connected panels do not reach Cate.' },
+    })
   })
 
   it('shows no banner while the app is in front, as notifyOnlyWhenUnfocused asks', async () => {
@@ -256,15 +266,19 @@ describe('mobile actions', () => {
   })
 })
 
-it('reads current server agent types for the iOS agent picker without a client availability cache', async () => {
+it('reads current agent types and repository availability for the new agent composer', async () => {
   let choices: AgentTypeInfo[] = [{ agentId: 'codex', displayName: 'Codex', ready: true }]
   const types = vi.fn(async () => choices)
-  const stop = setRuntimeResolver((id) => id === 'ios-availability' ? ({ agents: { types } }) as never : null)
+  const isRepo = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+  const stop = setRuntimeResolver((id) => id === 'ios-availability' ? ({ agents: { types }, vcs: { isRepo } }) as never : null)
   try {
     const handlers = createActionHandlers({} as never, {} as never)
-    expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toBe(choices)
+    expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toEqual({ choices, canCreateWorktree: true })
     choices = [{ ...choices[0], ready: false, setupReason: 'Sign in to this CLI in Agents settings.' }]
-    expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toBe(choices)
-    expect(types).toHaveBeenCalledTimes(2)
+    expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toEqual({ choices, canCreateWorktree: false })
+    isRepo.mockRejectedValueOnce(new Error('Workspace disconnected'))
+    expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toEqual({ choices, canCreateWorktree: false })
+    expect(types).toHaveBeenCalledTimes(3)
+    expect(isRepo).toHaveBeenLastCalledWith({})
   } finally { stop() }
 })

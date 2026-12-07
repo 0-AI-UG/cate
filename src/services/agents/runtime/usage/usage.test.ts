@@ -8,7 +8,7 @@ import { UsageAggregator } from './aggregation'
 import { limitsReport } from './limits'
 import { lookupRate, parseRateTable, priceUsage } from './pricing'
 import { decodeScanCache, encodeScanCache, type ScanCache } from './scanCache'
-import { readTranscript } from './transcripts'
+import { readTranscript } from '../transcripts'
 import { createAgentUsage } from './usage'
 
 const RATES = {

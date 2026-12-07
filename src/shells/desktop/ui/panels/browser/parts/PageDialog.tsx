@@ -3,7 +3,6 @@
 // agent (`cate browser dialog`).
 
 import { useEffect, useRef, useState } from 'react'
-import { Check, Globe, TextCursorInput, X } from 'lucide-react'
 import type { BrowserDialog } from '@services/browser/contract'
 import { BACKDROP, DIALOG_TOP, ListField, ListRow, MUTED_TEXT, ModalCard, useListNavigation } from '../../../kernel/interaction'
 
@@ -48,13 +47,12 @@ export function PageDialog({ dialog, origin, onAnswer }: PageDialogProps): JSX.E
         }}
       >
         <ModalCard
-          icon={<Globe size={16} />}
           title={short ? dialog.message : `${site} says`}
-          subtitle={`${site} asks`}
+          subtitle={short ? site : undefined}
+          wrapTitle
           showClose={false}
           bodyClassName="min-h-0 flex-1 overflow-auto px-1.5 pb-1.5 pt-0.5"
           hints={[...nav.hints, { keys: ['Esc'], label: 'Cancel' }]}
-          footer="Agents can answer too"
         >
           {!short && dialog.message && <p className={`m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words px-2.5 pb-2 text-[12px] leading-[1.45] ${MUTED_TEXT}`}>{dialog.message}</p>}
           <div ref={list} role="listbox" aria-label="Answers" tabIndex={-1} className="flex flex-col gap-px outline-none">
@@ -62,14 +60,13 @@ export function PageDialog({ dialog, origin, onAnswer }: PageDialogProps): JSX.E
               <ListField
                 ref={input}
                 {...nav.fieldProps}
-                icon={<TextCursorInput size={14} />}
                 aria-label="Answer"
                 value={text}
                 onChange={(event) => setText(event.target.value)}
               />
             )}
-            <ListRow icon={<Check size={14} />} label="OK" {...nav.rowProps(0)} />
-            {answers > 1 && <ListRow icon={<X size={14} />} label="Cancel" {...nav.rowProps(1)} />}
+            <ListRow label="OK" {...nav.rowProps(0)} />
+            {answers > 1 && <ListRow label="Cancel" {...nav.rowProps(1)} />}
           </div>
         </ModalCard>
       </div>

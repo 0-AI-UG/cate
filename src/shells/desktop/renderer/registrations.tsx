@@ -39,7 +39,7 @@ function GeneralPage() {
       </SettingRow>
       <SettingRow
         label="Privacy"
-        description="Cate collects anonymous usage data and crash reports to improve the app. No file paths, project names, or personal data."
+        description="Cate collects anonymous usage data and crash reports to improve the app. No file paths, workspace names, or personal data."
       >
         <button
           type="button"

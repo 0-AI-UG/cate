@@ -1,5 +1,5 @@
-// The agents of every connected workspace, live, for the agents home and the
-// session view: each panel's agent state (the `agents.panels` channel), what
+// The agents of every connected workspace, live, for Threads, panels and
+// chats: each panel's agent state (the `agents.panels` channel), what
 // it last asked for (the notification events every client consumes; the
 // core's gate decides which reach the app as banners), keep-awake and this
 // device's push registration.
@@ -11,7 +11,7 @@ import type { PowerState } from '@runtime/power/contract'
 import { pushCollapseId, type PushStatus } from '@runtime/push/contract'
 import { acquireAgentPanels, agentPanelTitle, onAgentsWorking } from '@services/agents/client'
 import { attachNotifications, createNotificationGate } from '@workspace/notifications/client'
-import { agentPhase, type AgentPanelStates, type AgentPhase } from '@services/agents/contract'
+import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText, agentPhase, type AgentPanelStates, type AgentPhase } from '@services/agents/contract'
 import type { MobileAgent, MobileBridge } from '../contract'
 import type { MobileClient } from './boot'
 
@@ -21,6 +21,7 @@ export interface PushDevice {
 }
 
 export interface MobileAgents {
+  /** The state of the workspace's agent panels. */
   agents(workspaceId: string): MobileAgent[]
   power(workspaceId: string): PowerState | null
   push(workspaceId: string): PushStatus | null
@@ -177,11 +178,10 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
         const panel = doc?.panels[state.panelId]
         if (!panel) return []
         const phase = agentPhase(state)
+        const hooks = agentHooksIssue(state)
         return [{
           panelId: state.panelId,
-          panelType: panel.type,
           title: agentPanelTitle(panel.title, state) || state.agentName || 'Agent',
-          agentId: state.agentId,
           agentName: state.agentName,
           logo: state.label ? state.agentId : null,
           phase,
@@ -189,6 +189,8 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
           attention: phase === 'attention' || phase === 'blocked' ? entry.attention.get(state.panelId) ?? null : null,
           since: entry.since.get(state.panelId)?.at ?? Date.now(),
           checkout: state.session?.cwd ?? (panel.worktreeId ? doc?.worktrees[panel.worktreeId]?.path ?? null : null),
+          changedLines: state.changedLines ?? null,
+          hooks: hooks && { issue: hooks, label: AGENT_HOOKS_LABELS[hooks], text: agentHooksIssueText(hooks, state.agentName ?? 'This agent') },
         }]
       })
     },

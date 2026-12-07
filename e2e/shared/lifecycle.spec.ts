@@ -107,7 +107,7 @@ for (const transport of TRANSPORTS) {
       await p.a.page.waitForTimeout(3_000)
       for (const c of [p.a, p.b]) {
         expect(await connectionState(c.page, c.workspaceId)).toBe('stopped')
-        await expect(c.page.locator('[data-connection-blocker]')).toContainText('Runtime stopped')
+        await expect(c.page.locator('[data-connection-blocker]')).toContainText('Workspace stopped')
         await expect(c.page.locator(`[data-workspace-id="${c.workspaceId}"] [data-connection-status]`)).toHaveAttribute('aria-label', /stopped/)
       }
       // The daemon itself is gone (runtime.json stays; readers check liveness).

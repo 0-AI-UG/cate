@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { WorkspaceEntry, WorkspaceList, WorkspaceListSnapshot } from '@client/workspaces'
 import { installClientApp, type ClientApp } from '../app'
+import { registerOverlay } from '../overlays'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { Sidebar } from './Sidebar'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
@@ -102,13 +103,13 @@ describe('Sidebar', () => {
     expect(useUIStore.getState().selectedWorkspaceId).toBeNull()
   })
 
-  it('shows threads above the project tree in one list', () => {
+  it('shows threads above the workspace list in one list', () => {
     act(() => root.render(<Sidebar />))
     expect(host.querySelector('[aria-label="Search"]')).not.toBeNull()
     expect(host.querySelector('[aria-label="Threads"] [aria-label="Workspaces"]')).not.toBeNull()
   })
 
-  it('filters the project tree by workspace name', () => {
+  it('filters the workspace list by workspace name', () => {
     act(() => root.render(<Sidebar />))
     const input = host.querySelector('[aria-label="Search"]') as HTMLInputElement
     const type = (text: string) => act(() => {
@@ -194,5 +195,24 @@ describe('Sidebar', () => {
   it('shows buttons only for registered overlay views', () => {
     act(() => root.render(<Sidebar />))
     expect(host.querySelector('[aria-label="Skills"]')).toBeNull()
+  })
+
+  it('opens Skills from the first sidebar footer button', () => {
+    const unregister = registerOverlay('skills', () => null)
+    const unregisterRepository = registerOverlay('pullRequests', () => null)
+    const unregisterUsage = registerOverlay('usage', () => null)
+    try {
+      act(() => root.render(<Sidebar />))
+      const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Skills"], [aria-label="Repository"], [aria-label="Usage"], [aria-label="Settings"]')
+      expect([...buttons].map((button) => button.ariaLabel)).toEqual(['Skills', 'Repository', 'Usage', 'Settings'])
+      act(() => buttons[0].click())
+      expect(useUIStore.getState().overlay).toEqual({ view: 'skills' })
+    } finally {
+      act(() => {
+        unregisterUsage()
+        unregisterRepository()
+        unregister()
+      })
+    }
   })
 })

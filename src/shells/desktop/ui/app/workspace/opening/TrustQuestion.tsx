@@ -18,18 +18,16 @@
 // that shells and agents run when started in it.
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
-import { DoorClosed, ShieldAlert as ShieldWarning, ShieldCheck } from 'lucide-react'
-import { ListRow, MUTED_TEXT, Modal, ModalCard, Spinner, useDialogHints, useListNavigation } from '../../../kernel/interaction'
+import { COMPACT_DIALOG_WIDTH, ListRow, MUTED_TEXT, Modal, ModalCard, useDialogHints, useListNavigation } from '../../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { trustStore as defaultStore, type TrustPrompt, type TrustStore } from '@client/workspaces'
 
 const TITLE = 'Do you trust this workspace?'
-const ICON = <ShieldWarning size={16} className="text-warning" />
 const DECLINE = 'Don\'t open'
 
 /** Which workspace asks, which matters at launch when the person didn't
  *  open anything themselves. */
-const where = (prompt: TrustPrompt): ReactNode => <span className="font-mono" title={prompt.label}>{prompt.label}</span>
+const where = (prompt: TrustPrompt): ReactNode => <span className="block whitespace-normal break-words font-mono">{prompt.label}</span>
 
 /** Workspaces whose question shows in their place, not as the modal. */
 const inPlace = new Map<string, number>()
@@ -68,8 +66,7 @@ export function WorkspaceTrustDialog({ store = defaultStore }: { store?: TrustSt
   return (
     <Modal
       onClose={() => answering.answer(false)}
-      width={420}
-      icon={ICON}
+      width={COMPACT_DIALOG_WIDTH}
       title={TITLE}
       subtitle={where(prompt)}
       showClose={false}
@@ -96,11 +93,13 @@ export function WorkspaceTrustCard({ workspaceId, store = defaultStore }: { work
     answering.answer(false)
   }
   return (
-    <ModalCard className="w-[420px] max-w-[92%]" icon={ICON} title={TITLE} subtitle={where(prompt)} showClose={false} escapeHint={DECLINE} bodyClassName="min-h-0 overflow-auto px-1.5 pb-1.5">
-      <div role="group" aria-label={TITLE} onKeyDown={onKeyDown}>
-        <TrustQuestion answering={answering} />
-      </div>
-    </ModalCard>
+    <div className="max-w-[92%]" style={{ width: COMPACT_DIALOG_WIDTH }}>
+      <ModalCard title={TITLE} subtitle={where(prompt)} showClose={false} escapeHint={DECLINE} bodyClassName="min-h-0 overflow-auto px-1.5 pb-1.5">
+        <div role="group" aria-label={TITLE} onKeyDown={onKeyDown}>
+          <TrustQuestion answering={answering} />
+        </div>
+      </ModalCard>
+    </div>
   )
 }
 
@@ -142,7 +141,7 @@ function TrustQuestion({ answering }: { answering: Answering }): JSX.Element {
   return (
     <>
       <p className={`m-0 px-2.5 pb-2 text-[12px] leading-[1.45] ${MUTED_TEXT}`}>
-        Trusting lets Cate run terminals, agents and git here and apply its <code className="font-mono">.cate/</code> skills, through which the workspace's files can run code on your machine.
+        Trust lets this workspace run code on its host.
       </p>
       {error && <p role="alert" className="m-0 px-2.5 pb-2 text-[12px] text-danger">{error}</p>}
       <div
@@ -155,15 +154,11 @@ function TrustQuestion({ answering }: { answering: Answering }): JSX.Element {
       >
         <ListRow
           {...nav.rowProps(0)}
-          icon={busyChoice === false ? <Spinner size={14} /> : <DoorClosed size={14} />}
           label={busyChoice === false ? 'Closing' : 'Don\'t open'}
-          detail="leaves it closed"
         />
         <ListRow
           {...nav.rowProps(1)}
-          icon={busyChoice === true ? <Spinner size={14} /> : <ShieldCheck size={14} />}
           label={busyChoice === true ? 'Opening' : 'Trust and open'}
-          detail="remembered for this workspace"
         />
       </div>
     </>

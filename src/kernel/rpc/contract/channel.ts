@@ -23,7 +23,7 @@ export function channel<S, C = Partial<S>, Op = never>(opts: { bytes?: ChannelBy
 /** Events on a channel's stream. `rev` increases by one per change; a
  *  snapshot restarts the count. */
 export type ChannelEvent<S, C> =
-  | { kind: 'snapshot'; rev: number; snapshot: S }
+  | { kind: 'snapshot'; rev: number; snapshot: S; subject?: string }
   | { kind: 'change'; rev: number; change: C }
 
 /** A stream declaration for a channel subscription taking params `P`. */
@@ -34,6 +34,9 @@ export function channelStream<P, S, C = Partial<S>>(opts: { bytes?: boolean } = 
 export interface ChannelState<S> {
   rev: number
   snapshot: S
+  /** What the snapshot is of, for a channel whose params can name different
+   *  things over time (a panel replaced under its id names its type). */
+  subject?: string
 }
 
 /**
@@ -45,9 +48,9 @@ export function reduceChannel<S, C>(
   event: ChannelEvent<S, C>,
   apply: (snapshot: S, change: C) => S,
 ): ChannelState<S> | null {
-  if (event.kind === 'snapshot') return { rev: event.rev, snapshot: event.snapshot }
+  if (event.kind === 'snapshot') return event.subject === undefined ? { rev: event.rev, snapshot: event.snapshot } : { rev: event.rev, snapshot: event.snapshot, subject: event.subject }
   if (!state || event.rev !== state.rev + 1) return null
-  return { rev: event.rev, snapshot: apply(state.snapshot, event.change) }
+  return { ...state, rev: event.rev, snapshot: apply(state.snapshot, event.change) }
 }
 
 export function applyShallowPatch<S extends object>(snapshot: S, patch: Partial<S>): S {

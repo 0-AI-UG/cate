@@ -36,9 +36,9 @@ export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, 
     },
     panels(_params, sink) {
       let rev = 0
-      let states = agents.panels.all()
+      let states = agents.shownPanels.all()
       sink.emit({ kind: 'snapshot', rev, snapshot: states })
-      return agents.panels.subscribe((change) => {
+      return agents.shownPanels.subscribe((change) => {
         states = applyAgentPanelStatesChange(states, change)
         sink.emit({ kind: 'change', rev: ++rev, change })
       })

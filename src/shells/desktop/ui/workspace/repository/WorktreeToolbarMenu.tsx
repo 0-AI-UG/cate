@@ -15,7 +15,7 @@ import { useRuntime } from '../../kernel/rpc'
 import { errorMessage } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
 import { FloatingLayer, Icon, MoreButton, Spinner, Tooltip, anchorScale, useDismissableLayer } from '../../kernel/interaction'
-import { isLiveWorktree, type JoinedWorktree, type PrStatusResult } from '@workspace/repository/contract'
+import { isLiveWorktree, worktreeColor, worktreePalette, type JoinedWorktree, type PrStatusResult } from '@workspace/repository/contract'
 import type { WorktreeLaunchType } from '@workspace/repository/client'
 import { AttachedFlyout, isTextEntry, useHoverIntent } from '../../kernel/interaction'
 import { useRepositoryUi } from './context'
@@ -24,7 +24,7 @@ import { useGitStatus } from './gitStatus'
 import { useWorktrees } from './worktrees'
 import { useParallelWork, runWorktreeContextMenu, type CardCallbacks } from './parallelWork'
 import { useWorktreeStatuses, humanStatus } from './worktreeStatuses'
-import { useTheme, worktreeColor, worktreePalette } from './colors'
+import { useTheme } from './colors'
 
 type PrStatus = PrStatusResult
 
@@ -138,6 +138,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
 }) => {
   const host = useRepositoryUi()
   const { workspaceId, root: rootPath } = host
+  const theme = useTheme()
   const runtime = useRuntime(workspaceId)
   const rootRef = useRef<HTMLDivElement>(null)
   const [creating, setCreating] = useState(false)
@@ -351,7 +352,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
                 >
                   <span
                     className="w-2 h-2 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: worktreeColor(wt.color) || 'var(--text-muted)' }}
+                    style={{ backgroundColor: worktreeColor(wt.color, theme) || 'var(--text-muted)' }}
                   />
                   <span className="flex-1 min-w-0 text-[12px] truncate">{wt.label || wt.branch}</span>
                   <button

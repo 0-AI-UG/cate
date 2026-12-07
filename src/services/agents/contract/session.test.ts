@@ -41,7 +41,14 @@ describe('agentPhase', () => {
   it('maps the runtime status to the one phase every view reads', () => {
     expect(agentPhase(undefined)).toBeNull()
     expect(agentPhase(base)).toBeNull()
-    expect(agentPhase({ ...base, present: true })).toBe('unknown')
+    // Just opened, before its first hook: ready, unless its hooks cannot report.
+    expect(agentPhase({ ...base, present: true })).toBe('attention')
+    expect(agentPhase({ ...base, present: true, hooksMissing: true })).toBe('unknown')
+    expect(agentPhase({ ...base, present: true, hooksNeedApproval: true })).toBe('unknown')
+    // Hooks that cannot report make any status unknown (a launch prompt's
+    // running included), so nothing shimmers or waits on a guess.
+    expect(agentPhase({ ...base, present: true, status: 'running', hooksMissing: true })).toBe('unknown')
+    expect(agentPhase({ ...base, present: true, status: 'waitingForInput', resumeObserved: true, hooksNeedApproval: true })).toBe('unknown')
     expect(agentPhase({ ...base, present: true, status: 'running' })).toBe('running')
     expect(agentPhase({ ...base, present: true, status: 'waitingForInput', canReceivePrompt: true })).toBe('attention')
     expect(agentPhase({ ...base, present: true, status: 'waitingForInput', resumeObserved: true })).toBe('attention')

@@ -69,7 +69,7 @@ it('shows nothing while the agent has nothing to show, and never names the agent
 
 it('warns while hooks are off and opens the agent settings on click', () => {
   emit({ ...agent, hooksMissing: true })
-  act(() => buttonWith('Hooks off')!.click())
+  act(() => buttonWith('Cate integration off')!.click())
   expect(openSettings).toHaveBeenCalledWith('agents')
 })
 

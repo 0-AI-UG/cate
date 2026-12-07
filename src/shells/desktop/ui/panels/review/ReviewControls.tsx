@@ -79,7 +79,7 @@ export function ReviewAgentButton({ label, disabled = false, busy, open, choices
             {choices === null || busy
               ? <span className="h-7 w-full flex items-center justify-center"><Spinner size={14} label={busy ? 'Starting agent' : 'Checking terminal CLIs'} /></span>
               : ready.length === 0
-                ? <span className="px-3 py-2 whitespace-nowrap text-[10px] text-muted">No agent CLI has hooks on</span>
+                ? <span className="px-3 py-2 whitespace-nowrap text-[10px] text-muted">No agent CLI has Cate integration on</span>
                 : undefined}
           </AgentFlyout>
         </div>

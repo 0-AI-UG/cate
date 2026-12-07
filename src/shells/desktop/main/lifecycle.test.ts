@@ -55,7 +55,7 @@ describe('quit controller', () => {
     quit.install()
     quitAttempt()
     await flush()
-    expect(showMessage).toHaveBeenCalledWith(expect.objectContaining({ message: 'Quitting stops cate. Stop it now?', buttons: ['Stop and Quit', 'Cancel'] }))
+    expect(showMessage).toHaveBeenCalledWith(expect.objectContaining({ message: 'Quitting stops cate', buttons: ['Stop and Quit', 'Cancel'] }))
     expect(leave).toHaveBeenCalledOnce()
     expect(app.quit).toHaveBeenCalledOnce()
   })

@@ -48,7 +48,7 @@ export { Sidebar, type SidebarProps, type SidebarOverlayButton } from './sidebar
 export { WorkspaceList } from './sidebar/WorkspaceList'
 export { WorkspaceRow, WorkspacePanelRow } from './sidebar/WorkspaceRow'
 export { workspacePanelTree, sortByWorktree, type WorkspacePanelTree, type WindowTree, type CanvasGroup } from './sidebar/panelTree'
-export { ConnectionNotice, WorkspaceProgress } from './sidebar/connectionStatus'
+export { ConnectionNotice, WorkspaceStatus } from './sidebar/connectionStatus'
 export { WelcomePage } from './chrome/WelcomePage'
 export { OverlayHeader, LeftSidebarReopen, useLeftChromeInset, useWindowControlsInset } from './chrome/chrome'
 export { UpdateButton } from './chrome/UpdateButton'

@@ -1,4 +1,4 @@
-// Reading JSONL transcripts for usage, whatever the agent: a file is streamed
+// Reading session JSONL transcripts: a file is streamed
 // a buffer at a time and fed to the agent's line parser. Transcripts are
 // append-only, so a parse records the byte offset it stopped at and the
 // parser's state there; a file that only grew resumes from that offset,
@@ -6,7 +6,6 @@
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { AgentUsageLineParser, AgentUsageRecord } from '../sessions/types'
 
 export interface TranscriptFile {
   path: string
@@ -24,17 +23,20 @@ export interface TranscriptPosition {
   state: unknown
 }
 
-export interface TranscriptRead {
+export interface TranscriptRead<Record> {
   /** Records of newline-terminated lines. */
-  records: AgentUsageRecord[]
+  records: Record[]
   /** Records of a last line the CLI has not finished: counted now, but read
    *  again by the next scan, so kept apart. */
-  tailRecords: AgentUsageRecord[]
+  tailRecords: Record[]
   position: TranscriptPosition
   resumed: boolean
 }
 
-export type CreateParser = (file: string, state?: unknown) => AgentUsageLineParser | null
+export type CreateParser<Record> = (file: string, state?: unknown) => {
+  line(text: string): Record[]
+  state(): unknown
+} | null
 
 export const GUARD_LENGTH = 64
 const NEWLINE = 0x0a
@@ -90,9 +92,9 @@ async function guardMatches(handle: fs.FileHandle, position: TranscriptPosition)
   }
 }
 
-/** The usage records of one transcript, or null when it could not be read
+/** The records of one transcript, or null when it could not be read
  *  (which must not be cached as an empty transcript). */
-export async function readTranscript(file: string, createParser: CreateParser, resumeFrom?: TranscriptPosition): Promise<TranscriptRead | null> {
+export async function readTranscript<Record>(file: string, createParser: CreateParser<Record>, resumeFrom?: TranscriptPosition): Promise<TranscriptRead<Record> | null> {
   let handle: fs.FileHandle
   try {
     handle = await fs.open(file, 'r')
@@ -100,7 +102,7 @@ export async function readTranscript(file: string, createParser: CreateParser, r
     return null
   }
   try {
-    let parser: AgentUsageLineParser | null = null
+    let parser: ReturnType<CreateParser<Record>> = null
     let start = 0
     if (resumeFrom && resumeFrom.offset > 0 && await guardMatches(handle, resumeFrom)) {
       parser = createParser(file, resumeFrom.state)
@@ -112,7 +114,7 @@ export async function readTranscript(file: string, createParser: CreateParser, r
     const toText = (buffer: Buffer): string =>
       (buffer.length > 0 && buffer[buffer.length - 1] === CARRIAGE_RETURN ? buffer.subarray(0, -1) : buffer).toString('utf8')
 
-    const records: AgentUsageRecord[] = []
+    const records: Record[] = []
     let offset = start
     let pending: Buffer[] = []
     for await (const chunk of handle.createReadStream({ start, autoClose: false }) as AsyncIterable<Buffer>) {
@@ -135,7 +137,7 @@ export async function readTranscript(file: string, createParser: CreateParser, r
     }
 
     const state = parser.state()
-    let tailRecords: AgentUsageRecord[] = []
+    let tailRecords: Record[] = []
     const tail = pending.length === 0 ? null : Buffer.concat(pending)
     // A copy of the parser reads the unfinished line, so `state` stays at `offset`.
     if (tail && tail.length > 0) tailRecords = createParser(file, state)?.line(toText(tail)) ?? []

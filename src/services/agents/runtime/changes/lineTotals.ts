@@ -12,14 +12,14 @@ export interface ChangedLineTotalsDeps {
   /** These panels' totals changed. */
   onChange(panelIds: readonly string[]): void
   log?: Logger
-  /** Edits come in bursts; a checkout is re-read once they settle. */
-  settleMs?: number
+  /** Batches edits without postponing a refresh as more arrive. */
+  refreshMs?: number
 }
 
 export interface ChangedLineTotals {
   /** The panel's total, or undefined while it changed nothing. */
   of(panelId: string): ChangedLines | undefined
-  /** Re-reads a checkout once its edits settle. */
+  /** Schedules a checkout refresh. */
   reload(checkout: string): void
   dispose(): void
 }
@@ -29,7 +29,7 @@ const same = (a: ChangedLines | undefined, b: ChangedLines | undefined): boolean
 
 export function createChangedLineTotals(deps: ChangedLineTotalsDeps): ChangedLineTotals {
   const byCheckout = new Map<string, Record<string, ChangedLines>>()
-  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  const refreshes = new Map<string, { timer: ReturnType<typeof setTimeout>; requested: boolean }>()
   let disposed = false
 
   const of = (panelId: string): ChangedLines | undefined => {
@@ -59,20 +59,33 @@ export function createChangedLineTotals(deps: ChangedLineTotalsDeps): ChangedLin
     if (changed.length > 0) deps.onChange(changed)
   }
 
+  const reload = (checkout: string): void => {
+    if (disposed) return
+    const pending = refreshes.get(checkout)
+    if (pending) {
+      pending.requested = true
+      return
+    }
+    const refresh = {
+      requested: false,
+      timer: setTimeout(() => {
+        refresh.requested = false
+        void read(checkout).finally(() => {
+          refreshes.delete(checkout)
+          if (refresh.requested) reload(checkout)
+        })
+      }, deps.refreshMs ?? 300),
+    }
+    refreshes.set(checkout, refresh)
+  }
+
   return {
     of,
-    reload(checkout) {
-      if (disposed) return
-      clearTimeout(timers.get(checkout))
-      timers.set(checkout, setTimeout(() => {
-        timers.delete(checkout)
-        void read(checkout)
-      }, deps.settleMs ?? 300))
-    },
+    reload,
     dispose() {
       disposed = true
-      for (const timer of timers.values()) clearTimeout(timer)
-      timers.clear()
+      for (const refresh of refreshes.values()) clearTimeout(refresh.timer)
+      refreshes.clear()
     },
   }
 }

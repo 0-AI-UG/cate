@@ -5,7 +5,7 @@
 
 export { useDragStore, type PendingDetach } from './store'
 export { useDragOp, beginDrag, commitDrop, proposeDrop, resetDragDispatch } from './useDragOp'
-export { useDragSourceVisibility, useTabSourceVisibility, selectDragSourceRole, selectDragSourceRoleForTab, type DragSourceRole } from './selectors'
+export { useTabSourceVisibility, selectGhostedNodes, selectDragSourceRoleForTab } from './selectors'
 export { DragOverlay, memberGhostRects } from './Overlay'
 export { EdgeDropIndicator } from './EdgeIndicator'
 export {

@@ -27,15 +27,15 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
     },
     showContextMenu,
     async confirmUnsavedChanges({ fileName, multiple, filePath }) {
-      const lost = "Your changes will be lost if you don't save them."
+      const lost = "Unsaved changes will be lost."
       const detail = multiple
         ? lost
         : filePath
           ? `${filePath}\n\n${lost}`
-          : `This file has not been saved yet. Save will prompt for a location.\n\n${lost}`
+          : `Save to choose a location.\n\n${lost}`
       const response = await ask({
         type: 'warning',
-        message: `Do you want to save the changes you made to ${fileName ?? (multiple ? 'these files' : 'this file')}?`,
+        message: `Save changes to ${fileName ?? (multiple ? 'these files' : 'this file')}?`,
         detail,
         buttons: ['Save', "Don't Save", 'Cancel'],
         defaultId: 0,
@@ -52,8 +52,8 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
         type: 'warning',
         message,
         detail: count > 1
-          ? 'The processes running in these terminals will be terminated.'
-          : 'The process running in this terminal will be terminated.',
+          ? 'This stops their running processes.'
+          : 'This stops the running process.',
         buttons: ['Close', 'Cancel'],
         defaultId: 1,
         cancelId: 1,
@@ -64,7 +64,7 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       const response = await ask({
         type: 'question',
         message: 'Open link',
-        detail: `${url}\n\nYou can change this later in Settings → Browser.`,
+        detail: url,
         buttons: ['In Cate', 'In System Browser', 'Cancel'],
         defaultId: 0,
         cancelId: 2,
@@ -77,7 +77,7 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
         const response = await ask({
           type: 'warning',
           message: 'Close this canvas?',
-          detail: panelCount > 0 ? `Closing it will also close its ${panels}.` : 'This canvas has no open panels.',
+          detail: panelCount > 0 ? `This also closes its ${panels}.` : undefined,
           buttons: ['Close', 'Cancel'],
           defaultId: 0,
           cancelId: 1,
@@ -87,7 +87,7 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       const response = await ask({
         type: 'warning',
         message: 'Close this canvas?',
-        detail: `This canvas contains ${panels}. What would you like to do with them?`,
+        detail: `This canvas has ${panels}.`,
         buttons: ['Move to Another Canvas', 'Delete All Panels', 'Cancel'],
         defaultId: 0,
         cancelId: 2,
@@ -99,7 +99,6 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       const response = await ask({
         type: 'question',
         message: `Copy ${plural(count, 'item', 'items')} into "${destName}"?`,
-        detail: 'The originals stay where they are.',
         buttons: ['Copy', 'Cancel'],
         defaultId: 0,
         cancelId: 1,

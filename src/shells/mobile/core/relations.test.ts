@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { panelConnectionCurve } from '@workspace/canvas/contract'
 import { createDocument, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
-import { relationsOf } from './relations'
+import { relationFieldsOf, relationsOf } from './relations'
+import { registerPanelDefinitions } from '@client/host'
+import { PANEL_DEFINITIONS } from '@panels/definitions'
 
 const record = (id: string): PanelRecord => ({ id, type: 'terminal', title: id, fields: {} })
 const stack = (id: string, panels: string[]) => ({ kind: 'stack' as const, id, panels })
@@ -39,5 +41,14 @@ describe('relations as the app shows them', () => {
 
   it('has no curve when its panels share no canvas', () => {
     expect(relationsOf(docWith(false))[0].curve).toBeNull()
+  })
+})
+
+describe('a panel\'s part in relations', () => {
+  it('names its context mode and lists its connected panels while relations are on', () => {
+    registerPanelDefinitions(PANEL_DEFINITIONS)
+    const doc = docWith(false)
+    expect(relationFieldsOf(doc, doc.panels.a, true)).toEqual({ relatable: true, execution: true, contextMode: 'auto', contextModeLabel: 'Auto', connected: ['b'] })
+    expect(relationFieldsOf(doc, doc.panels.a, false).connected).toEqual([])
   })
 })

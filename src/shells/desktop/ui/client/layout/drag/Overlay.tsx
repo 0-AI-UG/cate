@@ -9,7 +9,7 @@ import { documentStoreFor } from '@client/document'
 import { useDragStore } from './store'
 import type { DragSource, DropTarget } from './types'
 import { canvasSurfaceAt, getDropZoneEntries } from './registry'
-import { ghostScreenRect } from './geometry'
+import { ghostScreenRect, groupMemberOffsets } from './geometry'
 
 export function DragOverlay() {
   const isDragging = useDragStore((s) => s.isDragging)
@@ -91,17 +91,14 @@ export function memberGhostRects(
   anchorRect: { left: number; top: number; width: number; height: number },
   renderZoom: number,
 ): { key: string; left: number; top: number; width: number; height: number }[] {
-  if (source.origin.kind !== 'canvas-node') return []
-  const { members, startOrigin } = source.origin
-  if (!members?.length || !startOrigin) return []
   const out: { key: string; left: number; top: number; width: number; height: number }[] = []
-  for (const m of members) {
-    const node = nodes[m.nodeId]
+  for (const { nodeId, offset } of groupMemberOffsets(source)) {
+    const node = nodes[nodeId]
     if (!node) continue
     out.push({
-      key: m.nodeId,
-      left: anchorRect.left + (m.startOrigin.x - startOrigin.x) * renderZoom,
-      top: anchorRect.top + (m.startOrigin.y - startOrigin.y) * renderZoom,
+      key: nodeId,
+      left: anchorRect.left + offset.x * renderZoom,
+      top: anchorRect.top + offset.y * renderZoom,
       width: node.rect.size.width * renderZoom,
       height: node.rect.size.height * renderZoom,
     })

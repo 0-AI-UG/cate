@@ -25,6 +25,7 @@ export {
   attachSessions,
   acquireSession,
   sessionOwner,
+  sessionSnapshot,
   subscribeSessions,
   type ConnectionLookup,
 } from './sessions'

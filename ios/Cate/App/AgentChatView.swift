@@ -10,8 +10,10 @@
 // away; a prompt the agent did not take shows as failed, as it may still be
 // in its terminal's input, and holds the queue until a turn starts or it is
 // taken back. A permission or question is answered in the panel it runs in
-// (the live terminal), one tap away in the toolbar.
-// Review opens the workspace's review panel filtered to this agent's panel.
+// (the live terminal): the chat shows what the agent asks and opens it.
+// The header names the workspace and worktree. The changed-line counts open
+// the agent's filtered review, and Terminal opens its panel. The composer
+// shows the agent's connections and context settings.
 // The runtime pushes the conversation as it changes (AgentConversation);
 // while the agent works the send button stops its turn.
 
@@ -67,18 +69,18 @@ struct AgentChatView: View {
         let agent = panelId.flatMap { id in workspace?.agents.first { $0.panelId == id } }
         let panel = panelId.flatMap { id in workspace?.panels?.first { $0.id == id } }
         let title: String = agent?.title ?? panel?.title ?? (panelId == nil ? "New Agent" : "Agent")
-        // While its turn runs here, the agent works: its state from the
-        // agent list may end the turn before the reply showed.
-        let subtitle: String = agent.map { agent in
-            let state = agent.needsYou || conversation?.turn == nil ? AgentState.label(agent) : "Working"
-            return "\(agent.where) · \(state)"
-        } ?? workspace?.name ?? ""
+        let worktree = panel?.worktreeId.flatMap { id in workspace?.worktrees.first { $0.id == id }?.label }
+        let subtitle = [workspace?.name, worktree].compactMap(\.self).joined(separator: " · ")
+        // The panel's agent state may end the turn before the reply arrives.
+        let working = agent.map { !$0.needsYou && ($0.working || conversation?.turn != nil) } ?? false
         let connected = workspace?.connection.usable == true
         content(workspace, agent, panel)
             .navigationTitle(title)
-            .navigationSubtitle(subtitle)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbar(agent, panel) }
+            .toolbar {
+                ToolbarItem(placement: .principal) { ChatTitle(title: title, subtitle: subtitle, working: working) }
+                toolbar(agent, panel)
+            }
             .navigationDestination(item: $reviewing) { PanelView(route: $0) }
             .alert(item: $failure) { Alert(title: Text($0.message)) }
             .task { _ = await core.connected(workspaceId) }
@@ -86,7 +88,10 @@ struct AgentChatView: View {
             .onChange(of: options.selected) { _, agentId in if let agentId { remembered = agentId } }
             .task(id: panelId) { await follow(panelId) }
             .task(id: startedAt) { await expireStart() }
-            .onChange(of: panelId, initial: true) { _, id in watch(id) }
+            // Again on each appearance: back from another tab or screen,
+            // the chat on screen is watched once more.
+            .onAppear { watch(panelId) }
+            .onChange(of: panelId) { _, id in watch(id) }
             .onDisappear { unwatch() }
             // A link in a reply opens where the core says, never by itself.
             .environment(\.openURL, OpenURLAction { url in
@@ -150,7 +155,9 @@ struct AgentChatView: View {
             if isNew { NewChatPrompt(workspaceName: workspace?.name, input: input) }
         }
         // An inset, not a bar: it rises with the keyboard.
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer(workspace, agent) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            composer(workspace, agent, panel)
+        }
         .onChange(of: conversation?.turn == nil) { _, ended in if ended { interrupting = false } }
     }
 
@@ -197,7 +204,7 @@ struct AgentChatView: View {
     }
 
     @ViewBuilder
-    private func composer(_ workspace: Workspace?, _ agent: Agent?) -> some View {
+    private func composer(_ workspace: Workspace?, _ agent: Agent?, _ panel: Panel?) -> some View {
         @Bindable var input = input
         let connected = workspace?.connection.usable == true
         if panelId == nil {
@@ -209,7 +216,7 @@ struct AgentChatView: View {
                 workspaceId: workspaceId,
                 attachments: attachments,
                 options: options,
-                worktree: $worktree,
+                worktree: options.canCreateWorktree ? $worktree : nil,
                 send: start,
                 typing: $typing
             )
@@ -224,6 +231,8 @@ struct AgentChatView: View {
                 workspaceId: workspaceId,
                 searchRoot: agent?.checkout,
                 attachments: attachments,
+                panel: panel,
+                hooks: agent?.hooks,
                 send: reply,
                 stop: stop,
                 typing: $typing
@@ -242,7 +251,14 @@ struct AgentChatView: View {
     private func toolbar(_ agent: Agent?, _ panel: Panel?) -> some ToolbarContent {
         if let panelId, agent != nil || panel != nil {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Review", systemImage: "arrow.left.arrow.right") { review() }
+                let additions = agent?.changedLines?.additions ?? 0
+                let deletions = agent?.changedLines?.deletions ?? 0
+                Button(action: review) {
+                    Text("+\(additions) −\(deletions)")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                }
+                .accessibilityLabel("Review changes")
+                .accessibilityValue("\(additions) lines added, \(deletions) lines removed")
             }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) {
@@ -261,6 +277,7 @@ struct AgentChatView: View {
         let prompt = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let paths = attachments.paths
         guard !prompt.isEmpty || !paths.isEmpty else { return }
+        let newWorktree = options.canCreateWorktree && worktree
         starting = prompt.isEmpty ? ComposerAttachments.onlyPrompt : prompt
         input.text = ""
         attachments.clear()
@@ -272,7 +289,7 @@ struct AgentChatView: View {
                 "prompt": prompt,
                 "attachments": paths,
                 "agentId": agentId,
-                "worktree": worktree,
+                "worktree": newWorktree,
             ]
             if let placement { params["placement"] = placement.params }
             let result = (try? await core.call("agents.start", params, as: StartedAgent.self))
@@ -368,6 +385,7 @@ private struct ConversationList: View {
     @Environment(\.navigate) private var navigate
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.palette) private var palette
     @State private var following = true
     @State private var earlierFrom: String?
     @State private var unseen = false
@@ -452,7 +470,7 @@ private struct ConversationList: View {
                 }
                 if let startFailure {
                     Label(startFailure, systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.red)
+                        .font(.callout).foregroundStyle(.theme(\.textSecondary))
                 }
                 if let attention {
                     AttentionCard(agent: attention) {
@@ -467,9 +485,10 @@ private struct ConversationList: View {
 
     private func row<Content: View>(_ id: String, revision: AnyHashable, @ViewBuilder content: () -> Content) -> ChatCollectionRow {
         ChatCollectionRow(id: id,
-                          revision: RowRevision(value: revision, dynamicType: dynamicType, colorScheme: colorScheme),
+                          revision: RowRevision(value: revision, dynamicType: dynamicType, colorScheme: colorScheme, palette: palette),
                           content: AnyView(content().environment(core).environment(\.openURL, openURL)
-                            .environment(\.dynamicTypeSize, dynamicType).environment(\.colorScheme, colorScheme)))
+                            .environment(\.dynamicTypeSize, dynamicType).environment(\.colorScheme, colorScheme)
+                            .environment(\.palette, palette).tint(palette.accent)))
     }
 
     private var positionProbe: (([String: CGRect]) -> Void)? {
@@ -489,10 +508,19 @@ private struct ConversationList: View {
         let steps: [AgentStep]
     }
 
+    /// What a row draws with: a change redraws it. The palette counts in
+    /// equality only.
     private struct RowRevision: Hashable {
         let value: AnyHashable
         let dynamicType: DynamicTypeSize
         let colorScheme: ColorScheme
+        let palette: Palette
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(value)
+            hasher.combine(dynamicType)
+            hasher.combine(colorScheme)
+        }
     }
 
     private func loadEarlier() {
@@ -549,7 +577,7 @@ private struct NewChatPrompt: View {
                 Text("What should we work on?")
                     .font(.title2.weight(.semibold))
                 if let workspaceName {
-                    Text(workspaceName).foregroundStyle(.secondary)
+                    Text(workspaceName).foregroundStyle(.theme(\.textSecondary))
                 }
             }
             .frame(maxWidth: .infinity)
@@ -573,23 +601,49 @@ private struct NewChatPrompt: View {
     }
 }
 
-/// What a blocked agent asks, and where to answer it.
+/// The chat's title, shimmering while the agent works, over the workspace
+/// and the worktree it works in.
+private struct ChatTitle: View {
+    let title: String
+    let subtitle: String
+    let working: Bool
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text(title)
+                .font(.headline)
+                .shimmering(working)
+                .foregroundStyle(.theme(\.textPrimary))
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.theme(\.textSecondary))
+            }
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(working ? "Agent running" : "")
+    }
+}
+
+/// What a blocked agent asks, and where to answer it: its terminal.
 private struct AttentionCard: View {
+    @Environment(\.palette) private var palette
     let agent: Agent
     let open: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(agent.attention ?? "\(agent.name) is waiting for you.", systemImage: "hand.raised.fill")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.orange)
-            Button("Answer in the Terminal", systemImage: "terminal", action: open)
-            .buttonStyle(.glassProminent)
-            .tint(.orange)
+            Label(agent.attention ?? "\(agent.name) is waiting for you.", systemImage: "hand.raised")
+                .font(.callout)
+                .foregroundStyle(palette.textPrimary)
+            Button("Open terminal", systemImage: "terminal", action: open)
+                .buttonStyle(.glassProminent)
         }
-        .padding()
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.08), in: .rect(cornerRadius: 20))
+        .background(palette.surface, in: .rect(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.borderStrong, lineWidth: 0.5) }
     }
 }
 
@@ -631,7 +685,7 @@ private struct QueuedBubble: View {
                 Button("Edit", action: unqueue).buttonStyle(.borderless)
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.theme(\.textSecondary))
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -651,10 +705,10 @@ private struct FailedBubble: View {
             UserBubble(text: prompt.text).opacity(0.55)
             Group {
                 Label(prompt.message ?? "The agent did not take it.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.theme(\.textPrimary))
                     .multilineTextAlignment(.trailing)
                 Text("If you edit or dismiss it, clear it from the terminal too.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.theme(\.textSecondary))
                     .multilineTextAlignment(.trailing)
                 HStack(spacing: 12) {
                     Button("Edit", action: edit)
@@ -677,12 +731,23 @@ private struct UserBubble: View {
             Text(markdown)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(.fill.secondary, in: .rect(cornerRadius: 20))
+                .foregroundStyle(.theme(\.textPrimary))
+                .background(.theme(\.raised), in: .rect(cornerRadius: 20))
         }
     }
 
     private var markdown: AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
+    }
+}
+
+extension CoreHost {
+    /// Shows the agent's changes in a review panel filtered to its panel;
+    /// the route to that review, or nil.
+    func reviewAgent(_ workspaceId: String, panelId: String) async -> PanelRoute? {
+        let params: [String: Any] = ["workspaceId": workspaceId, "panelId": panelId]
+        guard let reviewId = try? await call("agents.review", params, as: String?.self) else { return nil }
+        return PanelRoute(workspaceId: workspaceId, panelId: reviewId)
     }
 }

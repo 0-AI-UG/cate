@@ -71,7 +71,7 @@ export interface SettingsWindowProps {
 
 export function SettingsWindow({ workspaceId: activeId, section, onClose }: SettingsWindowProps): JSX.Element {
   const snapshot = useWorkspaceSnapshot()
-  // The project whose settings show: the active one unless picked in the nav.
+  // The workspace whose settings show: the active one unless picked in the nav.
   const [picked, setPicked] = useState<string | null>(null)
   useEffect(() => setPicked(null), [activeId])
   const openEntries = snapshot.entries.filter((entry) => snapshot.open.includes(entry.id))
@@ -206,7 +206,7 @@ export function SettingsWindow({ workspaceId: activeId, section, onClose }: Sett
                 <DropdownSelect
                   quiet
                   matchTriggerWidth
-                  label="Project"
+                  label="Workspace"
                   tooltip={scopeDescription(shown)}
                   value={workspaceId}
                   onChange={setPicked}

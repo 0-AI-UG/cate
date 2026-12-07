@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -14,8 +14,10 @@ export function cleanHookEnv(): Record<string, string> {
     && !/^(CATE_HOOK_|CATE_TERMINAL_ID$|CLAUDE|ANTHROPIC|CODEX|GROK_)/.test(key))) as Record<string, string>
 }
 
-export async function configureHookCli(agentId: AgentId, directory: string, cwd: string, env: Record<string, string>, provider: Awaited<ReturnType<typeof createHookMockProvider>>, initialPrompt = HOOK_SMOKE_PROMPT): Promise<{ args: string[] }> {
+/** `initialPrompt` null: the CLI opens its interactive session without one. */
+export async function configureHookCli(agentId: AgentId, directory: string, cwd: string, env: Record<string, string>, provider: Awaited<ReturnType<typeof createHookMockProvider>>, initialPrompt: string | null = HOOK_SMOKE_PROMPT): Promise<{ args: string[] }> {
   const mockUrl = provider.url
+  const prompt = initialPrompt === null ? [] : [initialPrompt]
   switch (agentId) {
     case 'claude-code': {
       env.CLAUDE_CONFIG_DIR = path.join(directory, 'claude')
@@ -28,7 +30,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
         hasCompletedOnboarding: true, theme: 'dark',
         projects: { [cwd]: { hasTrustDialogAccepted: true } },
       }))
-      return { args: ['--model', 'haiku', '--setting-sources', 'project,local', initialPrompt] }
+      return { args: ['--model', 'haiku', '--setting-sources', 'project,local', ...prompt] }
     }
     case 'codex': {
       env.CODEX_HOME = path.join(directory, 'codex')
@@ -55,7 +57,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
         `base_url = ${JSON.stringify(`${mockUrl}/v1`)}`, 'env_key = "OPENROUTER_API_KEY"', 'wire_api = "responses"',
         `[projects.${JSON.stringify(cwd)}]`, 'trust_level = "trusted"', trust, '',
       ].join('\n'))
-      return { args: [initialPrompt] }
+      return { args: prompt }
     }
     case 'cursor':
       env.HOME = path.join(directory, 'cursor-home')
@@ -65,7 +67,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       env.CURSOR_DATA_DIR = path.join(directory, 'cursor-data')
       env.CURSOR_API_KEY = 'cate-fake-key'
       env.AGENT_CLI_CREDENTIAL_STORE = 'memory'
-      return { args: ['--trust', '--endpoint', mockUrl, '--model', 'auto', initialPrompt] }
+      return { args: ['--trust', '--endpoint', mockUrl, '--model', 'auto', ...prompt] }
     case 'grok': {
       env.GROK_FOLDER_TRUST = '0'
       env.GROK_HOME = path.join(directory, 'grok')
@@ -75,15 +77,18 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
         '[models]', 'default = "cate-mock"', '[model.cate-mock]', 'model = "cate-mock"',
         `base_url = ${JSON.stringify(`${mockUrl}/v1`)}`, 'api_key = "cate-fake-key"', 'api_backend = "chat_completions"',
       ].join('\n'))
-      return { args: ['--no-subagents', '--disable-web-search', '--model', 'cate-mock', initialPrompt] }
+      return { args: ['--no-subagents', '--disable-web-search', '--model', 'cate-mock', ...prompt] }
     }
     case 'kiro': {
       env.HOME = path.join(directory, 'kiro-home')
       await mkdir(path.join(env.HOME, '.local/bin'), { recursive: true })
-      // The macOS app delegates to a sibling executable; Linux ships one binary.
+      // Some macOS versions delegate to a separate chat binary under HOME.
       if (process.platform === 'darwin') {
-        const chatBin = await realpath(execFileSync('which', ['kiro-cli-chat'], { encoding: 'utf8' }).trim())
-        await symlink(chatBin, path.join(env.HOME, '.local/bin/kiro-cli-chat'))
+        const chat = spawnSync('which', ['kiro-cli-chat'], { encoding: 'utf8' })
+        if (chat.status === 0) {
+          const chatBin = await realpath(chat.stdout.trim())
+          await symlink(chatBin, path.join(env.HOME, '.local/bin/kiro-cli-chat'))
+        }
       }
       // Keep the override and native default identical: older V3 builds can
       // create KIRO_HOME/sessions but still write transcripts under HOME/.kiro.
@@ -98,7 +103,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       const root = path.join(env.KIRO_HOME, 'workspace-roots', createHash('sha256').update(cwd).digest('hex').slice(0, 16))
       await mkdir(root, { recursive: true })
       await writeFile(path.join(root, 'permissions.yaml'), 'rules: []\nworkspaceTrusted: true\n')
-      return { args: ['chat', '--v3', initialPrompt] }
+      return { args: ['chat', '--v3', ...prompt] }
     }
     case 'pi': {
       env.PI_CODING_AGENT_DIR = path.join(directory, 'pi')
@@ -109,7 +114,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
         baseUrl: `${mockUrl}/v1`, api: 'openai-completions', apiKey: 'cate-fake-key', authHeader: true,
         models: [{ id: 'cate-mock', input: ['text', 'image'] }],
       } } }))
-      return { args: ['--provider', 'fixture', '--model', 'cate-mock', '--tools', 'read,bash,edit,write', initialPrompt] }
+      return { args: ['--provider', 'fixture', '--model', 'cate-mock', '--tools', 'read,bash,edit,write', ...prompt] }
     }
     case 'opencode': {
       env.OPENCODE_DISABLE_AUTOUPDATE = '1'
@@ -132,7 +137,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       await writeFile(path.join(cwd, 'opencode.json'), JSON.stringify({
         provider: { cate: { npm: '@ai-sdk/openai-compatible', name: 'Cate mock', options: { baseURL: `${mockUrl}/v1`, apiKey: 'cate-fake-key' }, models: { 'cate-mock': { name: 'Cate mock' } } } },
       }))
-      return { args: ['--model', 'cate/cate-mock', '--prompt', initialPrompt] }
+      return { args: ['--model', 'cate/cate-mock', ...prompt.flatMap((text) => ['--prompt', text])] }
     }
   }
 }

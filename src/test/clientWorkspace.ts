@@ -152,8 +152,9 @@ export interface FakeSessions {
   connections: ConnectionLookup
   /** Open references per panel. */
   refs(panelId: string): number
-  /** Publishes a snapshot to every view of the panel. */
-  publish(panelId: string, snapshot: unknown): void
+  /** Publishes a snapshot of a `subject` session (the panel type) to every
+   *  view of the panel. */
+  publish(panelId: string, snapshot: unknown, subject: string): void
   sent: { panelId: string; op: unknown }[]
 }
 
@@ -191,9 +192,9 @@ export function fakeSessions(): FakeSessions {
   return {
     connections,
     refs: (panelId) => state.get(panelId)?.refs ?? 0,
-    publish(panelId, snapshot) {
+    publish(panelId, snapshot, subject) {
       const e = entry(panelId)
-      e.snapshot = { rev: (e.snapshot?.rev ?? 0) + 1, snapshot }
+      e.snapshot = { rev: (e.snapshot?.rev ?? 0) + 1, snapshot, subject }
       for (const listener of [...e.listeners]) listener()
     },
     sent,

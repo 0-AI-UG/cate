@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import { MENU_ROW } from './Menu'
-import { Modal } from './Modal'
+import { COMPACT_DIALOG_WIDTH, Modal } from './Modal'
 import { useListNavigation } from '../listNavigation'
 
 export interface MessageRequest {
@@ -50,7 +50,7 @@ function Message({ pending: { request }, done }: { pending: Pending; done(index:
     <Modal
       title={request.message}
       wrapTitle
-      width={380}
+      width={COMPACT_DIALOG_WIDTH}
       dismissable={false}
       closeOnEscape
       escapeLabel={buttons[cancel] ?? 'Close'}

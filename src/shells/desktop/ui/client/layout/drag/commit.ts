@@ -12,6 +12,7 @@ import {
 import type { Point, Rect, Size } from '@workspace/canvas/contract'
 import { canLiveOnCanvas } from '@client/host'
 import type { DragPanel, DragSource, DropTarget } from './types'
+import { groupMemberOffsets } from './geometry'
 
 export interface DropContext {
   newId(): string
@@ -33,16 +34,11 @@ export function dropChanges(
       const node = canvas?.nodes[target.nodeId]
       if (!node) return null
       const rects = [{ nodeId: node.id, rect: { origin: target.origin, size: node.rect.size } }]
-      // A group moves every member by the anchor's (snapped) delta.
-      if (source.origin.kind === 'canvas-node' && source.origin.members?.length) {
-        const start = source.origin.startOrigin ?? target.origin
-        const dx = target.origin.x - start.x
-        const dy = target.origin.y - start.y
-        for (const member of source.origin.members) {
-          const other = canvas.nodes[member.nodeId]
-          if (!other) continue
-          rects.push({ nodeId: other.id, rect: { origin: { x: member.startOrigin.x + dx, y: member.startOrigin.y + dy }, size: other.rect.size } })
-        }
+      // A group moves every member with the anchor's (snapped) origin.
+      for (const { nodeId, offset } of groupMemberOffsets(source)) {
+        const other = canvas.nodes[nodeId]
+        if (!other) continue
+        rects.push({ nodeId, rect: { origin: { x: target.origin.x + offset.x, y: target.origin.y + offset.y }, size: other.rect.size } })
       }
       return [{ kind: 'setNodeRects', canvasId: canvas.id, rects }]
     }

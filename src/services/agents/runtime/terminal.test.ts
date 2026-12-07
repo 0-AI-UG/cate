@@ -7,12 +7,13 @@ import { createTerminalService, type ActivityScan, type EnvContributor, type Lau
 import { createLogger } from '@kernel/log/contract'
 import type { PanelRecord, PanelRelation } from '@workspace/document/contract'
 import { TERMINAL_RESTORE_LAUNCH } from '@services/terminal/contract'
-import { AGENT_DEFS, AGENT_LAUNCH, ATTACHMENTS_ONLY_PROMPT, agentLaunchCommand, type AgentConversation, type AgentId, type AgentStep } from '../contract'
+import { AGENT_DEFS, AGENT_LAUNCH, ATTACHMENTS_ONLY_PROMPT, agentLaunchCommand, agentPhase, type AgentConversation, type AgentId, type AgentStep } from '../contract'
 import { createAgentsCore, type AgentsCore } from './core'
 import type { AgentsDocument } from './promptContext'
 import type { RelationContextMode } from '@workspace/relations/contract'
 import { AGENT_SESSION_STORES } from './sessions'
 import { createTerminalAgents, type AgentTerminalService, type TerminalAgents } from './terminal'
+import { AGENT_WAIT_SETTLE_MS } from './settle'
 import type { NotificationEvent } from '@workspace/notifications/contract'
 
 
@@ -177,6 +178,69 @@ describe('terminal agents', () => {
     expect(agents.panels.state('term')?.status).toBe('running')
   })
 
+  it('a just opened agent is ready before its first hook, unless its hooks need approval', async () => {
+    vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+    const trust = vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('trusted')
+    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    procTree.nameByPid.set(1, 'codex')
+    terminal.scan('pty-1', 'term', 'codex')
+    expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('attention')
+    // Showing ready does not open prompt delivery: only a hook proves it.
+    expect(agents.panels.state('term')?.canReceivePrompt).toBe(false)
+
+    trust.mockResolvedValue('approval-required')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16_000)
+    try {
+      terminal.scan('pty-1', 'term', 'codex')
+      await vi.waitFor(() => expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('unknown'))
+    } finally { clock.mockRestore() }
+  })
+
+  it('an agent launched with a prompt works from launch, before its first hook', async () => {
+    const launch = { kind: AGENT_LAUNCH.start, params: { agentId: 'opencode', prompt: 'Fix it' } }
+    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root, launch })
+    procTree.nameByPid.set(1, 'opencode')
+    terminal.scan('pty-1', 'term', 'opencode')
+    expect(agents.panels.state('term')).toMatchObject({ status: 'running', canReceivePrompt: false })
+    expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('running')
+  })
+
+  it('a permission notification waits the settle time, and an answer at the terminal withdraws it', async () => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.scan('pty-1', 'term', 'claude')
+    await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
+    const ask = { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Run rm -rf build', session_id: 'sess-1', cwd: root }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await post(env, 'claude-code', ask)
+      expect(agents.panels.state('term')?.status).toBe('waitingForInput')
+      terminal.service.write('pty-1', '\r')
+      await vi.advanceTimersByTimeAsync(AGENT_WAIT_SETTLE_MS * 2)
+      expect(notifications).toEqual([])
+
+      await post(env, 'claude-code', ask)
+      await vi.advanceTimersByTimeAsync(AGENT_WAIT_SETTLE_MS)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(notifications).toEqual([{ kind: 'agent.needsPermission', panelId: 'term', title: 'Claude Code needs permission', body: 'Run rm -rf build' }])
+  })
+
+  it('an agent that exits within the settle time sends no notification', async () => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.scan('pty-1', 'term', 'claude')
+    await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await post(env, 'claude-code', { hook_event_name: 'Stop', session_id: 'sess-1', cwd: root })
+      terminal.exit('pty-1', 0)
+      await vi.advanceTimersByTimeAsync(AGENT_WAIT_SETTLE_MS * 2)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(notifications).toEqual([])
+  })
+
   it('rechecks silent agents after hook trust changes without inventing lifecycle state', async () => {
     vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
     const trust = vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('approval-required')
@@ -268,9 +332,34 @@ describe('terminal agents', () => {
     })
     expect(agents.busy()).toEqual(['term'])
 
-    await post(env, 'claude-code', { hook_event_name: 'Stop', session_id: 'sess-1', cwd: root })
-    expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await post(env, 'claude-code', { hook_event_name: 'Stop', session_id: 'sess-1', cwd: root })
+      expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+      // The notification waits until the wait has lasted (settle.ts).
+      expect(notifications).toEqual([])
+      await vi.advanceTimersByTimeAsync(AGENT_WAIT_SETTLE_MS)
+    } finally {
+      vi.useRealTimers()
+    }
     expect(notifications).toEqual([{ kind: 'agent.needsInput', panelId: 'term', title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.' }])
+  })
+
+  it('sends no notification for a wait that the next turn ends within the settle time', async () => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.scan('pty-1', 'term', 'claude')
+    await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await post(env, 'claude-code', { hook_event_name: 'Stop', session_id: 'sess-1', cwd: root })
+      await vi.advanceTimersByTimeAsync(AGENT_WAIT_SETTLE_MS / 2)
+      await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
+      await vi.advanceTimersByTimeAsync(AGENT_WAIT_SETTLE_MS * 2)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(agents.panels.state('term')).toMatchObject({ status: 'running' })
+    expect(notifications).toEqual([])
   })
 
   it('a hook post that registers the agent pid makes it present before any scan', async () => {
@@ -675,41 +764,67 @@ describe('terminal agents', () => {
   })
 })
 
-/** Each CLI's completed tool calls as its hooks post them: a file edit and a
- *  shell command, in the spelling the real CLI uses (the tools of the live
- *  lifecycle fixture, `live/hookLifecycle.itest.ts`). */
-const TOOL_POSTS: Record<AgentId, { edit: (file: string) => Record<string, unknown>; shell: (command: string) => Record<string, unknown> }> = {
+/** Native hook payloads for a turn start, file edit, and shell completion. */
+const TOOL_POSTS: Record<AgentId, {
+  start: Record<string, unknown>
+  edit: (file: string) => Record<string, unknown>
+  shell: (command: string) => Record<string, unknown>
+}> = {
   'claude-code': {
-    edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'Write', tool_input: { file_path: file, content: 'after\n' }, tool_response: { type: 'create' } }),
+    start: { hook_event_name: 'UserPromptSubmit', session_id: 's' },
+    edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'Edit', tool_input: { file_path: file, old_string: 'before', new_string: 'after' }, tool_response: {} }),
     shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'b', tool_name: 'Bash', tool_input: { command, description: 'Run it' }, tool_response: { stdout: '', stderr: '' } }),
   },
   codex: {
-    edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'e', tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n*** Add File: ${file}\n+after\n*** End Patch` }, tool_response: 'Success.' }),
+    start: { hook_event_name: 'UserPromptSubmit', session_id: 's', turn_id: 't' },
+    edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'e', tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-before\n+after\n*** End Patch` }, tool_response: 'Success.' }),
     shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'b', tool_name: 'Bash', tool_input: { command }, tool_response: '' }),
   },
   cursor: {
-    edit: (file) => ({ hook_event_name: 'afterFileEdit', conversation_id: 's', file_path: file, edits: [{ old_string: '', new_string: 'after\n' }] }),
+    start: { hook_event_name: 'beforeSubmitPrompt', conversation_id: 's' },
+    edit: (file) => ({ hook_event_name: 'afterFileEdit', conversation_id: 's', file_path: file, edits: [{ old_string: 'before', new_string: 'after' }] }),
     shell: (command) => ({ hook_event_name: 'postToolUse', conversation_id: 's', tool_use_id: 'b', tool_name: 'Shell', tool_input: { command }, tool_output: '{"exitCode":0}' }),
   },
   grok: {
-    edit: (file) => ({ hookEventName: 'post_tool_use', sessionId: 's', toolUseId: 'e', toolName: 'write', toolInput: { file_path: file, content: 'after\n' }, toolResponse: {} }),
+    start: { hookEventName: 'user_prompt_submit', sessionId: 's' },
+    edit: (file) => ({ hookEventName: 'post_tool_use', sessionId: 's', toolUseId: 'e', toolName: 'search_replace', toolInput: { file_path: file, old_string: 'before', new_string: 'after' }, toolResponse: {} }),
     shell: (command) => ({ hookEventName: 'post_tool_use', sessionId: 's', toolUseId: 'b', toolName: 'run_terminal_command', toolInput: { command, description: 'Run it' }, toolResponse: {} }),
   },
   kiro: {
-    edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'fs_write', tool_input: { path: file, text: 'after\n' }, tool_response: {} }),
+    start: { hook_event_name: 'UserPromptSubmit', session_id: 's' },
+    edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'str_replace', tool_input: { path: file, oldStr: 'before', newStr: 'after' }, tool_response: {} }),
     shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'b', tool_name: 'execute_bash', tool_input: { command }, tool_response: {} }),
   },
   pi: {
-    edit: (file) => ({ type: 'tool_execution_end', sessionId: 's', toolCallId: 'e', toolName: 'write', input: { path: file, content: 'after\n' }, result: {} }),
+    start: { type: 'before_agent_start', sessionId: 's' },
+    edit: (file) => ({ type: 'tool_execution_end', sessionId: 's', toolCallId: 'e', toolName: 'edit', input: { path: file, oldText: 'before', newText: 'after' }, result: {} }),
     shell: (command) => ({ type: 'tool_execution_end', sessionId: 's', toolCallId: 'b', toolName: 'bash', input: { command }, result: {} }),
   },
   opencode: {
-    edit: (file) => ({ type: 'message.part.updated', sessionID: 's', part: { type: 'tool', tool: 'write', callID: 'e', state: { status: 'completed', input: { filePath: file, content: 'after\n' }, metadata: {} } } }),
+    start: { type: 'session.status', sessionID: 's', status: { type: 'busy' } },
+    edit: (file) => ({ type: 'message.part.updated', sessionID: 's', part: { type: 'tool', tool: 'edit', callID: 'e', state: { status: 'completed', input: { filePath: file, oldString: 'before', newString: 'after' }, metadata: {} } } }),
     shell: (command) => ({ type: 'message.part.updated', sessionID: 's', part: { type: 'tool', tool: 'bash', callID: 'b', state: { status: 'completed', input: { command, description: 'Run it' }, metadata: {} } } }),
   },
 }
 
 describe('terminal agents steps', () => {
+  it.each(Object.keys(AGENT_DEFS) as AgentId[])('%s publishes changed lines while the turn is still running', async (agentId) => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    const processName = AGENT_DEFS[agentId].command
+    procTree.nameByPid.set(1, processName)
+    terminal.scan('pty-1', 'term', processName)
+    const onChange = vi.fn()
+    const stop = agents.panels.subscribe(onChange)
+    try {
+      await post(env, agentId, { ...TOOL_POSTS[agentId].start, cwd: root })
+      expect(agents.panels.state('term')?.status).toBe('running')
+      await post(env, agentId, TOOL_POSTS[agentId].edit(path.join(fs.realpathSync.native(root), 'target.txt')))
+      await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith({
+        term: expect.objectContaining({ status: 'running', changedLines: { additions: 1, deletions: 1 } }),
+      }))
+    } finally { stop() }
+  })
+
   it.each(Object.keys(TOOL_POSTS) as AgentId[])('%s: a completed edit and command are steps of the panel, named the same way', async (agentId) => {
     const steps: Array<[string, AgentStep]> = []
     agentTerminals.onStep((panelId, step) => steps.push([panelId, step]))

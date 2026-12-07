@@ -7,16 +7,16 @@ import { documentStoreFor } from '@client/document'
 import { panelDefinition } from '@panels/definitions'
 import { panelConnectionCurve } from '@workspace/canvas/contract'
 import { dockPanels, type CanvasNode, type PanelRecord, type PanelRelation, type WorkspaceDocument } from '@workspace/document/contract'
-import { relationContextMode, type RelationRole } from '@workspace/relations/contract'
-import { addRelation, removeRelation, setRelationContextMode } from '@workspace/relations/client'
-import type { MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
+import { CONTEXT_MODE_LABELS, connectedPanelIds, relationContextMode, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
+import { addRelation, disconnectPanels, removeRelation, setRelationContextMode } from '@workspace/relations/client'
+import type { MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
 import type { MobileWorkspaceSettings } from './workspaceSettings'
 
 type Handlers<M extends keyof MobileCoreMethods> = {
   [K in M]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
 }
 
-type RelationMethod = 'relations.connect' | 'relations.remove' | 'relations.setContextMode'
+type RelationMethod = 'relations.connect' | 'relations.remove' | 'relations.disconnect' | 'relations.setContextMode'
 
 export interface MobileRelations {
   /** The workspace setting `panelRelationsEnabled`; on until it is known. */
@@ -24,15 +24,24 @@ export interface MobileRelations {
   subscribe(listener: () => void): () => void
 }
 
+/** Every context mode with its name, in menu order. */
+export const CONTEXT_MODES: MobileContextMode[] = (Object.keys(CONTEXT_MODE_LABELS) as RelationContextMode[])
+  .map((mode) => ({ mode, label: CONTEXT_MODE_LABELS[mode] }))
+
 const roleOf = (type: string): RelationRole | undefined => panelDefinition(type)?.relation
 
-/** What the app shows of a panel's part in relations. */
-export function relationFieldsOf(record: PanelRecord): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode'> {
+/** What the app shows of a panel's part in relations; `enabled`: the
+ *  workspace's relations are on. */
+export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, enabled: boolean): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected'> {
   const role = roleOf(record.type)
+  const execution = role?.execution === true
+  const contextMode = relationContextMode(record.fields)
   return {
     relatable: role !== undefined,
-    execution: role?.execution === true,
-    contextMode: relationContextMode(record.fields),
+    execution,
+    contextMode,
+    contextModeLabel: CONTEXT_MODE_LABELS[contextMode],
+    connected: enabled && execution ? connectedPanelIds(record.id, Object.values(doc.relations)).filter((id) => doc.panels[id]) : [],
   }
 }
 
@@ -79,6 +88,12 @@ export function createRelationHandlers(): Handlers<RelationMethod> {
     async 'relations.remove'({ workspaceId, relationId }) {
       const doc = store(workspaceId)
       return !!doc && removeRelation(doc, relationId)
+    },
+    async 'relations.disconnect'({ workspaceId, panelId, otherId }) {
+      const doc = store(workspaceId)
+      if (!doc) return false
+      disconnectPanels(doc, panelId, otherId)
+      return true
     },
     async 'relations.setContextMode'({ workspaceId, panelId, mode }) {
       const doc = store(workspaceId)

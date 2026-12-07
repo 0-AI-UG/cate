@@ -1,5 +1,6 @@
 // The box at the bottom of an agent chat, like a chat app's: the text, and
-// for a new agent its options in the box itself. `+` holds where it works
+// for a new agent its options in the box itself. An existing agent's box
+// shows its connected panels and context controls. `+` holds where it works
 // (a new worktree keeps it off the branch you are on) and attaches photos
 // and files: each is stored on the runtime's machine and its path goes with
 // the prompt, which every agent CLI reads the same way. `@` names a file of
@@ -12,15 +13,22 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The agent CLIs a workspace can run a new agent with, and the pick.
+/// The workspace's start options and picked agent.
 @MainActor
 @Observable
 final class AgentChoiceOptions {
-    private(set) var choices: [AgentChoice]?
+    private struct StartOptions: Decodable {
+        let choices: [AgentChoice]
+        let canCreateWorktree: Bool
+    }
+
+    private var startOptions: StartOptions?
     /// The picked agent id.
     var selected: String?
 
-    var loaded: Bool { choices != nil }
+    var choices: [AgentChoice]? { startOptions?.choices }
+    var loaded: Bool { startOptions != nil }
+    var canCreateWorktree: Bool { startOptions?.canCreateWorktree == true }
 
     /// The picked agent when it can start now.
     var ready: AgentChoice? {
@@ -33,7 +41,9 @@ final class AgentChoiceOptions {
     }
 
     func load(_ core: CoreHost, workspaceId: String, remembered: String) async {
-        choices = (try? await core.call("agents.choices", ["workspaceId": workspaceId], as: [AgentChoice].self)) ?? []
+        let options = try? await core.call("agents.choices", ["workspaceId": workspaceId], as: StartOptions.self)
+        guard !Task.isCancelled else { return }
+        startOptions = options ?? StartOptions(choices: [], canCreateWorktree: false)
         guard ready == nil else { return }
         let ready = choices?.filter(\.ready) ?? []
         selected = ready.first { $0.agentId == remembered }?.agentId ?? ready.first?.agentId
@@ -140,6 +150,8 @@ struct AgentComposer: View {
     /// A new agent's options; nil in a running agent's chat.
     var options: AgentChoiceOptions?
     var worktree: Binding<Bool>?
+    var panel: Panel?
+    var hooks: AgentHooks?
     let send: () -> Void
     /// Stops the agent's work; nil when nothing runs that can be stopped.
     var stop: (() -> Void)?
@@ -163,11 +175,15 @@ struct AgentComposer: View {
                 AttachmentStrip(attachments: attachments)
             }
             TextField(placeholder, text: $text, axis: .vertical)
+                .foregroundStyle(.theme(\.textPrimary))
                 .lineLimit(1...8)
                 .focused(typing)
                 .padding(.horizontal, 4)
             HStack(spacing: 10) {
                 plusMenu
+                if let panel, !panel.connected.isEmpty || hooks != nil {
+                    AgentStatusLine(workspaceId: workspaceId, panel: panel, hooks: hooks)
+                }
                 if let worktree, worktree.wrappedValue {
                     Button { worktree.wrappedValue = false } label: {
                         Label("Worktree", systemImage: "arrow.triangle.branch")
@@ -252,7 +268,7 @@ struct AgentComposer: View {
                 .frame(width: 30, height: 30)
                 .contentShape(.rect)
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(.theme(\.textPrimary))
         .accessibilityLabel("Options")
     }
 
@@ -310,13 +326,13 @@ private struct MentionList: View {
                 Button { pick(match) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: match.isDirectory ? "folder" : "doc")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.theme(\.textMuted))
                             .frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(match.name).lineLimit(1)
+                            Text(match.name).lineLimit(1).foregroundStyle(.theme(\.textPrimary))
                             Text(match.relativePath)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.theme(\.textSecondary))
                                 .lineLimit(1)
                                 .truncationMode(.head)
                         }
@@ -346,7 +362,7 @@ private struct AttachmentStrip: View {
                         Button { attachments.remove(item.id) } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, .black.opacity(0.6))
+                                .foregroundStyle(.theme(\.textPrimary), .theme(\.elevated))
                         }
                         .buttonStyle(.plain)
                         .offset(x: 6, y: -6)
@@ -375,11 +391,11 @@ private struct AttachmentStrip: View {
                     .frame(maxWidth: 160, minHeight: 56)
             }
         }
-        .background(.fill.tertiary)
+        .background(.theme(\.raised))
         .clipShape(.rect(cornerRadius: 12))
         .overlay {
             if item.failure != nil {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.theme(\.textPrimary))
             } else if item.path == nil {
                 ProgressView()
             }
@@ -442,7 +458,7 @@ private struct AgentPicker: View {
             .font(.subheadline.weight(.medium))
             .lineLimit(1)
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(.theme(\.textPrimary))
         .disabled(!options.loaded)
     }
 
@@ -489,20 +505,21 @@ extension View {
 private struct Shimmer: ViewModifier {
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.palette) private var palette
 
     private static let period: TimeInterval = 1.5
 
     func body(content: Content) -> some View {
         if active {
             content
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.textSecondary)
                 .overlay {
                     if !reduceMotion {
                         TimelineView(.animation) { timeline in
                             let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
                             GeometryReader { geometry in
                                 let band = max(geometry.size.width * 0.5, 40)
-                                LinearGradient(colors: [.clear, .primary, .clear], startPoint: .leading, endPoint: .trailing)
+                                LinearGradient(colors: [.clear, palette.textPrimary, .clear], startPoint: .leading, endPoint: .trailing)
                                     .frame(width: band)
                                     .offset(x: -band + (geometry.size.width + band) * phase)
                             }

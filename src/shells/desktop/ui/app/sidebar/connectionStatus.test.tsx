@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { ConnectionState, WorkspaceConnection } from '@client/connections'
-import type { WorkspaceEntry } from '@client/workspaces'
-import { WorkspaceProgress, unavailableReason } from './connectionStatus'
+import { WorkspaceStatus } from './connectionStatus'
 
 vi.mock('../navigation', () => ({ selectWorkspace: vi.fn(async () => {}), openLocalFolder: vi.fn(async () => {}) }))
 
@@ -23,7 +22,7 @@ function fakeConnection(state: ConnectionState) {
 
 const render = (connection: ReturnType<typeof fakeConnection> | undefined) => {
   act(() => root.render(
-    <WorkspaceProgress connection={connection as unknown as WorkspaceConnection} />,
+    <WorkspaceStatus connection={connection as unknown as WorkspaceConnection} />,
   ))
   return host.querySelector<HTMLElement>('[data-connection-status]')
 }
@@ -39,9 +38,10 @@ afterEach(() => {
   host.remove()
 })
 
-describe('WorkspaceProgress', () => {
-  it('shows nothing while connected', () => {
+describe('WorkspaceStatus', () => {
+  it('shows nothing while connected or without a connection', () => {
     expect(render(fakeConnection({ kind: 'connected' }))).toBeNull()
+    expect(render(undefined)).toBeNull()
   })
 
   it('is a spinner while connecting or reconnecting, never a dot', () => {
@@ -51,23 +51,10 @@ describe('WorkspaceProgress', () => {
     expect(host.querySelector('.rounded-full')).toBeNull()
   })
 
-  it('shows nothing once the workspace is not available (its reason is in its row)', () => {
-    expect(render(fakeConnection({ kind: 'offline', lastSeen: null, retrying: true }))).toBeNull()
-  })
-})
-
-describe('unavailableReason', () => {
-  const local = { kind: 'local', id: 'local:/p', root: '/p', name: 'p', lastOpenedAt: null } as unknown as WorkspaceEntry
-  const paired = { kind: 'paired', id: 'paired:r', runtimeId: 'r', name: 'r' } as unknown as WorkspaceEntry
-
-  it('says whether a local workspace without a connection runs', () => {
-    expect(unavailableReason(local, undefined, false)).toBe('Stopped')
-    expect(unavailableReason(local, undefined, true)).toBe('Running, not open')
-    expect(unavailableReason(paired, undefined, false)).toBe('Not connected')
-  })
-
-  it('uses the status title of a connection', () => {
-    const connection = fakeConnection({ kind: 'offline', lastSeen: null, retrying: true, error: 'ECONNREFUSED' }) as unknown as WorkspaceConnection
-    expect(unavailableReason(paired, connection, false)).toBe('Not reachable')
+  it('is a warning triangle named by the status title, without its message', () => {
+    const el = render(fakeConnection({ kind: 'offline', lastSeen: null, retrying: true, error: 'ECONNREFUSED' }))
+    expect(el?.getAttribute('aria-label')).toBe('Not reachable')
+    expect(el?.querySelector('svg')).not.toBeNull()
+    expect(el?.textContent).toBe('')
   })
 })

@@ -1,14 +1,14 @@
-// A workspace's connection as the sidebar shows it: a spinner while a
-// workspace in use connects or reconnects, and a word or two on why a listed
-// one is not available (`workspacePlacement`). Whatever the trouble, it is
-// explained and resolved in that workspace (its ConnectionBlocker), never in
-// the sidebar or a dialog over the app (7.10).
+// A workspace's connection as the sidebar shows it: a spinner while it
+// connects or reconnects, a warning triangle while something needs the
+// person. Whatever the trouble, it is explained and resolved in that
+// workspace (its ConnectionBlocker), never in the sidebar or a dialog over
+// the app (7.10).
 
-import { useSyncExternalStore } from 'react'
+import { AlertTriangle } from 'lucide-react'
 import { useConnectionState } from '../../client/connections'
-import { Spinner } from '../../kernel/interaction'
+import { Spinner, Tooltip } from '../../kernel/interaction'
 import { connectionStatus, folderName, type ConnectionRemedy, type ConnectionState, type ConnectionStatus, type WorkspaceConnection } from '@client/connections'
-import { isReconnecting, stopOverlapping, type WorkspaceEntry } from '@client/workspaces'
+import { isReconnecting, stopOverlapping } from '@client/workspaces'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { tryClientApp } from '../app'
 import { runWindowAction } from '../actions/run'
@@ -16,8 +16,6 @@ import { closeWorkspace, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { useRequiredRuntimeUpdate } from '../workspace/RuntimeMismatch'
 import { confirmStop } from '../workspace/stopWorkspace'
-
-const noop = () => () => {}
 
 /** The connection's state in words; null when connected or there is no
  *  connection. */
@@ -75,46 +73,32 @@ export function connectionActions(connection: WorkspaceConnection | undefined, s
   return status.remedies.map((remedy) => remedyAction(connection, state, remedy)).filter((a): a is ConnectionAction => a !== null)
 }
 
-/** A workspace in use that is not connected yet: connecting, or reconnecting
- *  after a drop (within `RECONNECT_GRACE_MS`). A spinner, nothing otherwise;
- *  what is wrong is the workspace's own card (ConnectionBlocker). */
-export function WorkspaceProgress({ connection }: { connection: WorkspaceConnection | undefined }): JSX.Element | null {
+/** The workspace's connection in its sidebar row: a spinner while it
+ *  connects or reconnects after a drop (within `RECONNECT_GRACE_MS`), a
+ *  warning triangle while something needs the person (its status title on
+ *  hover), nothing otherwise. A listed workspace not opened here has no
+ *  connection and shows nothing. What is wrong and what to do about it is the
+ *  workspace's own card (ConnectionBlocker), once selected. */
+export function WorkspaceStatus({ connection }: { connection: WorkspaceConnection | undefined }): JSX.Element | null {
   const state = useConnectionState(connection)
-  const update = useRequiredRuntimeUpdate(connection)
-  if (connection && state.kind === 'connected' && update) {
-    const title = statusOf(connection, state)?.title ?? 'Update needed'
-    return <span className="max-w-32 shrink-0 truncate text-[11px] text-muted" data-connection-status="update" aria-label={title}>{title}</span>
-  }
-  if (!connection || (state.kind !== 'connecting' && !isReconnecting(state))) return null
-  const label = state.kind === 'connecting' ? 'Connecting' : 'Reconnecting'
-  return (
-    <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-muted" data-connection-status={state.kind}>
-      <Spinner size={12} label={label} />
-    </span>
-  )
-}
-
-/** Why a listed workspace is not available, in a word or two: the title of
- *  its status (`connectionStatus`), or, without a connection here, whether it
- *  runs. The message and the remedies are the workspace's card, once opened. */
-export function unavailableReason(entry: WorkspaceEntry, connection: WorkspaceConnection | undefined, running: boolean): string {
-  if (!connection) {
-    if (entry.kind !== 'local') return 'Not connected'
-    return running ? 'Running, not open' : 'Stopped'
-  }
-  return statusOf(connection, connection.state)?.title ?? 'Not connected'
-}
-
-export function UnavailableReason({ entry, connection }: { entry: WorkspaceEntry; connection: WorkspaceConnection | undefined }): JSX.Element {
-  useConnectionState(connection)
   useRequiredRuntimeUpdate(connection)
-  const background = tryClientApp()?.background
-  const running = useSyncExternalStore(background?.subscribe ?? noop, () => entry.kind === 'local' && !!background?.isRunning(entry.root))
-  const reason = unavailableReason(entry, connection, running)
+  if (!connection) return null
+  if (state.kind === 'connecting' || isReconnecting(state)) {
+    const label = state.kind === 'connecting' ? 'Connecting' : 'Reconnecting'
+    return (
+      <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-muted" data-connection-status={state.kind}>
+        <Spinner size={12} label={label} />
+      </span>
+    )
+  }
+  const title = statusOf(connection, state)?.title
+  if (!title) return null
   return (
-    <span className="max-w-32 shrink-0 truncate text-[11px] text-muted" data-connection-status={connection?.state.kind ?? 'none'} aria-label={reason}>
-      {reason}
-    </span>
+    <Tooltip label={title}>
+      <span role="img" className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-muted" data-connection-status={state.kind} aria-label={title}>
+        <AlertTriangle size={13} />
+      </span>
+    </Tooltip>
   )
 }
 

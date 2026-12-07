@@ -50,7 +50,7 @@ export async function openPullRequest(
 }
 
 export function pullRequestNotOpenMessage(pr: Pick<PullRequestItem, 'repository'>): string {
-  return `Open your local ${pr.repository} project in Cate first, then try again. Its origin remote must point to this GitHub repository.`
+  return `Open your local ${pr.repository} workspace in Cate first, then try again. Its origin remote must point to this GitHub repository.`
 }
 
 const isMissing = (err: unknown) =>

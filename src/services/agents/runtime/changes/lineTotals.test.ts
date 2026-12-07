@@ -21,12 +21,12 @@ describe('changedLinesByPanel', () => {
 describe('createChangedLineTotals', () => {
   afterEach(() => { vi.useRealTimers() })
 
-  it('re-reads a checkout once its edits settle and reports the panels whose totals moved', async () => {
+  it('batches edits and reports the panels whose totals moved', async () => {
     vi.useFakeTimers()
     let records = [record('a', ['p1'], [[3, 1]])]
     const read = vi.fn(async () => records)
     const onChange = vi.fn()
-    const totals = createChangedLineTotals({ read, onChange, settleMs: 100 })
+    const totals = createChangedLineTotals({ read, onChange, refreshMs: 100 })
 
     totals.reload('/repo')
     totals.reload('/repo')
@@ -53,12 +53,56 @@ describe('createChangedLineTotals', () => {
     const read = vi.fn()
       .mockResolvedValueOnce([record('a', ['p1'], [[1, 0]])])
       .mockRejectedValueOnce(new Error('git failed'))
-    const totals = createChangedLineTotals({ read, onChange: () => {}, settleMs: 0 })
+    const totals = createChangedLineTotals({ read, onChange: () => {}, refreshMs: 0 })
     totals.reload('/repo')
     await vi.advanceTimersByTimeAsync(0)
     totals.reload('/repo')
     await vi.advanceTimersByTimeAsync(0)
     expect(totals.of('p1')).toEqual({ additions: 1, deletions: 0 })
+    totals.dispose()
+  })
+
+  it('publishes while edits keep arriving within the refresh interval', async () => {
+    vi.useFakeTimers()
+    const records: AgentChangeRecord[] = []
+    const read = vi.fn(async () => records)
+    const totals = createChangedLineTotals({ read, onChange: () => {}, refreshMs: 100 })
+
+    for (let edit = 1; edit <= 4; edit++) {
+      records.push(record(String(edit), ['p1'], [[1, 0]]))
+      totals.reload('/repo')
+      await vi.advanceTimersByTimeAsync(60)
+      if (edit === 2) expect(totals.of('p1')).toEqual({ additions: 2, deletions: 0 })
+    }
+
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(totals.of('p1')).toEqual({ additions: 4, deletions: 0 })
+    totals.dispose()
+  })
+
+  it('queues one refresh for edits received during a slow read', async () => {
+    vi.useFakeTimers()
+    let finish!: (records: AgentChangeRecord[]) => void
+    const first = record('a', ['p1'], [[1, 0]])
+    const second = record('b', ['p2'], [[2, 0]])
+    const read = vi.fn()
+      .mockImplementationOnce(() => new Promise<AgentChangeRecord[]>((resolve) => { finish = resolve }))
+      .mockResolvedValue([first, second])
+    const totals = createChangedLineTotals({ read, onChange: () => {}, refreshMs: 100 })
+
+    totals.reload('/repo')
+    await vi.advanceTimersByTimeAsync(100)
+    totals.reload('/repo')
+    totals.reload('/repo')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(read).toHaveBeenCalledTimes(1)
+
+    finish([first])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(totals.of('p1')).toEqual({ additions: 1, deletions: 0 })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(totals.of('p2')).toEqual({ additions: 2, deletions: 0 })
     totals.dispose()
   })
 })

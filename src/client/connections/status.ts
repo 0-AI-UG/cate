@@ -81,7 +81,7 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
         return { title: 'Runtime builds don’t match', message: 'Cate couldn’t install the runtime needed to open this workspace. Restart Cate with a matching runtime, then try again.', details: state.error, remedies: unreachable }
       }
       if ((state.error?.length ?? 0) > 240) {
-        return { title: 'Couldn’t open workspace', message: 'Cate couldn’t connect to the workspace. Try again, or check the technical details for the cause.', details: state.error, remedies: unreachable }
+        return { title: 'Couldn’t open workspace', message: 'See technical details for the cause.', details: state.error, remedies: unreachable }
       }
       const reason = readableError(state.error)
       if (state.lastSeen) {
@@ -104,8 +104,8 @@ export function connectionStatus(state: ConnectionState, context: StatusContext)
       if (state.overlaps) {
         const other = folderName(state.overlaps.root)
         return state.overlaps.inside
-          ? { title: `${other} is still running`, message: `This folder is inside ${other}, and workspaces can't overlap. It opens by itself once ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'openOverlapping', 'close'] }
-          : { title: `${other} is still running`, message: `This folder contains ${other}, and workspaces can't overlap. It opens by itself once ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'close'] }
+          ? { title: `${other} is still running`, message: `This folder is inside ${other}. It opens when ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'openOverlapping', 'close'] }
+          : { title: `${other} is still running`, message: `This folder contains ${other}. It opens when ${other} stops.`, details: state.message, remedies: ['stopOverlapping', 'close'] }
       }
       if (state.unpaired) {
         return { title: 'Not paired', message: 'Pair again with a new code.', remedies: ['pair', 'close'] }

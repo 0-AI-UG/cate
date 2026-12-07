@@ -34,6 +34,7 @@ import { processFiles } from '../sessions/processFiles'
 import { createAgentChangesStore, type AgentChangeTerminal, type StoredAgentChange, type StoredChangesSnapshot } from '../changes/store'
 import { AGENT_SESSION_STORES, createAgentTitleTracker } from '../sessions'
 import type { AgentSessionStores } from '../sessions/types'
+import type { ConversationLog } from '../sessions/conversationLog'
 import { APPROVAL_CONFIG_READERS, type ApprovalConfigReader } from './approvalConfig'
 import { HOOK_TRUST_READERS, type HookTrustReader } from './hookTrust'
 import {
@@ -71,6 +72,7 @@ export interface AgentHooks {
   registerChangeTerminal(terminalId: string, terminal: AgentChangeTerminal): void
   unregisterChangeTerminal(terminalId: string): void
   listChanges(cwd: string): Promise<StoredAgentChange[]>
+  listChangesForTotals(cwd: string): Promise<StoredAgentChange[]>
   readChanges(cwd: string, knownRevision?: string): Promise<StoredChangesSnapshot>
   /** Resolve context at the actual injection boundary, after lifecycle events.
    *  A static value is useful for callers without a delivery policy. */
@@ -119,7 +121,7 @@ export interface AgentHooks {
    *  Supplies no lifecycle state and never scans for a recent session. */
   identifyProcessSession(agentId: AgentId, pid: number): Promise<AgentSessionLocator | null>
   /** Read the CLI's visible conversation from its own store on this host. */
-  readConversation(session: AgentSessionLocator): Promise<AgentConversationMessage[] | null>
+  readConversation(session: AgentSessionLocator, conversationLog?: ConversationLog): Promise<AgentConversationMessage[] | null>
   /** Changes whenever the session's conversation may have (its store files'
    *  times and sizes); null when its store cannot tell. */
   conversationStamp(session: AgentSessionLocator): Promise<string | null>
@@ -766,6 +768,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     registerChangeTerminal: (terminalId, terminal) => changes.registerTerminal(terminalId, terminal),
     unregisterChangeTerminal: (terminalId) => changes.unregisterTerminal(terminalId),
     listChanges: (cwd) => changes.list(cwd),
+    listChangesForTotals: (cwd) => changes.listForTotals(cwd),
     onChanges: (listener) => changes.onChange(listener),
     cachedChanges: (cwd) => changes.cached(cwd),
     readChanges: (cwd, knownRevision) => changes.readChanges(cwd, knownRevision),
@@ -858,11 +861,11 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       return identify ? identify(await processFiles(pid), homeDir).catch(() => null) : null
     },
 
-    async readConversation(session) {
+    async readConversation(session, conversationLog) {
       const store = sessionStores[session.agentId]
       if (!store) return null
       try {
-        return await store.conversation({ session, homeDir })
+        return await store.conversation({ session, homeDir, conversationLog })
       } catch {
         return null
       }

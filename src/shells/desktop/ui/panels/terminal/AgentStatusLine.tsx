@@ -13,10 +13,10 @@ import { AlertTriangle, FileText, GitCompareArrows, Waypoints } from 'lucide-rea
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'
-import type { RelationContextMode } from '@workspace/relations/contract'
-import { agentHooksIssue } from '@services/agents/contract'
+import { CONTEXT_MODE_LABELS, type RelationContextMode } from '@workspace/relations/contract'
+import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText } from '@services/agents/contract'
 import { Spinner, Tooltip, useDismissableLayer } from '../../kernel/interaction'
-import { CONTEXT_MODE_LABELS, usePanelConnections, type PanelConnectionsState } from '../../workspace/relations'
+import { usePanelConnections, type PanelConnectionsState } from '../../workspace/relations'
 import { agentChangesOpener, useAgentPanelState } from '../../services/agents'
 import { PanelTitle, usePanelTitles } from '../../client/host'
 
@@ -31,11 +31,10 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
 
   const name = agent?.agentName ?? 'This agent'
   const issue = agentHooksIssue(agent)
-  const hooks = issue === 'off'
-    ? { label: 'Hooks off', title: `${name} runs without Cate hooks, so its status and connected panels do not reach Cate. Click to fix.` }
-    : issue === 'needsApproval'
-      ? { label: 'Hooks need approval', title: `${name} has not approved Cate's hooks yet. Approve them in the agent, or click for settings.` }
-      : null
+  const hooks = issue && {
+    label: AGENT_HOOKS_LABELS[issue],
+    title: `${agentHooksIssueText(issue, name)} ${issue === 'off' ? 'Click to fix.' : 'Approve them in the agent, or click for settings.'}`,
+  }
   const count = connections.connected.length
   const lines = agent?.changedLines
   if (!hooks && !lines && count === 0) return null

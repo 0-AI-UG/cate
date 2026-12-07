@@ -7,7 +7,8 @@
 // re-renders this hook.
 
 import { useMemo } from 'react'
-import { useParallelWorktrees, useTheme, worktreeColor } from '../../../../workspace/repository'
+import { worktreeColor } from '@workspace/repository/contract'
+import { useParallelWorktrees, useTheme } from '../../../../workspace/repository'
 import { shallowArrayEqual, useCanvasView } from '../context'
 
 export interface WorktreeGroup {

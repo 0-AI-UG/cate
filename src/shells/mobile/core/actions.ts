@@ -94,7 +94,12 @@ export function createActionHandlers(agents: MobileAgents, conversations: Mobile
     'agents.interrupt': ({ workspaceId, panelId }) =>
       attempt(() => runtimeFor(workspaceId).agents.interrupt({ panelId })),
     async 'agents.choices'({ workspaceId }) {
-      return runtimeFor(workspaceId).agents.types().catch(() => [])
+      const runtime = runtimeFor(workspaceId)
+      const [choices, canCreateWorktree] = await Promise.all([
+        runtime.agents.types().catch(() => []),
+        runtime.vcs.isRepo({}).catch(() => false),
+      ])
+      return { choices, canCreateWorktree }
     },
     async 'agents.start'({ workspaceId, prompt, attachments, agentId, worktree, placement }) {
       const { near, position } = placementOptions('terminal', placement)

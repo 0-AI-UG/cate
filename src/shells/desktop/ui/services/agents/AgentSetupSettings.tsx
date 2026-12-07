@@ -65,7 +65,7 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
   })
 
   return (
-    <SearchableBlock keywords="agents hooks activity setup install download login account claude codex cursor grok kiro opencode pi approvals permissions">
+    <SearchableBlock keywords="agents cate integration hooks activity setup install download login account claude codex cursor grok kiro opencode pi approvals permissions">
       {!snapshot && !availability?.error && <LoadingState label="Loading agents" size={14} className="justify-start py-3 text-xs" />}
       {availability?.error && <p role="alert" className="py-2 text-xs text-muted">{availability.error}</p>}
       {hooks.error && <p role="alert" className="py-2 text-xs text-muted">{hooks.error}</p>}
@@ -79,7 +79,7 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
         const hookTrust = agent.hooksReady === false ? undefined : hooks.states[agent.agentId]?.hookTrust
         const needsApproval = hookTrust === 'approval-required'
         const status = !installed ? agent.installation.status === 'missing' ? 'Not installed' : 'Unavailable'
-          : agent.hooksReady === false ? 'Integration off' : needsApproval ? 'Hooks need approval' : hookTrust === 'unknown' ? 'Hook trust unknown' : ready ? 'Ready' : agent.authentication.status === 'signed-out' ? 'Sign in' : 'Installed'
+          : agent.hooksReady === false ? 'Cate integration off' : needsApproval ? 'Cate integration needs approval' : hookTrust === 'unknown' ? 'Cate integration unverified' : ready ? 'Ready' : agent.authentication.status === 'signed-out' ? 'Sign in' : 'Installed'
         const identity = installed ? authenticationLabel(agent.authentication) : null
         return (
           <div key={agent.agentId} data-agent-setup-id={agent.agentId} className="-mx-3 border-b border-subtle px-3 last:border-b-0">

@@ -26,9 +26,11 @@ import { createChangedLineTotals } from './changes/lineTotals'
 import { createAgentHooks, type AgentHooks, type AgentHooksDeps } from './hooks/agentHooks'
 import { createAgentPresenceTracker, type AgentPresenceTracker, type ProcTree } from './presence'
 import { createAgentPanels, type AgentPanels, type AgentPanelSource } from './panels'
+import { createSettledAgentPanels, type SettledAgentPanels } from './settle'
 import type { NotificationEvent } from '@workspace/notifications/contract'
 import { createAgentConversations, type AgentConversations } from './conversations'
 import { createAgentPrompts, type AgentPrompts } from './prompts'
+import type { ConversationLog } from './sessions/conversationLog'
 import { createPromptContext, type AgentsDocument, type PromptContext } from './promptContext'
 
 export interface TrustGate {
@@ -90,7 +92,7 @@ export interface AgentTerminals extends AgentPanelSource {
   send(panelId: string, prompt: string, attachments?: readonly string[]): Promise<AgentSendResult>
   /** Stops the agent's turn as the person would (Esc, Ctrl-C). */
   interrupt(panelId: string): Promise<AgentSendResult>
-  conversation(panelId: string): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null>
+  conversation(panelId: string, log?: ConversationLog): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null>
   /** Changes whenever the conversation may have (the session store's file
    *  times), or null when it cannot tell, so it is read on every look. */
   conversationStamp(panelId: string): Promise<string | null>
@@ -105,6 +107,8 @@ export interface AgentsCore extends AgentsBase {
   readonly trust: TrustGate
   readonly terminals: AgentTerminals
   readonly panels: AgentPanels
+  /** The panel states as clients see them: waits settled (settle.ts). */
+  readonly shownPanels: SettledAgentPanels
   readonly conversations: AgentConversations
   readonly prompts: AgentPrompts
   resolveCheckout(cwd: string | undefined): Promise<string>
@@ -172,7 +176,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
   const base: AgentsBase = { root: deps.root, settings: deps.settings, document: deps.document, hooks, presence, notifications, promptContext }
   const terminals = createTerminals(base)
   const lineTotals = createChangedLineTotals({
-    read: async (checkout) => (await changes(checkout)).records ?? [],
+    read: async (checkout) => (await hooks.listChangesForTotals(checkout)).map(resolve),
     onChange: (panelIds) => { for (const panelId of panelIds) panels.refresh(panelId) },
     log: deps.log,
   })
@@ -181,6 +185,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     changedLines: (panelId) => lineTotals.of(panelId),
   })
   promptContext.onSent((panelId) => panels.refresh(panelId))
+  const shownPanels = createSettledAgentPanels(panels)
   const prompts = createAgentPrompts({ panels, terminals })
   const conversations = createAgentConversations({ panels, terminals, prompts })
 
@@ -215,6 +220,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     trust: deps.trust,
     terminals,
     panels,
+    shownPanels,
     conversations,
     prompts,
     resolveCheckout: (cwd) => deps.resolveCheckout(cwd),
@@ -250,6 +256,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
       titles.dispose()
       conversations.dispose()
       prompts.dispose()
+      shownPanels.dispose()
       panels.dispose()
       terminals.dispose()
       hooks.dispose()

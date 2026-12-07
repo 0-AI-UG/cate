@@ -2,7 +2,7 @@
 
 export { PanelRelationHandle } from './PanelRelationHandle'
 export { PanelRelationSelector } from './PanelRelationSelector'
-export { usePanelConnections, CONTEXT_MODE_LABELS, type PanelConnectionsState } from './usePanelConnections'
+export { usePanelConnections, type PanelConnectionsState } from './usePanelConnections'
 export { connectMenuItems, connectPanelToExisting, runConnectMenuItem } from './connectPanel'
 export { canConnectFrom, canConnectTo, connectTargets, useCanConnectFrom } from './rules'
 export {

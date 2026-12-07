@@ -32,8 +32,8 @@ export function installCrashRecovery(win: CrashWindow, kind: string, deps: Crash
       ;({ response } = await deps.showMessageBox(win as BrowserWindow, {
         type: 'error',
         title: 'A window keeps crashing',
-        message: 'This window’s display process exited unexpectedly several times.',
-        detail: `Reason: ${reason}. Reloading has not recovered it. You can try once more, or close the window. Your workspaces keep running.`,
+        message: 'This window keeps crashing.',
+        detail: `Reason: ${reason}. Your workspaces keep running.`,
         buttons: ['Reload', 'Close Window'],
         defaultId: 0,
         cancelId: 1,
@@ -74,7 +74,6 @@ export function installCrashRecovery(win: CrashWindow, kind: string, deps: Crash
       type: 'warning',
       title: 'Cate is not responding',
       message: 'This window has become unresponsive.',
-      detail: 'You can keep waiting in case it recovers, or reload it.',
       buttons: ['Keep Waiting', 'Reload'],
       defaultId: 0,
       cancelId: 0,

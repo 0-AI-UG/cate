@@ -20,16 +20,16 @@
 // (opening/) shows the workspace's opening surface, with the same cards.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AlertCircle, ArrowRight, ChevronRight, Copy } from 'lucide-react'
+import { AlertCircle, ChevronRight } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { BACKDROP, CARD_SURFACE, ListRow, ListSection, MUTED_TEXT, ModalCard, Spinner, useListNavigation } from '../../kernel/interaction'
+import { BACKDROP, CARD_SURFACE, DIALOG_TOP, ListRow, ListSection, MUTED_TEXT, ModalCard, Spinner, COMPACT_DIALOG_WIDTH, useListNavigation } from '../../kernel/interaction'
 import { connectionUsable, type ConnectionState, type WorkspaceConnection } from '@client/connections'
 import { isReconnecting, placementChangesAt } from '@client/workspaces'
 import { machineLabel } from '@runtime/daemon/contract'
 import { useConnectionState } from '../../client/connections'
 import { tryClientApp } from '../app'
 import { connectionActions, statusOf, type ConnectionAction } from '../sidebar/connectionStatus'
-import { RuntimeMismatchCard, useRequiredRuntimeUpdate, useRuntimeUpdate } from './RuntimeMismatch'
+import { RuntimeMismatchCard, useRequiredRuntimeUpdate, useRuntimeUpdate, useRuntimeUpdateFailure } from './RuntimeMismatch'
 import { InstallProgressView, installTargetOf, useInstallProgress } from './installProgress'
 
 const GRACE_MS = 400
@@ -47,12 +47,13 @@ export function useWorkspaceConnection(workspaceId: string | null): WorkspaceCon
 const blocks = (state: ConnectionState) => state.kind !== 'connected' && state.kind !== 'closed'
 
 /** The connection of `workspaceId` and whether it blocks the workspace now. */
-export function useWorkspaceBlock(workspaceId: string | null): { blocked: boolean; connection: WorkspaceConnection | undefined; state: ConnectionState; updating: boolean } {
+export function useWorkspaceBlock(workspaceId: string | null) {
   const connection = useWorkspaceConnection(workspaceId)
   const state = useConnectionState(connection)
   const updating = useRuntimeUpdate(connection) !== null
   const mismatch = useRequiredRuntimeUpdate(connection)
-  const immediate = !!mismatch || updating || state.kind === 'incompatible' || state.kind === 'refused' || state.kind === 'stopped'
+  const updateFailure = useRuntimeUpdateFailure(connection)
+  const immediate = !!mismatch || updating || !!updateFailure || state.kind === 'incompatible' || state.kind === 'refused' || state.kind === 'stopped'
   const [graced, setGraced] = useState(false)
   useEffect(() => {
     if (!blocks(state) || immediate) { setGraced(false); return }
@@ -67,17 +68,16 @@ export function useWorkspaceBlock(workspaceId: string | null): { blocked: boolea
     const timer = setTimeout(() => setTick((t) => t + 1), Math.max(0, changesAt - Date.now()) + 50)
     return () => clearTimeout(timer)
   }, [changesAt])
-  return { blocked: !!connection && state.kind !== 'closed' && !connectionUsable(state, mismatch, updating) && (immediate || graced), connection, state, updating }
+  return { blocked: !!connection && state.kind !== 'closed' && !connectionUsable(state, mismatch, updating) && (immediate || graced), connection, state, updating, mismatch, updateFailure }
 }
 
 /** Covers `children` (the workspace's windows) while its connection blocks. */
 export function ConnectionBlocker({ workspaceId, children }: { workspaceId: string | null; children: ReactNode }): JSX.Element {
-  const { blocked, connection, state, updating } = useWorkspaceBlock(workspaceId)
-  const mismatch = useRequiredRuntimeUpdate(connection)
+  const { blocked, connection, state, updating, mismatch, updateFailure } = useWorkspaceBlock(workspaceId)
   const content = useRef<HTMLDivElement>(null)
   const unavailable = !!connection && (blocks(state) || blocked)
   // Reconnecting after a drop: a quiet line; anything else is a card.
-  const quiet = !updating && !mismatch && isReconnecting(state)
+  const quiet = !updating && !mismatch && !updateFailure && isReconnecting(state)
 
   // `inert` keeps focus, typing and shortcuts out of the covered panels.
   useEffect(() => {
@@ -91,7 +91,7 @@ export function ConnectionBlocker({ workspaceId, children }: { workspaceId: stri
     <div className="relative h-full">
       <div ref={content} className="h-full">{children}</div>
       {blocked && (
-        <div className={`absolute inset-0 z-[1000] flex items-center justify-center ${quiet ? 'bg-transparent pointer-events-auto p-3' : BACKDROP}`} data-connection-blocker>
+        <div className={`absolute inset-0 z-[1000] flex justify-center ${quiet ? 'items-center bg-transparent p-3' : `items-start overflow-y-auto ${DIALOG_TOP} ${BACKDROP}`}`} data-connection-blocker>
           {(mismatch || updating) && connection
             ? <RuntimeMismatchCard connection={connection} />
             : <ConnectionStatusCard workspaceId={workspaceId} connection={connection} state={state} compact={quiet} />}
@@ -108,6 +108,7 @@ export function ConnectionStatusCard({ workspaceId, connection, state, compact =
   const actions = connectionActions(connection, state)
   const entry = workspaceId ? tryClientApp()?.workspaces.get(workspaceId) : undefined
   const install = useInstallProgress(state.kind === 'connecting' ? installTargetOf(entry) : null)
+  const updateFailure = useRuntimeUpdateFailure(connection)
   return (
     <StatusCard
       title={install ? 'Preparing workspace' : compact ? 'Reconnecting…' : state.kind === 'connecting' ? 'Opening workspace' : status?.title}
@@ -117,6 +118,7 @@ export function ConnectionStatusCard({ workspaceId, connection, state, compact =
       actions={actions}
       compact={compact}
     >
+      {updateFailure && <p role="alert" className="break-words px-2.5 pb-2 text-[12px] text-danger">{updateFailure}</p>}
       {install && <div className="px-2.5 pb-1.5"><InstallProgressView progress={install} where={entry?.kind === 'machine' ? machineLabel(entry.machine) : undefined} /></div>}
     </StatusCard>
   )
@@ -146,19 +148,15 @@ export function StatusCard({ title, message, details, busy = false, actions = []
   const actionRows = actions.length > 0 && (
     <div role="listbox" aria-label={title} tabIndex={0} className="flex flex-col gap-px outline-none" onKeyDown={nav.onKeyDown}>
       {actions.map((action, i) => (
-        <ListRow key={action.label} {...nav.rowProps(i)} icon={<ArrowRight size={14} />} label={action.label} />
+        <ListRow key={action.label} {...nav.rowProps(i)} label={action.label} />
       ))}
     </div>
   )
 
-  const firstLine = details?.split('\n').find((line) => line.trim()) ?? ''
   const copyRow = details && clientUi().writeClipboard && (
     <ListRow
       role="button"
-      icon={<Copy size={14} />}
       label={copyFailed ? 'Try copying again' : copied ? 'Copied' : 'Copy diagnostic'}
-      detail={firstLine}
-      detailClassName={`font-mono ${MUTED_TEXT}`}
       onClick={() => void copyDetails()}
     />
   )
@@ -188,8 +186,8 @@ export function StatusCard({ title, message, details, busy = false, actions = []
   }
 
   return (
-    <section aria-label={title} aria-busy={busy} className="w-[400px] max-w-full min-w-0 text-left">
-      <ModalCard icon={icon} title={status} subtitle={messageLine} showClose={false} hints={nav.hints} bodyClassName="min-h-0 px-1.5 pb-1.5 pt-1">
+    <section aria-label={title} aria-busy={busy} className="max-w-[92%] min-w-0 text-left" style={{ width: COMPACT_DIALOG_WIDTH }}>
+      <ModalCard icon={busy ? icon : undefined} title={status} subtitle={messageLine} wrapTitle showClose={false} hints={nav.hints} bodyClassName="min-h-0 px-1.5 pb-1.5 pt-0.5">
         {children}
         {actionRows}
         {details && (
@@ -199,7 +197,6 @@ export function StatusCard({ title, message, details, busy = false, actions = []
             <ListRow
               role="button"
               aria-expanded={expanded}
-              icon={<ChevronRight size={14} className={`transition-transform ${expanded ? 'rotate-90' : ''}`} />}
               label={expanded ? 'Hide full text' : 'Show full text'}
               onClick={() => setExpanded((open) => !open)}
             />

@@ -53,6 +53,7 @@ export default function TerminalView({
   const options = useTerminalOptions()
   const theme = useSyncExternalStore(subscribeTheme, getActiveTheme)
   const scrollback = useWorkspaceSetting(workspaceId, 'terminalScrollback')
+  const fitAreaRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const renderBoxRef = useRef<HTMLDivElement>(null)
   const xtermRef = useRef<TerminalXterm | null>(null)
@@ -236,6 +237,7 @@ export default function TerminalView({
   const grid = useTerminalGrid({
     ready,
     container: containerRef,
+    fitArea: fitAreaRef,
     xterm: xtermRef,
     binding: bindingRef,
     cellScale,
@@ -243,7 +245,8 @@ export default function TerminalView({
     font: options,
   })
   fitRef.current = grid.fit
-  const gridScale = grid.layout?.scale ?? 1
+  const scaleX = (grid.layout?.scaleX ?? 1) / cellScale.w
+  const scaleY = (grid.layout?.scaleY ?? 1) / cellScale.h
 
   // ---- Pointer coordinates ------------------------------------------------------
   // xterm hit-tests in DOM space but reads offsets from a rect the canvas zoom
@@ -253,19 +256,20 @@ export default function TerminalView({
     const container = containerRef.current
     if (!container) return
     const adjust = (event: MouseEvent) => {
-      const effective = (zoom * gridScale) / cellScale.w
-      const effectiveY = (zoom * gridScale) / cellScale.h
+      const effectiveX = zoom * scaleX
+      const effectiveY = zoom * scaleY
+      const effective = Math.abs(effectiveX - 1) >= Math.abs(effectiveY - 1) ? effectiveX : effectiveY
       if (!shouldAdjustTerminalCoords(event.type, event.button, interacting(), effective, event.buttons)) return
       const screen = container.querySelector('.xterm-screen') as HTMLElement | null
       if (!screen) return
       const rect = screen.getBoundingClientRect()
-      Object.defineProperty(event, 'clientX', { value: rect.left + (event.clientX - rect.left) / effective, configurable: true })
+      Object.defineProperty(event, 'clientX', { value: rect.left + (event.clientX - rect.left) / effectiveX, configurable: true })
       Object.defineProperty(event, 'clientY', { value: rect.top + (event.clientY - rect.top) / effectiveY, configurable: true })
     }
     const types = ['mousedown', 'mousemove', 'mouseup'] as const
     for (const type of types) container.addEventListener(type, adjust, { capture: true })
     return () => { for (const type of types) container.removeEventListener(type, adjust, { capture: true }) }
-  }, [zoom, cellScale, gridScale])
+  }, [zoom, scaleX, scaleY])
 
   // ---- Search -----------------------------------------------------------------
 
@@ -358,51 +362,53 @@ export default function TerminalView({
           </Tooltip>
         </div>
       )}
-      <div
-        ref={containerRef}
-        className="flex-1 relative min-h-0 overflow-hidden"
-        // Cover the whole panel while xterm still has its initial grid, and
-        // any space left around a fitted or shared PTY grid.
-        style={{ backgroundColor: theme.terminal.background }}
-        data-filedrop="terminal"
-        data-filedrop-label="Drop to paste path"
-        onDragOver={onDragOver}
-        onDrop={onDrop}
-      >
+      <div ref={fitAreaRef} className="flex min-h-0 flex-1 flex-col">
         <div
-          ref={renderBoxRef}
-          data-terminal-render-box=""
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: grid.layout ? `${grid.layout.width}px` : `${100 * cellScale.w}%`,
-            height: grid.layout ? `${grid.layout.height}px` : `${100 * cellScale.h}%`,
-            // Per axis: width and height round independently.
-            transform: `scale(${gridScale / cellScale.w}, ${gridScale / cellScale.h})`,
-            transformOrigin: '0 0',
-            ['--cell-scale' as string]: String(cellScale.w),
-          }}
-        />
-        {snapshot?.status === 'starting' && (
-          <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
-            <Spinner size={14} />
-            <span>Starting terminal…</span>
-          </div>
-        )}
-        {failed && (
-          <div className="absolute inset-0 z-50 flex items-center justify-center bg-surface-1/85 backdrop-blur-sm">
-            <div className="max-w-md mx-6 rounded-lg border border-subtle bg-surface-3 p-4 text-center">
-              <div className="text-[13px] font-semibold text-primary mb-1">Failed to start terminal</div>
-              <div className="text-[12px] text-secondary mb-3 break-words whitespace-pre-wrap leading-snug">{snapshot?.error}</div>
-              <Button variant="primary" onClick={retry} loading={retrying} loadingLabel="Restarting">
-                Retry
-              </Button>
+          ref={containerRef}
+          className="flex-1 relative min-h-0 overflow-hidden"
+          // Cover the whole panel while xterm still has its initial grid, and
+          // any space left around a fitted or shared PTY grid.
+          style={{ backgroundColor: theme.terminal.background }}
+          data-filedrop="terminal"
+          data-filedrop-label="Drop to paste path"
+          onDragOver={onDragOver}
+          onDrop={onDrop}
+        >
+          <div
+            ref={renderBoxRef}
+            data-terminal-render-box=""
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: grid.layout ? `${grid.layout.width}px` : `${100 * cellScale.w}%`,
+              height: grid.layout ? `${grid.layout.height}px` : `${100 * cellScale.h}%`,
+              // Per axis: width and height round independently.
+              transform: `scale(${scaleX}, ${scaleY})`,
+              transformOrigin: '0 0',
+              ['--cell-scale' as string]: String(cellScale.w),
+            }}
+          />
+          {snapshot?.status === 'starting' && (
+            <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
+              <Spinner size={14} />
+              <span>Starting terminal…</span>
             </div>
-          </div>
-        )}
+          )}
+          {failed && (
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-surface-1/85 backdrop-blur-sm">
+              <div className="max-w-md mx-6 rounded-lg border border-subtle bg-surface-3 p-4 text-center">
+                <div className="text-[13px] font-semibold text-primary mb-1">Failed to start terminal</div>
+                <div className="text-[12px] text-secondary mb-3 break-words whitespace-pre-wrap leading-snug">{snapshot?.error}</div>
+                <Button variant="primary" onClick={retry} loading={retrying} loadingLabel="Restarting">
+                  Retry
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+        {record && <AgentStatusLine workspaceId={workspaceId} panel={record} />}
       </div>
-      {record && <AgentStatusLine workspaceId={workspaceId} panel={record} />}
     </div>
   )
 }

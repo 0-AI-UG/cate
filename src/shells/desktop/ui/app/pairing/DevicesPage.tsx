@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
-import { Check, Copy, MonitorSmartphone, Trash2 } from 'lucide-react'
+import { Check, Copy, Trash2 } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import { SecondaryButton, SearchableBlock, SettingRow, Spinner } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
@@ -248,8 +248,7 @@ export function WorkspaceDevices({ workspaceId }: { workspaceId: string }): JSX.
                   title={`${how} · fingerprint ${device.fingerprint}`}
                   className="group/device flex min-h-7 items-center gap-2.5 rounded-md px-2 py-0.5 hover:bg-row-selected"
                 >
-                  <MonitorSmartphone size={14} className="shrink-0 text-muted" />
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-primary">
+                  <span className="min-w-0 flex-1 break-words text-[13px] text-primary">
                     {device.name}
                     {device.publicKey === ownKey && <span className="text-muted"> (this device)</span>}
                     {device.admittedBy !== 'pairing' && <span className="text-muted"> · as this machine&apos;s user</span>}

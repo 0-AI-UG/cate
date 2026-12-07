@@ -390,12 +390,12 @@ describe('session channel over rpc', () => {
     // Null once the channel ends at teardown.
     channelA.subscribe(() => { const state = channelA.getSnapshot(); if (state) revs.push(state.rev) })
     await tick()
-    expect(channelA.getSnapshot()).toEqual({ rev: 0, snapshot: { count: 0, dirty: false } })
+    expect(channelA.getSnapshot()).toEqual({ rev: 0, snapshot: { count: 0, dirty: false }, subject: 'terminal' })
 
     await expect(channelA.send({ kind: 'bump', by: 3 } satisfies CounterOp)).resolves.toBe(3)
     await tick()
     await tick()
-    expect(channelA.getSnapshot()).toEqual({ rev: 1, snapshot: { count: 3, dirty: false } })
+    expect(channelA.getSnapshot()).toEqual({ rev: 1, snapshot: { count: 3, dirty: false }, subject: 'terminal' })
     expect(revs).toEqual([0, 1])
 
     // Removing the panel fails later ops with gone.

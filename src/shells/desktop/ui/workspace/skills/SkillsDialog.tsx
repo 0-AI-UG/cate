@@ -11,7 +11,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, ChevronRight, Folder, SlidersHorizontal, LayoutGrid, List, X, ChevronDown as CaretDown, SquareArrowOutUpRight as ArrowSquareOut } from 'lucide-react'
-import { RefreshCw as ArrowsClockwise, Puzzle as PuzzlePiece } from 'lucide-react'
+import { RefreshCw as ArrowsClockwise } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { createLogger } from '@kernel/log/contract'
@@ -143,7 +143,7 @@ export function SkillsDialog({ workspaceId, onClose }: SkillsDialogProps) {
   )
 
   return (
-    <ListDialog onClose={onClose} ariaLabel="Skills" title="Skills" icon={<PuzzlePiece size={15} />} width={620} height="min(600px, 76vh)"
+    <ListDialog onClose={onClose} ariaLabel="Skills" title="Skills" width={620} height="min(600px, 76vh)"
       footer={headerActions}>
       <div className="flex w-full min-h-0 flex-1 flex-col">
         <div className="shrink-0 flex items-center gap-1 px-1 pb-1 pt-0.5">

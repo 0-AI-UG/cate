@@ -31,6 +31,7 @@ struct MarkdownText: View, Equatable {
                 }
             }
         }
+            .foregroundStyle(.theme(\.textPrimary))
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

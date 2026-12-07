@@ -5,7 +5,7 @@ import type { PanelAgentState } from '@services/agents/contract'
 import type { TerminalStatus } from '@services/terminal/contract'
 import type { PanelRecord } from '@workspace/document/contract'
 import { ThreadList } from './ThreadList'
-import { revealPanel } from '../navigation'
+import { revealPanel, selectWorkspace } from '../navigation'
 
 const data = vi.hoisted(() => ({
   panels: {} as Record<string, PanelRecord>, agents: {} as Record<string, PanelAgentState>, terminals: {} as Record<string, TerminalStatus>, connected: true,
@@ -13,9 +13,13 @@ const data = vi.hoisted(() => ({
 vi.mock('../../client/document', () => ({ useClientState: () => null, useDocument: (_id: string, select: (d: unknown) => unknown) => select({ panels: data.panels }) }))
 vi.mock('../../client/connections', () => ({ useConnectionState: () => ({ kind: data.connected ? 'connected' : 'offline' }) }))
 vi.mock('../../services/agents', () => ({ useAgentPanels: (_id: string, select: (s: unknown) => unknown) => select(data.agents), AgentMark: () => null }))
-vi.mock('@services/agents/client', async (original) => ({ ...await original<object>(), watchAgentChat: () => ({ get: () => null, subscribe: () => () => {}, release: () => {} }) }))
 vi.mock('../state/statusStore', () => ({ useTerminalStatuses: () => data.terminals }))
 vi.mock('../app', () => ({ clientApp: () => ({ connections: { get: () => undefined } }) }))
+const titles = vi.hoisted(() => ({ props: (record: { title: string }) => ({ record }) }))
+vi.mock('../../client/host', () => ({
+  usePanelTitles: () => titles,
+  PanelTitle: ({ record }: { record: PanelRecord }) => <span>{record.title}</span>,
+}))
 vi.mock('../navigation', () => ({ revealPanel: vi.fn(async () => true), selectWorkspace: vi.fn(async () => true) }))
 
 let host: HTMLDivElement
@@ -39,101 +43,96 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => root.unmount()); host.remove() })
 
-it('prioritizes blocking questions over ready prompts and working agents', () => {
+const rows = () => host.querySelectorAll('[aria-label="Needs attention"] [data-thread]')
+
+it('lists questions and ready prompts in one section and leaves working agents to the tree', () => {
   agent('ready', 'waitingForInput', true); agent('question', 'waitingForInput'); agent('working', 'running')
   render()
-  const attention = host.querySelector('[aria-label="Needs your response"]')!
-  expect([...attention.querySelectorAll('[data-thread-phase]')].map((el) => el.getAttribute('data-thread-phase'))).toEqual(['blocked'])
-  expect(host.querySelector('[aria-label="Needs attention"] [data-thread-phase="attention"]')).not.toBeNull()
-  expect(attention.textContent).toContain('Needs your response')
-  expect(host.querySelector('[aria-label="In progress"]')?.textContent).toContain('Working')
+  expect(rows()).toHaveLength(2)
+  const section = host.querySelector('[aria-label="Needs attention"]')!
+  expect(section.textContent).toContain('question')
+  expect(section.textContent).toContain('ready')
+  expect(section.textContent).not.toContain('working')
   act(() => button('question').click())
   expect(revealPanel).toHaveBeenCalledWith('ws', 'question')
 })
 
-it('keeps an identified resume in the Ready section while delivery is gated', () => {
+it('lists a just opened agent like any other ready agent, fading its row in', () => {
+  agent('opened', 'notRunning')
+  render()
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0].className).toContain('motion-safe:animate-sidebar-view-in')
+})
+
+it('keeps an identified resume ready while delivery is gated', () => {
   agent('restored', 'waitingForInput')
   data.agents.restored.resumeObserved = true
   render()
-  const ready = host.querySelector('[aria-label="Needs attention"] [data-thread-phase="attention"]')
-  expect(ready?.textContent).toContain('restored')
-  expect(ready?.textContent).toContain('Ready for your next prompt')
+  expect(rows()[0]?.textContent).toContain('restored')
 })
 
-it('shows thread details on hover', () => {
+it('shows no popover on hover', () => {
   vi.useFakeTimers()
   try {
     agent('Review the changes', 'waitingForInput', true)
     render()
-    const row = host.querySelector('[data-thread-phase="attention"]')!
-    act(() => { row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
-    act(() => { vi.advanceTimersByTime(250) })
-    const tooltip = document.querySelector('[role="tooltip"]')!
-    expect(tooltip.textContent).toContain('Review the changes')
-    expect(tooltip.textContent).toContain('Cate')
-    expect(tooltip.textContent).toContain('This device')
-    expect(tooltip.textContent).toContain('Codex')
+    act(() => { rows()[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+    act(() => { vi.advanceTimersByTime(1_000) })
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
   } finally {
     vi.useRealTimers()
   }
 })
 
-it('surfaces shell command completion without treating an initially idle shell as a question', () => {
+it('surfaces a finished command, not an idle or running shell', () => {
   terminal('shell', false); render()
-  expect(host.querySelector('[aria-label="Needs your response"]')).toBeNull()
+  expect(rows()).toHaveLength(0)
   terminal('shell', true); render()
+  expect(rows()).toHaveLength(0)
   terminal('shell', false); render()
-  expect(host.querySelector('[aria-label="Needs attention"]')?.textContent).toContain('Command finished')
+  expect(rows()).toHaveLength(1)
 })
 
 it('leaves out exited agents and removes stale rows when disconnected or closed', () => {
   agent('done', 'finished'); agent('ready', 'waitingForInput', true); render()
-  expect(host.querySelectorAll('[data-thread-phase]')).toHaveLength(1)
+  expect(rows()).toHaveLength(1)
   data.connected = false; render()
-  expect(host.querySelectorAll('[data-thread-phase]')).toHaveLength(0)
+  expect(rows()).toHaveLength(0)
   data.connected = true; render()
-  expect(host.querySelectorAll('[data-thread-phase]')).toHaveLength(1)
+  expect(rows()).toHaveLength(1)
   data.panels = {}; render()
-  expect(host.querySelectorAll('[data-thread-phase]')).toHaveLength(0)
+  expect(rows()).toHaveLength(0)
 })
 
 it('aggregates open workspaces and removes a workspace when it closes', () => {
   agent('question', 'waitingForInput')
   const other = { ...entries[0], id: 'other', name: 'Website' }
   act(() => root.render(<ThreadList entries={[...entries, other]} open={['ws', 'other']} />))
-  expect(host.querySelector('[aria-label="Needs your response"]')?.textContent).toContain('Website')
-  expect(host.querySelectorAll('[data-thread-phase="blocked"]')).toHaveLength(2)
+  expect(host.querySelector('[aria-label="Needs attention"]')?.textContent).toContain('Website')
+  expect(rows()).toHaveLength(2)
   act(() => root.render(<ThreadList entries={[...entries, other]} open={['ws']} />))
-  expect(host.querySelectorAll('[data-thread-phase="blocked"]')).toHaveLength(1)
-  expect(host.querySelector('[aria-label="Needs your response"]')?.textContent).not.toContain('Website')
+  expect(rows()).toHaveLength(1)
+  expect(host.querySelector('[aria-label="Needs attention"]')?.textContent).not.toContain('Website')
 })
 
-
-it('explains missing hooks instead of claiming the agent is working', () => {
-  agent('untracked', 'notRunning')
-  data.agents.untracked.hooksMissing = true
+it('shows one warning for all agents without status instead of a row each', async () => {
+  agent('untracked', 'notRunning'); data.agents.untracked.hooksMissing = true
+  agent('untrusted', 'notRunning'); data.agents.untrusted.hooksNeedApproval = true
   render()
-  expect(host.textContent).toContain('Hooks off')
-  expect(host.querySelector('[aria-label="Enable status for untracked"]')).not.toBeNull()
-  expect(host.querySelector('[data-thread-phase="running"]')).toBeNull()
+  expect(rows()).toHaveLength(0)
+  const warnings = host.querySelectorAll('[data-unreported-agents]')
+  expect(warnings).toHaveLength(1)
+  expect(warnings[0].textContent).toContain('2 agents without Cate integration')
+  await act(async () => (warnings[0] as HTMLButtonElement).click())
+  expect(selectWorkspace).toHaveBeenCalledWith('ws')
 })
-
-it('explains Codex hook approval without claiming it is working', () => {
-  agent('untrusted', 'notRunning')
-  data.agents.untrusted.hooksNeedApproval = true
-  render()
-  expect(host.textContent).toContain('Hooks need approval')
-  expect(host.textContent).toContain('Open /hooks in Codex')
-  expect(host.querySelector('[data-thread-phase="running"]')).toBeNull()
-})
-
 
 it('searches across open workspaces', () => {
   agent('Fix sidebar', 'waitingForInput', true)
-  agent('Review docs', 'running')
+  agent('Review docs', 'waitingForInput', true)
   const other = { ...entries[0], id: 'other', name: 'Website' }
   act(() => root.render(<ThreadList entries={[...entries, other]} open={['ws', 'other']} query="sidebar" />))
-  expect(host.querySelectorAll('[data-thread-phase]')).toHaveLength(2)
+  expect(rows()).toHaveLength(2)
   act(() => root.render(<ThreadList entries={entries} open={['ws']} query="no matches" />))
   expect(host.textContent).toContain('No matching threads')
 })

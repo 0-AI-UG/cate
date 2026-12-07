@@ -28,8 +28,7 @@ it('asks a confirm as rows: OK selected, the arrows and Enter pick, a digit pick
   act(() => root.render(<PageDialog dialog={{ id: '1', type: 'confirm', message: 'Continue workflow?' }} origin="https://app.test" onAnswer={onAnswer} />))
   const dialog = host.querySelector('[role="alertdialog"]')!
   expect(dialog.textContent).toContain('Continue workflow?')
-  expect(dialog.textContent).toContain('https://app.test asks')
-  expect(dialog.textContent).toContain('Agents can answer too')
+  expect(dialog.textContent).toContain('https://app.test')
   expect([...host.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('aria-selected'))).toEqual(['true', 'false'])
   for (const hint of ['↑↓Navigate', 'EnterSelect', '1–2Pick', 'EscCancel']) expect(dialog.textContent).toContain(hint)
   press('Enter')

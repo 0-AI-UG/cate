@@ -1,33 +1,39 @@
-// Which role a node or tab plays in the current drag. A whole-node drag
-// hides the node (the ghost takes its place); a tab dragged out of a node
-// hides only the tab.
+// What the current drag stands in for. A whole-node drag (with every other
+// member of a group move) hides each node while its ghost takes its place; a
+// tab dragged out of a node hides only the tab. Views ask these selectors
+// rather than reading the drag source themselves.
 
 import { useStoreWithEqualityFn } from 'zustand/traditional'
 import { shallow } from 'zustand/shallow'
-import { useDragStore } from './store'
+import type { Point } from '@workspace/canvas/contract'
+import { useDragStore, type PendingDetach } from './store'
 import type { DragState } from './types'
+import { groupMemberOffsets } from './geometry'
 
-export type DragSourceRole = 'whole-node' | 'tab' | null
+type GhostState = Pick<DragState, 'isDragging' | 'source' | 'target'> & { pendingDetach: readonly PendingDetach[] }
 
-/** Returns the role this nodeId plays in the current drag, or null. */
-export function selectDragSourceRole(state: DragState, nodeId: string): DragSourceRole {
-  if (!state.isDragging || !state.source) return null
-  const origin = state.source.origin
-  if (origin.kind === 'canvas-node') {
-    if (origin.nodeId === nodeId) return 'whole-node'
-    // Group drag: the other selected members are dragged too, hide each so the
-    // DragOverlay's per-member ghost takes its place (mirrors the anchor node).
-    if (origin.members?.some((m) => m.nodeId === nodeId)) return 'whole-node'
-    return null
+/** Every canvas node a ghost currently stands in for, with the canvas-space
+ *  origin its ghost previews on the source canvas (null while the ghost is
+ *  elsewhere: another canvas, a dock, outside the window). Covers the anchor,
+ *  the other members of a group move (where the commit will put them), and
+ *  nodes whose detach commit is still settling (drag state already reset,
+ *  node not yet removed) so they do not flash back. */
+export function selectGhostedNodes(state: GhostState): Record<string, Point | null> {
+  const out: Record<string, Point | null> = {}
+  const origin = state.source?.origin
+  if (state.isDragging && origin?.kind === 'canvas-node') {
+    const anchor = state.target?.kind === 'canvas-reposition' ? state.target.origin : null
+    out[origin.nodeId] = anchor
+    for (const { nodeId, offset } of groupMemberOffsets(state.source)) {
+      out[nodeId] = anchor ? { x: anchor.x + offset.x, y: anchor.y + offset.y } : null
+    }
   }
-  if (origin.kind === 'dock-tab') {
-    if ('nodeId' in origin.dock && origin.dock.nodeId === nodeId) return 'tab'
-    return null
-  }
-  return null
+  for (const p of state.pendingDetach) if (p.nodeId !== null && !(p.nodeId in out)) out[p.nodeId] = null
+  return out
 }
 
-/** Per-tab variant: is THIS panelId the tab currently being detached? */
+/** Per-tab variant: is THIS panelId the tab currently being detached? A
+ *  whole-node drag hides the host node instead, which covers the tab. */
 export function selectDragSourceRoleForTab(
   state: DragState,
   panelId: string,
@@ -35,32 +41,7 @@ export function selectDragSourceRoleForTab(
   if (!state.isDragging || !state.source) return null
   const src = state.source
   if (src.origin.kind === 'dock-tab' && src.panelId === panelId) return 'tab'
-  // A canvas-node drag of a single-panel node also "hides" the source, but
-  // the whole node is hidden by useDragSourceVisibility(nodeId), which covers
-  // the tab too. Don't return 'tab' here for that case.
   return null
-}
-
-export interface DragSourceVisibility {
-  hidden: boolean
-  role: DragSourceRole
-}
-
-/** Visibility for a canvas-node id. `hidden` is true only for whole-node
- *  drags, tab-role does NOT hide the host node (the tab itself is hidden
- *  separately by DockTabStack via useTabSourceVisibility). Also stays hidden
- *  while a detach commit for this node is in flight (drag state already
- *  reset, node not yet removed) so it doesn't flash at its pre-drag spot. */
-export function useDragSourceVisibility(nodeId: string): DragSourceVisibility {
-  return useStoreWithEqualityFn(
-    useDragStore,
-    (s) => {
-      const role = selectDragSourceRole(s, nodeId)
-      const pending = s.pendingDetach.some((p) => p.nodeId === nodeId)
-      return { hidden: role === 'whole-node' || pending, role }
-    },
-    shallow,
-  )
 }
 
 /** Visibility for an individual dock tab. `hidden` is true while THIS panel

@@ -32,6 +32,7 @@ import {
 } from '../contract'
 import type { AgentsBase, AgentTerminals } from './core'
 import { createAgentStatusMachine, type AgentStatusMachine } from './status'
+import { AGENT_WAIT_SETTLE_MS } from './settle'
 import { createResumeStamps, type ResumeStamps } from './stamps'
 import { agentStepOf } from './steps'
 import { typePrompt } from './promptInput'
@@ -148,15 +149,25 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     for (const listener of changeListeners) listener(panelId)
   }
 
+  /** Attention notifications wait as long as clients wait to show a wait
+   *  (settle.ts): one whose wait a turn ends within that time never goes. */
+  const pendingAttention = new Map<string, ReturnType<typeof setTimeout>>()
   const status: AgentStatusMachine = createAgentStatusMachine((change) => {
     changed(change.terminalId)
+    clearTimeout(pendingAttention.get(change.terminalId))
+    pendingAttention.delete(change.terminalId)
     const panelId = panelOf(change.terminalId)
-    if (!panelId || !change.attention) return
-    notifications.publish(agentAttentionNotification({
-      panelId,
-      agentName: change.agentId ? AGENT_DEFS[change.agentId].displayName : null,
-      permission: change.attention.permission,
-    }))
+    const attention = change.attention
+    if (!panelId || !attention) return
+    pendingAttention.set(change.terminalId, setTimeout(() => {
+      pendingAttention.delete(change.terminalId)
+      if (panelOf(change.terminalId) !== panelId || status.status(change.terminalId) !== 'waitingForInput') return
+      notifications.publish(agentAttentionNotification({
+        panelId,
+        agentName: change.agentId ? AGENT_DEFS[change.agentId].displayName : null,
+        permission: attention.permission,
+      }))
+    }, AGENT_WAIT_SETTLE_MS))
   })
 
   const stamps: ResumeStamps = createResumeStamps({
@@ -188,6 +199,8 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
 
   const forget = (terminalId: string): void => {
     resets.drop(terminalId)
+    clearTimeout(pendingAttention.get(terminalId))
+    pendingAttention.delete(terminalId)
     const info = terminals.get(terminalId)
     presence.drop(terminalId)
     hooks.forgetTerminal(terminalId)
@@ -228,6 +241,8 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     if (spawn.panelId) panelTerminal.set(spawn.panelId, spawn.terminalId)
     // A started agent's first prompt takes its attachments through the hook.
     const startParams = spawn.launch?.kind === AGENT_LAUNCH.start ? spawn.launch.params as { prompt?: unknown; attachments?: unknown } : null
+    // Working on its launch prompt from the start, not ready until its first hook.
+    if (launched && typeof startParams?.prompt === 'string') status.noteLaunchPrompt(spawn.terminalId)
     if (launched && typeof startParams?.prompt === 'string' && isPromptAttachments(startParams.attachments)) {
       const { context } = agentPromptInput(launched.id, startParams.prompt, startParams.attachments)
       if (context) attachmentContext.set(spawn.terminalId, context)
@@ -500,7 +515,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       }
       return result
     },
-    async conversation(panelId): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null> {
+    async conversation(panelId, log): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null> {
       const session = sessionOf(panelId, liveTerminal(panelId))
       if (!session?.agentId) return null
       const messages = await hooks.readConversation({
@@ -508,7 +523,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
         agentId: session.agentId,
         sessionId: session.sessionId,
         cwd: session.cwd,
-      })
+      }, log)
       return messages ? { session, messages } : null
     },
     async conversationStamp(panelId) {
@@ -555,6 +570,8 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     dispose() {
       disposed = true
       processSessions.clear()
+      for (const timer of pendingAttention.values()) clearTimeout(timer)
+      pendingAttention.clear()
       for (const off of offs.splice(0)) off()
       stampsFile.dispose()
     },

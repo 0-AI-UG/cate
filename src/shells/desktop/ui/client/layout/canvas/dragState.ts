@@ -23,6 +23,7 @@ export function useIsDragging(): boolean {
   return useCanvasDrag(selectDragging)
 }
 
+/** True while a drag ghost stands in for this node (it hides meanwhile). */
 export function useIsDragSource(nodeId: string): boolean {
-  return useCanvasDrag(useCallback((s: CanvasDragState) => s.sourceNodeId === nodeId, [nodeId]))
+  return useCanvasDrag(useCallback((s: CanvasDragState) => nodeId in s.ghosted, [nodeId]))
 }

@@ -59,7 +59,7 @@ export const agentApi = defineCateApi(
     types: {
       access: 'read',
       handler: 'service',
-      summary: 'List the agent CLIs: whether each can start in a terminal here (its Cate hooks are on)',
+      summary: 'List the agent CLIs: whether each can start in a terminal here (its Cate integration is on)',
       // The first hook inspection can run an installed CLI's own check, as
       // start does.
       timeoutMs: 90_000,

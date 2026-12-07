@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Point } from '@workspace/canvas/contract'
 import { dockStacks, type DockNode, type PanelId, type PanelRelation } from '@workspace/document/contract'
 import { panelConnectionCurve, panelConnectionCurvePath, panelConnectionMidpoint } from '@workspace/canvas/contract'
 import {
@@ -42,8 +41,7 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const waypointPreview = useRelationUi((state) => state.waypointPreview)
   const panelRelationsEnabled = useRelationsEnabled(workspaceId)
-  const dragSourceNodeId = useCanvasDrag(selectSourceNode)
-  const dragGhost = useCanvasDrag(selectGhostOrigin)
+  const ghosted = useCanvasDrag(selectGhosted)
 
   const connections = useMemo(() => {
     const enabledRelations = panelRelationsEnabled ? relations : EMPTY_RELATIONS
@@ -53,9 +51,10 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
       let renderedNode = node
       // A dragged node's connections follow its ghost on this canvas, and
       // hide while it is anywhere else.
-      if (dragSourceNodeId === node.id) {
-        if (!dragGhost) continue
-        const origin = { x: dragGhost.x, y: dragGhost.y }
+      if (node.id in ghosted) {
+        const ghost = ghosted[node.id]
+        if (!ghost) continue
+        const origin = { x: ghost.x, y: ghost.y }
         renderedNode = { ...node, origin, rect: { origin, size: node.size } }
       }
       for (const panelId of visiblePanelIds(node.dock, activeTabs)) panelToNode.set(panelId, renderedNode)
@@ -74,7 +73,7 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
       })
     }
     return [...byNodePair.values()]
-  }, [activeTabs, dragGhost, dragSourceNodeId, nodes, panelRelationsEnabled, relations, waypointPreview])
+  }, [activeTabs, ghosted, nodes, panelRelationsEnabled, relations, waypointPreview])
 
   const isEmphasized = (connection: RenderedConnection) =>
     hoveredId === connection.relation.id || selection.includes(connection.source.id) || selection.includes(connection.target.id)
@@ -162,13 +161,4 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
   )
 }
 
-const selectSourceNode = (state: CanvasDragState): string | null => (state.dragging ? state.sourceNodeId : null)
-
-// A stable object per ghost position so the selector result compares equal.
-let lastGhost: Point | null = null
-const selectGhostOrigin = (state: CanvasDragState): Point | null => {
-  const origin = state.dragging ? state.ghostOrigin ?? null : null
-  if (!origin) return (lastGhost = null)
-  if (lastGhost && lastGhost.x === origin.x && lastGhost.y === origin.y) return lastGhost
-  return (lastGhost = { x: origin.x, y: origin.y })
-}
+const selectGhosted = (state: CanvasDragState) => state.ghosted

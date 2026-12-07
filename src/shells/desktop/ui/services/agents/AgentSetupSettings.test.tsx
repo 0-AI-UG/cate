@@ -122,13 +122,13 @@ describe('AI & Agents settings', () => {
     expect(row('codex').querySelector('[role="region"]')).toBeNull()
     expect(host.querySelectorAll('[role="region"]')).toHaveLength(1)
     await expand('codex')
-    expect(row('codex').querySelector('[aria-label="Codex integration"]')).not.toBeNull()
+    expect(row('codex').querySelector('[aria-label="Codex Cate integration"]')).not.toBeNull()
   })
 
   it('does not call an installed signed-in Codex ready while its hooks need approval', async () => {
     inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'approval-required' }])
     await render()
-    expect(row('codex').querySelector('h3')?.textContent).toContain('Hooks need approval')
+    expect(row('codex').querySelector('h3')?.textContent).toContain('Cate integration needs approval')
     expect(row('codex').querySelector('h3')?.textContent).not.toContain('Ready')
     await expand('codex')
     expect(row('codex').textContent).toContain('/hooks')
@@ -203,10 +203,10 @@ describe('AI & Agents settings', () => {
     setupInspect.mockResolvedValue(state)
     await render()
     await expand('codex')
-    await act(async () => row('codex').querySelector<HTMLButtonElement>('[aria-label="Codex integration"]')!.click())
+    await act(async () => row('codex').querySelector<HTMLButtonElement>('[aria-label="Codex Cate integration"]')!.click())
     await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((o) => o.textContent === 'On')!.click())
     expect(setSetting).toHaveBeenCalledWith({ key: 'agentHookInjection', value: { codex: 'on' } })
-    expect(row('codex').textContent).not.toContain('Integration off')
+    expect(row('codex').textContent).not.toContain('Cate integration off')
   })
 
 

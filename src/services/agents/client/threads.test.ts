@@ -1,43 +1,65 @@
 import { describe, expect, it } from 'vitest'
 import type { TerminalStatus } from '@services/terminal/contract'
 import type { PanelAgentState } from '../contract'
-import { ThreadWatch, groupThreads, threadActivityText } from './threads'
+import { ThreadWatch, mergeThreads, threadKey, type WorkspaceThreadsInput } from './threads'
 
 const terminal = (activity: TerminalStatus['activity'], patch: Partial<TerminalStatus> = {}): TerminalStatus => ({
   id: 't', panelId: 'p', pid: 1, shell: 'zsh', alive: true, exitCode: null, activity, cwd: null, viewers: 1, ...patch,
 })
 const agent = (patch: Partial<PanelAgentState>) => ({ panelId: 'p', agentId: 'claude-code', ...patch }) as PanelAgentState
 
+const panel = (id: string, title = '') => ({ id, type: 'terminal' as const, title, fields: {} })
+const input = (patch: Partial<WorkspaceThreadsInput>): WorkspaceThreadsInput => ({
+  workspaceId: 'ws', workspaceName: 'cate', machineName: 'studio', panels: { p: panel('p') }, agents: {}, terminals: {}, ...patch,
+})
+const listed = (watch: ThreadWatch, patch: Partial<WorkspaceThreadsInput>) => watch.read(input(patch)).threads.map((t) => t.panel.id)
+
 describe('threads', () => {
-  it('a command becomes a thread while it runs and waits on the person once it finished', () => {
-    const threads = new ThreadWatch()
-    expect(threads.activity('p', undefined, terminal({ type: 'idle' } as TerminalStatus['activity']))).toBeNull()
-    expect(threads.activity('p', undefined, terminal({ type: 'running', processName: 'npm' } as TerminalStatus['activity']))).toEqual({ phase: 'running', label: 'npm' })
-    expect(threads.activity('p', undefined, terminal({ type: 'idle' } as TerminalStatus['activity']))).toEqual({ phase: 'attention', label: 'Command finished' })
-    threads.reset()
-    expect(threads.activity('p', undefined, terminal({ type: 'idle' } as TerminalStatus['activity']))).toBeNull()
+  it('a finished command waits on the person; a running one is no thread', () => {
+    const watch = new ThreadWatch()
+    const idle = { t: terminal({ type: 'idle' } as TerminalStatus['activity']) }
+    expect(listed(watch, { terminals: idle })).toEqual([])
+    expect(listed(watch, { terminals: { t: terminal({ type: 'running', processName: 'npm' } as TerminalStatus['activity']) } })).toEqual([])
+    expect(listed(watch, { terminals: idle })).toEqual(['p'])
+    watch.reset()
+    expect(listed(watch, { terminals: idle })).toEqual([])
   })
 
-  it('only an agent hook proves a blocking prompt, and blocked threads come first', () => {
-    const threads = new ThreadWatch()
-    expect(threads.activity('p', agent({ status: 'waitingForInput', canReceivePrompt: false }), undefined)).toEqual({ phase: 'blocked', label: 'Needs your response' })
-    const grouped = groupThreads([{ id: 'a', phase: 'attention' as const }, { id: 'r', phase: 'running' as const }, { id: 'b', phase: 'blocked' as const }, { id: 'u', phase: 'unknown' as const }])
-    expect(grouped).toEqual({ blocked: [{ id: 'b', phase: 'blocked' }], attention: [{ id: 'a', phase: 'attention' }], working: [{ id: 'r', phase: 'running' }], unknown: [{ id: 'u', phase: 'unknown' }] })
+  it('an agent waits on the person when its turn is over or it asks something', () => {
+    const watch = new ThreadWatch()
+    expect(listed(watch, { agents: { p: agent({ status: 'waitingForInput', canReceivePrompt: true, present: true }) } })).toEqual(['p'])
+    expect(listed(watch, { agents: { p: agent({ status: 'waitingForInput', canReceivePrompt: false, present: true }) } })).toEqual(['p'])
+    // Just opened, before its first hook: ready like any other.
+    expect(listed(watch, { agents: { p: agent({ status: 'notRunning', present: true }) } })).toEqual(['p'])
+    expect(listed(watch, { agents: { p: agent({ status: 'running', present: true }) } })).toEqual([])
+    expect(listed(watch, { agents: { p: agent({ status: 'finished', present: false }) } })).toEqual([])
   })
 
-  it('names why an agent reports no status', () => {
-    const threads = new ThreadWatch()
-    expect(threads.activity('p', agent({ status: 'notRunning', present: true, hooksMissing: true }), undefined)).toEqual({ phase: 'unknown', label: 'Hooks off', hooks: 'off' })
-    expect(threads.activity('p', agent({ status: 'notRunning', present: true, hooksNeedApproval: true }), undefined)).toEqual({ phase: 'unknown', label: 'Hooks need approval', hooks: 'needsApproval' })
-    expect(threads.activity('p', agent({ status: 'notRunning', present: true }), undefined)).toEqual({ phase: 'unknown', label: 'Status unavailable' })
+  it('agents without status are no threads and add up to one warning', () => {
+    const watch = new ThreadWatch()
+    const read = watch.read(input({
+      panels: { a: panel('a'), b: panel('b'), c: panel('c') },
+      agents: {
+        a: agent({ panelId: 'a', status: 'notRunning', present: true, hooksMissing: true }),
+        b: agent({ panelId: 'b', status: 'notRunning', present: true, hooksNeedApproval: true }),
+        c: agent({ panelId: 'c', status: 'notRunning', present: false, hooksMissing: true }),
+      },
+    }))
+    expect(read).toEqual({ workspaceId: 'ws', threads: [], unreported: 2 })
+    const other = { workspaceId: 'other', threads: [], unreported: 1 }
+    expect(mergeThreads([{ workspaceId: 'ws', threads: [], unreported: 0 }, other, read]).unreported).toEqual({ count: 3, workspaceId: 'other' })
+    expect(mergeThreads([{ workspaceId: 'ws', threads: [], unreported: 0 }]).unreported).toBeNull()
   })
 
-  it('shows reported activity and never substitutes the prompt', () => {
-    const chat = { generation: 0, status: 'running' as const, canReceivePrompt: false, stepsSince: '2026-11-07T20:00:00Z', prompts: [],
-      messages: [{ role: 'user' as const, text: 'explain this', createdAt: '2026-11-07T20:00:00Z' }], steps: [] }
-    expect(threadActivityText(chat)).toBeNull()
-    expect(threadActivityText({ ...chat, steps: [{ tool: 'Read', subject: 'README.md', at: '2026-11-07T20:00:02Z' }] })).toBe('Read: README.md')
-    expect(threadActivityText({ ...chat, messages: [...chat.messages, { role: 'assistant', text: 'Checking the project structure.', createdAt: '2026-11-07T20:00:03Z' }] })).toBe('Checking the project structure.')
-    expect(threadActivityText({ ...chat, steps: [{ tool: 'Read', subject: 'old.ts', at: '2026-11-07T19:00:00Z' }] })).toBeNull()
+  it('builds a workspace\'s threads from its panels, agents and terminals', () => {
+    const watch = new ThreadWatch()
+    const read = watch.read(input({
+      panels: { a: panel('a', 'Fix tests'), b: panel('b'), idle: panel('idle') },
+      agents: { a: agent({ panelId: 'a', agentName: 'Claude Code', status: 'waitingForInput', canReceivePrompt: true, present: true }) },
+      terminals: { t: terminal({ type: 'running', processName: 'npm' } as TerminalStatus['activity'], { panelId: 'b' }) },
+    }))
+    expect(read.threads).toMatchObject([
+      { key: threadKey('ws', 'a'), workspaceId: 'ws', workspaceName: 'cate', machineName: 'studio', title: 'Fix tests', agentId: 'claude-code', agentName: 'Claude Code' },
+    ])
   })
 })

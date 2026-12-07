@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { popoverLayer, useEscapeLayer } from './dialogLayers'
+import { withinLayer } from './layerOwnership'
 
 type DismissEvent = 'mousedown' | 'click'
 
@@ -47,17 +48,9 @@ export function useDismissableLayer({
     if (!open) return
     const onOutside = (event: MouseEvent): void => {
       const target = event.target as Node
-      if (contentRef.current?.contains(target)) return
-      // A child selector portals beside its parent, rather than inside it.
-      // Follow its trigger back to the owning layer before dismissing.
-      let child = target instanceof Element ? target.closest('[data-popover-owner]') : null
-      const visited = new Set<Element>()
-      while (child && !visited.has(child)) {
-        visited.add(child)
-        const owner = document.getElementById(child.getAttribute('data-popover-owner') ?? '')
-        if (owner && contentRef.current?.contains(owner)) return
-        child = owner?.closest('[data-popover-owner]') ?? null
-      }
+      // A child menu or selector portals beside its parent, rather than
+      // inside it; a press in it is still inside this layer.
+      if (withinLayer(contentRef.current, target)) return
       if (triggerRefsRef.current.some((ref) => ref.current?.contains(target))) return
       dismissRef.current()
     }

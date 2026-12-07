@@ -9,13 +9,6 @@ import { disconnectPanels, setRelationContextMode } from './actions'
 import { relationRoleOf, useRelationMap, useRelationPanels, useRelationsEnabled } from './host'
 import { relationUiPort, type RelationContextTransport } from './port'
 
-export const CONTEXT_MODE_LABELS: Record<RelationContextMode, string> = {
-  auto: 'Auto',
-  once: 'Next',
-  always: 'Always',
-  off: 'Off',
-}
-
 export interface PanelConnectionsState {
   /** Connected panels, in relation order; empty when relations are off or
    *  the panel cannot take a prompt. */

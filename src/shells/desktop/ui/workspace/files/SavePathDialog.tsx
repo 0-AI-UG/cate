@@ -6,7 +6,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { FilePen, Replace, Save } from 'lucide-react'
 import { getFileIcon } from './FileTreeNode'
 import { FolderList } from './FolderList'
 import { ListDialog, ListField, ListRow, useListNavigation } from '../../kernel/interaction'
@@ -201,7 +200,6 @@ export function SavePathDialog({ workspaceId, defaultPath, rootPath, title = 'Sa
         onEscape={onEscape}
         ariaLabel={`Replace ${replaceName}`}
         width={520}
-        icon={<Save size={16} />}
         title={`Replace “${replaceName}”?`}
         subtitle={`It already exists in ${relativeTo(dir, rootPath)}`}
         hints={replaceNav.hints}
@@ -209,8 +207,8 @@ export function SavePathDialog({ workspaceId, defaultPath, rootPath, title = 'Sa
         onKeyDown={replaceNav.onKeyDown}
       >
         <div ref={listRef} role="listbox" aria-label={`Replace ${replaceName}`} tabIndex={0} className="flex flex-col gap-px outline-none">
-          <ListRow icon={<FilePen size={14} />} label="Choose another name" {...replaceNav.rowProps(0)} />
-          <ListRow icon={<Replace size={14} />} label="Replace" detail="overwrites it" danger {...replaceNav.rowProps(1)} />
+          <ListRow label="Choose another name" {...replaceNav.rowProps(0)} />
+          <ListRow label="Replace" danger {...replaceNav.rowProps(1)} />
         </div>
       </ListDialog>
     )
@@ -232,7 +230,6 @@ export function SavePathDialog({ workspaceId, defaultPath, rootPath, title = 'Sa
       onEscape={onEscape}
       ariaLabel={title}
       width={520}
-      icon={<Save size={16} />}
       title={title}
       subtitle={pathDisplayName(rootPath) || rootPath}
       hints={[...nav.hints, ...(entryAt(active)?.isDirectory ? [{ keys: ['→'], label: 'Open' }] : [])]}
@@ -247,7 +244,6 @@ export function SavePathDialog({ workspaceId, defaultPath, rootPath, title = 'Sa
           aria-label="File name"
           placeholder="File name"
           active={active < 0}
-          icon={<FilePen size={14} />}
           value={name}
           onFocus={() => nav.setActive(-1)}
           onChange={(event) => { setName(event.target.value); setError(null); nav.setActive(-1) }}
