@@ -245,16 +245,18 @@ describe('keyboard dispatch', () => {
 
 describe('ui state', () => {
   it('normalizes a hand-edited file and persists edits to the device', async () => {
-    expect(normalizeUiState({ minimapButtonCorner: 'middle', telemetryNoticeAcknowledgedVersion: -1, onboardingCompleted: 'yes', usageMetric: 'spend', usageWindowDays: 14 }))
-      .toEqual({ minimapButtonCorner: 'bottom-right', telemetryNoticeAcknowledgedVersion: 0, onboardingCompleted: false, sidebarTreeCollapsed: [], whatsNewSeenVersion: '', usageMetric: 'cost', usageWindowDays: 30 })
+    expect(normalizeUiState({ minimapButtonCorner: 'middle', telemetryNoticeAcknowledgedVersion: -1, onboardingCompleted: 'yes', sidebarSectionsCollapsed: ['attention', 3], usageMetric: 'spend', usageWindowDays: 14 }))
+      .toEqual({ minimapButtonCorner: 'bottom-right', telemetryNoticeAcknowledgedVersion: 0, onboardingCompleted: false, sidebarTreeCollapsed: [], sidebarSectionsCollapsed: ['attention'], whatsNewSeenVersion: '', usageMetric: 'cost', usageWindowDays: 30 })
     const device = createMemoryDeviceStore({ [UI_STATE_DOCUMENT]: { onboardingCompleted: true } })
     const store = createUiStateStore(device)
     expect(store.getSnapshot().loaded).toBe(false)
     await store.load()
     expect(store.getSnapshot()).toMatchObject({ loaded: true, onboardingCompleted: true })
+    expect(store.getSnapshot().sidebarSectionsCollapsed).toEqual([])
     store.set('minimapButtonCorner', 'top-left')
+    store.set('sidebarSectionsCollapsed', ['background'])
     await Promise.resolve()
-    expect(await device.get(UI_STATE_DOCUMENT)).toEqual({ minimapButtonCorner: 'top-left', telemetryNoticeAcknowledgedVersion: 0, onboardingCompleted: true, sidebarTreeCollapsed: [], whatsNewSeenVersion: '', usageMetric: 'cost', usageWindowDays: 30 })
+    expect(await device.get(UI_STATE_DOCUMENT)).toEqual({ minimapButtonCorner: 'top-left', telemetryNoticeAcknowledgedVersion: 0, onboardingCompleted: true, sidebarTreeCollapsed: [], sidebarSectionsCollapsed: ['background'], whatsNewSeenVersion: '', usageMetric: 'cost', usageWindowDays: 30 })
     device.change(UI_STATE_DOCUMENT, { onboardingCompleted: false })
     expect(store.getSnapshot().onboardingCompleted).toBe(false)
   })

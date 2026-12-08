@@ -95,7 +95,7 @@ describe('Share and Devices', () => {
     act(() => root.render(<SharePanel workspaceId="w1" />))
     await flush()
     expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Host computer only')
-    expect(host.textContent).toContain('Devices you invite can run commands and read files as you.')
+    expect(host.textContent).toContain('Invited devices can read files and run commands as you.')
     expect(calls).toEqual([])
     await act(async () => { row('Invite a device').click() })
     await flush()

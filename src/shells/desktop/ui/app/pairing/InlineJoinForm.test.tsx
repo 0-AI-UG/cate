@@ -40,6 +40,8 @@ it('keeps pending and failed joins in the same row, retaining the code for retry
   h.join.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject }))
   act(() => root.render(<InlineJoinForm request={{ code: 'my-token' }} />))
   const form = host.querySelector('form')!
+  const input = form.querySelector('input')!
+  const inputRow = input.parentElement!
   act(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
   expect(host.querySelector('input')?.disabled).toBe(true)
   expect(host.querySelector('[aria-label="Joining"]')?.getAttribute('aria-busy')).toBe('true')
@@ -47,8 +49,10 @@ it('keeps pending and failed joins in the same row, retaining the code for retry
   expect(host.querySelector('input')?.value).toBe('my-token')
   expect(host.querySelector('input')?.disabled).toBe(false)
   expect(host.querySelector('[role="alert"]')?.textContent).toBe('This invite expired.')
-  expect(form.className).toContain('h-8')
-  expect(form.className).not.toContain('flex-col')
+  expect(form.querySelector('input')).toBe(input)
+  expect(input.parentElement).toBe(inputRow)
+  expect(inputRow.classList.contains('h-8')).toBe(true)
+  expect(form.querySelector('[role="alert"]')?.parentElement).toBe(form)
   expect(useUIStore.getState().openDialogOpen).toBe(true)
   expect(h.select).not.toHaveBeenCalled()
 })

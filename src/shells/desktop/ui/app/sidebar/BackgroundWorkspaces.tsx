@@ -50,7 +50,7 @@ export function BackgroundWorkspaces({ query = '' }: { query?: string }): JSX.El
 
   return (
     <div className="pb-1" role="group" aria-label="Running in background" data-background-workspaces>
-      <SidebarGroupHeader id="background" collapsed={collapsed} className="px-3 pt-4 pb-1 text-xs text-muted" title="These workspaces still run on this computer, but are not open here. Open one to use it, or stop it.">
+      <SidebarGroupHeader id="background" collapsed={collapsed} className="px-3 pt-4 pb-1 text-xs text-muted" tooltip="These workspaces still run on this computer, but are not open here. Open one to use it, or stop it.">
         Running in background
       </SidebarGroupHeader>
       {!collapsed && list.map((workspace) => <BackgroundRow key={workspace.root} workspace={workspace} onStop={() => stop(workspace)} />)}
@@ -83,9 +83,11 @@ function BackgroundRow({ workspace, onStop }: { workspace: BackgroundWorkspace; 
         menuOpen ? 'bg-[color-mix(in_srgb,var(--surface-2)_50%,transparent)]' : 'hover:bg-[color-mix(in_srgb,var(--surface-2)_50%,transparent)]'
       }`}>
       <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted" aria-hidden="true"><Folder size={15} /></span>
-      <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] text-secondary opacity-70 focus:outline-none" title={workspace.root} aria-label={`Open ${workspace.name}`}>
-        {workspace.name}
-      </button>
+      <Tooltip label={workspace.root}>
+        <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] text-secondary opacity-70 focus:outline-none" aria-label={`Open ${workspace.name}`}>
+          {workspace.name}
+        </button>
+      </Tooltip>
       <Tooltip label="Stop">
         <button
           type="button"

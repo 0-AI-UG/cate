@@ -4,6 +4,7 @@
 
 import type { ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
+import { Tooltip } from '../../kernel/interaction'
 import { setUiState, uiState, useUiState } from '../../kernel/state'
 
 export function useSectionCollapsed(id: string): boolean {
@@ -15,19 +16,20 @@ function toggleSection(id: string): void {
   setUiState('sidebarSectionsCollapsed', collapsed.includes(id) ? collapsed.filter((k) => k !== id) : [...collapsed, id])
 }
 
-export function SidebarGroupHeader({ id, collapsed, className, title, children }: {
+export function SidebarGroupHeader({ id, collapsed, className, tooltip, children }: {
   id: string
   collapsed: boolean
   className: string
-  title?: string
+  tooltip?: string
   /** The label, and anything trailing it (a count). */
   children: ReactNode
 }): JSX.Element {
-  return (
-    <button type="button" aria-expanded={!collapsed} title={title} onClick={() => toggleSection(id)}
+  const button = (
+    <button type="button" aria-expanded={!collapsed} onClick={() => toggleSection(id)}
       className={`group/section w-full flex items-center gap-1 text-left hover:text-primary focus-visible:outline-offset-[-2px] ${className}`}>
       <ChevronRight size={12} className={`shrink-0 transition-transform ${collapsed ? '' : 'rotate-90'}`} />
       {children}
     </button>
   )
+  return tooltip ? <Tooltip label={tooltip}>{button}</Tooltip> : button
 }
