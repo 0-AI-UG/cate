@@ -4,9 +4,10 @@
 // same 15-char name `ps -o comm=` prints on Linux.
 
 import { readdir, readFile, readlink } from 'node:fs/promises'
+import { basename } from 'node:path'
 
 export interface ProcTree {
-  /** comm basename, keyed by pid. */
+  /** Process name, keyed by pid. */
   nameByPid: Map<number, string>
   /** direct child pids, keyed by parent pid. */
   childrenByPid: Map<number, number[]>
@@ -51,7 +52,15 @@ export async function snapshotProcessTreeProc(): Promise<ProcTree> {
       const parsed = parseStat(content)
       if (!parsed) return
       const pid = parseInt(entry, 10)
-      nameByPid.set(pid, parsed.comm)
+      // Some runtimes label the main thread rather than the process. The
+      // launcher's argv[0] still identifies it, including Node-based CLIs.
+      const name = parsed.comm === 'MainThread'
+        ? await readFile(`/proc/${entry}/cmdline`, 'utf-8').then(
+          (cmdline) => basename(cmdline.split('\0', 1)[0]) || parsed.comm,
+          () => parsed.comm,
+        )
+        : parsed.comm
+      nameByPid.set(pid, name)
       const siblings = childrenByPid.get(parsed.ppid)
       if (siblings) siblings.push(pid)
       else childrenByPid.set(parsed.ppid, [pid])
