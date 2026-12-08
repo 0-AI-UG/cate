@@ -10,7 +10,7 @@
 // tooltip or a hard-coded key from coming back.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { expect, it } from 'vitest'
 
 const SHELL = join(__dirname, '..', '..', '..')
@@ -24,7 +24,10 @@ function sources(dir: string): string[] {
   })
 }
 
-const read = (root: string) => sources(root).map((path) => ({ path: relative(root, path), text: readFileSync(path, 'utf8') }))
+const read = (root: string) => sources(root).map((path) => ({
+  path: relative(root, path).split(sep).join('/'),
+  text: readFileSync(path, 'utf8'),
+}))
 const ui = read(UI)
 /** The renderer draws window chrome with the same pieces. */
 const views = [...ui, ...read(join(SHELL, 'renderer')).map((file) => ({ ...file, path: `renderer/${file.path}` }))]
