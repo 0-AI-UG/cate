@@ -57,6 +57,8 @@ struct JoinView: View {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(.theme(\.background))
             .navigationTitle("Join a workspace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

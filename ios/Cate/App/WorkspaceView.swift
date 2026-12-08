@@ -13,7 +13,6 @@ import UIKit
 
 struct WorkspaceView: View {
     @Environment(CoreHost.self) private var core
-    @Environment(\.palette) private var palette
     let workspaceId: String
     /// The dock panel on screen.
     @State private var selected: String?
@@ -73,7 +72,8 @@ struct WorkspaceView: View {
                 ContentUnavailableView("Workspace not found", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
             }
         }
-        .background { palette.canvas.ignoresSafeArea() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.theme(\.canvas))
         .scrollEdgeEffectHidden(for: .top)
         .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .navigationTitle(workspace?.name ?? "Workspace")

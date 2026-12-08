@@ -13,6 +13,7 @@ import { useUIStore } from '../state/uiStore'
 import { WorkspaceRow } from './WorkspaceRow'
 import { BackgroundWorkspaces } from './BackgroundWorkspaces'
 import { ThreadList } from './ThreadList'
+import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
 import { useWorkspacePlacements } from './placement'
 import { matchesSearch } from '@kernel/interaction/contract'
 
@@ -125,9 +126,9 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
   const shown = entries.filter((e) => matchesSearch(query, e.name))
   const inUse = shown.filter((e) => placements.get(e.id) === 'inUse')
   const groups = [
-    { title: 'Workspaces', shared: false, entries: inUse.filter((e) => e.kind !== 'paired') },
-    { title: 'Shared with you', shared: true, entries: inUse.filter((e) => e.kind === 'paired') },
-    { title: 'Not open', shared: false, entries: shown.filter((e) => placements.get(e.id) === 'notOpen') },
+    { id: 'workspaces', title: 'Workspaces', shared: false, collapsed: useSectionCollapsed('workspaces'), entries: inUse.filter((e) => e.kind !== 'paired') },
+    { id: 'shared', title: 'Shared with you', shared: true, collapsed: useSectionCollapsed('shared'), entries: inUse.filter((e) => e.kind === 'paired') },
+    { id: 'notOpen', title: 'Not open', shared: false, collapsed: useSectionCollapsed('notOpen'), entries: shown.filter((e) => placements.get(e.id) === 'notOpen') },
   ]
 
   const slotFor = (e: React.DragEvent, index: number): number => {
@@ -165,11 +166,11 @@ export function WorkspaceList({ headerTitle = 'Workspaces', headerLeadingAction,
           <div className="pb-1" role="tree" aria-label="Workspaces">
             {groups.map((group) => group.entries.length > 0 && (
               <div key={group.title} className={group.shared ? 'mt-3 mx-2 rounded-lg border border-subtle bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] pb-1' : ''} role="group" aria-label={group.title}>
-                <div className={`flex items-center gap-1.5 pt-4 pb-1 text-xs ${group.shared ? 'px-2.5 pt-2 text-primary' : 'px-3 text-muted'}`}>
+                <SidebarGroupHeader id={group.id} collapsed={group.collapsed} className={`gap-1.5 pt-4 pb-1 text-xs ${group.shared ? 'px-2.5 pt-2 text-primary' : 'px-3 text-muted'}`}>
                   {group.shared && <Globe size={12} className="shrink-0" />}
                   {group.title}
-                </div>
-        {group.entries.map((entry) => {
+                </SidebarGroupHeader>
+        {!group.collapsed && group.entries.map((entry) => {
           const index = entries.indexOf(entry)
           const isLast = entry === entries[entries.length - 1]
           return (

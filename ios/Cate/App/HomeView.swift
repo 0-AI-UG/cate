@@ -20,6 +20,7 @@ struct HomeView: View {
                 list
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background)
         .navigationTitle("Cate")
         .navigationBarTitleDisplayMode(.inline)

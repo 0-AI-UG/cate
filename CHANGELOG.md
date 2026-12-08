@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.3] - 2026-12-08
+
+This redesign beta updates the desktop sidebar and ships Cate Mobile 0.1.3 (build 24). Connection compatibility version remains 2.
+
+### Changed
+
+- **Desktop sidebar** remembers which workspace and attention sections are collapsed. Background workspace rows open the workspace and offer Stop in their context menu.
+
+### Fixed
+
+- **iOS appearance** fills the screen with the active theme in workspace, pairing, chat, browser tabs, file browsing, and review views.
+
 ## [2.2.0-beta.2] - 2026-12-07
 
 This redesign beta updates desktop and iOS together. Cate Mobile 0.1.3 (build 23) shares connection compatibility version 2 with the desktop beta.

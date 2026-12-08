@@ -249,6 +249,8 @@ struct BrowserPanelView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(.theme(\.background))
             .navigationTitle("Tabs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

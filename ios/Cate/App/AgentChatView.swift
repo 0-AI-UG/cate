@@ -75,6 +75,8 @@ struct AgentChatView: View {
         let working = agent.map { !$0.needsYou && ($0.working || conversation?.turn != nil) } ?? false
         let connected = workspace?.connection.usable == true
         content(workspace, agent, panel)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.theme(\.background))
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -27,6 +27,8 @@ export interface UiStateValues {
   onboardingCompleted: boolean
   /** Collapsed rows of the sidebar workspace tree (keys from treeCollapse). */
   sidebarTreeCollapsed: string[]
+  /** Collapsed sections of the sidebar (ids from SidebarGroupHeader). */
+  sidebarSectionsCollapsed: string[]
   /** The version whose "What's New" was shown ('' before the first). */
   whatsNewSeenVersion: string
   /** What the usage overview shows, and over how many days. */
@@ -39,6 +41,7 @@ export const DEFAULT_UI_STATE: UiStateValues = {
   telemetryNoticeAcknowledgedVersion: 0,
   onboardingCompleted: false,
   sidebarTreeCollapsed: [],
+  sidebarSectionsCollapsed: [],
   whatsNewSeenVersion: '',
   usageMetric: 'cost',
   usageWindowDays: 30,
@@ -58,6 +61,9 @@ export function normalizeUiState(raw: unknown): UiStateValues {
     sidebarTreeCollapsed: Array.isArray(o.sidebarTreeCollapsed)
       ? o.sidebarTreeCollapsed.filter((k): k is string => typeof k === 'string')
       : DEFAULT_UI_STATE.sidebarTreeCollapsed,
+    sidebarSectionsCollapsed: Array.isArray(o.sidebarSectionsCollapsed)
+      ? o.sidebarSectionsCollapsed.filter((k): k is string => typeof k === 'string')
+      : DEFAULT_UI_STATE.sidebarSectionsCollapsed,
     whatsNewSeenVersion: typeof o.whatsNewSeenVersion === 'string' ? o.whatsNewSeenVersion : DEFAULT_UI_STATE.whatsNewSeenVersion,
     usageMetric: USAGE_METRICS.includes(o.usageMetric as UsageMetric) ? (o.usageMetric as UsageMetric) : DEFAULT_UI_STATE.usageMetric,
     usageWindowDays: USAGE_WINDOW_DAYS.includes(o.usageWindowDays as UsageWindowDays)

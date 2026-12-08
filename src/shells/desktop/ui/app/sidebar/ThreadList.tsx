@@ -14,6 +14,7 @@ import { peekPanel } from '@client/host'
 import { PanelTitle, usePanelTitles, type PanelTitleProps } from '../../client/host'
 import { useTerminalStatuses } from '../state/statusStore'
 import { useUIStore } from '../state/uiStore'
+import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
 
 /** A thread as the sidebar shows it: focused when its panel has focus, its
  *  title drawn like every other panel title (icon, tint). */
@@ -68,6 +69,7 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
   const { threads, unreported } = mergeThreads(entries.filter((e) => open.includes(e.id)).flatMap((e) => byWorkspace[e.id] ?? []))
   const search = query.trim()
   const listed = threads.filter((thread) => matchesSearch(search, thread.title, thread.workspaceName))
+  const attentionCollapsed = useSectionCollapsed('attention')
 
   // Hovering a thread lights its panel up on the canvas. A thread of another
   // workspace shows that workspace meanwhile. A hidden tab is switched to and a
@@ -122,8 +124,10 @@ export function ThreadList({ entries, open, query = '', children, footer }: { en
         <div>
         {unreported && <UnreportedWarning unreported={unreported} />}
         {listed.length > 0 && <section aria-label="Needs attention">
-          <div className="px-3 pt-4 pb-1.5 flex justify-between text-xs text-secondary"><span>Needs attention</span><span>{listed.length}</span></div>
-          {listed.map(row)}
+          <SidebarGroupHeader id="attention" collapsed={attentionCollapsed} className="px-3 pt-4 pb-1.5 text-xs text-secondary">
+            <span className="flex-1">Needs attention</span><span>{listed.length}</span>
+          </SidebarGroupHeader>
+          {!attentionCollapsed && listed.map(row)}
         </section>}
         {search && listed.length === 0 && <p className="px-3 pt-4 text-xs text-secondary">No matching threads</p>}
         {children}
