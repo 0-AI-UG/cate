@@ -1626,13 +1626,16 @@ downloads list and its views, and hands page work to it.
   an agent may answer it (`cate browser dialog`). An agent's `login` needs a
   CLI opt-in (`cliBrowserPasswordsEnabled`, off by default) on top of browser
   control: the
-  runtime picks the one saved login for the page the driving client shows
-  and hands the credential to the page driver, never to the agent. Its
+  page driver resolves the sign-in field and returns its document's origin
+  and a single-use token. The runtime picks the saved login for that origin
+  and hands the credential and token to the driver, never to the agent.
+  The driver checks the original field and origin again before filling,
+  including for fields in embedded sign-in frames. Its
   `signup`, behind the same opt-in, uses an optional supplied `--password`
   or has the runtime generate a password,
   the driver fill it into the sign-up form's empty password fields, and the
-  runtime then save it as the login for the username the agent names. The driver
-  fills it only while the page still shows the origin chosen for that operation.
+  runtime then save it as the login for the username the agent names. For
+  signup, the driver fills it only while the page still shows the chosen origin.
   Saved passwords match exact origins first, then sibling HTTPS hosts within
   the same registrable domain and port (including private public suffixes).
   The page driver installs password detection in a named isolated world in

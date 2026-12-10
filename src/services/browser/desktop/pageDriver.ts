@@ -5,6 +5,7 @@
 // IPC (`./ipc.ts`); there is no global target lookup.
 
 import { clipboard, type WebContents } from 'electron'
+import { randomUUID } from 'node:crypto'
 import {
   BROWSER_ACTION_METHODS,
   BROWSER_ELEMENT_READ_METHODS,
@@ -18,6 +19,7 @@ import {
   matchBrowserElements,
   browserRecovery,
   browserStateWithin,
+  credentialOrigin,
   diffBrowserState,
   type BrowserActionOutcome,
   type BrowserDriverResult,
@@ -56,6 +58,12 @@ interface ElementTarget {
   backendNodeId: number
   frameId?: string
   sessionId?: string
+}
+
+interface LoginField {
+  target: ElementTarget
+  contextId: number
+  password: boolean
 }
 
 interface RefTarget {
@@ -150,6 +158,7 @@ export class PageDriver {
   private observations = new BrowserObservationCache()
   private documentEpoch = 0
   private userInputEpoch = 0
+  private readonly loginTargets = new Map<string, LoginField & { origin: string; documentEpoch: number; userInputEpoch: number }>()
   private agentInputDepth = 0
   private queue: Promise<unknown> = Promise.resolve()
   private activeGuard?: () => void
@@ -181,6 +190,7 @@ export class PageDriver {
     this.intercepting = false
     this.frames.clear()
     this.passwords.clear()
+    this.loginTargets.clear()
   }
   private readonly onDebuggerMessage = (_event: Electron.Event, method: string, params: unknown, sessionId?: string): void => {
     // The top frame's events come with an empty session id.
@@ -195,8 +205,6 @@ export class PageDriver {
       send: (method, params, sessionId) => this.send(method, params, sessionId),
       offset: async frameId => {
         await this.currentFrameIds()
-        // Chromium omits out-of-process children from the root frame tree.
-        for (const sessionId of this.frames.sessionIds()) this.frames.record((await this.send('Page.getFrameTree', {}, sessionId)).frameTree)
         return this.frameOffset(frameId, false)
       },
       automated: () => this.agentInputDepth > 0,
@@ -260,6 +268,7 @@ export class PageDriver {
     this.observations.clear()
     this.frames.clear()
     this.passwords.clear()
+    this.loginTargets.clear()
     if (!this.contents.isDestroyed()) {
       this.contents.debugger.removeListener('message', this.onDebuggerMessage)
       this.contents.debugger.removeListener('detach', this.onDebuggerDetach)
@@ -385,21 +394,89 @@ export class PageDriver {
     return true
   }
 
-  /** Fills the saved login the runtime chose (`credential`, saved for
-   *  `origin`) into the sign-in form: the target's, or the page's. A step that
-   *  asks for the username alone gets the username. */
-  private async login(target: ElementTarget | undefined, credential: { username: string; password: string; origin: string }): Promise<string[]> {
-    // The page must still show the credential's origin (it may have navigated
-    // since the runtime chose), and the field must belong to the page itself,
-    // not to a frame of another site.
-    if (target?.sessionId) throw new Error('browser-login-origin-mismatch')
-    const password = await this.locate(target, PASSWORD_FIELD)
-    const field = password ?? await this.locate(target, USERNAME_FIELD)
+  /** Resolves the field before the runtime selects a credential. Only the
+   *  origin and a single-use token leave the driver. */
+  private async resolveLogin(args: BrowserArgs): Promise<{ origin: string; token: string }> {
+    let target: ElementTarget | undefined
+    const locator = browserLocatorOf(args)
+    if (locator) {
+      if (args.target != null) throw new Error('browser-target-or-locator')
+      const { id, observation } = await this.locateElement(locator, typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined)
+      target = this.element(id, observation)
+    } else if (args.target != null) {
+      target = this.element(args.target, await this.baseline(args))
+    }
+
+    const documentEpoch = this.documentEpoch
+    const userInputEpoch = this.userInputEpoch
+    const [mainFrame, ...childFrames] = await this.currentFrameIds()
+    let field = await this.findLoginField(target?.frameId ?? mainFrame, target)
+    if (!field && !target) {
+      for (const frameId of childFrames) {
+        if (!(await this.loginFrameVisible(frameId))) continue
+        const candidate = await this.findLoginField(frameId)
+        if (!candidate) continue
+        if (field) throw new Error('browser-login-ambiguous-frame')
+        field = candidate
+      }
+    }
     if (!field) throw new Error('browser-login-field-not-found')
-    await this.checkOrigin(field, credential.origin)
-    this.check()
-    if (password) await this.fillLogin(password, credential)
-    else if (!(await this.fillUsernameStep(field, credential))) {
+    const origin = await this.loginOrigin(field.target, field.contextId)
+    if (!origin || documentEpoch !== this.documentEpoch) throw new Error('browser-login-target-changed')
+    const token = randomUUID()
+    // Keep abandoned lookups bounded when the runtime finds no saved login.
+    if (this.loginTargets.size >= 32) this.loginTargets.delete(this.loginTargets.keys().next().value!)
+    this.loginTargets.set(token, { ...field, target: { ...field.target, objectId: undefined }, origin, documentEpoch, userInputEpoch })
+    return { origin, token }
+  }
+
+  private async findLoginField(frameId: string, scope?: ElementTarget): Promise<LoginField | undefined> {
+    if (!frameId) throw new Error('browser-frame-unavailable')
+    const sessionId = this.frames.sessionOf(frameId)
+    const { executionContextId } = await this.send('Page.createIsolatedWorld', { frameId, worldName: 'cate-browser-login' }, sessionId)
+    if (typeof executionContextId !== 'number') throw new Error('browser-frame-unavailable')
+    const document = { frameId, sessionId, contextId: executionContextId }
+    const password = await this.locate(scope, PASSWORD_FIELD, document)
+    const target = password ?? await this.locate(scope, USERNAME_FIELD, document)
+    return target && { target, contextId: executionContextId, password: !!password }
+  }
+
+  private async loginFrameVisible(frameId: string): Promise<boolean> {
+    for (let child = frameId, parent = this.frames.parent(child); parent; child = parent, parent = this.frames.parent(child)) {
+      const sessionId = this.frames.sessionOf(parent)
+      const { backendNodeId } = await this.send('DOM.getFrameOwner', { frameId: child }, sessionId)
+      if (typeof backendNodeId !== 'number') return false
+      const { value } = await this.callOn({ backendNodeId, sessionId }, `function () {
+        const rect = this.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && this.checkVisibility({opacityProperty:true,visibilityProperty:true});
+      }`)
+      if (value !== true) return false
+    }
+    return true
+  }
+
+  private async loginOrigin(target: ElementTarget, contextId: number): Promise<string | null> {
+    const { value } = await this.callOn(target, 'function () { return this.isConnected ? this.ownerDocument.defaultView.origin : null; }', true, contextId)
+    return typeof value === 'string' ? credentialOrigin(value) : null
+  }
+
+  private async login(token: unknown, credential: { username: string; password: string; origin: string }): Promise<string[]> {
+    const field = typeof token === 'string' ? this.loginTargets.get(token) : undefined
+    if (typeof token === 'string') this.loginTargets.delete(token)
+    if (!field || field.documentEpoch !== this.documentEpoch) throw new Error('browser-login-target-changed')
+    if (field.userInputEpoch !== this.userInputEpoch) throw new Error('browser-action-preempted-by-user')
+    const { target, contextId, origin } = field
+    // Re-resolve the exact node in the original isolated context. A navigated
+    // frame has lost that context, even when it loaded the same origin again.
+    const resolved = await this.send('DOM.resolveNode', {
+      backendNodeId: target.backendNodeId, objectGroup: 'cate-browser', executionContextId: contextId,
+    }, target.sessionId)
+    const { objectId } = objectValue(resolved.object)
+    if (typeof objectId !== 'string') throw new Error('browser-login-target-changed')
+    const bound = { ...target, objectId }
+    if (credential.origin !== origin || await this.loginOrigin(bound, contextId) !== origin) throw new Error('browser-login-origin-mismatch')
+    if (field.password) await this.fillLogin(bound, credential)
+    else if (!(await this.fillUsernameStep(bound, credential))) {
       return [`Filled the username ${credential.username}; this step asks for no password. Continue, then run login again on the password step.`]
     }
     return [`Filled the saved login for ${credential.username || 'this site'}; the password is hidden. Submit the form to sign in.`]
@@ -435,18 +512,22 @@ export class PageDriver {
   }
 
   /** The element `declaration` returns, called on `scope` or the main document. */
-  private async locate(scope: ElementTarget | undefined, declaration: string): Promise<ElementTarget | undefined> {
+  private async locate(scope: ElementTarget | undefined, declaration: string, document?: { frameId: string; sessionId?: string; contextId: number }): Promise<ElementTarget | undefined> {
+    const sessionId = document?.sessionId ?? scope?.sessionId
     let result: Record<string, unknown>
-    if (scope) result = await this.callOn(scope, declaration, false)
+    if (scope) result = await this.callOn(scope, declaration, false, document?.contextId)
     else {
-      const response = await this.send('Runtime.evaluate', { expression: `(${declaration}).call(document)`, objectGroup: 'cate-browser', returnByValue: false })
+      const response = await this.send('Runtime.evaluate', {
+        expression: `(${declaration}).call(document)`, objectGroup: 'cate-browser', returnByValue: false,
+        ...(document ? { contextId: document.contextId } : {}),
+      }, sessionId)
       if (response.exceptionDetails) throw new Error('page-evaluation-failed')
       result = objectValue(response.result)
     }
     if (typeof result.objectId !== 'string' || result.subtype === 'null') return undefined
-    const node = objectValue((await this.send('DOM.describeNode', { objectId: result.objectId }, scope?.sessionId)).node)
+    const node = objectValue((await this.send('DOM.describeNode', { objectId: result.objectId }, sessionId)).node)
     if (typeof node.backendNodeId !== 'number') return undefined
-    return { objectId: result.objectId, backendNodeId: node.backendNodeId, frameId: scope?.frameId, sessionId: scope?.sessionId }
+    return { objectId: result.objectId, backendNodeId: node.backendNodeId, frameId: document?.frameId ?? scope?.frameId, sessionId }
   }
 
   /** Reports file choosers to the driver (`Page.fileChooserOpened`) instead
@@ -512,6 +593,7 @@ export class PageDriver {
       const parentId = typeof frame.parentId === 'string' ? frame.parentId : this.frames.parent(frameId ?? '')
       if (!event.sessionId && !parentId) {
         this.documentEpoch += 1
+        this.loginTargets.clear()
         this.fileChooser = undefined
         this.requests.clear()
         this.refs.clear()
@@ -543,6 +625,9 @@ export class PageDriver {
   }
 
   private dropRefsForFrame(frameId: string, sessionId?: string): void {
+    for (const [token, field] of this.loginTargets) {
+      if (field.target.frameId === frameId || (sessionId && field.target.sessionId === sessionId)) this.loginTargets.delete(token)
+    }
     for (const [ref, target] of this.refs) {
       if (target.frameId === frameId || (sessionId && target.sessionId === sessionId)) {
         this.refs.delete(ref)
@@ -1095,7 +1180,14 @@ export class PageDriver {
 
   /** The page's frames, the main frame first. */
   private async currentFrameIds(): Promise<string[]> {
-    return this.frames.record((await this.send('Page.getFrameTree')).frameTree)
+    const frames = new Set(this.frames.record((await this.send('Page.getFrameTree')).frameTree))
+    // Chromium omits out-of-process children from the root frame tree.
+    const children = await Promise.all(this.frames.sessionIds().map(sessionId =>
+      this.send('Page.getFrameTree', {}, sessionId).catch(() => undefined)))
+    for (const child of children) {
+      for (const frameId of this.frames.record(child?.frameTree)) frames.add(frameId)
+    }
+    return [...frames]
   }
 
   private async readAXState(viewport: BrowserViewportState): Promise<{ state: string; elements: BrowserElement[] }> {
@@ -1104,7 +1196,7 @@ export class PageDriver {
     return readBrowserAX({
       frames: frameIds.map(frameId => {
         const parentFrameId = this.frames.parent(frameId)
-        return { frameId, sessionId: this.frames.ownSession(frameId), parentFrameId, parentSessionId: this.frames.sessionOf(parentFrameId) }
+        return { frameId, sessionId: this.frames.sessionOf(frameId), parentFrameId, parentSessionId: this.frames.sessionOf(parentFrameId) }
       }),
       viewport,
       send: (method, params, sessionId) => this.send(method, params, sessionId),
@@ -1421,6 +1513,7 @@ export class PageDriver {
   }
 
   private async executeBound(method: string, args: BrowserArgs): Promise<BrowserDriverResult> {
+    if (method === 'resolveLogin') return { result: await this.resolveLogin(args) }
     if (BROWSER_OBSERVATION_METHODS.has(method)) return { result: await this.observe(args, method !== 'getAXState', method === 'getScreenshot') }
     if (BROWSER_LOG_METHODS.has(method)) return { result: this.log.read(method, args) }
     if (method === 'find') {
@@ -1562,8 +1655,7 @@ export class PageDriver {
       if (typeof credential.username !== 'string' || typeof credential.password !== 'string' || !credential.password || typeof credential.origin !== 'string') {
         throw new Error('browser-login-credential-required')
       }
-      const target = args.target === undefined || args.target === null ? undefined : this.element(args.target, observation)
-      notices.push(...await this.login(target, { username: credential.username, password: credential.password, origin: credential.origin }))
+      notices.push(...await this.login(args.loginToken, { username: credential.username, password: credential.password, origin: credential.origin }))
       verified = true
     } else if (method === 'signup') {
       const credential = objectValue(args.credential)
