@@ -45,3 +45,6 @@ docs/superpowers/
 # Local performance reports and samples; profiling tests remain versioned.
 /docs/performance/*.json
 /docs/performance/*.md
+
+# Local benchmark, screenshot and probe outputs
+/output/
