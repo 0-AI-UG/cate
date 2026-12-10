@@ -1,28 +1,33 @@
-// =============================================================================
-// Tooltip — lightweight hover label rendered via a portal (reliable in Electron
-// where native `title` tooltips are flaky). Positions a small chip just below
-// the wrapped element. Theme-safe (uses surface/border/text tokens).
-// =============================================================================
+// The hover label of a control, drawn in a portal (native `title` tooltips
+// are flaky in Electron). A control that does what an action does names it
+// (`action`): the tooltip shows the action's current key as key caps after
+// the label (`ActionKeys`), so every key a tooltip shows comes from the
+// shortcut registry. A key no action binds (a dialog's Esc) is `keys`.
+// Label text never spells a key itself.
 
 import React, { cloneElement, isValidElement, useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import type { ActionId } from '@kernel/interaction/contract'
-import { shortcutDisplay } from '@kernel/interaction'
-import { useResolvedShortcuts } from '../shortcuts/hooks'
+import { FloatingLayer } from './Popover'
+import type { ActionId, StoredShortcut } from '@kernel/interaction/contract'
+import { actionSpec } from '@kernel/interaction'
+import { ActionKeys, Keys } from './Keys'
+import { ACTION_ATTRIBUTE } from './dialogLayers'
 
 interface TooltipProps {
+  /** The action the control runs: its key is shown, and its title is the
+   *  default label. */
   action?: ActionId
-  label: string
+  /** A fixed key the control answers to (no action binds it). */
+  keys?: StoredShortcut
+  label?: string
+  content?: React.ReactNode
   placement?: 'top' | 'bottom' | 'right' | 'left'
   /** Hides the label while something else speaks for the element. */
   suppressed?: boolean
   children: React.ReactElement<React.HTMLAttributes<HTMLElement>>
 }
 
-export const Tooltip: React.FC<TooltipProps> = ({ label, action, placement = 'bottom', suppressed = false, children }) => {
-  const shortcuts = useResolvedShortcuts()
-  const key = shortcutDisplay(shortcuts, action)
-  const text = key ? `${label} (${key})` : label
+export const Tooltip: React.FC<TooltipProps> = ({ label, content, action, keys, placement = 'bottom', suppressed = false, children }) => {
+  const text = label ?? (action ? actionSpec(action)?.title ?? '' : '')
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -92,6 +97,8 @@ export const Tooltip: React.FC<TooltipProps> = ({ label, action, placement = 'bo
     .join(' ') || undefined
   const child = cloneElement(children, {
     'aria-describedby': describedBy,
+    // The control runs `action`: in a modal dialog its key presses it.
+    ...(action ? { [ACTION_ATTRIBUTE]: action } : {}),
     onMouseEnter: (event: React.MouseEvent<HTMLElement>) => {
       children.props.onMouseEnter?.(event)
       if (!event.defaultPrevented) show(event.currentTarget)
@@ -118,12 +125,13 @@ export const Tooltip: React.FC<TooltipProps> = ({ label, action, placement = 'bo
     <>
       {child}
       {anchor && !suppressed &&
-        createPortal(
-          <div
+        (
+          <FloatingLayer
+            zIndex={100}
             ref={tooltipRef}
             id={tooltipId}
             role="tooltip"
-            className="fixed z-[100] pointer-events-none px-1.5 py-0.5 rounded bg-surface-2 border border-subtle text-[11px] text-primary whitespace-normal shadow-lg"
+            className={`pointer-events-none px-1.5 py-0.5 border border-subtle text-[11px] text-primary whitespace-normal shadow-lg ${content ? 'rounded-lg bg-surface-1' : 'rounded bg-surface-1'}`}
             style={{
               visibility: 'hidden',
               width: 'max-content',
@@ -131,9 +139,13 @@ export const Tooltip: React.FC<TooltipProps> = ({ label, action, placement = 'bo
               overflowWrap: 'anywhere',
             }}
           >
-            {text}
-          </div>,
-          document.body,
+            {content ?? (
+              <span className="inline-flex items-center gap-1.5">
+                {text}
+                {action ? <ActionKeys action={action} /> : keys ? <Keys shortcut={keys} /> : null}
+              </span>
+            )}
+          </FloatingLayer>
         )}
     </>
   )

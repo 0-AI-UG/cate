@@ -18,7 +18,7 @@ import { settingsCapability } from '@kernel/settings/contract'
 import { createSettingsHandlers, createWorkspaceSettingsStore, settingsCapabilityImpl } from '@kernel/settings/runtime'
 import { workspaceSettingsTable } from '@panels/settings'
 import { RUNTIME_STOP_DEADLINE_MS, runtimeIdFromCanonicalRoot, type RuntimeEndpoints } from '@runtime/data/contract'
-import { canonicalRoot, cateHome, ensureLocalEndpoint, workspaceDataDir } from '@runtime/data/node'
+import { canonicalRoot, cateHome, ensureLocalEndpoint, socketAnswers, workspaceDataDir } from '@runtime/data/node'
 import {
   acquireRuntimeSocket,
   ensureDataDir,
@@ -114,8 +114,11 @@ export type ServeResult =
    *  refuses every client with `message` until `closed` resolves. */
   | { kind: 'nested'; message: string; closed: Promise<void> }
 
-/** How long a nested runtime stays up to tell clients why it refuses them. */
+/** How long a nested runtime stays up to tell clients why it refuses them;
+ *  it goes sooner once the runtime it overlaps has stopped, so the next dial
+ *  starts one that serves. */
 const NESTED_REFUSAL_MS = 10_000
+const NESTED_RECHECK_MS = 300
 
 /** This machine as people know it, for paired devices. */
 const machineName = (): string => os.hostname().replace(/\.local$/, '')
@@ -146,7 +149,7 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
     const message = overlapping.root.length < root.length
       ? `${root} is inside the workspace ${overlapping.root}, which is already running. Open that workspace instead, or stop its runtime and try again.`
       : `${root} contains the workspace ${overlapping.root}, which is already running. Stop its runtime, then try again.`
-    const data: NestedRefusal = { nested: { root: overlapping.root } }
+    const data: NestedRefusal = { nested: { root: overlapping.root, inside: overlapping.root.length < root.length } }
     const refusing = serveLocal(lock.server, new RpcServer({
       version,
       build: RUNTIME_BUILD,
@@ -154,7 +157,20 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
       acceptHello: () => { throw new RpcError('rejected', message, data) },
     }))
     refusing.open()
-    const closed = new Promise<void>((resolve) => setTimeout(() => void refusing.close().then(resolve), NESTED_REFUSAL_MS))
+    const closed = new Promise<void>((resolve) => {
+      let done = false
+      const close = () => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        clearInterval(recheck)
+        void refusing.close().then(resolve)
+      }
+      const timer = setTimeout(close, NESTED_REFUSAL_MS)
+      const recheck = setInterval(() => {
+        void socketAnswers(overlapping.endpoint, NESTED_RECHECK_MS).then((alive) => { if (!alive) close() })
+      }, NESTED_RECHECK_MS)
+    })
     return { kind: 'nested', message, closed }
   }
   // This daemon is the data dir's only writer now: temporary files there are
@@ -246,6 +262,16 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
   })
   const offPushRevoked = pairing.onRevoked((publicKey) => push.forgetDevice(fingerprint(hexToBytes(publicKey))))
 
+  // Devices that said they are leaving (`runtime.leave`), until they connect
+  // again; whether the last client to go was one of them (lifetime).
+  const leaving = new Set<string>()
+  let leftOnPurpose = false
+  const offLeavingGone = lifecycle.onClientGone((client) => { leftOnPurpose = leaving.has(client.device.publicKey) })
+  const offLeavingBack = lifecycle.onClientConnected((client) => {
+    leaving.delete(client.device.publicKey)
+    leftOnPurpose = false
+  })
+
   let resolveStopped!: (reason: StopReason) => void
   const stopped = new Promise<StopReason>((resolve) => { resolveStopped = resolve })
   let stopping: Promise<void> | null = null
@@ -286,6 +312,8 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
       offPushRevoked()
       offDeviceConnected()
       offDeviceRevoked()
+      offLeavingGone()
+      offLeavingBack()
       await removeSocket(endpoint)
       settings.dispose()
       devicesFile.dispose()
@@ -311,6 +339,15 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
     },
     busy: busy.busy,
     stop: () => void stop({ kind: 'stop' }),
+    whenLeft: (device) => {
+      const others = rpc.connections().filter((c) => c.client !== null && c.client.device.publicKey !== device)
+      return {
+        stops: others.length === 0 && !keepRunning(device) && !power.state().requested,
+        otherDevices: [...new Set(others.map((c) => c.client!.device.name).filter(Boolean))],
+        work: busy.list(),
+      }
+    },
+    leave: (device) => { leaving.add(device) },
     onStopping(listener) {
       stoppingListeners.add(listener)
       return () => { stoppingListeners.delete(listener) }
@@ -328,6 +365,7 @@ export async function serveWorkspace(options: ServeOptions): Promise<ServeResult
 
   const clients = () => rpc.connections().filter((c) => c.client !== null).length
   const lifetime = createLifetime({
+    leftOnPurpose: () => leftOnPurpose,
     held: () => keepRunning() || power.state().requested,
     onSettingsChanged: (cb) => settings.subscribe(() => cb()),
     clients,

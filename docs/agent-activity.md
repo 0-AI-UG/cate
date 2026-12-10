@@ -24,6 +24,14 @@ Settings → Agents → Codex settings shows a read-only label: **Approvals:
 Automatic / Manual / Unknown**. There are no approval overrides and Cate never
 modifies the CLI's permission policy.
 
+Codex hook trust is separate from tool approvals and Cate's integration toggle.
+The runtime reads Codex's `hooks/list` API to inspect only Cate's project hooks.
+Untrusted or modified hooks show **Hooks need approval** in Settings and Threads,
+with instructions to review them in Codex's `/hooks` menu. Unsupported or failed
+inspection stays unknown. Cate never grants trust or writes Codex's trust state.
+Silent terminal agents are rechecked at most once every 15 seconds; a received
+lifecycle hook supersedes the warning. Trust alone never proves idle or busy.
+
 For Codex, `approvals_reviewer = auto_review` (or `guardian_subagent`) and
 `approval_policy = never` mean automatic. The default `user` reviewer means
 manual. Unknown/read failures stay Running without an attention notification.
@@ -53,4 +61,34 @@ covers all registered CLIs and notification behavior;
 `runtime/terminal.test.ts` exercises ordered hook/PTY delivery; the
 fake-provider lifecycle suite
 (`runtime/live/hookLifecycle.itest.ts`) verifies the human permission
-notification against each installed CLI.
+notification against each installed CLI. `runtime/settle.test.ts` covers the
+settle time, and `runtime/live/threads.itest.ts` what clients see of each
+installed CLI from open to the end of its first turn, opened or launched with
+a prompt.
+
+
+An agent just opened (by its hooks, or by its command running in the
+terminal before its first hook: Codex, Grok, OpenCode and Kiro fire none until
+the first prompt) shows Ready like any agent at its prompt, unless its hooks
+cannot report (off or not approved), which shows the integration warning
+instead. An agent Cate launched with a prompt (`agents.start`) shows Running
+from launch instead, until its first hook: OpenCode and Kiro take seconds to
+send one, and must not show Ready before their turn. Showing Ready never
+allows prompt delivery: Cate types a prompt only once a lifecycle hook proved
+the agent at its prompt. On terminal restoration,
+a Codex resume without an initial prompt also defers SessionStart until the
+next submission; Cate confirms the requested saved session through the exact
+live CLI process for display only.
+
+Clients see a panel start to wait (Ready or a question) only once it has
+waited 1.5 seconds without a break, and its attention notification goes out
+then too (`services/agents/runtime/settle.ts`). A queued prompt that starts the
+next turn, or a CLI that reports its session just before its first prompt's
+turn, therefore never flashes Ready or notifies. Going to work and exiting show
+at once. The status machine itself stays event-driven with no timers.
+
+In Threads view, the desktop reconnects remembered local workspaces in the
+background so their threads remain visible after restarting Cate. Background
+observation never selects a workspace or asks for or grants trust. Untrusted
+workspaces disconnect; explicitly selecting one uses the normal trust flow.
+Remote workspaces connect only when opened explicitly.

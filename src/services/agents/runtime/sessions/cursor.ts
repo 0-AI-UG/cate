@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentConversationMessage } from '../../contract'
-import { SAFE_SESSION_ID, exists, findInWorkspaceBuckets, firstInWorkspaceBuckets, forEachJsonlRecord, object } from './storeFiles'
+import { SAFE_SESSION_ID, exists, findInWorkspaceBuckets, firstInWorkspaceBuckets, object } from './storeFiles'
+import { conversationParser, createConversationLog } from './conversationLog'
 import type { AgentSessionContext, AgentSessionStore, AgentUsage } from './types'
 
 interface CursorChatMeta {
@@ -89,37 +90,37 @@ function blockText(record: Record<string, unknown>): string {
  *   or `{type:'turn_ended'}`. Older builds append `[REDACTED]` reasoning.
  * Assistant turns inherit their prompt's timestamp; tool results aren't kept.
  */
-async function conversation(context: AgentSessionContext): Promise<AgentConversationMessage[] | null> {
-  const file = await locateTranscript(context)
-  if (!file) return null
-  const messages: AgentConversationMessage[] = []
-  let turnCreatedAt: string | undefined
-  let assistant: AgentConversationMessage | null = null
-  const read = await forEachJsonlRecord(file, (record) => {
+const parseConversation = conversationParser(
+  { turnCreatedAt: undefined as string | undefined, continuing: false },
+  (record, state, edits) => {
     if (record.type === 'turn_ended') {
-      assistant = null
+      state.continuing = false
       return
     }
     if (record.role === 'user') {
-      assistant = null
+      state.continuing = false
       const raw = blockText(record)
       const stamp = raw.match(/<timestamp>([\s\S]*?)<\/timestamp>/)?.[1]
-      turnCreatedAt = stamp ? parseCursorTimestamp(stamp) : undefined
+      state.turnCreatedAt = stamp ? parseCursorTimestamp(stamp) : undefined
       const query = raw.match(/<user_query>([\s\S]*?)<\/user_query>/)?.[1]
       const text = (query ?? raw.replace(/<timestamp>[\s\S]*?<\/timestamp>/, '')).trim()
-      if (text) messages.push({ role: 'user', text, createdAt: turnCreatedAt })
+      if (text) edits.push({ role: 'user', text, createdAt: state.turnCreatedAt })
       return
     }
     if (record.role !== 'assistant') return
     const text = blockText(record).replace(/\s*\[REDACTED\]\s*$/, '').trim()
     if (!text) return
-    if (assistant) assistant.text += `\n\n${text}`
+    if (state.continuing) edits.push(`\n\n${text}`)
     else {
-      assistant = { role: 'assistant', text, createdAt: turnCreatedAt }
-      messages.push(assistant)
+      edits.push({ role: 'assistant', text, createdAt: state.turnCreatedAt })
+      state.continuing = true
     }
-  })
-  return read ? messages : null
+  },
+)
+
+async function conversation(context: AgentSessionContext): Promise<AgentConversationMessage[] | null> {
+  const file = await locateTranscript(context)
+  return file ? (context.conversationLog ?? createConversationLog()).read(file, parseConversation) : null
 }
 
 const files = async (context: AgentSessionContext): Promise<string[]> => {

@@ -29,15 +29,15 @@ afterEach(() => {
 
 const record = (title: string): PanelRecord => ({ id: 't1', type: 'terminal', title, fields: {} })
 const rowText = (title: string, agent?: AgentPanelInfo) => {
-  act(() => root.render(<WorkspacePanelRow record={record(title)} indent={false} decoration={agent ? { logo: agent.logo, logoAlt: agent.name, busy: agent.status === 'running', retitle: (title) => agent.name && title === 'Terminal 1' ? agent.name : title } satisfies PanelDecoration : undefined} onClick={() => {}} />))
+  act(() => root.render(<WorkspacePanelRow record={record(title)} indent={false} decoration={agent ? { logo: agent.logo, logoAlt: agent.name, busy: agent.phase === 'running', retitle: (title) => agent.name && title === 'Terminal 1' ? agent.name : title } satisfies PanelDecoration : undefined} onClick={() => {}} />))
   return container.textContent ?? ''
 }
 
 describe('sidebar row titles for every agent CLI', () => {
   for (const agent of AGENTS) {
     it(agent.displayName, () => {
-      const open: AgentPanelInfo = { status: 'waitingForInput', name: agent.displayName, logo: agentLogo(agent.id) }
-      const exited: AgentPanelInfo = { status: 'notRunning', name: null, logo: null }
+      const open: AgentPanelInfo = { phase: 'attention', name: agent.displayName, logo: agentLogo(agent.id) }
+      const exited: AgentPanelInfo = { phase: null, name: null, logo: null }
 
       expect(rowText('Terminal 1')).toContain('Terminal 1')
       expect(rowText('Terminal 1', open)).toContain(agent.displayName)

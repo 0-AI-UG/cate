@@ -115,8 +115,8 @@ export class WorkspaceList {
     this.stops.push(this.store.subscribe(WORKSPACES_DOCUMENT, (value) => {
       this.file = normalize(value)
       this.refresh()
-      // Closed elsewhere (another window, a hand edit): disconnected here.
-      for (const id of this.snapshot.open) if (!this.get(id)) this.disconnect(id)
+      // Closed elsewhere (another window, a hand edit): left here too.
+      for (const id of this.snapshot.open) if (!this.get(id)) void this.connections.leave(id)
     }))
     this.refresh()
   }
@@ -153,6 +153,16 @@ export class WorkspaceList {
     this.file = { ...this.file, machine: [{ machine, root, name, lastOpenedAt }, ...rest], order: this.joined(id), closed: this.file.closed.filter((closed) => closed !== id) }
     await this.save()
     return this.get(id) as MachineWorkspace
+  }
+
+  /** Adds the folder `root` on the machine of workspace `id` (this device,
+   *  or a machine it runs commands on) as just opened; undefined for a
+   *  paired workspace, whose machine this device cannot open folders on. */
+  async addBeside(id: string, root: string): Promise<WorkspaceEntry | undefined> {
+    const entry = this.get(id) ?? this.recent.find((w) => w.id === id)
+    if (entry?.kind === 'local') return this.addLocal(root)
+    if (entry?.kind === 'machine') return this.addMachine(entry.machine, root)
+    return undefined
   }
 
   /** Adds a workspace this device just paired with and pins its key. */
@@ -193,6 +203,15 @@ export class WorkspaceList {
     return connection
   }
 
+  /** Reconnects the sidebar to already running, trusted workspaces without
+   *  treating observation as an open in device history. */
+  observeExisting(): void {
+    for (const entry of this.snapshot.entries) {
+      void this.connections.observe(entry.id, targetOf(entry), async (connection) =>
+        (await connection.runtime.workspace.getTrust()).trusted && this.get(entry.id) !== undefined)
+    }
+  }
+
   /** Keeps a paired workspace's addresses and machine name current: on
    *  every connect the runtime says where it is reachable now (for the next
    *  dial and the next launch) and which machine it is on. */
@@ -231,19 +250,21 @@ export class WorkspaceList {
     return this.get(id)
   }
 
-  /** Closes this device's workspace while retaining history and paired access. */
+  /** Closes this device's workspace while retaining history and paired
+   *  access. The device leaves its runtime on purpose, which then follows
+   *  `keepRunningWhile` (by default it stops when nobody else uses it). */
   async close(id: string): Promise<void> {
-    this.disconnect(id)
-    if (!this.get(id)) return
+    const leaving = this.connections.leave(id)
+    if (!this.get(id)) { await leaving; return }
     this.file = { ...this.file, closed: [...new Set([...this.file.closed, id])], order: this.file.order.filter((entry) => entry !== id) }
-    await this.save()
+    await Promise.all([leaving, this.save()])
   }
 
   /** Removes a workspace from history and forgets any pinned paired access. */
   async forget(id: string): Promise<void> {
     const entry = this.recent.find((workspace) => workspace.id === id)
     if (!entry) return
-    this.disconnect(id)
+    await this.connections.leave(id)
     if (entry.kind === 'paired') await this.known.forget(entry.runtimeId)
     this.file = {
       ...this.file,

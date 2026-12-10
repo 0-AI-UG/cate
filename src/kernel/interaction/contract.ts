@@ -7,9 +7,12 @@ export * from './contract/themes'
 export * from './contract/themeResolution'
 export * from './contract/uiScale'
 export * from './contract/colors'
+export * from './contract/search'
 export * from './contract/shortcuts'
 export * from './contract/actions'
 export * from './contract/icons'
+
+import type { ActionId } from './contract/actions'
 
 export type NotificationAction =
   | { type: 'focusTerminal'; workspaceId: string; terminalId: string }
@@ -25,11 +28,32 @@ export interface ClientNotification {
 export interface ContextMenuItem {
   id?: string
   label?: string
+  /** A fixed key shown beside the label (an Electron accelerator). */
   accelerator?: string
+  /** The action the item runs: the menu shows that action's current key. */
+  action?: ActionId
   enabled?: boolean
   type?: 'normal' | 'separator' | 'checkbox'
   checked?: boolean
   submenu?: ContextMenuItem[]
+}
+
+/** The on-screen box of the control a menu belongs to (a "⋯" button), in
+ *  window coordinates. */
+export interface MenuAnchor {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export interface ContextMenuOptions {
+  /** Under this control (above when it does not fit) instead of at the
+   *  pointer. A button that opens a menu passes its own box. Opening a menu
+   *  at the anchor of the open one closes it, so the button toggles. */
+  anchor?: MenuAnchor
+  /** The row under the keyboard or pointer, as it moves (a live preview). */
+  onHighlight?(id: string | null): void
 }
 
 /** Installed by a shell that declares `clipboard`. */
@@ -39,7 +63,7 @@ export interface ClientUiClipboard {
 }
 
 /** Installed by a shell that declares `osNotifications`. Settings- and
- *  focus-gated by the client. Without it the client shows an in-app toast. */
+ *  focus-gated by the client. */
 export interface ClientUiOsNotifications {
   notify(notification: ClientNotification): void
 }
@@ -65,8 +89,9 @@ export interface ClientUi extends Partial<ClientUiClipboard>, Partial<ClientUiOs
   confirm(message: string): Promise<boolean>
   /** A failed user action the person should see. */
   showError(message: string): void
-  /** A context menu at the pointer. Resolves with the picked id, or null when
-   *  dismissed (a shell that draws no menus always resolves null). */
-  showContextMenu(items: ContextMenuItem[]): Promise<string | null>
+  /** A menu, drawn by the shell's own UI: at the pointer (a right click), or
+   *  under `options.anchor` (a button). Resolves with the picked id, or null
+   *  when dismissed (a shell that draws no menus always resolves null). */
+  showContextMenu(items: ContextMenuItem[], options?: ContextMenuOptions): Promise<string | null>
   confirmUnsavedChanges(request: { fileName?: string; multiple?: boolean; filePath?: string }): Promise<'save' | 'discard' | 'cancel'>
 }

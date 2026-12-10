@@ -3,13 +3,13 @@
 //
 // Every theme's partial `app` map is merged over one of these (chosen by
 // Theme.type). These are the single source of truth for the full 44-var set in
-// TypeScript; they MUST stay in sync with the `:root` fallback block in
-// src/shells/desktop/renderer/styles/globals.css (BASE_DARK == :root == dark-warm).
+// TypeScript. Partial dark imports retain the Dark Warm inheritance palette;
+// the cold-launch CSS fallback follows the standard Graphite theme.
 // =============================================================================
 
 import type { AppColorKey } from '../theme'
 
-/** Dark base — identical to the dark-warm palette / globals.css `:root`. */
+/** Dark inheritance base, matching the Dark Warm palette. */
 export const BASE_DARK: Record<AppColorKey, string> = {
   'surface-0': '#1d1c1a',
   'surface-1': '#232220',
@@ -21,7 +21,6 @@ export const BASE_DARK: Record<AppColorKey, string> = {
   'titlebar-bg': '#232220',
   'canvas-bg': '#161513',
   'canvas-bg-alt': '#1c1b19',
-  'canvas-backdrop-scrim': 'rgba(0, 0, 0, 0.35)',
   'grid-dot': 'rgba(255, 255, 255, 0.077)',
   'grid-line': 'rgba(255, 255, 255, 0.03)',
   'border-subtle': 'rgba(255, 255, 255, 0.035)',
@@ -67,7 +66,6 @@ export const BASE_LIGHT: Record<AppColorKey, string> = {
   'titlebar-bg': '#b1a696',
   'canvas-bg': '#c8bfb0',
   'canvas-bg-alt': '#d2cabc',
-  'canvas-backdrop-scrim': 'rgba(255, 255, 255, 0.4)',
   'grid-dot': 'rgba(56, 50, 43, 0.13)',
   'grid-line': 'rgba(56, 50, 43, 0.06)',
   'border-subtle': 'rgba(56, 50, 43, 0.10)',

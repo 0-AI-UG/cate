@@ -527,7 +527,7 @@ test('idle spawn budget — 9 terminals, focused monitor cadence', async () => {
   const s = await measurePeak(4000)
   reportPeak('9 terminals · idle spawn budget', mounted, s)
   // With the batched single-`ps`-snapshot scan, idle steady state is ~1 ps/s
-  // (activity) plus the 5s lsof cycle (ports + per-terminal cwd). The peak in
+  // (activity) plus the 5s lsof cycle (per-terminal cwd). The peak in
   // any 2s sampler window is well under 15; the old per-PID fan-out sat at
   // ~18/s for 9 terminals, so this ceiling guards against regressing to it.
   expect(s.runtimeSamples).toBeGreaterThan(0)

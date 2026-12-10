@@ -4,13 +4,14 @@
 
 export { DockView, dockKey, sameDockTree, type DockViewProps } from './DockView'
 export { EmptyDockChooser } from './EmptyDockChooser'
+export { SurfaceChoiceList } from './SurfaceChoiceList'
 export { DockTabStack, type DockTabStackProps } from './DockTabStack'
 export { DockTabBar, TabPill, type DockTabBarProps } from './DockTabBar'
 export { DockLayout } from './DockLayout'
 export { DockSplitContainer } from './DockSplitContainer'
-export { DockResizeHandle } from './DockResizeHandle'
-export { NewTabButton, DockTabContextMenu, DockMenuPortalContext, newTabItems, type NewTabItem } from './NewTabMenu'
+export { NewTabButton } from './NewTabMenu'
 export { useDockTabActions, type DockTabActionsParams } from './useDockTabActions'
+export { DOCK_ACTIONS, registerDockActions } from './actions'
 export {
   layoutMinimum,
   canSplitLayout,
@@ -21,11 +22,10 @@ export {
   type PanelTypeOf,
 } from './sizing'
 export {
-  registerTabMenuItems,
-  tabMenuContributions,
-  registerPanelChromeOverlay,
-  panelChromeOverlays,
-  type TabMenuContext,
-  type TabMenuContribution,
-  type PanelChromeOverlay,
+  registerTabAccessory,
+  tabAccessories,
+  registerTabBarStatus,
+  tabBarStatuses,
+  type TabAccessory,
+  type TabBarStatus,
 } from './decorations'

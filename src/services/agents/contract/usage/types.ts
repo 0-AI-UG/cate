@@ -13,7 +13,7 @@ export type UsageDay = string
 export type UsageResolution = 'day' | 'hour'
 
 /** Why a bucket costs what it does: the CLI recorded the cost, the model was
- *  priced (custom price or LiteLLM rate), or no rate is known (counted in
+ *  priced (LiteLLM rate), or no rate is known (counted in
  *  tokens, not in cost). */
 export type UsageCostSource = 'providerReported' | 'modelPriced' | 'unpriced'
 
@@ -138,14 +138,6 @@ export interface UsageSummary {
   notes: string[]
   pricing: UsagePricing
   scanDurationMs: number
-}
-
-/** USD per million tokens. Omitted cache rates use the input rate. */
-export interface UsageModelPriceOverride {
-  inputCostPerMillionTokens: number
-  outputCostPerMillionTokens: number
-  cacheReadCostPerMillionTokens?: number
-  cacheWriteCostPerMillionTokens?: number
 }
 
 // --- Subscription limits ---------------------------------------------------------

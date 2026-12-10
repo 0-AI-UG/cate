@@ -7,7 +7,7 @@ import { createClientSettingsStore } from '@kernel/settings/client'
 import { installClientSettings, useClientSetting, setClientSetting } from '../../kernel/settings'
 import { SettingsWindow } from './SettingsWindow'
 import { registerSettingsPage, resolveSectionId, settingsPages, visiblePages, type SettingsPage } from './registry'
-import { SidebarPage } from './pages/clientPages'
+import { NotificationsPage } from './pages/clientPages'
 import { clientSettingsTable } from '../../../settings'
 
 let host: HTMLDivElement
@@ -54,10 +54,10 @@ describe('settings page registry', () => {
     expect(visiblePages(pages, 'w').map((p) => p.id)).toEqual(['appearance', 'runtime', 'canvas'])
   })
 
-  it('orders device pages before workspace pages', () => {
+  it('orders workspace pages before device pages', () => {
     stops.push(registerSettingsPage(page({ id: 'runtime', title: 'Runtime', scope: 'workspace', order: 1 })))
     stops.push(registerSettingsPage(page({ id: 'shortcuts', title: 'Shortcuts', order: 99 })))
-    expect(settingsPages().map((p) => p.id)).toEqual(['shortcuts', 'runtime'])
+    expect(settingsPages().map((p) => p.id)).toEqual(['runtime', 'shortcuts'])
   })
 
   it('resolves a section by id or title, falling back to the first page', () => {
@@ -84,29 +84,21 @@ describe('SettingsWindow', () => {
     expect(document.body.querySelector('[data-scope="workspace"]')).toBeNull()
   })
 
-  it("shows the active workspace's pages under their own tab", () => {
+  it('lists the device and workspace pages together, each under its own heading', () => {
     act(() => root.render(<SettingsWindow workspaceId="local:/p" onClose={() => {}} />))
-    const tabs = [...document.body.querySelectorAll('[role="tab"]')] as HTMLButtonElement[]
-    expect(tabs.map((t) => t.textContent)).toEqual(['Device', 'Workspace'])
+    expect(document.body.querySelector('[role="tab"]')).toBeNull()
     expect(document.body.querySelector('[data-scope="client"] h1')!.textContent).toBe('This device')
-    expect(document.body.textContent).not.toContain('Runtime row')
-    act(() => { tabs[1].click() })
-    expect(document.body.querySelector('[data-scope="client"]')).toBeNull()
     expect(document.body.querySelector('[data-scope="workspace"] h1')!.textContent).toMatch(/^Workspace: /)
     expect(document.body.textContent).toContain('Runtime row')
   })
 
-  it('opens on the tab of the requested page', () => {
-    act(() => root.render(<SettingsWindow workspaceId="local:/p" section="runtime" onClose={() => {}} />))
-    expect(document.body.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe('Workspace')
-  })
-
-  it('has no tabs without a workspace', () => {
+  it('has no scope headings without a workspace', () => {
     act(() => root.render(<SettingsWindow workspaceId={null} onClose={() => {}} />))
     expect(document.body.querySelector('[role="tab"]')).toBeNull()
+    expect(document.body.querySelector('[data-scope="workspace"]')).toBeNull()
   })
 
-  it('searches both tabs, hiding a scope whose pages all miss', () => {
+  it('searches both scopes, hiding a scope whose pages all miss', () => {
     act(() => root.render(<SettingsWindow workspaceId="local:/p" onClose={() => {}} />))
     type(document.body.querySelector('input[type="search"]') as HTMLInputElement, 'runtime')
     expect((document.body.querySelector('[data-scope="client"]') as HTMLElement).hidden).toBe(true)
@@ -141,11 +133,11 @@ describe('client settings hooks and pages', () => {
     const store = createClientSettingsStore(device, clientSettingsTable)
     await store.load()
     installClientSettings(store)
-    act(() => root.render(<SidebarPage />))
+    act(() => root.render(<NotificationsPage />))
     const toggles = [...host.querySelectorAll('[role="switch"]')] as HTMLButtonElement[]
     expect(toggles[0].getAttribute('aria-checked')).toBe('true')
     act(() => { toggles[0].click() })
-    expect(store.get('showSkillsInWorkspaceOverview')).toBe(false)
+    expect(store.get('notificationsEnabled')).toBe(false)
     expect(host.querySelectorAll('[role="switch"]')[0].getAttribute('aria-checked')).toBe('false')
   })
 

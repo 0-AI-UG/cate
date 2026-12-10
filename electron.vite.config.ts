@@ -31,6 +31,8 @@ export default defineConfig({
         input: {
           // The desktop shell's main (architecture 15).
           shell: resolve(__dirname, 'src/shells/desktop/main/index.ts'),
+          // The utility process that relays local runtime connections.
+          transportProcess: resolve(__dirname, 'src/shells/desktop/main/transportProcess.ts'),
         }
       }
     }
@@ -53,7 +55,14 @@ export default defineConfig({
   },
   renderer: {
     root: '.',
-    resolve: { alias },
+    resolve: {
+      alias: [
+        ...Object.entries(alias).map(([find, replacement]) => ({ find, replacement })),
+        // Syntax highlighting only: Monaco's editor and Monarch grammars without
+        // its TypeScript/JSON/CSS/HTML language services and their workers.
+        { find: /^monaco-editor$/, replacement: 'monaco-editor/esm/vs/editor/edcore.main.js' },
+      ],
+    },
     define: { ...sentryDefine, ...buildDefine },
     // Don't let the dev server watch .cate/ — it holds Cate's own project state
     // and, now, git worktrees (full repo checkouts under .cate/worktrees). When

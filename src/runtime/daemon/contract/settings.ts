@@ -9,14 +9,17 @@ export type RuntimeNetwork = 'off' | 'sameNetwork' | 'cateConnect'
 export const runtimeSettings = defineSettings({
   scope: 'workspace',
   keys: {
-    keepRunningWhile: setting<KeepRunningTrigger[]>(['agents', 'commands', 'clients'], everyItem((item) => (KEEP_RUNNING_TRIGGERS as readonly unknown[]).includes(item))),
+    // By default a workspace stops once nobody uses it: closing it or
+    // quitting stops it (after a warning when work would end).
+    keepRunningWhile: setting<KeepRunningTrigger[]>(['clients'], everyItem((item) => (KEEP_RUNNING_TRIGGERS as readonly unknown[]).includes(item))),
     runtimeNetwork: setting<RuntimeNetwork>('off', oneOf('off', 'sameNetwork', 'cateConnect')),
   },
 })
 
-/** What happens when the person closes Cate, as clients offer
- *  `keepRunningWhile`: finish what's running (agents, and commands unless
- *  left out), always stay available, or stop with Cate. Every choice keeps
+/** What happens when the person closes the workspace or Cate, as clients
+ *  offer `keepRunningWhile`: stop (the default), finish what's running
+ *  (agents, and commands unless left out), or always stay available. Every
+ *  choice keeps
  *  `clients`: a device in use keeps the machine from sleeping under it. Any
  *  other list is custom. */
 export type CloseChoice = 'finish' | 'always' | 'stop'

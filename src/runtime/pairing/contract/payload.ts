@@ -53,20 +53,30 @@ export function encodePairingUri(payload: PairingPayload): string {
     ['m', payload.mode],
     ['a', payload.addresses.join(',')],
   ]
-  return `cate://pair?${params.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')}`
+  return `${PAIRING_WEB_LINK}${params.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')}`
 }
 
-const PAIRING_PREFIX = 'cate://pair?'
+/** What the QR code holds: a universal link. The iOS app opens it straight
+ *  into Join; without the app, the page there leads to the App Store and
+ *  hands the same parameters to `cate://pair?`. The parameters ride in the
+ *  fragment, which browsers never send, so the page's server never sees the
+ *  secret. */
+export const PAIRING_WEB_LINK = 'https://connect.cate.cero-ai.com/pair#'
+/** The app's own scheme: the web page hands the parameters to it, for the
+ *  desktop app and for an iOS app installed from that page. */
+export const PAIRING_APP_LINK = 'cate://pair?'
 
-/** Whether `url` is a pairing link (what the QR code holds). */
+const PAIRING_PREFIXES = [PAIRING_WEB_LINK, PAIRING_APP_LINK]
+
+/** Whether `url` is a pairing link: the QR code's, or the app scheme's. */
 export function isPairingLink(url: string): boolean {
-  return url.startsWith(PAIRING_PREFIX)
+  return PAIRING_PREFIXES.some((prefix) => url.startsWith(prefix))
 }
 
 // Parsed by hand: URL and URLSearchParams are not reliable on every JS engine a client runs on.
 export function decodePairingUri(uri: string): PairingPayload {
-  const prefix = PAIRING_PREFIX
-  if (!isPairingLink(uri)) throw new PairingFormatError('not a cate pairing link')
+  const prefix = PAIRING_PREFIXES.find((candidate) => uri.startsWith(candidate))
+  if (!prefix) throw new PairingFormatError('not a cate pairing link')
   const params = new Map<string, string>()
   for (const part of uri.slice(prefix.length).split('&')) {
     const eq = part.indexOf('=')

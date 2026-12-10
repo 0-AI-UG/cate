@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ByteDuplex } from '@kernel/rpc/contract'
 import { DATA_FILES, runtimeIdFromCanonicalRoot } from '@runtime/data/contract'
-import { canonicalRoot, ensureLocalEndpointFor, workspaceDataDir } from '@runtime/data/node'
+import { canonicalRoot, ensureLocalEndpointFor, liveRuntimes, workspaceDataDir } from '@runtime/data/node'
 import { dialLocal, dialLocalRetrying } from '@runtime/transports/node'
 import { installLayout, START_LOCAL_BUDGET_MS } from '../contract'
 import { spawnDetachedDaemon } from '../node'
@@ -37,6 +37,18 @@ function runtimeProgram(options: Pick<StartLocalOptions, 'installDir' | 'launch'
   const program = options.launch ?? (options.installDir ? installLayout(options.installDir, process.platform) : null)
   if (!program) throw new Error('no Cate runtime to start')
   return program
+}
+
+/** Dials the workspace's socket once, without provisioning or starting it. */
+export async function attachLocalRuntime(root: string, home?: string): Promise<ByteDuplex> {
+  const runtimeId = runtimeIdFromCanonicalRoot(await canonicalRoot(root))
+  return dialLocal(await ensureLocalEndpointFor(runtimeId, home))
+}
+
+/** The workspaces whose runtimes run on this machine now, whoever started
+ *  them (7.3). */
+export async function listLocalRuntimes(home?: string): Promise<{ root: string }[]> {
+  return (await liveRuntimes(home ? { home } : {})).map((runtime) => ({ root: runtime.root }))
 }
 
 /** Connects to the workspace's runtime, starting it first if nothing answers. */

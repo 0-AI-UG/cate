@@ -11,13 +11,13 @@ const state = (patch: Partial<PanelAgentState> = {}): PanelAgentState => ({
 describe('agentPanelInfo', () => {
   it('names a present terminal agent with its logo', () => {
     const info = agentPanelInfo(state())
-    expect(info).toMatchObject({ status: 'waitingForInput', name: 'Claude Code' })
+    expect(info).toMatchObject({ phase: 'attention', name: 'Claude Code' })
     expect(info.logo).toEqual(expect.any(String))
   })
 
-  it('drops name and logo with the label but keeps the status', () => {
+  it('drops name and logo once the agent exits but keeps its phase', () => {
     expect(agentPanelInfo(state({ present: false, label: null, status: 'finished' }))).toEqual({
-      status: 'finished', name: null, logo: null,
+      phase: 'finished', name: null, logo: null,
     })
   })
 })

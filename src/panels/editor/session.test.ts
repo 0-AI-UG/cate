@@ -223,6 +223,16 @@ describe('EditorSession', () => {
     expect(session.snapshot()).toMatchObject({ filePath: saved, draft: false })
   })
 
+  it('sets an untitled draft\'s text, refusing to overwrite unsaved edits', async () => {
+    const session = await addEditor('t')
+    const draft = session.snapshot().filePath!
+    await op('t', { kind: 'setText', text: 'sent context' })
+    expect((await bufferOf(draft)).text.toString()).toBe('sent context')
+    await expect(op('t', { kind: 'setText', text: 'other' })).rejects.toSatisfy((e) => isRpcError(e, 'dirty'))
+    await op('t', { kind: 'setText', text: 'other', discard: true })
+    expect((await bufferOf(draft)).text.toString()).toBe('other')
+  })
+
   it('flushShared reports a conflict as false', async () => {
     const file = path.join(ws.root, 'k.txt')
     await fs.writeFile(file, 'base')

@@ -17,13 +17,13 @@ import {
   updateWorktreeFromBase,
 } from '@workspace/repository/client'
 import { useRuntime } from '../../kernel/rpc'
-import { clientUi, errorMessage } from '@kernel/interaction'
+import { clientUi } from '@kernel/interaction'
 import type { WorktreeMeta } from '@workspace/document/contract'
 // Brings the `file` capability into the runtime proxy's type.
 
 import { pickWorktreeColor, samePath, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
 import { useRepositoryUi } from './context'
-import type { ContextMenuItem } from '@kernel/interaction/contract'
+import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
 
 /** The per-worktree action set a row binds its buttons and menu to. */
 export interface CardCallbacks {
@@ -39,8 +39,9 @@ export interface CardCallbacks {
   onError: (message: string) => void
 }
 
-/** Opens the "more actions" menu of a worktree row. Rename and recolor are
- *  local to the row, so the caller says how to begin them. */
+/** Opens a worktree row's menu: at the pointer for a right click, under
+ *  `anchor` for its "⋯". Rename and recolor are local to the row, so the
+ *  caller says how to begin them. */
 export async function runWorktreeContextMenu(opts: {
   isPrimary: boolean
   hasPr: boolean
@@ -50,6 +51,7 @@ export async function runWorktreeContextMenu(opts: {
   beginRename?: () => void
   beginRecolor?: () => void
   deleteCount?: number
+  anchor?: MenuAnchor
 }): Promise<void> {
   const items: ContextMenuItem[] = [
     { id: 'publish', label: 'Publish branch' },
@@ -66,15 +68,7 @@ export async function runWorktreeContextMenu(opts: {
     items.push({ type: 'separator' })
     items.push({ id: 'delete', label: (opts.deleteCount ?? 0) > 1 ? `Discard selected work (${opts.deleteCount})…` : 'Discard this work…' })
   }
-  let choice: string | null
-  try {
-    const ui = clientUi()
-    if (!ui.showContextMenu) throw new Error('The menu is unavailable.')
-    choice = await ui.showContextMenu(items)
-  } catch (err: unknown) {
-    opts.cb.onError(`Couldn’t open worktree actions: ${errorMessage(err, 'The menu is unavailable.')}`)
-    return
-  }
+  const choice = await clientUi().showContextMenu(items, { anchor: opts.anchor })
   switch (choice) {
     case 'publish': opts.cb.onPublish(); break
     case 'pr': if (opts.hasPr) opts.cb.onOpenPr(opts.prUrl); else opts.cb.onCreatePR(); break

@@ -10,6 +10,7 @@ import type { CanvasViewStore } from './store'
 import { canvasSetting } from './settings'
 import { pinDocumentCursor } from '../drag'
 import { edgeFlags, getCursorForEdge, isCardinalEdge, type ResizeEdge } from './parts/resizeEdge'
+import { canMoveNode } from './rules'
 
 interface ResizeState {
   edge: ResizeEdge
@@ -46,7 +47,7 @@ export function useNodeResize(
     e.stopPropagation()
     const state = store.getState()
     const node = state.nodes[nodeId]
-    if (!node || node.isPinned) return
+    if (!node || !canMoveNode(node)) return
     // A press while a previous resize is live would pin the cursor twice.
     cancelRef.current?.()
 
@@ -69,7 +70,7 @@ export function useNodeResize(
 
     const neighborStarts: NeighborStart[] = isCardinalEdge(edge)
       ? findSharedBorders(nodeId, edge, state.nodes)
-        .filter((b) => !state.nodes[b.neighborId].isPinned)
+        .filter((b) => canMoveNode(state.nodes[b.neighborId]))
         .map((b) => {
           const n = state.nodes[b.neighborId]
           return { id: n.id, startOrigin: { ...n.origin }, startSize: { ...n.size }, minSize: minSizeOf(n.id) }

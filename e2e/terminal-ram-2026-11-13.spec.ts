@@ -145,7 +145,6 @@ test('terminal RAM real PTY hidden and remount lifecycle', async () => {
     launched = await launchApp({ domTerminals: true })
     const { electronApp: app, mainWindow: page, home } = launched
     await installPerfHelpers(page)
-    await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'autoSuspendIdleTerminals', value: false }))
     const ids: string[] = []
     for (let i = 0; i < 12; i++) {
       const { panelId } = await create(page, 'terminal', { x: 20 + i * 5, y: 20 + i * 5 })
@@ -157,7 +156,7 @@ test('terminal RAM real PTY hidden and remount lifecycle', async () => {
     const command = `${shellQuote(process.execPath)} -e ${shellQuote(script)}\n`
     await Promise.all(ids.map(id => page.evaluate(({ id, command }) => window.__cateE2E!.writeTerminal(id, command), { id, command })))
     await Promise.all(ids.map(id => expectTerminalText(page, id, 'AGENT-09999')))
-    const statuses = () => page.evaluate(() => window.__cateE2E!.call('process', 'list')) as Promise<Array<{ id: string; pid: number; alive: boolean; suspended: boolean; viewers: number }>>
+    const statuses = () => page.evaluate(() => window.__cateE2E!.call('process', 'list')) as Promise<Array<{ id: string; pid: number; alive: boolean; viewers: number }>>
     const before = await statuses()
     const sample = async (stage: string) => {
       const runtimeDir = path.join(home, '.cate/workspaces')
@@ -188,7 +187,7 @@ test('terminal RAM real PTY hidden and remount lifecycle', async () => {
     await sample('remounted-still-running')
     const after = await statuses()
     expect(after.map(s => [s.id, s.pid])).toEqual(before.map(s => [s.id, s.pid]))
-    expect(after.every(s => s.alive && !s.suspended)).toBe(true)
+    expect(after.every(s => s.alive)).toBe(true)
     console.log('TERMINAL_RAM_LIVE', JSON.stringify({ remountMs, samples }))
     writeFileSync(test.info().outputPath('terminal-ram-live.json'), JSON.stringify({ variant: process.env.CATE_RAM_VARIANT, remountMs, samples }, null, 2))
   } finally {

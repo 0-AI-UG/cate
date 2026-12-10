@@ -1,25 +1,15 @@
 // Reports this client's viewed and focused panel, whether it has the
-// person's attention (its app has OS focus) and that the person gives input,
-// to the runtime's presence. Presence is not persisted, so the report goes
-// again after each reconnect.
+// person's attention (`attention.ts`; runtimes back off background work
+// without it) and that the person gives input, to the runtime's presence.
+// Presence is not persisted, so the report goes again after each reconnect.
 
+import { isClientAttentive, onClientAttention } from './attention'
 import type { ClientStateStore } from './clientState'
 import type { PresenceClient, PresenceEvent, PresenceReport } from '@workspace/document/contract'
 
 export interface PresenceLink {
   report(params: PresenceReport): Promise<void>
   onReady(listener: (info: { reconnect: boolean }) => void): () => void
-}
-
-let attentive = true
-const attentionListeners = new Set<() => void>()
-
-/** The shell reports whether the client has the person's attention; true
- *  until it says otherwise. Runtimes back off background work without it. */
-export function setClientAttentive(next: boolean): void {
-  if (next === attentive) return
-  attentive = next
-  for (const listener of [...attentionListeners]) listener()
 }
 
 /** Input more often than this is reported once. */
@@ -43,7 +33,7 @@ export function reportPresence(state: ClientStateStore, link: PresenceLink): () 
 
   const current = (): Required<Omit<PresenceReport, 'active'>> => {
     const s = state.getSnapshot()
-    return { viewing: [...s.viewing], focused: s.focusedPanelId, attentive }
+    return { viewing: [...s.viewing], focused: s.focusedPanelId, attentive: isClientAttentive() }
   }
 
   // Coalesces bursts (a click changes focus and view) into one report.
@@ -63,7 +53,7 @@ export function reportPresence(state: ClientStateStore, link: PresenceLink): () 
   const active = () => { link.report({ active: true }).catch(() => {}) }
 
   const stopState = state.subscribe(flush)
-  attentionListeners.add(flush)
+  const stopAttention = onClientAttention(flush)
   activityListeners.add(active)
   const stopReady = link.onReady(({ reconnect }) => {
     if (!reconnect) return
@@ -75,7 +65,7 @@ export function reportPresence(state: ClientStateStore, link: PresenceLink): () 
   return () => {
     stopped = true
     stopState()
-    attentionListeners.delete(flush)
+    stopAttention()
     activityListeners.delete(active)
     stopReady()
   }

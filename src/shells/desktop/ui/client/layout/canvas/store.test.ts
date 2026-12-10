@@ -71,6 +71,17 @@ describe('canvas view store', () => {
     expect(document.proposed).toHaveLength(3)
   })
 
+  it('arranges around locked nodes, never moving them', () => {
+    const { store, document } = setup()
+    store.getState().toggleLock('a')
+    store.getState().selectNodes(['a', 'b', 'c'])
+    store.getState().tidyGridSelected()
+    store.getState().autoLayout()
+    const moved = document.proposed.flatMap((change) => (change.kind === 'setNodeRects' ? change.rects.map((r) => r.nodeId) : []))
+    expect(moved).not.toContain('a')
+    expect(moved.length).toBeGreaterThan(0)
+  })
+
   it('focus activates, raises and focuses the node panel in client state', () => {
     const { store, clientState } = setup()
     const zBefore = store.getState().nodes.a.zOrder
@@ -159,11 +170,11 @@ describe('canvas view store', () => {
     expect(focusedNodeId(store.getState())).toBe(nodeId)
   })
 
-  it('pins and z-order are client state', () => {
+  it('locks and z-order are client state', () => {
     const { store, document } = setup()
-    store.getState().togglePin('a')
+    store.getState().toggleLock('a')
     store.getState().moveToBack('b')
-    expect(store.getState().nodes.a.isPinned).toBe(true)
+    expect(store.getState().nodes.a.isLocked).toBe(true)
     expect(store.getState().nodes.b.zOrder).toBeLessThan(store.getState().nodes.a.zOrder)
     expect(document.proposed).toHaveLength(0)
   })
@@ -204,10 +215,21 @@ describe('canvas view store', () => {
     expect(store.getState().viewportOffset).toEqual({ x: 33, y: 44 })
   })
 
-  it('mirrors the latest viewport immediately so closing cannot lose the last pan', () => {
+  it('mirrors the viewport once it settles', () => {
     vi.useFakeTimers()
     const { store, clientState } = setup()
     store.getState().setZoomAndOffset(2, { x: 5, y: 6 })
+    store.getState().setZoomAndOffset(3, { x: 7, y: 8 })
+    expect(clientState.getSnapshot().viewports.c1).toBeUndefined()
+    vi.advanceTimersByTime(300)
+    expect(clientState.getSnapshot().viewports.c1).toEqual({ x: 7, y: 8, zoom: 3 })
+  })
+
+  it('keeps a pending viewport when the view is disposed', () => {
+    vi.useFakeTimers()
+    const { store, clientState } = setup()
+    store.getState().setZoomAndOffset(2, { x: 5, y: 6 })
+    store.getState().dispose()
     expect(clientState.getSnapshot().viewports.c1).toEqual({ x: 5, y: 6, zoom: 2 })
   })
 

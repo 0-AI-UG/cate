@@ -20,13 +20,14 @@ import {
 import { clientUi } from '@kernel/interaction'
 import { Spinner } from '../../kernel/interaction'
 import { hasFileRefDrag, joinPath, parentDir, readFileRefDrag, relativeDisplayPath, writeFileRefDrag, type FileEntry } from '@workspace/files/contract'
-import { droppedImport, isExternalFileDrag, refDropMode, takeDroppedItems } from './droppedEntries'
+import { droppedImport, isOsFileDrag, refDropMode, takeDroppedItems } from './droppedEntries'
 import { setTreeDropDir, useTreeDropDir } from './treeDropDir'
 import type { FileTreeModel } from '@workspace/files/client'
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import { folderColorClass, lookupNodeDecoration, type GitTree } from './gitStatusDecoration'
 import { canCopyFiles, clipboardFileRefs, copyFileRefs } from './fileClipboard'
 import { InlineEditInput } from './InlineEditInput'
+import { TREE_KEYS } from './treeKeyboardNav'
 import { CreateFileForm } from './CreateFileForm'
 
 // -----------------------------------------------------------------------------
@@ -257,17 +258,21 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = ({
       { type: 'separator' },
       ...(clipboard
         ? ([
-            { id: 'copy', label: pathsToOpen.length > 1 ? `Copy ${pathsToOpen.length} Items` : 'Copy', accelerator: 'Cmd+C' },
-            { id: 'paste', label: 'Paste', accelerator: 'Cmd+V', enabled: pasteable },
+            { id: 'copy', label: pathsToOpen.length > 1 ? `Copy ${pathsToOpen.length} Items` : 'Copy', accelerator: TREE_KEYS.copy },
+            { id: 'paste', label: 'Paste', accelerator: TREE_KEYS.paste, enabled: pasteable },
             { type: 'separator' },
           ] as ContextMenuItem[])
         : []),
-      { id: 'rename', label: 'Rename…', accelerator: 'Return' },
-      { id: 'copy-path', label: 'Copy Path' },
-      { id: 'copy-rel-path', label: 'Copy Relative Path' },
-      { id: 'copy-name', label: 'Copy Name' },
+      { id: 'rename', label: 'Rename…' },
+      ...(ui.writeClipboard
+        ? ([
+            { id: 'copy-path', label: 'Copy Path' },
+            { id: 'copy-rel-path', label: 'Copy Relative Path' },
+            { id: 'copy-name', label: 'Copy Name' },
+          ] as ContextMenuItem[])
+        : []),
       { type: 'separator' },
-      { id: 'delete', label: pathsToOpen.length > 1 ? `Delete ${pathsToOpen.length} Items` : 'Delete', accelerator: 'Cmd+Backspace' },
+      { id: 'delete', label: pathsToOpen.length > 1 ? `Delete ${pathsToOpen.length} Items` : 'Delete', accelerator: TREE_KEYS.delete },
     )
 
     const id = await ui.showContextMenu(items)
@@ -389,7 +394,7 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = ({
   // into the file's folder. A drop that missed every row used to fall through
   // to the explorer, which moved it to the root (#748).
   const handleDragOver = useCallback((e: React.DragEvent) => {
-    if (isExternalFileDrag(e)) {
+    if (isOsFileDrag(e)) {
       e.preventDefault()
       // Stop the bubble to the app-root handler (which forces dropEffect='none')
       // so the browser keeps our 'copy' and allows the drop.
@@ -409,7 +414,7 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = ({
   const handleDrop = useCallback(async (e: React.DragEvent) => {
     // External (OS) file/folder drop onto a folder → import into that folder.
     // stopPropagation keeps it from also triggering the panel-root import.
-    if (isExternalFileDrag(e)) {
+    if (isOsFileDrag(e)) {
       e.preventDefault()
       e.stopPropagation()
       setTreeDropDir(null)
@@ -445,8 +450,8 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = ({
       <div
         data-filepath={node.path}
         className={`h-7 flex items-center gap-1.5 px-2 text-sm text-primary cursor-pointer mx-1.5 my-0.5 rounded-lg ${
-          isSelected ? 'bg-surface-6 text-primary' : 'hover:bg-hover'
-        } ${isIgnored ? 'opacity-40' : ''} ${isDropTarget ? 'ring-1 ring-blue-500/60 bg-blue-500/10' : ''}`}
+          isDropTarget ? 'drop-target' : isSelected ? 'bg-row-selected' : 'hover:bg-hover'
+        } ${isIgnored ? 'opacity-40' : ''}`}
         style={{ paddingLeft: `${depth * 16 + 8}px` }}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}

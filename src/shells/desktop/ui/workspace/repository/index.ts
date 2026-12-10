@@ -1,16 +1,16 @@
 // workspace/repository ui: source control, repository and PR overviews,
-// worktree menus, pills and forms, GitHub and worktree settings, and the React
+// worktree menus, the tab's worktree switch and forms, GitHub and worktree settings, and the React
 // hooks over the git status store.
 
 export { RepositoryUiProvider, useRepositoryUi } from './context'
 export { gitStatusStoreFor, useGitStatus } from './gitStatus'
-export { useJoinedWorktrees, useWorktrees, worktreeLabel } from './worktrees'
-export { worktreeColor, worktreePalette, useTheme, useWorktreeColor } from './colors'
+export { useJoinedWorktrees, useWorktrees } from './worktrees'
+export { usePanelWorktrees, useParallelWorktrees } from './panelWorktrees'
+export { useTheme, useWorktreeColor } from './colors'
 export { humanStatus, useWorktreeStatuses, type WorktreeStatuses } from './worktreeStatuses'
 export { useParallelWork, runWorktreeContextMenu, type CardCallbacks, type ParallelWork } from './parallelWork'
 export { CreateWorktreeForm, type PrListItem } from './CreateWorktreeForm'
-export { WorktreeSelector } from './WorktreeSelector'
-export { WorktreePill } from './WorktreePill'
+export { WorktreeTabSwitch } from './WorktreeTabSwitch'
 export {
   WorktreeToolbarMenu,
   WorktreeMenuPopover,

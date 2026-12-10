@@ -34,7 +34,9 @@ import { processFiles } from '../sessions/processFiles'
 import { createAgentChangesStore, type AgentChangeTerminal, type StoredAgentChange, type StoredChangesSnapshot } from '../changes/store'
 import { AGENT_SESSION_STORES, createAgentTitleTracker } from '../sessions'
 import type { AgentSessionStores } from '../sessions/types'
+import type { ConversationLog } from '../sessions/conversationLog'
 import { APPROVAL_CONFIG_READERS, type ApprovalConfigReader } from './approvalConfig'
+import { HOOK_TRUST_READERS, type HookTrustReader } from './hookTrust'
 import {
   AGENTS,
   AGENT_APPROVAL_DETECTION,
@@ -51,6 +53,7 @@ import {
   resolveAgentHookMode,
   type AgentApprovalDetection,
   type AgentHookAgentState,
+  type AgentHookTrust,
   type AgentHookConfig,
   type AgentHookEvent,
   type AgentConversationMessage,
@@ -61,6 +64,7 @@ import {
 } from '../../contract'
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024
+const CLI_CONFIG_ENV = ['PATH', 'HOME', 'USERPROFILE', 'CODEX_HOME']
 
 export interface AgentHooks {
   cachedChanges(cwd: string): StoredChangesSnapshot | undefined
@@ -68,6 +72,7 @@ export interface AgentHooks {
   registerChangeTerminal(terminalId: string, terminal: AgentChangeTerminal): void
   unregisterChangeTerminal(terminalId: string): void
   listChanges(cwd: string): Promise<StoredAgentChange[]>
+  listChangesForTotals(cwd: string): Promise<StoredAgentChange[]>
   readChanges(cwd: string, knownRevision?: string): Promise<StoredChangesSnapshot>
   /** Resolve context at the actual injection boundary, after lifecycle events.
    *  A static value is useful for callers without a delivery policy. */
@@ -111,11 +116,12 @@ export interface AgentHooks {
   /** Whether Cate's hooks for one agent are installed for a checkout (its
    *  `injected` in inspectWorkspace), without inspecting the others. */
   hooksInstalled(cwd: string, agentId: AgentId): Promise<boolean>
+  hookTrust(cwd: string, agentId: AgentId, terminalId: string): Promise<AgentHookTrust>
   /** Best-effort identity from one exact process's open transcript files.
    *  Supplies no lifecycle state and never scans for a recent session. */
   identifyProcessSession(agentId: AgentId, pid: number): Promise<AgentSessionLocator | null>
   /** Read the CLI's visible conversation from its own store on this host. */
-  readConversation(session: AgentSessionLocator): Promise<AgentConversationMessage[] | null>
+  readConversation(session: AgentSessionLocator, conversationLog?: ConversationLog): Promise<AgentConversationMessage[] | null>
   /** Changes whenever the session's conversation may have (its store files'
    *  times and sizes); null when its store cannot tell. */
   conversationStamp(session: AgentSessionLocator): Promise<string | null>
@@ -167,12 +173,16 @@ export interface AgentHooksDeps {
   sessionStores?: AgentSessionStores
   /** Runtime-host home containing each CLI's session store. */
   homeDir?: string
+  /** CLI-backed inspection requires the workspace to remain trusted. */
+  isTrusted?: () => boolean
   /** Tests shorten the bounded post-hook metadata retry window. */
   titleRetryDelaysMs?: readonly number[]
   /** A reported edit could not be saved. */
   onChangeError?: (error: unknown) => void
   /** Readers of each config-detected CLI's approval config (tests replace them). */
   approvalConfigReaders?: Partial<Record<AgentId, ApprovalConfigReader>>
+  /** Readers of each CLI's hook trust (tests replace them). */
+  hookTrustReaders?: Partial<Record<AgentId, HookTrustReader>>
 }
 
 interface HookState {
@@ -319,9 +329,23 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   /** Terminals with a hook-proven turn in flight (and its id, when known). */
   const activeTurns = new Map<string, string | undefined>()
   const promptContexts = new Map<string, string | ((agentId: AgentId, sessionId?: string) => string | null)>()
-  /** The env each PTY's CLI resolves its config with (approval inspection). */
-  const approvalEnvs = new Map<string, NodeJS.ProcessEnv>()
+  /** The env each PTY's CLI resolves its config with. */
+  const cliEnvs = new Map<string, NodeJS.ProcessEnv>()
   const approvalCache = new Map<string, { time: number; value: Promise<AgentApprovalDetection> }>()
+  const hookTrustReads = new Map<string, Promise<AgentHookTrust>>()
+  const hookTrustReader = (agentId: AgentId): HookTrustReader | undefined => (deps.hookTrustReaders ?? HOOK_TRUST_READERS)[agentId]
+  const inspectHookTrust = (agentId: AgentId, cwd: string, env?: NodeJS.ProcessEnv): Promise<AgentHookTrust> => {
+    const reader = hookTrustReader(agentId)
+    if (!reader || disposed || deps.isTrusted?.() === false) return Promise.resolve('unknown')
+    const key = JSON.stringify([agentId, cwd, ...CLI_CONFIG_ENV.map((name) => env?.[name] ?? process.env[name])])
+    const pending = hookTrustReads.get(key)
+    if (pending) return pending
+    const read = reader(cwd, env)
+      .catch((): AgentHookTrust => 'unknown')
+      .finally(() => { hookTrustReads.delete(key) })
+    hookTrustReads.set(key, read)
+    return read
+  }
   /** Per-terminal delivery chain: an approval config read is asynchronous,
    *  and neither later hooks nor PTY input may overtake the event awaiting it. */
   const deliveries = new Map<string, Promise<void>>()
@@ -585,7 +609,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               // told apart by config carries that config's mode.
               if (event?.kind === 'permission-check' && AGENT_APPROVAL_DETECTION[event.agentId].source === 'config') {
                 event.approvalMode = event.cwd && path.isAbsolute(event.cwd)
-                  ? (await approvalConfig(event.agentId, event.cwd, approvalEnvs.get(terminalId))).mode : 'unknown'
+                  ? (await approvalConfig(event.agentId, event.cwd, cliEnvs.get(terminalId))).mode : 'unknown'
               }
               if (disposed) return
               const spec = AGENT_HOOK_SPECS[agentId as AgentId]
@@ -732,7 +756,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       inputSessions.delete(terminalId)
       activeTurns.delete(terminalId)
       promptContexts.delete(terminalId)
-      approvalEnvs.delete(terminalId)
+      cliEnvs.delete(terminalId)
     },
     noteAgentExited(terminalId) {
       activeTurns.delete(terminalId)
@@ -744,13 +768,14 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     registerChangeTerminal: (terminalId, terminal) => changes.registerTerminal(terminalId, terminal),
     unregisterChangeTerminal: (terminalId) => changes.unregisterTerminal(terminalId),
     listChanges: (cwd) => changes.list(cwd),
+    listChangesForTotals: (cwd) => changes.listForTotals(cwd),
     onChanges: (listener) => changes.onChange(listener),
     cachedChanges: (cwd) => changes.cached(cwd),
     readChanges: (cwd, knownRevision) => changes.readChanges(cwd, knownRevision),
     async envForPty(ptyId, env, config, cwd, baseCwd, launchedAgentId) {
       if (disposed) return env
-      approvalEnvs.set(ptyId, Object.fromEntries(
-        ['PATH', 'HOME', 'USERPROFILE', 'CODEX_HOME'].filter((key) => env[key] !== undefined).map((key) => [key, env[key]]),
+      cliEnvs.set(ptyId, Object.fromEntries(
+        CLI_CONFIG_ENV.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]),
       ))
       let state: HookState
       try {
@@ -836,11 +861,11 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       return identify ? identify(await processFiles(pid), homeDir).catch(() => null) : null
     },
 
-    async readConversation(session) {
+    async readConversation(session, conversationLog) {
       const store = sessionStores[session.agentId]
       if (!store) return null
       try {
-        return await store.conversation({ session, homeDir })
+        return await store.conversation({ session, homeDir, conversationLog })
       } catch {
         return null
       }
@@ -878,6 +903,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         const approval = AGENT_APPROVAL_DETECTION[agent.id]
         states.push({
           agentId: agent.id, displayName: agent.displayName, folderPresent, injected,
+          ...(hookTrustReader(agent.id) && injected && options.approvals ? { hookTrust: await inspectHookTrust(agent.id, cwd) } : {}),
           approvalDetection: approval.source === 'config' && repoLocal && options.approvals ? await approvalConfig(agent.id, cwd, undefined, true) : approval,
         })
       }
@@ -894,6 +920,11 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
 
     async hooksInstalled(cwd, agentId) {
       return isRepoLocalCwd(cwd, homeDir) && await injectedIn(agentId, cwd)
+    },
+
+    async hookTrust(cwd, agentId, terminalId) {
+      const env = cliEnvs.get(terminalId)
+      return env && isRepoLocalCwd(cwd, homeDir) ? inspectHookTrust(agentId, cwd, env) : 'unknown'
     },
 
     subscribe(onEvent) {
@@ -922,8 +953,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       listeners.clear()
       inputSessions.clear()
       activeTurns.clear()
-      approvalEnvs.clear()
+      cliEnvs.clear()
       approvalCache.clear()
+      hookTrustReads.clear()
       interruptWatches.clear()
       if (interruptTimer) {
         clearInterval(interruptTimer)

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, Info } from 'lucide-react'
-import { revealPanel } from '@client/host'
+import { agentHostType, revealPanel } from '@client/host'
 import { agentDisplayName } from '@services/agents/contract'
 import type { RecordedFileSummary } from '@panels/review/contract'
 import { PanelTitle, type usePanelTitles } from '../../client/host'
 import { agentLogo } from '../../services/agents'
 import { VirtualFileRows, type VirtualFileRowsHandle } from '../../workspace/files'
+import { Tooltip } from '../../kernel/interaction'
 import { createDiffReader, RecordedFileBody } from './RecordedFileBody'
 import { recordedEditKey, sourcePanelId, terminalFileKey, terminalGroupKey, terminalTitle, type ReviewSend, type ReviewTerminal, type useReviewView } from './useReview'
 
@@ -180,10 +181,10 @@ export function ReviewTree({ workspaceId, scrollRef, files, source, terminals, t
           {caret}
         </button>
         <span data-review-group-title className="flex min-w-0 flex-1 items-center">
-          {panel ? <button type="button" aria-label={`Go to ${title}`} title={`Go to ${title}`}
+          {panel ? <Tooltip label={`Go to ${title}`}><button type="button" aria-label={`Go to ${title}`}
             onClick={() => void revealPanel(workspaceId, panel.id)} className="flex h-7 min-w-0 items-center rounded px-1 text-left hover:bg-hover hover:text-primary">
             <PanelTitle {...titles.props(panel)} iconSize={14} />
-          </button> : <PanelTitle record={{ type: 'terminal', title }} iconSize={14} className="px-1"
+          </button></Tooltip> : <PanelTitle record={{ type: agentHostType() ?? '', title }} iconSize={14} className="px-1"
             decoration={id ? { logo: agentLogo(sample.agentId), logoAlt: agentDisplayName(sample.agentId) } : undefined} />}
         </span>
         <span className="shrink-0 text-[10px] text-muted">{byPath.size} {byPath.size === 1 ? 'file' : 'files'}</span>
@@ -198,10 +199,11 @@ export function ReviewTree({ workspaceId, scrollRef, files, source, terminals, t
       : `${!multi && file.oldPath ? file.oldPath + ' → ' : ''}${file.path}`
     return <section data-review-outline-row={row.key} onFocus={() => setActive(row.key)}
       data-review-file={row.kind === 'file' ? encodeURIComponent(file.path) : undefined} data-review-edit={row.kind === 'edit' ? file.recordId : undefined} className="min-w-0">
-      <div className={`flex h-8 min-w-0 items-center gap-2 border-b border-subtle pr-3 ${row.open && diff ? 'sticky top-0 z-10 bg-surface-2' : 'bg-surface-0'} ${row.kind === 'edit' ? source ? 'pl-7' : 'pl-10' : source ? 'pl-3' : 'pl-6'}`}>
+      <div className={`flex h-8 min-w-0 border-b border-subtle ${row.open && diff ? 'sticky top-0 z-10 bg-surface-2' : 'bg-surface-0'}`}>
         <button {...buttonProps} aria-label={`${action} ${row.kind === 'edit' ? `edit ${row.index + 1} for ` : ''}${file.path}`}
-          className="flex h-full min-w-0 flex-1 items-center gap-2 text-left hover:bg-hover">
-          {caret}
+          className={`flex h-full min-w-0 flex-1 items-center gap-2 pr-3 text-left hover:bg-hover ${row.kind === 'edit' ? source ? 'pl-7' : 'pl-10' : source ? 'pl-3' : 'pl-6'}`}>
+          {/* Lucide draws the chevron inset in its box: pull it back so the glyph lines up with the hunk header text. */}
+          <span className="-ml-[3px] flex shrink-0">{caret}</span>
           <span className={`min-w-0 flex-1 truncate text-[11px] ${row.kind === 'file' ? 'font-mono' : ''}`} title={label}>{label}</span>
           {row.kind === 'file' && diff && (file.commit || file.uncommitted) && <span className="max-w-32 truncate text-[10px] text-muted" title={historyLabel}>
             {file.commit ? file.commit.hash.slice(0, 7) : 'Uncommitted'}
@@ -209,10 +211,10 @@ export function ReviewTree({ workspaceId, scrollRef, files, source, terminals, t
           {diff?.prNumber && <span className="shrink-0 text-[10px] text-muted" title="Pull request associated at capture">PR #{diff.prNumber}</span>}
           {Number.isFinite(date) && <span className="shrink-0 text-[10px] text-muted">{dateFormat.format(date)}</span>}
           {multi && <span className="shrink-0 text-[10px] text-muted">{row.history.edits.length} edits</span>}
+          <span className="shrink-0 text-[10px] tabular-nums text-diff-add">+{row.kind === 'file' ? row.history.additions : file.additions}</span>
+          <span className="shrink-0 text-[10px] tabular-nums text-diff-del">−{row.kind === 'file' ? row.history.deletions : file.deletions}</span>
+          {diff?.coverage === 'fragment' && <span title="Reported edit fragment; full-file context and line numbers are unavailable." className="shrink-0 text-muted"><Info size={12} /></span>}
         </button>
-        <span className="text-[10px] tabular-nums text-diff-add">+{row.kind === 'file' ? row.history.additions : file.additions}</span>
-        <span className="text-[10px] tabular-nums text-diff-del">−{row.kind === 'file' ? row.history.deletions : file.deletions}</span>
-        {diff?.coverage === 'fragment' && <span title="Reported edit fragment; full-file context and line numbers are unavailable." className="text-muted"><Info size={12} /></span>}
       </div>
       {row.open && diff && <RecordedFileBody key={`${recordedEditKey(diff)}:${view.pageFor(recordedEditKey(diff))}`}
         readPage={readPage} file={diff} display={view.display} page={view.pageFor(recordedEditKey(diff))}

@@ -17,6 +17,7 @@ import { diffAgentConversation, type AgentConversation, type AgentConversationCh
 import type { AgentTerminals } from './core'
 import type { AgentPanels } from './panels'
 import type { AgentPrompts } from './prompts'
+import { createConversationLog, type ConversationLog } from './sessions/conversationLog'
 
 export interface AgentConversationsDeps {
   panels: Pick<AgentPanels, 'state' | 'subscribe'>
@@ -42,6 +43,7 @@ export interface AgentConversations {
 interface Watch {
   listeners: Set<AgentConversationListener>
   current: AgentConversation
+  log: ConversationLog
   ready: boolean
   stamp: string | null | undefined
   generation: number
@@ -114,12 +116,12 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
 
   const read = async (panelId: string, watch: Watch, forced: boolean): Promise<AgentConversation> => {
     const state = panels.state(panelId)
-    const generation = watch.generation
+    const { generation, log } = watch
     let messages = watch.current.messages
     if (state?.session) {
       const stamp = await terminals.conversationStamp(panelId).catch(() => null)
       if (forced || stamp === null || stamp !== watch.stamp) {
-        const conversation = await terminals.conversation(panelId).catch(() => null)
+        const conversation = await terminals.conversation(panelId, log).catch(() => null)
         if (conversation && generation === watch.generation) {
           messages = conversation.messages
           watch.stamp = stamp
@@ -196,6 +198,7 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
     const watch = watches.get(panelId)
     if (!watch) return
     watch.generation++
+    watch.log = createConversationLog()
     watch.resetting = true
     watch.stamp = undefined
     watch.ending = null
@@ -231,6 +234,7 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
         watch = {
           listeners: new Set(),
           current: { generation: generations.get(panelId) ?? 0, status: null, canReceivePrompt: false, messages: [], steps: [], stepsSince, prompts: [] },
+          log: createConversationLog(),
           ready: false,
           stamp: undefined,
           generation: generations.get(panelId) ?? 0,

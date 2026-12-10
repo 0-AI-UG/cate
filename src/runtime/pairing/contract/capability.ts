@@ -25,7 +25,7 @@ export function isDeviceKey(value: unknown): value is string {
 }
 
 export interface CreatedSecret {
-  /** `cate://pair?...`, shown as a QR code. */
+  /** The pairing link (`PAIRING_WEB_LINK`...), shown as a QR code. */
   uri: string
   /** The typed form, groups of four. */
   code: string

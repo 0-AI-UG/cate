@@ -3,6 +3,7 @@ import type { AgentConversationMessage, UsageAgentLimits, UsageLimitWindow } fro
 import { isoInstant, parseJsonLine, recordedCost, tokenCount } from '../usage/records'
 import { WEEK_WINDOW_MINS, SESSION_WINDOW_MINS, clampPercent, probeJsonLines, sortLimitWindows } from '../usage/probe'
 import { SAFE_SESSION_ID, exists, findInWorkspaceBuckets, forEachJsonlRecord, isoTimestamp, object } from './storeFiles'
+import { conversationParser, createConversationLog } from './conversationLog'
 import type { AgentSessionContext, AgentSessionStore, AgentUsage, AgentUsageLineParser, AgentUsageRecord } from './types'
 
 const MAX_SLUG_LENGTH = 200
@@ -82,40 +83,40 @@ function userText(record: Record<string, unknown>): string | null {
  * - everything else (`ai-title`, `attachment`, `system`, snapshots…) is meta.
  * Subagents live in separate files; `isSidechain` records are skipped anyway.
  */
-async function conversation(context: AgentSessionContext): Promise<AgentConversationMessage[] | null> {
-  const file = await locateTranscript(context)
-  if (!file) return null
-  const messages: AgentConversationMessage[] = []
-  let assistantId: unknown
-  let assistant: AgentConversationMessage | null = null
-  const read = await forEachJsonlRecord(file, (record) => {
+const parseConversation = conversationParser(
+  { assistantId: undefined as unknown, continuing: false },
+  (record, state, edits) => {
     if (record.type === 'user') {
       const text = userText(record)
       if (!text) return
-      assistantId = undefined
-      assistant = null
-      messages.push({ role: 'user', text, createdAt: isoTimestamp(record.timestamp) })
+      state.assistantId = undefined
+      state.continuing = false
+      edits.push({ role: 'user', text, createdAt: isoTimestamp(record.timestamp) })
       return
     }
     if (record.type !== 'assistant' || record.isSidechain === true || record.isApiErrorMessage === true) return
     const message = object(record.message)
     const id = message?.id
-    if (id === undefined || id !== assistantId) {
-      assistantId = id
-      assistant = null
+    if (id === undefined || id !== state.assistantId) {
+      state.assistantId = id
+      state.continuing = false
     }
     const content = Array.isArray(message?.content) ? message.content : []
     for (const block of content) {
       const text = object(block)?.type === 'text' ? object(block)?.text : undefined
       if (typeof text !== 'string' || !text.trim()) continue
-      if (assistant) assistant.text += `\n\n${text}`
+      if (state.continuing) edits.push(`\n\n${text}`)
       else {
-        assistant = { role: 'assistant', text, createdAt: isoTimestamp(record.timestamp) }
-        messages.push(assistant)
+        edits.push({ role: 'assistant', text, createdAt: isoTimestamp(record.timestamp) })
+        state.continuing = true
       }
     }
-  })
-  return read ? messages : null
+  },
+)
+
+async function conversation(context: AgentSessionContext): Promise<AgentConversationMessage[] | null> {
+  const file = await locateTranscript(context)
+  return file ? (context.conversationLog ?? createConversationLog()).read(file, parseConversation) : null
 }
 
 const files = async (context: AgentSessionContext): Promise<string[]> => {

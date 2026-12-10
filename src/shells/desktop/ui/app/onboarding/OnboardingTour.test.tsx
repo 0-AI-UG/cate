@@ -1,11 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { OnboardingTour } from './OnboardingTour'
 import { ONBOARDING_STEPS } from './steps'
-import { TELEMETRY_NOTICE_VERSION, UI_STATE_DOCUMENT, createUiStateStore, installUiState, type UiStateStore } from '../state/uiState'
+import { TELEMETRY_NOTICE_VERSION, UI_STATE_DOCUMENT, createUiStateStore, installUiState, type UiStateStore } from '../../kernel/state'
 import { useUIStore, INITIAL_UI_STATE } from '../state/uiStore'
+
+vi.mock('../palette/CommandPalette', () => ({
+  CommandPalettePreview: () => <div data-onboarding="command-palette" aria-hidden="true" />,
+}))
 
 let host: HTMLDivElement
 let root: Root
@@ -72,13 +76,16 @@ describe('OnboardingTour', () => {
     expect(host.textContent).toBe('')
   })
 
-  it('opens the command palette for the step that spotlights it and closes it after', () => {
+  it('shows the palette as a preview inside the tour and removes it when advancing', () => {
     act(() => root.render(<OnboardingTour />))
-    const paletteStep = ONBOARDING_STEPS.findIndex((s) => s.openCommandPalette)
+    const paletteStep = ONBOARDING_STEPS.findIndex((s) => s.previewCommandPalette)
     for (let i = 0; i < paletteStep; i++) clickButton((b) => b.textContent?.includes('Next') ?? false)
-    expect(useUIStore.getState().commandPaletteOpen).toBe(true)
-    clickButton((b) => b.textContent?.includes('Next') ?? false)
+    const tour = host.querySelector('[role="dialog"]')!
+    expect(tour.querySelector('[data-onboarding="command-palette"]')).not.toBeNull()
     expect(useUIStore.getState().commandPaletteOpen).toBe(false)
+    act(() => tour.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+    expect(tour.querySelector('[data-onboarding="command-palette"]')).toBeNull()
+    expect(tour.textContent).toContain(ONBOARDING_STEPS[paletteStep + 1].title)
   })
 
   it('clips the canvas spotlight to the area right of the sidebar', () => {

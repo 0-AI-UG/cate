@@ -18,13 +18,13 @@ export function humanStatus(
     const text = fileCount > 0
       ? `${fileCount} unsaved ${fileCount === 1 ? 'change' : 'changes'}`
       : 'unsaved changes'
-    return { text, tone: 'text-yellow-400/80' }
+    return { text, tone: 'text-git-modified' }
   }
   if (status.ahead > 0 && status.behind > 0) {
-    return { text: `${status.ahead} to publish · ${status.behind} behind`, tone: 'text-blue-400/70' }
+    return { text: `${status.ahead} to publish · ${status.behind} behind`, tone: 'text-accent' }
   }
-  if (status.ahead > 0) return { text: `${status.ahead} to publish`, tone: 'text-green-400/70' }
-  if (status.behind > 0) return { text: `${status.behind} behind ${primaryLabel}`, tone: 'text-blue-400/70' }
+  if (status.ahead > 0) return { text: `${status.ahead} to publish`, tone: 'text-success' }
+  if (status.behind > 0) return { text: `${status.behind} behind ${primaryLabel}`, tone: 'text-accent' }
   return { text: 'in sync', tone: 'text-muted' }
 }
 

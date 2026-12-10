@@ -22,8 +22,38 @@ export interface SshPrompting {
   controlPath: string
 }
 
+/** Where a running askpass server listens: enough for another process of the
+ *  app to give its ssh commands the same prompts (`askpassPrompting`). */
+export interface AskpassPaths {
+  node: string
+  helper: string
+  script: string
+  socket: string
+  controlPath: string
+}
+
 export interface AskpassServer extends SshPrompting {
+  readonly paths: AskpassPaths
   close(): Promise<void>
+}
+
+/** Prompting through the server at `paths`; `withdraw` reaches the server. */
+export function askpassPrompting(paths: AskpassPaths, withdraw: (owner: string) => void): SshPrompting {
+  return {
+    controlPath: paths.controlPath,
+    env: (machine, owner) => ({
+      ...process.env,
+      SSH_ASKPASS: paths.script,
+      // ssh 8.4+; an older one keeps to keys and the agent.
+      SSH_ASKPASS_REQUIRE: 'force',
+      CATE_ASKPASS_NODE: paths.node,
+      CATE_ASKPASS_HELPER: paths.helper,
+      CATE_ASKPASS_SOCKET: paths.socket,
+      CATE_ASKPASS_MACHINE: machineLabel(machine),
+      CATE_ASKPASS_OWNER: owner,
+    }),
+    withdraw,
+  }
 }
 
 /** Prints the answer, or exits 1 when the person cancelled. */
@@ -90,22 +120,12 @@ export function startAskpass(opts: {
   server.on('error', (error) => opts.onError?.(error))
   server.listen(socketPath)
 
+  const paths: AskpassPaths = { node: opts.node, helper, script, socket: socketPath, controlPath: path.join(opts.dir, '%C') }
   return {
-    controlPath: path.join(opts.dir, '%C'),
-    env: (machine, owner) => ({
-      ...process.env,
-      SSH_ASKPASS: script,
-      // ssh 8.4+; an older one keeps to keys and the agent.
-      SSH_ASKPASS_REQUIRE: 'force',
-      CATE_ASKPASS_NODE: opts.node,
-      CATE_ASKPASS_HELPER: helper,
-      CATE_ASKPASS_SOCKET: socketPath,
-      CATE_ASKPASS_MACHINE: machineLabel(machine),
-      CATE_ASKPASS_OWNER: owner,
-    }),
-    withdraw(owner) {
+    ...askpassPrompting(paths, (owner) => {
       for (const question of [...(waiting.get(owner) ?? [])]) question.abort()
-    },
+    }),
+    paths,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
 }

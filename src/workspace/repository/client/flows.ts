@@ -37,7 +37,7 @@ export async function openPullRequest(
   if (!context) return false
   const worktree = host.worktrees.find((wt) => wt.prNumber === pr.number)
     ?? await checkoutPullRequest(runtime, { number: pr.number, headRefName: context.headRefName })
-  for (const { type } of host.launchTypes.filter((launch) => launch.switches)) {
+  for (const { type } of host.launchTypes.filter((launch) => launch.onPullRequest)) {
     if (host.panels.some((panel) => panel.type === type && panel.worktreeId === worktree.id)) continue
     if (!(await host.launchInWorktree(worktree, type))) return true
   }
@@ -50,7 +50,7 @@ export async function openPullRequest(
 }
 
 export function pullRequestNotOpenMessage(pr: Pick<PullRequestItem, 'repository'>): string {
-  return `Open your local ${pr.repository} project in Cate first, then try again. Its origin remote must point to this GitHub repository.`
+  return `Open your local ${pr.repository} workspace in Cate first, then try again. Its origin remote must point to this GitHub repository.`
 }
 
 const isMissing = (err: unknown) =>
@@ -296,11 +296,11 @@ export async function deleteMergedBranches(
   return kept
 }
 
-/** Moves a panel to the checkout at `picked`. A type that switches live
+/** Moves a panel to the checkout at `picked`. A type that switches
  *  (`switches`, its definition's `switchesWorktree`) switches through its
- *  session, which may refuse with `dirty` while something runs: the person is
- *  asked, and the switch is sent again with `discard`. Others just rebind
- *  the record. */
+ *  session, which may refuse with `dirty` (a running program, unsaved
+ *  edits): the person is asked, and the switch is sent again with
+ *  `discard`. Others just rebind the record. */
 export async function switchPanelWorktree(deps: {
   panelId: PanelId
   picked: string
@@ -320,6 +320,6 @@ export async function switchPanelWorktree(deps: {
     await send(false)
   } catch (err) {
     if (!isRpcError(err, 'dirty')) throw err
-    if (await clientUi().confirm(`${err.message}. Stop it and switch the worktree?`)) await send(true)
+    if (await clientUi().confirm(`${err.message}. Switch the worktree anyway?`)) await send(true)
   }
 }

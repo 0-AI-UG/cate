@@ -6,6 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.3] - 2026-12-08
+
+This redesign beta updates the desktop sidebar and ships Cate Mobile 0.1.3 (build 24). Connection compatibility version remains 2.
+
+### Changed
+
+- **Desktop sidebar** remembers which workspace and attention sections are collapsed. Background workspace rows open the workspace and offer Stop in their context menu.
+
+### Fixed
+
+- **iOS appearance** fills the screen with the active theme in workspace, pairing, chat, browser tabs, file browsing, and review views.
+
+## [2.2.0-beta.2] - 2026-12-07
+
+This redesign beta updates desktop and iOS together. Cate Mobile 0.1.3 (build 23) shares connection compatibility version 2 with the desktop beta.
+
+### Added
+
+- **iOS home and settings** bring agent threads and workspaces together with search and provide a dedicated screen for device settings.
+
+### Changed
+
+- **Agent threads** use shared activity and attention states across desktop and iOS, including agents whose hooks are missing or awaiting approval.
+- **iOS appearance** follows the active Cate theme across workspace panels and agent chats.
+- **Desktop workspace controls** update the sidebar, workspace pickers, connection feedback, and onboarding.
+
+### Fixed
+
+- **Panel transitions** keep session snapshots aligned with the panel type during replacement and improve drag, connection, and dialog interactions.
+- **Agent conversations and changes** improve transcript recovery and reduce stale change counts during active sessions.
+
+## [2.2.0-beta.1] - 2026-12-06
+
+Beta of the Cate redesign (#857), built from the `redesign` branch before it merges.
+
 ## [2.1.3] - 2026-11-29
 
 This patch fixes mouse input in reattached terminals and preserves panel title colors while agents work. Connection compatibility version remains 2.

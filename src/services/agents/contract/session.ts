@@ -2,6 +2,7 @@
 
 import { AGENT_DEFS, matchAgentDef, type AgentDef, type AgentId } from './registry'
 import type { NotificationEvent } from '@workspace/notifications/contract'
+import type { ChangedLines } from './changes'
 
 /** Status of the agent a panel hosts, driven only by hook events and pid
  *  presence. */
@@ -39,6 +40,8 @@ export interface PanelAgentState {
   present: boolean
   /** At its normal prompt: not busy, not parked on an approval or question. */
   canReceivePrompt: boolean
+  /** The restored session was identified before its first lifecycle hook. */
+  resumeObserved?: true
   session: AgentSession | null
   /** When relation context last went with one of its prompts (epoch ms). */
   contextSentAt?: number
@@ -48,6 +51,47 @@ export interface PanelAgentState {
    *  files are not installed where it runs, so its status and connected
    *  panel context do not reach it. */
   hooksMissing?: true
+  hooksNeedApproval?: true
+  /** Lines the agent changed from this panel, as the agent changes review
+   *  counts them (`changedLinesByPanel`); absent while there are none. */
+  changedLines?: ChangedLines
+}
+
+/** What a panel's agent means for the user, from the runtime's status only.
+ *  `attention`: it waits at its prompt, its turn over or none started yet (an
+ *  agent just opened, before its first hook, is ready like any other);
+ *  `running`: at work, also from launch for an agent Cate launched with a
+ *  prompt; `blocked`: it asks a question or a permission; `unknown`: present
+ *  but its hooks cannot report (`agentHooksIssue`); `finished`: it exited.
+ *  Null while no agent was observed. Every client view of agent activity
+ *  (titles, threads, the phone) reads this. */
+export type AgentPhase = 'running' | 'attention' | 'blocked' | 'unknown' | 'finished'
+
+export function agentPhase(state: PanelAgentState | undefined): AgentPhase | null {
+  if (!state) return null
+  if (state.present && agentHooksIssue(state)) return 'unknown'
+  if (state.status === 'running') return 'running'
+  if (state.status === 'waitingForInput') return state.canReceivePrompt || state.resumeObserved ? 'attention' : 'blocked'
+  if (state.status === 'finished') return 'finished'
+  return state.present ? 'attention' : null
+}
+
+/** Why a present agent's status does not reach Cate: its hooks are off, or
+ *  installed but not yet approved in the agent. Null when neither. */
+export type AgentHooksIssue = 'off' | 'needsApproval'
+
+export function agentHooksIssue(state: PanelAgentState | undefined): AgentHooksIssue | null {
+  return state?.hooksMissing ? 'off' : state?.hooksNeedApproval ? 'needsApproval' : null
+}
+
+/** A hooks issue in a few words, as every client labels it. */
+export const AGENT_HOOKS_LABELS: Record<AgentHooksIssue, string> = { off: 'Cate integration off', needsApproval: 'Cate integration needs approval' }
+
+/** What a hooks issue means for the agent named `agentName`, in a sentence. */
+export function agentHooksIssueText(issue: AgentHooksIssue, agentName: string): string {
+  return issue === 'off'
+    ? `${agentName} runs without Cate integration, so its status and connected panels do not reach Cate.`
+    : `${agentName} has not approved Cate integration yet.`
 }
 
 /** `typed`: the prompt was typed but no turn started, so it may still be in

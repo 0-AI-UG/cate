@@ -1,16 +1,15 @@
 // The workspace views the client registers into the slots other modules own:
-// the application overlays (skills, repository, usage), tab decorations and
-// panel chrome overlays, canvas toolbar items and spawn flyouts, the canvas
-// and relation slots.
+// the application overlays (skills, repository, usage), panel title
+// decorations, the tab's worktree switch, the tab bar's relation grip, canvas
+// toolbar items and spawn flyouts, the canvas and relation slots.
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { useMemo, useRef, useState } from 'react'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
 import type { AgentId } from '@services/agents/contract'
-import { registerPanelDecorations } from '../../client/host'
-import { registerPanelChromeOverlay } from '../../client/layout/dock'
+import { pasteIntoPanel, registerPanelDecorations } from '../../client/host'
+import { registerTabAccessory } from '../../client/layout/dock'
 import {
   CanvasToolbarButton,
   canvasViewFor,
@@ -23,73 +22,58 @@ import {
   type CanvasToolbarItemProps,
   type SpawnFlyoutProps,
 } from '../../client/layout/canvas'
-import { AgentChangesOverlay, AgentHooksOffOverlay, AgentSpawnFlyout, UsageOverview, agentContextPreview, useAgentContextTransport, useAgentPanelDecorations } from '../../services/agents'
+import { AgentSpawnFlyout, UsageOverview, agentContextPreview, useAgentContextTransport, useAgentPanelDecorations } from '../../services/agents'
 import { SkillsDialog } from '../../workspace/skills'
 import { useWorkspaceList } from '../../client/workspaces'
 import { clientApp } from '../app'
 import {
   RepositoryOverview,
   GitComparisonView,
-  WorktreePill,
+  WorktreeTabSwitch,
   WorktreeToolbarMenu,
   useRepositoryUi,
   type RepositoryTab,
 } from '../../workspace/repository'
 import { openPullRequest, pullRequestNotOpenMessage, type ReviewRequest } from '@workspace/repository/client'
-import { PanelRelationContextToggle, installRelationUiPort } from '../../workspace/relations'
+import { installRelationUiPort } from '../../workspace/relations'
 import type { PanelRecord } from '@workspace/document/contract'
-import { OverlayHeader } from '../chrome/chrome'
+import { OverlayHeader, OverlayModal } from '../chrome/chrome'
+import { openTextPreview } from './textPreview'
 import { registerOverlay, type OverlayViewProps } from '../overlays'
 import { useUIStore } from '../state/uiStore'
-import { openTextPreview } from './textPreview'
 
 // --- Overlays --------------------------------------------------------------------
 
-/** The shell's content area, where application overlays draw (next to settings). */
-function useContentSlot(): HTMLElement | null {
-  const [slot, setSlot] = useState<HTMLElement | null>(null)
-  useLayoutEffect(() => setSlot(document.getElementById('settings-content-slot')), [])
-  return slot
-}
-
-function ContentOverlay({ children }: { children: ReactNode }) {
-  const slot = useContentSlot()
-  const body = <div className="absolute inset-0 flex flex-col bg-canvas-bg pointer-events-auto">{children}</div>
-  return slot ? createPortal(body, slot) : body
-}
-
 function SkillsOverlay({ workspaceId, onClose }: OverlayViewProps) {
-  const slot = useContentSlot()
-  if (!slot) return null
-  return <SkillsDialog workspaceId={workspaceId} onClose={onClose} container={slot} renderHeader={(actions) => <OverlayHeader title="Skills">{actions}</OverlayHeader>} />
+  return <SkillsDialog workspaceId={workspaceId} onClose={onClose} />
 }
 
-function RepositoryOverlay({ workspaceId, section }: OverlayViewProps) {
+function RepositoryOverlay({ workspaceId, section, onClose }: OverlayViewProps) {
   const [tab, setTab] = useState<RepositoryTab>('changes')
   const request = useMemo(() => {
     if (!section?.startsWith('{')) return null
     try { return JSON.parse(section) as ReviewRequest & { workspaceId: string } }
     catch { return null }
   }, [section])
-  if (!workspaceId) return <ContentOverlay><OverlayHeader title="Repository" /></ContentOverlay>
-  if (request?.workspaceId === workspaceId) return <ContentOverlay>
+  if (!workspaceId) return <OverlayModal onClose={onClose} label="Repository"><OverlayHeader title="Repository" /></OverlayModal>
+  if (request?.workspaceId === workspaceId) return <OverlayModal onClose={onClose} label="Repository">
     <OverlayHeader title="Repository" />
-    <div className="mx-auto min-h-0 w-full max-w-[1040px] flex-1 px-6 py-4">
-      <GitComparisonView onOpenFile={() => useUIStore.getState().closeOverlay()} key={section} workspaceId={workspaceId} request={request} onBack={() => useUIStore.getState().openOverlay({ view: 'pullRequests' })} />
+    <div className="min-h-0 w-full flex-1 px-5 pb-4 pt-2">
+      <GitComparisonView onOpenFile={onClose} key={section} workspaceId={workspaceId} request={request} onBack={() => useUIStore.getState().openOverlay({ view: 'pullRequests' })} />
     </div>
-  </ContentOverlay>
+  </OverlayModal>
   return (
-    <ContentOverlay>
-      <RepositoryPane workspaceId={workspaceId} tab={tab} onTabChange={setTab} />
-    </ContentOverlay>
+    <OverlayModal onClose={onClose} label="Repository">
+      <RepositoryPane workspaceId={workspaceId} tab={tab} onTabChange={setTab} onClose={onClose} />
+    </OverlayModal>
   )
 }
 
-function RepositoryPane({ workspaceId, tab, onTabChange }: { workspaceId: string; tab: RepositoryTab; onTabChange(tab: RepositoryTab): void }) {
+function RepositoryPane({ workspaceId, tab, onTabChange, onClose }: { workspaceId: string; tab: RepositoryTab; onTabChange(tab: RepositoryTab): void; onClose(): void }) {
   const host = useRepositoryUi()
   return (
     <RepositoryOverview
-      onOpenFile={() => useUIStore.getState().closeOverlay()}
+      onOpenFile={onClose}
       tab={tab}
       onTabChange={onTabChange}
       header={(actions) => <OverlayHeader title="Repository">{actions}</OverlayHeader>}
@@ -101,23 +85,20 @@ function RepositoryPane({ workspaceId, tab, onTabChange }: { workspaceId: string
   )
 }
 
-function UsageOverlay({ workspaceId }: OverlayViewProps) {
+function UsageOverlay({ workspaceId, onClose }: OverlayViewProps) {
   const { entries } = useWorkspaceList(clientApp().workspaces)
   const name = entries.find((e) => e.id === workspaceId)?.name
   const workspace = useMemo(() => workspaceId && name !== undefined ? { id: workspaceId, label: name } : null, [workspaceId, name])
   return (
-    <ContentOverlay>
-      <UsageOverview workspace={workspace} header={<OverlayHeader title="Usage" />} />
-    </ContentOverlay>
+    <OverlayModal onClose={onClose} label="Usage">
+      <UsageOverview workspace={workspace} header={(toolbar, fade) => <OverlayHeader title="Usage" toolbar={toolbar} fade={fade} />} />
+    </OverlayModal>
   )
 }
 
 // --- Panel chrome and canvas toolbar -------------------------------------------------
 
-const WorktreeChip = ({ record }: { workspaceId: string; record: PanelRecord }) => <WorktreePill panel={record} />
-const RelationToggle = ({ workspaceId, record }: { workspaceId: string; record: PanelRecord }) => (
-  <PanelRelationContextToggle workspaceId={workspaceId} panel={record} />
-)
+const WorktreeSwitch = ({ record, compact }: { workspaceId: string; record: PanelRecord; compact: boolean }) => <WorktreeTabSwitch panel={record} compact={compact} />
 
 /** Opens a toolbar item's menu from its shortcut by clicking its trigger. */
 function useShortcutTrigger(action: CanvasToolbarAction, canvasPanelId: string) {
@@ -169,20 +150,18 @@ function AgentTerminalFlyout({ workspaceId, canvasId, side, onClose, onShown }: 
 /** Registers the workspace views once per window; returns the undo. */
 export function registerWorkspaceViews(): () => void {
   installRelationUiPort({
-    showMenu: async (items) => (await clientUi().showContextMenu?.(items.map((item) => (item.type === 'separator' ? { type: 'separator' } : { id: item.id, label: item.label, enabled: item.enabled })))) ?? null,
+    showMenu: (items, options) => clientUi().showContextMenu(items, options),
     useContextTransport: useAgentContextTransport,
     previewContext: agentContextPreview,
-    openTextPreview: ({ title, content }) => openTextPreview({ title, content }),
+    pasteReference: pasteIntoPanel,
+    openTextPreview,
   })
   const stops = [
     registerOverlay('skills', SkillsOverlay),
     registerOverlay('pullRequests', RepositoryOverlay),
     registerOverlay('usage', UsageOverlay),
     registerPanelDecorations(useAgentPanelDecorations),
-    registerPanelChromeOverlay(WorktreeChip),
-    registerPanelChromeOverlay(RelationToggle),
-    registerPanelChromeOverlay(AgentChangesOverlay),
-    registerPanelChromeOverlay(AgentHooksOffOverlay),
+    registerTabAccessory(WorktreeSwitch),
     registerCanvasToolbarItem({ id: 'worktrees', group: 'tools', order: 10, Component: WorktreeToolbarItem }),
     registerSpawnFlyout({ panelType: 'terminal', Component: AgentTerminalFlyout }),
   ]

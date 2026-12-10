@@ -2,7 +2,8 @@
 // PTY and publishes its id; this view attaches to the terminal service's
 // stream with `bindTerminal` (serialized screen, then live output, with flow
 // control), and owns everything visual: the grid, render scale on a zoomed
-// canvas, search, links, keymaps and OSC 52.
+// canvas, search, links, keymaps and OSC 52. The agent status line (warnings,
+// changes, connected context) sits under the output, inside the panel.
 //
 // The xterm has the PTY's grid (parts/grid); a Fit button fits the PTY to
 // this view when it fits another.
@@ -10,26 +11,32 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { useWorkspaceSetting } from '../../kernel/settings'
-import { Spinner, getActiveTheme, subscribeTheme } from '../../kernel/interaction'
+import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, SearchField, Spinner, subscribeTheme, Tooltip } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
+import { storedShortcut } from '@kernel/interaction/contract'
 import { bindTerminal, type TerminalBinding } from '@services/terminal/client'
 import { clientStateFor } from '@client/document'
 import { useClientState, useDocument } from '../../client/document'
-import { useClaimPanelCorner } from '../../client/host/panelChrome'
+import { registerPanelPaste } from '../../client/host'
 import { type PanelViewProps } from '../../client/host/views'
-import { dropFilesInto, isFileDrag } from '../../client/layout/drag'
-import { openClickedLink } from '@client/host'
+import { dropFilesInto } from '../../client/layout/drag'
+import { isFileDrag } from '../../workspace/files'
+import { focusPanel, onPanelShortcut, openClickedLink, panelCommandActionId } from '@client/host'
 import { isCanvasDock, placementOf } from '@workspace/document/contract'
 import type { TerminalOp, TerminalSnapshot } from '@panels/terminal/contract/types'
 import { shouldAdjustTerminalCoords } from './parts/coordAdjust'
 import { formatTerminalPaste } from './parts/drop'
 import { snapRenderScale } from './parts/renderScale'
 import { holdFocus } from './parts/holdFocus'
-import { isMacKeyboard } from './parts/platform'
 import { terminalOptions, terminalViewSettings, useTerminalOptions } from './parts/settings'
 import { useTerminalGrid } from './parts/grid'
 import { createTerminalXterm, type TerminalXterm } from './parts/xterm'
-import { registerTerminalView } from './tabMenu'
+import { registerTerminalView } from './viewActions'
+import { AgentStatusLine } from './AgentStatusLine'
+
+// The find bar's own keys, in its field.
+const NEXT_MATCH_KEY = storedShortcut('\r')
+const PREVIOUS_MATCH_KEY = storedShortcut('\r', { shift: true })
 
 const interacting = () => document.body.classList.contains('canvas-interacting')
 
@@ -38,7 +45,6 @@ export default function TerminalView({
   panelId,
   snapshot,
   send,
-  visible,
 }: PanelViewProps<TerminalSnapshot, TerminalOp>) {
   const runtime = useRuntime(workspaceId)
   const processProxy = runtime?.process ?? null
@@ -47,6 +53,7 @@ export default function TerminalView({
   const options = useTerminalOptions()
   const theme = useSyncExternalStore(subscribeTheme, getActiveTheme)
   const scrollback = useWorkspaceSetting(workspaceId, 'terminalScrollback')
+  const fitAreaRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const renderBoxRef = useRef<HTMLDivElement>(null)
   const xtermRef = useRef<TerminalXterm | null>(null)
@@ -59,14 +66,13 @@ export default function TerminalView({
   const [showSearch, setShowSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [retrying, setRetrying] = useState(false)
-  // The search row sits where the host shows the worktree chip.
-  useClaimPanelCorner(showSearch)
 
   const canvasId = useDocument(workspaceId, (doc) => {
     const placement = placementOf(doc, panelId)
     return placement && isCanvasDock(placement.dock) ? placement.dock.canvasId : null
   })
   const zoom = useClientState(workspaceId, (state) => (canvasId ? state.viewports[canvasId]?.zoom ?? 1 : 1))
+  const record = useDocument(workspaceId, (doc) => doc.panels[panelId])
 
   // ---- The xterm: built once per view ---------------------------------------
 
@@ -94,12 +100,19 @@ export default function TerminalView({
       fit: () => fitRef.current(),
       resetRendering: () => xterm.resetRendering(),
     })
+    const unregisterPaste = registerPanelPaste(workspaceId, panelId, (text) => {
+      if (!bindingRef.current) return
+      focusPanel(workspaceId, panelId)
+      xterm.terminal.paste(text)
+      xterm.terminal.focus()
+    })
     const offTheme = subscribeTheme((theme) => xterm.setOptions({ theme: theme.terminal }))
     setReady(true)
     return () => {
       setReady(false)
       offTheme()
       unregister()
+      unregisterPaste()
       xtermRef.current = null
       xterm.dispose()
     }
@@ -118,7 +131,6 @@ export default function TerminalView({
       process: processProxy,
       id: ptyId,
       scrollback: xterm.terminal.options.scrollback,
-      visible,
       ...grid.bindingOptions(xterm),
     })
     bindingRef.current = binding
@@ -128,11 +140,9 @@ export default function TerminalView({
       if (bindingRef.current === binding) bindingRef.current = null
       binding.dispose()
     }
-    // `visible` is sent by its own effect; a new binding starts from the current value.
+    // `grid` is stable for the view's life.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, ptyId, processProxy, scrollback])
-
-  useEffect(() => { bindingRef.current?.setVisible(visible) }, [visible, ptyId])
 
   // ---- Focus ----------------------------------------------------------------
 
@@ -227,6 +237,7 @@ export default function TerminalView({
   const grid = useTerminalGrid({
     ready,
     container: containerRef,
+    fitArea: fitAreaRef,
     xterm: xtermRef,
     binding: bindingRef,
     cellScale,
@@ -234,7 +245,8 @@ export default function TerminalView({
     font: options,
   })
   fitRef.current = grid.fit
-  const gridScale = grid.layout?.scale ?? 1
+  const scaleX = (grid.layout?.scaleX ?? 1) / cellScale.w
+  const scaleY = (grid.layout?.scaleY ?? 1) / cellScale.h
 
   // ---- Pointer coordinates ------------------------------------------------------
   // xterm hit-tests in DOM space but reads offsets from a rect the canvas zoom
@@ -244,19 +256,20 @@ export default function TerminalView({
     const container = containerRef.current
     if (!container) return
     const adjust = (event: MouseEvent) => {
-      const effective = (zoom * gridScale) / cellScale.w
-      const effectiveY = (zoom * gridScale) / cellScale.h
+      const effectiveX = zoom * scaleX
+      const effectiveY = zoom * scaleY
+      const effective = Math.abs(effectiveX - 1) >= Math.abs(effectiveY - 1) ? effectiveX : effectiveY
       if (!shouldAdjustTerminalCoords(event.type, event.button, interacting(), effective, event.buttons)) return
       const screen = container.querySelector('.xterm-screen') as HTMLElement | null
       if (!screen) return
       const rect = screen.getBoundingClientRect()
-      Object.defineProperty(event, 'clientX', { value: rect.left + (event.clientX - rect.left) / effective, configurable: true })
+      Object.defineProperty(event, 'clientX', { value: rect.left + (event.clientX - rect.left) / effectiveX, configurable: true })
       Object.defineProperty(event, 'clientY', { value: rect.top + (event.clientY - rect.top) / effectiveY, configurable: true })
     }
     const types = ['mousedown', 'mousemove', 'mouseup'] as const
     for (const type of types) container.addEventListener(type, adjust, { capture: true })
     return () => { for (const type of types) container.removeEventListener(type, adjust, { capture: true }) }
-  }, [zoom, cellScale, gridScale])
+  }, [zoom, scaleX, scaleY])
 
   // ---- Search -----------------------------------------------------------------
 
@@ -275,13 +288,15 @@ export default function TerminalView({
     xtermRef.current?.terminal.focus()
   }, [find])
 
+  // Find is the type's `find` command (its key is a binding).
+  useEffect(() => onPanelShortcut((ws, id, action) => {
+    if (ws !== workspaceId || id !== panelId || action !== panelCommandActionId('terminal', 'find')) return false
+    setShowSearch(true)
+    return true
+  }), [workspaceId, panelId])
+
   const onKeyDown = useCallback((event: React.KeyboardEvent) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'f') {
-      event.preventDefault()
-      setShowSearch(true)
-    } else if (event.key === 'Escape' && showSearch) {
-      closeSearch()
-    }
+    if (event.key === 'Escape' && showSearch) closeSearch()
   }, [showSearch, closeSearch])
 
   // ---- Drop ---------------------------------------------------------------------
@@ -321,75 +336,78 @@ export default function TerminalView({
     <div className="relative w-full h-full flex flex-col" onKeyDown={onKeyDown}>
       {showSearch && (
         <div className="flex items-center gap-1 px-2 py-1 bg-surface-3 border-b border-subtle shrink-0">
-          <input
+          <SearchField
             autoFocus
-            type="text"
+            clearOnEscape={false}
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              find(event.target.value)
+            onValueChange={(value) => {
+              setQuery(value)
+              find(value)
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') find(query, event.shiftKey ? 'previous' : 'next')
               if (event.key === 'Escape') closeSearch()
             }}
-            className="flex-1 bg-surface-4 text-primary text-xs px-2 py-1 rounded-lg border border-subtle outline-none focus:border-focus"
             placeholder="Search terminal..."
+            containerClassName="flex-1 min-w-0"
           />
-          <button type="button" onClick={() => find(query, 'previous')} className="text-secondary hover:text-primary text-xs px-1" title="Previous match (Shift+Enter)">↑</button>
-          <button type="button" onClick={() => find(query, 'next')} className="text-secondary hover:text-primary text-xs px-1" title="Next match (Enter)">↓</button>
-          <button type="button" onClick={closeSearch} className="text-secondary hover:text-primary text-xs px-1" title="Close (Escape)">✕</button>
+          <Tooltip label="Previous match" keys={PREVIOUS_MATCH_KEY}>
+            <button type="button" aria-label="Previous match" onClick={() => find(query, 'previous')} className="text-secondary hover:text-primary text-xs px-1">↑</button>
+          </Tooltip>
+          <Tooltip label="Next match" keys={NEXT_MATCH_KEY}>
+            <button type="button" aria-label="Next match" onClick={() => find(query, 'next')} className="text-secondary hover:text-primary text-xs px-1">↓</button>
+          </Tooltip>
+          <Tooltip label="Close" keys={ESCAPE_KEY}>
+            <button type="button" aria-label="Close search" onClick={closeSearch} className="text-secondary hover:text-primary text-xs px-1">✕</button>
+          </Tooltip>
         </div>
       )}
-      <div
-        ref={containerRef}
-        className="flex-1 relative min-h-0 overflow-hidden"
-        // Cover the whole panel while xterm still has its initial grid, and
-        // any space left around a fitted or shared PTY grid.
-        style={{ backgroundColor: theme.terminal.background }}
-        data-filedrop="terminal"
-        data-filedrop-label="Drop to paste path"
-        onDragOver={onDragOver}
-        onDrop={onDrop}
-      >
+      <div ref={fitAreaRef} className="flex min-h-0 flex-1 flex-col">
         <div
-          ref={renderBoxRef}
-          data-terminal-render-box=""
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: grid.layout ? `${grid.layout.width}px` : `${100 * cellScale.w}%`,
-            height: grid.layout ? `${grid.layout.height}px` : `${100 * cellScale.h}%`,
-            // Per axis: width and height round independently.
-            transform: `scale(${gridScale / cellScale.w}, ${gridScale / cellScale.h})`,
-            transformOrigin: '0 0',
-            ['--cell-scale' as string]: String(cellScale.w),
-          }}
-        />
-        {snapshot?.status === 'starting' && (
-          <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
-            <Spinner size={14} />
-            <span>Starting terminal…</span>
-          </div>
-        )}
-        {failed && (
-          <div className="absolute inset-0 z-50 flex items-center justify-center bg-surface-1/85 backdrop-blur-sm">
-            <div className="max-w-md mx-6 rounded-lg border border-subtle bg-surface-3 p-4 text-center">
-              <div className="text-[13px] font-semibold text-primary mb-1">Failed to start terminal</div>
-              <div className="text-[12px] text-secondary mb-3 break-words whitespace-pre-wrap leading-snug">{snapshot?.error}</div>
-              <button
-                type="button"
-                onClick={retry}
-                disabled={retrying}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--focus-blue,#3b82f6)] text-white text-[12px] font-medium hover:brightness-110 disabled:opacity-60"
-              >
-                {retrying && <Spinner size={13} />}
-                {retrying ? 'Restarting' : 'Retry'}
-              </button>
+          ref={containerRef}
+          className="flex-1 relative min-h-0 overflow-hidden"
+          // Cover the whole panel while xterm still has its initial grid, and
+          // any space left around a fitted or shared PTY grid.
+          style={{ backgroundColor: theme.terminal.background }}
+          data-filedrop="terminal"
+          data-filedrop-label="Drop to paste path"
+          onDragOver={onDragOver}
+          onDrop={onDrop}
+        >
+          <div
+            ref={renderBoxRef}
+            data-terminal-render-box=""
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: grid.layout ? `${grid.layout.width}px` : `${100 * cellScale.w}%`,
+              height: grid.layout ? `${grid.layout.height}px` : `${100 * cellScale.h}%`,
+              // Per axis: width and height round independently.
+              transform: `scale(${scaleX}, ${scaleY})`,
+              transformOrigin: '0 0',
+              ['--cell-scale' as string]: String(cellScale.w),
+            }}
+          />
+          {snapshot?.status === 'starting' && (
+            <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
+              <Spinner size={14} />
+              <span>Starting terminal…</span>
             </div>
-          </div>
-        )}
+          )}
+          {failed && (
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-surface-1/85 backdrop-blur-sm">
+              <div className="max-w-md mx-6 rounded-lg border border-subtle bg-surface-3 p-4 text-center">
+                <div className="text-[13px] font-semibold text-primary mb-1">Failed to start terminal</div>
+                <div className="text-[12px] text-secondary mb-3 break-words whitespace-pre-wrap leading-snug">{snapshot?.error}</div>
+                <Button variant="primary" onClick={retry} loading={retrying} loadingLabel="Restarting">
+                  Retry
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+        {record && <AgentStatusLine workspaceId={workspaceId} panel={record} />}
       </div>
     </div>
   )

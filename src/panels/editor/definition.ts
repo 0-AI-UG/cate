@@ -31,8 +31,9 @@ export const editorDefinition = definePanel({
   minimumSize: { width: 300, height: 250 },
   dropSize: { width: 540, height: 420 },
   canLiveOnCanvas: true,
+  switchesWorktree: true,
   navigable: true,
-  opens: ['file'],
+  opens: ['file', 'text'],
   creation: { order: 0, title: 'New Files Panel', key: storedShortcut('n', { command: true }), toolbar: true, inWorktree: true },
   defaultTitle: 'Untitled',
   channel: channel<EditorSnapshot, Partial<EditorSnapshot>, EditorOp>(),
@@ -61,22 +62,9 @@ export const editorDefinition = definePanel({
   ],
   chrome: { flushTabBar: true },
   relation: {
-    produces: 'changes',
-    targetOptions: {
-      execution: [['use', 'Work in'], ['context', 'Reference'], ['verify', 'Check against']],
-      changes: [['context', 'Reference alongside'], ['use', 'Also edit'], ['verify', 'Check against']],
-      findings: [['use', 'Fix in'], ['context', 'Reference'], ['verify', 'Check against']],
-      notes: [['use', 'Address in'], ['context', 'Reference'], ['verify', 'Check against']],
-    },
-    instruction(kind, panel) {
-      const file = filePathOf(panel.fields)
-      if (!file) return undefined
-      const path = JSON.stringify(file)
-      const verb = kind === 'use' ? 'Work in' : kind === 'verify' ? 'Verify against' : 'Reference'
-      return `${verb} ${path}. Use your normal filesystem tools.`
-    },
-    sharesFile: (panel) => {
-      const file = filePathOf(panel.fields)
+    referenceDetail: (record) => filePathOf(record.fields) ?? undefined,
+    sharesFile: (record) => {
+      const file = filePathOf(record.fields)
       return !file || !isPreviewPath(file)
     },
   },

@@ -139,7 +139,7 @@ export async function launchApp(opts: LaunchOptions = {}): Promise<LaunchResult>
 
 /** Refuses WebGL2 contexts in this window, so xterm stays on its DOM
  *  renderer and terminal text is readable from the DOM. Affects views
- *  created afterwards (and the canvas territory layer). */
+ *  created afterwards. */
 export async function forceDomTerminals(page: Page): Promise<void> {
   await page.evaluate(() => {
     const original = HTMLCanvasElement.prototype.getContext
@@ -163,7 +163,7 @@ export async function openWorkspace(page: Page, dir: string): Promise<string> {
   const opened = page.evaluate((root) => window.__cateE2E!.addWorkspace(undefined, root), dir)
     .then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }))
     .then((result) => { done = true; return result })
-  const trust = page.getByRole('button', { name: 'Trust and open' })
+  const trust = page.getByRole('option', { name: 'Trust and open' })
   await expect.poll(async () => done || await trust.isVisible(), { timeout: 30_000, message: 'workspace opens or asks for trust' }).toBe(true)
   if (!done) await trust.click({ noWaitAfter: true })
   const result = await opened

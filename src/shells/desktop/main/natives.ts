@@ -5,13 +5,10 @@
 
 import { app, BrowserWindow, clipboard, dialog, Notification, shell, type IpcMainInvokeEvent } from 'electron'
 import {
-  CANVAS_WALLPAPER_PICKER_EXTENSIONS,
   DESKTOP_CHANNELS as C,
-  type MessageBoxRequest,
   type NotificationRequest,
   type OpenDialogRequest,
 } from '../contract'
-import type { CanvasBackgrounds } from './canvasBackgrounds'
 import { handle } from './ipc'
 import type { WindowRegistry } from './windowRegistry'
 import { externalUrl } from './externalUrl'
@@ -21,7 +18,6 @@ export interface NativesDeps {
   registry: WindowRegistry<BrowserWindow>
   /** The device `settings.json`, opened by "Open settings file". */
   settingsFile: string
-  backgrounds: CanvasBackgrounds
   focusWindow(win: BrowserWindow): void
 }
 
@@ -47,25 +43,6 @@ export function registerNatives(deps: NativesDeps): void {
     const win = BrowserWindow.fromWebContents(event.sender)
     return win && !win.isDestroyed() ? win : undefined
   }
-  const messageBox = (event: IpcMainInvokeEvent, options: Electron.MessageBoxOptions) => {
-    const win = windowOf(event)
-    return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)
-  }
-
-  handle(C.dialogMessageBox, async (event, request: MessageBoxRequest) => {
-    const buttons = Array.isArray(request?.buttons) && request.buttons.length > 0 ? request.buttons.map(String) : ['OK']
-    const { response } = await messageBox(event, {
-      type: request.type ?? 'none',
-      message: String(request.message ?? ''),
-      detail: request.detail,
-      buttons,
-      defaultId: request.defaultId,
-      cancelId: request.cancelId ?? buttons.length - 1,
-      noLink: true,
-    })
-    return response
-  })
-
   handle(C.dialogOpen, async (event, request: OpenDialogRequest = {}) => {
     const win = windowOf(event)
     const properties: Electron.OpenDialogOptions['properties'] = request.directory
@@ -84,20 +61,6 @@ export function registerNatives(deps: NativesDeps): void {
     // `C:`) is one workspace.
     return request.directory ? result.filePaths.map(realPath) : result.filePaths
   })
-
-  handle(C.canvasBackgroundPick, async (event) => {
-    const win = windowOf(event)
-    const options: Electron.OpenDialogOptions = {
-      title: 'Choose Canvas Background Image',
-      properties: ['openFile'],
-      filters: [{ name: 'Images', extensions: [...CANVAS_WALLPAPER_PICKER_EXTENSIONS] }],
-    }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    return deps.backgrounds.importImage(result.filePaths[0])
-  })
-  handle(C.canvasBackgroundRead, (_event, filePath: unknown) => deps.backgrounds.read(filePath as string))
-  handle(C.canvasBackgroundPrune, (_event, keep: unknown) => deps.backgrounds.prune(typeof keep === 'string' ? keep : ''))
 
   handle(C.osOpenExternal, async (_event, url: unknown) => {
     await shell.openExternal(externalUrl(url))

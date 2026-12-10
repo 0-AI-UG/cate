@@ -162,13 +162,9 @@ describe('other actions', () => {
     expect(host.setWorktree).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/other', label: 'New', status: 'ready' }))
   })
 
-  it('reports menu failures through the error channel and omits base actions without a base', async () => {
-    const onError = vi.fn()
-    menu.mockRejectedValue(new Error('boom'))
+  it('omits base actions without a base', async () => {
     await render()
-    const cb = { ...api.makeCallbacks(wt), onError }
-    await runWorktreeContextMenu({ isPrimary: false, hasPr: false, primaryLabel: '', cb })
-    expect(onError).toHaveBeenCalledWith('Couldn’t open worktree actions: boom')
+    await runWorktreeContextMenu({ isPrimary: false, hasPr: false, primaryLabel: '', cb: api.makeCallbacks(wt) })
     const items = menu.mock.calls[0][0]
     expect(items.map((i) => i.id)).not.toContain('merge')
     expect(items.map((i) => i.id)).toContain('delete')

@@ -16,7 +16,7 @@ function sample(): WorkspaceDocument {
     { kind: 'addPanel', record: { id: 'w', type: 'browser', title: 'w', fields: {} }, at: { to: 'window', windowId: 'w1', stackId: 'sw' } },
     { kind: 'addPanel', record: { id: 'cv2', type: 'canvas', title: 'cv2', canvasId: 'c2', fields: {} }, at: { to: 'stack', dock: { windowId: 'w1' }, stackId: 'sw' } },
     { kind: 'addPanel', record: { id: 'y', type: 'review', title: 'y', fields: {} }, at: { to: 'canvas', canvasId: 'c2', nodeId: 'n2', stackId: 'sn2', rect: R } },
-    { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'x', kind: 'use' } },
+    { kind: 'addRelation', relation: { id: 'r1', fromPanelId: 'a', toPanelId: 'x' } },
     { kind: 'setWorktree', worktree: { id: 'wt', path: '/r', color: '#fff', status: 'ready' } },
   ]
   const result = applyOp(createDocument(), { kind: 'batch', changes })
@@ -45,6 +45,7 @@ describe('document.json', () => {
       ['one-child split', (d) => ({ ...d, windows: { ...d.windows, main: { ...d.windows.main, dock: { kind: 'split', id: 'p', direction: 'horizontal', children: [{ kind: 'stack', id: 's1', panels: ['a', 'cv'] }], ratios: [1] } } } })],
       ['canvas without panel', (d) => ({ ...d, canvases: { ...d.canvases, c9: { id: 'c9', nodes: {} } } })],
       ['canvas panel on a canvas', (d) => ({ ...d, canvases: { ...d.canvases, c1: { ...d.canvases.c1, nodes: { n1: { ...d.canvases.c1.nodes.n1, dock: { kind: 'stack', id: 'sn1', panels: ['x', 'cv2'] } } } } }, windows: { ...d.windows, w1: { ...d.windows.w1, dock: { kind: 'stack', id: 'sw', panels: ['w'] } } } })],
+      ['relation with an unknown key', (d) => ({ ...d, relations: { r1: { ...d.relations.r1, label: 'Review it' } } })],
       ['relation to a missing panel', (d) => ({ ...d, relations: { r1: { ...d.relations.r1, toPanelId: 'nope' } } })],
       ['bad worktree status', (d) => ({ ...d, worktrees: { wt: { ...d.worktrees.wt, status: 'done' } } })],
       ['extra key', (d) => ({ ...d, activeCanvasId: 'c1' })],

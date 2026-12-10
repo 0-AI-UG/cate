@@ -61,6 +61,9 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
     app: {
       info: async () => info,
       setQuitBlockers: vi.fn(),
+      onQuitPrepare: off,
+      onQuitLeave: off,
+      onShowMessage: off,
       onOpenPath: off,
       onOpenUrl: off,
       onAttention: off,
@@ -82,7 +85,6 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
       setZoomFactor: vi.fn(),
     },
     menu: {
-      showContextMenu: async () => null,
       barItems: async () => [],
       popupBarItem: async () => {},
       runNativeAction: async () => {},
@@ -90,11 +92,7 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
       onAction: off,
     },
     dialogs: {
-      messageBox: async (request) => request.cancelId ?? 0,
       open: async () => null,
-      pickCanvasBackground: async () => null,
-      readCanvasBackground: async () => null,
-      pruneCanvasBackgrounds: async () => {},
     },
     os: {
       openExternal: vi.fn(async () => {}),
@@ -136,6 +134,7 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
       onInstallProgress: () => off,
     },
     transports: {
+      listLocal: async () => [],
       async dialLocal() {
         if (!options.runtime) throw new Error('no runtime')
         const [client, server] = bytePipe()

@@ -1,10 +1,11 @@
 // A canvas as a panel view: the surface, its nodes (viewport-culled and
 // staged across frames on a cold mount), relation drawing and the toolbar.
 
-import React, { useCallback, useEffect, useMemo } from 'react'
-import { clientStateFor } from '@client/document'
+import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import { clientStateFor, documentStoreFor } from '@client/document'
 import { useClientState, useDocument } from '../../document'
-import type { NodeId } from '@workspace/document/contract'
+import { isCanvasDock, placementOf, type NodeId } from '@workspace/document/contract'
+import { useCanvasUi } from './uiState'
 import { CANVAS_REVEAL_INTENT } from '@client/host'
 import { useKeepMountedPanelIds } from '../../host/hooks'
 import { canvasViewFor } from './registry'
@@ -28,23 +29,22 @@ export interface CanvasViewProps {
 interface NodeSlotProps {
   workspaceId: string
   canvasId: string
-  canvasPanelId: string
   nodeId: NodeId
 }
 
 // Reads its own focus flag so a focus change re-renders two nodes, not all.
-const NodeSlot = React.memo(function NodeSlot({ workspaceId, canvasId, canvasPanelId, nodeId }: NodeSlotProps) {
+const NodeSlot = React.memo(function NodeSlot({ workspaceId, canvasId, nodeId }: NodeSlotProps) {
   const exists = useCanvasView((s) => !!s.nodes[nodeId])
   const isFocused = useCanvasView((s) => focusedNodeId(s) === nodeId)
   if (!exists) return null
   return (
     <NodeErrorBoundary nodeId={nodeId}>
-      <CanvasNode workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} nodeId={nodeId} isFocused={isFocused} />
+      <CanvasNode workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} isFocused={isFocused} />
     </NodeErrorBoundary>
   )
 })
 
-function CanvasNodes({ workspaceId, canvasId, canvasPanelId, store }: CanvasViewProps & {
+function CanvasNodes({ workspaceId, canvasId, store }: Omit<CanvasViewProps, 'canvasPanelId'> & {
   store: NonNullable<ReturnType<typeof canvasViewFor>>
 }) {
   const keepMounted = useKeepMountedPanelIds(workspaceId)
@@ -54,7 +54,7 @@ function CanvasNodes({ workspaceId, canvasId, canvasPanelId, store }: CanvasView
     <>
       <PanelConnectionLayer workspaceId={workspaceId} />
       {staged.map((nodeId) => (
-        <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} nodeId={nodeId} />
+        <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} />
       ))}
     </>
   )
@@ -80,6 +80,35 @@ export function CanvasView({ workspaceId, canvasId, canvasPanelId }: CanvasViewP
     if (nodeId) store.getState().focusAndCenter(nodeId)
   }, [intents, store, workspaceId, canvasPanelId])
 
+  // A sidebar thread under the pointer: glide to its node, and back when the
+  // pointer leaves (unless a click committed the view).
+  const peeked = useCanvasUi((s) => s.peekedPanelId)
+  const restore = useRef<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    if (!store) return
+    const doc = documentStoreFor(workspaceId)?.getSnapshot()
+    const nodeId = peeked && doc ? (() => {
+      const placement = placementOf(doc, peeked)
+      return placement && isCanvasDock(placement.dock) && placement.dock.canvasId === canvasId ? placement.dock.nodeId : null
+    })() : null
+    if (nodeId) {
+      const previous = store.getState().peekNode(nodeId)
+      if (previous && !restore.current) restore.current = previous
+      return
+    }
+    const origin = restore.current
+    restore.current = null
+    if (origin && !useCanvasUi.getState().peekKeepView) store.getState().restoreViewport(origin)
+  }, [peeked, store, workspaceId, canvasId])
+
+  // The canvas can unmount while peeked (its tab is switched back): the
+  // viewport must not keep the peeked position.
+  useEffect(() => () => {
+    const origin = restore.current
+    restore.current = null
+    if (store && origin && !useCanvasUi.getState().peekKeepView) store.getState().setViewportOffset(origin)
+  }, [store])
+
   const handlePointerDown = useCallback(() => {
     clientStateFor(workspaceId)?.focus(canvasPanelId)
   }, [workspaceId, canvasPanelId])
@@ -96,7 +125,7 @@ export function CanvasView({ workspaceId, canvasId, canvasPanelId }: CanvasViewP
           canvasPanelId={canvasPanelId}
           overlayChildren={<CanvasToolbar workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} />}
         >
-          <CanvasNodes workspaceId={workspaceId} canvasId={canvasId} canvasPanelId={canvasPanelId} store={store} />
+          <CanvasNodes workspaceId={workspaceId} canvasId={canvasId} store={store} />
         </Canvas>
       </div>
     </CanvasViewProvider>

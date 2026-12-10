@@ -57,8 +57,7 @@ function presentationFromTrace(traceOutput: string) {
   }
   const markers = events.filter(event => event.name.startsWith('cate:first-pan-')).map(event => ({ name: event.name, afterInputMs: (event.ts - start.ts) / 1000 }))
   const maxNativeOverlays = Math.max(0, ...events.filter(event => event.name === 'SkiaOutputDevice->ScheduleOverlays()').map(event => event.args?.num_overlays ?? 0))
-  const slowImageDecodeCount = events.filter(event => event.ph === 'X' && event.name.includes('DecodeImage') && (event.dur ?? 0) > 50_000).length
-  return { firstPresentedFrameMs, firstPresentedFrameStages, markers, maxNativeOverlays, slowImageDecodeCount }
+  return { firstPresentedFrameMs, firstPresentedFrameStages, markers, maxNativeOverlays }
 }
 
 test('first native pan after idle without a renderer debugger', async () => {
@@ -78,7 +77,6 @@ test('first native pan after idle without a renderer debugger', async () => {
   mkdirSync(userData); mkdirSync(entryDir)
   const { version } = require('../package.json') as { version: string }
   writeFileSync(path.join(userData, 'ui-state.json'), JSON.stringify({ telemetryNoticeAcknowledgedVersion: 99, onboardingCompleted: true, whatsNewSeenVersion: version }))
-  if (process.env.CATE_UNINSTRUMENTED_WALLPAPER === '1') writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ terminalCursorBlink: true, canvasGridStyle: 'dots', canvasBackgroundImagePath: 'builtin:snowy-pass', canvasBackgroundImageOpacity: 1 }))
   writeFileSync(path.join(entryDir, 'package.json'), JSON.stringify({ name: 'cate-idle-probe', version, main: 'main.cjs' }))
   const output = process.env.CATE_UNINSTRUMENTED_IDLE_OUTPUT ?? test.info().outputPath('native-idle.json')
   const traceOutput = process.env.CATE_UNINSTRUMENTED_TRACE_OUTPUT ?? test.info().outputPath('native-idle.pftrace')
@@ -122,7 +120,7 @@ test('first native pan after idle without a renderer debugger', async () => {
       const wc=win.webContents;
       for(let i=0;i<300;i++){if(await wc.executeJavaScript('!!window.__cateE2E?.ready'))break;await delay(100)}
       const workspace=wc.executeJavaScript('window.__cateE2E.addWorkspace(undefined,'+JSON.stringify(${JSON.stringify(project)})+')');
-      const trust=setInterval(()=>wc.executeJavaScript("[...document.querySelectorAll('button')].find(e=>e.textContent==='Trust and open')?.click()").catch(()=>{}),100);
+      const trust=setInterval(()=>wc.executeJavaScript("[...document.querySelectorAll('button')].find(e=>e.textContent.startsWith('Trust and open'))?.click()").catch(()=>{}),100);
       await workspace;clearInterval(trust);
       await wc.executeJavaScript('window.__cateE2E.createPanel("canvas")');
       for(let i=0;i<100;i++){if(await wc.executeJavaScript('!!document.querySelector("[data-canvas-container]")'))break;await delay(100)}
@@ -212,7 +210,6 @@ test('first native pan after idle without a renderer debugger', async () => {
     expect(report.firstPresentedFrameMs - focused.firstPresentedFrameMs, 'resume penalty relative to the paired focused gesture')
       .toBeLessThan(Number(process.env.CATE_UNINSTRUMENTED_MAX_RESUME_PENALTY_MS ?? 50))
     expect(report.maxNativeOverlays, 'one composited output avoids per-layer Metal scheduling waits').toBe(1)
-    expect(report.slowImageDecodeCount, 'no wallpaper decode stall during the pan').toBe(0)
   } finally {
     clearTimeout(watchdog)
     if (child.exitCode === null) child.kill('SIGKILL')

@@ -9,7 +9,6 @@ export {
   installShortcutRegistry,
   shortcutRegistry,
   subscribeShortcuts,
-  shortcutDisplay,
   type ShortcutRegistry,
   type ShortcutSettings,
   type ShortcutOverrides,

@@ -5,7 +5,8 @@
 // (browser.ts).
 
 import type { SessionHandle } from '@client/connections'
-import { acquireSession, sessionOwner, subscribeSessions } from '@client/host'
+import { documentStoreFor } from '@client/document'
+import { acquireSession, sessionOwner, sessionSnapshot, subscribeSessions } from '@client/host'
 import { errorMessage } from '@kernel/interaction'
 import { isRpcError } from '@kernel/rpc/contract'
 import type { MobileBridge, MobileOpResult, MobileViewEvent } from '../contract'
@@ -57,9 +58,18 @@ export function createMobileViews(bridge: MobileBridge): MobileViews {
     const emit = (event: MobileViewEvent) => {
       if (!closed) void bridge('view.event', { viewId, json: JSON.stringify(event) }).catch(() => {})
     }
+    const current = () => {
+      const type = documentStoreFor(workspaceId)?.getSnapshot().panels[panelId]?.type
+      if (!type) return null
+      const state = session?.getSnapshot()
+      // Older runtimes omit the subject. In that case the receiving view
+      // validates the snapshot's shape before using it.
+      if (state && state.subject === undefined) return state.snapshot
+      return sessionSnapshot(session, type)
+    }
     const update = () => {
-      const snapshot = session?.getSnapshot()?.snapshot
-      if (snapshot === undefined || snapshot === null) return
+      const snapshot = current()
+      if (snapshot === null) return
       for (const listener of listeners) listener(snapshot)
       emit({ kind: 'snapshot', snapshot })
     }
@@ -84,7 +94,7 @@ export function createMobileViews(bridge: MobileBridge): MobileViews {
     const view: PanelView<S> = {
       workspaceId,
       panelId,
-      snapshot: () => session?.getSnapshot()?.snapshot ?? null,
+      snapshot: current,
       onSnapshot: (listener) => { listeners.push(listener) },
       emit,
       send(op) {

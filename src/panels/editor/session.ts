@@ -137,6 +137,11 @@ export class EditorSession extends PanelSession<EditorSnapshot, EditorOp> implem
       return { dirty: state.dirty }
     },
     openFile: ({ path: file, line, column, discard }) => this.exclusive(() => this.openFile(file, { line, column, discard })),
+    setText: ({ text, discard }) => this.exclusive(async () => {
+      if (typeof text !== 'string') throw new RpcError('rejected', 'text must be a string')
+      if (this.state.dirty && discard !== true) throw new RpcError('dirty', `${this.record.title} has unsaved changes`, { panelId: this.panelId })
+      replaceText(this.requireHandle(), text)
+    }),
     switchWorktree: ({ worktreeId, discard }) => this.exclusive(() => this.switchWorktree(worktreeId, discard === true)),
     close: async ({ discard }) => {
       const blocker = discard === true ? null : this.closeBlocker(new Set([this.panelId]))

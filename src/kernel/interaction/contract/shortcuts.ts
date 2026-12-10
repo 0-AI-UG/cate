@@ -40,31 +40,37 @@ export function normaliseShortcutKey(key: string): string {
   }
 }
 
-/** Mirrors StoredShortcut.displayString from Swift. */
-export function displayString(s: StoredShortcut): string {
+const MAC_KEYS: Record<string, string> = { '\t': 'TAB', '\r': '\u21A9', ' ': 'SPACE', Backspace: '\u232B', Escape: 'Esc' }
+const OTHER_KEYS: Record<string, string> = { Escape: 'Esc', '\t': 'Tab', '\r': 'Enter', ' ': 'Space', '\u2191': 'Up', '\u2193': 'Down', '\u2190': 'Left', '\u2192': 'Right' }
+
+/** A binding as the keys draw it on the keyboard in front of the person:
+ *  `⇧⌘K` on a Mac keyboard, `Ctrl+Shift+K` elsewhere (where `command` and
+ *  `control` both mean Ctrl, see `platformShortcut`). Every key shown in
+ *  the UI is formatted here. */
+export function displayString(s: StoredShortcut, mac: boolean): string {
   // An empty key means the binding is disabled (see clearShortcut).
   if (!s.key) return 'None'
+  return shortcutParts(s, mac).join(mac ? '' : '+')
+}
+
+/** The keys of a binding, one per key cap: `['⇧', '⌘', 'K']` on a Mac
+ *  keyboard, `['Ctrl', 'Shift', 'K']` elsewhere. Empty for a disabled one. */
+export function shortcutParts(s: StoredShortcut, mac: boolean): string[] {
+  if (!s.key) return []
   const parts: string[] = []
+  if (!mac) {
+    if (s.command || s.control) parts.push('Ctrl')
+    if (s.option) parts.push('Alt')
+    if (s.shift) parts.push('Shift')
+    parts.push(OTHER_KEYS[s.key] ?? (s.key.length === 1 ? s.key.toUpperCase() : s.key))
+    return parts
+  }
   if (s.control) parts.push('\u2303') // ⌃
   if (s.option) parts.push('\u2325')  // ⌥
   if (s.shift) parts.push('\u21E7')   // ⇧
   if (s.command) parts.push('\u2318') // ⌘
-  let keyText: string
-  switch (s.key) {
-    case '\t':
-      keyText = 'TAB'
-      break
-    case '\r':
-      keyText = '\u21A9' // ↩
-      break
-    case ' ':
-      keyText = 'SPACE'
-      break
-    default:
-      keyText = s.key.toUpperCase()
-  }
-  parts.push(keyText)
-  return parts.join('')
+  parts.push(MAC_KEYS[s.key] ?? s.key.toUpperCase())
+  return parts
 }
 
 export function sameShortcut(a: StoredShortcut, b: StoredShortcut): boolean {
@@ -91,19 +97,48 @@ export function parseStoredShortcut(value: unknown): StoredShortcut | null {
 /** The key fields of a DOM KeyboardEvent, so matching stays pure. */
 export interface ShortcutKeyEvent {
   key: string
+  /** The physical key (`KeyA`, `Digit1`), when known. */
+  code?: string
   metaKey: boolean
   shiftKey: boolean
   altKey: boolean
   ctrlKey: boolean
 }
 
-/** The key press triggers this binding. A disabled binding (empty key)
- *  never matches. */
-export function shortcutMatches(event: ShortcutKeyEvent, stored: StoredShortcut): boolean {
-  return !!stored.key &&
-    stored.key === normaliseShortcutKey(event.key) &&
-    stored.command === event.metaKey &&
-    stored.shift === event.shiftKey &&
-    stored.option === event.altKey &&
-    stored.control === event.ctrlKey
+/** A binding as it applies on this keyboard. On a Mac keyboard `command` is
+ *  Cmd and `control` Ctrl. Elsewhere Ctrl is the primary modifier: both mean
+ *  Ctrl (what the native menu's `CmdOrCtrl` and `Ctrl` do there). */
+export function platformShortcut(s: StoredShortcut, mac: boolean): StoredShortcut {
+  return mac || !s.control ? s : { ...s, command: true, control: false }
+}
+
+/** The key a press names: a letter or digit from the physical key when
+ *  Option or Shift turned it into another character (`ß`, `!`), else the
+ *  normalised `key`. */
+function eventKey(event: ShortcutKeyEvent): string {
+  const key = normaliseShortcutKey(event.key)
+  if (/^[a-z0-9]$/.test(key)) return key
+  const physical = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code ?? '')
+  return physical ? (physical[1] ?? physical[2]).toLowerCase() : key
+}
+
+/** A key press as a stored shortcut on this keyboard (`platformShortcut`
+ *  form): Ctrl is `command` off a Mac. Null for a press no binding can name
+ *  (the Windows/Super key off a Mac). */
+export function eventShortcut(event: ShortcutKeyEvent, mac: boolean): StoredShortcut | null {
+  if (!mac && event.metaKey) return null
+  return storedShortcut(eventKey(event), {
+    command: mac ? event.metaKey : event.ctrlKey,
+    shift: event.shiftKey,
+    option: event.altKey,
+    control: mac && event.ctrlKey,
+  })
+}
+
+/** The key press triggers this binding on this keyboard. A disabled binding
+ *  (empty key) never matches. */
+export function shortcutMatches(event: ShortcutKeyEvent, stored: StoredShortcut, mac: boolean): boolean {
+  if (!stored.key) return false
+  const pressed = eventShortcut(event, mac)
+  return !!pressed && sameShortcut(pressed, platformShortcut(stored, mac))
 }

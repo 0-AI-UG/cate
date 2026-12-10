@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activityForPid, descendantsOf, parsePsTable, type ProcTree } from './procScan'
+import { activityForPid, parsePsTable, type ProcTree } from './procScan'
 
 function tree(entries: Array<[pid: number, ppid: number, name: string]>): ProcTree {
   const nameByPid = new Map<number, string>()
@@ -69,10 +69,5 @@ describe('process table', () => {
     expect(parsed.nameByPid.get(1)).toBe('launchd')
     expect(parsed.nameByPid.get(20)).toBe('npm run dev')
     expect(parsed.childrenByPid.get(10)).toEqual([20])
-  })
-
-  it('walks every descendant', () => {
-    const processes = tree([[10, 1, 'zsh'], [20, 10, 'node'], [30, 20, 'esbuild'], [40, 1, 'other']])
-    expect(descendantsOf(10, processes).sort()).toEqual([20, 30])
   })
 })

@@ -30,8 +30,9 @@ beforeEach(() => {
     root,
     agentsDir: path.join(root, '.agents-data'),
     trust: { isTrusted: () => true, requireTrusted: () => {} },
-    settings: { agentHookInjection: () => hookConfig, panelRelationsEnabled: () => true, usagePriceOverrides: () => ({}) },
+    settings: { agentHookInjection: () => hookConfig, panelRelationsEnabled: () => true },
     relationRole: () => undefined,
+    hostsAgent: () => false,
     document: {
       panel: (id) => panels.find((panel) => panel.id === id),
       panels: () => panels,

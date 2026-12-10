@@ -95,8 +95,6 @@ test.beforeEach(async () => {
   home = makeHome()
   workspace = realpathSync(makeProject(home, { files: { 'cli-fixture.ts': 'export const e2e = true\n' } }))
   ;({ electronApp: app, mainWindow: page } = await launchWithRuntime({ home, workspace }))
-  // The core workflow also drives a second terminal through the CLI.
-  await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'cliTerminalInputEnabled', value: true }))
 })
 test.afterEach(async () => closeApp(app, { home }))
 

@@ -28,8 +28,16 @@ class WebPageController: NSObject {
 }
 
 struct WebPage: UIViewRepresentable {
+    @Environment(\.palette) private var palette
     let controller: WebPageController
 
-    func makeUIView(context: Context) -> WKWebView { controller.webView }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> WKWebView {
+        let view = controller.webView
+        view.isOpaque = false
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        view.underPageBackgroundColor = UIColor(palette.canvas)
+    }
 }

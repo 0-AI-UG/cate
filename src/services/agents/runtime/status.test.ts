@@ -73,6 +73,22 @@ function hookEvent(
 describe('agent activity coordinator (hook FSM + presence edges)', () => {
   beforeEach(setUpCoordinator)
 
+  it('shows a resumed launch as waiting while lifecycle hooks control prompt delivery', () => {
+    machine.notePresence(PTY, true, true, 'codex')
+    expect(state()).toBe('notRunning')
+    machine.noteResumedSession(PTY, 'codex')
+    expect(state()).toBe('waitingForInput')
+    expect(machine.resumeObserved(PTY)).toBe(true)
+    machine.notePresence(PTY, true, false, 'codex')
+    expect(canAgentReceivePrompt(PTY)).toBe(false)
+    expect(notify).not.toHaveBeenCalled()
+    noteAgentHookEvent(hookEvent('permission-wait', 'codex'))
+    machine.noteResumedSession(PTY, 'codex')
+    expect(state()).toBe('waitingForInput')
+    expect(machine.resumeObserved(PTY)).toBe(false)
+    expect(canAgentReceivePrompt(PTY)).toBe(false)
+  })
+
   it('turn-start → running immediately; turn-end → waitingForInput + notification', () => {
     noteAgentPresence(PTY, true)
     expect(state()).toBe('waitingForInput')
@@ -198,6 +214,37 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     noteAgentPresence(PTY, false)
     noteAgentPresence(PTY, true, true)
     expect(canAgentReceivePrompt(PTY)).toBe(false)
+  })
+
+  it('an agent launched with a prompt works from launch until its first hook', () => {
+    // Cate typed the prompt into its launch: busy while the CLI boots, never
+    // shown ready before its turn (opencode and kiro take seconds to hook).
+    machine.noteLaunchPrompt(PTY)
+    noteAgentPresence(PTY, false) // a scan before the process shows is no falling edge
+    expect(state()).toBe('notRunning')
+    noteAgentPresence(PTY, true, true)
+    expect(state()).toBe('running')
+    expect(canAgentReceivePrompt(PTY)).toBe(false)
+    expect(notify).not.toHaveBeenCalled()
+
+    // A session reported before the turn idles it, as for any agent.
+    noteAgentHookEvent(hookEvent('session-start', 'opencode'))
+    expect(state()).toBe('waitingForInput')
+    noteAgentHookEvent(hookEvent('turn-start', 'opencode'))
+    noteAgentHookEvent(hookEvent('turn-end', 'opencode'))
+    expect(state()).toBe('waitingForInput')
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('a launch prompt goes with its process', () => {
+    machine.noteLaunchPrompt(PTY)
+    noteAgentPresence(PTY, true, true)
+    expect(state()).toBe('running')
+    noteAgentPresence(PTY, false)
+    expect(state()).toBe('finished')
+    // An agent run later in the same terminal starts idle.
+    noteAgentPresence(PTY, true, true)
+    expect(state()).toBe('notRunning')
   })
 
   it('session-end acts like turn-end for state but stays silent', () => {

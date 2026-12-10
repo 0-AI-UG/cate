@@ -59,7 +59,8 @@ describe('web security', () => {
   })
 
   it('keeps app windows on the app', () => {
-    expect(isTrustedAppUrl('file:///app/index.html')).toBe(true)
+    expect(isTrustedAppUrl('cate-app://app/index.html')).toBe(true)
+    expect(isTrustedAppUrl('file:///app/index.html')).toBe(false)
     expect(isTrustedAppUrl('http://localhost:5173/x', 'http://localhost:5173')).toBe(true)
     expect(isTrustedAppUrl('https://evil.test/', 'http://localhost:5173')).toBe(false)
     const host = contents('window')
@@ -75,13 +76,19 @@ describe('web security', () => {
     for (const url of ['javascript:alert(1)', 'chrome://settings', 'file:///x.html', 'not a url']) expect(isAllowedGuestUrl(url)).toBe(false)
   })
 
-  it('maps guest keys to browser actions and forwarded canvas shortcuts', () => {
-    const key = { type: 'keyDown' as const, meta: true, control: false, shift: false, alt: false }
-    expect(browserActionForInput({ ...key, code: 'KeyR' }, 'darwin')).toBe('reload')
-    expect(browserActionForInput({ ...key, shift: true, code: 'KeyR' }, 'darwin')).toBe('reloadHard')
-    expect(browserActionForInput({ ...key, code: 'KeyR' }, 'win32')).toBeNull()
+  it('maps guest keys to browser actions and forwarded shortcuts with the platform modifier', () => {
+    const cmd = { type: 'keyDown' as const, meta: true, control: false, shift: false, alt: false }
+    const ctrl = { ...cmd, meta: false, control: true }
+    expect(browserActionForInput({ ...cmd, key: 'r', code: 'KeyR' }, 'darwin')).toBe('reload')
+    expect(browserActionForInput({ ...cmd, shift: true, key: 'R', code: 'KeyR' }, 'darwin')).toBe('reloadHard')
+    expect(browserActionForInput({ ...cmd, key: '[', code: 'BracketLeft' }, 'darwin')).toBe('back')
+    expect(browserActionForInput({ ...ctrl, key: 'r', code: 'KeyR' }, 'darwin')).toBeNull()
+    expect(browserActionForInput({ ...cmd, key: 'r', code: 'KeyR' }, 'win32')).toBeNull()
+    expect(browserActionForInput({ ...ctrl, key: 'l', code: 'KeyL' }, 'linux')).toBe('focusUrl')
     const guestKeys = [{ action: 'commandPalette', shortcut: { key: 'k', command: true, shift: false, option: false, control: false } }]
-    expect(forwardedActionForInput({ ...key, key: 'k' }, guestKeys, 'darwin')).toBe('commandPalette')
-    expect(forwardedActionForInput({ ...key, key: 't' }, guestKeys, 'darwin')).toBeNull()
+    expect(forwardedActionForInput({ ...cmd, key: 'k', code: 'KeyK' }, guestKeys, 'darwin')).toBe('commandPalette')
+    expect(forwardedActionForInput({ ...ctrl, key: 'k', code: 'KeyK' }, guestKeys, 'win32')).toBe('commandPalette')
+    expect(forwardedActionForInput({ ...ctrl, key: 'k', code: 'KeyK' }, guestKeys, 'darwin')).toBeNull()
+    expect(forwardedActionForInput({ ...cmd, key: 't', code: 'KeyT' }, guestKeys, 'darwin')).toBeNull()
   })
 })

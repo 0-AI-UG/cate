@@ -4,7 +4,8 @@
 import React, { useCallback, useRef, useState } from 'react'
 import type { DockNode, DockSplit } from '@workspace/document/contract'
 import { clampSplitDelta, layoutMinimum, SPLIT_DIVIDER_SIZE, type PanelTypeOf } from './sizing'
-import { DockResizeHandle } from './DockResizeHandle'
+import { Splitter } from '../../../kernel/interaction'
+import { pinDocumentCursor } from '../drag'
 
 interface DockSplitContainerProps {
   node: DockSplit
@@ -19,10 +20,13 @@ export function DockSplitContainer({ node, renderNode, typeOf, onRatios }: DockS
   const containerRef = useRef<HTMLDivElement>(null)
   const [live, setLive] = useState<number[] | null>(null)
   const ratios = live && live.length === node.children.length ? live : node.ratios
-  // The handle keeps the handler from mousedown; read ratios through a ref so
+  // Several moves can land between renders; read ratios through a ref so
   // they do not go stale mid-gesture.
   const ratiosRef = useRef(ratios)
   ratiosRef.current = ratios
+  // The divider gesture: the offset applied so far, and the cursor pin that
+  // holds `canvas-interacting` (terminals defer their fit while it is set).
+  const gesture = useRef<{ offset: number; unpin: () => void } | null>(null)
 
   const handleResize = useCallback((index: number, delta: number) => {
     const container = containerRef.current
@@ -46,10 +50,24 @@ export function DockSplitContainer({ node, renderNode, typeOf, onRatios }: DockS
     setLive(next)
   }, [node, isHorizontal, typeOf])
 
+  const handleResizeStart = useCallback(() => {
+    gesture.current?.unpin()
+    gesture.current = { offset: 0, unpin: pinDocumentCursor(isHorizontal ? 'col-resize' : 'row-resize', 'dock-resize-handle') }
+  }, [isHorizontal])
+
+  const handleResizeTo = useCallback((index: number, offset: number) => {
+    const current = gesture.current
+    if (!current) return
+    handleResize(index, offset - current.offset)
+    current.offset = offset
+  }, [handleResize])
+
   const handleResizeEnd = useCallback(() => {
+    gesture.current?.unpin()
+    gesture.current = null
     const final = ratiosRef.current
     setLive(null)
-    if (final !== node.ratios) onRatios?.(node.id, final)
+    if (final !== node.ratios && final.length === node.children.length) onRatios?.(node.id, final)
   }, [node, onRatios])
 
   return (
@@ -70,9 +88,15 @@ export function DockSplitContainer({ node, renderNode, typeOf, onRatios }: DockS
               {renderNode(child)}
             </div>
             {i < node.children.length - 1 && (
-              <DockResizeHandle
-                direction={isHorizontal ? 'horizontal' : 'vertical'}
-                onResize={(delta) => handleResize(i, delta)}
+              <Splitter
+                orientation={isHorizontal ? 'vertical' : 'horizontal'}
+                label="Resize panes"
+                divider
+                value={{ now: ratios[i] * 100, min: 0, max: 100 }}
+                className="relative z-30 shrink-0 pointer-events-auto"
+                style={{ [isHorizontal ? 'width' : 'height']: SPLIT_DIVIDER_SIZE }}
+                onResizeStart={handleResizeStart}
+                onResize={(offset) => handleResizeTo(i, offset)}
                 onResizeEnd={handleResizeEnd}
               />
             )}

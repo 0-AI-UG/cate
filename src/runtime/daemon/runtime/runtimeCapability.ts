@@ -1,6 +1,6 @@
 import { RpcError } from '@kernel/rpc/contract'
 import type { CapabilityImpl, RpcServer } from '@kernel/rpc/runtime'
-import { buildVersion, compareSemver, isBuildId, type RuntimeStatus, type RuntimeStopReason, type RuntimeUpdateProgress, type runtimeCapability } from '../contract'
+import { buildVersion, compareSemver, isBuildId, type LeaveOutcome, type RuntimeStatus, type RuntimeStopReason, type RuntimeUpdateProgress, type runtimeCapability } from '../contract'
 import type { NetworkEndpoint } from '@runtime/transports/contract'
 import type { PerfSampler } from './perf'
 
@@ -20,6 +20,10 @@ export interface RuntimeCapabilityDeps {
   busy: () => boolean
   /** Stops the runtime after the reply is sent. */
   stop: () => void
+  /** What happens once every connection of `device` (its public key) is gone. */
+  whenLeft: (device: string) => LeaveOutcome
+  /** `device` is leaving on purpose. */
+  leave: (device: string) => void
   /** Runs `listener` when the runtime starts stopping, before connections close. */
   onStopping: (listener: (reason: RuntimeStopReason) => void) => () => void
   /** Prepares the install, then returns the action committing the restart.
@@ -50,6 +54,8 @@ export function runtimeCapabilityImpl(deps: RuntimeCapabilityDeps): CapabilityIm
       endpoints: deps.endpoints(),
     }),
     stop: () => later(deps.stop),
+    whenLeft: (_params, ctx) => deps.whenLeft(ctx.connection.client?.device.publicKey ?? ''),
+    leave: (_params, ctx) => deps.leave(ctx.connection.client?.device.publicKey ?? ''),
     async update({ version, build, ifIdle }, ctx) {
       if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(version)) {
         throw new RpcError('rejected', `invalid version ${String(version)}`)

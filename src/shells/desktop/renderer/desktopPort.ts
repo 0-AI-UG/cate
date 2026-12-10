@@ -31,7 +31,6 @@ export function createDesktopPort(api: DesktopApi, info: DesktopAppInfo): Deskto
     checkForUpdates: () => api.updates.check(),
     dismissUpdate: (version) => api.updates.dismiss(version),
     quitAndInstallUpdate: () => api.updates.install(),
-    showContextMenu: (items) => api.menu.showContextMenu(items),
     onMenuAction: (listener) => api.menu.onAction(listener),
     // Only macOS draws native controls over the content; in fullscreen they hide.
     windowControlsInset: () => (isMac && !state.fullscreen ? TRAFFIC_LIGHTS_WIDTH : 0),
@@ -45,7 +44,6 @@ export function createDesktopPort(api: DesktopApi, info: DesktopAppInfo): Deskto
       const picked = await api.dialogs.open({ title: 'Open Workspace', directory: true })
       return picked?.[0] ?? null
     },
-    pickImage: () => api.dialogs.pickCanvasBackground(),
     onMachinePrompt: (listener) => api.machines.onPrompt(listener),
     onMachinePromptCancel: (listener) => api.machines.onPromptCancel(listener),
     answerMachinePrompt: (id, answer) => api.machines.answerPrompt(id, answer),

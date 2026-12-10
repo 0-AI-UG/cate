@@ -262,7 +262,7 @@ export const SearchResultsTree: React.FC<Props> = ({ files, git, workspaceId, on
                   data-path={file.path}
                   data-selected={isSel}
                   className={`group flex items-center gap-1.5 pl-2 pr-2 text-xs cursor-pointer min-w-0 mx-1.5 my-0.5 rounded-lg ${
-                    isSel ? 'bg-surface-5 ring-1 ring-inset ring-blue-500/40' : 'hover:bg-surface-5'
+                    isSel ? 'bg-row-selected' : 'hover:bg-hover'
                   }`}
                   style={{ height: ROW_H }}
                   onClick={() => {
@@ -323,7 +323,7 @@ export const SearchResultsTree: React.FC<Props> = ({ files, git, workspaceId, on
                 data-line={ln.line}
                 data-selected={isSel}
                 className={`group flex items-center gap-1.5 pr-1 text-xs cursor-pointer mx-1.5 my-0.5 rounded-lg ${
-                  isSel ? 'bg-surface-5 ring-1 ring-inset ring-blue-500/40' : 'hover:bg-surface-5'
+                  isSel ? 'bg-row-selected' : 'hover:bg-hover'
                 }`}
                 style={{ paddingLeft: 20, height: ROW_H }}
                 onClick={() => {

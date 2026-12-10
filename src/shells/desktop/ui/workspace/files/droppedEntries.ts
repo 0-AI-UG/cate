@@ -2,14 +2,18 @@
 // dragged in from the OS (read with the web File APIs, so any client with the
 // `fileDrop` feature can upload them). Everything must be taken from the
 // DataTransfer inside the drop handler; contents are read afterwards.
+//
+// What a drag carries is asked here by every drop target: `isOsFileDrag`
+// (files from the OS), `hasFileRefDrag` (refs from Cate's views, in
+// @workspace/files/contract) and `isFileDrag` (either).
 
 import { fileRefs, type DroppedImport, type FileRefs, type ImportSource, type RefTarget } from '@workspace/files/client'
 import { hasFileRefDrag, readFileRefDrag, type FileLineLocation, type FileRef } from '@workspace/files/contract'
 
-/** True when the drag carries OS files (an external drop), not an internal
+/** The drag carries files from the OS (an external drop), not an internal
  *  Cate panel or file drag. */
-export function isExternalFileDrag(e: { dataTransfer: Pick<DataTransfer, 'types'> }): boolean {
-  return Array.from(e.dataTransfer.types).includes('Files')
+export function isOsFileDrag(e: { dataTransfer: Pick<DataTransfer, 'types'> | null }): boolean {
+  return !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')
 }
 
 /** A dropped top-level item: a directory entry, or a plain file. */
@@ -85,9 +89,9 @@ export interface FileDrop {
   os: DroppedItems
 }
 
-/** True when the drag carries files of either kind. */
-export function isAnyFileDrag(e: { dataTransfer: Pick<DataTransfer, 'types'> | null }): boolean {
-  return !!e.dataTransfer && (hasFileRefDrag(e.dataTransfer) || Array.from(e.dataTransfer.types).includes('Files'))
+/** The drag carries files of either kind. */
+export function isFileDrag(e: { dataTransfer: Pick<DataTransfer, 'types'> | null }): boolean {
+  return hasFileRefDrag(e.dataTransfer) || isOsFileDrag(e)
 }
 
 /** Takes a drop's files; null when it carries none. Synchronous: call it in
@@ -95,7 +99,7 @@ export function isAnyFileDrag(e: { dataTransfer: Pick<DataTransfer, 'types'> | n
 export function takeFileDrop(dataTransfer: DataTransfer): FileDrop | null {
   const drag = readFileRefDrag(dataTransfer)
   if (drag) return { refs: drag.refs, location: drag.location ?? null, os: [] }
-  const os = Array.from(dataTransfer.types).includes('Files') ? takeDroppedItems(dataTransfer) : []
+  const os = isOsFileDrag({ dataTransfer }) ? takeDroppedItems(dataTransfer) : []
   return os.length > 0 ? { refs: [], location: null, os } : null
 }
 

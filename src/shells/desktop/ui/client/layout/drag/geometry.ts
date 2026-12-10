@@ -1,7 +1,7 @@
 // Pure cursor, grab and ghost math for a drag.
 
 import { canvasToView, viewToCanvas, type Point, type Size } from '@workspace/canvas/contract'
-import type { GhostRect } from './types'
+import type { DragSource, GhostRect } from './types'
 
 /**
  * Cursor → canvas-space origin for the dropped/repositioned node.
@@ -86,4 +86,18 @@ export function snappedGhostScreenRect(
     width: ghostSize.width * zoom,
     height: ghostSize.height * zoom,
   }
+}
+
+/** The other members of a group move, each with its canvas-space offset from
+ *  the anchor node at drag start. The group moves rigidly: a member lands (and
+ *  its ghost shows) at the anchor's origin plus its offset. The one place the
+ *  commit, the ghosts and the hidden nodes take group positions from. */
+export function groupMemberOffsets(source: DragSource | null | undefined): { nodeId: string; offset: Point }[] {
+  const origin = source?.origin
+  if (origin?.kind !== 'canvas-node' || !origin.members?.length) return []
+  const start = origin.startOrigin
+  return origin.members.map((m) => ({
+    nodeId: m.nodeId,
+    offset: start ? { x: m.startOrigin.x - start.x, y: m.startOrigin.y - start.y } : { x: 0, y: 0 },
+  }))
 }

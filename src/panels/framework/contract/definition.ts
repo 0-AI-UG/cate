@@ -66,9 +66,13 @@ export interface PanelKit {
 export interface PanelCommand<Op = unknown> {
   id: string
   title: string
+  /** Default key of the command's action (rebindable in Settings). */
+  key?: StoredShortcut
   /** A key the view handles itself, shown next to the title. */
-  keyHint?: string
-  op: Op
+  keyHint?: StoredShortcut
+  /** The session op it sends; without one the focused view of the type runs
+   *  it (`onPanelShortcut` with the command's action id). */
+  op?: Op
   /** Also listed in the menu bar's Panel menu, under the type's label. */
   menu?: boolean
   /** Hidden on clients without these features. */
@@ -90,10 +94,12 @@ export interface PanelCreation {
   toolbar?: boolean
   /** Created in a checkout: menus offer each ready worktree. */
   inWorktree?: boolean
+  /** Opening a pull request in its checkout opens one of these. */
+  onPullRequest?: boolean
 }
 
 /** A generic "open" action a panel type serves (`opens`). */
-export type PanelOpenKind = 'file' | 'directory' | 'url'
+export type PanelOpenKind = 'file' | 'directory' | 'url' | 'text'
 
 export interface PanelDefinition<
   Type extends PanelType = PanelType,
@@ -116,9 +122,16 @@ export interface PanelDefinition<
   // --- Flags -----------------------------------------------------------------
   /** False for containers that only live in docks (a canvas). */
   canLiveOnCanvas: boolean
-  /** A live panel switches checkout through its session (`switchWorktree`
-   *  op); other types just rebind the record. */
+  /** The panel moves between checkouts through its session (`switchWorktree`
+   *  op, which may refuse with `dirty`); clients offer the switch (the
+   *  desktop on its tab). Other types stay in the checkout they started in.
+   *  With `placeholder`, the only types whose records keep a `worktreeId`
+   *  (`holdsWorktree`). */
   switchesWorktree?: boolean
+  /** Coding agents run in it: agent changes, titles and line totals are kept
+   *  per panel of the type, and review agents start in one. At most one type
+   *  sets it. (Taking relation context with a prompt is `relation.execution`.) */
+  hostsAgent?: boolean
   /** Offered as a destination in the command palette. */
   navigable?: boolean
   /** People create it from menus; omitted for types only code creates. */
@@ -126,10 +139,12 @@ export interface PanelDefinition<
   /** What generic "open" actions create this type for, with the create
    *  option each passes: `file` (`filePath`; the session takes
    *  `openFile {path, line?, column?}`), `directory` (`cwd`), `url` (`url`;
-   *  the session takes `newTab {url}`). The first registered type wins. */
+   *  the session takes `newTab {url}`), `text` (an untitled panel; the
+   *  session takes `setText {text}`). The first registered type wins. */
   opens?: readonly PanelOpenKind[]
   /** A picker that becomes the type the user chooses (`replacePanel`): what
-   *  "Split Right" creates. At most one type sets it. */
+   *  "Split Right" creates. At most one type sets it. It keeps the worktree it
+   *  was opened in and hands it to the chosen type (`holdsWorktree`). */
   placeholder?: boolean
   /** The view hosts a native surface the client keeps mounted, and the page
    *  operations it runs there, each with the client feature it needs (the
@@ -158,13 +173,11 @@ export interface PanelDefinition<
   commands?: readonly PanelCommand<Op>[]
   /** Secondary line in the palette's panel list (default: the label). */
   describe?: (record: PanelRecord) => string | undefined
-  /** Dock chrome: `flushTabBar` drops the tab bar divider; `worktreeChip`
-   *  shows the checkout chip; `floatingTabBar` floats the tab bar over the
+  /** Dock chrome: `flushTabBar` drops the tab bar divider; `floatingTabBar` floats the tab bar over the
    *  view (a canvas, whose grid shows behind it; its tab also springs open
    *  sooner during a drag, since it is a drop surface). */
-  chrome?: { flushTabBar?: boolean; worktreeChip?: boolean; floatingTabBar?: boolean }
-  /** How the type takes part in relation flows (prompt context, connected
-   *  editors, the intents offered when connecting panels). */
+  chrome?: { flushTabBar?: boolean; floatingTabBar?: boolean }
+  /** Enables connections and supplies this panel type’s context and file-sharing capabilities. */
   relation?: RelationRole
 }
 
@@ -176,6 +189,12 @@ export const definePanel = <const Definition extends AnyPanelDefinition>(definit
 
 /** What is wrong with a definition; empty when nothing. The contract test
  *  runs it over every definition. */
+/** Whether records of the type keep a `worktreeId`: types that run in a
+ *  checkout, and the placeholder. The panel kit drops it on every other type. */
+export function holdsWorktree(definition: AnyPanelDefinition): boolean {
+  return !!(definition.switchesWorktree || definition.placeholder)
+}
+
 export function definitionProblems(definition: AnyPanelDefinition): string[] {
   const problems: string[] = []
   const unknownFeatures = (list: readonly unknown[] | undefined, where: string) => {

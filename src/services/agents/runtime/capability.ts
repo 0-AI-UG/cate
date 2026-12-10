@@ -24,7 +24,7 @@ export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, 
     interrupt: ({ panelId }) => interruptAgent(agents, panelId),
     inspectHooks: ({ cwd }) => agents.inspectHooks(cwd),
     panel: ({ panelId }) => agents.panel(panelId),
-    previewContext: ({ panelId }) => agents.promptContext.peek(panelId, agents.panel(panelId)?.agentId ?? null),
+    previewContext: ({ panelId }) => agents.promptContext.peek(panelId),
     busy: () => ({ panelIds: agents.busy() }),
     availability(_params, sink) {
       if (!setup) return unavailable()
@@ -36,9 +36,9 @@ export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, 
     },
     panels(_params, sink) {
       let rev = 0
-      let states = agents.panels.all()
+      let states = agents.shownPanels.all()
       sink.emit({ kind: 'snapshot', rev, snapshot: states })
-      return agents.panels.subscribe((change) => {
+      return agents.shownPanels.subscribe((change) => {
         states = applyAgentPanelStatesChange(states, change)
         sink.emit({ kind: 'change', rev: ++rev, change })
       })

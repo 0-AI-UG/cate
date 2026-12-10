@@ -1,9 +1,11 @@
 // Recent workspaces first, followed by opening a folder, browsing another
-// computer and joining a shared workspace. Arrows and Enter pick an item.
+// computer and joining a shared workspace. Keys from `useListNavigation`.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Folder, KeyRound, Monitor, Plus, Server, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { X } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
+import type { ActionId } from '@kernel/interaction/contract'
+import { ActionKeys, useDialogHints, useListNavigation } from '../../kernel/interaction'
 import { useClientSetting } from '../../kernel/settings'
 import { formatSshTarget, parseSshCommand, type Machine, type SshConfigHost } from '@runtime/daemon/contract'
 import { clientApp } from '../app'
@@ -18,13 +20,15 @@ import { forgetMachine } from './machines'
 
 interface PickerItem {
   key: string
-  section: 'Recent workspaces' | 'Open' | 'Other computers' | 'Collaborate'
+  section: 'Recent workspaces' | 'Shared with you' | 'Open' | 'Other computers'
   /** An action rather than a place (adding a machine, joining). */
   always?: boolean
-  icon: ReactNode
   label: string
   detail?: string
   hint?: string
+  /** The bound key of the action this row runs. */
+  /** The action it does: its key is shown. */
+  action?: ActionId
   run(): void
   /** Forgets it (saved machines). */
   remove?: () => void
@@ -45,10 +49,8 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
   const saved = useClientSetting('sshMachines')
   const [hosts, setHosts] = useState<SshConfigHost[]>([])
   const [distros, setDistros] = useState<string[]>([])
-  const [active, setActive] = useState(0)
   const [adding, setAdding] = useState<string | null>(null)
   const [addError, setAddError] = useState<string | null>(null)
-  const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (request) { setAdding(null); setAddError(null) }
@@ -98,42 +100,46 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
     const out: PickerItem[] = entries.map((entry) => {
       const location = machineOf(entry)
       return {
-        key: entry.id, section: 'Recent workspaces', icon: <Folder size={14} />, label: entry.name,
+        key: entry.id,
+        section: entry.kind === 'paired' ? 'Shared with you' : 'Recent workspaces',
+        label: entry.name,
         detail: 'label' in location ? location.label ?? 'Remote computer' : undefined,
         run: () => void reopen(entry.id),
         remove: () => void forgetWorkspace(entry),
       }
     })
     if (port) {
-      out.push({ key: 'this', section: 'Open', icon: <Monitor size={14} />, label: 'Open Folder…', detail: 'This device', run: () => void pickFolder() })
+      out.push({ key: 'this', section: 'Open', label: 'Open Folder…', detail: 'This device', action: 'openFolder', run: () => void pickFolder() })
     }
     if (setup) {
       const savedKeys = new Set(saved.map((m) => formatSshTarget(m.target)))
       for (const machine of saved) {
         const label = machine.target.destination
-        out.push({ key: `ssh:${machine.id}`, section: 'Other computers', icon: <Server size={14} />, label, detail: 'SSH', hint: 'Browse…', run: openOn({ kind: 'ssh', target: machine.target }), remove: () => void removeMachine(machine.id, label) })
+        out.push({ key: `ssh:${machine.id}`, section: 'Other computers', label, detail: 'SSH', hint: 'Browse…', run: openOn({ kind: 'ssh', target: machine.target }), remove: () => void removeMachine(machine.id, label) })
       }
       for (const host of hosts) {
         const target = { destination: host.alias }
         if (savedKeys.has(formatSshTarget(target))) continue
-        out.push({ key: `config:${host.alias}`, section: 'Other computers', icon: <Server size={14} />, label: host.alias, detail: 'SSH config', hint: 'Browse…', run: openOn({ kind: 'ssh', target }) })
+        out.push({ key: `config:${host.alias}`, section: 'Other computers', label: host.alias, detail: 'SSH config', hint: 'Browse…', run: openOn({ kind: 'ssh', target }) })
       }
       for (const distro of distros) {
-        out.push({ key: `wsl:${distro}`, section: 'Other computers', icon: <Server size={14} />, label: distro, detail: 'WSL', hint: 'Browse…', run: openOn({ kind: 'wsl', distro }) })
+        out.push({ key: `wsl:${distro}`, section: 'Other computers', label: distro, detail: 'WSL', hint: 'Browse…', run: openOn({ kind: 'wsl', distro }) })
       }
-      out.push({ key: 'add-ssh', section: 'Other computers', always: true, icon: <Plus size={14} />, label: 'Add an SSH machine…', run: () => { ui.closeJoinInput(); setAdding(''); setAddError(null) } })
+      out.push({ key: 'add-ssh', section: 'Other computers', always: true, label: 'Add an SSH machine…', run: () => { ui.closeJoinInput(); setAdding(''); setAddError(null) } })
     }
     if (app.pair) {
-      out.push({ key: 'join', section: 'Collaborate', always: true, icon: <KeyRound size={14} />, label: 'Join Workspace…', run: () => ui.openJoinInput() })
+      out.push({ key: 'join', section: 'Shared with you', always: true, label: 'Join Workspace…', action: 'joinWorkspace', run: () => ui.openJoinInput() })
     }
-    return out
+    // Sections stay contiguous; shared recents and joining close the list.
+    const order = ['Recent workspaces', 'Open', 'Other computers', 'Shared with you']
+    return out.sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section))
   }, [entries, hosts, distros, saved, port, setup, onPicked, app])
 
-  useEffect(() => { setActive((index) => Math.min(index, Math.max(0, items.length - 1))) }, [items.length])
-
-  useEffect(() => {
-    listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: 'nearest' })
-  }, [active])
+  // Joining and adding a machine become fields in place of their rows.
+  const inline = (item: PickerItem | undefined) => (item?.key === 'join' && !!request) || (item?.key === 'add-ssh' && adding !== null)
+  const nav = useListNavigation({ count: items.length, isEnabled: (index) => !inline(items[index]), onPick: (index) => items[index].run(), pickLabel: 'Open' })
+  useDialogHints(nav.hints)
+  const active = nav.active
 
   const addMachine = () => {
     const parsed = parseSshCommand(adding ?? '')
@@ -145,31 +151,28 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
   return (
     <div className="flex flex-col min-h-0">
       <div
-        ref={listRef}
         role="listbox"
         aria-label="Open a workspace"
         tabIndex={0}
         autoFocus={autoFocus}
-        onKeyDown={(e) => {
-          // The SSH command field and the rows' buttons keep their own keys.
-          if (e.target !== e.currentTarget) return
-          if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => Math.min(i + 1, items.length - 1)) }
-          if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)) }
-          if (e.key === 'Enter') { e.preventDefault(); items[active]?.run() }
-        }}
+        // The SSH command field, the join form and the remove buttons keep their own keys.
+        onKeyDown={nav.onKeyDown}
         className={`min-h-0 overflow-y-auto outline-none ${listClassName}`}>
         {items.map((item, index) => {
           const header = item.section !== lastSection ? item.section : null
           lastSection = item.section
+          const shared = item.section === 'Shared with you'
+          const last = items[index + 1]?.section !== item.section
           return (
-            <div key={item.key} className="group">
-              {header && <div className="px-2 pt-3 pb-1 text-[11px] font-semibold text-muted">{header}</div>}
+            <div key={item.key} className={`group ${shared ? `mx-1 bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)] border-x border-subtle px-1 ${header ? 'mt-3 rounded-t-lg border-t' : ''} ${last ? 'rounded-b-lg border-b pb-1' : ''}` : ''}`}>
+              {header && (shared
+                ? <div className="flex items-center gap-1.5 px-1.5 pt-2.5 pb-1 text-[12px] font-medium text-primary">{header}</div>
+                : <div className="px-2.5 pt-3 pb-1 text-[12px] font-medium text-muted">{header}</div>)}
               <div className="relative">
                 {item.key === 'join' && request ? (
                   <InlineJoinForm key={`${request.code ?? ''}|${request.machine ?? ''}`} request={request} />
                 ) : item.key === 'add-ssh' && adding !== null ? (
                   <InlinePickerInput
-                    icon={item.icon}
                     label="SSH command"
                     placeholder="ssh user@example.com -p 22"
                     value={adding}
@@ -182,17 +185,13 @@ export function WorkspacePicker({ autoFocus = false, onPicked, listClassName = '
                 ) : (
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={index === active}
-                    data-active={index === active}
-                    onMouseMove={() => setActive(index)}
-                    onClick={() => item.run()}
-                    className={`w-full h-8 flex items-center gap-2 rounded-md px-2 py-1.5 text-left ${item.remove ? 'pr-7' : ''} ${index === active ? 'bg-hover' : ''}`}
+                    {...nav.rowProps(index)}
+                    className={`w-full min-h-8 flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${shared ? 'pr-[19px]' : 'pr-7'} ${item.action || item.hint ? '[&::after]:!ml-2' : ''} ${index === active ? 'bg-row-selected' : ''}`}
                   >
-                    <span className="shrink-0 text-muted">{item.icon}</span>
-                    <span className={`text-[13px] truncate ${item.always ? 'text-secondary' : 'text-primary'}`}>{item.label}</span>
-                    {item.detail && <span className="min-w-0 text-xs text-muted truncate">{item.detail}</span>}
-                    {item.hint && <span className={`ml-auto shrink-0 text-xs text-secondary ${item.remove ? 'mr-6' : ''} ${index === active ? '' : 'opacity-0 group-hover:opacity-100'}`}>{item.hint}</span>}
+                    <span className={`min-w-0 break-words text-[13px] ${item.always ? 'text-secondary' : 'text-primary'}`}>{item.label}</span>
+                    {item.detail && <span className="min-w-0 text-[12px] text-[color-mix(in_srgb,var(--text-muted)_85%,transparent)] truncate">{item.detail}</span>}
+                    {item.action && <ActionKeys action={item.action} className="ml-auto" />}
+                    {item.hint && <span className={`ml-auto shrink-0 text-xs text-secondary ${index === active ? '' : 'opacity-0 group-hover:opacity-100'}`}>{item.hint}</span>}
                   </button>
                 )}
                 {item.remove && (

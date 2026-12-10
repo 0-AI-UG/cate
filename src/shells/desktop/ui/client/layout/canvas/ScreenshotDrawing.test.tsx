@@ -28,7 +28,7 @@ it('adds an editable speech-bubble comment and composites it into the saved PNG'
   const onSaved = vi.fn()
   try {
     await act(async () => root.render(<ScreenshotDrawing id="shot" url="data:image/png;base64,source" width={800} height={600}
-      toolbarHost={toolbar} onClose={vi.fn()} onSave={onSave} onSaved={onSaved} />))
+      toolbarHost={toolbar} onSave={onSave} onSaved={onSaved} />))
     const svg = host.querySelector('svg')!
     svg.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, toJSON: () => ({}) })
     await act(async () => (toolbar.querySelector('[aria-label="Add comment"]') as HTMLButtonElement).click())

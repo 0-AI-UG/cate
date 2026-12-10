@@ -2,8 +2,9 @@
 // stand-in (fixtures/fake-claude.cjs) runs in a real Cate terminal connected
 // to a browser panel and runs whatever hooks Cate installed for it. With the
 // hooks, a typed prompt and `cate agent send` both carry the context once;
-// without them the panel's Hooks off chip warns, under an agent that cannot
-// take context (Cursor) the context chip warns, and nothing is sent.
+// without them the terminal's agent status line warns Cate integration off, under an agent
+// that cannot take context (Grok) it warns the context is not sent, and
+// nothing is sent.
 
 import { test, expect } from '@playwright/test'
 import type { ElectronApplication, Page } from 'playwright'
@@ -34,7 +35,13 @@ type Turn = { prompt: string; context: string | null }
 const turns = (): Turn[] => existsSync(out)
   ? readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Turn)
   : []
-const chip = () => page.getByRole('button', { name: /connected panels/ })
+const context = () => page.getByRole('button', { name: /^Connected context:/ })
+/** Focuses the canvas node holding the status line, so its controls take clicks. */
+async function focusStatusLine(): Promise<void> {
+  const node = page.locator('[data-node-id]', { has: page.locator('[data-agent-status-line]') })
+  const unfocused = node.locator('[data-unfocused-overlay]')
+  if (await unfocused.isVisible()) await unfocused.click()
+}
 
 /** A terminal connected to a browser panel, running the stand-in under the
  *  agent's process name. */
@@ -45,8 +52,8 @@ async function startConnectedAgent(expectHooks: boolean, name = 'claude'): Promi
   const browser = (await seedOnCanvas(page, 'browser', { x: 900, y: 80 })).panelId
   await page.evaluate(({ from, to }) => window.__cateE2E!.propose({
     kind: 'addRelation',
-    relation: { id: crypto.randomUUID(), fromPanelId: from, toPanelId: to, kind: 'use' },
-  }), { from: terminal, to: browser })
+    relation: { id: crypto.randomUUID(), fromPanelId: from, toPanelId: to },
+  }), { from: browser, to: terminal })
   await expectTerminalText(page, terminal, /\S/)
   const fixture = path.resolve(__dirname, 'fixtures/fake-claude.cjs')
   const command = `${shellQuote(binary)} ${shellQuote(fixture)} ${shellQuote(out)}\r`
@@ -61,17 +68,17 @@ async function typePrompt(terminal: string, prompt: string): Promise<void> {
   await expect.poll(() => turns().length, { timeout: 20_000 }).toBe(before + 1)
 }
 
-test('an agent without Cate hooks gets a Hooks off chip and no context', async () => {
+test('an agent without Cate hooks gets a Cate integration off warning and no context', async () => {
   const terminal = await startConnectedAgent(false)
-  await expect(page.getByRole('button', { name: 'Hooks off' })).toBeVisible({ timeout: 20_000 })
-  await expect(chip()).not.toContainText('Hooks off')
+  await expect(page.getByRole('button', { name: 'Cate integration off' })).toBeVisible({ timeout: 20_000 })
   await typePrompt(terminal, 'hello')
   expect(turns()).toEqual([{ prompt: 'hello', context: null }])
 })
 
-test('an agent that cannot take context gets a warning on the context chip', async () => {
-  const terminal = await startConnectedAgent(false, 'cursor-agent')
-  await expect(chip()).toHaveAccessibleName(/not sent: Not supported/, { timeout: 20_000 })
+test('an agent that cannot take context gets a context warning', async () => {
+  const terminal = await startConnectedAgent(false, 'grok')
+  await expect(context()).toHaveAccessibleName('Connected context: Not sent', { timeout: 20_000 })
+  await expect(context()).toHaveAttribute('title', /Not supported/)
   await typePrompt(terminal, 'hello')
   expect(turns()).toEqual([{ prompt: 'hello', context: null }])
 })
@@ -79,16 +86,41 @@ test('an agent that cannot take context gets a warning on the context chip', asy
 test('with Cate hooks a typed prompt carries the context once', async () => {
   await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'agentHookInjection', value: { 'claude-code': 'on' } }))
   const terminal = await startConnectedAgent(true)
-  await expect(chip()).toHaveAccessibleName(/next message/, { timeout: 20_000 })
-  await typePrompt(terminal, 'first')
+  await expect(context()).toHaveAccessibleName('Connected context: Next message', { timeout: 20_000 })
+  await page.evaluate((id) => window.__cateE2E!.writeTerminal(id, 'Use '), terminal)
+  await expectTerminalText(page, terminal, /^Use *$/m)
+  await focusStatusLine()
+  const reference = page.getByRole('button', { name: 'Insert reference to Browser' })
+  await reference.click()
+  expect(turns()).toEqual([])
+  await typePrompt(terminal, 'check this')
   await typePrompt(terminal, 'second')
   const [first, second] = turns()
-  expect(first.context).toContain('Browser')
+  expect(first.prompt).toMatch(/^Use "Browser" \(browser, panel [^)]+\) check this$/)
+  expect(first.context).toContain('- "Browser" (browser, panel ')
   expect(second).toEqual({ prompt: 'second', context: null })
-  await expect(chip()).toHaveAccessibleName(/off/)
+  await expect(context()).toHaveAccessibleName('Connected context: Auto')
 })
 
-test('cate agent send carries a one-shot context to the agent', async () => {
+test('Preview sent context opens an editor at the chosen canvas spot', async () => {
+  await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'agentHookInjection', value: { 'claude-code': 'on' } }))
+  await startConnectedAgent(true)
+  await expect(context()).toHaveAccessibleName('Connected context: Next message', { timeout: 20_000 })
+  await focusStatusLine()
+  await context().click()
+  await page.getByRole('button', { name: 'Preview context' }).click()
+  await page.getByRole('button', { name: 'Create new editor at position 1', exact: true }).click()
+  const title = 'Connected panel context.md'
+  const previewId = () => page.evaluate((name) => window.__cateE2E!.panels().find((panel) => panel.title === name)?.id, title)
+  await expect.poll(previewId).toBeTruthy()
+  const id = await previewId()
+  const editor = page.locator(`[data-node-id][data-active-panel-id="${id}"]`)
+  await expect(editor.locator('.view-lines')).toContainText('Browser')
+  await expect(page.getByRole('dialog', { name: title })).toHaveCount(0)
+  expect(turns()).toEqual([])
+})
+
+test('cate agent send carries connected panel context to the agent', async () => {
   await page.evaluate(() => window.__cateE2E!.call('settings', 'set', { key: 'agentHookInjection', value: { 'claude-code': 'on' } }))
   const terminal = await startConnectedAgent(true)
   const control = (await seedOnCanvas(page, 'terminal', { x: 80, y: 900 })).panelId

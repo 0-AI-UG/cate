@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { createLogger, installLogSink } from '@kernel/log/contract'
+import { decodePairingUri, PAIRING_WEB_LINK } from '@runtime/pairing/contract'
 import { dialLocal } from '@runtime/transports/node'
 import { serveWorkspace, type Daemon } from '../runtime/daemon/entry'
 import { parseServeArgs, serveCommand, serveRefusal, SERVE_USAGE } from './serve'
@@ -127,7 +128,8 @@ describe.skipIf(process.platform === 'win32')('cate serve on a runtime', () => {
     expect(daemon.workspace.trust.isTrusted()).toBe(true)
     const printed = JSON.parse(out.join(''))
     expect(printed.root).toBe(root)
-    expect(printed.uri).toMatch(/^cate:\/\/pair\?/)
+    expect(printed.uri.startsWith(PAIRING_WEB_LINK)).toBe(true)
+    expect(decodePairingUri(printed.uri)).toMatchObject({ mode: 'sameNetwork' })
     // A client without a device key is not recorded as a device.
     expect(daemon.pairing.list()).toEqual([])
     // Network access is saved, so it holds after a restart.

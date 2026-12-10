@@ -1,6 +1,7 @@
-// Workspaces never nest. Opening a folder inside an open workspace says which
-// workspace it is inside, offers that one, and leaves no broken entry behind.
-// Nothing covers the app: only the nested workspace's own content.
+// Workspaces never nest. Opening a folder inside a running workspace says
+// which one still runs, offers to stop it (the folder then opens) or to open
+// that one, and leaves no broken entry behind. Nothing covers the app: only
+// the nested workspace's own content.
 
 import { test, expect } from '@playwright/test'
 import { mkdirSync, realpathSync } from 'node:fs'
@@ -26,9 +27,10 @@ test('a folder inside the open workspace explains itself and offers the open one
   await addFolder(app, realpathSync(inner))
   const page = app.mainWindow
   const blocker = page.locator('[data-connection-blocker]')
-  await expect(blocker).toContainText(`is inside the workspace ${outer}, which is already running`, { timeout: 30_000 })
+  const name = path.basename(outer)
+  await expect(blocker).toContainText(`This folder is inside ${name}, which is still running.`, { timeout: 30_000 })
   await expect(page.locator('[role="dialog"]')).toHaveCount(0)
-  await expect(page.locator('[data-connection-status]')).toHaveAttribute('aria-label', /is inside the workspace/)
+  await expect(page.locator('[data-connection-status]')).toHaveAttribute('aria-label', new RegExp(`${name} is still running`))
 
   await blocker.getByRole('button', { name: `Open ${path.basename(outer)}` }).click()
   await expect.poll(() => page.evaluate(() => window.__cateE2E!.selectedWorkspaceId())).toBe(outerId)
@@ -45,7 +47,23 @@ test('a folder around the open workspace can be removed from the list again', as
   await addFolder(app, around)
   const page = app.mainWindow
   const blocker = page.locator('[data-connection-blocker]')
-  await expect(blocker).toContainText(`contains the workspace ${app.project!}`, { timeout: 30_000 })
+  await expect(blocker).toContainText(`This folder contains ${path.basename(app.project!)}, which is still running.`, { timeout: 30_000 })
   await blocker.getByRole('button', { name: 'Close Workspace' }).click()
   await expect.poll(() => entries(app!)).toEqual([app!.workspaceId])
+})
+
+test('stopping the running workspace opens the folder inside it', async () => {
+  app = await launchApp({ workspace: true, canvas: false })
+  const outer = app.project!
+  const inner = path.join(outer, 'packages', 'app')
+  mkdirSync(inner, { recursive: true })
+
+  await addFolder(app, realpathSync(inner))
+  const page = app.mainWindow
+  const blocker = page.locator('[data-connection-blocker]')
+  // Nothing runs in the outer one, so it stops without asking.
+  await blocker.getByRole('button', { name: `Stop ${path.basename(outer)}` }).click({ timeout: 30_000 })
+  // The inner folder opens: as a new workspace it asks about trust first.
+  await expect(page.locator('[data-workspace-opening]').getByRole('option', { name: 'Trust and open' })).toBeVisible({ timeout: 30_000 })
+  await expect(blocker).toHaveCount(0)
 })

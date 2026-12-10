@@ -2,7 +2,7 @@
 // the available actions and the panel definitions. Pure apart from what it is
 // handed, so the listing rules are testable.
 
-import { displayString, isIconName, type ActionId, type ActionSpec, type IconName, type StoredShortcut } from '@kernel/interaction/contract'
+import { isIconName, type ActionId, type ActionSpec, type IconName } from '@kernel/interaction/contract'
 import { documentOrder, windowOf, type WindowId, type WorkspaceDocument, type PanelRecord } from '@workspace/document/contract'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
 import { workspaceLocation, type WorkspaceEntry } from '@client/workspaces'
@@ -12,7 +12,8 @@ interface CommandItem {
   id: string
   title: string
   icon: IconName | null
-  shortcut?: string
+  /** The action it runs: the palette shows its key. */
+  action?: ActionId
   run(): void
 }
 
@@ -46,7 +47,6 @@ export type PaletteItem = CommandItem | WorkspaceItem | PanelItem | FileItem
 export interface CommandSources {
   /** The actions that can run now, in declaration order. */
   actions: readonly { id: ActionId; spec: ActionSpec }[]
-  shortcuts: Readonly<Record<ActionId, StoredShortcut>>
   runAction(action: ActionId): void
   /** Types created in a checkout (`creation.inWorktree`) this client can
    *  create, and the workspace's ready checkouts: with several, each pair is
@@ -63,13 +63,12 @@ export function commandItems(src: CommandSources, query: string): CommandItem[] 
   const out: CommandItem[] = []
   for (const { id, spec } of src.actions) {
     if (spec.palette === false) continue
-    const binding = src.shortcuts[id]
     out.push({
       kind: 'command',
       id,
       title: spec.title,
       icon: spec.icon ?? null,
-      shortcut: binding?.key ? displayString(binding) : spec.keyHint,
+      action: id,
       run: () => src.runAction(id),
     })
   }

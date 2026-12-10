@@ -21,8 +21,9 @@ export const terminalDefinition = definePanel({
   dropSize: { width: 520, height: 340 },
   canLiveOnCanvas: true,
   switchesWorktree: true,
+  hostsAgent: true,
   navigable: true,
-  creation: { order: 1, key: storedShortcut('t', { command: true }), toolbar: true, inWorktree: true },
+  creation: { order: 1, key: storedShortcut('t', { command: true }), toolbar: true, inWorktree: true, onPullRequest: true },
   opens: ['directory'],
   defaultTitle: 'Terminal',
   channel: channel<TerminalSnapshot, Partial<TerminalSnapshot>, TerminalOp>(),
@@ -45,9 +46,10 @@ export const terminalDefinition = definePanel({
   commands: [
     { id: 'terminal.restart', title: 'Restart Terminal', op: { kind: 'restart' } },
     { id: 'terminal.terminate', title: 'Kill Terminal Process', op: { kind: 'terminate' } },
+    // The view's search bar. Cmd+F on a Mac (Ctrl+F stays the shell's), Ctrl+F elsewhere.
+    { id: 'find', title: 'Find in Terminal', key: storedShortcut('f', { command: true }) },
   ],
   describe: (record) => cwdOf(record.fields),
-  chrome: { worktreeChip: true },
 })
 
 export default terminalDefinition

@@ -23,6 +23,8 @@ function setup(opts: { clients?: number[]; otherVersions?: number[]; busy?: bool
     endpoints: () => [{ kind: 'lan', address: '10.0.0.2', port: 4000 }],
     busy: () => opts.busy ?? false,
     stop: () => {},
+    whenLeft: () => ({ stops: true, otherDevices: [], work: [] }),
+    leave: () => {},
     onStopping: () => () => {},
     prepareUpdate: update,
   })

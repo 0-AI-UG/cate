@@ -18,14 +18,26 @@ final class CoreHost {
     /// Every paired workspace; remembered ones, connecting, until the core's
     /// first state.
     private(set) var workspaces: [Workspace]
+    /// Paired workspaces closed on this phone, to open again.
+    private(set) var closed: [ClosedWorkspace] = []
     /// A workspace that must be trusted before it runs anything.
     private(set) var trustPrompt: TrustPrompt?
-    /// This device's library of custom relation labels.
-    private(set) var savedRelationLabels: [String] = []
     /// Where a tapped web link opens (`ask`, `cate`, `external`).
     private(set) var linkOpenTarget = "ask"
     /// A tapped web link waiting for where it opens.
     private(set) var linkPrompt: LinkPrompt?
+    /// The threads of every connected workspace that match `search`.
+    private(set) var threads: [AgentThread] = []
+    /// One warning for every agent that reports no status; nil when none.
+    private(set) var unreportedAgents: UnreportedAgents?
+    /// The home's search, matched in the core (`setSearch`).
+    private(set) var search = SearchState()
+    /// The active theme, remembered between launches; nil only before the
+    /// core's first state on a first launch. Views read it as `Palette`.
+    private(set) var theme: CoreTheme?
+    /// The context modes a panel can take, with their names
+    /// (`CONTEXT_MODE_LABELS`).
+    private(set) var contextModes: [ContextMode] = []
     private(set) var confirmation: String?
     @ObservationIgnored private var confirmationReply: CheckedContinuation<Bool, Never>?
     private(set) var ready = false
@@ -61,6 +73,7 @@ final class CoreHost {
     @ObservationIgnored private var taken = 0
 
     private static let rememberedKey = "workspaces.remembered"
+    private static let themeKey = "theme.remembered"
 
     func confirm(_ message: String) async -> Bool {
         guard confirmationReply == nil else { return false }
@@ -81,6 +94,7 @@ final class CoreHost {
         let remembered = (UserDefaults.standard.data(forKey: Self.rememberedKey))
             .flatMap { try? JSONDecoder().decode([RememberedWorkspace].self, from: $0) } ?? []
         workspaces = remembered.map { Workspace($0.state) }
+        theme = UserDefaults.standard.data(forKey: Self.themeKey).flatMap { try? JSONDecoder().decode(CoreTheme.self, from: $0) }
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(AppSchemeHandler(), forURLScheme: AppSchemeHandler.scheme)
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
@@ -124,9 +138,17 @@ final class CoreHost {
         lastState = state
         if clientId != state.clientId { clientId = state.clientId }
         if trustPrompt != state.trustPrompt { trustPrompt = state.trustPrompt }
-        if savedRelationLabels != state.savedRelationLabels { savedRelationLabels = state.savedRelationLabels }
         if linkOpenTarget != state.linkOpenTarget { linkOpenTarget = state.linkOpenTarget }
         if linkPrompt != state.linkPrompt { linkPrompt = state.linkPrompt }
+        if closed != state.closed { closed = state.closed }
+        if threads != state.threads { threads = state.threads }
+        if unreportedAgents != state.unreportedAgents { unreportedAgents = state.unreportedAgents }
+        if search != state.search { search = state.search }
+        if contextModes != state.contextModes { contextModes = state.contextModes }
+        if let next = state.theme, theme != next {
+            theme = next
+            if let data = try? JSONEncoder().encode(next) { UserDefaults.standard.set(data, forKey: Self.themeKey) }
+        }
         let known = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let next = state.workspaces.map { item in
             guard let workspace = known[item.id] else { return Workspace(item) }
@@ -206,7 +228,17 @@ final class CoreHost {
     }
 
     func open(_ workspaceId: String) async { await call("workspaces.open", ["workspaceId": workspaceId]) }
+    /// What to ask before closing it, or nil when closing stops no running work.
+    func closeWarning(_ workspaceId: String) async -> WorkspaceWarning? {
+        (try? await call("workspaces.closeWarning", ["workspaceId": workspaceId], as: WorkspaceWarning?.self)) ?? nil
+    }
+    /// Closes it on this phone, as every client closes a workspace: by
+    /// default its runtime stops once nobody else uses it.
     func close(_ workspaceId: String) async { await call("workspaces.close", ["workspaceId": workspaceId]) }
+    /// What to ask before stopping it for everyone, in the core's words.
+    func stopWarning(_ workspaceId: String) async -> WorkspaceWarning? {
+        try? await call("workspaces.stopWarning", ["workspaceId": workspaceId], as: WorkspaceWarning.self)
+    }
     func stop(_ workspaceId: String) async { await call("workspaces.stop", ["workspaceId": workspaceId]) }
     func retry(_ workspaceId: String) async { await call("workspaces.retry", ["workspaceId": workspaceId]) }
     /// Updates the workspace's older runtime to this app's version; resolves
@@ -264,6 +296,20 @@ final class CoreHost {
 
     func setLinkOpenTarget(_ target: String) {
         Task { await call("links.setTarget", ["target": target]) }
+    }
+
+    // MARK: Home
+
+    /// The app's appearance (the system's light or dark): the theme
+    /// follows it while the theme setting is `system`.
+    func setAppearance(dark: Bool) {
+        Task { await call("app.setAppearance", ["dark": dark]) }
+    }
+
+    /// The home's search: the core filters `threads` and picks
+    /// `search.workspaceIds`. The app never matches text itself.
+    func setSearch(_ query: String) {
+        enqueue("search") { [weak self] in await self?.call("search.set", ["query": query]) }
     }
 
     func closeTerminal(_ terminalId: String) {

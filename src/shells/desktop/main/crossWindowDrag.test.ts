@@ -76,4 +76,14 @@ describe('cross-window drag', () => {
     expect(html).not.toContain('<img')
     expect(html).not.toContain('<script>')
   })
+
+  it('draws with the theme colours it is given, and only plain colour syntax', () => {
+    const theme = { outline: 'color-mix(in srgb, #a9b8cf 70%, transparent)', fill: '#112233', label: 'rgb(1, 2, 3)', chrome: '#000', text: '#fff' }
+    const html = ghostHtml({ ...payload, theme })
+    expect(html).toContain('border:1.5px solid color-mix(in srgb, #a9b8cf 70%, transparent)')
+    expect(html).toContain('color:rgb(1, 2, 3)')
+    const hostile = ghostHtml({ ...payload, theme: { ...theme, fill: 'red}</style><script>x</script>' } })
+    expect(hostile).not.toContain('<script>')
+    expect(hostile).not.toContain('background:red}')
+  })
 })

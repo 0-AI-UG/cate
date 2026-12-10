@@ -86,21 +86,5 @@ test('media preview retained memory and PDF return scrolling', async () => {
     }
     await sample('pdf-return-to-first-page')
     await page.evaluate(id => window.__cateE2E!.propose({ kind: 'removePanels', ids: [id], discard: [id] }), pdf.panelId)
-    await app.evaluate(({ dialog }, filePath) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog
-    }, path.join(project, 'noise.png'))
-    await page.evaluate(() => window.__cateE2E!.openSettings('canvas'))
-    await page.getByRole('button', { name: 'Choose…', exact: true }).click()
-    await page.waitForFunction(() => [...document.querySelectorAll('div')].some(e => e.style.backgroundImage.includes('blob:')))
-    const wallpaper = await page.evaluate(async () => {
-      const layer = [...document.querySelectorAll('div')].find(e => e.style.backgroundImage.includes('blob:'))!
-      const url = layer.style.backgroundImage.slice(5, -2)
-      const image = new Image(); image.src = url; await image.decode()
-      const settings = await window.cateDesktop!.device.get('settings') as { canvasBackgroundImagePath: string }
-      const payload = await window.cateDesktop!.dialogs.readCanvasBackground(settings.canvasBackgroundImagePath)
-      return { width: image.naturalWidth, bytes: payload?.bytes.byteLength, mimeType: payload?.mimeType }
-    })
-    expect(wallpaper).toEqual({ width: 2048, bytes: image.length, mimeType: 'image/png' })
-    console.log('WALLPAPER', JSON.stringify({ ...wallpaper, previousBase64Bytes: Math.ceil(image.length / 3) * 4 }))
   } finally { await closeApp(app, { home }) }
 })

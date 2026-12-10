@@ -1,11 +1,10 @@
 // The "update ready" dialog, shown once the desktop updater has downloaded
-// an update. "Restart now" quits and installs; "Install on next quit" leaves
+// an update. "Restart now" quits and installs; "Install when I quit" leaves
 // it staged. A dismissed version stays quiet until a newer one arrives or the
 // person checks for updates again.
 
 import { useCallback, useEffect, useState } from 'react'
-import { RotateCw as ArrowClockwise } from 'lucide-react'
-import { Button, Modal } from '../../kernel/interaction'
+import { COMPACT_DIALOG_WIDTH, ListRow, Modal, Spinner, useListNavigation } from '../../kernel/interaction'
 import { useDesktopPort, type DesktopPort, type UpdateStatus } from '../desktop'
 
 export function UpdateReadyDialog(): JSX.Element | null {
@@ -52,37 +51,53 @@ function UpdateReadyDialogWith({ port }: { port: DesktopPort }): JSX.Element | n
     try {
       const ok = await port.quitAndInstallUpdate()
       // false → nothing staged or self-update not possible here; keep the modal
-      // so the user can fall back to "Install on next quit".
+      // so the user can fall back to "Install when I quit".
       if (!ok) setRestarting(false)
     } catch {
       setRestarting(false)
     }
   }, [port])
 
+  /** 0: Restart now; 1: Install when I quit. */
+  const nav = useListNavigation({
+    count: 2,
+    isEnabled: () => !restarting,
+    onPick: (index) => { if (index === 0) void restart(); else later() },
+  })
+
   if (!open) return null
 
   return (
     <Modal
       title="Cate update ready"
-      icon={<ArrowClockwise size={16} />}
-      width={360}
+      subtitle={<>Version <span className="font-mono">{version}</span> is downloaded</>}
+      width={COMPACT_DIALOG_WIDTH}
       showClose={false}
       dismissable={!restarting}
       onClose={later}
-      bodyClassName="min-h-0 overflow-auto"
+      escapeLabel="Later"
+      hints={nav.hints}
+      bodyClassName="min-h-0 overflow-auto px-1.5 pb-1.5 pt-0.5"
     >
-      <div className="px-5 py-4">
-        <p className="text-[13px] leading-relaxed text-secondary">
-          Cate <span className="font-mono text-primary">{version}</span> is ready to install.
-        </p>
-        <p className="mt-1.5 text-[12px] leading-relaxed text-muted">Restart now, or install when you quit.</p>
-      </div>
-      <div className="flex flex-wrap justify-end gap-2 border-t border-subtle bg-surface-0/40 px-5 py-3">
-        <Button onClick={later} disabled={restarting}>Install on next quit</Button>
-        <Button variant="primary" onClick={restart} loading={restarting} loadingLabel="Restarting…">
-          <ArrowClockwise size={14} aria-hidden="true" />
-          Restart now
-        </Button>
+      <div
+        role="listbox"
+        aria-label="Update"
+        tabIndex={0}
+        autoFocus
+        className="flex flex-col gap-px outline-none"
+        onKeyDown={nav.onKeyDown}
+      >
+        <ListRow
+          icon={restarting ? <Spinner size={14} /> : undefined}
+          label={restarting ? 'Restarting…' : 'Restart now'}
+          detail={restarting ? undefined : 'workspaces keep running'}
+          {...nav.rowProps(0)}
+          active={nav.active === 0}
+        />
+        <ListRow
+          label="Install when I quit"
+          {...nav.rowProps(1)}
+        />
       </div>
     </Modal>
   )

@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { ConnectionState, WorkspaceConnection } from '@client/connections'
-import { selectWorkspace } from '../navigation'
-import { WorkspaceToggle, connectionDotClass } from './connectionStatus'
+import { WorkspaceStatus } from './connectionStatus'
 
 vi.mock('../navigation', () => ({ selectWorkspace: vi.fn(async () => {}), openLocalFolder: vi.fn(async () => {}) }))
 
@@ -21,11 +20,11 @@ function fakeConnection(state: ConnectionState) {
   }
 }
 
-const render = (connection: ReturnType<typeof fakeConnection> | undefined, onToggle = vi.fn()) => {
+const render = (connection: ReturnType<typeof fakeConnection> | undefined) => {
   act(() => root.render(
-    <WorkspaceToggle connection={connection as unknown as WorkspaceConnection} canExpand expanded={false} onToggle={onToggle} />,
+    <WorkspaceStatus connection={connection as unknown as WorkspaceConnection} />,
   ))
-  return host.querySelector('button') as HTMLButtonElement
+  return host.querySelector<HTMLElement>('[data-connection-status]')
 }
 
 beforeEach(() => {
@@ -39,31 +38,23 @@ afterEach(() => {
   host.remove()
 })
 
-describe('WorkspaceToggle', () => {
-  it('is a plain expand toggle while connected', () => {
-    const onToggle = vi.fn()
-    const toggle = render(fakeConnection({ kind: 'connected' }), onToggle)
-    expect(toggle.getAttribute('aria-label')).toBe('Expand workspace')
-    act(() => toggle.click())
-    expect(onToggle).toHaveBeenCalled()
+describe('WorkspaceStatus', () => {
+  it('shows nothing while connected or without a connection', () => {
+    expect(render(fakeConnection({ kind: 'connected' }))).toBeNull()
+    expect(render(undefined)).toBeNull()
   })
 
-  it('while not connected, is a status dot that opens the workspace', () => {
-    const onToggle = vi.fn()
-    const toggle = render(fakeConnection({ kind: 'offline', lastSeen: null, retrying: false, error: 'ECONNREFUSED' }), onToggle)
-    expect(toggle.getAttribute('aria-label')).toBe('Not reachable: Its machine may be off or offline.')
-    expect(toggle.title).toBe(toggle.getAttribute('aria-label'))
-    expect(toggle.dataset.connectionStatus).toBe('offline')
-    act(() => toggle.click())
-    expect(selectWorkspace).toHaveBeenCalledWith('ws-1')
-    expect(onToggle).not.toHaveBeenCalled()
+  it('is a spinner while connecting or reconnecting, never a dot', () => {
+    expect(render(fakeConnection({ kind: 'connecting' }))?.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Connecting')
+    const reconnecting = render(fakeConnection({ kind: 'offline', lastSeen: Date.now() - 1000, retrying: true }))
+    expect(reconnecting?.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Reconnecting')
+    expect(host.querySelector('.rounded-full')).toBeNull()
   })
-})
 
-describe('connectionDotClass', () => {
-  it('pulses while connecting, not while an offline connection waits to retry', () => {
-    expect(connectionDotClass({ kind: 'connecting' })).toContain('animate-pulse')
-    expect(connectionDotClass({ kind: 'offline', lastSeen: null, retrying: true })).toBe('bg-amber-400')
-    expect(connectionDotClass({ kind: 'offline', lastSeen: null, retrying: false })).toBe('bg-red-500')
+  it('is a warning triangle named by the status title, without its message', () => {
+    const el = render(fakeConnection({ kind: 'offline', lastSeen: null, retrying: true, error: 'ECONNREFUSED' }))
+    expect(el?.getAttribute('aria-label')).toBe('Not reachable')
+    expect(el?.querySelector('svg')).not.toBeNull()
+    expect(el?.textContent).toBe('')
   })
 })

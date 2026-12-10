@@ -2,7 +2,8 @@
 // (`terminal.*` in the core API) and sends keystrokes back. As every view, it
 // draws the PTY's grid, whichever client last fitted it: whole, with the font
 // fitted to the screen, and pinching zooms in. Fit sizes the PTY to the grid
-// the screen holds at a readable font.
+// the screen holds at a readable font. Its background matches other panels
+// and its text, cursor and ANSI colors come from the theme's terminal palette.
 
 import SwiftTerm
 import SwiftUI
@@ -16,7 +17,6 @@ struct TerminalPanelView: View {
 
     var body: some View {
         TerminalScreen(workspaceId: workspaceId, panelId: panel.id, controller: controller)
-            .background(Color.black)
             .overlay(alignment: .top) {
                 if let message = controller.message {
                     Text(message)
@@ -70,6 +70,7 @@ final class TerminalController {
 
 private struct TerminalScreen: UIViewRepresentable {
     @Environment(CoreHost.self) private var core
+    @Environment(\.palette) private var palette
     let workspaceId: String
     let panelId: String
     let controller: TerminalController
@@ -85,10 +86,13 @@ private struct TerminalScreen: UIViewRepresentable {
         viewport.terminal.terminalDelegate = coordinator
         viewport.terminal.onFirstResponder = { [controller] in controller.typing = $0 }
         viewport.onHeldGrid = { [weak coordinator] in coordinator?.held($0) }
+        viewport.apply(palette)
         return viewport
     }
 
-    func updateUIView(_ viewport: TerminalViewport, context: Context) {}
+    func updateUIView(_ viewport: TerminalViewport, context: Context) {
+        viewport.apply(palette)
+    }
 
     static func dismantleUIView(_ viewport: TerminalViewport, coordinator: Coordinator) {
         coordinator.close()
@@ -229,6 +233,29 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
 
     private static func font(ofSize size: CGFloat) -> UIFont {
         UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    /// The shared panel background and the theme's terminal palette.
+    private var palette: Palette?
+
+    func apply(_ next: Palette) {
+        guard next != palette else { return }
+        palette = next
+        let background = UIColor(next.canvas)
+        backgroundColor = background
+        terminal.nativeBackgroundColor = background
+        if let foreground = next.terminal("foreground").map(UIColor.init) { terminal.nativeForegroundColor = foreground }
+        if let cursor = next.terminal("cursor").map(UIColor.init) { terminal.caretColor = cursor }
+        if let selection = next.terminal("selectionBackground").map(UIColor.init) { terminal.selectedTextBackgroundColor = selection }
+        let ansi = next.ansi.map(Self.terminalColor)
+        if ansi.count == 16 { terminal.installColors(ansi) }
+    }
+
+    private static func terminalColor(_ color: SwiftUI.Color) -> SwiftTerm.Color {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        func channel(_ value: CGFloat) -> UInt16 { UInt16(max(0, min(1, value)) * 65535) }
+        return SwiftTerm.Color(red: channel(red), green: channel(green), blue: channel(blue))
     }
 
     /// Takes the PTY's grid at once: output after it is drawn on it.

@@ -5,6 +5,8 @@
 import type { ContextMenuItem } from '@kernel/interaction/contract'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
 import type { WorktreeId, WorktreeMeta } from '@workspace/document/contract'
+import { primaryFirst, readyWorktrees, worktreeLabel } from '@workspace/repository/contract'
+import { newPanelActionId } from './panelActions'
 
 export interface WorktreeChoice {
   id: string
@@ -14,14 +16,12 @@ export interface WorktreeChoice {
 
 /** The ready checkouts a new panel can be created in; the first is the
  *  primary. */
-export function worktreeChoices(worktrees: Readonly<Record<WorktreeId, WorktreeMeta>> | undefined): WorktreeChoice[] {
-  return Object.values(worktrees ?? {})
-    .filter((worktree) => worktree.status === 'ready')
-    .map((worktree, i) => ({
-      id: worktree.id,
-      path: worktree.path,
-      label: (worktree.label || worktree.path.split(/[\\/]/).pop() || worktree.path) + (i === 0 ? ' (primary)' : ''),
-    }))
+export function worktreeChoices(worktrees: Readonly<Record<WorktreeId, WorktreeMeta>> | undefined, root: string): WorktreeChoice[] {
+  return primaryFirst(readyWorktrees(worktrees), root).map((worktree) => ({
+    id: worktree.id,
+    path: worktree.path,
+    label: worktreeLabel(worktree) + (worktree.isPrimary ? ' (primary)' : ''),
+  }))
 }
 
 /** What a picked creation entry creates: the type and, for a worktree pick,
@@ -33,7 +33,8 @@ export interface CreationPick {
 
 const PREFIX = 'new:'
 
-/** Menu entries for `definitions`, ids parsed by `creationPick`. */
+/** Menu entries for `definitions`, ids parsed by `creationPick`. Each shows
+ *  the key of its type's `panel.new.<type>` action. */
 export function creationMenuItems(
   definitions: readonly AnyPanelDefinition[],
   worktrees: readonly WorktreeChoice[],
@@ -42,9 +43,10 @@ export function creationMenuItems(
   return definitions.map((definition) => definition.creation?.inWorktree && worktrees.length > 1
     ? {
       label: label(definition),
+      action: newPanelActionId(definition.type),
       submenu: worktrees.map((worktree) => ({ id: `${PREFIX}${definition.type}:${worktree.id}`, label: worktree.label })),
     }
-    : { id: `${PREFIX}${definition.type}`, label: label(definition) })
+    : { id: `${PREFIX}${definition.type}`, label: label(definition), action: newPanelActionId(definition.type) })
 }
 
 /** The creation a menu id from `creationMenuItems` names, or null. */

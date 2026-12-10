@@ -50,3 +50,10 @@ export function focusedLeafPanelId(workspaceId: string): PanelId | null {
   return doc && state ? focusedLeafIn(doc, state) : null
 }
 
+/** Where a new panel goes when nothing else says: beside the focused leaf
+ *  (a canvas's active node rather than the canvas panel). Every "new panel"
+ *  request without its own place (actions, the palette, opening files and
+ *  terminals, worktree launches) asks here. */
+export function newPanelNear(workspaceId: string): PanelId | undefined {
+  return focusedLeafPanelId(workspaceId) ?? undefined
+}

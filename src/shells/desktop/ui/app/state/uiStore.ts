@@ -31,10 +31,12 @@ export interface UIState {
   machineFolder: Machine | null
   /** The workspace "Share" shows. */
   shareWorkspaceId: string | null
+  /** The workspace whose sidebar row is editing its name. */
+  renamingWorkspaceId: string | null
 }
 
 export interface JoinRequest {
-  /** A pairing code or link to fill in (an opened `cate://pair` link). */
+  /** A pairing code or link to fill in (an opened pairing link). */
   code?: string
   /** The machine whose code to type (pairing again with a known one). */
   machine?: string
@@ -57,7 +59,9 @@ export interface UIActions {
   closeWorkspacePicker(): void
   setPickerOnPage(shown: boolean): void
   openMachineFolder(machine: Machine | null): void
+  /** Shows Share for a workspace (null closes it), its invite code shown if asked. */
   openShare(workspaceId: string | null): void
+  renameWorkspace(workspaceId: string | null): void
 }
 
 export type UIStore = UIState & UIActions
@@ -72,6 +76,7 @@ export const INITIAL_UI_STATE: UIState = {
   pickerOnPage: false,
   machineFolder: null,
   shareWorkspaceId: null,
+  renamingWorkspaceId: null,
 }
 
 export const useUIStore = create<UIStore>((set, get) => ({
@@ -100,6 +105,7 @@ export const useUIStore = create<UIStore>((set, get) => ({
   setPickerOnPage: (pickerOnPage) => set({ pickerOnPage }),
   openMachineFolder: (machineFolder) => set({ machineFolder }),
   openShare: (shareWorkspaceId) => set({ shareWorkspaceId }),
+  renameWorkspace: (renamingWorkspaceId) => set({ renamingWorkspaceId }),
 }))
 
 export const selectedWorkspaceId = (): string | null => useUIStore.getState().selectedWorkspaceId

@@ -9,14 +9,13 @@
 // Installing only writes to this workspace. Catalog sources live in
 // Settings > Skills (gear).
 
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { ArrowLeft, ChevronRight, Folder, SlidersHorizontal, LayoutGrid, List, X, Check, ChevronDown as CaretDown, SquareArrowOutUpRight as ArrowSquareOut } from 'lucide-react'
-import { Search as MagnifyingGlass, RefreshCw as ArrowsClockwise } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { ArrowLeft, ChevronRight, Folder, SlidersHorizontal, LayoutGrid, List, X, ChevronDown as CaretDown, SquareArrowOutUpRight as ArrowSquareOut } from 'lucide-react'
+import { RefreshCw as ArrowsClockwise } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import type { RuntimeProxy } from '@kernel/rpc/contract'
 import { createLogger } from '@kernel/log/contract'
-import { IconButton, InlineNotice, LoadingState, Spinner, POPOVER_SURFACE, PaletteTextInput, Tooltip } from '../../kernel/interaction'
+import { IconButton, InlineNotice, ListDialog, LoadingState, MenuButton, Spinner, SearchField, Tooltip, type MenuEntry } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { groupSkillsByRepository, skillRows, skillSearchTerms, type InstalledSkill, type SkillEntry, type SkillTarget, type SkillTargetId } from '@workspace/skills/contract'
 
@@ -42,23 +41,9 @@ export interface SkillsDialogProps {
   /** The workspace to install into; null when no folder is open. */
   workspaceId: string | null
   onClose: () => void
-  /** Where the host shows the view (its main content area). Without one the
-   *  view covers the window and shows a Back button. */
-  container?: HTMLElement | null
-  /** The host's overlay header chrome; gets the header actions. */
-  renderHeader?: (actions: ReactNode) => ReactNode
 }
 
-function DefaultHeader({ children }: { children: ReactNode }) {
-  return (
-    <header className="relative z-10 flex h-11 shrink-0 items-center gap-2 bg-canvas-bg px-6 text-primary after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-gradient-to-b after:from-canvas-bg after:to-transparent">
-      <h1 className="min-w-0 flex-1 truncate text-[13px] font-medium">Skills</h1>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </header>
-  )
-}
-
-export function SkillsDialog({ workspaceId, onClose, container, renderHeader }: SkillsDialogProps) {
+export function SkillsDialog({ workspaceId, onClose }: SkillsDialogProps) {
   const runtime = useRuntime(workspaceId)
   const skills = runtime?.skills ?? null
   const [index, setIndex] = useState<SkillEntry[]>([])
@@ -105,15 +90,6 @@ export function SkillsDialog({ workspaceId, onClose, container, renderHeader }: 
     else setTargets([])
   }, [skills, loadIndex, refreshInstalled])
 
-  // Escape closes, in the capture phase so the view wins over nested handlers.
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose() }
-    }
-    document.addEventListener('keydown', handler, { capture: true })
-    return () => document.removeEventListener('keydown', handler, { capture: true })
-  }, [onClose])
-
   const terms = useMemo(() => skillSearchTerms(query), [query])
   const installedKeys = useMemo(
     () => new Set(installed.map((m) => `${m.skillId}:${m.targetId}`)),
@@ -153,44 +129,35 @@ export function SkillsDialog({ workspaceId, onClose, container, renderHeader }: 
 
   const headerActions = (
     <>
-      {!container && <button type="button" onClick={onClose} className="text-sm text-muted hover:text-primary">Back</button>}
-      <button
-        type="button"
-        onClick={() => clientUi().openExternal(SKILL_SOURCES_URL)}
-        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-secondary hover:bg-hover hover:text-primary"
-        title="Suggest a missing skill for the catalog"
-      >
-        Add a skill source
-        <ArrowSquareOut size={13} />
-      </button>
+      <Tooltip label="Suggest a missing skill for the catalog">
+        <button
+          type="button"
+          onClick={() => clientUi().openExternal(SKILL_SOURCES_URL)}
+          className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted hover:text-primary"
+        >
+          Add a skill source
+          <ArrowSquareOut size={13} />
+        </button>
+      </Tooltip>
     </>
   )
 
-  return createPortal(
-    <section aria-label="Skills" className={`${container ? 'h-full w-full' : 'fixed inset-0 z-[100001]'} pointer-events-auto flex min-h-0 flex-col bg-canvas-bg text-primary`}>
-      {renderHeader ? renderHeader(headerActions) : <DefaultHeader>{headerActions}</DefaultHeader>}
-      <div className="mx-auto flex w-full max-w-[1040px] min-h-0 flex-1 flex-col px-6">
-        <div className="py-4 shrink-0 flex items-center gap-2">
-          <PaletteTextInput
-              icon={<MagnifyingGlass size={14} />}
-              containerClassName="flex-1"
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery('') } }}
-              placeholder="Search skills…"
-              spellCheck={false}
-          />
+  return (
+    <ListDialog onClose={onClose} ariaLabel="Skills" title="Skills" width={620} height="min(600px, 76vh)"
+      footer={headerActions}>
+      <div className="flex w-full min-h-0 flex-1 flex-col">
+        <div className="shrink-0 flex items-center gap-1 px-1 pb-1 pt-0.5">
+          <SearchField autoFocus value={query} onValueChange={setQuery} placeholder="Search skills…" containerClassName="flex-1 !border-transparent !bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)]" />
           <IconBtn
-            title={viewMode === 'list' ? 'Card view' : 'List view'}
+            label={viewMode === 'list' ? 'Card view' : 'List view'}
             onClick={() => setViewMode((mode) => mode === 'list' ? 'card' : 'list')}
           >
             {viewMode === 'list' ? <LayoutGrid size={15} /> : <List size={15} />}
           </IconBtn>
-          <IconBtn title="Refresh catalog" onClick={() => void loadIndex(true)}>
+          <IconBtn label="Refresh catalog" onClick={() => void loadIndex(true)}>
             {loading ? <Spinner size={15} /> : <ArrowsClockwise size={15} />}
           </IconBtn>
-          <IconBtn title="Skill sources & settings" onClick={() => { onClose(); clientUi().openSettings('skills') }}>
+          <IconBtn label="Skill sources & settings" onClick={() => { onClose(); clientUi().openSettings('skills') }}>
             <SlidersHorizontal size={15} />
           </IconBtn>
         </div>
@@ -203,8 +170,8 @@ export function SkillsDialog({ workspaceId, onClose, container, renderHeader }: 
         )}
 
         <div
-          className="flex-1 min-h-0 overflow-y-auto pt-4 pb-6"
-          style={{ maskImage: 'linear-gradient(to bottom, transparent, black 16px)' }}
+          className="-mb-2 flex-1 min-h-0 overflow-y-auto pt-1 pb-3"
+          style={{ maskImage: 'linear-gradient(to bottom, transparent, black 8px)' }}
         >
           {cateRows.length > 0 && (
             <>
@@ -220,16 +187,16 @@ export function SkillsDialog({ workspaceId, onClose, container, renderHeader }: 
             </>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-5 pb-3 px-3">
-            <h2 className="text-sm font-medium text-secondary">Browse · {browseMode === 'repositories' && selectedRepo === null ? repositories.length : visibleBrowseRows.length}</h2>
-            <div role="group" aria-label="Browse by" className="flex rounded-lg bg-surface-1 p-0.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 pb-1.5 px-2.5">
+            <h2 className="text-[12px] font-medium text-muted">Browse · {browseMode === 'repositories' && selectedRepo === null ? repositories.length : visibleBrowseRows.length}</h2>
+            <div role="group" aria-label="Browse by" className="flex rounded-md bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)] p-0.5 text-[11px]">
               {(['skills', 'repositories'] as const).map((mode) => (
                 <button
                   key={mode}
                   type="button"
                   aria-pressed={browseMode === mode}
                   onClick={() => { setBrowseMode(mode); setSelectedRepo(null) }}
-                  className={`rounded-md px-3 py-1.5 ${browseMode === mode ? 'bg-surface-3 text-primary' : 'text-muted hover:text-primary'}`}
+                  className={`rounded px-2.5 py-1 ${browseMode === mode ? 'bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] text-primary' : 'text-muted hover:text-primary'}`}
                 >
                   {mode === 'skills' ? 'All skills' : 'Repositories'}
                 </button>
@@ -268,12 +235,12 @@ export function SkillsDialog({ workspaceId, onClose, container, renderHeader }: 
                   type="button"
                   aria-label={`Browse ${repo || 'Unknown repository'}`}
                   onClick={() => setSelectedRepo(repo)}
-                  className={`flex min-w-0 items-center gap-3 rounded-xl text-left transition-colors ${viewMode === 'card' ? 'border border-subtle bg-surface-1 p-4 hover:bg-surface-2' : 'px-3 py-3 hover:bg-surface-1'}`}
+                  className={`flex min-w-0 items-center gap-3 rounded-lg text-left transition-colors ${viewMode === 'card' ? 'bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] p-3 hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)]' : 'px-2.5 py-1.5 hover:bg-hover'}`}
                 >
-                  <Folder size={18} className="shrink-0 text-muted" />
+                  <Folder size={15} className="shrink-0 text-muted" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium text-primary">{repo || 'Unknown repository'}</span>
-                    <span className="mt-1 block text-xs text-muted">{entries.length} {terms.length ? 'matching ' : ''}{entries.length === 1 ? 'skill' : 'skills'}</span>
+                    <span className="block text-[11px] text-muted">{entries.length} {terms.length ? 'matching ' : ''}{entries.length === 1 ? 'skill' : 'skills'}</span>
                   </span>
                   <ChevronRight size={15} className="shrink-0 text-muted" />
                 </button>
@@ -284,8 +251,7 @@ export function SkillsDialog({ workspaceId, onClose, container, renderHeader }: 
           )}
         </div>
       </div>
-    </section>,
-    container ?? document.body,
+    </ListDialog>
   )
 }
 
@@ -311,15 +277,33 @@ function SkillRow({
   onChanged: () => void
   onError: (m: string | null) => void
 }) {
-  const installRef = useRef<HTMLButtonElement>(null)
-  const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number } | null>(null)
   const [updateBusy, setUpdateBusy] = useState(false)
+  const [installBusy, setInstallBusy] = useState(false)
   const link = sourceUrl(entry)
+  const isInstalledFor = (targetId: SkillTargetId) => installedKeys.has(`${entry.id}:${targetId}`)
 
-  const openMenu = () => {
-    const r = installRef.current?.getBoundingClientRect()
-    if (r) setMenuAnchor({ top: r.bottom + 4, left: Math.min(r.left, window.innerWidth - 208) })
+  // A pick installs the skill for that agent, or removes it where it is.
+  const toggleTarget = async (targetId: SkillTargetId) => {
+    if (!skills) return
+    const on = isInstalledFor(targetId)
+    onError(null)
+    setInstallBusy(true)
+    try {
+      const { warnings } = on
+        ? await skills.uninstall({ skillId: entry.id, targetId })
+        : await skills.install({ entry, targetId })
+      if (warnings.length) onError(warnings.join('\n'))
+      onChanged()
+    } catch (err) {
+      onError(errorMessage(err, on ? 'Could not remove skill.' : 'Could not install skill.'))
+    } finally {
+      setInstallBusy(false)
+    }
   }
+  const agentEntries: MenuEntry[] = [
+    { type: 'custom', key: 'heading', node: <div className="px-2 pt-0.5 pb-1 text-[11px] font-medium text-muted select-none">Install for</div> },
+    ...targets.map((target) => ({ id: target.id, label: target.beta ? `${target.label} (beta)` : target.label, checked: isInstalledFor(target.id) })),
+  ]
 
   const updateInstalled = async () => {
     const installedTargets = targets.filter((target) => installedKeys.has(`${entry.id}:${target.id}`))
@@ -343,32 +327,32 @@ function SkillRow({
   }
 
   return (
-    <article className={`group min-w-0 rounded-xl transition-colors ${viewMode === 'card'
-      ? 'flex flex-col gap-3 border border-subtle bg-surface-1 p-4 hover:bg-surface-2'
-      : 'flex items-start gap-3 px-3 py-3 hover:bg-surface-1'}`}>
-      <div className="flex min-w-0 flex-1 items-start gap-3">
+    <article className={`group min-w-0 rounded-lg transition-colors ${viewMode === 'card'
+      ? 'flex flex-col gap-2 bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] p-3 hover:bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)]'
+      : 'flex items-center gap-3 px-2.5 py-1.5 hover:bg-hover'}`}>
+      <div className="flex min-w-0 flex-1 items-center gap-3">
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[13px] font-medium text-primary truncate">{entry.name}</span>
+        <div className="flex items-baseline gap-1.5">
+          <span className="text-[13px] text-primary truncate">{entry.name}</span>
+          {entry.source.repo && <span className="min-w-0 truncate text-[12px] text-muted opacity-70" title={entry.source.repo}>{entry.source.repo}</span>}
           {typeof entry.stars === 'number' && entry.stars > 0 && (
             <span className="shrink-0 text-[10px] text-muted tabular-nums">
               {entry.stars > 999 ? `${Math.round(entry.stars / 1000)}k` : entry.stars}★
             </span>
           )}
         </div>
-        {entry.description && <p className={`mt-1 text-xs leading-relaxed text-muted ${viewMode === 'card' ? 'line-clamp-3' : 'line-clamp-2'}`}>{entry.description}</p>}
-        {entry.source.repo && <div className="mt-2 truncate text-[11px] text-muted" title={entry.source.repo}>{entry.source.repo}</div>}
+        {entry.description && <p className={`mt-0.5 text-[12px] leading-snug text-muted ${viewMode === 'card' ? 'line-clamp-3' : 'line-clamp-1'}`}>{entry.description}</p>}
       </div>
       </div>
 
-      <div className={`flex shrink-0 items-center gap-1.5 ${viewMode === 'card' ? 'justify-end border-t border-subtle pt-3' : 'pt-0.5'}`}>
+      <div className={`flex shrink-0 items-center gap-1.5 ${viewMode === 'card' ? 'justify-end pt-1' : ''}`}>
       {installed && link && (
         <Tooltip label="Update installed copies from source">
           <button
             onClick={() => void updateInstalled()}
             disabled={updateBusy}
             aria-label="Update installed copies from source"
-            className="shrink-0 w-6 h-6 flex items-center justify-center rounded-lg text-muted hover:text-secondary disabled:opacity-50"
+            className="shrink-0 w-6 h-6 flex items-center justify-center rounded-md text-muted opacity-0 transition-opacity hover:text-secondary focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 disabled:opacity-50"
           >
             {updateBusy ? <Spinner size={14} /> : <ArrowsClockwise size={14} />}
           </button>
@@ -380,145 +364,52 @@ function SkillRow({
           <button
             onClick={() => clientUi().openExternal(link)}
             aria-label="Open skill on GitHub"
-            className="shrink-0 w-6 h-6 flex items-center justify-center rounded-lg text-muted hover:text-secondary"
+            className="shrink-0 w-6 h-6 flex items-center justify-center rounded-md text-muted opacity-0 transition-opacity hover:text-secondary focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
           >
             <ArrowSquareOut size={14} />
           </button>
         </Tooltip>
       )}
 
-      <button
-        ref={installRef}
-        onClick={openMenu}
-        disabled={!skills}
-        className={`shrink-0 flex items-center gap-1 text-[11px] px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 disabled:opacity-40 ${
+      <MenuButton
+        label="Install for"
+        buttonLabel={null}
+        entries={agentEntries}
+        onPick={(targetId) => void toggleTarget(targetId as SkillTargetId)}
+        disabled={!skills || installBusy}
+        align="start"
+        width={200}
+        className={`shrink-0 flex min-w-[72px] items-center justify-center gap-1 text-[12px] px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 disabled:opacity-40 ${
           installed ? 'text-secondary hover:text-primary' : 'text-primary'
         }`}
-        title={skills ? 'Install for an agent in this workspace' : 'Open a workspace first'}
+        openClassName="bg-white/10"
+        tooltip={skills ? 'Install for an agent in this workspace' : 'Open a workspace first'}
       >
+        {installBusy ? <Spinner size={11} /> : null}
         {installed ? 'Agents' : 'Install'}
         <CaretDown size={10} className="opacity-60" />
-      </button>
+      </MenuButton>
       </div>
-
-      {menuAnchor && skills && (
-        <AgentMenu
-          entry={entry}
-          anchor={menuAnchor}
-          triggerRef={installRef}
-          skills={skills}
-          targets={targets}
-          installedKeys={installedKeys}
-          onChanged={onChanged}
-          onError={onError}
-          onClose={() => setMenuAnchor(null)}
-        />
-      )}
     </article>
   )
 }
 
-// The agents of this workspace in one popover column. Clicking toggles
-// install/uninstall; a check marks installed agents.
-function AgentMenu({
-  entry,
-  anchor,
-  triggerRef,
-  skills,
-  targets,
-  installedKeys,
-  onChanged,
-  onError,
-  onClose,
-}: {
-  entry: SkillEntry
-  anchor: { top: number; left: number }
-  triggerRef: React.RefObject<HTMLButtonElement>
-  skills: SkillsApi
-  targets: SkillTarget[]
-  installedKeys: Set<string>
-  onChanged: () => void
-  onError: (m: string | null) => void
-  onClose: () => void
-}) {
-  const rootRef = useRef<HTMLDivElement>(null)
-  const [busy, setBusy] = useState<SkillTargetId | null>(null)
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node
-      if (rootRef.current?.contains(t)) return
-      if (triggerRef.current?.contains(t)) return
-      onClose()
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [onClose, triggerRef])
-
-  const toggle = async (targetId: SkillTargetId) => {
-    const on = installedKeys.has(`${entry.id}:${targetId}`)
-    onError(null)
-    setBusy(targetId)
-    try {
-      const { warnings } = on
-        ? await skills.uninstall({ skillId: entry.id, targetId })
-        : await skills.install({ entry, targetId })
-      if (warnings.length) onError(warnings.join('\n'))
-      onChanged()
-    } catch (err) {
-      onError(errorMessage(err, on ? 'Could not remove skill.' : 'Could not install skill.'))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  return createPortal(
-    <div
-      ref={rootRef}
-      className={`fixed z-[100003] w-[200px] ${POPOVER_SURFACE} p-1.5 text-xs`}
-      style={{ top: anchor.top, left: anchor.left }}
-      onMouseDown={(e) => e.stopPropagation()}
-    >
-      <div className="px-2.5 pt-0.5 pb-1 text-[11px] font-medium text-muted select-none">Install for</div>
-      {targets.map((t) => {
-        const on = installedKeys.has(`${entry.id}:${t.id}`)
-        const working = busy === t.id
-        return (
-          <button
-            key={t.id}
-            onClick={() => void toggle(t.id)}
-            disabled={working}
-            className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-primary hover:bg-hover focus-visible:bg-hover disabled:opacity-50"
-            title={on ? 'Uninstall skill' : 'Install skill'}
-          >
-            <span className="w-3.5 shrink-0 flex items-center justify-center text-accent">
-              {working ? <Spinner size={11} /> : on ? <Check size={11} /> : null}
-            </span>
-            <span className="flex-1">{t.label}</span>
-            {t.beta && <span className="text-[8px] opacity-60">beta</span>}
-          </button>
-        )
-      })}
-    </div>,
-    document.body,
-  )
-}
 
 function IconBtn({
   children,
-  title,
+  label,
   onClick,
 }: {
   children: React.ReactNode
-  title: string
+  label: string
   onClick: () => void
 }) {
   return (
       <IconButton
-        label={title}
-        size={28}
+        label={label}
+        size={24}
         onClick={onClick}
-        className="rounded-[10px] text-muted hover:bg-white/5"
+        className="rounded-md text-muted hover:bg-white/5"
       >
         {children}
       </IconButton>
@@ -526,5 +417,5 @@ function IconBtn({
 }
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return <h2 className="px-3 pt-5 pb-3 text-sm font-medium text-secondary">{children}</h2>
+  return <h2 className="px-2.5 pt-3 pb-1.5 text-[12px] font-medium text-muted">{children}</h2>
 }

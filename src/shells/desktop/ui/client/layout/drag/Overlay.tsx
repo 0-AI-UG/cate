@@ -9,7 +9,7 @@ import { documentStoreFor } from '@client/document'
 import { useDragStore } from './store'
 import type { DragSource, DropTarget } from './types'
 import { canvasSurfaceAt, getDropZoneEntries } from './registry'
-import { ghostScreenRect } from './geometry'
+import { ghostScreenRect, groupMemberOffsets } from './geometry'
 
 export function DragOverlay() {
   const isDragging = useDragStore((s) => s.isDragging)
@@ -91,17 +91,14 @@ export function memberGhostRects(
   anchorRect: { left: number; top: number; width: number; height: number },
   renderZoom: number,
 ): { key: string; left: number; top: number; width: number; height: number }[] {
-  if (source.origin.kind !== 'canvas-node') return []
-  const { members, startOrigin } = source.origin
-  if (!members?.length || !startOrigin) return []
   const out: { key: string; left: number; top: number; width: number; height: number }[] = []
-  for (const m of members) {
-    const node = nodes[m.nodeId]
+  for (const { nodeId, offset } of groupMemberOffsets(source)) {
+    const node = nodes[nodeId]
     if (!node) continue
     out.push({
-      key: m.nodeId,
-      left: anchorRect.left + (m.startOrigin.x - startOrigin.x) * renderZoom,
-      top: anchorRect.top + (m.startOrigin.y - startOrigin.y) * renderZoom,
+      key: nodeId,
+      left: anchorRect.left + offset.x * renderZoom,
+      top: anchorRect.top + offset.y * renderZoom,
       width: node.rect.size.width * renderZoom,
       height: node.rect.size.height * renderZoom,
     })
@@ -136,8 +133,8 @@ function GhostWindow({
         width,
         height,
         borderRadius: 8,
-        border: '1.5px solid rgba(74, 158, 255, 0.7)',
-        background: 'rgba(74, 158, 255, 0.08)',
+        border: '1.5px solid var(--drop-outline)',
+        background: 'var(--drop-fill)',
         boxShadow: '0 8px 24px var(--shadow-node)',
         pointerEvents: 'none',
         display: 'flex',
@@ -168,7 +165,7 @@ function GhostWindow({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: 'rgba(74, 158, 255, 0.85)',
+          color: 'var(--drop-label)',
           fontSize: 11,
           fontWeight: 500,
           userSelect: 'none',
@@ -220,8 +217,8 @@ function DropIndicator({ target }: { target: DropTarget | null }) {
           top: r.top,
           width: r.width,
           height: r.height,
-          backgroundColor: 'rgba(74, 158, 255, 0.08)',
-          border: '2px dashed rgba(74, 158, 255, 0.4)',
+          backgroundColor: 'var(--drop-fill)',
+          border: '2px dashed var(--drop-outline)',
           borderRadius: 6,
           pointerEvents: 'none',
         }}
@@ -258,8 +255,8 @@ function DropIndicator({ target }: { target: DropTarget | null }) {
         top: r.top,
         width: r.width,
         height: r.height,
-        backgroundColor: 'rgba(74, 158, 255, 0.12)',
-        border: '2px solid rgba(74, 158, 255, 0.5)',
+        backgroundColor: 'var(--drop-fill)',
+        border: '2px solid var(--drop-outline)',
         borderRadius: 6,
         pointerEvents: 'none',
       }}

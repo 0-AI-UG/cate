@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AGENTS } from './registry'
-import { agentAttentionNotification, openTerminalAgent } from './session'
+import { agentAttentionNotification, agentPhase, openTerminalAgent, type PanelAgentState } from './session'
 
 describe('openTerminalAgent', () => {
   // The same rule for every CLI: open as soon as its command runs in the
@@ -33,5 +33,26 @@ describe('agentAttentionNotification', () => {
     expect(agentAttentionNotification({ panelId: 'p', agentName: null })).toEqual({
       kind: 'agent.needsInput', panelId: 'p', title: 'Agent needs input', body: 'Agent is waiting for your response.',
     })
+  })
+})
+
+describe('agentPhase', () => {
+  const base: PanelAgentState = { panelId: 'p', agentId: 'claude-code', agentName: 'Claude', label: 'Claude', contextPolicy: null, status: 'notRunning', present: false, canReceivePrompt: false, session: null }
+  it('maps the runtime status to the one phase every view reads', () => {
+    expect(agentPhase(undefined)).toBeNull()
+    expect(agentPhase(base)).toBeNull()
+    // Just opened, before its first hook: ready, unless its hooks cannot report.
+    expect(agentPhase({ ...base, present: true })).toBe('attention')
+    expect(agentPhase({ ...base, present: true, hooksMissing: true })).toBe('unknown')
+    expect(agentPhase({ ...base, present: true, hooksNeedApproval: true })).toBe('unknown')
+    // Hooks that cannot report make any status unknown (a launch prompt's
+    // running included), so nothing shimmers or waits on a guess.
+    expect(agentPhase({ ...base, present: true, status: 'running', hooksMissing: true })).toBe('unknown')
+    expect(agentPhase({ ...base, present: true, status: 'waitingForInput', resumeObserved: true, hooksNeedApproval: true })).toBe('unknown')
+    expect(agentPhase({ ...base, present: true, status: 'running' })).toBe('running')
+    expect(agentPhase({ ...base, present: true, status: 'waitingForInput', canReceivePrompt: true })).toBe('attention')
+    expect(agentPhase({ ...base, present: true, status: 'waitingForInput', resumeObserved: true })).toBe('attention')
+    expect(agentPhase({ ...base, present: true, status: 'waitingForInput' })).toBe('blocked')
+    expect(agentPhase({ ...base, status: 'finished' })).toBe('finished')
   })
 })

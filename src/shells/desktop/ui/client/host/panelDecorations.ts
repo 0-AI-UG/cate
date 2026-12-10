@@ -1,17 +1,13 @@
 // Presentation contributed by services, consumed by every panel title.
 
-import { useRef, type ReactNode } from 'react'
+import { useRef } from 'react'
 
 export interface PanelDecoration {
   /** Replaces the type icon. */
   logo?: string | null
   logoAlt?: string | null
-  /** A status mark drawn after the title. */
-  status?: ReactNode
   /** The title shimmers (work in progress). */
   busy?: boolean
-  /** The title ends with a dot (unsaved changes). */
-  dirty?: boolean
   /** The title to show for the record's title. */
   retitle?: (title: string) => string
 }

@@ -3,13 +3,16 @@
 // and only an edge swipe goes back from it; the SwiftUI map is laid out
 // again at the new scale when a pinch ends, so it stays sharp. Each panel is
 // a tile, a place on the map rather than the panel: its kind as a badge (an
-// agent's logo while one stands in for it), its title with the agent's
-// status mark as the desktop's tabs show them, and where it is, all drawn at
-// the map's scale so a tile is the same at every zoom. Tap a tile to zoom
-// into the panel, long-press it to lift and move it, drag its `+` handle
-// onto another to connect them; its `…` moves it to another worktree, sets
-// when it sends context, or closes it. Each worktree's tiles sit on its territory
-// (Worktrees). A new panel is placed on the map itself: it zooms out to the
+// agent's logo while one stands in for it), its title (shimmering while its
+// agent works) and where it is, all drawn at the map's scale so a tile is the
+// same at every zoom. A tile in a checkout while the workspace has parallel
+// worktrees shows its name, outlined in its color, with a faint wash of it
+// where the core gives the panel a tint (the desktop's rule and its
+// `worktreeTint` setting). Tap a tile to zoom into the panel, long-press it to lift
+// and move it, drag its `+` handle onto another to connect them; its `…`
+// moves it to another worktree, sets when it sends context, or closes it.
+// Connections are neutral dashed lines with a handle at their middle that
+// removes them. A new panel is placed on the map itself: it zooms out to the
 // spots the core plans as on every client, and a tap on one puts the panel
 // there.
 
@@ -30,15 +33,17 @@ struct CardActions {
 /// Hosts a map: opens what its cards ask for (a panel zooms out of its card).
 struct PlaceHost<Content: View>: View {
     @Environment(CoreHost.self) private var core
+    @Environment(\.navigate) private var navigate
     let workspaceId: String
     @ViewBuilder let content: (CardActions) -> Content
     @Namespace private var zoom
-    @State private var destination: CardDestination?
 
     var body: some View {
         let actions = CardActions(
             zoom: zoom,
-            open: { destination = .panel($0.id) },
+            open: { panel in
+                navigate(CanvasPanelRoute(panel: PanelRoute(workspaceId: workspaceId, panelId: panel.id), zoom: zoom))
+            },
             contextMode: { panelId, mode in
                 Task { _ = try? await core.call("relations.setContextMode", ["workspaceId": workspaceId, "panelId": panelId, "mode": mode], as: Bool.self) }
             },
@@ -46,18 +51,12 @@ struct PlaceHost<Content: View>: View {
         )
         content(actions)
             .worktreeSwitching(workspaceId)
-            .navigationDestination(item: $destination) { destination in
-                switch destination {
-                case .panel(let panelId):
-                    PanelView(route: PanelRoute(workspaceId: workspaceId, panelId: panelId))
-                        .navigationTransition(.zoom(sourceID: panelId, in: zoom))
-                }
-            }
     }
 }
 
-private enum CardDestination: Hashable {
-    case panel(String)
+struct CanvasPanelRoute: Hashable {
+    let panel: PanelRoute
+    let zoom: Namespace.ID
 }
 
 // MARK: Tiles
@@ -78,21 +77,22 @@ enum TileMetrics {
     /// Concentric with the round menu and handle, inset `padding / 2` in
     /// their corners.
     static let corner: CGFloat = menu / 2 + padding / 2
-    /// A connection's chip: its words, their inset, and the dot a short
-    /// line gets in their place.
-    static let chipText: CGFloat = 26
-    static let chipPadding = CGSize(width: 20, height: 10)
-    static let chipDot: CGFloat = 22
+    /// A connection's dash and gap, as the desktop's.
+    static let dash: [CGFloat] = [8, 6]
 }
 
 /// A panel on the map as a tile, a place on the map rather than the panel
 /// itself: its kind as a badge (an agent's logo while one stands in for it),
-/// its title with the agent's status mark as the desktop's tabs show them,
-/// and where it is (a folder, a host). Every size is the map's scale times
-/// `TileMetrics`.
+/// its title, shimmering while its agent works, and where it is (its
+/// worktree, a folder, a host, an agent's changed lines). Every size is the
+/// map's scale times `TileMetrics`.
 struct PanelTile<Menu: View>: View {
+    @Environment(\.palette) private var palette
     let panel: Panel
     let agent: Agent?
+    /// The checkout it runs in, while the workspace has parallel
+    /// worktrees: its name and outline.
+    let worktree: Worktree?
     /// The tabs of its canvas node; 1 for a panel alone.
     let tabs: Int
     let size: CGSize
@@ -104,47 +104,53 @@ struct PanelTile<Menu: View>: View {
         // The badge and words shrink, never jump, in a tile smaller than
         // their room; the frame, menu and handle keep the map's scale.
         let s = scale * min(1, size.width / scale / TileMetrics.composition.width, size.height / scale / TileMetrics.composition.height)
-        let tint = Self.tint(panel.type)
+        let shape = RoundedRectangle(cornerRadius: TileMetrics.corner * scale)
+        let color = worktree?.tint
+        let wash = panel.wash
         VStack(spacing: TileMetrics.spacing * s) {
             PanelGlyph(icon: panel.icon, logo: agent?.logo)
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.textPrimary)
                 .frame(width: TileMetrics.glyph * 1.2 * s, height: TileMetrics.glyph * 1.2 * s)
                 .frame(width: TileMetrics.badge * s, height: TileMetrics.badge * s)
-                .background(tint.gradient, in: .circle)
+                .background(palette.raised, in: .rect(cornerRadius: TileMetrics.badge * 0.28 * s))
                 .overlay(alignment: .topTrailing) {
                     if tabs > 1 {
                         Text("\(tabs)")
                             .font(.system(size: TileMetrics.text * s, weight: .bold))
-                            .foregroundStyle(tint)
+                            .foregroundStyle(palette.textPrimary)
                             .padding(.horizontal, 7 * s)
                             .frame(minWidth: 30 * s, minHeight: 30 * s)
-                            .background(Color(.secondarySystemGroupedBackground), in: .capsule)
+                            .background(palette.elevated, in: .capsule)
                             .offset(x: 8 * s, y: -4 * s)
                     }
                 }
-            HStack(spacing: 10 * s) {
-                if let agent { AgentStatusMark(status: agent.status, size: TileMetrics.title * 0.6 * s) }
-                Text(agent?.title ?? panel.title)
-                    .font(.system(size: TileMetrics.title * s, weight: .semibold))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .shimmering(agent?.status == "running")
-                    .accessibilityValue(agent?.status == "running" ? "Agent running" : "")
-            }
+            Text(agent?.title ?? panel.title)
+                .font(.system(size: TileMetrics.title * s, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .shimmering(agent?.working == true)
+                .accessibilityValue(agent?.working == true ? "Agent running" : "")
             if let place = place {
                 Text(place)
                     .font(.system(size: TileMetrics.text * s))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.textMuted)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
         }
         .padding(TileMetrics.padding * s)
         .frame(width: size.width, height: size.height)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: TileMetrics.corner * scale))
+        .background(palette.surface, in: shape)
         .overlay {
-            RoundedRectangle(cornerRadius: TileMetrics.corner * scale)
-                .strokeBorder(Color(.separator), lineWidth: 0.5)
+            if let wash { shape.fill(wash.opacity(0.07)).allowsHitTesting(false) }
+        }
+        .overlay {
+            if let color {
+                shape.strokeBorder(color.opacity(0.28), lineWidth: 1.5)
+            } else {
+                shape.strokeBorder(palette.border, lineWidth: 0.5)
+            }
         }
         .overlay(alignment: .topTrailing) {
             menu()
@@ -153,9 +159,19 @@ struct PanelTile<Menu: View>: View {
         }
     }
 
-    /// Where the panel is, in a word or two: a terminal's folder, an editor
-    /// file's folder, a browser's host, a canvas's panels.
+    /// Where the panel is, in a few words: its worktree, then its folder or
+    /// host, then an agent's changed lines.
     private var place: String? {
+        var parts = [worktree?.label, folder].compactMap { $0 }
+        if let lines = agent?.changedLines, lines.additions + lines.deletions > 0 {
+            parts.append("+\(lines.additions) −\(lines.deletions)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// A terminal's folder, an editor file's folder, a browser's host, a
+    /// canvas's panels.
+    private var folder: String? {
         if let canvas = panel.canvas {
             let count = canvas.nodes.reduce(0) { $0 + $1.panels.count }
             return count == 1 ? "1 panel" : "\(count) panels"
@@ -168,36 +184,6 @@ struct PanelTile<Menu: View>: View {
         let home = parts.count == 2 && (parts[0] == "Users" || parts[0] == "home")
         return home ? "~" : last
     }
-
-    /// A panel kind's badge color.
-    static func tint(_ type: String) -> Color {
-        switch type {
-        case "terminal": Color(white: 0.25)
-        case "editor": .blue
-        case "browser": .teal
-        case "review": .orange
-        case "canvas": .indigo
-        default: .gray
-        }
-    }
-}
-
-/// An agent's status mark as the desktop draws it on tabs: an orange dot
-/// while it waits for the person, nothing otherwise. A running agent's title
-/// shimmers instead (`shimmering`).
-struct AgentStatusMark: View {
-    let status: String
-    let size: CGFloat
-
-    var body: some View {
-        if status == "waitingForInput" {
-            Circle()
-                .fill(Color.orange.mix(with: .primary, by: 0.3))
-                .padding(size * 0.2)
-                .frame(width: size, height: size)
-                .accessibilityLabel("Awaiting input")
-        }
-    }
 }
 
 /// A tile on the map. The map's own gestures tap it open, lift it on a long
@@ -205,6 +191,8 @@ struct AgentStatusMark: View {
 /// itself but its menu; a lifted tile follows the finger without laying the
 /// map out again.
 private struct MapCard: View {
+    @Environment(CoreHost.self) private var core
+    @Environment(\.palette) private var palette
     let node: CanvasModel.Node
     let layout: MapLayout
     let touch: MapTouch
@@ -226,7 +214,8 @@ private struct MapCard: View {
         // proportions all the way down.
         let draw = max(s, 0.5)
         let shrink = s / draw
-        PanelTile(panel: panel, agent: agent, tabs: others.count + 1, size: CGSize(width: frame.width / shrink, height: frame.height / shrink), scale: draw) { menu(draw) }
+        let worktree = worktrees.first { $0.id == panel.worktreeId }
+        PanelTile(panel: panel, agent: agent, worktree: worktree, tabs: others.count + 1, size: CGSize(width: frame.width / shrink, height: frame.height / shrink), scale: draw) { menu(draw) }
             .overlay(alignment: .bottomTrailing) {
                 if linkable { ConnectHandle(size: TileMetrics.handle * draw).padding(TileMetrics.padding * draw / 2) }
             }
@@ -259,10 +248,7 @@ private struct MapCard: View {
             WorktreePicker(panel: panel, worktrees: worktrees).pickerStyle(.menu)
             if relationsEnabled, panel.execution {
                 Picker(selection: Binding(get: { panel.contextMode }, set: { mode in actions.contextMode(panel.id, mode) })) {
-                    Text("Automatic").tag("auto")
-                    Text("Next Message").tag("once")
-                    Text("Every Message").tag("always")
-                    Text("Never").tag("off")
+                    ForEach(core.contextModes, id: \.mode) { Text($0.label).tag($0.mode) }
                 } label: {
                     Label("Send Context", systemImage: "paperplane")
                 }
@@ -272,9 +258,9 @@ private struct MapCard: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: TileMetrics.menu * 0.4 * scale, weight: .bold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(.tertiarySystemFill), in: .circle)
+                .background(palette.raised, in: .circle)
                 .contentShape(.rect)
         }
         .accessibilityLabel("\(panel.title) Actions")
@@ -303,6 +289,8 @@ private struct ConnectHandle: View {
 /// screen once it settles, where new panels go.
 struct CanvasPlace: View {
     @Environment(CoreHost.self) private var core
+    @Environment(\.palette) private var palette
+    @Environment(\.switchWorktree) private var switchWorktree
     let workspaceId: String
     let canvasPanel: Panel
     let actions: CardActions
@@ -311,9 +299,6 @@ struct CanvasPlace: View {
     @Binding var placing: PanelChoice?
     @AppStorage(MapGrid.key) private var grid = MapGrid.lines
     @State private var touch = MapTouch()
-    /// A connection getting its own label, and the words typed so far.
-    @State private var labeling: Relation?
-    @State private var labelDraft = ""
     /// The part of the canvas on screen, in canvas units.
     @State private var visible: CGRect?
     /// The spots the placing panel can take, best first, in canvas units.
@@ -330,11 +315,6 @@ struct CanvasPlace: View {
         let relationsEnabled = workspace?.relationsEnabled == true
         let worktrees = workspace?.worktrees ?? []
         let nodes = canvasPanel.canvas?.nodes ?? []
-        // Each checkout's nodes, by the panel each card shows.
-        let territories = worktrees.compactMap { worktree -> (worktree: Worktree, nodes: [CanvasModel.Node])? in
-            let mine = nodes.filter { $0.panels.first.flatMap { panels[$0]?.worktreeId } == worktree.id }
-            return mine.isEmpty ? nil : (worktree, mine)
-        }
         // The panels of the cards in view, which a tap opens.
         let inView = nodes
             .filter { node in visible.map { $0.intersects(CGRect(x: node.rect.x, y: node.rect.y, width: node.rect.width, height: node.rect.height)) } ?? true }
@@ -345,11 +325,12 @@ struct CanvasPlace: View {
             ContentUnavailableView("Empty canvas", systemImage: "square.grid.3x3", description: Text("Add a panel with +, or start an agent here."))
         } else {
             let linkable = { (node: CanvasModel.Node, layout: MapLayout) -> Bool in
-                relationsEnabled && node.panels.first.flatMap { panels[$0] }.map { $0.type != "canvas" } == true
+                relationsEnabled && node.panels.first.flatMap { panels[$0]?.relatable } == true
             }
             MapScroll(
                 nodes: nodes,
                 grid: grid,
+                gridColor: UIColor(palette.gridDot),
                 spots: spots,
                 placing: placing != nil,
                 fit: fit,
@@ -368,7 +349,7 @@ struct CanvasPlace: View {
                 },
                 moved: { node, by, layout in move(node, by: by, scale: layout.scale) },
                 linked: { node, point, layout in
-                    guard let from = node.panels.first, let target = layout.node(at: point), target.id != node.id, let to = target.panels.first else { return }
+                    guard let from = node.panels.first, let target = layout.node(at: point), target.id != node.id, linkable(target, layout), let to = target.panels.first else { return }
                     connect(from: from, to: to)
                 },
                 settled: { rect in
@@ -377,25 +358,15 @@ struct CanvasPlace: View {
                 }
             ) { layout in
                 ZStack(alignment: .topLeading) {
-                    ForEach(territories, id: \.worktree.id) { territory in
-                        WorktreeTerritory(layout: layout, nodes: territory.nodes, color: territory.worktree.tint, touch: touch)
-                    }
                     ForEach(relations) { relation in
                         RelationLine(layout: layout, relation: relation, touch: touch)
                     }
                     DraftLine(layout: layout, touch: touch)
                     Group {
-                    // Chips sit with the lines, under the cards; their menus
+                    // Handles sit with the lines, under the cards; their menus
                     // are system popovers over everything.
                     ForEach(relations) { relation in
-                        RelationChip(layout: layout, relation: relation, touch: touch, saved: core.savedRelationLabels) { kind in
-                            call("relations.setKind", ["relationId": relation.id, "kind": kind])
-                        } setLabel: { label in
-                            call("relations.setLabel", ["relationId": relation.id, "label": label, "remember": false])
-                        } custom: {
-                            labelDraft = relation.custom ?? ""
-                            labeling = relation
-                        } remove: {
+                        RelationHandle(layout: layout, relation: relation, touch: touch) {
                             call("relations.remove", ["relationId": relation.id])
                         }
                     }
@@ -428,10 +399,15 @@ struct CanvasPlace: View {
                 }
                 .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
                 .animation(.snappy(duration: 0.25), value: spots)
+                // The map's own hosting controller takes none of this
+                // screen's environment; read here, a change redraws it.
+                .environment(core)
+                .environment(\.palette, palette)
+                .environment(\.switchWorktree, switchWorktree)
+                .tint(palette.accent)
             }
-            // Under the bars, which float over the map.
+            // The grid and map continue behind the floating bars.
             .ignoresSafeArea()
-            .background(Color(.systemGroupedBackground))
             .overlay(alignment: .bottom) {
                 if let placing {
                     PlacingBar(choice: placing, ready: !spots.isEmpty) { self.placing = nil }
@@ -454,18 +430,13 @@ struct CanvasPlace: View {
             }
         }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            palette.canvas.ignoresSafeArea()
+        }
         // On the empty canvas too, which places the panel straight away.
         .onChange(of: placing, initial: true) { suggest() }
-        .alert("Custom Connection", isPresented: Binding(get: { labeling != nil }, set: { if !$0 { labeling = nil } }), presenting: labeling) { relation in
-            TextField("e.g. summarizes for", text: $labelDraft)
-            Button("Save") {
-                call("relations.setLabel", ["relationId": relation.id, "label": labelDraft, "remember": true])
-            }
-            .disabled(labelDraft.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Its own words in place of the meaning's. Saved for reuse on this device.")
-        }
+
     }
 
     /// The core's plan for the placing panel (`planPlacement`, as on every
@@ -515,18 +486,8 @@ struct CanvasPlace: View {
         }
     }
 
-    /// A connection dropped on a card, when it can be made: with the
-    /// recommended meaning, which its chip's menu changes.
     private func connect(from: String, to: String) {
-        Task {
-            let allowed = (try? await core.call("relations.targets", ["workspaceId": workspaceId, "panelId": from], as: [String].self)) ?? []
-            guard allowed.contains(to) else { return }
-            let options = (try? await core.call("relations.options", [
-                "workspaceId": workspaceId, "fromPanelId": from, "toPanelId": to,
-            ], as: [RelationOption].self)) ?? []
-            guard let kind = options.first?.kind else { return }
-            call("relations.connect", ["fromPanelId": from, "toPanelId": to, "kind": kind])
-        }
+        call("relations.connect", ["fromPanelId": from, "toPanelId": to])
     }
 
     private func call(_ method: String, _ params: [String: Any]) {
@@ -546,6 +507,7 @@ struct MapFit: Equatable {
 /// A spot a new panel can take: numbered, the best first, with the panel's
 /// kind. The map's tap picks it (`MapScroll`).
 private struct SpotView: View {
+    @Environment(\.palette) private var palette
     let choice: PanelChoice
     let number: Int
     let frame: CGRect
@@ -554,15 +516,15 @@ private struct SpotView: View {
         let best = number == 1
         let roomy = frame.width >= 110 && frame.height >= 70
         RoundedRectangle(cornerRadius: 18)
-            .fill(Color.accentColor.opacity(best ? 0.18 : 0.08))
-            .strokeBorder(Color.accentColor.opacity(best ? 0.9 : 0.5), style: StrokeStyle(lineWidth: best ? 2.5 : 1.5, dash: [7, 5]))
+            .fill(palette.accent.opacity(best ? 0.18 : 0.08))
+            .strokeBorder(palette.accent.opacity(best ? 0.9 : 0.5), style: StrokeStyle(lineWidth: best ? 2.5 : 1.5, dash: [7, 5]))
             .overlay {
                 VStack(spacing: 6) {
                     Text("\(number)")
                         .font(.headline.monospacedDigit())
-                        .foregroundStyle(best ? Color.white : Color.accentColor)
+                        .foregroundStyle(best ? palette.background : palette.accent)
                         .frame(width: 30, height: 30)
-                        .background(Circle().fill(best ? Color.accentColor : Color.accentColor.opacity(0.15)))
+                        .background(Circle().fill(best ? palette.accent : palette.accent.opacity(0.15)))
                     if roomy {
                         Label(choice.label, systemImage: PanelIcon.symbol(choice.icon))
                             .font(.caption.weight(.medium))
@@ -667,6 +629,8 @@ enum MapGrid: String, CaseIterable {
 struct MapScroll<Content: View>: UIViewControllerRepresentable {
     let nodes: [CanvasModel.Node]
     let grid: MapGrid
+    /// The theme's grid color (`grid-dot`).
+    let gridColor: UIColor
     /// Spots a new panel can take, in canvas units: the map reaches them.
     let spots: [CGRect]
     /// A new panel waits for its spot: a tap is all the map takes.
@@ -693,6 +657,7 @@ struct MapScroll<Content: View>: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: MapScrollController, context: Context) {
         controller.nodes = nodes
         controller.grid = grid
+        controller.gridColor = gridColor
         controller.spots = spots
         controller.placing = placing
         controller.fit = fit
@@ -714,6 +679,9 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     var nodes: [CanvasModel.Node] = []
     var grid = MapGrid.lines {
         didSet { if grid != oldValue { drawGrid() } }
+    }
+    var gridColor = UIColor.tertiaryLabel {
+        didSet { if gridColor != oldValue { drawGrid() } }
     }
     var spots: [CGRect] = []
     var placing = false
@@ -768,6 +736,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.topEdgeEffect.isHidden = true
         scrollView.alwaysBounceHorizontal = true
         scrollView.alwaysBounceVertical = true
         scrollView.bouncesZoom = true
@@ -870,7 +839,8 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
             return
         }
         gridView.isHidden = false
-        gridView.backgroundColor = grid == .lines ? Self.lineColor : .tertiaryLabel
+        // Lines take less of the color than dots, as on the desktop.
+        gridView.backgroundColor = grid == .lines ? gridColor.withAlphaComponent(gridColor.cgColor.alpha * 0.6) : gridColor
         let zoom = layout.scale * scrollView.zoomScale
         var units = MapGrid.size
         while units * zoom < MapGrid.minStep { units *= 2 }
@@ -887,11 +857,6 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
             return ((rest > 0 ? rest - step : rest) * pixel).rounded() / pixel
         }
         gridPattern.frame = CGRect(x: phase(origin.x), y: phase(origin.y), width: gridView.bounds.width + step * 2, height: gridView.bounds.height + step * 2)
-    }
-
-    /// The desktop's faint `--grid-line`, a touch stronger for the thinner line.
-    private static let lineColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.06) : UIColor(white: 0, alpha: 0.07)
     }
 
     /// One step of the grid, opaque where it draws: a line along the top and
@@ -1146,8 +1111,7 @@ struct MapLayout {
         self.safe = safe
         bounds = Self.extent(nodes, spots)
         let open = Self.open(viewport, safe)
-        // Room for the worktree territories, which reach past the windows.
-        let padding = Self.padding + 90 * scale
+        let padding = Self.padding
         let width = bounds.width * scale + padding * 2
         let height = bounds.height * scale + padding * 2
         inset = CGPoint(x: safe.left + padding + max(0, (open.width - width) / 2), y: safe.top + padding + max(0, (open.height - height) / 2))
@@ -1250,7 +1214,7 @@ struct MapLayout {
 struct MapCurve {
     let start: CGPoint
     let segments: [Segment]
-    /// Where the chip sits.
+    /// Where the handle sits.
     let middle: CGPoint
 
     struct Segment {
@@ -1258,8 +1222,6 @@ struct MapCurve {
         let c2: CGPoint
         let end: CGPoint
     }
-
-    var end: CGPoint { segments.last?.end ?? start }
 
     var points: [CGPoint] { [start] + segments.flatMap { [$0.c1, $0.c2, $0.end] } }
 
@@ -1269,68 +1231,29 @@ struct MapCurve {
         for segment in segments { path.addCurve(to: segment.end, control1: segment.c1, control2: segment.c2) }
         return path
     }
-
-    /// Where it arrives from, for the arrowhead's direction.
-    var arrival: CGPoint {
-        points.dropLast().last { $0 != end } ?? start
-    }
 }
 
-/// A relation's color, the same on the map and in lists: one per flow, as
-/// on the desktop (a golden-angle hue step), the accent outside any flow.
-enum RelationStyle {
-    static func color(_ relation: Relation) -> Color {
-        guard let flow = relation.flow else { return .accentColor }
-        let hue = (211 + Double(flow) * 137.508).truncatingRemainder(dividingBy: 360).rounded() / 360
-        return Color(hue: hue, saturation: 0.72, lightness: 0.58)
-    }
-}
-
-private extension Color {
-    /// From HSL, the way the desktop writes its flow colors.
-    init(hue: Double, saturation: Double, lightness: Double) {
-        let value = lightness + saturation * min(lightness, 1 - lightness)
-        let hsbSaturation = value == 0 ? 0 : 2 * (1 - lightness / value)
-        self.init(hue: hue, saturation: hsbSaturation, brightness: value)
-    }
-}
-
-/// A connection as an arrow from node to node, drawn like the desktop's: a
-/// dashed line in its flow's color ending in a small triangle. Drawn in its
-/// own small box, so the map holds no map-sized drawing.
+/// A connection curve in a small drawing box: neutral and dashed, the dash
+/// in canvas units at the map's scale (kept visible zoomed far out).
 private struct RelationLine: View {
+    @Environment(\.palette) private var palette
     let layout: MapLayout
     let relation: Relation
     let touch: MapTouch
 
     var body: some View {
         if let line = layout.line(relation, touch: touch) {
-            let color = RelationStyle.color(relation)
-            Arrow(points: line.points) { context in
-                context.stroke(line.path, with: .color(color), style: StrokeStyle(lineWidth: 2.25, lineCap: .round, dash: [10, 8]))
-                context.fill(Self.arrowhead(at: line.end, from: line.arrival), with: .color(color))
+            let unit = max(layout.scale, 0.5)
+            MapStroke(points: line.points) { context in
+                context.stroke(line.path, with: .color(palette.textMuted), style: StrokeStyle(lineWidth: 1.5, lineCap: .butt, dash: TileMetrics.dash.map { $0 * unit }))
             }
         }
-    }
-
-    /// The desktop's 8 by 8 triangle, its tip a point past the line's end.
-    private static func arrowhead(at end: CGPoint, from start: CGPoint) -> Path {
-        let angle = atan2(end.y - start.y, end.x - start.x)
-        let along = CGPoint(x: cos(angle), y: sin(angle))
-        let across = CGPoint(x: -along.y, y: along.x)
-        let tip = CGPoint(x: end.x + along.x, y: end.y + along.y)
-        let base = CGPoint(x: tip.x - along.x * 8, y: tip.y - along.y * 8)
-        var path = Path()
-        path.move(to: tip)
-        path.addLine(to: CGPoint(x: base.x + across.x * 4, y: base.y + across.y * 4))
-        path.addLine(to: CGPoint(x: base.x - across.x * 4, y: base.y - across.y * 4))
-        path.closeSubpath()
-        return path
     }
 }
 
 /// A connection being dragged out of a card's handle.
 private struct DraftLine: View {
+    @Environment(\.palette) private var palette
     let layout: MapLayout
     let touch: MapTouch
 
@@ -1338,12 +1261,12 @@ private struct DraftLine: View {
         if let link = touch.linking, let node = layout.nodes.first(where: { $0.id == link.fromNode }) {
             let from = layout.edge(of: layout.frame(node), toward: link.point)
             let to = link.point
-            Arrow(points: [from, to]) { context in
+            MapStroke(points: [from, to]) { context in
                 var path = Path()
                 path.move(to: from)
                 path.addLine(to: to)
-                context.stroke(path, with: .color(.accentColor), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [4, 5]))
-                context.fill(Path(ellipseIn: CGRect(x: to.x - 6, y: to.y - 6, width: 12, height: 12)), with: .color(.accentColor))
+                context.stroke(path, with: .color(palette.accent), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [4, 5]))
+                context.fill(Path(ellipseIn: CGRect(x: to.x - 6, y: to.y - 6, width: 12, height: 12)), with: .color(palette.accent))
             }
         }
     }
@@ -1351,7 +1274,7 @@ private struct DraftLine: View {
 
 /// Draws in map points, in a box just around `points` (a curve's controls
 /// included).
-private struct Arrow: View {
+private struct MapStroke: View {
     let points: [CGPoint]
     let draw: (inout GraphicsContext) -> Void
 
@@ -1367,85 +1290,28 @@ private struct Arrow: View {
     }
 }
 
-/// A connection's meaning at the middle of its line, as a menu that changes
-/// the meaning (a kind, a saved label or new words of its own) or removes
-/// it. A line too short for its words gets a dot in its color.
-private struct RelationChip: View {
+/// A connection's small handle at its middle, whose menu removes it.
+private struct RelationHandle: View {
+    @Environment(\.palette) private var palette
     let layout: MapLayout
     let relation: Relation
     let touch: MapTouch
-    /// This device's saved labels.
-    let saved: [String]
-    let setKind: (String) -> Void
-    let setLabel: (String) -> Void
-    /// Asks for words of its own.
-    let custom: () -> Void
     let remove: () -> Void
 
     var body: some View {
         if let line = layout.line(relation, touch: touch) {
-            // Sized in canvas units, so it zooms with the map like the cards;
-            // the words fit or not whatever the zoom.
-            let s = layout.scale
-            let roomy = hypot(line.end.x - line.start.x, line.end.y - line.start.y) / s >= CGFloat(relation.label.count) * TileMetrics.chipText * 0.6 + TileMetrics.chipPadding.width * 4
-            // Drawn at `draw` and shrunk whole below it, as the cards are.
-            let draw = max(s, 0.5)
             Menu {
-                Section("Meaning") {
-                    ForEach(relation.options) { option in
-                        Button { setKind(option.kind) } label: {
-                            if relation.custom == nil, option.kind == relation.kind {
-                                Label(option.label, systemImage: "checkmark")
-                            } else {
-                                Text(option.label)
-                            }
-                            Text(option.description)
-                        }
-                    }
-                }
-                if !saved.isEmpty {
-                    Section("Saved") {
-                        ForEach(saved, id: \.self) { label in
-                            Button { setLabel(label) } label: {
-                                if relation.custom == label {
-                                    Label(label, systemImage: "checkmark")
-                                } else {
-                                    Text(label)
-                                }
-                            }
-                        }
-                    }
-                }
-                Section {
-                    Button("Custom…", systemImage: "pencil", action: custom)
-                    Button("Remove Connection", systemImage: "trash", role: .destructive, action: remove)
-                }
+                Button("Remove Connection", systemImage: "trash", role: .destructive, action: remove)
             } label: {
-                chip(roomy: roomy, scale: draw)
-                    .scaleEffect(s / draw)
+                Circle()
+                    .fill(palette.raised)
+                    .strokeBorder(palette.borderStrong, lineWidth: 1)
+                    .frame(width: 13, height: 13)
+                    .frame(width: 36, height: 36)
+                    .contentShape(.circle)
             }
+            .accessibilityLabel("Connection options")
             .position(line.middle)
-        }
-    }
-
-    @ViewBuilder
-    private func chip(roomy: Bool, scale: CGFloat) -> some View {
-        let color = RelationStyle.color(relation)
-        if roomy {
-            Text(relation.label)
-                .font(.system(size: TileMetrics.chipText * scale, weight: .semibold))
-                .foregroundStyle(color)
-                .padding(.horizontal, TileMetrics.chipPadding.width * scale)
-                .padding(.vertical, TileMetrics.chipPadding.height * scale)
-                .background(.regularMaterial, in: .capsule)
-                .fixedSize()
-        } else {
-            Circle()
-                .fill(color)
-                .frame(width: TileMetrics.chipDot * scale, height: TileMetrics.chipDot * scale)
-                .padding(TileMetrics.chipPadding.height * 1.5 * scale)
-                .background(.regularMaterial, in: .circle)
-                .accessibilityLabel(relation.label)
         }
     }
 }
@@ -1478,6 +1344,7 @@ struct CanvasPanelView: View {
 /// there; otherwise it opens once made, or goes to `opened`.
 struct NewPanelMenu: View {
     @Environment(CoreHost.self) private var core
+    @Environment(\.navigate) private var navigate
     let workspaceId: String
     /// The canvas spot it goes to; nil for the dock.
     let placement: Placement?
@@ -1486,7 +1353,6 @@ struct NewPanelMenu: View {
     /// Places a picked type on the canvas, in place of making it here.
     var pick: ((PanelChoice) -> Void)?
     @State private var choices: [PanelChoice] = []
-    @State private var created: PanelRoute?
 
     var body: some View {
         Menu {
@@ -1498,7 +1364,6 @@ struct NewPanelMenu: View {
         } label: {
             Label("New Panel", systemImage: "plus")
         }
-        .navigationDestination(item: $created) { PanelView(route: $0) }
         .task { choices = await core.panelChoices("panel.creatable", ["workspaceId": workspaceId]) }
     }
 
@@ -1508,7 +1373,7 @@ struct NewPanelMenu: View {
             if let opened {
                 opened(id)
             } else {
-                created = PanelRoute(workspaceId: workspaceId, panelId: id)
+                navigate(PanelRoute(workspaceId: workspaceId, panelId: id))
             }
         }
     }

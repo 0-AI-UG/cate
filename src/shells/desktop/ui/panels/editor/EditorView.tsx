@@ -6,26 +6,21 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSPrope
 import { ChevronRight, Copy, Folders, Github, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
 import { runtimeFor } from '@kernel/rpc/client'
 import { isRpcError } from '@kernel/rpc/contract'
-import { LoadingState, PanelCenteredState, getActiveTheme, subscribeTheme, useShortcutLabel } from '../../kernel/interaction'
+import { LoadingState, PanelCenteredState, Tooltip, getActiveTheme, isMacKeyboard, subscribeTheme } from '../../kernel/interaction'
 import { clientUi, errorMessage, shortcutRegistry } from '@kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { useClientState, usePanelView } from '../../client/document'
-import { getClientSetting } from '../../kernel/settings'
 import { onPanelShortcut, panelTypeOpening } from '@client/host'
 import { type PanelViewProps } from '../../client/host/views'
-import { openDroppedFiles } from '../../app'
-import { pathDisplayName, pathKey, toRelativePath } from '@workspace/files/contract'
+import { pathDisplayName, toRelativePath } from '@workspace/files/contract'
 import { recordRecentFile } from '@workspace/files/client'
 import { useFileViewsHost } from '../../workspace/files'
 // Also brings the `vcs` capability into the runtime proxy's type.
-import { boundWorktreeId } from '@workspace/repository/contract'
-import { WorktreeSelector, useRepositoryUi, useWorktrees } from '../../workspace/repository'
 import { canPreview, editorModeOf, type EditorMode, type EditorModeChoice, type EditorOp, type EditorSnapshot } from '@panels/editor/contract'
 import { useBufferText, useTextContent } from './bufferText'
 import { CodeEditor, revealLine } from './CodeEditor'
 import { ConflictBanner, type ConflictAction } from './ConflictBanner'
 import { confirmUnsaved, save, saveAs } from './editorActions'
-import { besideTree } from './besideTree'
 import { useEditorFont } from './editorSettings'
 import { MarkdownPreview } from './MarkdownPreview'
 import { MergeView } from './MergeView'
@@ -40,7 +35,6 @@ type Reveal = { line: number; column?: number | null }
 export default function EditorView({ workspaceId, panelId, record, send: sendOp, snapshot, visible, focused }: PanelViewProps<EditorSnapshot, EditorOp>) {
   const send = sendOp as (op: EditorOp) => Promise<unknown>
   const font = useEditorFont()
-  const shortcutLabel = useShortcutLabel()
   const fileViews = useFileViewsHost()
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const pendingReveal = useRef<Reveal | null>(null)
@@ -139,16 +133,13 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
       fileViews.openFiles(workspaceId, paths, 'canvas')
       return
     }
-    // A tree-only panel opens files beside itself, or shows its editor.
-    if (treeOnly && getClientSetting('filesTreeOpenFileIn') === 'beside') {
-      const doc = documentStoreFor(workspaceId)?.getSnapshot()
-      if (!doc) return
-      const [first] = paths
-      openDroppedFiles(workspaceId, paths, besideTree(doc, panelId), first && reveal ? { path: first, line: reveal.line, column: reveal.column ?? 1 } : null)
-      return
-    }
+    // A tree-only panel shows its editor.
     const [next, ...rest] = paths
-    if (rest.length) fileViews.openFiles(workspaceId, rest, 'dock')
+    // The others go where this panel's placement flow puts them; a cancel
+    // stops the rest.
+    for (const path of rest) {
+      if (!await fileViews.openFileFrom(workspaceId, path, panelId)) break
+    }
     if (!next || !snapshot) return
     let discard = false
     if (next !== filePath) {
@@ -164,16 +155,6 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
       ...(discard ? { discard: true } : {}),
     }), 'Could not switch files.')
   }, [fileViews, workspaceId, panelId, snapshot, filePath, send, title, run, treeOnly, setTreeOnly])
-
-  const worktrees = useWorktrees()
-  const workspaceRoot = useRepositoryUi().root
-  const switchWorktree = useCallback(async (worktreeId: string) => {
-    if (!snapshot) return
-    // A draft's text moves with it; a file's unsaved edits stay behind.
-    const answer = snapshot.draft ? 'discard' : await confirmUnsaved(send, workspaceId, snapshot, title)
-    if (!answer) return
-    await run(() => send({ kind: 'switchWorktree', worktreeId: boundWorktreeId(worktreeId, workspaceRoot), ...(answer === 'discard' ? { discard: true } : {}) }), 'Could not switch the worktree.')
-  }, [workspaceId, workspaceRoot, snapshot, send, title, run])
 
   const onConflict = (action: ConflictAction) => {
     const resolve = (resolution: 'reload' | 'keep' | 'merge') => send({ kind: 'resolveConflict', resolution })
@@ -223,8 +204,10 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   runClaimedRef.current = runClaimed
   useEffect(() => onPanelShortcut((ws, id, action) => ws === workspaceId && id === panelId && runClaimedRef.current(action)), [workspaceId, panelId])
 
+  // The window's keyboard hands claimed keys to the focused panel; this
+  // catches them while the editor has DOM focus without being the focused leaf.
   const onKeyDownCapture = (event: React.KeyboardEvent) => {
-    if (!runClaimed(shortcutRegistry().match(event))) return
+    if (!runClaimed(shortcutRegistry().match(event, isMacKeyboard()))) return
     event.preventDefault()
     event.stopPropagation()
   }
@@ -247,76 +230,70 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   return (
     <div className="w-full h-full flex flex-col" onKeyDownCapture={onKeyDownCapture} data-dirty={dirty || undefined}>
       {conflict && <ConflictBanner kind={conflict} showDiff={mode === 'merge'} onAction={onConflict} />}
-      <div className="relative h-10 shrink-0 border-b border-subtle" style={{ backgroundColor: 'var(--node-chrome-bg, var(--surface-1))' }}>
-        <div className="no-scrollbar h-full overflow-x-auto px-2 flex items-center gap-1 text-xs" data-worktree-room>
+      <div className="relative h-[var(--bar-h)] shrink-0 border-b border-subtle" style={{ backgroundColor: 'var(--node-chrome-bg, var(--surface-1))' }}>
+        <div className="no-scrollbar h-full overflow-x-auto px-[var(--bar-pad)] flex items-center gap-1 text-xs">
+          <Tooltip label={shownFile ?? root} action={shownFile && ui.writeClipboard ? 'copyFilePath' : undefined}>
           <button
             onClick={() => copyPath(editorVisible ? filePath : root)}
             disabled={!(editorVisible ? filePath : root) || !ui.writeClipboard}
-            className="min-w-0 flex-1 flex items-center gap-1 px-2 py-1 rounded-md text-secondary hover:bg-hover hover:text-primary disabled:opacity-40"
-            title={shownFile ?? root}
+            className="min-w-0 flex-1 flex items-center gap-1 h-[var(--ctl-h)] px-2 flex items-center rounded-[var(--node-tab-radius,6px)] text-secondary hover:bg-hover hover:text-primary disabled:opacity-40"
             aria-label="Copy path"
           >
             <span className={`${shownFile ? 'max-w-[40%]' : ''} truncate text-muted`}>{pathDisplayName(root) || 'Files'}</span>
             {shownFile && <><ChevronRight size={12} className="shrink-0 text-muted" /><span className="truncate text-primary">{draft ? title : toRelativePath(shownFile, root)}</span></>}
             {ui.writeClipboard && <Copy size={12} className="shrink-0" />}
           </button>
+          </Tooltip>
           {editorVisible && draft && <button className="shrink-0 rounded px-2 py-1 text-primary hover:bg-hover" onClick={() => void run(() => saveAs(send, workspaceId, snapshot, title), 'Could not save the file.')}>Save As…</button>}
-          {root && (
-            <div className="shrink-0 flex">
-              <WorktreeSelector
-                worktrees={worktrees}
-                value={worktrees.find((worktree) => pathKey(worktree.path) === pathKey(root))?.id}
-                onChange={switchWorktree}
-                title="Files panel worktree"
-              />
-            </div>
-          )}
-          {editorVisible && connectedDraft?.syncError &&<button className="shrink-0 text-error" title={connectedDraft.syncError} onClick={doSave}>Save failed · Retry</button>}
+          {editorVisible && connectedDraft?.syncError && <Tooltip label={connectedDraft.syncError}><button className="shrink-0 text-error" onClick={doSave}>Save failed · Retry</button></Tooltip>}
           {editorVisible && previewable && !draft && (
+            <Tooltip label={mode === 'preview' ? 'Show source' : 'Preview markdown'}>
             <button
               onClick={() => pickMode(mode === 'preview' ? 'code' : 'preview')}
-              className={`shrink-0 px-2 py-1 rounded-md text-xs font-medium transition-colors ${mode === 'preview' ? 'bg-agent/15 text-agent hover:bg-agent/25' : 'bg-surface-3 text-secondary hover:bg-surface-4 hover:text-primary'}`}
-              title={mode === 'preview' ? 'Show source' : 'Preview markdown'}
+              className={`shrink-0 h-[var(--ctl-h)] px-2 flex items-center rounded-[var(--node-tab-radius,6px)] text-xs font-medium transition-colors ${mode === 'preview' ? 'bg-agent/15 text-agent hover:bg-agent/25' : 'bg-surface-3 text-secondary hover:bg-surface-4 hover:text-primary'}`}
             >{mode === 'preview' ? 'Source' : 'Preview'}</button>
+            </Tooltip>
           )}
           {editorVisible && filePath && !draft && isHtmlFile(filePath) && panelTypeOpening('url') && (
             <button
               onClick={() => void run(() => openFileInBrowser(workspaceId, filePath, panelId), 'Could not open the file in a browser.')}
-              className="shrink-0 px-2 py-1 rounded-md text-xs font-medium transition-colors bg-surface-3 text-secondary hover:bg-surface-4 hover:text-primary"
-              title="Open in browser"
+              className="shrink-0 h-[var(--ctl-h)] px-2 flex items-center rounded-[var(--node-tab-radius,6px)] text-xs font-medium transition-colors bg-surface-3 text-secondary hover:bg-surface-4 hover:text-primary"
             >Open in browser</button>
           )}
-          {editorVisible && <button onClick={openOnGitHub} disabled={!filePath || draft} className="shrink-0 p-1.5 rounded-md text-secondary hover:bg-hover hover:text-primary disabled:opacity-40" title="Open on GitHub" aria-label="Open on GitHub"><Github size={14} /></button>}
+          {editorVisible && <Tooltip label="Open on GitHub"><button onClick={openOnGitHub} disabled={!filePath || draft} className="shrink-0 w-[var(--ctl-h)] h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] text-secondary hover:bg-hover hover:text-primary disabled:opacity-40" aria-label="Open on GitHub"><Github size={14} /></button></Tooltip>}
+          <Tooltip label={editorVisible ? 'Show only the file tree' : 'Show the editor next to the tree'}>
           <button
             onClick={() => {
               if (editorVisible) setSidebar({ ...sidebar, visible: true })
               setTreeOnly(editorVisible)
             }}
             disabled={!root}
-            className="shrink-0 p-1.5 rounded-md text-secondary hover:bg-hover hover:text-primary disabled:opacity-40"
-            title={editorVisible ? 'Show only the file tree' : 'Show the editor next to the tree'}
+            className="shrink-0 w-[var(--ctl-h)] h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] text-secondary hover:bg-hover hover:text-primary disabled:opacity-40"
             aria-label={editorVisible ? 'Show sidebar only' : 'Show editor'}
             aria-pressed={!editorVisible}
           >{editorVisible ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}</button>
+          </Tooltip>
+          <Tooltip action="toggleFileExplorer" label={sidebarVisible && sidebar.view === 'explorer' ? 'Hide files' : 'Show files'}>
           <button
             onClick={() => setSidebar({ visible: !(sidebarVisible && sidebar.view === 'explorer'), view: 'explorer' })}
             disabled={!root}
-            className={`shrink-0 p-1.5 rounded-md hover:bg-hover disabled:opacity-40 ${sidebarVisible && sidebar.view === 'explorer' ? 'text-primary bg-surface-3' : 'text-secondary'}`}
-            title={shortcutLabel('toggleFileExplorer', sidebarVisible && sidebar.view === 'explorer' ? 'Hide files' : 'Show files')}
+            className={`shrink-0 w-[var(--ctl-h)] h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] hover:bg-hover disabled:opacity-40 ${sidebarVisible && sidebar.view === 'explorer' ? 'text-primary bg-surface-3' : 'text-secondary'}`}
             aria-label="Files sidebar"
             aria-pressed={sidebarVisible && sidebar.view === 'explorer'}
           ><Folders size={15} /></button>
+          </Tooltip>
+          <Tooltip action="toggleSearch" label={sidebarVisible && sidebar.view === 'search' ? 'Hide search' : 'Search in files'}>
           <button
             onClick={() => {
               setSidebar({ visible: !(sidebarVisible && sidebar.view === 'search'), view: 'search' })
               setFocusSearch((n) => n + 1)
             }}
             disabled={!root}
-            className={`shrink-0 p-1.5 rounded-md hover:bg-hover disabled:opacity-40 ${sidebarVisible && sidebar.view === 'search' ? 'text-primary bg-surface-3' : 'text-secondary'}`}
-            title={shortcutLabel('toggleSearch', sidebarVisible && sidebar.view === 'search' ? 'Hide search' : 'Search in files')}
+            className={`shrink-0 w-[var(--ctl-h)] h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] hover:bg-hover disabled:opacity-40 ${sidebarVisible && sidebar.view === 'search' ? 'text-primary bg-surface-3' : 'text-secondary'}`}
             aria-label="Search sidebar"
             aria-pressed={sidebarVisible && sidebar.view === 'search'}
           ><Search size={15} /></button>
+          </Tooltip>
         </div>
       </div>
       <div className="flex-1 min-h-0 flex" style={{ backgroundColor: background, '--file-explorer-bg': background } as CSSProperties}>

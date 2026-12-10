@@ -7,8 +7,8 @@ import { useDocument } from '../../document'
 import { PanelTitle, usePanelTitles } from '../../host'
 import { focusedNodeId as focusedNodeIdOf } from './selection'
 import { useCanvasView, useCanvasViewStore } from './context'
-
-const accent = (pct: number) => `color-mix(in srgb, var(--focus-blue) ${pct}%, transparent)`
+import { EMPHASIS_Z } from './emphasis'
+import { accent } from '../../../kernel/interaction'
 
 let stylesInjected = false
 function injectStyles() {
@@ -29,7 +29,6 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
   const pending = useCanvasView((state) => state.pendingPanelTarget)
   const nodes = useCanvasView((state) => state.nodes)
   const focusedId = useCanvasView((state) => focusedNodeIdOf(state))
-  const zoom = useCanvasView((state) => state.zoomLevel)
   const api = useCanvasViewStore()
 
   const choices = useMemo(() => pending
@@ -101,6 +100,13 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
     if (moveRaf.current) cancelAnimationFrame(moveRaf.current)
   }, [])
 
+  // The offered existing panels are outlined by the nodes themselves.
+  const eligibleKey = [...new Set(pending?.existing.map((candidate) => candidate.nodeId) ?? [])].join('\n')
+  useEffect(() => {
+    api.getState().setNodeEmphasis('panel-target', 'eligible', eligibleKey ? eligibleKey.split('\n') : [])
+  }, [api, eligibleKey])
+  useEffect(() => () => api.getState().setNodeEmphasis('panel-target', 'eligible', []), [api])
+
   if (!pending) return null
 
   const armed = pending.freeArmed
@@ -129,7 +135,6 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
     if (point) api.getState().commitFreePlacement(point)
   }
 
-  const badgeScale = 1 / Math.max(zoom, 0.6)
   const free = armed && pending.hoveredIndex == null ? pending.freeGhost : null
   const byNode = new Map<string, typeof pending.existing>()
   for (const candidate of pending.existing) {
@@ -173,7 +178,6 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
           justifyContent: 'center',
         }}>
           <div style={{
-            transform: `scale(${badgeScale})`,
             padding: '3px 10px',
             borderRadius: 6,
             background: 'rgba(0,0,0,0.6)',
@@ -226,7 +230,6 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
             }}
           >
             <span style={{
-              transform: `scale(${badgeScale})`,
               display: 'inline-flex',
               flexDirection: 'column',
               alignItems: 'center',
@@ -261,11 +264,7 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
               top: node.origin.y,
               width: node.size.width,
               height: node.size.height,
-              border: `3px solid ${accent(100)}`,
-              borderRadius: 9,
-              background: accent(10),
-              boxShadow: `0 0 0 5px ${accent(20)}, 0 12px 32px rgba(0,0,0,0.38)`,
-              zIndex: 52000,
+              zIndex: EMPHASIS_Z + 1,
               pointerEvents: 'none',
               display: 'flex',
               alignItems: 'center',
@@ -273,7 +272,6 @@ const PanelTargetLayer: React.FC<{ canvasRef?: React.RefObject<HTMLDivElement | 
             }}
           >
             <div style={{
-              transform: `scale(${badgeScale})`,
               display: 'flex',
               flexDirection: 'column',
               gap: 5,

@@ -48,6 +48,7 @@ export function createMobileBrowsers(views: MobileViews): MobileBrowsers {
       const follower = createBrowserTabFollower(() => clientIdentity().clientId)
       followers.set(view as PanelView, follower)
       view.onSnapshot((snapshot) => {
+        if (!Array.isArray(snapshot.tabs)) return
         for (const { tabId, url } of follower.toFollow(snapshot)) view.emit({ kind: 'load', tabId, url })
       })
     },

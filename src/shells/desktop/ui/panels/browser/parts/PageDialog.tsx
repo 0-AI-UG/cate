@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { BrowserDialog } from '@services/browser/contract'
-import { Button, POPOVER_SURFACE } from '../../../kernel/interaction'
+import { BACKDROP, DIALOG_TOP, ListField, ListRow, MUTED_TEXT, ModalCard, useListNavigation } from '../../../kernel/interaction'
 
 interface PageDialogProps {
   dialog: BrowserDialog & { id: string }
@@ -12,41 +12,63 @@ interface PageDialogProps {
   onAnswer(accept: boolean, text?: string): void
 }
 
+/** A message short enough to be the dialog's title. */
+const isShort = (message: string) => message.length > 0 && message.length <= 80 && !message.includes('\n')
+
 export function PageDialog({ dialog, origin, onAnswer }: PageDialogProps): JSX.Element {
   const [text, setText] = useState(dialog.defaultPrompt ?? '')
   const input = useRef<HTMLInputElement | null>(null)
-  const ok = useRef<HTMLButtonElement | null>(null)
+  const list = useRef<HTMLDivElement | null>(null)
+  const accept = () => onAnswer(true, dialog.type === 'prompt' ? text : undefined)
+  const answers = dialog.type === 'alert' ? 1 : 2
+  /** 0: OK; 1: Cancel. Focus stays on the answers (their digits work) and
+   *  typing goes to the prompt's field, its default text selected so the
+   *  first key replaces it; Enter there picks the active answer (OK unless moved). */
+  const nav = useListNavigation({ count: answers, onPick: (index) => index === 0 ? accept() : onAnswer(false), typeInto: input })
+  const { setActive } = nav
   useEffect(() => {
     setText(dialog.defaultPrompt ?? '')
-    ;(input.current ?? ok.current)?.focus()
-  }, [dialog.id, dialog.defaultPrompt])
-  const accept = () => onAnswer(true, dialog.type === 'prompt' ? text : undefined)
+    setActive(0)
+    list.current?.focus()
+  }, [dialog.id, dialog.defaultPrompt, setActive])
+  useEffect(() => { input.current?.select() }, [dialog.id, dialog.defaultPrompt])
+  const site = origin || 'This page'
+  const short = isShort(dialog.message)
 
   return (
-    <div className="absolute inset-0 z-40 flex items-start justify-center bg-black/30 pt-16" data-browser-dialog>
+    <div className={`absolute inset-0 z-40 flex items-start justify-center ${DIALOG_TOP} ${BACKDROP}`} data-browser-dialog>
       <div
         role="alertdialog"
-        aria-label={`${origin} says`}
-        className={`flex w-96 max-w-[calc(100%-2rem)] flex-col gap-3 p-4 ${POPOVER_SURFACE}`}
+        aria-label={`${site} says`}
+        className="flex w-96 max-w-[calc(100%-2rem)] flex-col"
         onKeyDown={(event) => {
-          if (event.key === 'Escape') { event.preventDefault(); onAnswer(false) }
-          else if (event.key === 'Enter') { event.preventDefault(); accept() }
+          if (event.key === 'Escape') { event.preventDefault(); onAnswer(false); return }
+          nav.onKeyDown(event)
         }}
       >
-        <div className="text-xs text-muted">{origin || 'This page'} says</div>
-        <div className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-sm text-primary">{dialog.message}</div>
-        {dialog.type === 'prompt' && (
-          <input
-            ref={input}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            className="rounded border border-subtle bg-transparent px-2 py-1 text-sm text-primary outline-none focus:border-strong"
-          />
-        )}
-        <div className="flex justify-end gap-2">
-          {dialog.type !== 'alert' && <Button size="sm" onClick={() => onAnswer(false)}>Cancel</Button>}
-          <Button ref={ok} size="sm" variant="primary" onClick={accept}>OK</Button>
-        </div>
+        <ModalCard
+          title={short ? dialog.message : `${site} says`}
+          subtitle={short ? site : undefined}
+          wrapTitle
+          showClose={false}
+          bodyClassName="min-h-0 flex-1 overflow-auto px-1.5 pb-1.5 pt-0.5"
+          hints={[...nav.hints, { keys: ['Esc'], label: 'Cancel' }]}
+        >
+          {!short && dialog.message && <p className={`m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words px-2.5 pb-2 text-[12px] leading-[1.45] ${MUTED_TEXT}`}>{dialog.message}</p>}
+          <div ref={list} role="listbox" aria-label="Answers" tabIndex={-1} className="flex flex-col gap-px outline-none">
+            {dialog.type === 'prompt' && (
+              <ListField
+                ref={input}
+                {...nav.fieldProps}
+                aria-label="Answer"
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
+            )}
+            <ListRow label="OK" {...nav.rowProps(0)} />
+            {answers > 1 && <ListRow label="Cancel" {...nav.rowProps(1)} />}
+          </div>
+        </ModalCard>
       </div>
     </div>
   )

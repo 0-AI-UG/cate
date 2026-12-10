@@ -1,16 +1,26 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { registerPanelDefinitions } from '@client/host'
-import { canvasViewFor, resetCanvasViews } from '../../client/layout/canvas'
+import { canvasViewFor, resetCanvasViews, useCanvasUi } from '../../client/layout/canvas'
 import { canvasDocument } from '../../client/layout/canvas/testing.canvas'
 import { attachTestWorkspace, testPanelDefinitions, type TestWorkspace } from '../../../../../test/clientWorkspace'
 import { useUIStore } from '../state/uiStore'
-import { handleCanvasKey } from './canvas'
-import { keyContext } from './useShortcuts'
+import { registerCanvasActions } from './canvas'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ListDialog } from '../../kernel/interaction'
+import { handleShortcutKey, keyContext } from './useShortcuts'
 
 registerPanelDefinitions(testPanelDefinitions().map((d) => (d.type === 'terminal' ? { ...d, ownsKeyboard: true } : d)))
+Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
+// The canvas actions and raw keys, as the window registers them.
+afterAll(registerCanvasActions())
 
-const del = () => new KeyboardEvent('keydown', { key: 'Delete' })
+const press = (key: string, init: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init })
+  handleShortcutKey(event)
+  return event
+}
 
 let ws: TestWorkspace | null = null
 afterEach(() => {
@@ -38,7 +48,7 @@ describe('canvas keys', () => {
     store.getState().focusNode('a')
     store.getState().selectNodes(['b'], true)
     expect(keyContext().keyboardOwned).toBe(false)
-    expect(handleCanvasKey(del(), keyContext())).toBe(true)
+    expect(press('Delete').defaultPrevented).toBe(true)
     expect(deleteSelection).toHaveBeenCalledOnce()
   })
 
@@ -46,7 +56,64 @@ describe('canvas keys', () => {
     const { store, deleteSelection } = setup()
     store.getState().focusNode('a')
     expect(keyContext().keyboardOwned).toBe(true)
-    expect(handleCanvasKey(del(), keyContext())).toBe(false)
+    expect(press('Delete').defaultPrevented).toBe(false)
     expect(deleteSelection).not.toHaveBeenCalled()
+  })
+
+  it('Cmd+A selects every panel, but a text field keeps it', () => {
+    const { store } = setup()
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    try {
+      input.focus()
+      expect(press('a', { code: 'KeyA', metaKey: true }).defaultPrevented).toBe(false)
+      expect(store.getState().selection).toEqual([])
+      input.blur()
+      expect(press('a', { code: 'KeyA', metaKey: true }).defaultPrevented).toBe(true)
+      expect([...store.getState().selection].sort()).toEqual(['a', 'b'])
+    } finally {
+      input.remove()
+    }
+  })
+
+  it('Space toggles the hand tool on the canvas, not on a focused button', () => {
+    setup()
+    useCanvasUi.getState().setActiveTool('select')
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    try {
+      button.focus()
+      expect(press(' ', { code: 'Space' }).defaultPrevented).toBe(false)
+      expect(useCanvasUi.getState().activeTool).toBe('select')
+      button.blur()
+      expect(press(' ', { code: 'Space' }).defaultPrevented).toBe(true)
+      expect(useCanvasUi.getState().activeTool).toBe('hand')
+    } finally {
+      button.remove()
+      useCanvasUi.getState().setActiveTool('select')
+    }
+  })
+
+  it('keys go to an open dialog, not the canvas behind it: Backspace deletes nothing', () => {
+    ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const { store, deleteSelection } = setup()
+    store.getState().selectNodes(['a', 'b'])
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      act(() => root.render(<ListDialog title="Dialog" ariaLabel="Dialog" onClose={() => {}}><button type="button">Row</button></ListDialog>))
+      expect(keyContext().overlayOpen).toBe(true)
+      for (const key of ['Backspace', 'Delete', 'Enter', ' ']) {
+        expect(press(key, { code: key === ' ' ? 'Space' : key }).defaultPrevented).toBe(false)
+      }
+      expect(deleteSelection).not.toHaveBeenCalled()
+      act(() => root.unmount())
+      expect(keyContext().overlayOpen).toBe(false)
+      press('Backspace')
+      expect(deleteSelection).toHaveBeenCalledOnce()
+    } finally {
+      host.remove()
+    }
   })
 })

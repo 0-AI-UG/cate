@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClientStateStore, type ClientStateStore } from '@client/document'
+import { createClientStateStore, setClientAttentive, type ClientStateStore } from '@client/document'
 import { installMockClientUi } from '../../../../../test/clientUi'
 import { applyOp, createDocument, MAIN_WINDOW, type WorkspaceDocument } from '@workspace/document/contract'
 import { createNotificationDisplay, onNotificationFocus, runNotificationAction } from './display'
-import { createToastStore } from './toasts'
 import type { NotificationEvent } from '@workspace/notifications/contract'
 
 const reader = (read: () => { notificationsEnabled: boolean; notifyOnlyWhenUnfocused: boolean }) => ({ get: <K extends 'notificationsEnabled' | 'notifyOnlyWhenUnfocused'>(key: K) => read()[key] })
@@ -34,17 +33,18 @@ beforeEach(() => {
   })
   h.doc = doc
   h.state = createClientStateStore()
+  setClientAttentive(false)
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  setClientAttentive(true)
 })
 
 describe('notification display', () => {
   it('shows an OS notification with a focus action', () => {
     const ui = installMockClientUi()
-    const toasts = createToastStore()
-    const display = createNotificationDisplay({ settings: reader(() => on), isFocused: () => false, toasts })
+    const display = createNotificationDisplay({ settings: reader(() => on) })
     display.show('ws', event)
     vi.advanceTimersByTime(1_000)
     expect(ui.notify).toHaveBeenCalledWith({
@@ -52,35 +52,26 @@ describe('notification display', () => {
       body: 'Codex is waiting.',
       action: { type: 'focusPanel', workspaceId: 'ws', panelId: 'p1' },
     })
-    expect(toasts.getSnapshot()).toEqual([])
-  })
-
-  it('falls back to a toast when the shell installed no notify', () => {
-    installMockClientUi({ notify: undefined })
-    const toasts = createToastStore()
-    createNotificationDisplay({ settings: reader(() => on), isFocused: () => false, toasts }).show('ws', event)
-    vi.advanceTimersByTime(1_000)
-    expect(toasts.getSnapshot()).toHaveLength(1)
   })
 
   it('is gated by the settings and the client focus at the time it fires', () => {
     const ui = installMockClientUi()
     let settings = on
-    let focused = true
-    const display = createNotificationDisplay({ settings: reader(() => settings), isFocused: () => focused })
+    setClientAttentive(true)
+    const display = createNotificationDisplay({ settings: reader(() => settings) })
 
     display.show('ws', event)
     vi.advanceTimersByTime(1_000)
     expect(ui.notify).not.toHaveBeenCalled()
 
-    focused = false
+    setClientAttentive(false)
     settings = { ...on, notificationsEnabled: false }
     display.show('ws', event)
     vi.advanceTimersByTime(1_000)
     expect(ui.notify).not.toHaveBeenCalled()
 
     settings = { notificationsEnabled: true, notifyOnlyWhenUnfocused: false }
-    focused = true
+    setClientAttentive(true)
     display.show('ws', event)
     vi.advanceTimersByTime(1_000)
     expect(ui.notify).toHaveBeenCalledTimes(1)
@@ -88,7 +79,7 @@ describe('notification display', () => {
 
   it('debounces per panel: a burst shows once with the latest event, a cancel drops it', () => {
     const ui = installMockClientUi()
-    const display = createNotificationDisplay({ settings: reader(() => on), isFocused: () => false, debounceMs: 300 })
+    const display = createNotificationDisplay({ settings: reader(() => on), debounceMs: 300 })
 
     display.show('ws', event)
     vi.advanceTimersByTime(200)
@@ -106,14 +97,10 @@ describe('notification display', () => {
     expect(ui.notify).toHaveBeenCalledTimes(2)
   })
 
-  it('clicking a toast focuses its panel in client state', () => {
-    installMockClientUi({ notify: undefined })
-    const toasts = createToastStore()
+  it('clicking a notification focuses its panel in client state', () => {
     const focused = vi.fn()
     const off = onNotificationFocus(focused)
-    createNotificationDisplay({ settings: reader(() => on), isFocused: () => false, toasts }).show('ws', event)
-    vi.advanceTimersByTime(1_000)
-    toasts.getSnapshot()[0].onClick!()
+    runNotificationAction({ type: 'focusPanel', workspaceId: 'ws', panelId: 'p1' })
     expect(h.state!.getSnapshot().focusedPanelId).toBe('p1')
     expect(h.state!.getSnapshot().activeTabs).toEqual({ s1: 'p1' })
     expect(focused).toHaveBeenCalledWith('ws', 'p1')

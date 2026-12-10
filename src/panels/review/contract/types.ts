@@ -9,7 +9,7 @@ import type { PlaceTarget } from '@workspace/document/contract'
 import type { DiffPage } from '@workspace/repository/contract'
 import type { PanelCreateOptions } from '@panels/framework/contract'
 
-/** How a client shows diffs: its `reviewSettings`. */
+/** How a client shows a review panel's diffs (its panel view state). */
 export interface ReviewDisplay {
   split: boolean
   wordDiff: boolean

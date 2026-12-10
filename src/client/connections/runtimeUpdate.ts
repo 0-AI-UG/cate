@@ -52,6 +52,8 @@ export interface RuntimeUpdates {
   required(connection: WorkspaceConnection): RuntimeMismatch | null
   /** The update this client runs on `connection`, if any. */
   run(connection: WorkspaceConnection): RuntimeUpdateRun | null
+  /** The last update failure shown to the person, retained across connection states. */
+  failure(connection: WorkspaceConnection): string | null
   subscribe(listener: () => void): () => void
   /** Updates the runtime to this client's version and waits until it
    *  answers again. Resolves null once connected, else why not. */
@@ -79,6 +81,7 @@ function waitFor(connection: WorkspaceConnection, done: (kind: ConnectionState['
 export function createRuntimeUpdates(deps: RuntimeUpdatesDeps): RuntimeUpdates {
   const target = { version: deps.version, ...(deps.build ? { build: deps.build } : {}) }
   const runs = new Map<WorkspaceConnection, RuntimeUpdateRun>()
+  const failures = new Map<WorkspaceConnection, string>()
   const required = new Map<WorkspaceConnection, RuntimeMismatch>()
   const listeners = new Set<() => void>()
   const setRequired = (connection: WorkspaceConnection, mismatch: RuntimeMismatch | null): void => {
@@ -94,6 +97,13 @@ export function createRuntimeUpdates(deps: RuntimeUpdatesDeps): RuntimeUpdates {
 
   const runUpdate = async (connection: WorkspaceConnection, ifIdle: boolean): Promise<string | null> => {
     if (runs.has(connection)) return 'An update is already running.'
+    failures.delete(connection)
+    const finish = (failure: string | null): string | null => {
+      // An idle refusal can simply mean there's running work and we need to ask first.
+      if (failure && (!ifIdle || runs.get(connection)?.phase === 'restarting') && watched.has(connection)) failures.set(connection, failure)
+      setRun(connection, null)
+      return failure
+    }
     const beforeRestart = connection.state
     const beforeEpoch = connection.rpc.remote?.epoch
     const api = connection.runtime.runtime
@@ -107,37 +117,36 @@ export function createRuntimeUpdates(deps: RuntimeUpdatesDeps): RuntimeUpdates {
     try {
       await api.update({ ...target, ...(ifIdle ? { ifIdle } : {}) })
     } catch (err) {
-      setRun(connection, null)
-      return err instanceof Error && err.message ? err.message : 'The runtime did not answer.'
+      return finish(err instanceof Error && err.message ? err.message : 'The runtime did not answer.')
     } finally {
       clearInterval(poll)
     }
     setRun(connection, { phase: 'restarting' })
     if (!await waitFor(connection, () => connection.state !== beforeRestart, RESTART_TIMEOUT_MS)) {
-      setRun(connection, null)
       const pid = await api.info().then((info) => info.pid, () => null)
-      return pid
+      return finish(pid
         ? `The runtime did not restart. Stop it (process ${pid}) and open the workspace again.`
-        : 'The runtime did not restart. Stop it and open the workspace again.'
+        : 'The runtime did not restart. Stop it and open the workspace again.')
     }
     const settled = (kind: ConnectionState['kind']) => (kind === 'connected' || kind === 'incompatible')
       ? connection.rpc.remote?.epoch !== beforeEpoch
       : kind === 'refused' || kind === 'stopped' || kind === 'closed'
     const reconnected = await waitFor(connection, settled, RECONNECT_TIMEOUT_MS)
-    setRun(connection, null)
-    if (!reconnected || connection.state.kind !== 'connected') return 'The workspace did not reconnect after updating. Try connecting again.'
-    if (connection.state.runtimeVersion && compareSemver(connection.state.runtimeVersion, deps.version) < 0) return 'The runtime restarted but still does not run this version.'
-    if (connection.state.runtimeVersion === deps.version && deps.build && connection.rpc.remote?.build !== deps.build) return 'The runtime restarted but still does not run this build.'
+    if (!reconnected || connection.state.kind !== 'connected') return finish('The workspace did not reconnect after updating.')
+    if (connection.state.runtimeVersion && compareSemver(connection.state.runtimeVersion, deps.version) < 0) return finish('The runtime restarted but still does not run this version.')
+    if (connection.state.runtimeVersion === deps.version && deps.build && connection.rpc.remote?.build !== deps.build) return finish('The runtime restarted but still does not run this build.')
     setRequired(connection, null)
-    return null
+    return finish(null)
   }
 
   // The idle try, once per outdated connection.
   const tried = new Set<WorkspaceConnection>()
   const watched = new Map<WorkspaceConnection, () => void>()
   const check = (connection: WorkspaceConnection): void => {
+    if (connection.observing) return
     const mismatch = updateCandidate(connection.state, deps.version)
     if (!mismatch) {
+      if (connection.state.kind === 'connected') failures.delete(connection)
       setRequired(connection, null)
       tried.delete(connection)
       return
@@ -166,6 +175,7 @@ export function createRuntimeUpdates(deps: RuntimeUpdatesDeps): RuntimeUpdates {
       watched.delete(connection)
       tried.delete(connection)
       required.delete(connection)
+      failures.delete(connection)
     }
     for (const connection of current) {
       if (watched.has(connection)) continue
@@ -179,6 +189,7 @@ export function createRuntimeUpdates(deps: RuntimeUpdatesDeps): RuntimeUpdates {
   return {
     required: (connection) => required.get(connection) ?? null,
     run: (connection) => runs.get(connection) ?? null,
+    failure: (connection) => failures.get(connection) ?? null,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -188,6 +199,7 @@ export function createRuntimeUpdates(deps: RuntimeUpdatesDeps): RuntimeUpdates {
       stop()
       for (const off of watched.values()) off()
       watched.clear()
+      failures.clear()
       listeners.clear()
     },
   }

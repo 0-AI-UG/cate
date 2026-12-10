@@ -1,26 +1,22 @@
-// The settings window: a nav (search, scope tabs, grouped pages, scroll-spy)
-// beside a scrollable column of the tab's pages. Two tabs: Device (client
-// settings) and, while a workspace is active, Workspace (that workspace's
-// settings, for everyone in it). With no workspace only the device pages
-// exist and the tabs are hidden. A search spans both tabs.
+// The settings window: a nav (search, grouped pages, scroll-spy) beside a
+// scrollable column of pages. One list holds two sections: while a workspace
+// is active, Workspace (that workspace's settings, for everyone in it, agents
+// first), then Device (client settings), each under its own heading. With no
+// workspace only the device pages exist. A search spans both.
 //
 // The search box filters rows across every page (SettingsSearchContext from
 // kernel/interaction); empty pages collapse and the nav lists only pages with matches.
-// The nav renders into the sidebar's `overlay-sidebar-slot` and the content
-// into the shell's `settings-content-slot` when both exist, else the window
-// takes the whole screen.
+// It is a modal over the workspace: the nav on the left of the card, the
+// pages beside it.
 
-import { useDialogLayer } from '../../kernel/interaction'
+import { DropdownSelect, SearchField, Tooltip } from '../../kernel/interaction'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { createPortal } from 'react-dom'
 import {
-  ArrowLeft,
   Braces as BracketsCurly,
   FolderOpen,
   GitBranch,
   Laptop,
   LayoutDashboard,
-  Search as MagnifyingGlass,
   RotateCcw,
   Server,
   Settings2,
@@ -28,13 +24,12 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react'
-import { workspaceLocation, type WorkspaceEntry, type WorkspaceListSnapshot } from '@client/workspaces'
+import { workspaceLocation, type WorkspaceListSnapshot } from '@client/workspaces'
 import { SettingsSearchContext } from '../../kernel/interaction'
 import { clientSettingsTable } from '../../../settings'
 import { clientSettings } from '../../kernel/settings'
 import { createLogger } from '@kernel/log/contract'
-import { LeftSidebarReopen, OverlayHeader } from '../chrome/chrome'
-import { UpdateButton } from '../chrome/UpdateButton'
+import { OverlayHeader, OverlayModal } from '../chrome/chrome'
 import { useDesktopPort } from '../desktop'
 import { tryClientApp } from '../app'
 import { SETTINGS_GROUPS, SETTINGS_SCOPES, resolveSectionId, useSettingsPages, visiblePages, type SettingsGroup, type SettingsPage, type SettingsScope } from './registry'
@@ -58,11 +53,10 @@ const GROUP_ICONS: Record<SettingsGroup, LucideIcon> = {
 const NO_WORKSPACES: WorkspaceListSnapshot = { entries: [], open: [] }
 const noSubscribe = (): (() => void) => () => {}
 
-/** The workspace list's entry for `workspaceId`, to name it. */
-function useWorkspaceEntry(workspaceId: string | null): WorkspaceEntry | null {
+/** The workspace list: its entries and which of them are open. */
+function useWorkspaceSnapshot(): WorkspaceListSnapshot {
   const list = tryClientApp()?.workspaces
-  const snapshot = useSyncExternalStore(list?.subscribe ?? noSubscribe, list?.getSnapshot ?? (() => NO_WORKSPACES))
-  return snapshot.entries.find((entry) => entry.id === workspaceId) ?? null
+  return useSyncExternalStore(list?.subscribe ?? noSubscribe, list?.getSnapshot ?? (() => NO_WORKSPACES))
 }
 
 const sectionDomId = (id: string): string => `settings-section-${id.replace(/[^a-z0-9-]+/gi, '-')}`
@@ -75,11 +69,17 @@ export interface SettingsWindowProps {
   onClose: () => void
 }
 
-export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindowProps): JSX.Element {
+export function SettingsWindow({ workspaceId: activeId, section, onClose }: SettingsWindowProps): JSX.Element {
+  const snapshot = useWorkspaceSnapshot()
+  // The workspace whose settings show: the active one unless picked in the nav.
+  const [picked, setPicked] = useState<string | null>(null)
+  useEffect(() => setPicked(null), [activeId])
+  const openEntries = snapshot.entries.filter((entry) => snapshot.open.includes(entry.id))
+  const workspaceId = activeId && picked && openEntries.some((entry) => entry.id === picked) ? picked : activeId
   const allPages = useSettingsPages()
   const pages = useMemo(() => visiblePages(allPages, workspaceId), [allPages, workspaceId])
   const desktop = useDesktopPort()
-  const workspace = useWorkspaceEntry(workspaceId)
+  const workspace = snapshot.entries.find((entry) => entry.id === workspaceId) ?? null
   const scopeTitle = (scope: SettingsScope): string =>
     scope === 'client' ? 'This device' : `Workspace: ${workspace?.name ?? 'this workspace'}`
   const scopeDescription = (scope: SettingsScope): string => {
@@ -88,23 +88,15 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
     return `${where ? `${where}. ` : ''}Saved with the workspace. Applies for everyone connected to it.`
   }
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [slots, setSlots] = useState<{ sidebar: HTMLElement; content: HTMLElement } | null>(null)
   const [rawQuery, setRawQuery] = useState('')
   const [confirmingReset, setConfirmingReset] = useState(false)
   const [activeIds, setActiveIds] = useState<Set<string>>(() => new Set())
   const [visible, setVisible] = useState<Set<string>>(() => new Set(pages.map((p) => p.id)))
   const query = rawQuery.trim().toLowerCase()
   const searching = query !== ''
-  const [tab, setTab] = useState<SettingsScope>('client')
-  const scope: SettingsScope = workspaceId ? tab : 'client'
-  const shownScopes = searching ? SETTINGS_SCOPES : [scope]
-  const shownPages = useMemo(() => pages.filter((p) => searching || p.scope === scope), [pages, searching, scope])
-
-  useLayoutEffect(() => {
-    const sidebar = document.getElementById('overlay-sidebar-slot')
-    const content = document.getElementById('settings-content-slot')
-    if (sidebar && content) setSlots({ sidebar, content })
-  }, [])
+  // Both scopes share one list, each under its own heading.
+  const shownScopes = SETTINGS_SCOPES
+  const shownPages = pages
 
   // Scroll to the requested page on open.
   useEffect(() => {
@@ -112,14 +104,13 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
     setConfirmingReset(false)
     const target = resolveSectionId(section, pages)
     if (!target) return
-    setTab(pages.find((p) => p.id === target)?.scope ?? 'client')
     setActiveIds(new Set([target]))
     requestAnimationFrame(() => {
       scrollRef.current?.querySelector(`#${sectionDomId(target)}`)?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
     })
     // Only when the request changes, not on every page registration.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [section, slots])
+  }, [section])
 
   // Which pages still have visible rows for the query.
   useLayoutEffect(() => {
@@ -131,7 +122,7 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
       else if (root.querySelector(`#${sectionDomId(page.id)} [data-srow]`)) next.add(page.id)
     }
     setVisible(next)
-  }, [query, shownPages, slots])
+  }, [query, shownPages])
 
   // Scroll-spy: every page overlapping the viewport is active.
   useEffect(() => {
@@ -154,15 +145,8 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
     onScroll()
     root.addEventListener('scroll', onScroll, { passive: true })
     return () => root.removeEventListener('scroll', onScroll)
-  }, [visible, shownPages, slots])
+  }, [visible, shownPages])
 
-  // Escape clears the search first, then closes.
-  const dialogOrder = useDialogLayer((event) => {
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    if (rawQuery) setRawQuery('')
-    else onClose()
-  })
 
   const openSettingsFile = async (): Promise<void> => {
     try {
@@ -183,13 +167,8 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
   }
 
   const jumpTo = (id: string): void => {
-    scrollRef.current?.querySelector(`#${sectionDomId(id)}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    scrollRef.current?.querySelector(`#${sectionDomId(id)}`)?.scrollIntoView?.({ block: 'start', behavior: 'auto' })
     setActiveIds(new Set([id]))
-  }
-
-  const selectTab = (next: SettingsScope): void => {
-    setTab(next)
-    scrollRef.current?.scrollTo?.({ top: 0 })
   }
 
   const navPages = shownPages.filter((p) => !searching || visible.has(p.id))
@@ -212,58 +191,35 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
 
   const navigation = (
     <div className="min-h-0 flex-1 flex flex-col text-primary">
-      <div className="px-3 pb-2">
-        <div className="relative">
-          <MagnifyingGlass size={14} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-          <input
-            type="search"
-            aria-label="Search settings"
-            value={rawQuery}
-            onChange={(e) => setRawQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && rawQuery) {
-                e.stopPropagation()
-                setRawQuery('')
-              }
-            }}
-            placeholder="Search settings…"
-            className="w-full h-7 pl-7 pr-2 rounded-md bg-surface-2 text-xs text-primary placeholder:text-muted outline-none focus-visible:ring-1 focus-visible:ring-focus-blue"
-          />
-        </div>
+      <div className="shrink-0 px-2 pt-1 pb-1">
+        <SearchField aria-label="Search settings" value={rawQuery} onValueChange={setRawQuery} placeholder="Search settings…"
+          containerClassName="!h-7 !px-1 !border-transparent !bg-transparent hover:!bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)] focus-within:!bg-[color-mix(in_srgb,var(--text-primary)_7%,transparent)]" />
       </div>
-      {workspaceId && !searching && (
-        <div role="tablist" aria-label="Settings scope" className="mx-3 mb-3 grid grid-cols-2 gap-0.5 rounded-lg bg-surface-2 p-0.5">
-          {SETTINGS_SCOPES.map((option) => {
-            const Icon = SCOPE_ICONS[option]
-            const selected = option === scope
-            return (
-              <button
-                type="button"
-                role="tab"
-                key={option}
-                aria-selected={selected}
-                title={scopeDescription(option)}
-                onClick={() => selectTab(option)}
-                className={`h-7 flex items-center justify-center gap-1.5 rounded-md text-xs transition-colors ${
-                  selected ? 'bg-surface-4 text-primary shadow-sm' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                <Icon size={13} />
-                {option === 'client' ? 'Device' : 'Workspace'}
-              </button>
-            )
-          })}
-        </div>
-      )}
       <nav className="flex-1 overflow-y-auto px-2 pb-3">
         {shownScopes.map((shown) => {
           const scoped = navPages.filter((p) => p.scope === shown)
           if (scoped.length === 0) return null
+          const ScopeIcon = SCOPE_ICONS[shown]
           return (
-            <div key={shown}>
-              {searching && workspaceId && (
-                <div className="px-2 pt-1 pb-2 text-[13px] font-medium text-primary truncate">{scopeTitle(shown)}</div>
-              )}
+            <div key={shown} className="[&:not(:first-child)]:mt-5">
+              {workspaceId && (shown === 'workspace' && openEntries.length > 1 ? (
+                <DropdownSelect
+                  quiet
+                  matchTriggerWidth
+                  label="Workspace"
+                  tooltip={scopeDescription(shown)}
+                  value={workspaceId}
+                  onChange={setPicked}
+                  options={openEntries.map((entry) => ({ value: entry.id, label: entry.name }))}
+                  icon={<ScopeIcon size={13} className="shrink-0" />}
+                  className="mb-1 flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] text-secondary hover:bg-hover hover:text-primary"
+                />
+              ) : (
+                <div title={scopeDescription(shown)} className="flex h-7 items-center gap-2 px-2 mb-1 text-[13px] text-muted">
+                  <ScopeIcon size={13} className="shrink-0" />
+                  <span className="truncate">{shown === 'client' ? 'Device' : workspace?.name ?? 'Workspace'}</span>
+                </div>
+              ))}
               {SETTINGS_GROUPS.map((group) => {
                 const children = scoped.filter((p) => p.group === group.id)
                 if (children.length === 0) return null
@@ -276,8 +232,8 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
                       type="button"
                       onClick={() => jumpTo(children[0].id)}
                       aria-current={groupActive ? 'true' : undefined}
-                      className={`w-full h-[30px] px-2 flex items-center gap-2 rounded-md text-[13px] font-medium transition-colors ${
-                        groupActive ? 'bg-surface-3 text-primary' : 'text-secondary hover:bg-hover hover:text-primary'
+                      className={`w-full h-[30px] px-2 flex items-center gap-2 rounded-md text-[13px] font-medium ${
+                        groupActive ? 'bg-row-selected text-primary' : 'text-secondary hover:bg-hover hover:text-primary'
                       }`}
                     >
                       <GroupIcon size={15} />
@@ -291,7 +247,7 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
                             key={page.id}
                             onClick={() => jumpTo(page.id)}
                             aria-current={activeIds.has(page.id) ? 'page' : undefined}
-                            className={`text-left px-2 py-1 rounded-md text-xs transition-colors ${
+                            className={`text-left px-2 py-1 rounded-md text-xs ${
                               activeIds.has(page.id) ? 'text-primary' : 'text-muted hover:text-secondary'
                             }`}
                           >
@@ -308,46 +264,37 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
         })}
         {navPages.length === 0 && <span className="block px-3 py-2 text-xs text-muted">No matches</span>}
       </nav>
-      <div className="shrink-0 flex items-center gap-1 p-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex-1 h-8 px-2 flex items-center gap-2 rounded-md text-[13px] text-secondary hover:bg-hover hover:text-primary transition-colors"
-        >
-          <ArrowLeft size={16} />
-          Back
-        </button>
-        <UpdateButton />
-      </div>
     </div>
   )
 
   const content = (
-    <main className="relative h-full min-w-0 flex-1 flex flex-col bg-canvas-bg text-primary pointer-events-auto">
-      <LeftSidebarReopen />
+    <main className="relative h-full min-w-0 flex-1 flex flex-col text-primary">
       <OverlayHeader title="Settings">
-        {desktop && scope === 'client' && (
-          <button
-            onClick={() => void openSettingsFile()}
-            title="Open this device's settings.json"
-            className="flex items-center gap-1.5 px-2 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs"
-          >
-            <BracketsCurly size={14} />
-            Open settings.json
-          </button>
+        {desktop && (
+          <Tooltip label="Open this device's settings.json">
+            <button
+              onClick={() => void openSettingsFile()}
+              className="flex items-center gap-1.5 px-2 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs"
+            >
+              <BracketsCurly size={14} />
+              Open settings.json
+            </button>
+          </Tooltip>
         )}
-        <button
-          type="button"
-          onClick={restoreDefaults}
-          title="Restore this device's settings to their defaults (workspace settings stay)"
-          className="flex items-center gap-1.5 px-2 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs"
-        >
-          <RotateCcw size={14} />
-          {confirmingReset ? 'Confirm restore' : 'Restore defaults'}
-        </button>
+        <Tooltip label="Restore this device's settings to their defaults (workspace settings stay)">
+          <button
+            type="button"
+            onClick={restoreDefaults}
+            aria-label={confirmingReset ? 'Confirm restore' : 'Restore defaults'}
+            className={`flex items-center justify-center gap-1.5 h-7 rounded-md text-secondary hover:bg-hover hover:text-primary text-xs ${confirmingReset ? 'px-2' : 'w-7'}`}
+          >
+            <RotateCcw size={14} />
+            {confirmingReset && 'Confirm restore'}
+          </button>
+        </Tooltip>
       </OverlayHeader>
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-6 py-5">
-        <div className="w-full max-w-[860px] mx-auto flex flex-col gap-12 pb-12">
+        <div className="w-full max-w-[860px] mx-auto flex flex-col gap-16 pb-12">
           {shownScopes.map((shown) => {
             const scoped = shownPages.filter((p) => p.scope === shown)
             if (scoped.length === 0) return null
@@ -370,12 +317,13 @@ export function SettingsWindow({ workspaceId, section, onClose }: SettingsWindow
     </main>
   )
 
-  if (slots) return <>{createPortal(navigation, slots.sidebar)}{createPortal(content, slots.content)}</>
-  return createPortal(
-    <div className="fixed inset-0 flex bg-surface-1 text-primary" style={{ zIndex: dialogOrder }}>
-      <aside className="w-[220px] shrink-0 flex flex-col pt-3">{navigation}</aside>
-      {content}
-    </div>,
-    document.body,
+  return (
+    // Escape clears the search first, then closes.
+    <OverlayModal onClose={onClose} label="Settings" onEscape={() => (rawQuery ? setRawQuery('') : onClose())}>
+      <div className="flex min-h-0 flex-1 flex-row">
+        <aside className="flex w-[220px] shrink-0 flex-col border-r border-subtle bg-surface-0/40 pt-3">{navigation}</aside>
+        {content}
+      </div>
+    </OverlayModal>
   )
 }

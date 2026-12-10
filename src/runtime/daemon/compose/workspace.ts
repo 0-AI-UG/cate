@@ -170,6 +170,8 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   // Sessions and panel types come later; both are looked up when needed.
   let sessionOf: (panelId: string) => unknown = () => undefined
   let relationRole: RelationRoleOf = () => undefined
+  let placeholderType: (type: string) => boolean = () => false
+  let hostsAgent: (type: string) => boolean = () => false
   const connectedEditors = createConnectedEditors({
     document: { get: () => document.get(), subscribe: (listener) => document.subscribe(() => listener()) },
     enabled: () => settings.get('panelRelationsEnabled'),
@@ -179,8 +181,8 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     editor: (panelId) => sharedEditor(sessionOf(panelId)),
     relationRole: (type) => relationRole(type),
   })
-  // Relations only between panels taking part in them, and never in a cycle.
-  document.guardChanges((change, doc) => relationChangeProblem(change, doc, relationRole))
+  // Placeholders can receive a connection before becoming the picked panel type.
+  document.guardChanges((change, doc) => relationChangeProblem(change, doc, relationRole, placeholderType))
 
   // ---- The `cate` API ---------------------------------------------------------
 
@@ -270,7 +272,6 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     settings: {
       agentHookInjection: () => settings.get('agentHookInjection'),
       panelRelationsEnabled: () => settings.get('panelRelationsEnabled'),
-      usagePriceOverrides: () => settings.get('usagePriceOverrides'),
     },
     env: baseEnv,
     onAgentSettingsChange: (listener) => settings.subscribe((_values, patch) => {
@@ -286,6 +287,7 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     notify: (event) => notifications.publish(event),
     flushConnected: (panelId) => connectedEditors.flush(panelId),
     relationRole: (type) => relationRole(type),
+    hostsAgent: (type) => hostsAgent(type),
     log: log.child('agents'),
     terminal,
     start: {
@@ -302,10 +304,24 @@ export function composeWorkspace(deps: WorkspaceDeps) {
     },
   })
 
-  offs.push(deps.busy.contribute('agents', () => agentsRuntime.busy().length > 0))
+  const panelTitle = (panelId: string | null | undefined) => (panelId ? document.get().panels[panelId]?.title : undefined) || undefined
+  offs.push(deps.busy.contribute(
+    'agents',
+    () => agentsRuntime.busy().length > 0,
+    () => agentsRuntime.busy().map((panelId) => ({ kind: 'agents' as const, panelId, label: panelTitle(panelId) ?? 'Agent' })),
+  ))
   // A program in a terminal, unless it is an agent: the agent counts while
   // it runs a turn, not while it waits at its prompt.
-  offs.push(deps.busy.contribute('commands', () => terminal.busy(new Set(agentsRuntime.hosting()))))
+  offs.push(deps.busy.contribute(
+    'commands',
+    () => terminal.busy(new Set(agentsRuntime.hosting())),
+    () => {
+      const hosting = new Set(agentsRuntime.hosting())
+      return terminal.list().flatMap((t) => t.alive && t.activity.type === 'running' && !(t.panelId && hosting.has(t.panelId))
+        ? [{ kind: 'commands' as const, ...(t.panelId ? { panelId: t.panelId } : {}), label: t.activity.processName }]
+        : [])
+    },
+  ))
 
   offs.push(registerKernelApi(router))
   offs.push(router.registerService(agentApi, agentsRuntime.apiHandlers()))
@@ -326,6 +342,8 @@ export function composeWorkspace(deps: WorkspaceDeps) {
   const modules = (deps.panels ?? PANEL_RUNTIMES).map((panel) => panel(services))
   const registry = createPanelRegistry(modules.map(({ definition, session }) => ({ definition, session })))
   relationRole = (type) => registry.get(type)?.definition.relation
+  placeholderType = (type) => registry.get(type)?.definition.placeholder === true
+  hostsAgent = (type) => registry.get(type)?.definition.hostsAgent === true
   const broker = createSurfaceBroker({ presence })
   host = createSessionHost({
     document,

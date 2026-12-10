@@ -1,11 +1,12 @@
-// The desktop shell's local and loopback TCP dials (12.3). The network side
-// is the portable dialer's, tested in runtime/transports.
+// The transport process's local, machine and loopback TCP dials (12.3). The
+// network side is the portable dialer's, tested in runtime/transports.
 
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it, vi } from 'vitest'
 import type { ByteDuplex } from '@kernel/rpc/contract'
-import type { LocalRuntime } from '@runtime/daemon/desktop'
+import type { Machine } from '@runtime/daemon/contract'
+import { NotInstalledError } from '@runtime/daemon/desktop'
 import { createShellTransportHost, dialLoopbackTcp, type ShellTransportDeps } from './transports'
 
 describe('shell transports: loopback TCP', () => {
@@ -25,40 +26,27 @@ describe('shell transports: loopback TCP', () => {
   })
 })
 
-describe('shell transports: local runtimes', () => {
-  it('starts a root once at a time: a second dial waits, then connects', async () => {
-    const events: string[] = []
-    let finishFirst!: () => void
-    let starts = 0
-    const startLocal = (root: string): Promise<LocalRuntime> => {
-      const n = starts++
-      events.push(`start ${n}`)
-      const local = { runtimeId: 'r', root, endpoint: '/s', duplex: { close: () => events.push(`close ${n}`) } as unknown as ByteDuplex, started: n === 0 }
-      if (n > 0) return Promise.resolve(local)
-      return new Promise((resolve) => { finishFirst = () => { events.push('started 0'); resolve(local) } })
-    }
-    const host = createShellTransportHost({ startLocal } as unknown as ShellTransportDeps)
+describe('shell transports: local and machine dials', () => {
+  const duplex = { close: vi.fn() } as unknown as ByteDuplex
 
-    host.prestartLocal('/w')
-    const dial = host.dialLocal('/w')
-    await new Promise((r) => setTimeout(r, 10))
-    expect(events).toEqual(['start 0'])
-    finishFirst()
-    await dial
-    expect(events).toEqual(['start 0', 'started 0', 'start 1', 'close 0'])
+  it('dials the socket main started', async () => {
+    const startLocal = vi.fn(async () => '/data/r/runtime.sock')
+    const dialSocket = vi.fn(async () => duplex)
+    const host = createShellTransportHost({ startLocal, dialSocket } as unknown as ShellTransportDeps)
+    await expect(host.dial({ kind: 'local', root: '/w', attachOnly: false })).resolves.toBe(duplex)
+    expect(startLocal).toHaveBeenCalledWith('/w')
+    expect(dialSocket).toHaveBeenCalledWith('/data/r/runtime.sock')
   })
 
-  it('a failed start fails the dials waiting on it; none of them starts again', async () => {
-    let fail!: (error: Error) => void
-    const startLocal = vi.fn((): Promise<LocalRuntime> => (startLocal.mock.calls.length > 1
-      ? Promise.reject(new Error('started again'))
-      : new Promise((_resolve, reject) => { fail = reject })))
-    const host = createShellTransportHost({ startLocal } as unknown as ShellTransportDeps)
-    const dials = [host.dialLocal('/w'), host.dialLocal('/w'), host.dialLocal('/w')]
-    await new Promise((r) => setTimeout(r, 10))
-    fail(new Error('no node'))
-    const results = await Promise.allSettled(dials)
-    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected', 'rejected'])
-    expect(startLocal).toHaveBeenCalledTimes(1)
+  it('asks main to install on a machine that has no runtime, then dials again', async () => {
+    const machine: Machine = { kind: 'wsl', distro: 'Ubuntu' }
+    const dialBridge = vi.fn()
+      .mockRejectedValueOnce(new NotInstalledError(machine))
+      .mockResolvedValueOnce(duplex)
+    const ensureMachineRuntime = vi.fn(async () => {})
+    const host = createShellTransportHost({ build: 'b1', dialBridge, ensureMachineRuntime } as unknown as ShellTransportDeps)
+    await expect(host.dial({ kind: 'machine', machine, root: '/w' })).resolves.toBe(duplex)
+    expect(ensureMachineRuntime).toHaveBeenCalledWith(machine)
+    expect(dialBridge).toHaveBeenCalledTimes(2)
   })
 })

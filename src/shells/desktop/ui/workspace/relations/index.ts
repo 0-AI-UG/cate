@@ -1,13 +1,13 @@
-// workspace/relations ui: the relation handle, meaning selector and context
-// toggle. Relation drawing is in ui/client/layout/canvas.
+// workspace/relations ui: the relation handle, the connected panels state an execution panel's view shows, and prompt references. Relation drawing is in ui/client/layout/canvas.
 
 export { PanelRelationHandle } from './PanelRelationHandle'
 export { PanelRelationSelector } from './PanelRelationSelector'
-export { PanelRelationContextToggle } from './PanelRelationContextToggle'
-export { connectPanelToExisting } from './connectPanel'
+export { usePanelConnections, type PanelConnectionsState } from './usePanelConnections'
+export { connectMenuItems, connectPanelToExisting, runConnectMenuItem } from './connectPanel'
+export { canConnectFrom, canConnectTo, connectTargets, useCanConnectFrom } from './rules'
 export {
+  addPlaceholderRelation,
   addRelation,
-  updateRelationMeaning,
   moveRelation,
   removeRelation,
   setRelationContextMode,
@@ -17,12 +17,10 @@ export {
   installRelationUiPort,
   relationUiPort,
   type RelationUiPort,
-  type RelationMenuItem,
   type RelationContextTransport,
 } from './port'
 export {
   installRelationUiHost,
-  relatable,
   relationRoleOf,
   relationUiHost,
   RelationCanvasProvider,
@@ -32,5 +30,4 @@ export {
   type RelationDocument,
   type RelationPanelKind,
   type RelationCanvas,
-  type RelationCanvasValue,
 } from './host'

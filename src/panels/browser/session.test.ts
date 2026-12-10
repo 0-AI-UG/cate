@@ -68,7 +68,7 @@ function world(surface?: Surface): World {
   const document = createDocumentService({ file: path.join(dir, 'document.json'), debounceMs: 60_000 })
   const visits: Array<[string, string]> = []
   const downloads = new Map<string, (entries: BrowserDownloadEntry[]) => void>()
-  const settings: Record<string, unknown> = { browserSearchEngine: 'google', browserNewTabBehavior: 'startPage', browserHomepage: '' }
+  const settings: Record<string, unknown> = { browserSearchEngine: 'google' }
   const saved: BrowserCredentialSuggestion[] = []
   const stored: BrowserCredentialSaveInput[] = []
   const savedFor = (url: string) => saved.filter((entry) => { try { return new URL(url).origin === entry.origin } catch { return false } })

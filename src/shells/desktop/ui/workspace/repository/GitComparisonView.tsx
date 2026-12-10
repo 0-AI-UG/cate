@@ -5,7 +5,7 @@ import { pathDisplayName } from '@workspace/files/contract'
 import type { ReviewRequest } from '@workspace/repository/client'
 import type { GitChangedFile, GitComparisonResult, GitFileDiff, GitFileContent } from '@workspace/repository/contract'
 import { useRuntime } from '../../kernel/rpc'
-import { Button, IconButton, LoadingState } from '../../kernel/interaction'
+import { Button, IconButton, LoadingState, MenuButton, Tooltip, buttonClassName, type MenuEntry } from '../../kernel/interaction'
 import { useFileViewsHost } from '../files'
 import { useGitStatus } from './gitStatus'
 import { repositoryReadCacheFor } from './readCache'
@@ -28,7 +28,6 @@ export function GitComparisonView({ workspaceId, request, onBack, onOpenFile }: 
   const [revision, setRevision] = useState(0)
   const [expanded, setExpanded] = useState(() => new Set(request.focusedFile ? [request.focusedFile] : []))
   const [busy, setBusy] = useState(false)
-  const [optionsOpen, setOptionsOpen] = useState(false)
   const [split, setSplit] = useState(false)
   const [wordDiff, setWordDiff] = useState(true)
   const [wrap, setWrap] = useState(false)
@@ -65,33 +64,28 @@ export function GitComparisonView({ workspaceId, request, onBack, onOpenFile }: 
   }
   const working = request.spec.kind === 'uncommitted' || request.spec.kind === 'unstaged'
   const toggle = (path: string) => setExpanded((previous) => { const next = new Set(previous); if (next.has(path)) next.delete(path); else next.add(path); return next })
-  const openDisplayMenu = async () => {
-    if (optionsOpen) return
-    const options = [
-      ['split', 'Split diff', split, setSplit],
-      ['word', 'Word differences', wordDiff, setWordDiff],
-      ['wrap', 'Wrap lines', wrap, setWrap],
-      ['whitespace', 'Ignore whitespace', ignoreWhitespace, setIgnoreWhitespace],
-      ['context', 'Full file context', fullFile, setFullFile],
-    ] as const
-    setOptionsOpen(true)
+  const displayOptions = [
+    ['split', 'Side-by-side diff', split, setSplit],
+    ['word', 'Word differences', wordDiff, setWordDiff],
+    ['wrap', 'Wrap lines', wrap, setWrap],
+    ['whitespace', 'Ignore whitespace', ignoreWhitespace, setIgnoreWhitespace],
+    ['context', 'Full file context', fullFile, setFullFile],
+  ] as const
+  const canCopyApply = !!clientUi().writeClipboard
+  const displayEntries: MenuEntry[] = [
+    ...displayOptions.map(([id, label, checked]) => ({ id, label, checked })),
+    ...(canCopyApply ? [{ type: 'separator' as const }, { id: 'copy', label: 'Copy apply command', enabled: !!result?.files.length && !busy && !loading }] : []),
+  ]
+  const pickDisplay = async (choice: string) => {
+    const option = displayOptions.find(([id]) => id === choice)
+    if (option) option[3](!option[2])
+    if (choice !== 'copy' || !runtime) return
+    setBusy(true)
     try {
-      const choice = await clientUi().showContextMenu([
-        ...options.map(([id, label, checked]) => ({ id, label, type: 'checkbox' as const, checked })),
-        { type: 'separator' },
-        { id: 'copy', label: 'Copy apply command', enabled: !!result?.files.length && !busy && !loading },
-      ])
-      const option = options.find(([id]) => id === choice)
-      if (option) option[3](!option[2])
-      if (choice === 'copy' && runtime) {
-        setBusy(true)
-        try {
-          const command = await runtime.vcs.applyCommand({ cwd: request.repoPath, spec: JSON.parse(specKey) })
-          await clientUi().writeClipboard?.(command)
-        } catch (cause) { setError(errorMessage(cause, 'Could not copy comparison')) }
-        finally { setBusy(false) }
-      }
-    } finally { setOptionsOpen(false) }
+      const command = await runtime.vcs.applyCommand({ cwd: request.repoPath, spec: JSON.parse(specKey) })
+      await clientUi().writeClipboard?.(command)
+    } catch (cause) { setError(errorMessage(cause, 'Could not copy comparison')) }
+    finally { setBusy(false) }
   }
   return <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-subtle text-xs">
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-subtle bg-surface-1 px-4 py-3 text-[13px]">
@@ -99,7 +93,7 @@ export function GitComparisonView({ workspaceId, request, onBack, onOpenFile }: 
       <span className="min-w-0 flex-1 truncate font-semibold">{request.title ?? (request.spec.kind === 'branch' ? `${request.spec.base} → ${request.spec.target}` : request.spec.kind === 'commit' ? `Commit ${request.spec.commit.slice(0, 8)}` : request.spec.kind === 'staged' ? 'Staged changes' : request.spec.kind === 'unstaged' ? 'Working changes' : 'Changes')}</span>
       {result && <><span className="min-w-6 rounded-full bg-surface-3 px-2 py-0.5 text-center text-[11px] font-medium text-secondary tabular-nums">{result.files.length}</span><span className="flex shrink-0 items-center gap-2 text-xs tabular-nums"><span className="text-diff-add">+{result.additions}</span><span className="text-diff-del">−{result.deletions}</span></span></>}
       <IconButton label="Collapse all" disabled={!expanded.size} onClick={() => setExpanded(new Set())}><ChevronsDownUp size={14} /></IconButton>
-      <Button variant="ghost" size="sm" aria-haspopup="menu" aria-expanded={optionsOpen} onClick={() => void openDisplayMenu()}><Settings2 size={14} />Display</Button>
+      <MenuButton label="Display" entries={displayEntries} onPick={(id) => void pickDisplay(id)} className={buttonClassName('ghost', 'sm')} openClassName="bg-hover text-primary"><Settings2 size={14} />Display</MenuButton>
       <IconButton label="Refresh changes" loading={loading} onClick={() => setRevision((value) => value + 1)}><RefreshCw size={14} /></IconButton>
     </div>
     {error && <p role="alert" className="shrink-0 p-3 text-error">{error}</p>}
@@ -113,12 +107,12 @@ export function GitComparisonView({ workspaceId, request, onBack, onOpenFile }: 
           {file.staged && <span className="rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-secondary">{file.working ? 'Partly staged' : 'Staged'}</span>}
           {file.untracked && <span className="text-[10px] text-muted">New</span>}
           <span className="text-diff-add">+{file.additions ?? '–'}</span><span className="text-diff-del">−{file.deletions ?? '–'}</span>
-          <Button variant="ghost" size="sm" aria-label={`Open ${file.path}`} title="Open working file" disabled={file.status === 'deleted'} onClick={() => { filesHost.openFiles(workspaceId, [absolutePath(request.repoPath, file.path)], 'dock'); onOpenFile?.() }}><FileSearch size={14} /></Button>
+          <Tooltip label="Open working file"><Button variant="ghost" size="sm" aria-label={`Open ${file.path}`} disabled={file.status === 'deleted'} onClick={() => { onOpenFile?.(); void filesHost.openFileFrom(workspaceId, absolutePath(request.repoPath, file.path)) }}><FileSearch size={14} /></Button></Tooltip>
           {working && file.working && <>
-            <Button variant="ghost" size="sm" aria-label={`Stage ${file.path}`} title="Stage file" disabled={busy || loading} onClick={() => void mutate(file, 'stage')}><Plus size={14} /></Button>
-            <Button variant="ghost" size="sm" aria-label={`Discard ${file.path}`} title="Discard working changes" disabled={busy || loading} onClick={() => void mutate(file, 'discard')}><Trash size={14} /></Button>
+            <Tooltip label="Stage file"><Button variant="ghost" size="sm" aria-label={`Stage ${file.path}`} disabled={busy || loading} onClick={() => void mutate(file, 'stage')}><Plus size={14} /></Button></Tooltip>
+            <Tooltip label="Discard working changes"><Button variant="ghost" size="sm" aria-label={`Discard ${file.path}`} disabled={busy || loading} onClick={() => void mutate(file, 'discard')}><Trash size={14} /></Button></Tooltip>
           </>}
-          {file.staged && <Button variant="ghost" size="sm" aria-label={`Unstage ${file.path}`} title="Unstage file" disabled={busy || loading} onClick={() => void mutate(file, 'unstage')}><Minus size={14} /></Button>}
+          {file.staged && <Tooltip label="Unstage file"><Button variant="ghost" size="sm" aria-label={`Unstage ${file.path}`} disabled={busy || loading} onClick={() => void mutate(file, 'unstage')}><Minus size={14} /></Button></Tooltip>}
         </div>
         {expanded.has(file.path) && (working && file.staged && file.working ? ['staged', 'unstaged'] as const : [null]).map((part, index) => <div key={part ?? 'all'}>
           {part && <div className="border-y border-subtle bg-surface-2 px-3 py-1.5 text-[11px] text-secondary">{part === 'staged' ? 'Staged changes' : 'Working changes'}</div>}

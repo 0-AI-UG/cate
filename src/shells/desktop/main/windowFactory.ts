@@ -8,6 +8,7 @@ import path from 'node:path'
 import { BrowserWindow, dialog, nativeImage, nativeTheme } from 'electron'
 import { createLogger } from '@kernel/log/contract'
 import { DESKTOP_CHANNELS as C, type Bounds, type DetachedWindowRef, type WindowState } from '../contract'
+import { APP_INDEX_URL } from './appProtocol'
 import { installCrashRecovery } from './crashRecovery'
 import type { DeviceFiles } from './deviceFiles'
 import { featureFlags, IS_E2E, revealWindow } from './env'
@@ -15,7 +16,7 @@ import type { WindowRegistry } from './windowRegistry'
 
 const log = createLogger('windows')
 
-const DEFAULT_BACKGROUND = '#1f1e1c'
+const DEFAULT_BACKGROUND = '#141414'
 const BOUNDS_DEBOUNCE_MS = 300
 /** Detached window bounds kept in `boot.json`, most recently moved first out. */
 const MAX_DETACHED_GEOMETRY = 50
@@ -27,9 +28,8 @@ export interface WindowFactoryOptions {
   registry: WindowRegistry<BrowserWindow>
   device: DeviceFiles
   preload: string
-  /** Dev server URL, else the built renderer's index.html. */
+  /** Dev server URL, else the built renderer on the app scheme. */
   rendererUrl?: string
-  rendererFile: string
   icon: string
   /** True once a quit has passed its gates; windows then close for real. */
   quitCommitted(): boolean
@@ -96,6 +96,8 @@ export function createWindowFactory(options: WindowFactoryOptions): WindowFactor
         sandbox: !featureFlags.disableRendererSandbox(),
         webSecurity: true,
         webviewTag: true,
+        // Cache compiled code on first run, not only for hot scripts (as VS Code).
+        v8CacheOptions: 'bypassHeatCheck',
         // Hidden page drivers must keep answering while the window is in the background.
         backgroundThrottling: false,
         ...(IS_E2E ? { paintWhenInitiallyHidden: true } : {}),
@@ -185,8 +187,7 @@ export function createWindowFactory(options: WindowFactoryOptions): WindowFactor
     }
     if (kind === 'main') query.set('bg', background)
     if (fakePlatform) query.set('platform', platform)
-    if (options.rendererUrl) void win.loadURL(`${options.rendererUrl}?${query}`)
-    else void win.loadFile(options.rendererFile, { search: query.toString() })
+    void win.loadURL(`${options.rendererUrl ?? APP_INDEX_URL}?${query}`)
     return win
   }
 
@@ -210,10 +211,10 @@ export function createWindowFactory(options: WindowFactoryOptions): WindowFactor
 }
 
 /** Where the built renderer, preload and icon live relative to the main bundle. */
-export function shellPaths(mainDir: string): { preload: string; rendererFile: string; icon: string } {
+export function shellPaths(mainDir: string): { preload: string; rendererDir: string; icon: string } {
   return {
     preload: path.join(mainDir, '../preload/shell.js'),
-    rendererFile: path.join(mainDir, '../renderer/index.html'),
+    rendererDir: path.join(mainDir, '../renderer'),
     icon: path.join(mainDir, '../../build/icon-1024.png'),
   }
 }

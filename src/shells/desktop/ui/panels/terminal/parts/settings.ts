@@ -39,7 +39,7 @@ export function resolveTerminalFontSize(raw: number, editorFontSize: number): nu
 export interface TerminalOptionsFromSettings {
   fontFamily: string
   fontSize: number
-  scrollSensitivity: number
+  /** WCAG AA: lifts dim theme text to a readable contrast. */
   minimumContrastRatio: number
   cursorBlink: boolean
   macOptionIsMeta: boolean
@@ -49,8 +49,7 @@ export function terminalOptions(settings: ClientSettings): TerminalOptionsFromSe
   return {
     fontFamily: resolveTerminalFontFamily(settings.terminalFontFamily),
     fontSize: resolveTerminalFontSize(settings.terminalFontSize, settings.editorFontSize),
-    scrollSensitivity: settings.terminalScrollSpeed,
-    minimumContrastRatio: settings.terminalContrast,
+    minimumContrastRatio: 4.5,
     cursorBlink: settings.terminalCursorBlink,
     macOptionIsMeta: settings.terminalOptionIsMeta,
   }

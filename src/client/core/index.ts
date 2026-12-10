@@ -11,7 +11,7 @@ import { setRuntimeResolver } from '@kernel/rpc/client'
 import { createClientIdentity, createRuntimeUpdates, installClientIdentity, WorkspaceConnections, type ClientIdentity, type RuntimeUpdates, type ShellTransports } from '@client/connections'
 import { attachDocuments, loadWorkspaceViews } from '@client/document'
 import { attachSessions, registerPanelDefinitions, serveSurfaces } from '@client/host'
-import { nameJoinedWorkspaces, WorkspaceList } from '@client/workspaces'
+import { BackgroundRuntimes, nameJoinedWorkspaces, WorkspaceList } from '@client/workspaces'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
 
 export interface ClientCoreOptions {
@@ -34,6 +34,8 @@ export interface ClientCore {
   identity: ClientIdentity
   connections: WorkspaceConnections
   workspaces: WorkspaceList
+  /** Workspaces running on this machine that the sidebar does not show. */
+  background: BackgroundRuntimes
   runtimeUpdates: RuntimeUpdates
   dispose(): void
 }
@@ -60,12 +62,15 @@ export async function startClientCore(options: ClientCoreOptions): Promise<Clien
   const workspaces = new WorkspaceList({ store: options.deviceStore, connections })
   await workspaces.load()
   stops.push(nameJoinedWorkspaces(workspaces, connections))
+  const background = new BackgroundRuntimes({ transports: options.transports, workspaces, connections })
+  stops.push(() => background.dispose())
   const runtimeUpdates = createRuntimeUpdates({ connections, version: options.version, ...(options.build ? { build: options.build } : {}) })
   stops.push(() => runtimeUpdates.dispose())
   return {
     identity,
     connections,
     workspaces,
+    background,
     runtimeUpdates,
     dispose() {
       for (const stop of stops.splice(0).reverse()) {

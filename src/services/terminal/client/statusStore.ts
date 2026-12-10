@@ -53,24 +53,25 @@ export function terminalStatuses(workspaceId: string): TerminalStatuses {
 }
 
 /** Calls `listener` when the workspace's terminal statuses or its runtime
- *  change; returns the unsubscribe. */
+ *  change, following it to each new runtime; returns the unsubscribe. */
 export function subscribeTerminalStatuses(workspaceId: string, listener: () => void): () => void {
-  const offRuntimes = subscribeRuntimes(listener)
-  const entry = entryFor(workspaceId)
-  entry?.listeners.add(listener)
+  let entry: Entry | null = null
+  const follow = () => {
+    const next = entryFor(workspaceId)
+    if (next === entry) return
+    entry?.listeners.delete(listener)
+    entry = next
+    entry?.listeners.add(listener)
+  }
+  const offRuntimes = subscribeRuntimes(() => {
+    follow()
+    listener()
+  })
+  follow()
   return () => {
     entry?.listeners.delete(listener)
     offRuntimes()
   }
-}
-
-/** Panels with a terminal listening on a port. */
-export function panelsWithPorts(statuses: TerminalStatuses): Set<string> {
-  const out = new Set<string>()
-  for (const terminal of Object.values(statuses)) {
-    if (terminal.panelId && terminal.ports.length > 0) out.add(terminal.panelId)
-  }
-  return out
 }
 
 /** A working directory to copy for the workspace: the given panel's terminal,

@@ -10,8 +10,10 @@ enum QRScanner {
         DataScannerViewController.isSupported && DataScannerViewController.isAvailable
     }
 
+    /// The QR code's universal link, or the app scheme the link's web page
+    /// opens (cate's `isPairingLink`).
     static func isPairingLink(_ text: String) -> Bool {
-        text.lowercased().hasPrefix("cate://pair?")
+        text.hasPrefix("https://connect.cate.cero-ai.com/pair#") || text.lowercased().hasPrefix("cate://pair?")
     }
 }
 

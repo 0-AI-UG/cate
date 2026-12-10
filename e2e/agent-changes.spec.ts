@@ -1,7 +1,7 @@
 // Agent change capture end to end: a stand-in agent CLI running in a real Cate
 // terminal posts hook events with the credentials the PTY inherited
 // (CATE_HOOK_ENDPOINT/TOKEN, CATE_TERMINAL_ID); the runtime records them per
-// panel and session, and the terminal's "Open agent changes" pill opens a
+// panel and session, and the terminal's agent status line opens a
 // review filtered to that panel. See AGENT_CHANGES.md.
 
 import { test, expect } from '@playwright/test'

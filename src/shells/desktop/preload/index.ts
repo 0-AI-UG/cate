@@ -8,7 +8,7 @@
 
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from 'electron'
 import { createBrowserPageBridge } from '@services/browser/desktop/preload'
-import type { DesktopApi, LoopbackRequest } from '../contract/api'
+import type { DesktopApi, LoopbackRequest, MessageBoxRequest } from '../contract/api'
 import { DESKTOP_CHANNELS as C } from '../contract/channels'
 import { sharedDeviceDocument } from '../contract/deviceFiles'
 import { isPipeControl, pipeBytes, type PipeMessage } from '../contract/pipe'
@@ -19,6 +19,16 @@ function listen<A extends unknown[]>(channel: string, listener: (...args: A) => 
   const wrapped = (_event: IpcRendererEvent, ...args: unknown[]) => listener(...(args as A))
   ipcRenderer.on(channel, wrapped)
   return () => { ipcRenderer.removeListener(channel, wrapped) }
+}
+
+/** Answers main's quit questions on `channel` with `handler`'s result. */
+function answerQuit(channel: string, handler: () => Promise<unknown>): () => void {
+  return listen(channel, (token: unknown) => {
+    void handler().then(
+      (result) => ipcRenderer.send(C.quitReply, token, result ?? null),
+      () => ipcRenderer.send(C.quitReply, token, null),
+    )
+  })
 }
 
 /** Electron prefixes errors from main; callers show the message itself. */
@@ -114,6 +124,14 @@ const api: DesktopApi = {
   app: {
     info: () => invoke(C.appInfo),
     setQuitBlockers: (labels) => ipcRenderer.send(C.quitBlockers, labels),
+    onQuitPrepare: (handler) => answerQuit(C.quitPrepare, handler),
+    onQuitLeave: (handler) => answerQuit(C.quitLeave, handler),
+    onShowMessage: (handler) => listen(C.showMessage, (token: unknown, request: MessageBoxRequest) => {
+      void handler(request).then(
+        (response) => ipcRenderer.send(C.showMessageReply, token, response),
+        () => ipcRenderer.send(C.showMessageReply, token, request.cancelId ?? null),
+      )
+    }),
     onOpenPath: (listener) => listen(C.openPath, listener),
     onOpenUrl: (listener) => listen(C.openUrl, listener),
     openRequestsReady: () => ipcRenderer.send(C.openRequestsReady),
@@ -151,7 +169,6 @@ const api: DesktopApi = {
     },
   },
   menu: {
-    showContextMenu: (items) => invoke(C.menuContext, items),
     barItems: () => invoke(C.menuBarItems),
     popupBarItem: (index, x, y) => invoke(C.menuPopupBarItem, index, x, y),
     runNativeAction: (action) => invoke(C.menuNativeAction, action),
@@ -159,11 +176,7 @@ const api: DesktopApi = {
     onAction: (listener) => listen(C.menuAction, listener),
   },
   dialogs: {
-    messageBox: (request) => invoke(C.dialogMessageBox, request),
     open: (request) => invoke(C.dialogOpen, request),
-    pickCanvasBackground: () => invoke(C.canvasBackgroundPick),
-    readCanvasBackground: (path) => invoke(C.canvasBackgroundRead, path),
-    pruneCanvasBackgrounds: (keepPath) => invoke(C.canvasBackgroundPrune, keepPath),
   },
   os: {
     openExternal: (url) => invoke(C.osOpenExternal, url),
@@ -200,7 +213,8 @@ const api: DesktopApi = {
     onEnded: (listener) => listen(C.dragEnded, listener),
   },
   transports: {
-    dialLocal: (root) => dial(C.dialLocal, root),
+    dialLocal: (root, attachOnly) => dial(C.dialLocal, root, attachOnly),
+    listLocal: () => invoke(C.listLocal),
     dialMachine: (machine, root) => dial(C.dialMachine, machine, root),
     dialNetwork: (target) => dial(C.dialNetwork, target),
     dialLoopbackTcp: (port) => dial(C.dialLoopbackTcp, port),

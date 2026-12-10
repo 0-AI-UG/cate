@@ -1,17 +1,17 @@
-// The agents of every connected workspace, live, for the agents home and the
-// session view: each panel's agent state (the `agents.panels` channel), what
+// The agents of every connected workspace, live, for Threads, panels and
+// chats: each panel's agent state (the `agents.panels` channel), what
 // it last asked for (the notification events every client consumes; the
 // core's gate decides which reach the app as banners), keep-awake and this
 // device's push registration.
 
 import { mirrorChannel, type ChannelMirror } from '@kernel/rpc/client'
 import { eachConnection, type WorkspaceConnection } from '@client/connections'
-import { documentStoreFor } from '@client/document'
+import { documentStoreFor, isClientAttentive } from '@client/document'
 import type { PowerState } from '@runtime/power/contract'
 import { pushCollapseId, type PushStatus } from '@runtime/push/contract'
 import { acquireAgentPanels, agentPanelTitle, onAgentsWorking } from '@services/agents/client'
 import { attachNotifications, createNotificationGate } from '@workspace/notifications/client'
-import type { AgentPanelStates, AgentStatus } from '@services/agents/contract'
+import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText, agentPhase, type AgentPanelStates, type AgentPhase } from '@services/agents/contract'
 import type { MobileAgent, MobileBridge } from '../contract'
 import type { MobileClient } from './boot'
 
@@ -21,6 +21,7 @@ export interface PushDevice {
 }
 
 export interface MobileAgents {
+  /** The state of the workspace's agent panels. */
   agents(workspaceId: string): MobileAgent[]
   power(workspaceId: string): PowerState | null
   push(workspaceId: string): PushStatus | null
@@ -35,7 +36,7 @@ interface Live {
   states: AgentPanelStates
   /** What each panel's agent last asked for, until it works again. */
   attention: Map<string, string>
-  since: Map<string, { status: AgentStatus; at: number }>
+  since: Map<string, { phase: AgentPhase | null; at: number }>
   power: PowerState | null
   push: PushStatus | null
   refreshPush(): void
@@ -78,7 +79,8 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
       entry.states = panels.getSnapshot()
       const now = Date.now()
       for (const [panelId, state] of Object.entries(entry.states)) {
-        if (entry.since.get(panelId)?.status !== state.status) entry.since.set(panelId, { status: state.status, at: now })
+        const phase = agentPhase(state)
+        if (entry.since.get(panelId)?.phase !== phase) entry.since.set(panelId, { phase, at: now })
       }
       changed()
     }
@@ -142,7 +144,7 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
   // become banners.
   const gate = createNotificationGate({
     settings: client.settings,
-    isFocused: () => client.isActive(),
+    isFocused: isClientAttentive,
     show(workspaceId, event) {
       void bridge('notification.show', {
         id: pushCollapseId(runtimeIdOf(workspaceId), event.panelId, Date.now()),
@@ -175,19 +177,20 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
       return Object.values(entry.states).flatMap((state): MobileAgent[] => {
         const panel = doc?.panels[state.panelId]
         if (!panel) return []
+        const phase = agentPhase(state)
+        const hooks = agentHooksIssue(state)
         return [{
           panelId: state.panelId,
-          panelType: panel.type,
           title: agentPanelTitle(panel.title, state) || state.agentName || 'Agent',
-          agentId: state.agentId,
           agentName: state.agentName,
           logo: state.label ? state.agentId : null,
-          status: state.status,
+          phase,
           present: state.present,
-          canReceivePrompt: state.canReceivePrompt,
-          attention: state.status === 'waitingForInput' ? entry.attention.get(state.panelId) ?? null : null,
+          attention: phase === 'attention' || phase === 'blocked' ? entry.attention.get(state.panelId) ?? null : null,
           since: entry.since.get(state.panelId)?.at ?? Date.now(),
           checkout: state.session?.cwd ?? (panel.worktreeId ? doc?.worktrees[panel.worktreeId]?.path ?? null : null),
+          changedLines: state.changedLines ?? null,
+          hooks: hooks && { issue: hooks, label: AGENT_HOOKS_LABELS[hooks], text: agentHooksIssueText(hooks, state.agentName ?? 'This agent') },
         }]
       })
     },

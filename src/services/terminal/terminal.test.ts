@@ -73,7 +73,7 @@ function setup(overrides: Partial<TerminalServiceDeps> = {}) {
     logDir: path.join(dir, 'terminal-logs'),
     trust,
     settings: {
-      getAll: () => ({ defaultShellPath: '', terminalScrollback: 2000, autoSuspendIdleTerminals: false }),
+      getAll: () => ({ defaultShellPath: '', terminalScrollback: 2000 }),
       subscribe: () => () => {},
     },
     log: createLogger('terminal-test'),
@@ -257,9 +257,8 @@ describe('terminal service', () => {
     vb.fit({ cols: 60, rows: 20 })
     await until(() => ptys[0].sizes.at(-1)?.[0] === 60)
     expect(ptys[0].sizes.at(-1)).toEqual([60, 20])
-    // Hiding or leaving resizes nothing.
+    // Leaving resizes nothing.
     const fits = ptys[0].sizes.length
-    vb.setVisible(false)
     vb.dispose()
     va.binding.fit({ cols: 90, rows: 25 })
     await until(() => ptys[0].sizes.at(-1)?.[0] === 90)
@@ -383,7 +382,6 @@ describe('terminal service', () => {
     const scanner: ProcessScanner = {
       tree: async () => trees.at(-1) ?? { nameByPid: new Map(), childrenByPid: new Map() },
       cwd: async () => '/work/sub',
-      ports: async (roots) => new Map(roots.map((pid) => [pid, [5173, 3000]])),
     }
     const { service, ptys, connect } = setup({ scanner })
     const proc = await connect()
@@ -400,7 +398,7 @@ describe('terminal service', () => {
     await service.scan()
     expect(service.busy()).toBe(true)
     await until(() => statuses[id]?.activity.type === 'running')
-    expect(statuses[id]).toMatchObject({ panelId: 'p1', ports: [3000, 5173], cwd: '/work/sub', activity: { type: 'running', processName: 'vite' } })
+    expect(statuses[id]).toMatchObject({ panelId: 'p1', cwd: '/work/sub', activity: { type: 'running', processName: 'vite' } })
     await proc.close({ id })
     await until(() => !(id in statuses))
     expect(service.busy()).toBe(false)
@@ -416,7 +414,6 @@ describe('terminal service', () => {
         tree: async () => ({ nameByPid: new Map(), childrenByPid: new Map() }),
         cwd: async () => null,
         cwds: async () => new Map(),
-        ports: async () => new Map(),
       }
       const { service } = setup({ scanner, attended: () => attended, countPerf: (name) => counts.push(name) })
       const { id } = await service.spawn({ cols: 80, rows: 24 })

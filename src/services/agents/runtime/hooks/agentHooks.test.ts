@@ -18,6 +18,7 @@ import {
   type AgentHooks,
   type AgentHooksDeps,
 } from './agentHooks'
+import type { HookTrustReader } from './hookTrust'
 import { AGENT_HOOK_SPECS, CATE_HOOK_MARKER, agentHookFolder, type AgentApprovalDetection, type AgentHookEvent } from '../../contract'
 
 const posix = process.platform !== 'win32'
@@ -114,6 +115,29 @@ describe('agentHooks capability', () => {
     const cap = makeCap({ approvalConfigReaders: { codex: { envKeys: [], read: reader } } })
     await cap.inspectWorkspace(tmpDir('approval-free-inspection'))
     expect(reader).not.toHaveBeenCalled()
+  })
+
+  test('shares terminal hook trust reads only for the same checkout and CLI environment', async () => {
+    const cwd = tmpDir('hook-trust')
+    const profile = { PATH: process.env.PATH ?? '', CODEX_HOME: path.join(cwd, 'codex-home') }
+    const otherProfile = { ...profile, CODEX_HOME: path.join(cwd, 'other-home') }
+    let trusted = true
+    const read = vi.fn<HookTrustReader>()
+      .mockResolvedValueOnce('trusted').mockResolvedValueOnce('approval-required').mockResolvedValueOnce('unknown')
+    const cap = makeCap({ isTrusted: () => trusted, hookTrustReaders: { codex: read } })
+    await cap.envForPty('first', profile)
+    await cap.envForPty('second', profile)
+    await cap.envForPty('other', otherProfile)
+    await expect(Promise.all([
+      cap.hookTrust(cwd, 'codex', 'first'),
+      cap.hookTrust(cwd, 'codex', 'second'),
+      cap.hookTrust(cwd, 'codex', 'other'),
+    ])).resolves.toEqual(['trusted', 'trusted', 'approval-required'])
+    expect(read.mock.calls).toEqual([[cwd, profile], [cwd, otherProfile]])
+    await expect(cap.hookTrust(cwd, 'codex', 'first')).resolves.toBe('unknown')
+    trusted = false
+    await expect(cap.hookTrust(cwd, 'codex', 'first')).resolves.toBe('unknown')
+    expect(read).toHaveBeenCalledTimes(3)
   })
 
   test('Windows hook commands use a quoted forward-slash wrapper path', () => {

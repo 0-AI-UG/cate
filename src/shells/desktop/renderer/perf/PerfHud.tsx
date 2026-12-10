@@ -108,54 +108,54 @@ export function PerfHud({ api, connections }: { api: DesktopApi; connections: Wo
   if (!on) return null
   if (!visible) {
     return (
-      <div className="fixed bottom-2 left-2 z-[10000] px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-emerald-300 pointer-events-none select-none">
+      <div className="fixed bottom-2 left-2 z-[10000] px-1.5 py-0.5 rounded bg-surface-1 text-[10px] font-mono text-success pointer-events-none select-none">
         perf ⌘⌥P
       </div>
     )
   }
 
-  const fpsColor = fps >= 55 ? 'text-emerald-300' : fps >= 30 ? 'text-amber-300' : 'text-red-400'
+  const fpsColor = fps >= 55 ? 'text-success' : fps >= 30 ? 'text-warning' : 'text-danger'
   return (
-    <div className="fixed bottom-2 left-2 z-[10000] w-[280px] max-h-[70vh] overflow-auto rounded-md bg-black/80 backdrop-blur-sm text-[10px] leading-tight font-mono text-zinc-200 p-2 pointer-events-auto select-text shadow-lg ring-1 ring-white/10">
-      <div className="flex items-center justify-between mb-1 text-zinc-400">
-        <span className="font-semibold tracking-wide text-zinc-300">Cate perf</span>
+    <div className="fixed bottom-2 left-2 z-[10000] w-[280px] max-h-[70vh] overflow-auto rounded-md border border-subtle bg-surface-1 text-[10px] leading-tight font-mono text-primary p-2 pointer-events-auto select-text shadow-lg ring-1 ring-white/10">
+      <div className="flex items-center justify-between mb-1 text-muted">
+        <span className="font-semibold tracking-wide text-secondary">Cate perf</span>
         <span>⌘⌥P to hide</span>
       </div>
       <div className="flex gap-3 mb-1">
         <span className={fpsColor}>{fps} fps</span>
-        <span className={longTasks.count > 0 ? 'text-amber-300' : 'text-zinc-400'}>
+        <span className={longTasks.count > 0 ? 'text-warning' : 'text-muted'}>
           {isLongTaskObserverSupported() ? `longtasks ${longTasks.count}` : 'longtasks unavailable'}{longTasks.maxMs ? ` (max ${Math.round(longTasks.maxMs)}ms)` : ''}
         </span>
       </div>
-      <div className="text-zinc-400">frame p95 {frames.p95Ms.toFixed(1)}ms · max {frames.maxMs.toFixed(1)}ms</div>
+      <div className="text-muted">frame p95 {frames.p95Ms.toFixed(1)}ms · max {frames.maxMs.toFixed(1)}ms</div>
       {snap ? (
         <>
-          <div className="text-zinc-400 mt-1.5 border-t border-subtle pt-1">
-            Electron · cpu <span className="text-zinc-100">{snap.totalCpu}%</span> ·{' '}
-            {snap.focused ? 'focused' : <span className="text-amber-300">backgrounded</span>}
+          <div className="text-muted mt-1.5 border-t border-subtle pt-1">
+            Electron · cpu <span className="text-primary">{snap.totalCpu}%</span> ·{' '}
+            {snap.focused ? 'focused' : <span className="text-warning">backgrounded</span>}
           </div>
           {snap.procs.slice(0, 5).map((p) => (
-            <div key={p.pid} className="flex justify-between text-zinc-300">
+            <div key={p.pid} className="flex justify-between text-secondary">
               <span className="truncate">{p.type}</span>
-              <span className="text-zinc-400">{p.cpu}% · {p.memMB}MB</span>
+              <span className="text-muted">{p.cpu}% · {p.memMB}MB</span>
             </div>
           ))}
         </>
       ) : (
-        <div className="text-zinc-500 mt-1 flex items-center gap-1"><Spinner size={10} />sampling main process</div>
+        <div className="text-muted mt-1 flex items-center gap-1"><Spinner size={10} />sampling main process</div>
       )}
       {runtimes.map(({ id, sample, error }) => (
-        <div key={id} className="text-zinc-400 mt-1">
+        <div key={id} className="text-muted mt-1">
           {id}: {sample ? `${sample.cpu.toFixed(1)}% core · ${Math.round(sample.rssMB)}MB RSS · loop p95 ${sample.eventLoop.p95Ms.toFixed(1)}ms` : `unavailable (${error})`}
         </div>
       ))}
       {rates.length > 0 && (
         <>
-          <div className="text-zinc-400 mt-1.5 border-t border-subtle pt-1">renders / work counters per second</div>
+          <div className="text-muted mt-1.5 border-t border-subtle pt-1">renders / work counters per second</div>
           {rates.map((r) => (
-            <div key={r.name} className="flex justify-between text-zinc-300">
+            <div key={r.name} className="flex justify-between text-secondary">
               <span className="truncate mr-2">{r.name}</span>
-              <span className={r.perSec > 60 ? 'text-amber-300' : 'text-zinc-400'}>{r.perSec}</span>
+              <span className={r.perSec > 60 ? 'text-warning' : 'text-muted'}>{r.perSec}</span>
             </div>
           ))}
         </>

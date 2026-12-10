@@ -35,7 +35,6 @@ export interface AggregateOptions {
   sinceDay: string
   untilDay: string
   rates: RateTable
-  priceOverrides?: RateTable
   resolution?: UsageResolution
   sinceTimeMs?: number
   untilTimeMs?: number
@@ -76,11 +75,11 @@ export class UsageAggregator {
     const key = `${day}\u0000${hourStart}\u0000${agent}\u0000${record.model}`
     let bucket = this.buckets.get(key)
     if (!bucket) this.buckets.set(key, (bucket = { totals: EMPTY_TOTALS, costUsd: 0, cacheSavingsUsd: 0, records: 0, unpricedRecords: 0, reportedRecords: 0 }))
-    const { rates, priceOverrides } = this.options
-    const priced = priceUsage(rates, record.model, record.totals, record.reportedCostUsd, priceOverrides)
+    const { rates } = this.options
+    const priced = priceUsage(rates, record.model, record.totals, record.reportedCostUsd)
     bucket.totals = addTotals(bucket.totals, record.totals)
     bucket.costUsd += priced.costUsd
-    bucket.cacheSavingsUsd += cacheSavingsUsd(rates, record.model, record.totals, priceOverrides)
+    bucket.cacheSavingsUsd += cacheSavingsUsd(rates, record.model, record.totals)
     bucket.records++
     if (priced.costSource === 'unpriced') bucket.unpricedRecords++
     if (priced.costSource === 'providerReported') bucket.reportedRecords++

@@ -1,5 +1,6 @@
 import type { AgentConversationMessage, AgentSessionLocator, UsageAgentLimits, UsageTokenTotals } from '../../contract'
 import type { AgentId } from '../../contract'
+import type { ConversationLog } from './conversationLog'
 
 export type { AgentSessionLocator }
 
@@ -8,6 +9,8 @@ export type { AgentSessionLocator }
 export interface AgentSessionContext {
   session: AgentSessionLocator
   homeDir: string
+  /** One active conversation's incremental reader, when available. */
+  conversationLog?: ConversationLog
 }
 
 /** One agent CLI's own session persistence, read-only. Both reads are

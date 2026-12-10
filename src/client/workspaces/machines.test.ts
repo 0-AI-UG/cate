@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupByMachine, machineOf } from './machines'
+import { groupByMachine, machineName, machineOf } from './machines'
 import type { WorkspaceEntry } from './workspaceList'
 
 const local = (root: string): WorkspaceEntry => ({ kind: 'local', id: `local:${root}`, root, name: root, lastOpenedAt: 0 })
@@ -31,5 +31,13 @@ describe('machineOf', () => {
     expect(machineOf({ ...ssh('x', '/a'), machine: { kind: 'wsl', distro: 'Ubuntu' } } as WorkspaceEntry)).toMatchObject({ kind: 'machine', label: 'WSL: Ubuntu' })
     expect(machineOf(paired('R', 'studio'))).toEqual({ key: 'paired:studio', kind: 'paired', label: 'studio' })
     expect(machineOf(paired('R'))).toEqual({ key: 'paired:', kind: 'paired', label: null })
+  })
+})
+
+describe('machineName', () => {
+  it('words this device, a named machine and an unknown remote one', () => {
+    expect(machineName(machineOf(local('/x')))).toBe('This device')
+    expect(machineName(machineOf(paired('R1', 'studio')))).toBe('studio')
+    expect(machineName(machineOf(paired('R2')))).toBe('Remote device')
   })
 })

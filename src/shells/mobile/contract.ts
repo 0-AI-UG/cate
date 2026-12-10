@@ -12,9 +12,8 @@
 import type { CloseChoice } from '@runtime/daemon/contract'
 import type { PowerState, KeepAwakeDuration } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
-import type { AgentId, AgentStatus, AgentStep, AgentTypeInfo } from '@services/agents/contract'
+import type { AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
 import type { BrowserCredentialSuggestion, BrowserCredentialFill, BrowserCredentialSaveInput, BrowserCredentialSaveDisposition, BrowserCredentialSaveResult, LinkOpenTarget } from '@services/browser/contract'
-import type { RelationKind } from '@workspace/document/contract'
 import type { Point } from '@workspace/canvas/contract'
 import type { RelationContextMode } from '@workspace/relations/contract'
 
@@ -156,11 +155,20 @@ export interface MobilePanel {
   onCanvas: string | null
   /** Canvas panels: the canvas they show. */
   canvas: MobileCanvas | null
+  /** Whether it can take a connection on the map. */
+  relatable: boolean
   /** It takes prompts (a terminal): its relations go with them as
    *  context. */
   execution: boolean
   /** When its prompts take its relations' context (9.7). */
   contextMode: RelationContextMode
+  /** `contextMode` as every client names it (`CONTEXT_MODE_LABELS`): Auto,
+   *  Next, Always, Off. */
+  contextModeLabel: string
+  /** An execution panel's connected panels (ids of this workspace's
+   *  `panels`), in relation order; empty when relations are off or it takes
+   *  no prompts. The agent status line shows them and their count. */
+  connected: string[]
   /** What it shows, in a few words (its type's `describe`): a terminal's
    *  directory, an editor's file, a browser's URL; null when its type says
    *  nothing. */
@@ -170,16 +178,22 @@ export interface MobilePanel {
   worktreeId: string | null
   /** It can be moved to another checkout (`panel.setWorktree`). */
   switchesWorktree: boolean
+  /** Its worktree tint (`panelWorktreeTint`, as the desktop washes its
+   *  view), as `#rrggbbaa`: its checkout's color, the primary included,
+   *  while the workspace has parallel worktrees and `worktreeTint` is on;
+   *  null otherwise. The wash and outline of its tile. */
+  tint: string | null
 }
 
 /** A checkout of the workspace's repository, as the app shows it. */
 export interface MobileWorktree {
   id: string
-  /** Its label, else its folder's name; the main checkout is `main`. */
+  /** `worktreeLabel`: its label, else its folder's name. */
   label: string
-  /** A theme palette key (`green`, `brightCyan`, ...): its territory on a
-   *  canvas and its mark on a panel. */
-  color: string
+  /** Its color in the active theme (`worktreeColor`), as `#rrggbbaa`: the
+   *  outline of its panels' tiles (their wash is `MobilePanel.tint`). Null
+   *  when its color names nothing in the theme. */
+  color: string | null
   isPrimary: boolean
 }
 
@@ -196,20 +210,9 @@ export interface MobileRelation {
   id: string
   fromPanelId: string
   toPanelId: string
-  kind: RelationKind
-  /** Its flow (`relationFlows`), which picks its color; null when no
-   *  execution surface reaches it. */
-  flow: number | null
-  /** Its words for its pair: its own label, else the kind's ("Reference",
-   *  "Send findings to"). */
-  label: string
-  /** Its own label, which stands in for its kind's words; null without. */
-  custom: string | null
   /** How it is drawn on the canvas both its panels sit on; null when they
    *  are on none together, or share a node. */
   curve: MobileRelationCurve | null
-  /** The meanings it can take, the recommended one first. */
-  options: MobileRelationOption[]
 }
 
 /** A relation's curve (`panelConnectionCurve`, exactly as the desktop draws
@@ -223,13 +226,6 @@ export interface MobileRelationCurve {
   start: Point
   segments: Array<{ c1: Point; c2: Point; end: Point }>
   midpoint: Point
-}
-
-/** A meaning a new relation can take, the recommended one first. */
-export interface MobileRelationOption {
-  kind: RelationKind
-  label: string
-  description: string
 }
 
 export interface MobileCanvasNode {
@@ -248,31 +244,39 @@ export interface MobileCanvas {
 /** An agent a panel hosts, as the agents home and the session show it. */
 export interface MobileAgent {
   panelId: string
-  /** The hosting panel's type. */
-  panelType: string
   title: string
-  agentId: AgentId | null
   /** Null until the agent is known. */
   agentName: string | null
   /** The agent whose logo marks its panel, as on the desktop's tabs: a CLI
    *  standing in for its terminal while it runs; null shows the panel's
    *  own icon. */
   logo: AgentId | null
-  status: AgentStatus
+  /** What the agent means for the person (`agentPhase`); null while none
+   *  was observed. */
+  phase: AgentPhase | null
   present: boolean
-  canReceivePrompt: boolean
   /** What the agent asked for while it waits on the person, else null. */
   attention: string | null
-  /** When the status last changed, epoch ms (as this device saw it). */
+  /** When the phase last changed, epoch ms (as this device saw it). */
   since: number
   /** The checkout the agent works in; null for the workspace root. */
   checkout: string | null
+  /** Lines the agent changed from this panel (the agent status line's
+   *  +/-); null while there are none. */
+  changedLines: ChangedLines | null
+  /** Why its status does not reach Cate (`agentHooksIssue`), with the
+   *  status line's short label (`Hooks off`, `Hooks need approval`) and what
+   *  it means, in a sentence; null when its hooks work. */
+  hooks: { issue: AgentHooksIssue; label: string; text: string } | null
 }
 
 export interface MobileWorkspace {
   id: string
   name: string
   runtimeId: string
+  /** Where its runtime runs, in words (`machineName`): the machine's name,
+   *  or `Remote device` until it is known. */
+  machineName: string
   connection: MobileConnection
   /** Null until the document arrives from the runtime. */
   panels: MobilePanel[] | null
@@ -283,7 +287,7 @@ export interface MobileWorkspace {
   relations: MobileRelation[]
   /** The workspace setting `panelRelationsEnabled`. */
   relationsEnabled: boolean
-  /** Empty while not connected. */
+  /** Agent state for the workspace's panels. Empty while not connected. */
   agents: MobileAgent[]
   /** Keep-awake on the runtime's machine; null while not connected. */
   power: PowerState | null
@@ -298,7 +302,7 @@ export interface MobileWorkspace {
 
 /** The workspace setting `keepRunningWhile` as a close choice (the
  *  desktop's Availability page): finish what's running, always stay
- *  available, stop with Cate, or custom (set by hand). */
+ *  available, stop when closed (the default), or custom (set by hand). */
 export interface MobileWhenClosed {
   choice: CloseChoice | 'custom'
   /** Terminal commands count when finishing what's running. */
@@ -318,22 +322,105 @@ export interface MobileOtherClient {
   attentive: boolean
 }
 
+/** A thread (architecture 12.5): a panel that waits on the person, an agent
+ *  whose turn is over or that asks something, or a command that finished;
+ *  built as every shell builds them (`ThreadWatch`). */
+export interface MobileThread {
+  /** Unique across workspaces, stable while the panel lives. */
+  key: string
+  workspaceId: string
+  workspaceName: string
+  /** The workspace's `machineName`. */
+  machineName: string
+  panelId: string
+  panelType: string
+  /** The panel's title, else its agent's session title. */
+  title: string
+  /** Null for a terminal whose command finished. */
+  agentId: AgentId | null
+  agentName: string | null
+  /** The label of the checkout its panel is in (one of its workspace's
+   *  `worktrees`); null for none. */
+  worktree: string | null
+  /** What the agent asked for while it waits on the person (`MobileAgent`). */
+  attention: string | null
+  /** When its agent's phase last changed, epoch ms; null for a command. */
+  since: number | null
+  changedLines: ChangedLines | null
+}
+
+/** Agents whose status does not reach Cate (hooks off or not approved),
+ *  across connected workspaces: the home shows one warning for all. */
+export interface MobileUnreportedAgents {
+  count: number
+  /** The first workspace with one: where to fix it. */
+  workspaceId: string
+}
+
+/** The home's search (`search.set`), matched once in the core
+ *  (`matchesSearch`): threads by title or workspace name; workspaces
+ *  by name. */
+export interface MobileSearch {
+  /** The query, trimmed; empty matches everything. */
+  query: string
+  /** The workspace IDs whose names match, open workspaces followed by closed ones. */
+  workspaceIds: string[]
+}
+
+/** The active theme (this device's `activeThemeId`, default Graphite). Every
+ *  color is `#rrggbbaa`. */
+export interface MobileTheme {
+  id: string
+  name: string
+  appearance: 'dark' | 'light'
+  /** The app color tokens (`APP_COLOR_KEYS`, merged over the theme's base),
+   *  by name: `surface-0` ... `surface-6`, `canvas-bg`, `grid-dot`,
+   *  `border-subtle`, `border-strong`, `border-focus`, `text-primary`,
+   *  `text-secondary`, `text-muted`, `focus-blue` (the accent), `git-added`,
+   *  `git-deleted`, ... A token whose value is no plain color is left out. */
+  colors: Record<string, string>
+  /** The terminal palette's `background`, `foreground`, `cursor` and
+   *  `selectionBackground`. */
+  terminal: Record<string, string>
+  /** The terminal's 16 ANSI colors in order (`TERMINAL_ANSI_KEYS`: `black`
+   *  ... `brightWhite`); empty when one is no plain color. */
+  ansi: string[]
+}
+
 export interface MobileCoreState {
   /** This client's id: browser sessions name it as the source of its own
    *  navigations and tab selections. */
   clientId: string
   workspaces: MobileWorkspace[]
+  /** The threads of every connected workspace that match `search`, in
+   *  workspace then panel order. */
+  threads: MobileThread[]
+  /** One warning for every agent that reports no status; null when none. */
+  unreportedAgents: MobileUnreportedAgents | null
+  search: MobileSearch
+  /** Paired workspaces closed on this phone, newest first: `workspaces.open`
+   *  brings one back. */
+  closed: { id: string; name: string }[]
   /** A workspace that must be trusted before it runs anything (9.2); the app
    *  asks and answers `workspaces.answerTrust`. Null when nothing asks. */
   trustPrompt: { workspaceId: string; label: string } | null
-  /** This device's library of custom relation labels, reused across
-   *  workspaces (`savedPanelRelationLabels`). */
-  savedRelationLabels: string[]
   /** Where a tapped web link opens on this device (`linkOpenTarget`). */
   linkOpenTarget: LinkOpenTarget
   /** A tapped web link waiting for the person to say where it opens; the
    *  app asks and answers `links.answer`. Null when nothing asks. */
   linkPrompt: { url: string } | null
+  /** Live: follows the theme settings and the app's appearance
+   *  (`app.setAppearance`). */
+  theme: MobileTheme
+  /** The context modes a panel can take, in menu order, as every client
+   *  names them (`CONTEXT_MODE_LABELS`). */
+  contextModes: MobileContextMode[]
+}
+
+/** A context mode and its name (`CONTEXT_MODE_LABELS`). */
+export interface MobileContextMode {
+  mode: RelationContextMode
+  label: string
 }
 
 /** The answer to an agent or git action: ok, or what went wrong in words. */
@@ -425,13 +512,26 @@ export interface MobileCoreMethods {
   /** The app came to the front or went away (its scene phase): a client in
    *  front shows no notifications when `notifyOnlyWhenUnfocused` is on. */
   'app.setActive': { params: { active: boolean }; result: null }
-  /** Pairs from a `cate://pair` link or a typed code and opens the workspace. */
+  /** The app's appearance (its color scheme): the theme follows it while
+   *  `activeThemeId` is `system`. Dark until told. */
+  'app.setAppearance': { params: { dark: boolean }; result: null }
+  /** The home's search: filters `threads` and picks `search.workspaceIds`. */
+  'search.set': { params: { query: string }; result: null }
+  /** Pairs from a pairing link or a typed code and opens the workspace. */
   'workspaces.join': { params: { input: string }; result: MobileJoinResult }
   'workspaces.open': { params: { workspaceId: string }; result: null }
   /** The person's answer to `trustPrompt`. */
   'workspaces.answerTrust': { params: { trusted: boolean }; result: { ok: boolean; message?: string } }
-  /** Disconnects; the workspace stays in the list. */
+  /** What to ask before closing it (client/workspaces `closeWarning`), or
+   *  null when closing stops no running work. */
+  'workspaces.closeWarning': { params: { workspaceId: string }; result: { message: string; detail: string } | null }
+  /** Closes it on this phone, as every client closes a workspace: leaves its
+   *  runtime on purpose (by default it stops once nobody else uses it, 7.4)
+   *  and drops it from the list. It stays in `closed`, to open again. */
   'workspaces.close': { params: { workspaceId: string }; result: null }
+  /** What to ask before stopping it for everyone (client/workspaces
+   *  `stopWorkspaceWarning`): what still runs ends with it. */
+  'workspaces.stopWarning': { params: { workspaceId: string }; result: { message: string; detail: string } }
   /** Stops the workspace's runtime for everyone (`runtime.stop`), then closes it. */
   'workspaces.stop': { params: { workspaceId: string }; result: null }
   'workspaces.retry': { params: { workspaceId: string }; result: null }
@@ -554,8 +654,9 @@ export interface MobileCoreMethods {
   }
   /** Stops the agent's turn (Esc, Ctrl-C); the agent stays. */
   'agents.interrupt': { params: { workspaceId: string; panelId: string }; result: MobileActionResult }
-  /** Every agent CLI, in registry order. */
-  'agents.choices': { params: { workspaceId: string }; result: MobileAgentChoice[] }
+  /** The agent CLIs in registry order and whether the workspace root is a
+   *  Git repository where the composer can offer a new worktree. */
+  'agents.choices': { params: { workspaceId: string }; result: { choices: MobileAgentChoice[]; canCreateWorktree: boolean } }
   /** Starts agent CLI `agentId` on `prompt` in a new terminal; `worktree`
    *  runs it in a new worktree named after the prompt, `placement` puts its
    *  panel on a canvas. Answers with the panel that hosts it. */
@@ -567,28 +668,13 @@ export interface MobileCoreMethods {
    *  to it (reusing a review of its checkout); the review's id, or null. */
   'agents.review': { params: { workspaceId: string; panelId: string }; result: string | null }
 
-  /** The panels `panelId` can connect to (none that would close a cycle). */
-  'relations.targets': { params: { workspaceId: string; panelId: string }; result: string[] }
-  /** The meanings a relation from `fromPanelId` to `toPanelId` can take. */
-  'relations.options': { params: { workspaceId: string; fromPanelId: string; toPanelId: string }; result: MobileRelationOption[] }
-  /** Connects two panels, or gives their relation a new meaning; false when
-   *  the op failed. */
-  'relations.connect': { params: { workspaceId: string; fromPanelId: string; toPanelId: string; kind: RelationKind }; result: boolean }
-  /** Gives a relation another meaning, dropping its own label. */
-  'relations.setKind': { params: { workspaceId: string; relationId: string; kind: RelationKind }; result: boolean }
-  /** Gives a relation words of its own, its kind kept; `remember` puts them
-   *  first in the library (new words, not a saved label picked). */
-  'relations.setLabel': { params: { workspaceId: string; relationId: string; label: string; remember: boolean }; result: boolean }
-  /** Renames a saved label in the library. */
-  'relations.renameLabel': { params: { label: string; to: string }; result: null }
-  /** Removes a saved label from the library; relations keep theirs. */
-  'relations.forgetLabel': { params: { label: string }; result: null }
+  'relations.connect': { params: { workspaceId: string; fromPanelId: string; toPanelId: string }; result: boolean }
   'relations.remove': { params: { workspaceId: string; relationId: string }; result: boolean }
+  /** Removes every relation between two panels (the status line's
+   *  Disconnect). */
+  'relations.disconnect': { params: { workspaceId: string; panelId: string; otherId: string }; result: boolean }
   /** When the panel's prompts take its relations' context. */
   'relations.setContextMode': { params: { workspaceId: string; panelId: string; mode: RelationContextMode }; result: boolean }
-  /** The context the panel's next prompt would take, as the runtime would
-   *  send it; null when none would go. */
-  'relations.preview': { params: { workspaceId: string; panelId: string }; result: string | null }
 
   /** A review view's agents that can review or take its findings, by name
    *  (`reviewAgents`). */

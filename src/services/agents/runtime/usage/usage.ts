@@ -10,15 +10,15 @@ import path from 'node:path'
 import { RpcError } from '@kernel/rpc/contract'
 import type { Logger } from '@kernel/log/contract'
 import { writeJsonAtomic } from '@kernel/state/node'
-import { AGENTS, type AgentId, type UsageAgentLimits, type UsageAgentStatus, type UsageLimitsReport, type UsageModelPriceOverride, type UsagePricing, type UsageSummary, type UsageSummaryInput } from '../../contract'
+import { AGENTS, type AgentId, type UsageAgentLimits, type UsageAgentStatus, type UsageLimitsReport, type UsagePricing, type UsageSummary, type UsageSummaryInput } from '../../contract'
 import type { AgentSessionStores, AgentUsageRecord, AgentUsageScope, AgentUsageSource } from '../sessions/types'
 import { UsageAggregator } from './aggregation'
-import { createOverrideRateTable, parseRateTable, type RateTable } from './pricing'
+import { parseRateTable, type RateTable } from './pricing'
 import { limitsReport } from './limits'
 import { CliMissingError } from './probe'
 import { summarizeUsage } from './summary'
 import { dedupeWithinFile, decodeScanCache, encodeScanCache, pruneScanCache, type ScanCache } from './scanCache'
-import { listTranscripts, readTranscript } from './transcripts'
+import { listTranscripts, readTranscript } from '../transcripts'
 
 export const LITELLM_RATES_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json'
 
@@ -41,7 +41,6 @@ export interface AgentUsageDeps {
   dataDir: string
   homeDir: string
   stores: AgentSessionStores
-  priceOverrides(): Readonly<Record<string, UsageModelPriceOverride>>
   /** The environment the limit probes run the CLIs with. */
   env(): NodeJS.ProcessEnv
   log?: Logger
@@ -214,7 +213,7 @@ export function createAgentUsage(deps: AgentUsageDeps): AgentUsageService {
     return records ? { agent, status: 'ok', note: null, records } : missing
   }
 
-  async function scan(input: UsageSummaryInput, overrides: Readonly<Record<string, UsageModelPriceOverride>>): Promise<UsageSummary> {
+  async function scan(input: UsageSummaryInput): Promise<UsageSummary> {
     if (input.sinceDay > input.untilDay) throw new RpcError('rejected', `sinceDay '${input.sinceDay}' is after untilDay '${input.untilDay}'`)
     let hourly: { sinceTimeMs: number; untilTimeMs: number } | undefined
     if (input.resolution === 'hour') {
@@ -242,7 +241,7 @@ export function createAgentUsage(deps: AgentUsageDeps): AgentUsageService {
       Promise.all(AGENTS.map(({ id }) => scanAgent(id, deps.stores[id].usage.source, scope, walked))),
     ])
 
-    const aggregator = new UsageAggregator({ ...input, resolution: input.resolution ?? 'day', ...hourly, rates, priceOverrides: createOverrideRateTable(overrides) })
+    const aggregator = new UsageAggregator({ ...input, resolution: input.resolution ?? 'day', ...hourly, rates })
     const stores: UsageAgentStatus[] = []
     for (const { agent, status, note, records } of scanned) {
       const sessions = new Set<string>()
@@ -272,11 +271,10 @@ export function createAgentUsage(deps: AgentUsageDeps): AgentUsageService {
   const inflight = new Map<string, Promise<UsageSummary>>()
 
   function summary(input: UsageSummaryInput): Promise<UsageSummary> {
-    const overrides = deps.priceOverrides()
-    const key = JSON.stringify([input.timeZone, input.sinceDay, input.untilDay, input.resolution ?? 'day', input.sinceTime ?? null, input.untilTime ?? null, overrides])
+    const key = JSON.stringify([input.timeZone, input.sinceDay, input.untilDay, input.resolution ?? 'day', input.sinceTime ?? null, input.untilTime ?? null])
     let running = inflight.get(key)
     if (!running) {
-      running = scan(input, overrides).finally(() => inflight.delete(key))
+      running = scan(input).finally(() => inflight.delete(key))
       inflight.set(key, running)
     }
     return running

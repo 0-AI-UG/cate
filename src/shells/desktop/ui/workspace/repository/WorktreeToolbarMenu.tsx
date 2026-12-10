@@ -8,22 +8,23 @@
 // only while the menu is open.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
 import { Plus, Check, X, GitPullRequest } from 'lucide-react'
-import { Ellipsis as DotsThree, TriangleAlert as Warning } from 'lucide-react'
+import { TriangleAlert as Warning } from 'lucide-react'
 import { Split as ArrowsSplit } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
 import { errorMessage } from '@kernel/interaction'
-import { Icon, Spinner, Tooltip, useDismissableLayer } from '../../kernel/interaction'
-import type { JoinedWorktree, PrStatusResult } from '@workspace/repository/contract'
+import type { MenuAnchor } from '@kernel/interaction/contract'
+import { FloatingLayer, Icon, MoreButton, Spinner, Tooltip, anchorScale, useDismissableLayer } from '../../kernel/interaction'
+import { isLiveWorktree, worktreeColor, worktreePalette, type JoinedWorktree, type PrStatusResult } from '@workspace/repository/contract'
 import type { WorktreeLaunchType } from '@workspace/repository/client'
+import { AttachedFlyout, isTextEntry, useHoverIntent } from '../../kernel/interaction'
 import { useRepositoryUi } from './context'
 import { CreateWorktreeForm } from './CreateWorktreeForm'
 import { useGitStatus } from './gitStatus'
 import { useWorktrees } from './worktrees'
 import { useParallelWork, runWorktreeContextMenu, type CardCallbacks } from './parallelWork'
 import { useWorktreeStatuses, humanStatus } from './worktreeStatuses'
-import { useTheme, worktreeColor, worktreePalette } from './colors'
+import { useTheme } from './colors'
 
 type PrStatus = PrStatusResult
 
@@ -50,6 +51,7 @@ export interface WorktreeToolbarMenuProps {
 interface PopoverPos {
   left: number
   bottom: number
+  scale?: number
 }
 
 export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({
@@ -61,6 +63,8 @@ export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<PopoverPos | null>(null)
+  // The toolbar card the menu hangs from (horizontal bar only).
+  const [bar, setBar] = useState<HTMLElement | null>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const { focusedWorktreeId } = useRepositoryUi()
   const active = open || !!focusedWorktreeId
@@ -75,45 +79,52 @@ export const WorktreeToolbarMenu: React.FC<WorktreeToolbarMenuProps> = ({
 
   const close = useCallback(() => setOpen(false), [])
 
-  const toggle = useCallback(() => {
-    if (open) {
-      setOpen(false)
-      return
-    }
-    // Anchor to the toolbar card: drop up from it in the horizontal bar, or fly
-    // out to its right in the compact vertical bar (growing upward either way).
+  const show = useCallback(() => {
+    // Horizontal bar: the menu hangs from the toolbar card and slides out of it.
+    // Compact vertical bar: it flies out to the card's right.
     const cardEl = btnRef.current?.closest('[data-toolbar-card]') as HTMLElement | null
+    setBar(cardEl ?? btnRef.current)
     const r = (cardEl ?? btnRef.current)?.getBoundingClientRect()
-    if (r) {
-      setPos(
-        menuSide === 'right'
-          ? { left: r.right + 8, bottom: window.innerHeight - r.bottom }
-          : { left: r.left, bottom: window.innerHeight - r.top + 10 },
-      )
-    }
+    if (r && menuSide === 'right') setPos({ left: r.right + 8, bottom: window.innerHeight - r.bottom, scale: (cardEl ?? btnRef.current) ? anchorScale((cardEl ?? btnRef.current)!, r) : undefined })
     setOpen(true)
-  }, [open, menuSide])
+  }, [menuSide])
+  const toggle = useCallback(() => (open ? setOpen(false) : show()), [open, show])
   useEffect(() => bindToggle?.(toggle) ?? undefined, [bindToggle, toggle])
+
+  // Resting the pointer on the button opens the menu and leaving it (and the
+  // menu) closes it. A form being typed in keeps the menu until it is done.
+  const hover = useHoverIntent({
+    open: show,
+    close: () => {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.closest('[data-worktree-menu]') && isTextEntry(active)) return
+      setOpen(false)
+    },
+  })
 
   return (
     <>
-      {renderTrigger({ ref: btnRef, onClick: toggle, active, icon: <ArrowsSplit size={18} /> })}
-      {open && pos &&
-        createPortal(
-          <WorktreeMenuPopover
-            pos={pos}
-            triggerRef={btnRef}
-            canvasPanelId={canvasPanelId}
-            onClose={close}
-          />,
-          document.body,
+      <span className="flex" onMouseEnter={hover.enter} onMouseLeave={hover.leave}>
+        {renderTrigger({ ref: btnRef, onClick: show, active, icon: <ArrowsSplit size={16} /> })}
+      </span>
+      {menuSide === 'right'
+        ? open && pos && (
+          <FloatingLayer zIndex={1000} onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>
+            <WorktreeMenuPopover pos={pos} triggerRef={btnRef} canvasPanelId={canvasPanelId} onClose={close} />
+          </FloatingLayer>
+        )
+        : (
+          <AttachedFlyout bar={bar} open={open} onMouseEnter={hover.cancel} onMouseLeave={hover.leave}>
+            <WorktreeMenuPopover triggerRef={btnRef} canvasPanelId={canvasPanelId} onClose={close} />
+          </AttachedFlyout>
         )}
     </>
   )
 }
 
 export interface WorktreeMenuPopoverProps {
-  pos: PopoverPos
+  /** Where a floating menu sits; omitted when an `AttachedFlyout` holds it. */
+  pos?: PopoverPos
   triggerRef: React.RefObject<HTMLButtonElement>
   canvasPanelId: string
   onClose: () => void
@@ -127,6 +138,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
 }) => {
   const host = useRepositoryUi()
   const { workspaceId, root: rootPath } = host
+  const theme = useTheme()
   const runtime = useRuntime(workspaceId)
   const rootRef = useRef<HTMLDivElement>(null)
   const [creating, setCreating] = useState(false)
@@ -141,8 +153,8 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   const snapshot = useGitStatus(workspaceId, rootPath)
   const isRepo = rootPath ? snapshot.isRepo : false
   const joined = useWorktrees()
-  const live = useMemo(() => joined.filter((w) => !w.isOrphan), [joined])
-  const orphans = useMemo(() => joined.filter((w) => w.isOrphan), [joined])
+  const live = useMemo(() => joined.filter(isLiveWorktree), [joined])
+  const orphans = useMemo(() => joined.filter((w) => !isLiveWorktree(w)), [joined])
   const primaryBranch = useMemo(
     () => snapshot.worktrees.find((w) => w.isCurrent)?.branch ?? '',
     [snapshot.worktrees],
@@ -226,19 +238,23 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
   return (
     <div
       ref={rootRef}
-      className="fixed z-[1000] w-[256px] overflow-y-auto overscroll-contain rounded-2xl border border-subtle shadow-xl py-1.5 text-xs"
-      style={{
-        left: pos.left,
-        bottom: pos.bottom,
-        maxHeight: `min(480px, calc(100dvh - ${pos.bottom + 12}px))`,
-        background: 'color-mix(in srgb, var(--surface-0) 80%, transparent)',
-        backdropFilter: 'blur(24px) saturate(1.5)',
-        WebkitBackdropFilter: 'blur(24px) saturate(1.5)',
-      }}
+      data-worktree-menu=""
+      className={pos
+        ? 'fixed z-[1000] w-[256px] overflow-y-auto overscroll-contain rounded-lg border border-white/[0.08] bg-surface-1 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)] py-1 text-xs'
+        : 'cate-rise w-full overflow-y-auto overscroll-contain py-2 text-xs'}
+      style={pos
+        ? {
+          left: pos.left,
+          bottom: pos.bottom,
+          transform: pos.scale ? `scale(${pos.scale})` : undefined,
+          transformOrigin: 'bottom left',
+          maxHeight: `min(480px, calc(100dvh - ${pos.bottom + 12}px))`,
+        }
+        : { maxHeight: 'min(480px, 60vh)' }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {error && (
-        <div className="mx-2.5 mb-1 flex items-start gap-1.5 text-[11px] text-red-400/90">
+        <div className="mx-2.5 mb-1 flex items-start gap-1.5 text-[11px] text-danger">
           <span className="flex-1">{error}</span>
           <button onClick={() => setError(null)} className="opacity-60 hover:opacity-100">
             <X size={11} />
@@ -273,8 +289,6 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
             defaultBaseBranch={primaryBranch}
             workspaceId={workspaceId}
             rootPath={rootPath}
-            inlinePicker
-            flat
             onSubmit={async (name, baseRef) => { await createWorktree(name, baseRef); setCreating(false) }}
             onCheckoutPr={async (pr) => { await checkoutPr(pr); setCreating(false) }}
             onCancel={() => setCreating(false)}
@@ -309,7 +323,7 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
           <button
             onClick={() => setCreating(true)}
             disabled={deleting}
-            className="mx-1 w-[calc(100%-0.5rem)] flex items-center gap-2 h-[26px] px-1.5 rounded-lg text-[12px] text-secondary hover:text-primary hover:bg-surface-4 transition-colors"
+            className="mx-1 w-[calc(100%-0.5rem)] flex items-center gap-2 h-7 px-1.5 rounded-md text-[13px] text-secondary hover:text-primary hover:bg-hover transition-colors"
           >
             <Plus size={13} className="flex-shrink-0" />
             <span>Create new worktree…</span>
@@ -322,13 +336,14 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
                 <span className="flex-1">
                   Couldn’t find {orphans.length} {orphans.length === 1 ? 'branch' : 'branches'}
                 </span>
-                <button
-                  onClick={() => void handlePrune(orphans)}
-                  className="px-1.5 py-0.5 rounded-lg hover:bg-surface-4 text-secondary hover:text-primary"
-                  title="Remove missing worktrees"
-                >
-                  Clean up
-                </button>
+                <Tooltip label="Remove missing worktrees">
+                  <button
+                    onClick={() => void handlePrune(orphans)}
+                    className="px-1.5 py-0.5 rounded-lg hover:bg-surface-4 text-secondary hover:text-primary"
+                  >
+                    Clean up
+                  </button>
+                </Tooltip>
               </div>
               {orphans.map((wt) => (
                 <div
@@ -337,12 +352,12 @@ export const WorktreeMenuPopover: React.FC<WorktreeMenuPopoverProps> = ({
                 >
                   <span
                     className="w-2 h-2 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: worktreeColor(wt.color) || 'var(--text-muted)' }}
+                    style={{ backgroundColor: worktreeColor(wt.color, theme) || 'var(--text-muted)' }}
                   />
                   <span className="flex-1 min-w-0 text-[12px] truncate">{wt.label || wt.branch}</span>
                   <button
                     onClick={() => void removeOrphan(wt.id)}
-                    className="text-[11px] text-muted hover:text-red-400"
+                    className="text-[11px] text-muted hover:text-danger"
                   >
                     Remove
                   </button>
@@ -364,20 +379,21 @@ const PrPill: React.FC<{ pr: PrStatus; onClick: () => void }> = ({ pr, onClick }
   const label = pr.isDraft ? 'draft' : pr.state.toLowerCase()
   const tone =
     pr.state === 'MERGED'
-      ? 'text-violet-400/80'
+      ? 'text-git-renamed'
       : pr.state === 'CLOSED'
-        ? 'text-red-400/70'
-        : 'text-green-400/80'
+        ? 'text-danger'
+        : 'text-success'
   return (
-    <button
-      onClick={(e) => { e.stopPropagation(); onClick() }}
-      title="Open pull request on GitHub"
-      className={`inline-flex items-center gap-1 text-[10px] leading-none ${tone} hover:underline`}
-    >
-      <GitPullRequest size={10} />
-      <span className="tabular-nums">#{pr.number}</span>
-      <span>{label}</span>
-    </button>
+    <Tooltip label="Open pull request on GitHub">
+      <button
+        onClick={(e) => { e.stopPropagation(); onClick() }}
+        className={`inline-flex items-center gap-1 text-[10px] leading-none ${tone} hover:underline`}
+      >
+        <GitPullRequest size={10} />
+        <span className="tabular-nums">#{pr.number}</span>
+        <span>{label}</span>
+      </button>
+    </Tooltip>
   )
 }
 
@@ -452,9 +468,11 @@ const WorktreeRow: React.FC<{
     if (!disabled && next !== label) cb.onRename(next || undefined)
   }, [renameValue, label, cb, disabled])
 
+  const [menuOpen, setMenuOpen] = useState(false)
   const openMenu = useCallback(
-    () =>
-      runWorktreeContextMenu({
+    async (anchor?: MenuAnchor) => {
+      setMenuOpen(true)
+      await runWorktreeContextMenu({
         isPrimary,
         hasPr: !!pr || !!wt.prNumber,
         prUrl: pr?.url,
@@ -463,7 +481,10 @@ const WorktreeRow: React.FC<{
         beginRename: () => { setRenameValue(label); setRenaming(true) },
         beginRecolor: () => setRecoloring((v) => !v),
         deleteCount,
-      }),
+        anchor,
+      })
+      setMenuOpen(false)
+    },
     [isPrimary, pr, primaryLabel, cb, label, wt.prNumber, deleteCount],
   )
 
@@ -480,8 +501,8 @@ const WorktreeRow: React.FC<{
       title={busy ? 'Discarding' : wt.path}
       aria-busy={busy || undefined}
       aria-selected={focused}
-      className={`mx-1 px-1.5 py-1 rounded-lg select-none transition-colors ${
-        busy ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:bg-surface-4'
+      className={`mx-1 px-1.5 py-1 rounded-md select-none transition-colors ${
+        busy ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:bg-hover'
       }`}
       style={focused ? { backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)` } : undefined}
     >
@@ -546,16 +567,13 @@ const WorktreeRow: React.FC<{
                 onClick={() => onLaunch(type)}
               />
             ))}
-            <Tooltip label="More actions">
-              <button
-                disabled={disabled}
-                onClick={(e) => { e.stopPropagation(); void openMenu() }}
-                aria-label="More actions"
-                className="w-5 h-5 flex items-center justify-center rounded-lg text-muted hover:text-primary hover:bg-surface-5 transition-colors"
-              >
-                <DotsThree size={14} />
-              </button>
-            </Tooltip>
+            <MoreButton
+              label="More actions"
+              open={menuOpen}
+              disabled={disabled}
+              onOpen={(anchor) => void openMenu(anchor)}
+              className={`w-5 h-5 flex items-center justify-center rounded-lg transition-colors hover:text-primary hover:bg-surface-5 ${menuOpen ? 'text-primary bg-surface-5' : 'text-muted'}`}
+            />
           </div>
         )}
       </div>
@@ -582,8 +600,9 @@ const WorktreeRow: React.FC<{
       {recoloring && (
         <div className="flex items-center gap-1.5 flex-wrap mt-1 pl-5 pr-1">
           {worktreePalette(theme).map(({ key, color: c }) => (
+            <Tooltip key={key} label={key}>
             <button
-              key={key}
+              aria-label={key}
               disabled={disabled}
               onClick={(e) => { e.stopPropagation(); cb.onRecolor(key); setRecoloring(false) }}
               className="w-3.5 h-3.5 rounded-full transition-transform hover:scale-110"
@@ -592,8 +611,8 @@ const WorktreeRow: React.FC<{
                 outline: key === wt.color ? '2px solid var(--text-primary)' : 'none',
                 outlineOffset: 1,
               }}
-              title={key}
             />
+            </Tooltip>
           ))}
         </div>
       )}

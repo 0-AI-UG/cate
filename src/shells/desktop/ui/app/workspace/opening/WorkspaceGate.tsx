@@ -1,8 +1,7 @@
 // What the place of a shown workspace draws on its way to showing: the
 // desktop side of opening a workspace (`client/workspaces` opening.ts). Its
 // windows show only once it is `ready` and the views of its panels are
-// loaded; until then the place shows one opening surface, the logo the boot
-// splash showed, with one card under it in a fixed spot: the trust question
+// loaded; until then the place shows the opening loader or one card: the trust question
 // (at once), the runtime update (at once), or the connection's status (after
 // a grace, then kept up long enough to read). Once ready, ConnectionBlocker
 // covers the windows whenever the connection drops.
@@ -17,9 +16,9 @@ import { tryClientApp } from '../../app'
 import { closeWorkspace, selectWorkspace } from '../../navigation'
 import { useUIStore } from '../../state/uiStore'
 import { ConnectionBlocker, ConnectionStatusCard, StatusCard, useWorkspaceConnection } from '../ConnectionBlocker'
-import { RuntimeMismatchCard, useRequiredRuntimeUpdate, useRuntimeUpdate } from '../RuntimeMismatch'
+import { RuntimeMismatchCard, useRequiredRuntimeUpdate, useRuntimeUpdate, useRuntimeUpdateFailure } from '../RuntimeMismatch'
 import { useTrustInPlace, WorkspaceTrustCard } from './TrustQuestion'
-import { CateLogo } from '../../../kernel/interaction'
+import { OpeningLoader } from './OpeningLoader'
 
 /** A card for a wait shorter than this never shows. */
 const GRACE_MS = 400
@@ -86,8 +85,12 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
   const asking = useSyncExternalStore(trustStore.subscribe, () => !!workspaceId && trustStore.current()?.workspaceId === workspaceId)
   const opening = phase !== 'ready' || !viewsLoaded
   const mismatch = useRequiredRuntimeUpdate(connection) !== null
-  const immediate = mismatch || asking || updating || state.kind === 'incompatible' || state.kind === 'refused' || state.kind === 'stopped'
+  const updateFailure = useRuntimeUpdateFailure(connection)
+  const immediate = mismatch || asking || updating || !!updateFailure || state.kind === 'incompatible' || state.kind === 'refused' || state.kind === 'stopped'
   const card = useOpeningCard(opening, immediate)
+  // Plain waiting (connected, loading) is the logo and a line of text, never a card.
+  const busy = card && !asking && !mismatch && !updating && !!connection && state.kind === 'connected'
+  const workspaceName = (workspaceId && tryClientApp()?.workspaces.get(workspaceId)?.name) || 'workspace'
   // An overlay hides this place (or covers it in a detached window): the
   // question is the modal then.
   const overlay = useUIStore((s) => s.overlay)
@@ -96,10 +99,9 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
   if (!opening && !card) return <ConnectionBlocker workspaceId={workspaceId}>{children}</ConnectionBlocker>
   return (
     <div className="h-full overflow-y-auto" data-workspace-opening>
-      {/* The logo and the card are centered together. */}
       <div className="flex min-h-full flex-col items-center justify-center gap-5 px-4 py-6">
-        <CateLogo size={61} className="shrink-0 text-muted opacity-60" aria-hidden="true" />
-        {card && workspaceId && (asking
+        {!asking && (!card || busy) && <OpeningLoader label={busy ? `Opening ${workspaceName}` : undefined} />}
+        {card && !busy && workspaceId && (asking
           ? <WorkspaceTrustCard workspaceId={workspaceId} />
           : (
             <div data-connection-blocker className="flex w-full justify-center">
@@ -113,8 +115,8 @@ export function WorkspaceGate({ workspaceId, children }: { workspaceId: string |
   )
 }
 
-/** The card while the workspace is not ready: the connection's status, that
- *  it is loading once connected, or that it is not open here. */
+/** The card while the workspace is not ready: the connection's status, or
+ *  that it is not open here (connected and loading is the logo, above). */
 function OpeningStatus({ workspaceId, connection, state }: { workspaceId: string; connection: WorkspaceConnection | undefined; state: ConnectionState }): JSX.Element {
   if (!connection || state.kind === 'closed') {
     return (
@@ -128,6 +130,5 @@ function OpeningStatus({ workspaceId, connection, state }: { workspaceId: string
       />
     )
   }
-  if (state.kind === 'connected') return <StatusCard title="Opening" message="Loading the workspace." busy />
   return <ConnectionStatusCard workspaceId={workspaceId} connection={connection} state={state} />
 }

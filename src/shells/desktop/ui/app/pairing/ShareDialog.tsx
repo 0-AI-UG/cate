@@ -1,82 +1,130 @@
-// "Share": who can join a workspace (its network access), a one-time code
-// for the next device (each one confirmed first), and the devices that joined. Picking wider access is
-// the person's consent; narrower access asks first, since it cuts devices
-// off (`changeNetwork`).
+// "Share": a compact list dialog (the workspace actions' shell). Who can join
+// (the workspace's network access), an invite (one one-time code, QR for an
+// iPhone and typed for another computer, shown under its row), and the
+// devices that have access. Picking wider access, or an invite, is the person's
+// consent; narrower access asks first, since it cuts devices off
+// (`changeNetwork`). Keys from `useListNavigation`.
 
 import { useState } from 'react'
-import { Users } from 'lucide-react'
-import { Button, Modal, SEGMENT } from '../../kernel/interaction'
+import { Check } from 'lucide-react'
+import { Button, ListDialog, COMPACT_DIALOG_WIDTH, useDialogHints, useListNavigation } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { useWorkspaceSetting } from '../../kernel/settings'
 import type { RuntimeNetwork } from '@runtime/daemon/contract'
 import { sameNetworkProblemMessage } from '@runtime/pairing/contract'
 import type { SameNetworkProblem } from '@runtime/transports/contract'
+import { useOtherClients } from '../../client/document'
 import { changeNetwork } from '../../runtime/daemon'
 import { clientApp } from '../app'
 import { useUIStore } from '../state/uiStore'
 import { PairingCode, WorkspaceDevices } from './DevicesPage'
 
-const ACCESS: { value: RuntimeNetwork; label: string; detail: string }[] = [
-  { value: 'off', label: 'Host computer only', detail: 'Only the machine the workspace runs on can open it.' },
-  { value: 'sameNetwork', label: 'Nearby only', detail: 'Paired devices can join while they are on the same network.' },
-  { value: 'cateConnect', label: 'Anywhere', detail: 'Invited devices can join from any network.' },
+const ACCESS: { value: RuntimeNetwork; label: string; detail?: string }[] = [
+  { value: 'off', label: 'Host computer only' },
+  { value: 'sameNetwork', label: 'Nearby', detail: 'same network' },
+  { value: 'cateConnect', label: 'Anywhere', detail: 'any network' },
 ]
+
+// The rows, in order: the access options, then the invite.
+const INVITE_ROW = ACCESS.length
 
 export function ShareDialog(): JSX.Element | null {
   const workspaceId = useUIStore((s) => s.shareWorkspaceId)
   if (!workspaceId) return null
-  return <OpenShareDialog workspaceId={workspaceId} />
+  return <OpenShareDialog key={workspaceId} workspaceId={workspaceId} />
 }
 
 function OpenShareDialog({ workspaceId }: { workspaceId: string }): JSX.Element {
   const close = () => useUIStore.getState().openShare(null)
   const name = clientApp().workspaces.get(workspaceId)?.name ?? 'workspace'
+  const others = useOtherClients(workspaceId)
   return (
-    <Modal onClose={close} width={520} icon={<Users size={16} />} title={`Share "${name}"`} bodyClassName="px-5 py-4 overflow-y-auto">
-      <SharePanel workspaceId={workspaceId} onCancel={close} />
-    </Modal>
+    <ListDialog
+      onClose={close}
+      ariaLabel={`Share ${name}`}
+      width={COMPACT_DIALOG_WIDTH}
+      title={`Share "${name}"`}
+      wrapTitle
+      subtitle={others.length > 0 ? `${others.length} here now` : undefined}
+    >
+      <SharePanel workspaceId={workspaceId} />
+    </ListDialog>
   )
 }
 
-export function SharePanel({ workspaceId, onCancel }: { workspaceId: string; onCancel?: () => void }): JSX.Element {
+const ROW_CLASS = 'flex min-h-7 w-full items-center gap-2.5 rounded-md px-2 py-1 text-left text-[13px] text-primary transition-colors'
+const SECTION_CLASS = 'px-2 pb-0.5 pt-1.5 text-[11px] text-muted'
+
+export function SharePanel({ workspaceId }: { workspaceId: string }): JSX.Element {
   const network = useWorkspaceSetting(workspaceId, 'runtimeNetwork')
-  const selected = ACCESS.find((option) => option.value === network)
+  const [invite, setInvite] = useState(false)
   // From the shown code: devices could not reach this machine on its network.
   const [problem, setProblem] = useState<SameNetworkProblem | null>(null)
+
   const choose = (value: RuntimeNetwork) => {
     if (value === network) return
     changeNetwork(workspaceId, network, value).catch((err: unknown) => clientUi().showError(errorMessage(err, 'Could not change who can join.')))
   }
+  const run = (index: number) => {
+    if (index === INVITE_ROW) setInvite((shown) => !shown)
+    else choose(ACCESS[index].value)
+  }
+  const nav = useListNavigation({
+    count: ACCESS.length + 1,
+    onPick: run,
+    initial: ACCESS.findIndex((option) => option.value === network),
+  })
+  useDialogHints(nav.hints)
+
+  const rowState = (index: number, on: boolean) => `${index === nav.active || on ? 'bg-row-selected' : ''} hover:bg-row-selected`
+
   return (
-    <div className="flex flex-col gap-5">
-      <p className="text-[13px] text-secondary">Work together in the same live workspace.</p>
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] font-medium text-primary">Who can join</span>
-          <div role="radiogroup" aria-label="Who can join" className={SEGMENT.group}>
-            {ACCESS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={network === option.value}
-                onClick={() => choose(option.value)}
-                className={SEGMENT.seg(network === option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {problem && network === 'sameNetwork' ? (
-          <div role="alert" className="flex items-center justify-between gap-3">
-            <span className="text-xs text-warning">{sameNetworkProblemMessage(problem)}</span>
-            <Button size="sm" variant="primary" onClick={() => choose('cateConnect')}>Use Anywhere</Button>
-          </div>
-        ) : selected && <span className="text-xs text-muted">{selected.detail}</span>}
+    <div tabIndex={-1} data-autofocus onKeyDown={nav.onKeyDown} className="flex min-h-0 flex-col gap-px overflow-y-auto outline-none">
+      <span className={SECTION_CLASS} id="share-access">Who can join</span>
+      <div className="flex flex-col gap-px" role="radiogroup" aria-labelledby="share-access">
+        {ACCESS.map((option, index) => {
+          const on = network === option.value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              {...nav.rowProps(index)}
+              role="radio"
+              aria-checked={on}
+              className={`${ROW_CLASS} ${rowState(index, false)}`}
+            >
+              <span className="min-w-0 flex-1 truncate">{option.label}</span>
+              {option.detail && <span className="shrink-0 text-[12px] text-muted">{option.detail}</span>}
+              <span className="flex w-3.5 shrink-0 justify-center text-muted">{on && <Check size={13} />}</span>
+            </button>
+          )
+        })}
       </div>
-      <PairingCode workspaceId={workspaceId} onSameNetworkProblem={setProblem} onCancel={onCancel} />
-      <div className="border-t border-subtle" />
+      {problem && network === 'sameNetwork' && (
+        <div role="alert" className="flex items-center justify-between gap-3 px-2 py-1">
+          <span className="text-xs text-warning">{sameNetworkProblemMessage(problem)}</span>
+          <Button size="sm" variant="primary" onClick={() => choose('cateConnect')}>Use Anywhere</Button>
+        </div>
+      )}
+
+      <button
+        type="button"
+        {...nav.rowProps(INVITE_ROW)}
+        role={undefined}
+        aria-expanded={invite}
+        className={`${ROW_CLASS} mt-1 ${rowState(INVITE_ROW, invite)}`}
+      >
+        <span className="min-w-0 flex-1 truncate">Invite a device</span>
+      </button>
+      {invite && (
+        <PairingCode
+          workspaceId={workspaceId}
+          onSameNetworkProblem={setProblem}
+          onStale={() => setInvite(false)}
+        />
+      )}
+      <span className="px-2 pb-1 pt-1 text-[11px] text-muted">Invited devices can read files and run commands as you.</span>
+
       <WorkspaceDevices workspaceId={workspaceId} />
     </div>
   )

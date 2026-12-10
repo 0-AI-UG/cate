@@ -25,7 +25,7 @@ interface GitStatusFileEntry {
 export interface GitDecoration {
   /** Single-letter status badge, e.g. 'M', 'A', 'D', 'R', 'U', '!'. */
   letter: string
-  /** Tailwind text-color class applied to both the name tint and the badge. */
+  /** Semantic git-state text class (globals.css) applied to both the name tint and the badge. */
   colorClass: string
   /** Human-readable status, used for the badge tooltip. */
   title: string
@@ -60,8 +60,8 @@ export function toPosixPath(p: string): string {
 const FOLDER_COLOR: Record<FolderChangeKind, string> = {
   // A folder containing real (tracked) changes reads as "modified"; a folder
   // that only holds brand-new files reads as "untracked".
-  changed: 'text-yellow-400',
-  untracked: 'text-green-400',
+  changed: 'text-git-modified',
+  untracked: 'text-git-added',
 }
 
 export function folderColorClass(kind: FolderChangeKind): string {
@@ -81,14 +81,14 @@ export function effectiveStatusChar(index: string, workingDir: string): string {
 export function gitDecorationFor(index: string, workingDir: string): GitDecoration | null {
   const c = effectiveStatusChar(index, workingDir)
   switch (c) {
-    case 'M': return { letter: 'M', colorClass: 'text-yellow-400', title: 'Modified' }
-    case 'A': return { letter: 'A', colorClass: 'text-green-400', title: 'Added' }
-    case 'D': return { letter: 'D', colorClass: 'text-red-400', title: 'Deleted', strike: true }
-    case 'R': return { letter: 'R', colorClass: 'text-blue-400', title: 'Renamed' }
-    case 'C': return { letter: 'C', colorClass: 'text-green-400', title: 'Copied' }
-    case 'T': return { letter: 'T', colorClass: 'text-yellow-400', title: 'Type changed' }
-    case '?': return { letter: 'U', colorClass: 'text-green-400', title: 'Untracked' }
-    case 'U': return { letter: '!', colorClass: 'text-orange-400', title: 'Conflict' }
+    case 'M': return { letter: 'M', colorClass: 'text-git-modified', title: 'Modified' }
+    case 'A': return { letter: 'A', colorClass: 'text-git-added', title: 'Added' }
+    case 'D': return { letter: 'D', colorClass: 'text-git-deleted', title: 'Deleted', strike: true }
+    case 'R': return { letter: 'R', colorClass: 'text-git-renamed', title: 'Renamed' }
+    case 'C': return { letter: 'C', colorClass: 'text-git-added', title: 'Copied' }
+    case 'T': return { letter: 'T', colorClass: 'text-git-modified', title: 'Type changed' }
+    case '?': return { letter: 'U', colorClass: 'text-git-added', title: 'Untracked' }
+    case 'U': return { letter: '!', colorClass: 'text-warning', title: 'Conflict' }
     case ' ':
     case '':
       return null

@@ -5,12 +5,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileText, Search as MagnifyingGlass } from 'lucide-react'
-import { Icon, LoadingState, PaletteDialogShell, PaletteTextInput, useResolvedShortcuts } from '../../kernel/interaction'
+import { ActionKeys, Icon, LoadingState, Modal, ModalCard, PaletteTextInput, useListNavigation } from '../../kernel/interaction'
 import { tryRuntimeFor } from '@kernel/rpc/client'
+import { useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
 import { PanelTitle, usePanelTitles, type PanelTitleProps } from '../../client/host'
 import { useWorkspaceList } from '../../client/workspaces'
-import { availableActions, createPanel, creatableDefinitions, focusedPanelId, panelDefinition, worktreeChoices } from '@client/host'
+import { availableActions, createPanel, creatableDefinitions, newPanelNear, panelDefinition, worktreeChoices } from '@client/host'
 import { useActionsVersion } from '../../client/host/hooks'
 import { getRecentFiles } from '@workspace/files/client'
 import { pathDisplayName } from '@workspace/files/contract'
@@ -29,33 +30,34 @@ export function CommandPalette(): JSX.Element | null {
   return <OpenPalette />
 }
 
-function OpenPalette(): JSX.Element {
+export function CommandPalettePreview(): JSX.Element {
+  return <OpenPalette preview />
+}
+
+function OpenPalette({ preview = false }: { preview?: boolean }): JSX.Element {
   const setOpen = useUIStore((s) => s.setCommandPaletteOpen)
   const workspaceId = useUIStore((s) => s.selectedWorkspaceId)
   const windowId = useWindowId()
-  const shortcuts = useResolvedShortcuts()
   useActionsVersion()
   const list = useWorkspaceList(clientApp().workspaces)
   const doc = useDocument(workspaceId, (d) => d)
+  const root = useWorkspaceRoot(workspaceId)
   const titles = usePanelTitles(workspaceId)
 
   const [searchText, setSearchText] = useState('')
-  const [selectedIndex, setSelectedIndex] = useState(0)
   const [fileResults, setFileResults] = useState<FileItem[]>([])
   const [searching, setSearching] = useState(false)
-  const selectedRowRef = useRef<HTMLDivElement>(null)
   const query = searchText.trim().toLowerCase()
 
   const close = useCallback(() => setOpen(false), [setOpen])
 
   const commands = commandItems({
     actions: availableActions({ workspaceId }),
-    shortcuts,
     runAction: (action) => { runWindowAction(action) },
     inWorktree: workspaceId ? creatableDefinitions().filter((definition) => definition.creation?.inWorktree) : [],
-    worktrees: worktreeChoices(doc.worktrees),
+    worktrees: worktreeChoices(doc.worktrees, root),
     create: (type, options) => {
-      if (workspaceId) createPanel(workspaceId, type, { ...options, near: focusedPanelId(workspaceId) ?? undefined })
+      if (workspaceId) createPanel(workspaceId, type, { ...options, near: newPanelNear(workspaceId) })
     },
   }, query)
   const workspaces = workspaceItems(list.entries, workspaceId, query)
@@ -91,12 +93,10 @@ function OpenPalette(): JSX.Element {
   const flat: PaletteItem[] = [...commands, ...workspaces, ...panels, ...files]
   const total = flat.length
 
-  useEffect(() => {
-    setSelectedIndex((prev) => (prev >= total ? Math.max(0, total - 1) : prev))
-  }, [total])
-  useEffect(() => {
-    selectedRowRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedIndex])
+  // Focus stays on the list, so its digits pick rows; typing goes to the search.
+  const searchRef = useRef<HTMLInputElement>(null)
+  const nav = useListNavigation({ count: total, onPick: (i) => activate(flat[i]), pickLabel: 'Run', typeInto: searchRef })
+  const selectedIndex = nav.active
 
   const activate = (item: PaletteItem): void => {
     // Close first, so an action that opens another overlay is not covered.
@@ -115,45 +115,21 @@ function OpenPalette(): JSX.Element {
   ]
 
   let index = 0
-  return (
-    <PaletteDialogShell
-      onClose={close}
-      ariaLabel="Command palette"
-      cardClassName="w-[600px] max-w-[600px] max-h-[440px] mt-[120px] overflow-hidden flex flex-col self-start"
-      cardProps={{ 'data-onboarding': 'command-palette' }}
-    >
-      <div className="p-2 shrink-0">
+  const bodyClassName = 'flex min-h-0 flex-1 flex-col'
+  const content = (
+    <>
+      <div className="p-1.5 shrink-0">
         <PaletteTextInput
+          ref={searchRef}
+          aria-label="Search"
           icon={<MagnifyingGlass size={15} />}
-          autoFocus
           value={searchText}
-          onChange={(e) => { setSearchText(e.target.value); setSelectedIndex(0) }}
-          onKeyDown={(e) => {
-            switch (e.key) {
-              case 'ArrowDown':
-                e.preventDefault()
-                setSelectedIndex((prev) => (total === 0 ? 0 : (prev + 1) % total))
-                break
-              case 'ArrowUp':
-                e.preventDefault()
-                setSelectedIndex((prev) => (total === 0 ? 0 : (prev - 1 + total) % total))
-                break
-              case 'Enter': {
-                e.preventDefault()
-                const item = flat[selectedIndex]
-                if (item) activate(item)
-                break
-              }
-              case 'Escape':
-                e.preventDefault()
-                close()
-                break
-            }
-          }}
+          {...nav.fieldProps}
+          onChange={(e) => { setSearchText(e.target.value); nav.setActive(0) }}
           placeholder="Search commands, workspaces, panels and files"
         />
       </div>
-      <div className="flex-1 overflow-y-auto pb-1.5">
+      <div role="listbox" aria-label="Results" tabIndex={-1} data-autofocus="" className="flex-1 overflow-y-auto pb-1 outline-none">
         {total === 0 ? (
           <div className="text-muted text-[13px] text-center py-5">
             {searching ? <LoadingState label="Searching" size={14} /> : 'No results'}
@@ -163,22 +139,18 @@ function OpenPalette(): JSX.Element {
           const showSeparator = sections.slice(0, sectionIndex).some((s) => s.items.length > 0)
           return (
             <React.Fragment key={section.label}>
-              {showSeparator && <div className="mx-3.5 my-1 border-t border-subtle" />}
-              <div className="px-3.5 pt-2 pb-1 text-[11px] font-semibold text-muted">{section.label}</div>
+              {showSeparator && <div className="mx-3 my-0.5 border-t border-subtle" />}
+              <div className="px-3 pt-1.5 pb-0.5 text-[11px] font-semibold text-muted">{section.label}</div>
               {section.items.map((item) => {
                 const i = index++
                 const selected = i === selectedIndex
                 return (
                   <div
                     key={`${item.kind}:${itemKey(item)}`}
-                    ref={selected ? selectedRowRef : undefined}
-                    role="option"
-                    aria-selected={selected}
-                    className={`flex items-center gap-2.5 mx-1.5 px-2.5 py-1.5 cursor-pointer rounded-md ${
-                      selected ? 'bg-[rgb(var(--agent-rgb))]/25 ring-1 ring-inset ring-[rgb(var(--agent-rgb))]/40' : ''
+                    {...nav.rowProps(i)}
+                    className={`flex items-center gap-2.5 mx-1 px-2 py-1 cursor-pointer rounded-md ${
+                      selected ? 'bg-row-selected' : ''
                     }`}
-                    onClick={() => activate(item)}
-                    onMouseEnter={() => setSelectedIndex(i)}
                   >
                     <ItemRow item={item} panelTitle={item.kind === 'panel' && doc.panels[item.panelId] ? titles.props(doc.panels[item.panelId]) : undefined} />
                   </div>
@@ -188,7 +160,31 @@ function OpenPalette(): JSX.Element {
           )
         })}
       </div>
-    </PaletteDialogShell>
+    </>
+  )
+
+  if (preview) {
+    return (
+      <div data-onboarding="command-palette" aria-hidden="true" ref={(element) => { if (element) element.inert = true }} className="w-[600px] max-w-full">
+        <ModalCard bodyClassName={bodyClassName} className="max-h-[min(44vh,380px)]" hints={nav.hints} escapeHint="Close">
+          {content}
+        </ModalCard>
+      </div>
+    )
+  }
+
+  return (
+    <Modal
+      onClose={close}
+      ariaLabel="Command palette"
+      width={600}
+      bodyClassName={bodyClassName}
+      hints={nav.hints}
+      onKeyDown={nav.onKeyDown}
+      blocksShortcuts={false}
+    >
+      {content}
+    </Modal>
   )
 }
 
@@ -207,7 +203,7 @@ function ItemRow({ item, panelTitle }: { item: PaletteItem; panelTitle?: PanelTi
       return <>
         <span className="shrink-0 text-secondary">{item.icon ? <Icon name={item.icon} size={ICON_SIZE} /> : <FileText size={ICON_SIZE} />}</span>
         <span className="text-[13px] text-primary flex-1 truncate">{item.title}</span>
-        {item.shortcut && <kbd className="text-[11px] text-muted shrink-0">{item.shortcut}</kbd>}
+        {item.action && <ActionKeys action={item.action} />}
       </>
     case 'workspace':
       return <>
@@ -225,7 +221,7 @@ function ItemRow({ item, panelTitle }: { item: PaletteItem; panelTitle?: PanelTi
       </>
     case 'file':
       return <>
-        <span className="shrink-0 text-amber-400"><FileText size={ICON_SIZE} /></span>
+        <span className="shrink-0 text-[var(--panel-editor)]"><FileText size={ICON_SIZE} /></span>
         <div className="flex-1 min-w-0">
           <div className="text-primary text-[13px] truncate">{item.name}</div>
           <div className="text-muted text-[11px] truncate">{item.relativePath}</div>

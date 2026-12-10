@@ -1,26 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RpcError } from '@kernel/rpc/contract'
-import { CATE_API_VERSION, defineCateApi, defineCliArea, opt, arr, panel, str, versionApi, type ApiSessionContext } from '../contract'
+import { CATE_API_VERSION, defineCateApi, defineCliOptIn, opt, arr, panel, str, versionApi, type ApiSessionContext } from '../contract'
 import { ApiRouter, ApiTokenRegistry, registerKernelApi, resolveTarget, type ApiPanelInfo } from './index'
 
-// Areas as modules declare them (the kernel knows none).
-const TEST_AREAS = {
-  terminal: defineCliArea({
-    label: 'Terminal',
-    read: { key: 'cliTerminalReadEnabled', code: 'terminal-read-disabled', detail: 'read' },
-    control: { key: 'cliTerminalInputEnabled', code: 'terminal-input-disabled', detail: 'input' },
-  }),
-  panel: defineCliArea({
-    label: 'Panels',
-    read: { key: 'cliPanelReadEnabled', code: 'panel-read-disabled', detail: 'read' },
-    control: { key: 'cliPanelControlEnabled', code: 'panel-control-disabled', detail: 'control' },
-  }),
-  notify: defineCliArea({
-    label: 'Notifications',
-    control: { key: 'cliNotifyEnabled', code: 'notify-disabled', detail: 'notify' },
-  }),
-}
-
+// An opt-in as a module declares it (the kernel knows none).
+const NOTIFY = defineCliOptIn({ key: 'cliNotifyEnabled', code: 'notify-disabled', label: 'Notifications', detail: 'notify' })
 
 const terminalLike = defineCateApi(
   'terminal',
@@ -28,9 +12,8 @@ const terminalLike = defineCateApi(
     read: { access: 'read', handler: 'session', args: { lines: opt(str) } },
     type: { access: 'control', handler: 'session', target: 'sticky', args: { text: str } },
     slow: { access: 'read', handler: 'session', timeoutMs: 20 },
-    wipe: { access: 'control', handler: 'session', optIn: TEST_AREAS.notify },
+    wipe: { access: 'control', handler: 'session', optIn: NOTIFY },
   },
-  { area: TEST_AREAS.terminal },
 )
 
 const panelLike = defineCateApi(
@@ -40,15 +23,11 @@ const panelLike = defineCateApi(
     'target.set': { access: 'read', handler: 'service', args: { panelId: panel() } },
     watch: { access: 'read', handler: 'service', args: { panelIds: opt(arr(panel('terminal'))) } },
   },
-  { area: TEST_AREAS.panel },
 )
 
 const ALL_ON: Record<string, unknown> = {
   cliEnabled: true,
-  cliTerminalReadEnabled: true,
-  cliTerminalInputEnabled: true,
-  cliPanelReadEnabled: true,
-  cliPanelControlEnabled: true,
+  cliControlEnabled: true,
   cliNotifyEnabled: true,
 }
 
@@ -87,24 +66,24 @@ describe('ApiRouter gating', () => {
     })
   })
 
-  it('checks the area cell for the method access class', async () => {
+  it('checks the control switch for control methods', async () => {
     const { router, settings, cli } = setup([{ id: 'term-1', type: 'terminal' }])
-    settings.cliTerminalInputEnabled = false
+    settings.cliControlEnabled = false
     await expect(router.call(cli.caller, 'cate.terminal.read', { panelId: 'term-1' })).resolves.toBeDefined()
     await expect(router.call(cli.caller, 'cate.terminal.type', { panelId: 'term-1', text: 'x' })).rejects.toThrow(
-      /^terminal-input-disabled/,
+      /^cli-control-disabled/,
     )
   })
 
-  it('needs the opt-in cell on top of the area cell', async () => {
+  it('needs the opt-in on top of the control switch', async () => {
     const { router, settings, cli } = setup([{ id: 'term-1', type: 'terminal' }])
     const wipe = () => router.call(cli.caller, 'cate.terminal.wipe', { panelId: 'term-1' })
     settings.cliNotifyEnabled = false
     await expect(wipe()).rejects.toThrow(/^notify-disabled/)
     settings.cliNotifyEnabled = true
-    settings.cliTerminalInputEnabled = false
-    await expect(wipe()).rejects.toThrow(/^terminal-input-disabled/)
-    settings.cliTerminalInputEnabled = true
+    settings.cliControlEnabled = false
+    await expect(wipe()).rejects.toThrow(/^cli-control-disabled/)
+    settings.cliControlEnabled = true
     await expect(wipe()).resolves.toEqual({ panelId: 'term-1', method: 'wipe' })
   })
 

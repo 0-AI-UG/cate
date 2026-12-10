@@ -32,6 +32,7 @@ import {
 } from '../contract'
 import type { AgentsBase, AgentTerminals } from './core'
 import { createAgentStatusMachine, type AgentStatusMachine } from './status'
+import { AGENT_WAIT_SETTLE_MS } from './settle'
 import { createResumeStamps, type ResumeStamps } from './stamps'
 import { agentStepOf } from './steps'
 import { typePrompt } from './promptInput'
@@ -100,6 +101,7 @@ interface TerminalInfo {
   probing?: boolean
   probeAfter?: number
   processPid?: number
+  resumedSession?: TerminalResumeStamp
 }
 
 /** How long a sent prompt has to start a turn before the send reports it was
@@ -135,9 +137,9 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   const hookAgent = new Map<string, AgentId>()
   /** Attachments consumed with the next native context injection. */
   const attachmentContext = new Map<string, string>()
-  /** Whether each terminal's agent has Cate's hook files where it runs,
-   *  inspected once per agent run (absent while unknown). */
-  const hookFiles = new Map<string, { agentId: AgentId; installed: boolean | null }>()
+  /** Hook installation and CLI-owned trust for silent agents, rechecked
+   *  every 15 seconds until a lifecycle hook proves the integration works. */
+  const hookFiles = new Map<string, { agentId: AgentId; installed: boolean | null; needsApproval?: boolean; checkedAt: number }>()
 
   const panelOf = (terminalId: string): string | null => terminals.get(terminalId)?.panelId ?? null
   const changed = (terminalId: string): void => {
@@ -147,15 +149,25 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     for (const listener of changeListeners) listener(panelId)
   }
 
+  /** Attention notifications wait as long as clients wait to show a wait
+   *  (settle.ts): one whose wait a turn ends within that time never goes. */
+  const pendingAttention = new Map<string, ReturnType<typeof setTimeout>>()
   const status: AgentStatusMachine = createAgentStatusMachine((change) => {
     changed(change.terminalId)
+    clearTimeout(pendingAttention.get(change.terminalId))
+    pendingAttention.delete(change.terminalId)
     const panelId = panelOf(change.terminalId)
-    if (!panelId || !change.attention) return
-    notifications.publish(agentAttentionNotification({
-      panelId,
-      agentName: change.agentId ? AGENT_DEFS[change.agentId].displayName : null,
-      permission: change.attention.permission,
-    }))
+    const attention = change.attention
+    if (!panelId || !attention) return
+    pendingAttention.set(change.terminalId, setTimeout(() => {
+      pendingAttention.delete(change.terminalId)
+      if (panelOf(change.terminalId) !== panelId || status.status(change.terminalId) !== 'waitingForInput') return
+      notifications.publish(agentAttentionNotification({
+        panelId,
+        agentName: change.agentId ? AGENT_DEFS[change.agentId].displayName : null,
+        permission: attention.permission,
+      }))
+    }, AGENT_WAIT_SETTLE_MS))
   })
 
   const stamps: ResumeStamps = createResumeStamps({
@@ -178,7 +190,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       const panelId = panelOf(terminalId)
       if (!panelId) return null
       if (sessionId) resets.observe(terminalId, { agentId, sessionId })
-      const relations = promptContext.consume(panelId, agentId)
+      const relations = promptContext.consume(panelId)
       const attachments = attachmentContext.get(terminalId)
       attachmentContext.delete(terminalId)
       return [relations, attachments].filter(Boolean).join('\n\n') || null
@@ -187,6 +199,8 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
 
   const forget = (terminalId: string): void => {
     resets.drop(terminalId)
+    clearTimeout(pendingAttention.get(terminalId))
+    pendingAttention.delete(terminalId)
     const info = terminals.get(terminalId)
     presence.drop(terminalId)
     hooks.forgetTerminal(terminalId)
@@ -219,10 +233,16 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const launched = spawn.launch?.kind === AGENT_LAUNCH.start && isAgentId((spawn.launch.params as { agentId?: unknown })?.agentId)
       ? AGENT_DEFS[(spawn.launch.params as { agentId: AgentId }).agentId]
       : agentForLaunchCommand(spawn.executable)
-    terminals.set(spawn.terminalId, { panelId: spawn.panelId, cwd })
+    const saved = spawn.panelId ? stampsFile.get()[spawn.panelId] : undefined
+    const resumedSession = spawn.launch?.kind === TERMINAL_RESTORE_LAUNCH.kind && saved
+      && saved.binding === bindingOf(document.panel(spawn.panelId!)) && AGENT_DEFS[saved.agentId].resume.opensAtPrompt
+      ? saved : undefined
+    terminals.set(spawn.terminalId, { panelId: spawn.panelId, cwd, resumedSession })
     if (spawn.panelId) panelTerminal.set(spawn.panelId, spawn.terminalId)
     // A started agent's first prompt takes its attachments through the hook.
     const startParams = spawn.launch?.kind === AGENT_LAUNCH.start ? spawn.launch.params as { prompt?: unknown; attachments?: unknown } : null
+    // Working on its launch prompt from the start, not ready until its first hook.
+    if (launched && typeof startParams?.prompt === 'string') status.noteLaunchPrompt(spawn.terminalId)
     if (launched && typeof startParams?.prompt === 'string' && isPromptAttachments(startParams.attachments)) {
       const { context } = agentPromptInput(launched.id, startParams.prompt, startParams.attachments)
       if (context) attachmentContext.set(spawn.terminalId, context)
@@ -288,6 +308,10 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       visit(scan.pid)
       const candidate = candidates.length === 1 ? candidates[0] : null
       if (info.processPid !== candidate?.pid) {
+        if (info.processPid !== undefined) {
+          info.resumedSession = undefined
+          status.clearResumeObservation(scan.terminalId)
+        }
         info.processPid = candidate?.pid
         if (processSessions.delete(scan.terminalId)) changed(scan.terminalId)
       }
@@ -298,6 +322,14 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
           if (disposed || terminals.get(scan.terminalId) !== info || info.processPid !== candidate.pid || stamps.latest(scan.terminalId)) return
           if (session) {
             const next = { agentId: session.agentId, sessionId: session.sessionId, cwd: session.cwd ?? info.cwd }
+            // Codex defers SessionStart until input even when Cate deliberately
+            // resumed it. Confirm the requested session through this exact pid
+            // for display. Only lifecycle events can allow prompt delivery.
+            const resumed = info.resumedSession
+            info.resumedSession = undefined
+            if (resumed?.agentId === next.agentId && resumed.sessionId === next.sessionId && resumed.cwd === next.cwd) {
+              status.noteResumedSession(scan.terminalId, resumed.agentId)
+            }
             const previous = processSessions.get(scan.terminalId)
             if (previous?.sessionId !== next.sessionId || previous.agentId !== next.agentId || previous.cwd !== next.cwd) {
               processSessions.set(scan.terminalId, next)
@@ -321,6 +353,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const agentId = opened?.id ?? hook.agentId
     const wasPresent = status.present(scan.terminalId)
     status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId)
+    if (status.present(scan.terminalId) && agentId && hookAgent.get(scan.terminalId) !== agentId) hooksMissing(scan.terminalId, agentId)
     if (wasPresent !== status.present(scan.terminalId)) changed(scan.terminalId)
   }))
 
@@ -383,17 +416,21 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
    *  terminal's checkout. Unknown until inspected (not missing). */
   const hooksMissing = (terminalId: string, agentId: AgentId): boolean => {
     if (hookAgent.get(terminalId) === agentId) return false
-    const files = hookFiles.get(terminalId)
-    if (files?.agentId === agentId) return files.installed === false
+    const cached = hookFiles.get(terminalId)
+    const files = cached?.agentId === agentId ? cached : undefined
+    if (files && Date.now() - files.checkedAt < 15_000) return files.installed === false
     const cwd = terminals.get(terminalId)?.cwd
     if (!cwd) return false
-    const entry = { agentId, installed: null as boolean | null }
+    const entry = { agentId, installed: files?.installed ?? null, needsApproval: files?.needsApproval, checkedAt: Date.now() }
     hookFiles.set(terminalId, entry)
-    void hooks.hooksInstalled(cwd, agentId).then((installed) => {
+    void hooks.hooksInstalled(cwd, agentId).then(async (installed) => {
+      if (hookFiles.get(terminalId) !== entry || hookAgent.get(terminalId) === agentId) return
+      const trust = installed ? await hooks.hookTrust(cwd, agentId, terminalId) : 'unknown'
       if (hookFiles.get(terminalId) !== entry) return
       entry.installed = installed
-      if (!installed) changed(terminalId)
-    }, () => {})
+      entry.needsApproval = trust === 'approval-required'
+      if (files?.installed !== installed || files?.needsApproval !== entry.needsApproval) changed(terminalId)
+    }).catch(() => {})
     return false
   }
 
@@ -414,12 +451,14 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // the panel shows the terminal again, the status stays.
       label: agentName,
       contextPolicy: !def ? null : def.promptContextHook ? 'supported' : 'unsupported',
-      contextPending: present && !!def?.promptContextHook && !hooksMissing(terminalId, agentId!) && promptContext.peek(panelId, agentId) !== null,
+      contextPending: present && !!def?.promptContextHook && !hooksMissing(terminalId, agentId!) && promptContext.peek(panelId) !== null,
       status: current,
       present,
       canReceivePrompt: status.canReceivePrompt(terminalId),
+      ...(status.resumeObserved(terminalId) ? { resumeObserved: true as const } : {}),
       session: sessionOf(panelId, terminalId),
       ...(present && agentId && hooksMissing(terminalId, agentId) ? { hooksMissing: true as const } : {}),
+      ...(present && agentId && hookAgent.get(terminalId) !== agentId && hookFiles.get(terminalId)?.needsApproval ? { hooksNeedApproval: true as const } : {}),
     }
   }
 
@@ -476,7 +515,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       }
       return result
     },
-    async conversation(panelId): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null> {
+    async conversation(panelId, log): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null> {
       const session = sessionOf(panelId, liveTerminal(panelId))
       if (!session?.agentId) return null
       const messages = await hooks.readConversation({
@@ -484,7 +523,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
         agentId: session.agentId,
         sessionId: session.sessionId,
         cwd: session.cwd,
-      })
+      }, log)
       return messages ? { session, messages } : null
     },
     async conversationStamp(panelId) {
@@ -531,6 +570,8 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     dispose() {
       disposed = true
       processSessions.clear()
+      for (const timer of pendingAttention.values()) clearTimeout(timer)
+      pendingAttention.clear()
       for (const off of offs.splice(0)) off()
       stampsFile.dispose()
     },

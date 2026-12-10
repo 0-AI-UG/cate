@@ -1,9 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import { shortcutRecording } from '../shortcuts/recording'
 
-const layers: Array<{ order: number; key(event: KeyboardEvent): void }> = []
+// Every open dialog, menu and popover is a layer. The topmost one gets
+// Escape; while any is open the window's raw keys stand down (`layerOpen`),
+// and while a modal one is open an action's key only presses that dialog's
+// own control for the action (`pressDialogAction`).
+const layers: Array<{ order: number; modal: boolean; key(event: KeyboardEvent): void }> = []
 let nextOrder = 100002
 function dispatch(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return
+  // A shortcut recorder's Escape cancels the recording, not the layer.
+  if (event.key !== 'Escape' || shortcutRecording()) return
   layers.at(-1)?.key(event)
 }
 
@@ -11,13 +17,56 @@ export function isTopDialogLayer(order: number): boolean {
   return layers.at(-1)?.order === order
 }
 
-/** Settings and its child dialogs share one Escape owner. */
-export function useDialogLayer(onEscape?: (event: KeyboardEvent) => void): number {
+/** A dialog, menu or popover is open. */
+export function layerOpen(): boolean {
+  return layers.length > 0
+}
+
+/** A modal dialog is open: the app behind it takes no keys. */
+export function modalLayerOpen(): boolean {
+  return layers.some((layer) => layer.modal)
+}
+
+/** The action a control runs, on the control (set by `Tooltip action`) or on
+ *  the key caps of the row it is in (`ActionKeys`, a menu row's key). */
+export const ACTION_ATTRIBUTE = 'data-action'
+export const ACTION_KEYS_ATTRIBUTE = 'data-action-keys'
+
+/** While a modal dialog is open its keys are its own: an action's key
+ *  presses the control in the topmost dialog that shows that action (a row
+ *  with its key caps, a button whose tooltip names it), so every key a dialog
+ *  shows works there. True when one was pressed; false when the dialog shows
+ *  no such control (nothing behind the dialog runs); null when no modal
+ *  dialog is open. */
+export function pressDialogAction(action: string): boolean | null {
+  if (!modalLayerOpen()) return null
+  const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
+  const top = dialogs[dialogs.length - 1]
+  if (!top) return false
+  const marked = (attribute: string) => [...top.querySelectorAll<HTMLElement>(`[${attribute}]`)].find((element) => element.getAttribute(attribute) === action)
+  const control = marked(ACTION_ATTRIBUTE)
+    ?? marked(ACTION_KEYS_ATTRIBUTE)?.closest<HTMLElement>('button, [role="option"], [role="menuitem"], [data-list-row]')
+  if (!control || control.matches(':disabled, [aria-disabled="true"]')) return false
+  control.click()
+  return true
+}
+
+/** Popovers must clear both full-page content overlays and their owning dialog. */
+export function popoverLayer(): number {
+  return Math.max(100001, layers.at(-1)?.order ?? 0) + 1
+}
+
+/** Registers a layer while `enabled`; returns its stacking order. A layer
+ *  opened later sits above the ones already open (its order is taken when
+ *  it opens), so the last thing opened gets Escape first. */
+export function useDialogLayer(onEscape?: (event: KeyboardEvent) => void, enabled = true, { modal = false }: { modal?: boolean } = {}): number {
   const callback = useRef(onEscape)
   callback.current = onEscape
-  const [order] = useState(() => nextOrder++)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const order = useMemo(() => nextOrder++, [enabled])
   useLayoutEffect(() => {
-    const layer = { order, key: (event: KeyboardEvent) => callback.current?.(event) }
+    if (!enabled) return
+    const layer = { order, modal, key: (event: KeyboardEvent) => callback.current?.(event) }
     if (!layers.length) document.addEventListener('keydown', dispatch, { capture: true })
     layers.push(layer)
     layers.sort((a, b) => a.order - b.order)
@@ -25,6 +74,15 @@ export function useDialogLayer(onEscape?: (event: KeyboardEvent) => void): numbe
       layers.splice(layers.indexOf(layer), 1)
       if (!layers.length) document.removeEventListener('keydown', dispatch, { capture: true })
     }
-  }, [order])
+  }, [order, enabled, modal])
   return order
+}
+
+/** Escape closes the topmost layer and goes no further. */
+export function useEscapeLayer(onEscape: () => void, enabled = true, options?: { modal?: boolean }): number {
+  return useDialogLayer((event) => {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    onEscape()
+  }, enabled, options)
 }

@@ -10,20 +10,19 @@ import {
   ArrowUpRight,
   Camera,
   Download as DownloadSimple,
-  EllipsisVertical as DotsThreeVertical,
   Globe,
   Key,
   RotateCw as ArrowClockwise,
   Star,
 } from 'lucide-react'
-import { Button, PanelCenteredState, POPOVER_SURFACE, Spinner, Tooltip } from '../../kernel/interaction'
+import { Button, isMacKeyboard, PanelCenteredState, POPOVER_SURFACE, Spinner, Tooltip } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { useRuntime } from '../../kernel/rpc'
 import { clientIdentity } from '@client/connections'
 import { usePanelView } from '../../client/document'
 import type { PanelViewProps } from '../../client/host/views'
 import { stageSurface } from '../../client/host/surfaceRegistry'
-import { BROWSER_NEW_TAB_URL, queryBrowserHistoryEntries, type BrowserShortcutAction } from '@services/browser/contract'
+import { BROWSER_NEW_TAB_URL, browserShortcutFor, queryBrowserHistoryEntries, type BrowserShortcutAction } from '@services/browser/contract'
 import { browserLocalDownloads, browserPageBridge, browserPartition, createPageOps, subscribeBrowserPartitions } from '@services/browser/desktop/renderer'
 import { fsClient } from '@workspace/files/client'
 import { base64ToBytes, writeFileRefDrag, type FileRef } from '@workspace/files/contract'
@@ -31,7 +30,7 @@ import { BrowserPasswordManagerPage, useBrowserData } from '../../services/brows
 import type { BrowserOp, BrowserSnapshot, BrowserViewport } from '@panels/browser/contract'
 import { BROWSER_HISTORY_URL, BROWSER_PASSWORD_MANAGER_URL, isBrowserInternalPage, stepBrowserZoom } from '@panels/browser/contract'
 import { BrowserPageHost, type BrowserGuest } from '@panels/browser/desktop'
-import { registerSurface } from '@client/host'
+import { onPanelShortcut, panelCommandActionId, registerSurface } from '@client/host'
 import { runPageOp } from './surfaces'
 import { AgentCursorOverlay } from './parts/AgentCursorOverlay'
 import { BrowserDownloadsPopover, type BrowserPanelDownload } from './parts/BrowserDownloadsPopover'
@@ -62,17 +61,6 @@ const GUEST_SCROLLBAR_CSS = '::-webkit-scrollbar{width:13.52px;height:13.52px}::
   + '::-webkit-scrollbar-corner{background:transparent}'
 const guestScrollbarCss = () => GUEST_SCROLLBAR_CSS
 
-function shortcutFor(event: React.KeyboardEvent): BrowserShortcutAction | null {
-  if (!(event.metaKey || event.ctrlKey)) return null
-  switch (event.code) {
-    case 'KeyR': return event.shiftKey ? 'reloadHard' : 'reload'
-    case 'KeyL': return event.shiftKey ? null : 'focusUrl'
-    case 'BracketLeft': return event.shiftKey ? null : 'back'
-    case 'BracketRight': return event.shiftKey ? null : 'forward'
-    default: return null
-  }
-}
-
 function WebviewSlot({ tabId, src, partition, active, hidden, viewport, displayScale, onElement }: {
   tabId: string
   src: string
@@ -96,7 +84,7 @@ function WebviewSlot({ tabId, src, partition, active, hidden, viewport, displayS
       data-browser-webview-slot
       data-browser-src={src}
       data-browser-partition={partition}
-      className={`${active ? 'relative' : 'absolute inset-0 invisible pointer-events-none'} overflow-hidden bg-surface-0`}
+      className={`${active ? 'relative' : 'absolute inset-0 invisible pointer-events-none'} overflow-hidden bg-surface-1`}
       style={frameStyle}
     >
       <webview
@@ -281,6 +269,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
     () => (showSuggestions ? queryBrowserHistoryEntries(history, inputUrl, 8) : []),
     [showSuggestions, inputUrl, history],
   )
+  const suggestionsOpen = suggestions.length > 0
   const navigate = useCallback((input: string) => {
     if (input.trim()) quietly({ kind: 'navigate', input, tabId: shownTabId })
   }, [quietly, shownTabId])
@@ -315,6 +304,17 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
   }, [host, focusUrl])
   // Keys pressed inside a guest, or the Browser menu, go to the focused browser.
   useEffect(() => bridge?.onShortcut((action) => { if (focused) shortcut(action) }), [bridge, focused, shortcut])
+  // The zoom actions the definition claims zoom the page, not the canvas.
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
+  useEffect(() => onPanelShortcut((ws, id, action) => {
+    if (ws !== workspaceId || id !== panelId) return false
+    if (action === 'zoomIn') setZoom(stepBrowserZoom(zoomRef.current, 1))
+    else if (action === 'zoomOut') setZoom(stepBrowserZoom(zoomRef.current, -1))
+    else if (action === 'zoomReset') setZoom(1)
+    else return false
+    return true
+  }), [workspaceId, panelId, setZoom])
 
   useEffect(() => {
     if (!focused || !isStartPage(currentUrl)) return
@@ -340,9 +340,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
 
   // ---- Menus, downloads, screenshot ---------------------------------------------
 
-  const [menuOpen, setMenuOpen] = useState(false)
   const [downloadsOpen, setDownloadsOpen] = useState(false)
-  const menuButtonRef = useRef<HTMLButtonElement>(null)
   const downloadButtonRef = useRef<HTMLButtonElement>(null)
   const downloads: BrowserPanelDownload[] = snapshot.downloads.map((download) => ({ ...download, local: !!localDownloads?.isLocal(download.id) }))
   // A new download opens the popover once; remounting does not reopen it.
@@ -351,7 +349,6 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
     const fresh = snapshot.downloads.some((download) => !seenDownloads.current.has(download.id) && !!localDownloads?.isLocal(download.id))
     for (const download of snapshot.downloads) seenDownloads.current.add(download.id)
     if (!fresh) return
-    setMenuOpen(false)
     setDownloadsOpen(true)
   }, [snapshot.downloads, localDownloads])
 
@@ -414,14 +411,14 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
     if (agentCursor && agentCursor.event.kind !== 'done') quietly({ kind: 'releaseAgentCursor' })
   }
   const reload = () => { host.historyAction('reload') }
-  const iconButton = 'w-7 h-7 flex items-center justify-center rounded-[10px] hover:bg-hover disabled:opacity-30 disabled:hover:bg-transparent text-secondary hover:text-primary transition-colors'
+  const iconButton = 'w-7 h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] hover:bg-hover disabled:opacity-30 disabled:hover:bg-transparent text-secondary hover:text-primary transition-colors'
 
   return (
     <div
       className="flex w-full h-full relative"
       onKeyDown={(event) => {
         releaseAgent()
-        const action = shortcutFor(event)
+        const action = browserShortcutFor(event, isMacKeyboard())
         if (!action) return
         event.preventDefault()
         shortcut(action)
@@ -446,30 +443,37 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
           onTogglePin={(tabId) => quietly({ kind: 'pin', tabId })}
         />
 
-        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-subtle bg-surface-1 px-2" data-browser-toolbar>
+        <div className="flex h-[var(--bar-h)] shrink-0 items-center gap-1 border-b border-subtle bg-surface-1 px-[var(--bar-pad)]" data-browser-toolbar>
           <div className="flex shrink-0 items-center gap-1">
-            <Tooltip label="Back (⌘[)">
+            <Tooltip action={panelCommandActionId('browser', 'back')} label="Back">
               <button onClick={() => host.historyAction('back')} disabled={!canGoBack} className={iconButton} aria-label="Back">
                 <ArrowLeft size={14} />
               </button>
             </Tooltip>
-            <Tooltip label="Forward (⌘])">
+            <Tooltip action={panelCommandActionId('browser', 'forward')} label="Forward">
               <button onClick={() => host.historyAction('forward')} disabled={!canGoForward} className={iconButton} aria-label="Forward">
                 <ArrowRight size={14} />
               </button>
             </Tooltip>
-            <Tooltip label="Reload (⌘R)">
+            <Tooltip action={panelCommandActionId('browser', 'reload')} label="Reload">
               <button onClick={reload} disabled={isStartPage(currentUrl)} className={iconButton} aria-label="Reload">
                 {isLoading ? <Spinner size={14} /> : <ArrowClockwise size={14} />}
               </button>
             </Tooltip>
           </div>
 
-          <div className="flex-1 relative">
+          <div className="flex-1 relative h-[var(--ctl-h)]">
+           {/* One card: the input frame and its suggestions expand together. */}
+           <div
+             className={`absolute inset-x-0 top-0 z-30 rounded-[var(--node-tab-radius,6px)] ${suggestionsOpen ? 'bg-surface-2' : ''}`}
+             style={suggestionsOpen ? { boxShadow: '0 0 0 1px var(--border-subtle), 0 10px 28px rgba(0,0,0,0.35)' } : undefined}
+           >
             <div
-              data-input-frame
-              className={`flex h-7 items-center gap-2 rounded-[10px] border px-3 transition-colors ${
-                isStartPage(currentUrl)
+              {...(suggestionsOpen ? {} : { 'data-input-frame': '' })}
+              className={`flex h-[var(--ctl-h)] items-center gap-2 rounded-[var(--node-tab-radius,6px)] border px-3 transition-colors ${
+                suggestionsOpen
+                  ? 'border-transparent bg-transparent'
+                  : isStartPage(currentUrl)
                   ? 'border-strong bg-surface-1 focus-within:border-strong'
                   : 'border-transparent bg-transparent hover:bg-surface-2 focus-within:border-strong focus-within:bg-surface-1'
               }`}
@@ -486,7 +490,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
                   isStartPage(currentUrl) ? 'text-left' : 'text-center'
                 }`}
                 placeholder="Enter a URL"
-                title="Address bar (⌘L)"
+                aria-label="Address bar"
               />
               {isStartPage(currentUrl) && (
                 <button
@@ -506,6 +510,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
               onPick={(url) => { setShowSuggestions(false); navigate(url) }}
               onHover={setActiveSuggestion}
             />
+           </div>
           </div>
 
           {downloads.length > 0 && (
@@ -513,17 +518,16 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
               <button
                 ref={downloadButtonRef}
                 type="button"
-                onClick={() => { setMenuOpen(false); setDownloadsOpen((open) => !open) }}
-                className={`relative flex h-7 w-7 items-center justify-center rounded-[10px] transition-colors hover:bg-hover hover:text-primary ${
+                onClick={() => setDownloadsOpen((open) => !open)}
+                className={`relative flex h-[var(--ctl-h)] w-7 items-center justify-center rounded-[var(--node-tab-radius,6px)] transition-colors hover:bg-hover hover:text-primary ${
                   downloadsOpen ? 'bg-hover text-primary' : 'text-secondary'
                 }`}
                 aria-label="Downloads"
                 aria-expanded={downloadsOpen}
               >
-                <DownloadSimple size={14} />
-                {downloads.some((download) => download.state === 'progressing') && (
-                  <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-agent" />
-                )}
+                {downloads.some((download) => download.state === 'progressing')
+                  ? <Spinner size={14} label="Downloading" />
+                  : <DownloadSimple size={14} />}
               </button>
             </Tooltip>
           )}
@@ -534,7 +538,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
                 <button
                   onClick={() => { if (canBookmark) void browserData?.toggleBookmark(currentUrl, activeTab.title || currentUrl) }}
                   disabled={!canBookmark}
-                  className={`w-7 h-7 flex items-center justify-center rounded-[10px] transition-colors disabled:opacity-30 ${
+                  className={`w-7 h-[var(--ctl-h)] flex items-center justify-center rounded-[var(--node-tab-radius,6px)] transition-colors disabled:opacity-30 ${
                     isBookmarked ? 'text-agent hover:bg-hover' : 'text-secondary hover:text-primary hover:bg-hover'
                   }`}
                   aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
@@ -552,21 +556,8 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
             </>
           )}
 
-          <Tooltip label="Menu">
-            <button
-              ref={menuButtonRef}
-              onClick={() => { setDownloadsOpen(false); setMenuOpen((open) => !open) }}
-              className={iconButton}
-              aria-label="Browser menu"
-              aria-expanded={menuOpen}
-            >
-              <DotsThreeVertical size={15} />
-            </button>
-          </Tooltip>
-        </div>
-
-        {menuOpen && (
           <BrowserMenu
+            className={iconButton}
             bookmarks={bookmarks}
             onNewTab={() => quietly({ kind: 'newTab' })}
             onNavigate={navigate}
@@ -578,10 +569,9 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
             onZoomReset={() => setZoom(1)}
             viewport={viewport}
             onViewportChange={(next) => quietly({ kind: 'setViewport', viewport: next })}
-            onClose={() => setMenuOpen(false)}
-            triggerRef={menuButtonRef}
           />
-        )}
+        </div>
+
         {downloadsOpen && downloads.length > 0 && (
           <BrowserDownloadsPopover
             downloads={downloads}

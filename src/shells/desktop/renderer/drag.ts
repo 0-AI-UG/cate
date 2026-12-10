@@ -4,17 +4,24 @@
 import type { Point } from '@workspace/canvas/contract'
 import { documentStoreFor } from '@client/document'
 import type { CrossWindowDrag, CrossWindowPort, DragGhostPort, DragShell } from '../ui/client/layout/drag'
-import type { DesktopApi, DragPointer } from '../contract'
+import type { DesktopApi, DragGhostTheme, DragPointer } from '../contract'
 
 const DEFAULT_SIZE = { width: 480, height: 320 }
 const RELAYED_GRAB = { x: 12, y: 12 }
+
+/** The theme colours the native ghost needs, resolved from the document. */
+function ghostTheme(): DragGhostTheme {
+  const style = getComputedStyle(document.documentElement)
+  const read = (name: string) => style.getPropertyValue(name).trim()
+  return { outline: read('--drop-outline'), fill: read('--drop-fill'), label: read('--drop-label'), chrome: read('--surface-2'), text: read('--text-primary') }
+}
 
 export function createDragShell(api: DesktopApi, snapToGrid: () => boolean): DragShell {
   const started = new Map<string, Promise<string | null>>()
   const start = (drag: CrossWindowDrag) => {
     let id = started.get(drag.dragId)
     if (!id) {
-      id = api.drag.start({ workspaceId: drag.workspaceId, panelId: drag.panelId, title: drag.title, size: drag.size }).catch(() => null)
+      id = api.drag.start({ workspaceId: drag.workspaceId, panelId: drag.panelId, title: drag.title, size: drag.size, theme: ghostTheme() }).catch(() => null)
       started.set(drag.dragId, id)
     }
     return id

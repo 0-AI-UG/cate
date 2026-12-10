@@ -115,7 +115,7 @@ describe('document service', () => {
     doc.apply(addPanel('a'))
     const stop = doc.guardChanges((change, current) =>
       change.kind === 'addRelation' && !current.panels[change.relation.toPanelId] ? 'no such target' : null)
-    const relate: DocChange = { kind: 'addRelation', relation: { id: 'r', fromPanelId: 'a', toPanelId: 'b', kind: 'use' } }
+    const relate: DocChange = { kind: 'addRelation', relation: { id: 'r', fromPanelId: 'a', toPanelId: 'b' } }
     expect(doc.submit(op('c1', 1, relate))).toMatchObject({ status: 'failed', error: { code: 'rejected', message: 'no such target' } })
     expect(() => doc.apply(relate)).toThrow('no such target')
     // The guard sees the panel the batch's first change adds.

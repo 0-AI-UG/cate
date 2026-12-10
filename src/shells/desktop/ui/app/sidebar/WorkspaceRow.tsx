@@ -3,27 +3,23 @@
 // panels, top-level panels, the panels of its other windows, and its skills.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight as CaretRight, Ellipsis as DotsThree, Folder, FolderOpen, Link2, Server } from 'lucide-react'
-import { Tooltip } from '../../kernel/interaction'
-import { clientUi } from '@kernel/interaction'
-import { useClientSetting } from '../../kernel/settings'
+import { ChevronRight as CaretRight, Folder, Globe, Server } from 'lucide-react'
+import { MoreButton, showContextMenu, Tooltip } from '../../kernel/interaction'
+import { declaredActions } from '@kernel/interaction'
+import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
 import { useConnectionState, useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
-import { focusedLeafPanelId, panelRowLabel } from '@client/host'
+import { actionSupported, canRunAction, closePanels, panelRowLabel, renamePanel, runAction } from '@client/host'
 import { machineOf, type WorkspaceEntry } from '@client/workspaces'
 import type { PanelRecord } from '@workspace/document/contract'
 import { InlineEditInput, canvasKey, toggleCollapsed, useTreeCollapseStore } from '../../workspace/files'
-import { WorkspaceSkillsTree } from '../../workspace/skills'
-import { PanelTitle, panelTitleLabel, usePanelTitles, type PanelDecoration } from '../../client/host'
+import { PanelIcon, PanelTitle, panelTitleLabel, showPanelMenu, usePanelTitles, type PanelDecoration } from '../../client/host'
 import { clientApp } from '../app'
-import { closePanels, closeWorkspace, detachPanel, renamePanel, revealPanel, selectWorkspace } from '../navigation'
-import { panelsWithPorts, terminalCwd } from '@services/terminal/client'
-import { useTerminalStatuses } from '../state/statusStore'
+import { revealPanel, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { useWindowId } from '../state/windowContext'
-import { WorkspaceToggle } from './connectionStatus'
+import { WorkspaceStatus } from './connectionStatus'
 import { ShareSlot } from './ShareSlot'
-import { showMenu, type MenuItem } from './menu'
 import { workspacePanelTree, type WindowTree } from './panelTree'
 
 const isMiddleClick = (e: React.MouseEvent): boolean => e.button === 1
@@ -31,6 +27,8 @@ const isMiddleClick = (e: React.MouseEvent): boolean => e.button === 1
 interface WorkspaceRowProps {
   entry: WorkspaceEntry
   isOpen: boolean
+  /** In use (`workspacePlacement`); false: listed under Not open. */
+  available?: boolean
   isSelected: boolean
   isMultiSelected?: boolean
   isExpanded: boolean
@@ -43,12 +41,19 @@ interface WorkspaceRowProps {
 interface RenameState {
   panelId: string
   value: string
-  seed: string
+}
+
+/** A folder for this computer's workspaces, a server for another computer's and a link for shared ones. */
+function WorkspaceGlyph({ kind }: { kind: string }): JSX.Element {
+  if (kind === 'paired') return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] text-primary"><Globe size={13} /></span>
+  if (kind === 'local') return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center text-muted"><Folder size={15} /></span>
+  return <span aria-hidden="true" className="flex h-5 w-5 shrink-0 items-center justify-center text-muted"><Server size={15} /></span>
 }
 
 export function WorkspaceRow({
   entry,
   isOpen,
+  available = true,
   isSelected,
   isMultiSelected = false,
   isExpanded,
@@ -63,11 +68,7 @@ export function WorkspaceRow({
   const doc = useDocument(isOpen ? workspaceId : null, (d) => d)
   const rootPath = useWorkspaceRoot(isOpen ? workspaceId : null) || undefined
   const tree = useMemo(() => workspacePanelTree(doc, { windowId, rootPath }), [doc, windowId, rootPath])
-  const statuses = useTerminalStatuses(isOpen ? workspaceId : null)
-  const ports = panelsWithPorts(statuses)
   const titles = usePanelTitles(isOpen ? workspaceId : null)
-  const showSkills = useClientSetting('showSkillsInWorkspaceOverview')
-  const skillsViewOpen = useUIStore((s) => s.overlay?.view === 'skills')
   const collapsed = useTreeCollapseStore((s) => s.collapsed)
 
   const [renamingWorkspace, setRenamingWorkspace] = useState<string | null>(null)
@@ -91,66 +92,53 @@ export function WorkspaceRow({
     setRenamingWorkspace(null)
   }
 
-  const allPanelIds = (): string[] => Object.keys(doc.panels)
+  // A rename asked for elsewhere (the workspace actions, the palette).
+  const renameRequested = useUIStore((s) => s.renamingWorkspaceId === workspaceId)
+  useEffect(() => {
+    if (!renameRequested) return
+    useUIStore.getState().renameWorkspace(null)
+    beginRename()
+  }, [renameRequested, beginRename])
 
-  // Opens the workspace first when it is closed.
-  const share = async () => {
-    if (await selectWorkspace(workspaceId)) useUIStore.getState().openShare(workspaceId)
+  /** The workspace's menu: the declared workspace actions that run here,
+   *  destructive ones last. A right click opens it at the pointer, the "⋯"
+   *  under itself. */
+  const openWorkspaceMenu = async (anchor?: MenuAnchor) => {
+    const context = { workspaceId }
+    const actions = declaredActions().filter(({ id, spec }) => spec.contextMenus?.includes('workspace') && actionSupported(id))
+    const item = ({ id, spec }: (typeof actions)[number]): ContextMenuItem => ({ id, label: spec.title, action: id, enabled: canRunAction(id, context) })
+    const destructive = actions.filter(({ spec }) => spec.danger)
+    const items: ContextMenuItem[] = [
+      { id: 'select', label: 'Select Workspace', enabled: !isSelected },
+      { type: 'separator' },
+      ...actions.filter(({ spec }) => !spec.danger).map(item),
+      ...(destructive.length > 0 ? [{ type: 'separator' as const }, ...destructive.map(item)] : []),
+    ]
+    setMenuOpen(true)
+    const id = await showContextMenu(items, { anchor })
+    setMenuOpen(false)
+    if (id === 'select') void selectWorkspace(workspaceId)
+    else if (id) void runAction(id, context)
   }
 
   const handleContextMenu = async (e: React.MouseEvent) => {
     if (onBulkContextMenu && (await onBulkContextMenu(e))) return
     e.preventDefault()
     e.stopPropagation()
-    const cwd = terminalCwd(statuses, isOpen ? focusedLeafPanelId(workspaceId) : null) ?? rootPath
-    const items: MenuItem[] = [
-      { id: 'select', label: 'Select Workspace', enabled: !isSelected },
-      { id: 'share', label: 'Share Workspace…' },
-      { id: 'rename', label: 'Rename Workspace' },
-      { id: 'settings', label: 'Workspace Settings…', enabled: isOpen },
-      { type: 'separator' },
-      { id: 'copy-cwd', label: 'Copy Working Directory', enabled: !!cwd },
-      { id: 'close-panels', label: 'Close All Panels', enabled: isOpen && tree.count > 0 },
-      { type: 'separator' },
-      { id: 'close', label: 'Close Workspace' },
-    ]
-    setMenuOpen(true)
-    const id = await showMenu(items)
-    setMenuOpen(false)
-    switch (id) {
-      case 'select': void selectWorkspace(workspaceId); break
-      case 'rename': beginRename(); break
-      case 'share': void share(); break
-      case 'settings':
-        await selectWorkspace(workspaceId)
-        useUIStore.getState().openSettings('runtime')
-        break
-      case 'copy-cwd': if (cwd) void clientUi().writeClipboard?.(cwd); break
-      case 'close-panels': void closePanels(workspaceId, allPanelIds()); break
-      case 'close': void closeWorkspace(workspaceId); break
-    }
+    await openWorkspaceMenu()
   }
 
+  const beginPanelRename = (record: PanelRecord) => setRename({ panelId: record.id, value: panelRowLabel(record) })
+
+  /** The panel's menu, the same as its tab's; a rename edits this row. */
   const handlePanelMenu = async (e: React.MouseEvent, record: PanelRecord) => {
     e.preventDefault()
     e.stopPropagation()
-    const label = panelRowLabel(record)
-    const id = await showMenu([
-      { id: 'rename', label: 'Rename' },
-      { id: 'move-window', label: 'Move into New Window' },
-      { type: 'separator' },
-      { id: 'close', label: 'Close' },
-    ])
-    if (id === 'rename') setRename({ panelId: record.id, value: label, seed: label })
-    else if (id === 'move-window') detachPanel(workspaceId, record.id)
-    else if (id === 'close') void closePanels(workspaceId, [record.id])
+    await showPanelMenu(workspaceId, record.id, { rename: () => beginPanelRename(record) })
   }
 
   const submitPanelRename = () => {
-    if (!rename) return
-    const title = rename.value.trim()
-    // The seed may be a derived label; only an edit becomes the title.
-    if (title && title !== rename.seed) renamePanel(workspaceId, rename.panelId, title)
+    if (rename) renamePanel(workspaceId, rename.panelId, rename.value)
     setRename(null)
   }
 
@@ -160,8 +148,7 @@ export function WorkspaceRow({
       record={record}
       indent={indent}
       decoration={titles.decorations[record.id]}
-      hasPorts={ports.has(record.id)}
-      worktreeKey={Object.keys(doc.worktrees).length >= 2 && record.worktreeId ? doc.worktrees[record.worktreeId]?.color : undefined}
+      worktreeKey={titles.props(record).worktreeKey}
       onClick={(e) => { e.stopPropagation(); void revealPanel(workspaceId, record.id) }}
       onClose={() => void closePanels(workspaceId, [record.id])}
       onContextMenu={(e) => void handlePanelMenu(e, record)}
@@ -171,7 +158,7 @@ export function WorkspaceRow({
         onSubmit: submitPanelRename,
         onCancel: () => setRename(null),
       } : null}
-      onBeginRename={() => { const label = panelRowLabel(record); setRename({ panelId: record.id, value: label, seed: label }) }}
+      onBeginRename={() => beginPanelRename(record)}
     />
   )
 
@@ -199,33 +186,42 @@ export function WorkspaceRow({
 
   const location = machineOf(entry)
   const displayTitle = entry.name
-  const FolderIcon = isExpanded ? FolderOpen : Folder
   // Only a connected workspace shows its tree: the document mirror outlives a
   // dropped connection (it resumes from it), the sidebar does not show it.
   const connected = useConnectionState(isOpen ? connection : undefined).kind === 'connected'
   const canExpand = connected && tree.count > 0
+  // The panels, as small icons, while collapsed.
+  const collapsedRecords = tree.primary.canvases.flatMap(({ record, children }) => [record, ...children]).concat(tree.primary.topLevel)
 
   return (
-    <div onContextMenu={(e) => void handleContextMenu(e)} data-workspace-id={workspaceId}>
+    <div
+      onContextMenu={(e) => void handleContextMenu(e)}
+      data-workspace-id={workspaceId}
+      // One card per workspace, like a thread: its header and its panels.
+      className={`mx-2 my-1 rounded-md pb-1 transition-colors ${entry.kind !== 'local' ? 'border-l-2 border-[color-mix(in_srgb,var(--text-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)]' : ''} ${
+        isMultiSelected || menuOpen
+          ? 'bg-[color-mix(in_srgb,var(--surface-2)_50%,transparent)]'
+          : 'hover:bg-[color-mix(in_srgb,var(--surface-2)_50%,transparent)]'
+      }`}
+    >
       <div
-        className={`group mx-1.5 my-0.5 rounded-lg flex items-center gap-1 h-7 px-1.5 cursor-pointer transition-colors outline-none ${
-          menuOpen ? 'ring-1 ring-strong' : ''
-        } ${
-          isMultiSelected
-            ? 'bg-surface-6 text-primary ring-1 ring-strong'
-            : isSelected ? 'bg-surface-6 text-primary' : 'text-secondary hover:text-primary hover:bg-hover'
+        className={`group flex items-center gap-1.5 h-9 px-1 cursor-pointer outline-none ${
+          isSelected || isMultiSelected ? 'text-primary' : 'text-secondary hover:text-primary'
         }`}
         onClick={(e) => onClick(e)}
         aria-selected={isSelected}
         role="treeitem"
         aria-expanded={canExpand ? isExpanded : undefined}
       >
-        <WorkspaceToggle connection={isOpen ? connection : undefined} canExpand={canExpand} expanded={isExpanded} onToggle={onToggleExpand} />
-        {entry.kind === 'paired'
-          ? <Link2 size={14} className="flex-shrink-0 opacity-90" />
-          : entry.kind === 'machine'
-            ? <Server size={14} className="flex-shrink-0 opacity-90" />
-            : <FolderIcon size={14} className="flex-shrink-0 opacity-90" />}
+        {canExpand
+          ? (
+            <button type="button" aria-label={isExpanded ? 'Collapse workspace' : 'Expand workspace'}
+              onClick={(e) => { e.stopPropagation(); onToggleExpand() }}
+              className="flex-shrink-0 rounded p-0.5 -m-0.5 hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-strong">
+              <WorkspaceGlyph kind={entry.kind} />
+            </button>
+          )
+          : <WorkspaceGlyph kind={entry.kind} />}
         {renamingWorkspace !== null ? (
           <InlineEditInput
             ref={renameInputRef}
@@ -237,7 +233,7 @@ export function WorkspaceRow({
           />
         ) : (
           <span
-            className={`flex-1 min-w-0 text-[14px] truncate ${isOpen ? '' : 'opacity-70'} ${isSelected ? 'cursor-text' : ''}`}
+            className={`flex-1 min-w-0 text-[13px] text-secondary truncate ${available ? '' : 'opacity-70'} ${isSelected ? 'cursor-text' : ''}`}
             title={isSelected ? 'Rename workspace' : rootPath ?? displayTitle}
             onClick={(e) => {
               if (e.shiftKey || e.metaKey || e.ctrlKey || !isSelected) return
@@ -249,23 +245,42 @@ export function WorkspaceRow({
             {displayTitle}
           </span>
         )}
-        {entry.kind !== 'local' && <span className="max-w-24 truncate text-[11px] text-muted" title="Workspace computer">{'label' in location ? location.label ?? 'Remote computer' : ''}</span>}
-        <ShareSlot workspaceId={workspaceId} isOpen={isOpen} isSelected={isSelected} onShare={() => void share()} />
-        {canExpand && !isExpanded && (
-          <span className="flex-shrink-0 text-[10px] text-secondary font-semibold opacity-80 group-hover:opacity-100 transition-opacity">
-            {tree.count}
+        <WorkspaceStatus connection={isOpen ? connection : undefined} />
+        {entry.kind !== 'local' && (
+          <span className="flex max-w-28 shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] px-1.5 py-0.5 text-[10px] text-secondary" title={entry.kind === 'paired' ? 'Shared workspace, running on another computer' : 'Workspace on another computer'}>
+            {entry.kind === 'paired' ? <Globe size={10} className="shrink-0" /> : <Server size={10} className="shrink-0" />}
+            <span className="truncate">{'label' in location ? location.label ?? 'Remote computer' : ''}</span>
           </span>
         )}
-        <Tooltip label="More actions">
-          <button
-            className="flex-shrink-0 w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-80 hover:!opacity-100 text-secondary hover:text-primary transition-opacity focus:outline-none"
-            onClick={(e) => { e.stopPropagation(); void handleContextMenu(e) }}
-            aria-label="More actions"
-          >
-            <DotsThree size={14} />
-          </button>
-        </Tooltip>
+        <ShareSlot workspaceId={workspaceId} isOpen={isOpen} onShare={() => void runAction('shareWorkspace', { workspaceId })} />
+        <MoreButton
+          label="Workspace actions"
+          open={menuOpen}
+          onOpen={(anchor) => void openWorkspaceMenu(anchor)}
+          // Always takes its width, so hovering never moves the share slot.
+          className={`flex-shrink-0 w-5 h-5 flex items-center justify-center text-secondary hover:text-primary transition-opacity focus:outline-none focus-visible:opacity-100 hover:!opacity-100 ${menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-80'}`}
+        />
       </div>
+      {!isExpanded && canExpand && (
+        <div className="flex items-center justify-start gap-0.5 pl-[7px] pr-2.5 pb-1.5 text-muted" aria-label={`${tree.count} panels`}>
+          {collapsedRecords.slice(0, 8).map((record) => (
+            <Tooltip key={record.id} label={panelTitleLabel(record, titles.decorations[record.id])}>
+            <button
+              type="button"
+              aria-label={panelTitleLabel(record, titles.decorations[record.id])}
+              data-panel-id={record.id}
+              onClick={(e) => { e.stopPropagation(); void revealPanel(workspaceId, record.id) }}
+              className={`flex h-5 w-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-strong ${
+                titles.decorations[record.id]?.logo ? '' : 'opacity-80 hover:opacity-100'
+              } ${titles.decorations[record.id]?.busy ? 'animate-pulse' : ''}`}
+            >
+              <PanelIcon type={record.type} size={11} logo={titles.decorations[record.id]?.logo} logoAlt={titles.decorations[record.id]?.logoAlt} />
+            </button>
+            </Tooltip>
+          ))}
+          {collapsedRecords.length > 8 && <span className="text-[11px]">+{collapsedRecords.length - 8}</span>}
+        </div>
+      )}
       {isExpanded && canExpand && (
         <div className="flex flex-col" role="group">
           {renderWindow(tree.primary)}
@@ -277,14 +292,6 @@ export function WorkspaceRow({
               {tree.others.map(renderWindow)}
             </>
           )}
-          <WorkspaceSkillsTree
-            workspaceId={workspaceId}
-            enabled={showSkills}
-            skillsViewOpen={skillsViewOpen}
-            onOpenSkills={() => {
-              void selectWorkspace(workspaceId).then((ok) => { if (ok) useUIStore.getState().openOverlay({ view: 'skills' }) })
-            }}
-          />
         </div>
       )}
     </div>
@@ -302,7 +309,6 @@ interface WorkspacePanelRowProps {
   record: PanelRecord
   indent: boolean
   decoration?: PanelDecoration
-  hasPorts?: boolean
   /** The panel's worktree palette key, when worktrees are told apart. */
   worktreeKey?: string
   onClick: (e: React.MouseEvent) => void
@@ -317,7 +323,6 @@ export function WorkspacePanelRow({
   record,
   indent,
   decoration,
-  hasPorts = false,
   worktreeKey,
   onClick,
   onClose,
@@ -326,8 +331,6 @@ export function WorkspacePanelRow({
   onBeginRename,
 }: WorkspacePanelRowProps): JSX.Element {
   const label = panelTitleLabel(record, decoration)
-  const running = !!decoration?.busy
-  const awaiting = !!decoration?.status
   const inputRef = useRef<HTMLInputElement>(null)
   const renaming = !!rename
   useEffect(() => {
@@ -335,10 +338,11 @@ export function WorkspacePanelRow({
   }, [renaming])
 
   return (
+    <Tooltip label={label} placement="right">
     <button
       className={`group/panel mx-1.5 my-0.5 rounded-lg flex items-center gap-1.5 h-7 pr-2 text-[13px] hover:bg-hover text-left min-w-0 focus:outline-none ${
         indent ? 'pl-10' : 'pl-7'
-      } ${awaiting ? 'text-primary' : 'text-muted hover:text-primary'}`}
+      } text-muted hover:text-primary`}
       onClick={onClick}
       onContextMenu={onContextMenu}
       onMouseDown={(e) => { if (isMiddleClick(e)) e.preventDefault() }}
@@ -349,7 +353,6 @@ export function WorkspacePanelRow({
           onClose()
         }
       }}
-      title={label}
       data-panel-id={record.id}
     >
       <PanelTitle record={record} decoration={decoration} worktreeKey={worktreeKey} iconSize={11}
@@ -363,10 +366,8 @@ export function WorkspacePanelRow({
           onCancel={rename.onCancel}
         /> : undefined}
       </PanelTitle>
-      {!awaiting && !running && hasPorts ? (
-        <span className="flex-shrink-0 w-1.5 h-1.5 rounded-full bg-muted opacity-50" aria-label="listening on a port" />
-      ) : null}
     </button>
+    </Tooltip>
   )
 }
 
@@ -380,6 +381,7 @@ function CanvasRow({ record, hasChildren, collapsed, onToggle, onClick, onContex
 }): JSX.Element {
   const label = panelRowLabel(record)
   return (
+    <Tooltip label={label} placement="right">
     <div
       role="button"
       tabIndex={0}
@@ -392,7 +394,6 @@ function CanvasRow({ record, hasChildren, collapsed, onToggle, onClick, onContex
           onClick(e as unknown as React.MouseEvent)
         }
       }}
-      title={label}
       data-panel-id={record.id}
     >
       {hasChildren ? (
@@ -409,5 +410,6 @@ function CanvasRow({ record, hasChildren, collapsed, onToggle, onClick, onContex
       )}
       <PanelTitle record={record} iconSize={11} />
     </div>
+    </Tooltip>
   )
 }

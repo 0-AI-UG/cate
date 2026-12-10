@@ -20,6 +20,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import type { BrowserAgentCursor } from '@panels/browser/contract'
+import { accent } from '../../../kernel/interaction'
 
 /** A click ripple's lifetime: purely decorative feedback for "it happened". */
 const RIPPLE_MS = 600
@@ -91,9 +92,9 @@ export function AgentCursorOverlay({
         <svg className="absolute inset-0 w-full h-full">
           <line
             x1={pointX} y1={pointY} x2={event.toX * scale} y2={event.toY * scale}
-            stroke="rgba(74,158,255,0.75)" strokeWidth={2} strokeDasharray="6 4"
+            stroke={accent(75)} strokeWidth={2} strokeDasharray="6 4"
           />
-          <circle cx={event.toX * scale} cy={event.toY * scale} r={5} fill="rgba(74,158,255,0.9)" />
+          <circle cx={event.toX * scale} cy={event.toY * scale} r={5} fill={accent(90)} />
         </svg>
       )}
 
@@ -106,7 +107,7 @@ export function AgentCursorOverlay({
           style={{
             left: ripple.x * scale, top: ripple.y * scale,
             width: 12, height: 12, marginLeft: -6, marginTop: -6,
-            border: '2px solid rgba(74,158,255,0.9)',
+            border: `2px solid ${accent(90)}`,
             animation: `cate-agent-ripple ${RIPPLE_MS}ms ease-out forwards`,
             animationDelay: `${ripple.delay}ms`,
             animationFillMode: 'both',

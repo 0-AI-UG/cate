@@ -17,6 +17,10 @@
 // each activity scan. Hooks cannot report a crash or exit (codex never fires
 // SessionEnd), so notRunning and finished come from presence's falling edge.
 // An agent whose hooks never speak is simply not detected.
+//
+// Before its first hook an agent is known only by its process: idle at its
+// prompt, unless Cate launched it with a prompt, which it is working on (a
+// CLI may take seconds to boot before its first hook).
 
 import { AGENT_APPROVAL_DETECTION, type AgentApprovalMode, type AgentHookEvent, type AgentId, type AgentStatus } from '../contract'
 
@@ -32,12 +36,14 @@ export interface StatusSignals {
   /** Present only by foreground process name: no hook has spoken for this
    *  launch, so idle vs busy is unknown. */
   processOnly?: boolean
+  /** Launched with a prompt: busy until a hook says otherwise. */
+  launchPrompt?: boolean
 }
 
 export function resolveAgentStatus(s: StatusSignals): AgentStatus {
   if (!s.present && s.wasPresent) return 'finished'
   if (!s.present) return 'notRunning'
-  if (s.processOnly) return 'notRunning'
+  if (s.processOnly) return s.launchPrompt ? 'running' : 'notRunning'
   if (s.permission === 'waiting') return 'waitingForInput'
   if (s.active) return 'running'
   return 'waitingForInput'
@@ -56,9 +62,12 @@ export interface AgentStatusChange {
 interface Tracker {
   present: boolean
   wasPresent: boolean
-  /** A hook (an event, or the pid a hook registered) proved this launch.
-   *  Without it presence is process-name only: status unknown, never idle. */
-  hookProven: boolean
+  /** A hook proved lifecycle state for this launch. */
+  lifecycleKnown: boolean
+  /** A deliberate resume identified its saved session. For display only. */
+  resumeObserved?: true
+  /** Launched with a prompt; until the process goes. */
+  launchPrompt?: true
   /** Current CLI session; a replayed session-start of the same session must
    *  not overwrite a turn event that already arrived. */
   sessionId: string | null
@@ -77,6 +86,12 @@ interface Tracker {
 
 export interface AgentStatusMachine {
   noteHookEvent(event: AgentHookEvent): void
+  /** The terminal's agent was launched with a prompt (`agents.start`). */
+  noteLaunchPrompt(terminalId: string): void
+  /** A deliberate resume opened its exact saved session. */
+  noteResumedSession(terminalId: string, agentId: AgentId): void
+  clearResumeObservation(terminalId: string): void
+  resumeObserved(terminalId: string): boolean
   /** Presence from an activity scan. `processOnly`: seen only as the
    *  foreground process, no hook-registered pid. */
   notePresence(terminalId: string, present: boolean, processOnly: boolean, agentId: AgentId | null): void
@@ -106,7 +121,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       t = {
         present: false,
         wasPresent: false,
-        hookProven: false,
+        lifecycleKnown: false,
         sessionId: null,
         agentId: null,
         activeTurnId: null,
@@ -120,9 +135,9 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     return t
   }
 
-  /** Transition-gated: nothing happens when the status did not change, so a
-   *  repeated permission-wait cannot ask twice. */
-  const recompute = (terminalId: string, attention?: AgentStatusChange['attention']): void => {
+  /** Publish status and the handoff from a resume hint to real lifecycle
+   *  state. A repeated permission wait still cannot ask twice. */
+  const recompute = (terminalId: string, attention?: AgentStatusChange['attention'], resumeChanged = false): void => {
     const t = trackers.get(terminalId)
     if (!t) return
     const status = resolveAgentStatus({
@@ -133,9 +148,10 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       permission: t.permission === 'checking' && t.approvalMode === 'manual'
         && !!t.agentId && AGENT_APPROVAL_DETECTION[t.agentId].source === 'config'
         ? 'waiting' : t.permission,
-      processOnly: !t.hookProven,
+      processOnly: !t.lifecycleKnown && !t.resumeObserved,
+      launchPrompt: t.launchPrompt,
     })
-    if (t.status === status) return
+    if (t.status === status && !resumeChanged) return
     const previous = t.status
     t.status = status
     onChange({
@@ -161,6 +177,23 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
   }
 
   return {
+    noteLaunchPrompt(terminalId) {
+      trackerFor(terminalId).launchPrompt = true
+      recompute(terminalId)
+    },
+    noteResumedSession(terminalId, agentId) {
+      const t = trackers.get(terminalId)
+      if (!t?.present || t.lifecycleKnown || t.agentId !== agentId) return
+      t.resumeObserved = true
+      recompute(terminalId)
+    },
+    clearResumeObservation(terminalId) {
+      const t = trackers.get(terminalId)
+      if (!t?.resumeObserved) return
+      t.resumeObserved = undefined
+      recompute(terminalId)
+    },
+    resumeObserved: (terminalId) => trackers.get(terminalId)?.resumeObserved === true,
     noteHookEvent(event) {
       const t = trackerFor(event.terminalId)
       // Metadata and delayed child or previous-session hooks cannot end or
@@ -173,12 +206,16 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         if (event.turnId && event.turnId === t.endedTurnId) return
       }
       t.agentId = event.agentId
-      t.hookProven = true
+      t.lifecycleKnown = true
       if (event.kind === 'session-title') return
+      const resumeChanged = t.resumeObserved === true
+      t.resumeObserved = undefined
+      const update = (attention?: AgentStatusChange['attention']) => recompute(event.terminalId, attention, resumeChanged)
       t.sessionId ??= event.sessionId
       switch (event.kind) {
         case 'input-submit':
           inputSubmitted(event.terminalId)
+          if (resumeChanged) update()
           break
         case 'turn-start':
           t.sessionId = event.sessionId
@@ -186,13 +223,13 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
           t.endedTurnId = null
           t.turnActive = true
           t.permission = null
-          recompute(event.terminalId)
+          update()
           break
         case 'turn-resume':
           t.turnActive = true
           t.activeTurnId ??= event.turnId ?? null
           t.permission = null
-          recompute(event.terminalId)
+          update()
           break
         case 'turn-end':
           // Also lands after a denied permission: the status already waits
@@ -203,13 +240,13 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
           t.permission = null
           // A turn-end recovered from a user interrupt is silent: the user is
           // already at the terminal.
-          recompute(event.terminalId, event.interrupted ? undefined : {})
+          update(event.interrupted ? undefined : {})
           break
         case 'session-end':
           t.activeTurnId = null
           t.turnActive = false
           t.permission = null
-          recompute(event.terminalId)
+          update()
           break
         case 'session-start':
           // Codex defers SessionStart until the first prompt and posts it
@@ -221,7 +258,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
           t.activeTurnId = null
           t.turnActive = false
           t.permission = null
-          recompute(event.terminalId)
+          update()
           break
         case 'permission-check':
           // Keep the turn busy, also when the approval hook is the first
@@ -231,13 +268,13 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
           t.activeTurnId ??= event.turnId ?? null
           if (t.permission !== 'waiting') t.permission = 'checking'
           t.approvalMode = event.approvalMode
-          recompute(event.terminalId, { permission: permissionBody(event) })
+          update({ permission: permissionBody(event) })
           break
         case 'permission-wait':
           t.turnActive = true
           t.activeTurnId ??= event.turnId ?? null
           t.permission = 'waiting'
-          recompute(event.terminalId, { permission: permissionBody(event) })
+          update({ permission: permissionBody(event) })
           break
       }
     },
@@ -246,10 +283,15 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       const t = trackerFor(terminalId)
       t.wasPresent = t.present
       t.present = present
+      const resumeChanged = t.resumeObserved === true && (!present || (agentId !== null && t.agentId !== agentId))
       if (present && agentId) t.agentId = agentId
-      if (present && !processOnly) t.hookProven = true
+      if (resumeChanged) t.resumeObserved = undefined
+      if (present && !processOnly && !t.resumeObserved) t.lifecycleKnown = true
       if (!present) {
-        t.hookProven = false
+        // Its launch prompt went with the process (a scan before the process
+        // shows is no falling edge).
+        if (t.wasPresent) t.launchPrompt = undefined
+        t.lifecycleKnown = false
         // The process is gone and any in-flight turn died with it. The next
         // launch starts idle and proves itself through fresh hook events.
         t.activeTurnId = null
@@ -258,7 +300,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         t.turnActive = false
         t.permission = null
       }
-      recompute(terminalId)
+      recompute(terminalId, undefined, resumeChanged)
       // Kept through the recompute so the finished edge still names the agent.
       if (!present) t.agentId = null
     },
@@ -269,7 +311,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
 
     canReceivePrompt(terminalId) {
       const t = trackers.get(terminalId)
-      return Boolean(t?.present && t.hookProven && !t.turnActive && !t.permission)
+      return Boolean(t?.present && t.lifecycleKnown && !t.turnActive && !t.permission)
     },
 
     forget(terminalId) {

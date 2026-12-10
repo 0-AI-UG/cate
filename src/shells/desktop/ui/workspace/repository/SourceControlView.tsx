@@ -6,17 +6,17 @@ import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore }
 import { GitBranch, Plus, Minus, ArrowUp, ArrowDown, Download, Trash, Archive, X, Check, GitCompareArrows as GitDiff } from 'lucide-react'
 import { RotateCw as ArrowClockwise, ChevronDown as CaretDown, ChevronRight as CaretRight, SquareArrowOutUpRight as BoxArrowUp, History as ClockCounterClockwise } from 'lucide-react'
 import { useRuntime } from '../../kernel/rpc'
-import { Button, LoadingState, Spinner, Tooltip } from '../../kernel/interaction'
+import { Button, LoadingState, SearchField, Spinner, Tooltip } from '../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { pathDisplayName } from '@workspace/files/contract'
 import { GitComparisonView } from './GitComparisonView'
 import { repositoryReadCacheFor } from './readCache'
 import type { ReviewRequest } from '@workspace/repository/client'
 import { deleteMergedBranches } from '@workspace/repository/client'
-import { selectedWorktree, type GitBranchListResult, type GitComparisonSpec, type GitLogEntry, type GitStatusResult } from '@workspace/repository/contract'
+import { isLiveWorktree, selectedWorktree, worktreeLabel, type GitBranchListResult, type GitComparisonSpec, type GitLogEntry, type GitStatusResult } from '@workspace/repository/contract'
 import { useRepositoryUi } from './context'
 import { useGitStatus } from './gitStatus'
-import { useWorktrees, worktreeLabel } from './worktrees'
+import { useWorktrees } from './worktrees'
 
 type GitFileStatus = GitStatusResult['files'][number]
 type GitBranchInfo = GitBranchListResult['branches'][number]
@@ -234,7 +234,7 @@ const BranchPicker: React.FC<{
                   autoFocus
                 />
                 <Tooltip label="Create branch">
-                  <button onClick={handleCreate} aria-label="Create branch" className="p-0.5 rounded-lg hover:bg-hover text-green-400/70"><Check size={13} /></button>
+                  <button onClick={handleCreate} aria-label="Create branch" className="p-0.5 rounded-lg hover:bg-hover text-success"><Check size={13} /></button>
                 </Tooltip>
                 <Tooltip label="Cancel">
                   <button onClick={() => setCreating(false)} aria-label="Cancel" className="p-0.5 rounded-lg hover:bg-hover text-muted"><X size={13} /></button>
@@ -242,12 +242,7 @@ const BranchPicker: React.FC<{
               </div>
             ) : (
               <div className="flex gap-1">
-                <input
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  className="flex-1 min-w-0 bg-surface-2 border border-subtle rounded-lg px-2 py-1 text-[11px] text-primary placeholder:text-muted focus:outline-none focus:border-subtle"
-                  placeholder="Filter branches..."
-                />
+                <SearchField value={filter} onValueChange={setFilter} placeholder="Filter branches…" containerClassName="flex-1 min-w-0" />
                 <Tooltip label="New branch">
                   <button
                     onClick={() => setCreating(true)}
@@ -261,7 +256,7 @@ const BranchPicker: React.FC<{
                   <button
                     onClick={() => void handleCleanup()}
                     disabled={cleaning || localBranches.every((branch) => branch.name === currentBranch)}
-                    className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-red-400 disabled:opacity-40"
+                    className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-danger disabled:opacity-40"
                     aria-label="Delete merged local branches"
                   >
                     {cleaning ? <Spinner size={13} /> : <Trash size={13} />}
@@ -272,7 +267,7 @@ const BranchPicker: React.FC<{
           </div>
 
           {error && (
-            <div className="px-2 py-1 text-[10px] text-red-400/80 bg-red-500/[0.1]">{error}</div>
+            <div className="px-2 py-1 text-[10px] text-danger bg-danger-tint">{error}</div>
           )}
 
           {/* Branch list */}
@@ -290,7 +285,7 @@ const BranchPicker: React.FC<{
               >
                 <GitBranch size={11} className="flex-shrink-0" />
                 <span className="truncate flex-1 min-w-0">{b.name}</span>
-                {isSelectedCurrent && <span className="text-[9px] text-green-400/60 flex-shrink-0">current</span>}
+                {isSelectedCurrent && <span className="text-[9px] text-success flex-shrink-0">current</span>}
                 {!isSelectedCurrent && (
                   <div className="hidden group-hover:flex items-center">
                     <Tooltip label="Review branch against current">
@@ -298,7 +293,7 @@ const BranchPicker: React.FC<{
                     </Tooltip>
                     <Tooltip label="Delete branch">
                       <button
-                        className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-red-400 flex-shrink-0"
+                        className="p-0.5 rounded-lg hover:bg-hover text-muted hover:text-danger flex-shrink-0"
                         onClick={(e) => handleDelete(b.name, e)}
                         aria-label="Delete branch"
                       >
@@ -572,12 +567,12 @@ export const SourceControlView: React.FC<SourceControlViewProps> = ({ rootPath, 
     </span>
   )
 
-  const liveWorktrees = worktrees.filter((worktree) => !worktree.isOrphan)
+  const liveWorktrees = worktrees.filter(isLiveWorktree)
   const changesScope = liveWorktrees.length > 1 ? (
     <div role="group" aria-label={`Changes worktree for ${repoName}`} className="flex flex-wrap gap-1">
-      {liveWorktrees.map((worktree) => <button key={worktree.id} aria-label={`Changes worktree: ${worktreeLabel(worktree)}`} aria-pressed={changesWorktree?.id === worktree.id}
-        title={worktree.path} className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors ${changesWorktree?.id === worktree.id ? 'bg-surface-3 text-primary' : 'text-muted hover:bg-hover hover:text-primary'}`}
-        onClick={() => { setSourceControlWorktree(rootPath, worktree.id); setComparison(null) }}><GitBranch size={12} />{worktreeLabel(worktree)}</button>)}
+      {liveWorktrees.map((worktree) => <Tooltip key={worktree.id} label={worktree.path}><button aria-label={`Changes worktree: ${worktreeLabel(worktree)}`} aria-pressed={changesWorktree?.id === worktree.id}
+        className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors ${changesWorktree?.id === worktree.id ? 'bg-surface-3 text-primary' : 'text-muted hover:bg-hover hover:text-primary'}`}
+        onClick={() => { setSourceControlWorktree(rootPath, worktree.id); setComparison(null) }}><GitBranch size={12} />{worktreeLabel(worktree)}</button></Tooltip>)}
     </div>
   ) : branchSubtitle
 
@@ -609,7 +604,7 @@ export const SourceControlView: React.FC<SourceControlViewProps> = ({ rootPath, 
       <>
       {/* Error banner */}
       {actionError && (
-        <div className="flex items-center gap-1 px-2 py-1 bg-red-500/[0.1] text-red-400/80 text-[11px] flex-shrink-0">
+        <div className="flex items-center gap-1 px-2 py-1 bg-danger-tint text-danger text-[11px] flex-shrink-0">
           <span className="flex-1 truncate">{actionError}</span>
           <Tooltip label="Dismiss">
             <button onClick={() => setActionError(null)} aria-label="Dismiss" className="p-0.5 hover:bg-hover rounded-lg">
@@ -725,27 +720,27 @@ export const SourceControlView: React.FC<SourceControlViewProps> = ({ rootPath, 
             parallel-worktrees drop-up. */}
         <Section
           title="Worktrees"
-          count={worktrees.filter((wt) => !wt.isOrphan).length}
+          count={liveWorktrees.length}
         >
-          {worktrees.filter((wt) => !wt.isOrphan).map((wt) => (
+          {liveWorktrees.map((wt) => (
+            <Tooltip key={wt.path} label={wt.path}>
             <button
               type="button"
-              key={wt.path}
               className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-hover text-[13px] text-left ${
-                wt.id === changesWorktree?.id ? 'text-primary bg-surface-3' : 'text-secondary'
+                wt.id === changesWorktree?.id ? 'text-primary bg-row-selected' : 'text-secondary'
               }`}
-              title={wt.path}
               onClick={() => { setSourceControlWorktree(rootPath, wt.id); setSection('changes') }}
             >
               <GitBranch size={12} className="flex-shrink-0" />
-              <span className="min-w-0 flex-1"><span className="block truncate font-medium">{wt.label || wt.branch || '(detached)'}</span><span className="mt-1 block truncate text-xs text-muted" title={wt.path}>{wt.path}</span></span>
+              <span className="min-w-0 flex-1"><span className="block truncate font-medium">{wt.label || wt.branch || '(detached)'}</span><span className="mt-1 block truncate text-xs text-muted">{wt.path}</span></span>
               {wt.id === changesWorktree?.id && (
-                <span className="text-[10px] text-green-400/60">changes</span>
+                <span className="text-[10px] text-success">changes</span>
               )}
               {wt.isPrimary && wt.id !== changesWorktree?.id && (
                 <span className="text-[10px] text-muted">primary</span>
               )}
             </button>
+            </Tooltip>
           ))}
         </Section>
 

@@ -18,6 +18,8 @@ import type { CanvasViewStore } from './store'
 import { CanvasViewProvider } from './context'
 import { installCanvasSlots, type NodeDockProps } from './slots'
 import CanvasNode from './CanvasNode'
+import { useDragStore } from '../drag'
+import { INITIAL_DRAG_STATE, type DragState } from '../drag/types'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -37,7 +39,7 @@ function FakeDock({ dock, onTabBarMouseDown, trailingControls }: NodeDockProps) 
 }
 
 function fakeDrag() {
-  let state: CanvasDragState = { dragging: false, sourceNodeId: null }
+  let state: CanvasDragState = { dragging: false, ghosted: {} }
   const listeners = new Set<() => void>()
   const port: CanvasDragPort & { nodeDrags: CanvasNodeDragSource[]; tabDrags: CanvasTabDragSource[]; set(next: CanvasDragState): void } = {
     nodeDrags: [],
@@ -70,7 +72,7 @@ function render(store: CanvasViewStore, nodeIds: string[]) {
   act(() => root.render(
     <CanvasViewProvider store={store}>
       {nodeIds.map((id) => (
-        <CanvasNode key={id} workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" nodeId={id} isFocused={focusedNodeId(store.getState()) === id} />
+        <CanvasNode key={id} workspaceId="ws" canvasId="c1" nodeId={id} isFocused={focusedNodeId(store.getState()) === id} />
       ))}
     </CanvasViewProvider>,
   ))
@@ -102,33 +104,54 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const threeNodes = () => canvasDocument([
+  { nodeId: 'n1', panelId: 'p1', rect: rect(100, 100, 300, 200) },
+  { nodeId: 'n2', panelId: 'p2', rect: rect(500, 100, 300, 200) },
+  { nodeId: 'n3', panelId: 'p3', rect: rect(900, 100, 300, 200) },
+])
+
+/** A group drag of n1 (anchor) with n2, as the drag layer holds it. */
+function groupDragState(target: DragState['target']): DragState {
+  return {
+    ...INITIAL_DRAG_STATE,
+    isDragging: true,
+    source: {
+      workspaceId: 'ws',
+      panelId: 'p1',
+      origin: { kind: 'canvas-node', canvasId: 'c1', nodeId: 'n1', startOrigin: { x: 100, y: 100 }, members: [{ nodeId: 'n2', startOrigin: { x: 500, y: 100 } }] },
+    },
+    target,
+  }
+}
+
+const visibility = (nodeId: string) => container.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)!.style.visibility
+
 const twoNodes = () => canvasDocument([
   { nodeId: 'n1', panelId: 'p1', rect: rect(100, 100, 300, 200) },
   { nodeId: 'n2', panelId: 'p2', rect: rect(500, 100, 300, 200) },
 ])
 
 describe('CanvasNode', () => {
-  it('shows connection ports on the focused node', () => {
+  it('hides the drag source while the ghost stands in', () => {
     const store = open(twoNodes())
     act(() => store.getState().focusNode('n1'))
     render(store, ['n1'])
-    expect(container.querySelector('[data-panel-connection-handles-for="n1"]')).not.toBeNull()
-    expect(container.querySelector<HTMLElement>('[data-node-id="n1"]')!.dataset.activePanelId).toBe('p1')
-  })
-
-  it('hides the drag source and its ports while the ghost stands in', () => {
-    const store = open(twoNodes())
-    act(() => store.getState().focusNode('n1'))
-    render(store, ['n1'])
-    act(() => drag.set({ dragging: true, sourceNodeId: 'n1', ghostOrigin: { x: 180, y: 160 } }))
+    act(() => drag.set({ dragging: true, ghosted: { n1: { x: 180, y: 160 } } }))
     const node = container.querySelector<HTMLElement>('[data-node-id="n1"]')!
     expect(node.style.left).toBe('100px')
     expect(node.style.visibility).toBe('hidden')
     expect(node.querySelector('[data-panel-surface]')).not.toBeNull()
-    expect(container.querySelector('[data-panel-connection-handles-for="n1"]')).toBeNull()
     expect(container.querySelector('[data-resize-frame-for="n1"]')).toBeNull()
-    act(() => drag.set({ dragging: false, sourceNodeId: null }))
-    expect(container.querySelector('[data-panel-connection-handles-for="n1"]')).not.toBeNull()
+    act(() => drag.set({ dragging: false, ghosted: {} }))
+    expect(container.querySelector('[data-resize-frame-for="n1"]')).not.toBeNull()
+  })
+
+  it('hides every member of a group drag, not just the anchor', () => {
+    const store = open(twoNodes())
+    render(store, ['n1', 'n2'])
+    act(() => drag.set({ dragging: true, ghosted: { n1: { x: 180, y: 160 }, n2: { x: 580, y: 160 } } }))
+    expect(container.querySelector<HTMLElement>('[data-node-id="n1"]')!.style.visibility).toBe('hidden')
+    expect(container.querySelector<HTMLElement>('[data-node-id="n2"]')!.style.visibility).toBe('hidden')
   })
 
   it('a tab bar press on a single node drags the node', () => {
@@ -178,9 +201,41 @@ describe('CanvasNode', () => {
 
   it('a locked node does not drag', () => {
     const store = open(twoNodes())
-    act(() => store.getState().togglePin('n1'))
+    act(() => store.getState().toggleLock('n1'))
     render(store, ['n1'])
     mouseDown(container.querySelector('[data-node-id="n1"] .dock-tab-bar')!)
     expect(drag.nodeDrags).toEqual([])
+  })
+})
+
+// Regression: the canvas port once forwarded only the anchor of a group
+// drag, so the other selected nodes kept rendering under their ghosts. These
+// drive the real drag store through the real port, no fake in between.
+describe('CanvasNode with the real drag layer', () => {
+  beforeEach(() => { installCanvasDrag(null) })
+  afterEach(() => { act(() => useDragStore.setState({ ...INITIAL_DRAG_STATE, pendingDetach: [] })) })
+
+  it('hides every node of a group drag while the ghosts stand in, and only those', () => {
+    const store = open(threeNodes())
+    render(store, ['n1', 'n2', 'n3'])
+    const reposition = { kind: 'canvas-reposition', workspaceId: 'ws', canvasId: 'c1', nodeId: 'n1', origin: { x: 160, y: 140 }, zoom: 1 } as const
+    act(() => useDragStore.getState().applyDragState(groupDragState(reposition)))
+    expect([visibility('n1'), visibility('n2'), visibility('n3')]).toEqual(['hidden', 'hidden', ''])
+
+    // Still hidden while the ghosts are off this canvas (no reposition target).
+    act(() => useDragStore.getState().applyDragState(groupDragState(null)))
+    expect([visibility('n1'), visibility('n2'), visibility('n3')]).toEqual(['hidden', 'hidden', ''])
+
+    act(() => useDragStore.getState().applyDragState(INITIAL_DRAG_STATE))
+    expect([visibility('n1'), visibility('n2'), visibility('n3')]).toEqual(['', '', ''])
+  })
+
+  it('keeps a dragged-out node hidden until its detach settles', () => {
+    const store = open(threeNodes())
+    render(store, ['n1', 'n2'])
+    act(() => useDragStore.getState().beginPendingDetach('p1', 'n1'))
+    expect([visibility('n1'), visibility('n2')]).toEqual(['hidden', ''])
+    act(() => useDragStore.getState().endPendingDetach('p1'))
+    expect(visibility('n1')).toBe('')
   })
 })

@@ -7,12 +7,13 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { rect } from '@workspace/canvas/contract'
 import { clientStateFor, documentStoreFor } from '@client/document'
-import { resetCanvasViews, setCanvasAnimations } from './registry'
+import { canvasViewFor, resetCanvasViews, setCanvasAnimations } from './registry'
 import { canvasDocument } from './testing.canvas'
 import { openTestDocument, testRelationHost } from './testing'
 import { createCanvasE2E } from './e2e'
 import { CanvasView } from './CanvasView'
 import { CanvasPanelList } from './CanvasPanelList'
+import { PANEL_DEFINITIONS } from '@panels/definitions'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -48,6 +49,19 @@ async function frames(n = 4) {
 }
 
 describe('CanvasView', () => {
+  it('shows one relation port beside the focused node only', async () => {
+    relations.uninstall()
+    relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
+    act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+    await frames()
+    expect(container.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(0)
+    act(() => canvasViewFor('ws', 'c1')!.getState().focusNode('n1'))
+    await frames()
+    const layer = container.querySelector('[data-panel-connection-handles-for="n1"]')!
+    expect(layer.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(1)
+    expect(container.querySelectorAll('button[aria-label="Connect panel"]')).toHaveLength(1)
+  })
+
   it('mounts the nodes and moves the world with the viewport', async () => {
     act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
     await frames()
@@ -83,7 +97,8 @@ describe('CanvasView', () => {
     expect(seeded).toHaveLength(2)
     expect(e2e.tagNodeWorktree('n2', seeded[1].id)).toBe(true)
     expect(documentStoreFor('ws')!.getSnapshot().panels.p2.worktreeId).toBe(seeded[1].id)
-    expect(e2e.worktreeDebug().liveWorktrees).toBe(2)
+    await frames()
+    expect(e2e.worktreeDebug()).toMatchObject({ liveWorktrees: 2, taggedNodes: 1, distinctGroups: 1 })
   })
 
   it('lists the panels on a client without canvas', () => {

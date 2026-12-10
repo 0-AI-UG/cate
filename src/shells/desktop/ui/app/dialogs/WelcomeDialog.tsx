@@ -4,11 +4,10 @@
 // Informational only: there is no choice, just the privacy policy link.
 
 import { useState } from 'react'
-import { Mail as EnvelopeSimple } from 'lucide-react'
 import { CateLogo, Spinner } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { track } from '../desktop'
-import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../state/uiState'
+import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../../kernel/state'
 import headerImg from '../assets/welcome-header.jpg'
 import { AnimatedDotGrid } from './AnimatedDotGrid'
 
@@ -19,15 +18,6 @@ const PRIVACY_URL = 'https://cate.cero-ai.com/privacy'
 export function openLink(url: string, name: string): void {
   track('link_click', { link: name })
   clientUi().openExternal(url)
-}
-
-/** Crisp GitHub mark (the Phosphor fill icon reads as a blob at this size). */
-function GithubMark({ size = 17 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23a11.5 11.5 0 0 1 3-.405c1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
-    </svg>
-  )
 }
 
 export function WelcomeDialog(): JSX.Element | null {
@@ -57,7 +47,7 @@ export function WelcomeDialog(): JSX.Element | null {
       className={`fixed inset-0 z-[60] flex items-center justify-center bg-canvas-bg transition-opacity duration-300 ease-out ${exiting ? 'opacity-0' : 'opacity-100'}`}
     >
       <AnimatedDotGrid className="absolute inset-0 w-full h-full pointer-events-none" />
-      <div className={`relative z-10 w-[440px] max-w-[92vw] rounded-xl overflow-hidden border border-strong bg-surface-2/95 backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.55)] transition-all duration-300 ease-out ${exiting ? 'opacity-0 scale-[0.98] translate-y-1' : 'opacity-100 scale-100'}`}>
+      <div className={`relative z-10 w-[440px] max-w-[92vw] rounded-[10px] overflow-hidden border border-subtle bg-surface-1 shadow-[0_16px_48px_-16px_rgb(0_0_0/0.8)] transition-all duration-300 ease-out ${exiting ? 'opacity-0 scale-[0.98] translate-y-1' : 'opacity-100 scale-100'}`}>
         {/* Moebius landscape header, slightly blurred and fading out, so it's
             only visible at the very top of the card. */}
         <img
@@ -104,7 +94,7 @@ export function WelcomeDialog(): JSX.Element | null {
           </div>
           <h2 className="mt-5 text-primary text-[22px] font-bold tracking-tight [text-shadow:0_2px_12px_rgba(0,0,0,0.5)]">Welcome to Cate</h2>
           <p className="mt-1.5 px-10 text-center text-muted text-[12.5px] leading-relaxed">
-            An infinite canvas for your terminals, editors, browsers, and agents.
+            An infinite canvas for coding.
           </p>
         </div>
 
@@ -116,14 +106,12 @@ export function WelcomeDialog(): JSX.Element | null {
               onClick={() => openLink(GITHUB_REPO, 'github_star')}
               className="flex-1 inline-flex items-center justify-center gap-2 h-9 rounded-lg border border-strong bg-surface-0/60 hover:bg-hover text-primary text-[12.5px] font-medium transition-colors"
             >
-              <GithubMark size={15} />
               Star on GitHub
             </button>
             <button
               onClick={() => openLink(NEWSLETTER_URL, 'newsletter')}
               className="flex-1 inline-flex items-center justify-center gap-2 h-9 rounded-lg border border-strong bg-surface-0/60 hover:bg-hover text-primary text-[12.5px] font-medium transition-colors"
             >
-              <EnvelopeSimple size={16} />
               Newsletter
             </button>
           </div>
@@ -132,11 +120,11 @@ export function WelcomeDialog(): JSX.Element | null {
 
           {/* Telemetry notice, informational only. */}
           <p className="text-center text-[12px] text-secondary leading-relaxed">
-            Cate collects usage data and crash reports to improve the app.{' '}
+            Cate collects usage data and crash reports.{' '}
             <button
               type="button"
               onClick={() => openLink(PRIVACY_URL, 'privacy_policy')}
-              className="text-blue-400 hover:text-blue-300 font-medium"
+              className="text-accent hover:underline font-medium"
             >
               Privacy Policy
             </button>
@@ -145,7 +133,7 @@ export function WelcomeDialog(): JSX.Element | null {
           <button
             onClick={onContinue}
             disabled={saving}
-            className="mt-1 h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-500 text-white text-[13.5px] font-semibold hover:bg-blue-400 transition-colors disabled:opacity-50"
+            className="mt-1 h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent text-inverse text-[13.5px] font-semibold hover:brightness-110 transition-colors disabled:opacity-50"
           >
             {saving && <Spinner size={14} />}
             {saving ? 'Saving' : 'Continue'}

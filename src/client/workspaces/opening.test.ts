@@ -73,6 +73,32 @@ describe('openTrusted', () => {
     store,
   }) as unknown as Parameters<typeof openTrusted>[0]
 
+  it('shares one trust answer between concurrent explicit opens', async () => {
+    opens.mockClear()
+    const shared = deps([])
+    const [first, second] = await Promise.all([openTrusted(shared, 'ws'), openTrusted(shared, 'ws')])
+    await tick()
+    expect(store.current()).toMatchObject({ workspaceId: 'ws' })
+    await store.answer(true)
+    await expect(first.trusted).resolves.toBe(true)
+    await expect(second.trusted).resolves.toBe(true)
+    expect(opens).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the full open and trust flow when selecting an observed workspace', async () => {
+    opens.mockClear()
+    const shared = {
+      ...deps(['ws']),
+      connections: { get: () => ({ state: { kind: 'connected' }, observing: true, subscribe: () => () => {} }) } as never,
+    }
+    const opened = await openTrusted(shared, 'ws')
+    await tick()
+    expect(opens).toHaveBeenCalledWith('ws')
+    expect(store.current()).toMatchObject({ workspaceId: 'ws' })
+    await store.answer(true)
+    await expect(opened.trusted).resolves.toBe(true)
+  })
+
   it('opens, asks once its runtime answers, and only disconnects a declined workspace', async () => {
     disconnect.mockClear()
     close.mockClear()

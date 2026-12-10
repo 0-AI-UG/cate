@@ -161,7 +161,7 @@ struct BrowserPanelView: View {
             if let url = URL(string: pages.url), url.host() != nil {
                 Text(Self.site(url)).lineLimit(1)
             } else {
-                Text(Self.placeholder).foregroundStyle(.secondary).lineLimit(1)
+                Text(Self.placeholder).foregroundStyle(.theme(\.textSecondary)).lineLimit(1)
             }
             Spacer(minLength: 0)
             Button {
@@ -183,7 +183,7 @@ struct BrowserPanelView: View {
         if pages.loading {
             GeometryReader { proxy in
                 Capsule()
-                    .fill(Color.accentColor)
+                    .fill(.theme(\.accent))
                     .frame(width: proxy.size.width * max(pages.progress, 0.05), height: 2)
                     .animation(.linear(duration: 0.15), value: pages.progress)
             }
@@ -221,12 +221,12 @@ struct BrowserPanelView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: tab.pinned ? "pin.fill" : "globe")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.theme(\.textMuted))
                                     .frame(width: 24)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(Self.label(tab)).lineLimit(1)
                                     if let host = URL(string: tab.url)?.host() {
-                                        Text(host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(host).font(.caption).foregroundStyle(.theme(\.textSecondary)).lineLimit(1)
                                     }
                                 }
                                 Spacer()
@@ -249,6 +249,8 @@ struct BrowserPanelView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(.theme(\.background))
             .navigationTitle("Tabs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -1,7 +1,8 @@
 // The canvas actions: zoom, navigation, panning, arrangement, tools, the
 // minimap and the canvas toolbar's menus, on the canvas a request names (its
-// context menu) or else the one the window's focus is on (activeCanvasId). Also the raw canvas keys that are not shortcut
-// actions: Space for the hand tool, Cmd+A, Escape, Delete and Enter.
+// context menu) or else the one the window's focus is on (activeCanvasId). Also
+// the raw canvas keys that are not shortcut actions: Space for the hand tool,
+// Escape and Enter.
 
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
 import { tryRuntimeFor } from '@kernel/rpc/client'
@@ -23,31 +24,38 @@ import { registerKeyHandler, type KeyContext } from './useShortcuts'
 
 const ZOOM_STEP = 0.1
 const key = storedShortcut
-const arrows = { yieldToOverlay: true } as const
-const pans = { yieldToOverlay: true, yieldToText: true, windowOnly: true } as const
+// Cmd+arrows are line start/end in a shell, a text field and Monaco.
+const arrows = { yieldToOverlay: true, yieldToText: true, yieldToKeyboardOwner: true } as const
+const pans = { yieldToOverlay: true, yieldToText: true } as const
+/** Canvas keys that never take a key from typing, a shell or a list. */
+const canvasKeys = { yieldToText: true, yieldToKeyboardOwner: true, yieldToOverlay: true, yieldToList: true } as const
 
 export const CANVAS_ACTIONS = defineActions({
-  zoomIn: { title: 'Zoom In', key: key('=', { command: true }), aliasKeys: [key('=', { command: true, shift: true }), key('+', { command: true })], menu: { bar: 'view', group: 'zoom', order: 0 } },
-  zoomOut: { title: 'Zoom Out', key: key('-', { command: true }), menu: { bar: 'view', group: 'zoom', order: 1 } },
-  zoomReset: { title: 'Reset Zoom', key: key('0', { command: true }), menu: { bar: 'view', group: 'zoom', order: 2 } },
+  // From a web page too, so a focused browser's claim zooms the page.
+  zoomIn: { title: 'Zoom In', key: key('=', { command: true }), aliasKeys: [key('=', { command: true, shift: true }), key('+', { command: true })], menu: { bar: 'view', group: 'zoom', order: 0 }, keys: { fromGuests: true } },
+  zoomOut: { title: 'Zoom Out', key: key('-', { command: true }), menu: { bar: 'view', group: 'zoom', order: 1 }, keys: { fromGuests: true } },
+  zoomReset: { title: 'Reset Zoom', key: key('0', { command: true }), menu: { bar: 'view', group: 'zoom', order: 2 }, keys: { fromGuests: true } },
   zoomToFit: { title: 'Zoom to Fit', key: key('1', { command: true }), menu: { bar: 'view', group: 'zoom', order: 3 }, contextMenus: ['canvas'] },
   zoomToSelection: { title: 'Zoom to Selection', key: key('2', { command: true }) },
   focusNext: { title: 'Next Panel', key: key('\t', { control: true }), menu: { bar: 'go', group: 'panels', order: 0 } },
   focusPrevious: { title: 'Previous Panel', key: key('\t', { shift: true, control: true }), menu: { bar: 'go', group: 'panels', order: 1 } },
-  autoLayout: { title: 'Auto Layout Canvas', key: key('l', { command: true, shift: true }), contextMenus: ['canvas'] },
-  tidyGrid: { title: 'Tidy Selected Panels into Grid', key: key('g', { command: true }), keys: { yieldToText: true, yieldToKeyboardOwner: true, yieldToOverlay: true, windowOnly: true } },
-  navigateUp: { title: 'Navigate to Panel Above', key: key('↑', { command: true }), palette: false, keys: { ...arrows, fromGuests: true } },
-  navigateDown: { title: 'Navigate to Panel Below', key: key('↓', { command: true }), palette: false, keys: { ...arrows, fromGuests: true } },
-  navigateLeft: { title: 'Navigate to Panel Left', key: key('←', { command: true }), palette: false, keys: { ...arrows, fromGuests: true } },
-  navigateRight: { title: 'Navigate to Panel Right', key: key('→', { command: true }), palette: false, keys: { ...arrows, fromGuests: true } },
+  autoLayout: { title: 'Auto Layout Canvas', key: key('l', { command: true, shift: true }), contextMenus: ['canvas'], keys: { yieldToText: true } },
+  tidyGrid: { title: 'Tidy Selected Panels into Grid', key: key('g', { command: true }), keys: { yieldToText: true, yieldToKeyboardOwner: true, yieldToOverlay: true } },
+  navigateUp: { title: 'Navigate to Panel Above', key: key('↑', { command: true }), palette: false, keys: arrows },
+  navigateDown: { title: 'Navigate to Panel Below', key: key('↓', { command: true }), palette: false, keys: arrows },
+  navigateLeft: { title: 'Navigate to Panel Left', key: key('←', { command: true }), palette: false, keys: arrows },
+  navigateRight: { title: 'Navigate to Panel Right', key: key('→', { command: true }), palette: false, keys: arrows },
   panUp: { title: 'Pan Canvas Up', key: key('↑', { shift: true }), palette: false, keys: pans },
   panDown: { title: 'Pan Canvas Down', key: key('↓', { shift: true }), palette: false, keys: pans },
   panLeft: { title: 'Pan Canvas Left', key: key('←', { shift: true }), palette: false, keys: pans },
   panRight: { title: 'Pan Canvas Right', key: key('→', { shift: true }), palette: false, keys: pans },
-  deleteNode: { title: 'Delete Focused Panel', key: key('Backspace', { command: true }), keys: { yieldToText: true, yieldToKeyboardOwner: true, yieldToList: true, windowOnly: true } },
+  deleteNode: { title: 'Delete Focused Panel', key: key('Backspace', { command: true }), keys: { noRepeat: true, yieldToText: true, yieldToKeyboardOwner: true, yieldToList: true } },
+  selectAllNodes: { title: 'Select All Panels', key: key('a', { command: true }), palette: false, keys: canvasKeys },
+  deleteSelection: { title: 'Delete Selected Panels', key: key('Backspace'), aliasKeys: [key('delete')], palette: false, keys: { ...canvasKeys, noRepeat: true } },
   toggleMinimap: { title: 'Toggle Minimap', key: key('m', { command: true, shift: true }), menu: { bar: 'view', group: 'panes' } },
   // Control+Space is safe while typing; Shift+Space used to swallow ordinary spaces.
-  toggleTool: { title: 'Toggle Select / Hand Tool', key: key(' ', { control: true }), keys: { noRepeat: true } },
+  // Ctrl+Space is Monaco's suggest and a shell's NUL.
+  toggleTool: { title: 'Toggle Select / Hand Tool', key: key(' ', { control: true }), keys: { noRepeat: true, yieldToText: true, yieldToKeyboardOwner: true } },
   selectTool: { title: 'Select Tool', key: key('1', { command: true, option: true }) },
   handTool: { title: 'Hand Tool', key: key('2', { command: true, option: true }) },
   openWorktreeMenu: { title: 'Parallel Worktrees', key: key('w', { command: true, option: true }), keys: { noRepeat: true } },
@@ -146,6 +154,11 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
       const panelId = focusedNodePanel(canvas)
       if (panelId) await closePanel(canvas.workspaceId, panelId)
     }),
+    selectAllNodes: onCanvas(({ store }) => store.getState().selectAll()),
+    deleteSelection: {
+      run: (context) => { void activeCanvas(context)?.store.getState().deleteSelection() },
+      enabled: (context) => (activeCanvas(context)?.store.getState().selection.length ?? 0) > 0,
+    },
     toggleMinimap: onCanvas(({ canvasId }) => useCanvasUi.getState().toggleMinimap(canvasId)),
     toggleTool: { run: () => { const ui = useCanvasUi.getState(); ui.setActiveTool(ui.activeTool === 'hand' ? 'select' : 'hand') } },
     selectTool: { run: setTool('select') },
@@ -164,11 +177,20 @@ const plain = (e: KeyboardEvent) => !e.metaKey && !e.ctrlKey && !e.altKey && !e.
 /** Focus is in a list that handles its own keys. */
 const ownKeys = () => !!(document.activeElement as HTMLElement | null)?.closest('[data-keynav], [data-sidebar-keynav]')
 
-/** Raw canvas keys; Returns true when handled. */
+/** Focus is on a control Space presses (a button, a checkbox, a link, a tab). */
+function controlFocused(): boolean {
+  const el = document.activeElement as HTMLElement | null
+  return !!el && el !== document.body && !!el.closest(
+    'button, a[href], input, select, textarea, summary, [contenteditable=""], [contenteditable="true"], [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"], [role="link"]',
+  )
+}
+
+/** Raw canvas keys (Space for the hand tool, Escape, Enter); the rest are
+ *  actions. Returns true when handled. */
 export function handleCanvasKey(e: KeyboardEvent, ctx: KeyContext): boolean {
   if (ctx.overlayOpen || ctx.keyboardOwned) return false
   if (e.code === 'Space' && plain(e)) {
-    if (ctx.textSurface) return false
+    if (ctx.textSurface || controlFocused()) return false
     if (!e.repeat) setTool(useCanvasUi.getState().activeTool === 'hand' ? 'select' : 'hand')()
     return true
   }
@@ -183,14 +205,6 @@ export function handleCanvasKey(e: KeyboardEvent, ctx: KeyContext): boolean {
   const canvas = activeCanvas()
   if (!canvas) return false
   const state = canvas.store.getState()
-  if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.key === 'a') {
-    state.selectAll()
-    return true
-  }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && !e.metaKey && state.selection.length > 0) {
-    void state.deleteSelection()
-    return true
-  }
   if (e.key === 'Enter' && plain(e) && state.selection.length === 1) {
     const id = state.selection[0]
     if (id === focusedNodeId(state) || !state.nodes[id]) return false

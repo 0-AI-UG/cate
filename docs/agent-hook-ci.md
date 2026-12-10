@@ -122,6 +122,18 @@ whole target, with the frame the CLI drew in the failure. A link the CLI
 broke over rows with its own newlines (grok and opencode break after `/`
 and `.`) is two pieces on the screen and is not checked.
 
+## Threads
+
+`threads.itest.ts` runs every CLI in a PTY through the production agents core
+and terminal agents (their hook server, presence from real process scans at
+the terminal service's rate) and records what clients see: the settled
+`agents.panels` stream and the attention notifications. Opened without a
+prompt, every CLI shows ready (Needs attention) before any hook, at work on
+the typed prompt, then ready again; launched with a prompt, at work from the
+start and never ready before its turn (OpenCode and Kiro take seconds to send
+their first hook). Nothing else may show in between, and the turn's end
+notifies once, after the settle time.
+
 ## Provider fixtures
 
 | CLI | Fake service |
@@ -180,6 +192,12 @@ For the terminal links alone:
 
 ```sh
 CATE_LIVE_AGENT_CLIS=1 CATE_HOOK_SMOKE_AGENTS=grok npx vitest run --config vitest.live.config.ts terminalLinks.itest.ts
+```
+
+For the threads alone:
+
+```sh
+CATE_LIVE_AGENT_CLIS=1 CATE_HOOK_SMOKE_AGENTS=kiro npx vitest run --config vitest.live.config.ts threads.itest.ts
 ```
 
 For focused lifecycle debugging, select cases without running the smoke file:

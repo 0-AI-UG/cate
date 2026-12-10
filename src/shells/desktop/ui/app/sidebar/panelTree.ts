@@ -5,6 +5,8 @@
 // stay together: the primary checkout first, then the others in document
 // order; otherwise document order is kept.
 
+import { panelCheckoutHooks } from '@client/host'
+import { mainWorktree, panelCheckout, readyWorktrees } from '@workspace/repository/contract'
 import {
   MAIN_WINDOW,
   dockPanels,
@@ -35,19 +37,20 @@ export interface WorkspacePanelTree {
   count: number
 }
 
-/** Orders records by worktree: untagged and primary-checkout panels first,
- *  then each other worktree in document order, unknown tags last. Stable. */
-export function sortByWorktree<P extends Pick<PanelRecord, 'worktreeId'>>(
-  panels: readonly P[],
+/** Orders records by their checkout, with primary and unassigned panels
+ *  first, then each other worktree in document order. Stable. */
+export function sortByWorktree(
+  panels: readonly PanelRecord[],
   worktrees: readonly Pick<WorktreeMeta, 'id' | 'path'>[],
-  rootPath?: string,
-): P[] {
-  const others = worktrees.filter((w) => w.path !== rootPath)
+  rootPath = '',
+): PanelRecord[] {
+  const primary = rootPath ? mainWorktree(worktrees, rootPath) : undefined
+  const others = worktrees.filter((w) => w !== primary)
   const rank = new Map(others.map((w, i) => [w.id, i + 1]))
-  const primary = worktrees.find((w) => w.path === rootPath)
-  const rankOf = (p: P): number => {
-    if (!p.worktreeId || p.worktreeId === primary?.id) return 0
-    return rank.get(p.worktreeId) ?? others.length + 1
+  const rankOf = (panel: PanelRecord): number => {
+    const checkout = panelCheckout(panel, worktrees, rootPath, panelCheckoutHooks)
+    if (checkout) return rank.get(checkout.id) ?? 0
+    return panel.worktreeId ? others.length + 1 : 0
   }
   return panels
     .map((panel, index) => ({ panel, index, rank: rankOf(panel) }))
@@ -79,7 +82,7 @@ export function workspacePanelTree(
   options: { windowId?: WindowId; rootPath?: string } = {},
 ): WorkspacePanelTree {
   const windowId = options.windowId && doc.windows[options.windowId] ? options.windowId : MAIN_WINDOW
-  const worktrees = Object.values(doc.worktrees)
+  const worktrees = readyWorktrees(doc.worktrees)
   const sort = (panels: PanelRecord[]) => sortByWorktree(panels, worktrees, options.rootPath)
   const primary = windowTree(doc, windowId, sort)
   const others = Object.keys(doc.windows)

@@ -4,17 +4,18 @@
 // replays it.
 
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { track } from '../desktop'
-import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../state/uiState'
-import { useUIStore } from '../state/uiStore'
+import { TELEMETRY_NOTICE_VERSION, setUiState, useUiState } from '../../kernel/state'
+import { actionSpec } from '@kernel/interaction'
+import { BACKDROP, COMPACT_DIALOG_WIDTH, ListRow, ModalCard, isMacKeyboard, trapDialogFocus, useActionKeyLabel, useEscapeLayer } from '../../kernel/interaction'
+import { CommandPalettePreview } from '../palette/CommandPalette'
 import { ONBOARDING_STEPS, type OnboardingStep } from './steps'
 import doneHeader from '../assets/done-header.jpg'
 
 interface Rect { x: number; y: number; width: number; height: number }
 
 const SPOTLIGHT_PAD = 8 // px of breathing room around the highlighted element
-const CARD_WIDTH = 340
 const HERO_WIDTH = 420 // wider card for the image-topped hero step (the finale)
 const CARD_GAP = 16 // gap between the spotlight and the card
 
@@ -104,9 +105,16 @@ const clampY = (y: number, vh: number): number => Math.max(12, Math.min(y, vh - 
 
 /** Render a step body with minimal **bold** support, segments wrapped in
  *  double asterisks become <strong>, everything else stays plain text. */
+/** A step's text with `{mod}` and `{action}` filled in for this keyboard (an
+ *  unbound action reads as its title). */
+function withKeys(body: string, keyLabel: (action: string) => string | null): string {
+  return body.replace(/\{([\w.]+)\}/g, (_, name: string) =>
+    name === 'mod' ? (isMacKeyboard() ? '⌘' : 'Ctrl') : keyLabel(name) ?? actionSpec(name)?.title ?? name)
+}
+
 function renderBody(body: string) {
   return body.split(/\*\*(.+?)\*\*/g).map((seg, i) =>
-    i % 2 === 1 ? <strong key={i} className="font-semibold text-white">{seg}</strong> : seg,
+    i % 2 === 1 ? <strong key={i} className="font-semibold text-primary">{seg}</strong> : seg,
   )
 }
 
@@ -126,8 +134,6 @@ function clampBox(rect: Rect, pad: number): { left: number; top: number; width: 
 
 export function OnboardingTour(): JSX.Element | null {
   const { loaded, telemetryNoticeAcknowledgedVersion: noticeAcknowledgedVersion, onboardingCompleted: completed } = useUiState()
-  const setShowCommandPalette = useUIStore((s) => s.setCommandPaletteOpen)
-
   const [step, setStep] = useState(0)
   const [rect, setRect] = useState<Rect | null>(null)
 
@@ -136,6 +142,7 @@ export function OnboardingTour(): JSX.Element | null {
   const active = loaded && noticeAcknowledgedVersion >= TELEMETRY_NOTICE_VERSION && !completed
 
   const current = ONBOARDING_STEPS[step]
+  const keyLabel = useActionKeyLabel()
 
   // Re-measure the target on step change, scroll, and resize so the spotlight
   // tracks the live layout.
@@ -159,14 +166,6 @@ export function OnboardingTour(): JSX.Element | null {
     }
   }, [active, current, step])
 
-  // Force the command palette open for steps that spotlight it; close it again
-  // when the step changes or the tour ends.
-  useEffect(() => {
-    if (!active || !current?.openCommandPalette) return
-    setShowCommandPalette(true)
-    return () => setShowCommandPalette(false)
-  }, [active, current, setShowCommandPalette])
-
   // Fire a one-time "started" signal when the tour first becomes active.
   useEffect(() => {
     if (active) track('onboarding_started')
@@ -184,17 +183,7 @@ export function OnboardingTour(): JSX.Element | null {
 
   const back = useCallback(() => setStep((s) => Math.max(0, s - 1)), [])
 
-  // Keyboard: →/Enter advance, ← back, Esc skips.
-  useEffect(() => {
-    if (!active) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); finish('skipped') }
-      else if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); next() }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); back() }
-    }
-    document.addEventListener('keydown', onKey, { capture: true })
-    return () => document.removeEventListener('keydown', onKey, { capture: true })
-  }, [active, next, back, finish])
+  const layer = useEscapeLayer(() => finish('skipped'), active, { modal: true })
 
   if (!active || !current) return null
 
@@ -210,12 +199,28 @@ export function OnboardingTour(): JSX.Element | null {
   // sidebar) shows only its inner edge as a stray line.
   const box = spotlight ? clampBox(spotlight, pad) : null
   const hero = !!current.hero
-  const cardWidth = hero ? HERO_WIDTH : CARD_WIDTH
+  const cardWidth = Math.min(hero ? HERO_WIDTH : COMPACT_DIALOG_WIDTH, window.innerWidth - 24)
   const { left, top, bottom } = cardPosition(spotlight, pad, cardWidth)
   const isLast = step === ONBOARDING_STEPS.length - 1
 
   return (
-    <div className="fixed inset-0 z-[70]" aria-modal="true" role="dialog">
+    <div
+      className="fixed inset-0"
+      style={{ zIndex: layer }}
+      aria-label="Cate tutorial"
+      aria-modal="true"
+      role="dialog"
+      onKeyDown={(event) => {
+        trapDialogFocus(event)
+        if (event.key === 'ArrowRight') { event.preventDefault(); next() }
+        else if (event.key === 'ArrowLeft') { event.preventDefault(); back() }
+      }}
+    >
+      {current.previewCommandPalette && (
+        <div className="pointer-events-none absolute inset-x-6 top-[8vh] flex justify-center min-[1000px]:mx-auto min-[1000px]:max-w-[980px] min-[1000px]:justify-start">
+          <CommandPalettePreview />
+        </div>
+      )}
       {/* Backdrop, either a full dim (centered steps) or a spotlight cutout. */}
       {box ? (
         <div
@@ -225,96 +230,57 @@ export function OnboardingTour(): JSX.Element | null {
             top: box.top,
             width: box.width,
             height: box.height,
-            boxShadow: '0 0 0 9999px rgba(0,0,0,0.45)',
-            outline: '2px solid rgba(96,165,250,0.95)',
+            boxShadow: '0 0 0 9999px rgba(0,0,0,0.6)',
+            outline: '2px solid var(--focus-blue)',
             outlineOffset,
           }}
         />
       ) : (
-        <div className="absolute inset-0 bg-black/35" />
+        <div className={`absolute inset-0 ${BACKDROP}`} />
       )}
 
-      {/* Card */}
-      <div
-        className="absolute rounded-2xl bg-[#1a1a1e] border border-white/[0.08] shadow-[0_24px_64px_rgba(0,0,0,0.6)] overflow-hidden flex flex-col"
-        style={{ left, top, bottom, width: cardWidth, animation: 'onboarding-card-in 0.18s ease-out' }}
-      >
-        <button
-          onClick={() => finish('skipped')}
-          className={`absolute top-3 right-3 z-10 w-6 h-6 flex items-center justify-center rounded-full transition-colors ${
-            hero ? 'text-white/80 bg-black/30 hover:bg-black/50 hover:text-white' : 'text-[#777] hover:text-white hover:bg-white/[0.06]'
-          }`}
-          aria-label="Skip tour"
+      <div className="absolute" style={{ left, top, bottom, width: cardWidth }}>
+        <ModalCard
+          className="modal-card-in"
+          title={!hero ? current.title : undefined}
+          wrapTitle
+          showClose={false}
+          headerActions={!hero && (
+            <button type="button" onClick={() => finish('skipped')} className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-primary" aria-label="Skip tour">
+              <X size={13} />
+            </button>
+          )}
+          bodyClassName="relative min-h-0 px-1.5 pb-1.5 pt-0.5"
+          hints={[{ keys: ['←', '→'], label: 'Navigate' }, { keys: ['Esc'], label: 'Skip' }]}
+          footer={`${step + 1} of ${ONBOARDING_STEPS.length}`}
         >
-          <X size={14} />
-        </button>
-
-        {/* Hero image header (finale only), Moebius cinematic, fading into the
-            card so the title reads cleanly over the lower portion. */}
-        {hero && (
-          <div className="relative h-[170px] shrink-0">
-            <img
-              src={doneHeader}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
-              style={{
-                WebkitMaskImage: 'linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.85) 55%, rgba(0,0,0,0.35) 82%, transparent 100%)',
-                maskImage: 'linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.85) 55%, rgba(0,0,0,0.35) 82%, transparent 100%)',
-              }}
-            />
-          </div>
-        )}
-
-        <div className={`relative flex flex-col gap-3 ${hero ? 'px-6 pb-5 -mt-10' : 'p-5'}`}>
-          <div>
-            <h2 className={`text-white font-bold leading-tight pr-6 ${hero ? 'text-[20px] tracking-tight [text-shadow:0_2px_12px_rgba(0,0,0,0.6)]' : 'text-[15px]'}`}>{current.title}</h2>
-            <p className={`text-[#9a9a9f] leading-relaxed mt-1.5 ${hero ? 'text-[13px]' : 'text-[12.5px]'}`}>{renderBody(current.body)}</p>
-          </div>
-
-          {current.keys && (
-            <div className="flex items-center gap-1.5">
-              {current.keys.map((k) => (
-                <kbd
-                  key={k}
-                  className="px-2 py-1 rounded-md bg-white/[0.06] border border-white/[0.1] text-white text-[12px] font-semibold min-w-[24px] text-center"
-                >
-                  {k}
-                </kbd>
-              ))}
+          {hero && (
+            <div className="relative -mx-1.5 -mt-0.5 h-[145px]">
+              <img
+                src={doneHeader}
+                alt=""
+                className="absolute inset-0 h-full w-full object-cover [mask-image:linear-gradient(black,transparent)]"
+              />
+              <button type="button" onClick={() => finish('skipped')} className="absolute right-3 top-3 flex h-6 w-6 items-center justify-center rounded-md bg-black/30 text-white/80 hover:bg-black/50" aria-label="Skip tour">
+                <X size={13} />
+              </button>
             </div>
           )}
-
-        {/* Footer: progress dots + nav */}
-        <div className="flex items-center justify-between mt-1">
-          <div className="flex items-center gap-1.5">
-            {ONBOARDING_STEPS.map((_, i) => (
-              <span
-                key={i}
-                className={`h-1.5 rounded-full transition-all ${i === step ? 'w-4 bg-blue-400' : 'w-1.5 bg-white/[0.18]'}`}
-              />
-            ))}
+          <div className={`relative px-2.5 pb-2 text-[12px] leading-relaxed text-secondary ${hero ? '-mt-9' : 'pt-1'}`}>
+            {hero && <h2 className="mb-1 text-[18px] font-semibold text-primary">{current.title}</h2>}
+            <p>{renderBody(withKeys(current.body, keyLabel))}</p>
           </div>
-          <div className="flex items-center gap-1.5">
-            {step > 0 && (
-              <button
-                onClick={back}
-                className="w-7 h-7 flex items-center justify-center rounded-full text-[#999] hover:text-white hover:bg-white/[0.06] transition-colors"
-                aria-label="Previous"
-              >
-                <ArrowLeft size={14} />
-              </button>
-            )}
-            <button
-              onClick={next}
-              className="inline-flex items-center gap-1.5 text-[12px] font-semibold pl-4 pr-3 py-1.5 rounded-full bg-blue-500 text-white hover:bg-blue-400 transition-all"
-            >
-              {isLast ? 'Get started' : 'Next'}
-              {!isLast && <ArrowRight size={13} />}
-            </button>
-          </div>
-        </div>
-        </div>
+          {step > 0 && <ListRow role="button" tabIndex={0} aria-selected={undefined} label="Previous" onClick={back} />}
+          <ListRow
+            role="button"
+            tabIndex={0}
+            aria-selected={undefined}
+            active
+            autoFocus
+            label={isLast ? 'Get started' : 'Next'}
+            onClick={next}
+          />
+        </ModalCard>
       </div>
     </div>
   )

@@ -10,8 +10,7 @@ export { registerCanvasToolbarItem, registerSpawnFlyout, type CanvasToolbarItem,
 export { useCanvasToolbarAction, requestCanvasToolbarAction, type CanvasToolbarAction } from './toolbarAction'
 export { CanvasToolbarButton } from './CanvasToolbarButton'
 export { useCanvasUi, type CanvasTool } from './uiState'
-export { showContextMenu, type ContextMenuItem } from './contextMenu'
-export { useWorktreeMembership, setTerritoryPerfCounter } from './worktree'
+export { useWorktreeMembership } from './worktree'
 export { setCanvasPerfCounter } from './perf'
 
 export {
@@ -50,8 +49,6 @@ export {
 } from './ports'
 export { installCanvasSettings, canvasSetting, type CanvasSettingsSources } from './settings'
 export { useCanvasSetting, useWorkspaceSetting } from './settingsHooks'
-export { BUILTIN_WALLPAPERS } from './background/builtinWallpapers'
-export { installCanvasBackgroundPort, canvasBackgroundPort, type CanvasBackgroundPort } from './background'
 export { installScreenshotPort, screenshotPort, type ScreenshotPort, type RecentScreenshot } from './screenshots'
 export {
   primaryCanvasId,

@@ -1,21 +1,115 @@
 // The core's state and results, mirrored from `src/shells/mobile/contract.ts`.
 
-import Foundation
+import SwiftUI
 
 struct CoreState: Decodable, Equatable {
     /// This client's id, as browser sessions name it.
     var clientId = ""
     var workspaces: [WorkspaceState] = []
+    /// Paired workspaces closed on this phone, newest first; opening one
+    /// brings it back.
+    var closed: [ClosedWorkspace] = []
     /// A workspace that must be trusted before it runs anything; nil when
     /// nothing asks.
     var trustPrompt: TrustPrompt?
-    /// This device's library of custom relation labels.
-    var savedRelationLabels: [String] = []
     /// Where a tapped web link opens on this device: `ask`, `cate` or
     /// `external`.
     var linkOpenTarget = "ask"
     /// A tapped web link waiting for where it opens; nil when nothing asks.
     var linkPrompt: LinkPrompt?
+    /// The threads of every connected workspace that match `search`.
+    var threads: [AgentThread] = []
+    /// One warning for every agent that reports no status; nil when none.
+    var unreportedAgents: UnreportedAgents?
+    var search = SearchState()
+    /// The active theme; nil only before the core's first state.
+    var theme: CoreTheme?
+    /// The context modes a panel can take, in menu order, with their names.
+    var contextModes: [ContextMode] = []
+}
+
+/// A context mode and its name (`MobileContextMode`).
+struct ContextMode: Decodable, Equatable {
+    let mode: String
+    let label: String
+}
+
+/// Agents whose status does not reach Cate, across connected workspaces
+/// (`MobileUnreportedAgents`): the home shows one warning for all.
+struct UnreportedAgents: Decodable, Equatable {
+    let count: Int
+    /// The first workspace with one: where to fix it.
+    let workspaceId: String
+}
+
+/// A thread (`MobileThread`): a panel that waits on the person, an agent
+/// whose turn is over or that asks something, or a command that finished.
+struct AgentThread: Decodable, Equatable, Hashable, Identifiable {
+    /// Unique across workspaces, stable while the panel lives.
+    let key: String
+    let workspaceId: String
+    let workspaceName: String
+    let machineName: String
+    let panelId: String
+    let panelType: String
+    /// The panel's title, else its agent's session title.
+    let title: String
+    /// Nil for a terminal whose command finished.
+    let agentId: String?
+    let agentName: String?
+    /// The label of the checkout its panel is in; nil for none.
+    let worktree: String?
+    /// What the agent asked for while it waits on the person.
+    let attention: String?
+    /// When its agent's phase last changed, epoch ms; nil for a command.
+    let since: Double?
+    let changedLines: ChangedLines?
+    var id: String { key }
+}
+
+/// Lines an agent changed (`ChangedLines`).
+struct ChangedLines: Decodable, Equatable, Hashable {
+    let additions: Int
+    let deletions: Int
+}
+
+/// The home's search (`MobileSearch`), matched in the core.
+struct SearchState: Decodable, Equatable {
+    /// The query, trimmed; empty matches everything.
+    var query = ""
+    /// The workspaces whose name matches, in their order.
+    var workspaceIds: [String] = []
+}
+
+/// The active theme (`MobileTheme`). Every color is `#rrggbbaa`; views read
+/// it through `Palette` (Theme.swift).
+struct CoreTheme: Codable, Equatable {
+    let id: String
+    let name: String
+    /// `dark` or `light`.
+    let appearance: String
+    /// The app color tokens by name: `surface-0`, `canvas-bg`,
+    /// `text-primary`, `focus-blue`, ...
+    let colors: [String: String]
+    /// The terminal palette: `background`, `foreground`, `cursor`,
+    /// `selectionBackground`.
+    let terminal: [String: String]
+    /// The terminal's 16 ANSI colors in order; empty when the theme has none.
+    let ansi: [String]
+}
+
+/// A workspace closed on this phone (`closed`).
+struct ClosedWorkspace: Decodable, Equatable, Hashable, Identifiable {
+    let id: String
+    let name: String
+}
+
+/// What to ask before closing a workspace stops running work
+/// (`workspaces.closeWarning`) or before stopping it (`workspaces.stopWarning`),
+/// worded by the core as every client words it.
+struct WorkspaceWarning: Decodable, Equatable {
+    let message: String
+    let detail: String
 }
 
 /// Where a tapped web link opens (`linkPrompt`).
@@ -35,6 +129,9 @@ struct WorkspaceState: Decodable, Equatable {
     let id: String
     let name: String
     let runtimeId: String
+    /// Where its runtime runs, in words: the machine's name, or `Remote
+    /// device` until it is known.
+    let machineName: String
     let connection: Connection
     let panels: [Panel]?
     let worktrees: [Worktree]
@@ -56,6 +153,8 @@ final class Workspace: Identifiable {
     let id: String
     private(set) var name: String
     private(set) var runtimeId: String
+    /// Where its runtime runs, in words.
+    private(set) var machineName: String
     private(set) var connection: Connection
     /// Nil until the document arrives from the runtime.
     private(set) var panels: [Panel]?
@@ -80,6 +179,7 @@ final class Workspace: Identifiable {
         id = state.id
         name = state.name
         runtimeId = state.runtimeId
+        machineName = state.machineName
         connection = state.connection
         panels = state.panels
         worktrees = state.worktrees
@@ -96,6 +196,7 @@ final class Workspace: Identifiable {
     func update(_ state: WorkspaceState) {
         if name != state.name { name = state.name }
         if runtimeId != state.runtimeId { runtimeId = state.runtimeId }
+        if machineName != state.machineName { machineName = state.machineName }
         if connection != state.connection { connection = state.connection }
         if panels != state.panels { panels = state.panels }
         if worktrees != state.worktrees { worktrees = state.worktrees }
@@ -118,7 +219,7 @@ struct RememberedWorkspace: Codable, Equatable {
 
     var state: WorkspaceState {
         WorkspaceState(
-            id: id, name: name, runtimeId: runtimeId,
+            id: id, name: name, runtimeId: runtimeId, machineName: "",
             connection: Connection(kind: .connecting, title: "", text: "Connecting…", actions: [], updating: false, usable: false),
             panels: nil, worktrees: [], relations: [], relationsEnabled: false, agents: [],
             power: nil, whenClosed: nil, push: nil, others: []
@@ -142,32 +243,42 @@ struct OtherClient: Decodable, Equatable, Hashable, Identifiable {
 }
 
 /// An agent a panel hosts (`MobileAgent`).
-struct Agent: Decodable, Equatable, Hashable, Identifiable {
+struct Agent: Decodable, Equatable {
     let panelId: String
-    /// The hosting panel's type.
-    let panelType: String
     let title: String
-    let agentId: String?
     let agentName: String?
     /// The agent whose logo marks its panel (a CLI standing in for its
     /// terminal); nil shows the panel's own icon.
     let logo: String?
-    /// `notRunning`, `running`, `waitingForInput` or `finished`.
-    let status: String
+    /// What the agent means for the person, as the core decides it:
+    /// `running`, `attention` (its turn is over), `blocked` (a permission or
+    /// a question), `unknown` (no hooks report) or `finished`; nil while
+    /// none was observed.
+    let phase: String?
     let present: Bool
-    let canReceivePrompt: Bool
     /// What the agent asked for while it waits on the person.
     let attention: String?
-    /// When the status last changed, epoch ms.
-    let since: Double
     /// The checkout it works in; nil for the workspace root.
     let checkout: String?
-    var id: String { panelId }
+    /// Lines it changed from this panel; nil while there are none.
+    let changedLines: ChangedLines?
+    /// Why its status does not reach Cate; nil when its hooks work.
+    let hooks: AgentHooks?
 
     /// Blocked on the person: a permission or a question.
-    var needsYou: Bool { status == "waitingForInput" && !canReceivePrompt }
-    var working: Bool { status == "running" }
+    var needsYou: Bool { phase == "blocked" }
+    var working: Bool { phase == "running" }
     var name: String { agentName ?? "Agent" }
+}
+
+/// Why an agent's status does not reach Cate (`MobileAgent.hooks`).
+struct AgentHooks: Decodable, Equatable, Hashable {
+    /// `off` or `needsApproval`.
+    let issue: String
+    /// The status line's short label: `Hooks off`, `Hooks need approval`.
+    let label: String
+    /// What it means, in a sentence.
+    let text: String
 }
 
 /// The runtime's `power` state.
@@ -229,12 +340,18 @@ struct Panel: Decodable, Equatable, Identifiable, Hashable {
     let onCanvas: String?
     /// Canvas panels: the canvas they show.
     let canvas: CanvasModel?
+    let relatable: Bool
     /// It takes prompts (a terminal): its relations go with them as
     /// context.
     let execution: Bool
-    /// `once`, `always` or `off`: when its prompts take its relations'
+    /// `auto`, `once`, `always` or `off`: when its prompts take its relations'
     /// context.
     let contextMode: String
+    /// `contextMode` as every client names it: Auto, Next, Always, Off.
+    let contextModeLabel: String
+    /// An execution panel's connected panels (ids of its workspace's
+    /// `panels`), in relation order.
+    let connected: [String]
     /// What it shows, in a few words: a terminal's directory, an editor's
     /// file, a browser's URL.
     let detail: String?
@@ -242,6 +359,12 @@ struct Panel: Decodable, Equatable, Identifiable, Hashable {
     let worktreeId: String?
     /// It can be moved to another checkout (`panel.setWorktree`).
     let switchesWorktree: Bool
+    /// Its worktree wash color, `#rrggbbaa`, as the core decides it (the
+    /// desktop's tint rule and the `worktreeTint` setting); nil for none.
+    let tint: String?
+
+    /// `tint` as a color.
+    var wash: Color? { tint.flatMap(Color.init(hex:)) }
 }
 
 /// A checkout of the workspace's repository (`MobileWorktree`).
@@ -249,9 +372,13 @@ struct Worktree: Decodable, Equatable, Hashable, Identifiable {
     let id: String
     /// Its label, else its folder's name; the main checkout is `main`.
     let label: String
-    /// A theme palette key: `green`, `brightCyan`, ...
-    let color: String
+    /// Its color in the active theme, `#rrggbbaa`; nil when it names
+    /// nothing in the theme.
+    let color: String?
     let isPrimary: Bool
+
+    /// `color` as a color: the outline of its panels' tiles.
+    var tint: Color? { color.flatMap(Color.init(hex:)) }
 }
 
 /// A relation between two panels (`MobileRelation`).
@@ -259,20 +386,7 @@ struct Relation: Decodable, Equatable, Hashable, Identifiable {
     let id: String
     let fromPanelId: String
     let toPanelId: String
-    /// `use`, `context`, `verify` or `trigger`.
-    let kind: String
-    /// Its flow, which picks its color; nil when no prompt-taking panel
-    /// reaches it.
-    let flow: Int?
-    /// Its words for its pair: "Reference", "Send findings to".
-    let label: String
-    /// Its own label, standing in for its kind's words; nil without.
-    let custom: String?
-    /// How it is drawn on the canvas both its panels sit on; nil when they
-    /// are on none together.
     let curve: RelationCurve?
-    /// The meanings it can take, the recommended one first.
-    let options: [RelationOption]
 }
 
 /// A relation's curve (`MobileRelationCurve`), exactly as the desktop draws
@@ -301,14 +415,6 @@ struct CanvasPoint: Decodable, Equatable, Hashable {
     var point: CGPoint { CGPoint(x: x, y: y) }
 }
 
-/// A meaning a new relation can take (`MobileRelationOption`), the
-/// recommended one first.
-struct RelationOption: Decodable, Hashable, Identifiable {
-    let kind: String
-    let label: String
-    let description: String
-    var id: String { kind }
-}
 
 struct CanvasModel: Decodable, Equatable, Hashable {
     struct Node: Decodable, Equatable, Hashable, Identifiable {

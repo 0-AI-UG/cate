@@ -7,7 +7,7 @@ import { MAIN_WINDOW } from '@workspace/document/contract'
 import { PersistentPanelHost } from '../ui/client/host/PersistentPanelHost'
 import { FileDropOverlay, useFileDropTracker } from '../ui/client/layout/drag'
 import { MainWindowView, WindowView } from '../ui/client/layout/windows'
-import { ClientOverlays, FileViewsHost, LeftSidebarReopen, Sidebar, WelcomePage, WindowIdContext, WorkspaceScope, useLeftChromeInset, useShortcuts, useShownWorkspaceId, useUIStore, useWindowControlsInset, useWorkspaceBlock, WorkspaceGate } from '../ui/app'
+import { ClientOverlays, FileViewsHost, LeftSidebarReopen, Sidebar, WelcomePage, WindowIdContext, WorkspaceScope, useLeftChromeInset, useShortcuts, useShownWorkspaceId, useWindowControlsInset, useWorkspaceBlock, WorkspaceGate } from '../ui/app'
 import { useWorkspaceList } from '../ui/client/workspaces'
 import type { DesktopClient } from './boot'
 import { PerfHud } from './perf/PerfHud'
@@ -33,7 +33,6 @@ function Surfaces({ client, windowId, hidden }: { client: DesktopClient; windowI
 function MainApp({ client }: { client: DesktopClient }) {
   // A workspace, or the welcome screen (none at all, none selected).
   const workspaceId = useShownWorkspaceId()
-  const overlay = useUIStore((s) => s.overlay)
   // Native surfaces would paint over the connection cover.
   const { blocked } = useWorkspaceBlock(workspaceId)
   const platform = client.info.platform
@@ -66,13 +65,12 @@ function MainApp({ client }: { client: DesktopClient }) {
             <div data-app-sidebar="left" className="flex-shrink-0 h-full"><Sidebar /></div>
             <WorkspaceScope workspaceId={workspaceId}>
               <div className="relative flex-1 min-h-0 min-w-0 bg-canvas-bg" data-app-content>
-                <div className="h-full" hidden={!!overlay}>
+                <div className="h-full">
                   {workspaceId
                     ? <WorkspaceGate key={workspaceId} workspaceId={workspaceId}><MainWindowView workspaceId={workspaceId} leadingInset={leftInset} /></WorkspaceGate>
                     : <WelcomePage />}
                 </div>
-                <div id="settings-content-slot" className="absolute inset-0 z-[100001] pointer-events-none empty:hidden" />
-                {!overlay && <LeftSidebarReopen />}
+                <LeftSidebarReopen />
               </div>
             </WorkspaceScope>
           </div>
@@ -85,7 +83,7 @@ function MainApp({ client }: { client: DesktopClient }) {
         <Surfaces
           client={client}
           windowId={MAIN_WINDOW}
-          hidden={!!overlay || blocked}
+          hidden={blocked}
         />
       </FileViewsHost>
     </>
@@ -106,7 +104,6 @@ function DetachedApp({ client, workspaceId, windowId }: { client: DesktopClient;
           <TitleBar api={client.api} platform={client.info.platform} />
           <div className="relative flex-1 min-h-0 min-w-0" data-app-content>
             <WorkspaceGate workspaceId={workspaceId}><WindowView workspaceId={workspaceId} windowId={windowId} leadingInset={controlsInset} /></WorkspaceGate>
-            <div id="settings-content-slot" className="absolute inset-0 z-[100001] pointer-events-none empty:hidden" />
             <FileDropOverlay />
             <ClientOverlays firstRun={false} />
           </div>

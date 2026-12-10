@@ -111,8 +111,12 @@ async function ensureOpenedTrusted(
   const entry = deps.workspaces.get(workspaceId)
   if (!entry || !(await whenConnected(deps.connections.get(workspaceId)))) return 'closed'
   const label = workspaceLocation(entry) ?? entry.name
-  return (await (deps.store ?? trustStore).ensureTrusted(workspaceId, label)) ? 'trusted' : 'declined'
+  const trusted = await (deps.store ?? trustStore).ensureTrusted(workspaceId, label)
+  return trusted ? 'trusted' : 'declined'
 }
+
+type OpenResult = { trusted: Promise<boolean> }
+const pendingOpens = new WeakMap<object, Map<string, Promise<OpenResult>>>()
 
 /** Opens a workspace (when it is not open) the way every client does: the
  *  connection first, then the trust question once its runtime answers; a
@@ -127,18 +131,24 @@ export async function openTrusted(
     store?: TrustStore
   },
   workspaceId: string,
-): Promise<{ trusted: Promise<boolean> }> {
-  if (deps.workspaces.getSnapshot().open.includes(workspaceId)) return { trusted: Promise.resolve(true) }
-  const release = holdTrusting(workspaceId)
-  try {
-    await deps.workspaces.open(workspaceId)
-  } catch (err) {
-    release()
-    throw err
+): Promise<OpenResult> {
+  let pending = pendingOpens.get(deps.connections)
+  if (!pending) { pending = new Map(); pendingOpens.set(deps.connections, pending) }
+  const existing = pending.get(workspaceId)
+  if (existing) return existing
+  if (deps.workspaces.getSnapshot().open.includes(workspaceId) && !deps.connections.get(workspaceId)?.observing) {
+    return { trusted: Promise.resolve(true) }
   }
-  const trusted = ensureOpenedTrusted(deps, workspaceId).then((answer) => {
-    if (answer === 'declined') deps.workspaces.disconnect(workspaceId)
-    return answer === 'trusted'
-  }).finally(release)
-  return { trusted }
+  const release = holdTrusting(workspaceId)
+  const finish = () => { pending!.delete(workspaceId); release() }
+  const result = Promise.resolve().then(async () => {
+    await deps.workspaces.open(workspaceId)
+    const trusted = ensureOpenedTrusted(deps, workspaceId).then((answer) => {
+      if (answer === 'declined') deps.workspaces.disconnect(workspaceId)
+      return answer === 'trusted'
+    }).finally(finish)
+    return { trusted }
+  }).catch((err) => { finish(); throw err })
+  pending.set(workspaceId, result)
+  return result
 }

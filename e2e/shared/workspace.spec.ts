@@ -109,9 +109,9 @@ describeShared('workspace', (pair) => {
     await expect.poll(async () => (await doc(a))?.panels[panelId]?.title).toBe('Titled by CLI')
 
     // The CLI permission is a workspace setting: turned off from A, B's CLI is refused.
-    await call(a, 'settings', 'set', { key: 'cliPanelReadEnabled', value: false })
+    await call(a, 'settings', 'set', { key: 'cliEnabled', value: false })
     expect((await runInTerminal(b.page, panelId, cate('panel', 'list'), 30_000)).code).not.toBe(0)
-    await call(a, 'settings', 'set', { key: 'cliPanelReadEnabled', value: true })
+    await call(a, 'settings', 'set', { key: 'cliEnabled', value: true })
   })
 
   test('network only: B drops when A turns network access off, and catches up after', async () => {

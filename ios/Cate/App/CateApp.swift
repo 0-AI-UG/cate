@@ -1,8 +1,9 @@
 // The iOS shell (architecture 15): native SwiftUI over the client core, which
-// runs headless in a hidden web view (CoreHost). One stack: the workspaces,
-// then a workspace's places (its dock and canvases) and its panels. A `cate://pair` link, from a
-// QR code scanned with the Camera app, opens the join sheet and joins; a
-// notification opens its workspace and the agent it is about.
+// runs headless in a hidden web view (CoreHost). The home lists threads and
+// workspaces on one navigation stack that opens chats, workspaces and panels.
+// A pairing link (the QR code's
+// universal link scanned with the Camera app, or `cate://pair` from its web
+// page) opens the join sheet; a notification opens its agent's chat.
 
 import SwiftUI
 
@@ -42,54 +43,35 @@ struct RootView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            WorkspacesView(join: { joining = JoinRequest(link: nil) })
+            HomeView(join: join)
                 .navigationDestination(for: String.self) { WorkspaceView(workspaceId: $0) }
                 .navigationDestination(for: DeviceSettingsRoute.self) { _ in DeviceSettingsView() }
-                .agentDestinations()
+                .navigationDestination(for: SettingsRoute.self) { SettingsView(workspaceId: $0.workspaceId) }
+                .navigationDestination(for: PanelRoute.self) { PanelView(route: $0) }
+                .navigationDestination(for: CanvasPanelRoute.self) { route in
+                    PanelView(route: route.panel)
+                        .navigationTransition(.zoom(sourceID: route.panel.panelId, in: route.zoom))
+                }
+                .navigationDestination(for: AgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: $0.panelId) }
+                .navigationDestination(for: NewAgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: nil, placement: $0.placement) }
         }
-        .environment(\.joinWorkspace) { joining = JoinRequest(link: nil) }
-        // Every screen goes on this one path: a screen shown apart from it
-        // (`navigationDestination(isPresented:)`) is dropped when the path
-        // changes, as a chat opened from it does.
         .environment(\.navigate) { path.append($0) }
+        .environment(\.joinWorkspace, join)
         .sheet(item: $joining) { request in
             JoinView(link: request.link) { workspaceId in
                 joining = nil
-                path = NavigationPath([workspaceId])
+                show(workspaceId)
             }
         }
         .onChange(of: notifier.route) { _, route in
             guard let route else { return }
             notifier.route = nil
-            var next = NavigationPath()
-            next.append(route.workspaceId)
-            next.append(route)
-            path = next
+            show(route)
+            if core.workspace(route.workspaceId)?.connection.usable != true {
+                Task { await core.open(route.workspaceId) }
+            }
         }
-        .alert("Close terminal?", isPresented: Binding(get: { core.confirmation != nil }, set: { _ in })) {
-            Button("Close", role: .destructive) { core.answerConfirmation(true) }
-            Button("Cancel", role: .cancel) { core.answerConfirmation(false) }
-        } message: {
-            Text(core.confirmation ?? "")
-        }
-        .alert("Trust this workspace?", isPresented: Binding(get: { core.trustPrompt != nil }, set: { _ in })) {
-            Button("Trust") { Task { _ = await core.action("workspaces.answerTrust", ["trusted": true]) } }
-            Button("Not Now", role: .cancel) { Task { _ = await core.action("workspaces.answerTrust", ["trusted": false]) } }
-        } message: {
-            Text("\(core.trustPrompt?.label ?? "This workspace") runs terminals, agents and git only once it is trusted. Trusting it applies for everyone who opens it.")
-        }
-        .confirmationDialog("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), titleVisibility: .visible, presenting: core.linkPrompt) { _ in
-            Button("In Cate") { core.answerLinkPrompt("cate") }
-            Button("In Safari") { core.answerLinkPrompt("external") }
-            Button("Cancel", role: .cancel) { core.answerLinkPrompt("cancel") }
-        } message: { prompt in
-            Text("\(prompt.url)\n\nYou can change this later in Settings.")
-        }
-        .alert("Not sent", isPresented: Binding(get: { notifier.failure != nil }, set: { if !$0 { notifier.failure = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(notifier.failure ?? "")
-        }
+        .modifier(CorePrompts())
         // The core's notification gate shows no banner while the app is in
         // front and `notifyOnlyWhenUnfocused` is on.
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -99,24 +81,64 @@ struct RootView: View {
             guard QRScanner.isPairingLink(url.absoluteString) else { return }
             joining = JoinRequest(link: url.absoluteString)
         }
+        // Connected to every workspace, their agents' threads and
+        // notifications arrive while the app runs.
+        .task(id: core.ready) { if core.ready { await core.openAll() } }
+        .onChange(of: core.workspaces.isEmpty, initial: true) { _, empty in if !empty { notifier.askIfNeeded() } }
         .overlay {
             if let failure = core.failure {
                 ContentUnavailableView("Cate could not start", systemImage: "exclamationmark.triangle", description: Text(failure))
                     .background(.background)
             }
         }
+        .themed(core)
+    }
+
+    private func join() {
+        joining = JoinRequest(link: nil)
+    }
+
+    /// Opens an external destination directly from the home screen.
+    private func show(_ route: some Hashable) {
+        var next = NavigationPath()
+        next.append(route)
+        path = next
     }
 }
 
-extension View {
-    /// The screens a workspace leads to: its panels, its agents and their
-    /// chats, a new agent chat and the workspace itself.
-    func agentDestinations() -> some View {
-        navigationDestination(for: PanelRoute.self) { PanelView(route: $0) }
-            .navigationDestination(for: AgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: $0.panelId) }
-            .navigationDestination(for: NewAgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: nil, placement: $0.placement) }
-            .navigationDestination(for: AgentsRoute.self) { AgentsView(workspaceId: $0.workspaceId) }
-            .navigationDestination(for: SettingsRoute.self) { SettingsView(workspaceId: $0.workspaceId) }
+/// What the core asks the person, wherever they are: closing a terminal,
+/// trusting a workspace, where a link opens; and a notification action that
+/// did not go through.
+private struct CorePrompts: ViewModifier {
+    @Environment(CoreHost.self) private var core
+    @Environment(Notifier.self) private var notifier
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Close terminal?", isPresented: Binding(get: { core.confirmation != nil }, set: { _ in })) {
+                Button("Close", role: .destructive) { core.answerConfirmation(true) }
+                Button("Cancel", role: .cancel) { core.answerConfirmation(false) }
+            } message: {
+                Text(core.confirmation ?? "")
+            }
+            .alert("Trust this workspace?", isPresented: Binding(get: { core.trustPrompt != nil }, set: { _ in })) {
+                Button("Trust") { Task { _ = await core.action("workspaces.answerTrust", ["trusted": true]) } }
+                Button("Not Now", role: .cancel) { Task { _ = await core.action("workspaces.answerTrust", ["trusted": false]) } }
+            } message: {
+                Text("\(core.trustPrompt?.label ?? "This workspace") runs terminals, agents and git only once it is trusted. Trusting it applies for everyone who opens it.")
+            }
+            .confirmationDialog("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), titleVisibility: .visible, presenting: core.linkPrompt) { _ in
+                Button("In Cate") { core.answerLinkPrompt("cate") }
+                Button("In Safari") { core.answerLinkPrompt("external") }
+                Button("Cancel", role: .cancel) { core.answerLinkPrompt("cancel") }
+            } message: { prompt in
+                Text("\(prompt.url)\n\nYou can change this later in Settings.")
+            }
+            .alert("Not sent", isPresented: Binding(get: { notifier.failure != nil }, set: { if !$0 { notifier.failure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(notifier.failure ?? "")
+            }
     }
 }
 
@@ -139,4 +161,11 @@ struct HiddenCoreView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
+}
+
+extension EnvironmentValues {
+    /// Opens the join sheet (pairing again from a refused workspace).
+    @Entry var joinWorkspace: () -> Void = {}
+    /// Opens a route's screen on the app's navigation stack.
+    @Entry var navigate: (any Hashable) -> Void = { _ in }
 }

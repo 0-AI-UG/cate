@@ -20,15 +20,17 @@ import type {
   AgentSession,
   AgentStep,
   PanelAgentState,
-  UsageModelPriceOverride,
 } from '../contract'
 import type { StoredAgentChange } from './changes/store'
+import { createChangedLineTotals } from './changes/lineTotals'
 import { createAgentHooks, type AgentHooks, type AgentHooksDeps } from './hooks/agentHooks'
 import { createAgentPresenceTracker, type AgentPresenceTracker, type ProcTree } from './presence'
 import { createAgentPanels, type AgentPanels, type AgentPanelSource } from './panels'
+import { createSettledAgentPanels, type SettledAgentPanels } from './settle'
 import type { NotificationEvent } from '@workspace/notifications/contract'
 import { createAgentConversations, type AgentConversations } from './conversations'
 import { createAgentPrompts, type AgentPrompts } from './prompts'
+import type { ConversationLog } from './sessions/conversationLog'
 import { createPromptContext, type AgentsDocument, type PromptContext } from './promptContext'
 
 export interface TrustGate {
@@ -41,7 +43,6 @@ export interface TrustGate {
 export interface AgentsSettingsReader {
   agentHookInjection(): AgentHookConfig
   panelRelationsEnabled(): boolean
-  usagePriceOverrides(): Readonly<Record<string, UsageModelPriceOverride>>
 }
 
 export interface AgentsCoreDeps {
@@ -65,6 +66,8 @@ export interface AgentsCoreDeps {
   flushConnected?(panelId: string): Promise<void>
   /** Each panel type's relation role, for prompt context. */
   relationRole: RelationRoleOf
+  /** Coding agents run in panels of the type (definition `hostsAgent`). */
+  hostsAgent(type: string): boolean
   log?: Logger
   /** Tests: the host home dir and hook internals. */
   homeDir?: string
@@ -89,7 +92,7 @@ export interface AgentTerminals extends AgentPanelSource {
   send(panelId: string, prompt: string, attachments?: readonly string[]): Promise<AgentSendResult>
   /** Stops the agent's turn as the person would (Esc, Ctrl-C). */
   interrupt(panelId: string): Promise<AgentSendResult>
-  conversation(panelId: string): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null>
+  conversation(panelId: string, log?: ConversationLog): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null>
   /** Changes whenever the conversation may have (the session store's file
    *  times), or null when it cannot tell, so it is read on every look. */
   conversationStamp(panelId: string): Promise<string | null>
@@ -104,6 +107,8 @@ export interface AgentsCore extends AgentsBase {
   readonly trust: TrustGate
   readonly terminals: AgentTerminals
   readonly panels: AgentPanels
+  /** The panel states as clients see them: waits settled (settle.ts). */
+  readonly shownPanels: SettledAgentPanels
   readonly conversations: AgentConversations
   readonly prompts: AgentPrompts
   resolveCheckout(cwd: string | undefined): Promise<string>
@@ -138,7 +143,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
   let titleRevision = ''
   const rememberTitles = () => {
     const next = { ...titles.get() }
-    for (const panel of deps.document.panels()) if (deps.relationRole(panel.type)?.execution) next[panel.id] = panel.title
+    for (const panel of deps.document.panels()) if (deps.hostsAgent(panel.type)) next[panel.id] = panel.title
     const revision = createHash('sha256').update(JSON.stringify(next)).digest('hex')
     if (revision !== titleRevision) {
       titles.set(next)
@@ -155,6 +160,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     pullRequestNumber: deps.pullRequestNumber,
     panelTitle: (panelId) => deps.document.panel(panelId)?.title,
     homeDir: deps.homeDir,
+    isTrusted: () => deps.trust.isTrusted(),
     ...deps.hookOptions,
     onPost: ({ terminalId, agentId, pid }) =>
       presence.notePost(terminalId, agentId, pid),
@@ -169,8 +175,17 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
   })
   const base: AgentsBase = { root: deps.root, settings: deps.settings, document: deps.document, hooks, presence, notifications, promptContext }
   const terminals = createTerminals(base)
-  const panels = createAgentPanels(terminals, { contextSentAt: (panelId) => promptContext.sentAt(panelId) })
+  const lineTotals = createChangedLineTotals({
+    read: async (checkout) => (await hooks.listChangesForTotals(checkout)).map(resolve),
+    onChange: (panelIds) => { for (const panelId of panelIds) panels.refresh(panelId) },
+    log: deps.log,
+  })
+  const panels = createAgentPanels(terminals, {
+    contextSentAt: (panelId) => promptContext.sentAt(panelId),
+    changedLines: (panelId) => lineTotals.of(panelId),
+  })
   promptContext.onSent((panelId) => panels.refresh(panelId))
+  const shownPanels = createSettledAgentPanels(panels)
   const prompts = createAgentPrompts({ panels, terminals })
   const conversations = createAgentConversations({ panels, terminals, prompts })
 
@@ -178,7 +193,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     ...rest, panelIds: panelId ? [panelId] : [],
     ...(panelId && titles.get()[panelId] ? { panelTitles: { ...rest.panelTitles, [panelId]: titles.get()[panelId] } } : {}),
   })
-  const changes = async (cwd: string, knownRevision?: string): Promise<AgentChangesSnapshot> => {
+  async function changes(cwd: string, knownRevision?: string): Promise<AgentChangesSnapshot> {
     const [storeRevision, knownTitles] = knownRevision?.split(':') ?? []
     const checkout = await deps.resolveCheckout(cwd)
     const requestedTitles = titleRevision
@@ -188,11 +203,24 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     return snapshot.records ? { revision, records: snapshot.records.map(resolve) } : { revision }
   }
 
+  // Totals follow each checkout's recorded edits; on start, the checkouts the
+  // open agent panels work in are read once.
+  const reloadLines = (cwd: string | undefined) => {
+    deps.resolveCheckout(cwd).then((checkout) => lineTotals.reload(checkout), () => {})
+  }
+  const stopLineWatch = hooks.onChanges(reloadLines)
+  const checkouts = new Set<string | undefined>([undefined])
+  for (const panel of deps.document.panels()) {
+    if (deps.hostsAgent(panel.type) && panel.worktreeId) checkouts.add(deps.document.worktreePath(panel.worktreeId))
+  }
+  for (const checkout of checkouts) reloadLines(checkout)
+
   return {
     ...base,
     trust: deps.trust,
     terminals,
     panels,
+    shownPanels,
     conversations,
     prompts,
     resolveCheckout: (cwd) => deps.resolveCheckout(cwd),
@@ -222,10 +250,13 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     hosting: () => Object.values(panels.all()).filter((state) => state.present).map((state) => state.panelId),
     changes,
     dispose() {
+      stopLineWatch()
+      lineTotals.dispose()
       stopTitles()
       titles.dispose()
       conversations.dispose()
       prompts.dispose()
+      shownPanels.dispose()
       panels.dispose()
       terminals.dispose()
       hooks.dispose()

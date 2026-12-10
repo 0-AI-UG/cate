@@ -3,7 +3,7 @@
 // CLI commands, help and argument parsing (architecture 14).
 
 import { RpcError } from '@kernel/rpc/contract'
-import type { ApiAccess, CliPermissionArea } from './permissions'
+import type { ApiAccess, CliOptIn } from './permissions'
 import { validateShape, type AnyArgSchema, type ArgShape, type InArgs, type OutArgs } from './schema'
 
 /** How long the router waits for a handler unless the spec says otherwise. */
@@ -45,9 +45,9 @@ export interface CateApiMethodSpec<S extends ArgShape = ArgShape> {
   timeoutMs?: number | TimeoutFn<S>
   /** Output formatter id used by the CLI; unknown ids fall back to the generic one. */
   format?: string
-  /** A further permission area the method needs on top of the namespace's,
-   *  for a separate opt-in (`cate browser login`). */
-  optIn?: CliPermissionArea
+  /** A separate opt-in the method needs on top of the access switches
+   *  (`cate browser login`). */
+  optIn?: CliOptIn
   /** `session` methods only. Defaults to `auto`. Every session method takes
    *  the reserved `panelId` argument (CLI `--panel`) naming its target; the
    *  router resolves and strips it before the session sees the arguments. */
@@ -64,8 +64,6 @@ export interface CateApiMethodSpec<S extends ArgShape = ArgShape> {
 }
 
 export interface CateApiNamespaceOptions {
-  /** The permission area. Without one only the master switch applies. */
-  area?: CliPermissionArea
   /** Panel type a `session` method targets. Defaults to the namespace. */
   panelType?: string
   /** One line describing the command group in `cate --help`. */
@@ -78,7 +76,6 @@ export interface CateApiMethod<S extends ArgShape = ArgShape> extends CateApiMet
   /** Full wire name (`cate.browser.tab.new`). */
   method: string
   namespace: string
-  area?: CliPermissionArea
   /** Target panel type for `session` methods. */
   panelType?: string
   args: S
@@ -88,7 +85,6 @@ export type CateApiMethods = Record<string, CateApiMethodSpec<any>>
 
 export interface CateApiNamespace<M extends CateApiMethods = CateApiMethods> {
   namespace: string
-  area?: CliPermissionArea
   summary?: string
   methods: { [K in keyof M & string]: CateApiMethod<NonNullable<M[K]['args']>> }
 }
@@ -130,14 +126,12 @@ export function defineCateApi<const M extends CateApiMethods>(
       name,
       method: cateMethodName(namespace, name),
       namespace,
-      area: options.area,
       panelType: spec.handler === 'session' ? options.panelType ?? namespace : undefined,
       args,
     }
   }
   return {
     namespace,
-    area: options.area,
     summary: options.summary,
     methods: out as CateApiNamespace<M>['methods'],
   }

@@ -1,16 +1,18 @@
 // The actions ui/app owns: the palette, settings, the sidebar, overlays,
-// workspace switching, undo, opening, joining and sharing workspaces, the tour, the focused panel's
-// close, rename, move into the dock and claimed keys, and creating panels of every type (from the
-// definitions, through client/host's panel actions).
+// workspace switching, undo, opening, joining and sharing workspaces, the tour, a panel's close,
+// rename, move into the dock or a new window (the focused one, or the one a panel menu names) and
+// claimed keys, and creating panels of every type (from the definitions, through client/host's panel
+// actions).
 
 import { defineActions, storedShortcut, type ActionId } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import {
+  actionPanel,
   canMoveIntoDock,
   closePanel,
   createPanel,
   focusedLeafPanelId,
-  focusedPanelId,
+  newPanelNear,
   panelDefinition,
   registerActions,
   moveIntoDock,
@@ -18,12 +20,14 @@ import {
   requestPanelRename,
   requestPanelShortcut,
   type ActionBinding,
+  type ActionContext,
 } from '@client/host'
-import { tryClientApp } from '../app'
+import { isWorkspaceOpen, tryClientApp } from '../app'
 import { desktopPort } from '../desktop'
 import { hasOverlay } from '../overlays'
-import { cycleWorkspace, pickAndOpenFolder, reconnectWorkspaces } from '../navigation'
-import { setUiState } from '../state/uiState'
+import { cycleWorkspace, pickAndOpenFolder, reconnectWorkspaces, selectWorkspace } from '../navigation'
+import { setUiState } from '../../kernel/state'
+import { canOpenWindow, moveIntoNewWindow } from '../../client/layout/windows'
 import { useUIStore } from '../state/uiStore'
 
 const key = storedShortcut
@@ -41,23 +45,24 @@ export const BUILTIN_ACTIONS = defineActions({
   toggleSidebar: { title: 'Toggle Sidebar', key: key('b', { command: true }), menu: { bar: 'view', group: 'panes' } },
   nextWorkspace: { title: 'Next Workspace', key: key('→', { command: true, option: true }), menu: { bar: 'go', group: 'workspaces', order: 1 } },
   previousWorkspace: { title: 'Previous Workspace', key: key('←', { command: true, option: true }), menu: { bar: 'go', group: 'workspaces', order: 0 } },
-  undo: { title: 'Undo', key: key('z', { command: true }), menu: { bar: 'edit', group: 'history' }, keys: { yieldToText: true, windowOnly: true } },
-  redo: { title: 'Redo', key: key('z', { command: true, shift: true }), menu: { bar: 'edit', group: 'history' }, keys: { yieldToText: true, windowOnly: true } },
+  undo: { title: 'Undo', key: key('z', { command: true }), menu: { bar: 'edit', group: 'history' }, keys: { yieldToText: true } },
+  redo: { title: 'Redo', key: key('z', { command: true, shift: true }), menu: { bar: 'edit', group: 'history' }, keys: { yieldToText: true } },
   openWorkspace: { title: 'Open Workspace…', key: key('o', { command: true }), menu: { bar: 'file', group: 'open', order: 0 } },
-  openFolder: { title: 'Open Folder…', key: key('o', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 1 } },
+  openFolder: { title: 'Open Folder…', key: key('o', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 1 }, keys: { yieldToText: true } },
   joinWorkspace: { title: 'Join Workspace…', menu: { bar: 'file', group: 'open', order: 2 } },
-  shareWorkspace: { title: 'Share Workspace…', menu: { bar: 'file', group: 'open', order: 3 } },
+  shareWorkspace: { title: 'Share Workspace…', icon: 'user-plus', key: key('s', { command: true, shift: true }), menu: { bar: 'file', group: 'open', order: 3 }, contextMenus: ['workspace'] },
   showTutorial: { title: 'Show Tutorial', menu: { bar: 'help', group: 'learn' } },
   whatsNew: { title: "What's New", menu: { bar: 'help', group: 'learn' } },
   saveFile: { title: 'Save', key: key('s', { command: true }), menu: { bar: 'file', group: 'save' } },
-  // No native accelerator: Cmd+R must still reach a focused browser.
-  renamePanel: { title: 'Rename Focused Panel', key: key('r', { command: true }), menu: { bar: 'file', group: 'close' }, keys: { windowOnly: true } },
-  closePanel: { title: 'Close Panel', key: key('w', { command: true }), menu: { bar: 'file', group: 'close' } },
-  moveIntoDock: { title: 'Move Panel into Dock', menu: { bar: 'window', group: 'dock' } },
+  // A focused browser claims Cmd+R (reload).
+  renamePanel: { title: 'Rename Panel', key: key('r', { command: true }), menu: { bar: 'file', group: 'close' }, contextMenus: ['panel'] },
+  closePanel: { title: 'Close Panel', key: key('w', { command: true }), menu: { bar: 'file', group: 'close' }, contextMenus: ['panel'], keys: { noRepeat: true, fromGuests: true } },
+  moveIntoDock: { title: 'Move Panel into Dock', menu: { bar: 'window', group: 'dock' }, contextMenus: ['panel'] },
+  moveIntoNewWindow: { title: 'Move Panel into New Window', menu: { bar: 'window', group: 'dock' }, contextMenus: ['panel'] },
   toggleFileExplorer: { title: 'Toggle File Explorer', key: key('x', { command: true, shift: true }), menu: { bar: 'view', group: 'panes' } },
   toggleSearch: { title: 'Find in Files', key: key('f', { command: true, shift: true }), menu: { bar: 'edit', group: 'find' } },
-  skills: { title: 'Skills…', key: key('s', { command: true, option: true }) },
-  openRepository: { title: 'Repository / Source Control Changes', key: key('g', { command: true, shift: true }) },
+  skills: { title: 'Skills…', icon: 'puzzle', key: key('s', { command: true, option: true }), contextMenus: ['workspace'] },
+  openRepository: { title: 'Repository / Source Control Changes', key: key('g', { command: true, shift: true }), keys: { yieldToText: true } },
   openPullRequests: { title: 'Pull Requests', key: key('g', { command: true, option: true }) },
   openUsage: { title: 'Usage', key: key('u', { command: true, option: true }) },
   reconnectWorkspace: { title: 'Reconnect Workspace' },
@@ -80,7 +85,7 @@ async function ensureWorkspace(workspaceId: string | null): Promise<string | nul
 async function newPanel(type: string, workspaceId: string | null): Promise<void> {
   const ws = await ensureWorkspace(workspaceId)
   if (!ws) return
-  const near = focusedLeafPanelId(ws) ?? focusedPanelId(ws) ?? undefined
+  const near = newPanelNear(ws)
   createPanel(ws, type, near ? { near } : {})
 }
 
@@ -97,6 +102,28 @@ function focusedPanelClaim(action: ActionId): ActionBinding {
       if (t) requestPanelShortcut(t.workspaceId, t.panelId, action)
     },
     enabled: ({ workspaceId }) => !!target(workspaceId),
+  }
+}
+
+/** An action on one panel (`actionPanel`: a panel menu's, else the focused
+ *  leaf), enabled while there is one and `can` allows it. */
+function onPanel(
+  run: (workspaceId: string, panelId: string) => void | Promise<void>,
+  can: (workspaceId: string, panelId: string) => boolean = () => true,
+): ActionBinding {
+  const target = (context: ActionContext) => {
+    const panelId = actionPanel(context)
+    return context.workspaceId && panelId ? { workspaceId: context.workspaceId, panelId } : null
+  }
+  return {
+    async run(context) {
+      const t = target(context)
+      if (t) await run(t.workspaceId, t.panelId)
+    },
+    enabled(context) {
+      const t = target(context)
+      return !!t && can(t.workspaceId, t.panelId)
+    },
   }
 }
 
@@ -136,38 +163,31 @@ export function registerBuiltinActions(): () => void {
         run: () => useUIStore.getState().openJoinInput(),
         enabled: () => !!tryClientApp()?.pair,
       },
+      // Opens the workspace first when a sidebar row asked for a closed one.
       shareWorkspace: {
-        run: ({ workspaceId }) => useUIStore.getState().openShare(workspaceId),
+        async run({ workspaceId }) {
+          if (workspaceId && await selectWorkspace(workspaceId)) useUIStore.getState().openShare(workspaceId)
+        },
         enabled: ({ workspaceId }) => !!workspaceId,
       },
       showTutorial: { run: () => setUiState('onboardingCompleted', false) },
       whatsNew: overlay('whatsNew'),
       saveFile: focusedPanelClaim('saveFile'),
-      renamePanel: {
-        run({ workspaceId }) {
-          const panelId = workspaceId ? focusedLeafPanelId(workspaceId) : null
-          if (workspaceId && panelId) requestPanelRename(workspaceId, panelId)
-        },
-      },
-      closePanel: {
-        async run({ workspaceId }) {
-          const panelId = workspaceId ? focusedLeafPanelId(workspaceId) : null
-          if (workspaceId && panelId) await closePanel(workspaceId, panelId)
-        },
-      },
-      moveIntoDock: {
-        run({ workspaceId }) {
-          const panelId = workspaceId ? focusedLeafPanelId(workspaceId) : null
-          if (workspaceId && panelId) moveIntoDock(workspaceId, panelId)
-        },
-        enabled({ workspaceId }) {
-          const panelId = workspaceId ? focusedLeafPanelId(workspaceId) : null
-          return !!workspaceId && !!panelId && canMoveIntoDock(workspaceId, panelId)
-        },
+      renamePanel: onPanel((workspaceId, panelId) => requestPanelRename(workspaceId, panelId)),
+      closePanel: onPanel(async (workspaceId, panelId) => { await closePanel(workspaceId, panelId) }),
+      moveIntoDock: onPanel((workspaceId, panelId) => { moveIntoDock(workspaceId, panelId) }, canMoveIntoDock),
+      moveIntoNewWindow: {
+        ...onPanel((workspaceId, panelId) => { moveIntoNewWindow(workspaceId, panelId) }, () => canOpenWindow()),
+        requires: ['windows'],
       },
       toggleFileExplorer: focusedPanelClaim('toggleFileExplorer'),
       toggleSearch: focusedPanelClaim('toggleSearch'),
-      skills: overlay('skills'),
+      skills: {
+        async run({ workspaceId }) {
+          if (!workspaceId || await selectWorkspace(workspaceId)) useUIStore.getState().openOverlay({ view: 'skills' })
+        },
+        enabled: ({ workspaceId }) => hasOverlay('skills') && (!workspaceId || isWorkspaceOpen(workspaceId)),
+      },
       openRepository: overlay('pullRequests'),
       openPullRequests: overlay('pullRequests', 'pullRequests'),
       openUsage: overlay('usage'),

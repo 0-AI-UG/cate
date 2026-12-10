@@ -3,15 +3,18 @@ import { MAIN_WINDOW, placementOf } from '@workspace/document/contract'
 import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../test/clientWorkspace'
 import { actionSpec, declaredActions } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
-import { canRunAction, registerActions, requestPanelRename, runAction, onPanelRenameRequest } from './actions'
+import { canRunAction, registerActions, requestPanelRename, runAction, onPanelRenameRequest, onPanelShortcut } from './actions'
 import { creationMenuItems, creationPick, worktreeChoices } from './creation'
 import { registerPanelActions } from './panelActions'
 import { closePanel, closePanels, registerPanelCloseGuard } from './close'
+import { installMockClientUi } from '../../test/clientUi'
+import { panelMenuItems, registerPanelMenuItems, runPanelMenuItem } from './panelMenu'
+import { renamePanel } from './panelTitle'
 import { placeTargetFor } from '@panels/framework/contract'
 import { documentStoreFor } from '@client/document'
 import { createPanel, newId } from './createPanel'
-import { creatableDefinitions, panelDefinition, registerPanelDefinitions } from './definitions'
-import { focusedLeafPanelId } from './focus'
+import { creatableDefinitions, panelDefinition, placeholderDefinition, registerPanelDefinitions } from './definitions'
+import { focusedLeafPanelId, newPanelNear } from './focus'
 import { canMoveIntoDock, moveIntoDock } from './moveIntoDock'
 import { CANVAS_REVEAL_INTENT, revealPanel } from './reveal'
 
@@ -43,6 +46,12 @@ describe('createPanel', () => {
     expect(doc.panels[id]).toMatchObject({ type: 'editor', title: 'editor', worktreeId: 'wt' })
     expect(ws.state.getSnapshot().activeTabs.s1).toBe(id)
     expect(ws.state.getSnapshot().focusedPanelId).toBe(id)
+  })
+
+  it('gives a type that runs in no checkout no worktree from `near`', () => {
+    ws = attachTestWorkspace('w', fixture())
+    const id = createPanel('w', 'browser', { near: 't1' })!
+    expect(ws.confirmed().panels[id].worktreeId).toBeUndefined()
   })
 
   it('near a canvas panel or a panel on a canvas: a new node on that canvas', () => {
@@ -99,8 +108,23 @@ describe('closing', () => {
     stop()
   })
 
+  it('closing several panels asks once first; a no keeps them all, unguarded', async () => {
+    ws = attachTestWorkspace('w', fixture())
+    const confirm = vi.fn().mockResolvedValue(false)
+    installMockClientUi({ confirm })
+    const guard = vi.fn().mockResolvedValue(true)
+    const stop = registerPanelCloseGuard('terminal', guard)
+    expect(await closePanels('w', ['t1', 'cv', 'gone'])).toBe(false)
+    expect(confirm).toHaveBeenCalledWith('Close 2 panels?')
+    expect(guard).not.toHaveBeenCalled()
+    expect(await closePanel('w', 't1')).toBe(true)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    stop()
+  })
+
   it('a declining guard keeps every panel', async () => {
     ws = attachTestWorkspace('w', fixture())
+    installMockClientUi({ confirm: vi.fn().mockResolvedValue(true) })
     const stop = registerPanelCloseGuard('terminal', () => false)
     expect(await closePanels('w', ['t1', 'cv'])).toBe(false)
     expect(Object.keys(ws.confirmed().panels).sort()).toEqual(['a', 'cv', 't1'])
@@ -186,6 +210,8 @@ describe('actions', () => {
     const ids = declaredActions().map((a) => a.id).filter((id) => id.startsWith('panel.new.'))
     expect(ids).toEqual(creatableDefinitions().map((d) => `panel.new.${d.type}`))
     expect(actionSpec('panel.new.terminal')).toMatchObject({ title: 'New Terminal', menu: { bar: 'file', group: 'new' } })
+    // A held chord makes one panel; a page doesn't keep the key.
+    expect(actionSpec('panel.new.terminal')?.keys).toEqual({ noRepeat: true, fromGuests: true })
     expect(actionSpec('panel.new.canvas')).toBeUndefined()
     await runAction('panel.new.editor', { workspaceId: 'w' })
     expect(created).toEqual(['editor'])
@@ -208,6 +234,23 @@ describe('actions', () => {
     registerPanelDefinitions([terminal])
   })
 
+  it('a panel command with a key and no op is run by the focused view of the type', async () => {
+    const terminal = panelDefinition('terminal')!
+    const find = storedShortcut('f', { command: true })
+    registerPanelDefinitions([{ ...terminal, commands: [{ id: 'find', title: 'Find', key: find }] }])
+    ws = attachTestWorkspace('w', fixture())
+    const stop = registerPanelActions(() => {})
+    const views: [string, string, string][] = []
+    const off = onPanelShortcut((workspaceId, panelId, action) => { views.push([workspaceId, panelId, action]); return true })
+    expect(actionSpec('panel.terminal.find')).toMatchObject({ title: 'Find', key: find })
+    ws.state.focus('t1')
+    expect(await runAction('panel.terminal.find', { workspaceId: 'w' })).toBe(true)
+    expect(views).toEqual([['w', 't1', 'panel.terminal.find']])
+    off()
+    stop()
+    registerPanelDefinitions([terminal])
+  })
+
   it('hands a rename request to the docks', () => {
     const renames: string[] = []
     const off = onPanelRenameRequest((_, id) => renames.push(id))
@@ -215,14 +258,64 @@ describe('actions', () => {
     expect(renames).toEqual(['t1'])
     off()
   })
+
+  it('a new panel goes beside the focused leaf: the active node, not its canvas', () => {
+    ws = attachTestWorkspace('w', fixture())
+    ws.state.focus('cv')
+    ws.state.setSelection('C', { nodes: ['N1'], active: 'N1' })
+    expect(newPanelNear('w')).toBe(focusedLeafPanelId('w'))
+    expect(newPanelNear('w')).toBe('a')
+  })
+})
+
+describe('panel menus', () => {
+  it('contributions, then the panel actions that can run on it, then the surface\'s items; a rename goes back to the asking surface', async () => {
+    ws = attachTestWorkspace('w', fixture())
+    const renamed: string[] = []
+    const stopActions = registerActions(
+      {
+        renameIt: { title: 'Rename Panel', menu: { bar: 'file', group: 'close' }, contextMenus: ['panel'] },
+        dockIt: { title: 'Move Panel into Dock', menu: { bar: 'window', group: 'dock' }, contextMenus: ['panel'] },
+      },
+      {
+        renameIt: { run: ({ workspaceId, panelId }) => requestPanelRename(workspaceId!, panelId!) },
+        dockIt: { run: () => {}, enabled: ({ workspaceId, panelId }) => canMoveIntoDock(workspaceId!, panelId!) },
+      },
+    )
+    const stopItems = registerPanelMenuItems({ items: () => [{ id: 'mine', label: 'Mine' }], run: (id) => id === 'mine' })
+    const offDock = onPanelRenameRequest((_, id) => renamed.push(`dock:${id}`))
+    expect(panelMenuItems('w', 't1', [[{ id: 'extra', label: 'Extra' }]]).map((i) => i.id ?? '-')).toEqual(['mine', '-', 'renameIt', '-', 'extra'])
+    expect(panelMenuItems('w', 'a').map((i) => i.id ?? '-')).toEqual(['mine', '-', 'renameIt', '-', 'dockIt'])
+    expect(await runPanelMenuItem('w', 't1', 'renameIt', { rename: () => renamed.push('row') })).toBe(true)
+    expect(await runPanelMenuItem('w', 't1', 'renameIt')).toBe(true)
+    expect(renamed).toEqual(['row', 'dock:t1'])
+    expect(await runPanelMenuItem('w', 't1', 'extra')).toBe(false)
+    offDock()
+    stopItems()
+    stopActions()
+  })
+
+  it('an inline rename writes only an edit of the label it started from', () => {
+    ws = attachTestWorkspace('w', fixture())
+    const label = ws.confirmed().panels.t1.title || 'terminal'
+    expect(renamePanel('w', 't1', `  ${label} `)).toBe(false)
+    expect(renamePanel('w', 't1', '   ')).toBe(false)
+    expect(renamePanel('w', 't1', ' Build ')).toBe(true)
+    expect(ws.confirmed().panels.t1.title).toBe('Build')
+  })
+
+  it('one placeholder lookup; on a canvas only one that can live there', () => {
+    expect(placeholderDefinition()?.type).toBe('surface')
+    expect(placeholderDefinition({ onCanvas: true })?.canLiveOnCanvas ?? true).toBe(true)
+  })
 })
 
 describe('creation menus', () => {
   const worktrees = worktreeChoices({
-    a: { id: 'a', path: '/repo', color: '#fff', status: 'ready' },
     b: { id: 'b', path: '/repo/.cate/worktrees/feat', color: '#000', label: 'feat', status: 'ready' },
+    a: { id: 'a', path: '/repo', color: '#fff', status: 'ready' },
     c: { id: 'c', path: '/repo/.cate/worktrees/new', color: '#000', status: 'creating' },
-  })
+  }, '/repo')
 
   it('offers each ready worktree for a type created in a checkout', () => {
     expect(worktrees.map((w) => w.label)).toEqual(['repo (primary)', 'feat'])
@@ -230,10 +323,10 @@ describe('creation menus', () => {
     const editor = panelDefinition('editor')!
     const items = creationMenuItems([terminal, editor], worktrees)
     expect(items).toEqual([
-      { label: 'New Terminal', submenu: [{ id: 'new:terminal:a', label: 'repo (primary)' }, { id: 'new:terminal:b', label: 'feat' }] },
-      { id: 'new:editor', label: 'New Editor' },
+      { label: 'New Terminal', action: 'panel.new.terminal', submenu: [{ id: 'new:terminal:a', label: 'repo (primary)' }, { id: 'new:terminal:b', label: 'feat' }] },
+      { id: 'new:editor', label: 'New Editor', action: 'panel.new.editor' },
     ])
-    expect(creationMenuItems([terminal], worktrees.slice(0, 1))).toEqual([{ id: 'new:terminal', label: 'New Terminal' }])
+    expect(creationMenuItems([terminal], worktrees.slice(0, 1))).toEqual([{ id: 'new:terminal', label: 'New Terminal', action: 'panel.new.terminal' }])
   })
 
   it('turns a pick into the type and its checkout', () => {

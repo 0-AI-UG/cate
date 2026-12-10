@@ -109,6 +109,50 @@ export default tseslint.config(
     },
   },
   {
+    // Desktop UI: one select and one floating layer. A choice is the shared
+    // DropdownSelect (never a native <select>); floating UI portals through
+    // FloatingLayer / PopoverSurface / AttachedFlyout / Tooltip / Modal in
+    // ui/kernel/interaction.
+    files: ['src/shells/desktop/**/*.tsx'],
+    ignores: ['**/*.test.tsx'],
+    rules: {
+      'no-restricted-syntax': ['error', {
+        selector: 'JSXOpeningElement[name.name="select"]',
+        message: 'Use DropdownSelect from ui/kernel/interaction instead of a native <select>.',
+      }],
+    },
+  },
+  {
+    files: ['src/shells/desktop/**/*.tsx'],
+    // The interaction kit itself, and structural portals that are not floating
+    // UI: canvas world layers, dock stack hosts, keep-alive panel hosts, drag
+    // and drop overlays, the full-screen screenshot viewer and drawing tools.
+    ignores: [
+      '**/*.test.tsx',
+      'src/shells/desktop/ui/kernel/interaction/components/**',
+      'src/shells/desktop/ui/client/layout/canvas/Canvas.tsx',
+      'src/shells/desktop/ui/client/layout/canvas/CanvasNode.tsx',
+      'src/shells/desktop/ui/client/layout/canvas/CanvasToolbar.tsx',
+      'src/shells/desktop/ui/client/layout/canvas/PanelTargetLayer.tsx',
+      'src/shells/desktop/ui/client/layout/canvas/ScreenshotViewer.tsx',
+      'src/shells/desktop/ui/client/layout/canvas/ScreenshotDrawing.tsx',
+      'src/shells/desktop/ui/client/layout/dock/DockLayout.tsx',
+      'src/shells/desktop/ui/client/layout/drag/Overlay.tsx',
+      'src/shells/desktop/ui/client/layout/drag/fileDrop.tsx',
+      'src/shells/desktop/ui/client/host/PersistentPanelHost.tsx',
+      'src/shells/desktop/ui/workspace/relations/PanelRelationHandle.tsx',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [{
+          name: 'react-dom',
+          importNames: ['createPortal'],
+          message: 'Floating UI goes through FloatingLayer (or PopoverSurface, AttachedFlyout, Tooltip, Modal) from ui/kernel/interaction.',
+        }],
+      }],
+    },
+  },
+  {
     // Tests lean on mocks/any and intentionally throw — relax further.
     files: ['**/*.test.{ts,tsx}', 'e2e/**/*.ts'],
     rules: {

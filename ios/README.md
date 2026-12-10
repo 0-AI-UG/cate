@@ -59,33 +59,62 @@ SwiftUI; the client core runs headless in a hidden `WKWebView`
 
 - `Cate/Core/`: the core's host (`CoreHost`), the bridge (`ShellBridge`),
   device storage, mDNS, and loopback routing for web views (`LoopbackPorts`).
-- `Cate/App/`: the UI (iOS 26, Liquid Glass). Workspaces and joining; a
+- `Cate/App/`: the UI (iOS 26, Liquid Glass). One native navigation stack
+  starts at `HomeView`, with agents and commands waiting for the person
+  under Threads, followed by the Workspaces list. Workspace rows show
+  connection status and let people close, reopen or forget workspaces.
+  The core builds the threads and matches search for both sections.
+  The toolbar opens this device's settings and joining. The full
+  connection state (`ConnectionLabel`) is in the workspace's banner and
+  settings. The New Agent button asks which connected workspace when there
+  are several. A notification opens the agent's chat directly. A
   workspace as Cate lays it out (`WorkspaceView`, `PlaceViews`): one of its
-  dock's panels on screen at a time, picked in the title menu. A canvas panel
-  shows a map of its panels where they sit, each a tile (its kind, title,
-  where it is and its agent's state, drawn at the map's scale so it is the
-  same at every zoom), with their connections
-  (relations) drawn between them; UIKit pans and pinches it natively and the
-  map is laid out again at the new scale when a pinch ends. Tap a card to
-  zoom into its panel, long-press it to move it, drag its `+` handle onto
-  another card to connect them (the meaning is picked right there), tap a
-  connection's label to change its meaning or remove it; a card's `…` menu
-  moves the panel to another worktree (as its screen's toolbar does). A
-  card shows an agent as the desktop's tabs do (its logo and status mark);
-  agents themselves live only in the Agents screen. With two or more worktrees, each one's
-  cards sit on a terraced territory in its color (`Worktrees`), as on the
-  desktop. Connections are made only on the map. `+` adds a
-  panel to the dock, or places it on the canvas on screen: the map zooms out
-  to the desktop's recommended spots (`canvas.suggest`) and a tap on one puts
-  it there. A new agent goes where you are looking. Agents (`AgentsView`, each a chat:
-  `AgentChatView`, a new agent starts from an empty chat whose box picks a
-  terminal agent and a worktree), the workspace's own
-  screen (who else is here, keep-awake and alerts, disconnecting);
+  dock's panels on screen at a time, picked in a row of chips under the
+  title. The title menu, available while connected, can add a surface picker
+  to the dock, open the selected panel's agent chat, start an agent in the dock
+  or close the panel. The panels share the canvas background. A canvas
+  panel shows a map of its panels where they sit on the theme's canvas and
+  grid, each a neutral tile (its kind, title, where it is, an agent's
+  changed lines; an agent's title shimmers while it works), drawn at the
+  map's scale so it is the same at every zoom; UIKit pans and pinches it
+  natively and the map is laid out again at the new scale when a pinch
+  ends. While the workspace has parallel worktrees a tile shows its
+  checkout's name (the main one included) and a 1.5pt outline in its color,
+  and a faint wash in the tint the core gives the panel (`MobilePanel.tint`:
+  the desktop's rule and its `worktreeTint` setting) (`Worktrees` holds the
+  worktree picker). Connections (relations) are neutral dashed
+  lines; a small handle at a line's middle removes it. Tap a tile to zoom
+  into its panel, long-press it to move it, drag its `+` handle onto
+  another tile to connect them; a tile's `…` menu moves the panel to
+  another worktree (as its screen's toolbar does) or sets when it sends
+  context (the modes and their names come from the core,
+  `MobileCoreState.contextModes`). Connections are made
+  only on the map. The canvas and its grid continue behind the workspace
+  title and panel switcher. The bottom bar starts
+  a new agent on the canvas. `+` adds a panel to the dock, or places it
+  on the canvas on screen: the map zooms out to the desktop's recommended
+  spots (`canvas.plan`) and a tap on one puts it there.
+  A new agent goes where you are looking. Each agent has a chat
+  (`AgentChatView`), available from Threads or the agent's panel. A new
+  agent starts from an empty chat whose box picks a
+  terminal agent and offers a new worktree in Git workspaces. The header
+  names the workspace and worktree and opens the terminal. Its changed-line counts open the
+  agent's review. A blocked agent's question shows as
+  a card that opens its terminal, and `AgentStatusLine` on the composer's action row is the
+  desktop's status line: connected panels (each opens or disconnects;
+  the desktop's insert reference pastes into a terminal view, which the
+  chat has none of), context mode and a hooks issue. The workspace's own
+  screen (who else is here, keep-awake and alerts, closing or stopping it,
+  each asked in the core's words);
   notifications (`Notifier`: banners, push registration, Reply); and one view
-  per panel type: terminal (SwiftTerm), files (the shared buffer as text,
+  per panel type: terminal (SwiftTerm, with the theme's terminal text and ANSI colors), files (the shared buffer as text,
   previews, a file browser), browser (a `WKWebView` in the workspace's
   data store), diff review, canvas (its map) and surface (the
   type picker).
+  Colors come from the core's active theme (`core.theme`, Graphite by
+  default): `Theme.swift` gives views a `Palette` of named colors through the
+  environment, applies the theme's appearance and accent at the root and
+  tells the core the system's appearance; worktree colors arrive resolved.
 
 - `Notifications/`: the notification service extension, which opens each
   push sealed for this device; `Shared/` holds the push key (a Keychain group

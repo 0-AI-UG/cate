@@ -30,17 +30,17 @@ it('shows PR metadata and opens the PR on GitHub', async () => {
   await m.render(<PullRequestsOverview workspaceId="ws" onOpenPullRequest={vi.fn()} />)
   expect(m.host.textContent).toContain('Fix startup')
   expect(m.host.textContent).toContain('org/repo')
-  await act(async () => m.host.querySelector<HTMLButtonElement>('button[title="Open pull request on GitHub"]')!.click())
+  await act(async () => m.host.querySelector<HTMLButtonElement>('button[aria-label="Open pull request #42 on GitHub"]')!.click())
   expect(ui.openExternal).toHaveBeenCalledWith('https://github.com/org/repo/pull/42')
 })
 
 it('opens the PR in Cate and surfaces failures', async () => {
   rt.vcs.pullRequests.mockResolvedValue({ status: 'ready', account: 'alice', truncated: false, items: [item] })
-  const open = vi.fn().mockRejectedValue(new Error('Open your local org/repo project in Cate first.'))
+  const open = vi.fn().mockRejectedValue(new Error('Open your local org/repo workspace in Cate first.'))
   await m.render(<PullRequestsOverview workspaceId="ws" onOpenPullRequest={open} />)
   await act(async () => m.button('Open in Cate').click())
   expect(open).toHaveBeenCalledWith(item)
-  expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Open your local org/repo project')
+  expect(m.host.querySelector('[role="alert"]')?.textContent).toContain('Open your local org/repo workspace')
 })
 
 it('defaults to the connected repository and follows repository changes', async () => {

@@ -4,7 +4,7 @@
 
 import type { PanelId, PanelRecord, PanelType, WorkspaceDocument } from '@workspace/document/contract'
 import { worktreeForPath } from '@workspace/repository/contract'
-import type { AnyPanelDefinition, PanelKit, PanelPlacementOptions } from './definition'
+import { holdsWorktree, type AnyPanelDefinition, type PanelKit, type PanelPlacementOptions } from './definition'
 
 export interface PanelKitDeps {
   document(): WorkspaceDocument
@@ -19,11 +19,12 @@ export function createPanelKit(deps: PanelKitDeps): PanelKit {
   return {
     newId: deps.newId,
     record(type, init) {
+      const definition = deps.definitionOf(type)
       return {
         id: init.id,
         type,
-        title: init.title ?? deps.definitionOf(type).defaultTitle,
-        ...(init.worktreeId ? { worktreeId: init.worktreeId } : {}),
+        title: init.title ?? definition.defaultTitle,
+        ...(init.worktreeId && holdsWorktree(definition) ? { worktreeId: init.worktreeId } : {}),
         ...(init.canvasId ? { canvasId: init.canvasId } : {}),
         fields: init.fields ?? {},
       }

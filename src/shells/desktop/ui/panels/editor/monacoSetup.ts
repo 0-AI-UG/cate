@@ -1,29 +1,51 @@
-// Monaco for the editor view: bundled workers, the Cate theme built from the
-// active unified theme, and language detection. Workers are assigned once at
-// module load; Monaco caches them per label across every editor.
+// Monaco for the editor view: syntax highlighting only, the bundled editor
+// worker, the Cate theme built from the active unified theme, and language
+// detection. Monaco's language services (the TypeScript, JSON, CSS and HTML
+// workers) are left out on purpose: Cate is not an IDE, and they cost renderer
+// RAM and CPU for every open file of those types.
 
+// `monaco-editor` resolves to its `edcore.main` entry in the renderer build
+// (electron.vite.config.ts): the editor and Monarch grammars, no language services.
 import * as monaco from 'monaco-editor'
 import type { Theme } from '@kernel/interaction/contract'
+
+// The Monarch grammars cover every language but JSON, whose highlighting came
+// with its language service.
+monaco.languages.register({ id: 'json', extensions: ['.json', '.jsonc', '.json5', '.code-workspace'], aliases: ['JSON', 'json'] })
+monaco.languages.onLanguage('json', () => {
+  monaco.languages.setLanguageConfiguration('json', {
+    brackets: [['{', '}'], ['[', ']']],
+    autoClosingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '"', close: '"' }],
+    comments: { lineComment: '//', blockComment: ['/*', '*/'] },
+  })
+  monaco.languages.setMonarchTokensProvider('json', {
+    tokenizer: {
+      root: [
+        [/"(?:[^"\\]|\\.)*"(?=\s*:)/, 'type'],
+        [/"(?:[^"\\]|\\.)*"/, 'string'],
+        [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/, 'number'],
+        [/\b(?:true|false|null)\b/, 'keyword'],
+        [/\/\/.*$/, 'comment'],
+        [/\/\*/, 'comment', '@comment'],
+        [/[{}[\],:]/, 'delimiter'],
+      ],
+      comment: [[/\*\//, 'comment', '@pop'], [/./, 'comment']],
+    },
+  })
+})
 
 let shuttingDown = false
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', () => { shuttingDown = true }, { once: true })
 }
 
-function worker(url: URL, label: string): Worker {
-  return new Worker(url, { type: 'module', name: `monaco-${label || 'worker'}` })
-}
-
-function createWorker(label: string): Worker {
-  const name = label.toLowerCase()
-  if (shuttingDown) return worker(new URL('./workers/noop.worker.ts', import.meta.url), name || 'noop')
-  if (name === 'json' || name === 'jsonc') return worker(new URL('monaco-editor/esm/vs/language/json/json.worker.js', import.meta.url), name)
-  if (name === 'css' || name === 'scss' || name === 'less') return worker(new URL('monaco-editor/esm/vs/language/css/css.worker.js', import.meta.url), name)
-  if (name === 'html' || name === 'handlebars' || name === 'razor') return worker(new URL('monaco-editor/esm/vs/language/html/html.worker.js', import.meta.url), name)
-  if (['typescript', 'javascript', 'typescriptreact', 'javascriptreact'].includes(name)) {
-    return worker(new URL('monaco-editor/esm/vs/language/typescript/ts.worker.js', import.meta.url), name)
-  }
-  return worker(new URL('./workers/editorService.worker.ts', import.meta.url), name)
+// Written as a literal `new Worker(new URL(...))`: only that form makes Vite
+// bundle the worker. A URL built apart from it shipped the raw TypeScript as a
+// data: URL, the worker failed to start, and Monaco ran its work on the UI
+// thread.
+function createWorker(): Worker {
+  if (shuttingDown) return new Worker(new URL('./workers/noop.worker.ts', import.meta.url), { type: 'module', name: 'monaco-noop' })
+  return new Worker(new URL('./workers/editorService.worker.ts', import.meta.url), { type: 'module', name: 'monaco-editor' })
 }
 
 const monacoGlobal = globalThis as typeof globalThis & {
@@ -31,7 +53,7 @@ const monacoGlobal = globalThis as typeof globalThis & {
 }
 monacoGlobal.MonacoEnvironment = {
   ...(monacoGlobal.MonacoEnvironment ?? {}),
-  getWorker: (_moduleId: string, label: string) => createWorker(label),
+  getWorker: () => createWorker(),
 }
 
 export const CATE_MONACO_THEME = 'cate-active'

@@ -1,54 +1,51 @@
-// Dock menu contributions and panel chrome overlays. Title presentation
-// is shared by every panel label through client/host.
+// Tab accessories and tab bar status items. Title presentation is shared by
+// every panel label through client/host; a panel's menu items are
+// client/host's (`registerPanelMenuItems`).
 
 import type { ComponentType } from 'react'
 import type { PanelRecord } from '@workspace/document/contract'
-import type { ContextMenuItem } from '@kernel/interaction/contract'
 
-// --- Tab menu items ------------------------------------------------------------
+// --- Tab accessories ------------------------------------------------------------
 
-export interface TabMenuContext {
-  workspaceId: string
-  record: PanelRecord
-}
+/** Drawn inside a panel's tab, after its title (the worktree switch). Each
+ *  decides for itself whether the panel gets it; every tab shows them, dimmed
+ *  on inactive tabs. */
+export type TabAccessory = ComponentType<{ workspaceId: string; record: PanelRecord; compact: boolean }>
 
-export interface TabMenuContribution {
-  /** Items shown above Rename, in order; ids must be unique across providers. */
-  items(context: TabMenuContext): ContextMenuItem[]
-  /** Runs a chosen item; returns true when it was this provider's. */
-  run(id: string, context: TabMenuContext): boolean | Promise<boolean>
-}
+const accessories: TabAccessory[] = []
 
-const menuContributions: TabMenuContribution[] = []
-
-export function registerTabMenuItems(contribution: TabMenuContribution): () => void {
-  menuContributions.push(contribution)
+export function registerTabAccessory(accessory: TabAccessory): () => void {
+  accessories.push(accessory)
   return () => {
-    const index = menuContributions.indexOf(contribution)
-    if (index >= 0) menuContributions.splice(index, 1)
+    const index = accessories.indexOf(accessory)
+    if (index >= 0) accessories.splice(index, 1)
   }
 }
 
-export function tabMenuContributions(): readonly TabMenuContribution[] {
-  return menuContributions
+export function tabAccessories(): readonly TabAccessory[] {
+  return accessories
 }
 
-// --- Chrome overlays -----------------------------------------------------------
+// --- Tab bar status -------------------------------------------------------------
 
-/** Drawn over the top-right corner of a panel whose definition asks for the
- *  worktree chip, unless the view claims the corner. */
-export type PanelChromeOverlay = ComponentType<{ workspaceId: string; record: PanelRecord }>
+/** Drawn at the trailing end of a stack's tab bar for its shown panel, before
+ *  the window controls (the relation grip). Shared chrome: only what every
+ *  panel of a declared kind gets, never what one panel type adds (that is
+ *  drawn by the panel's own view). On an unfocused canvas node only buttons
+ *  marked `data-tab-bar-state` (they report state, not just offer an action)
+ *  show. */
+export type TabBarStatus = ComponentType<{ workspaceId: string; record: PanelRecord; compact: boolean }>
 
-const overlays: PanelChromeOverlay[] = []
+const statuses: TabBarStatus[] = []
 
-export function registerPanelChromeOverlay(overlay: PanelChromeOverlay): () => void {
-  overlays.push(overlay)
+export function registerTabBarStatus(status: TabBarStatus): () => void {
+  statuses.push(status)
   return () => {
-    const index = overlays.indexOf(overlay)
-    if (index >= 0) overlays.splice(index, 1)
+    const index = statuses.indexOf(status)
+    if (index >= 0) statuses.splice(index, 1)
   }
 }
 
-export function panelChromeOverlays(): readonly PanelChromeOverlay[] {
-  return overlays
+export function tabBarStatuses(): readonly TabBarStatus[] {
+  return statuses
 }

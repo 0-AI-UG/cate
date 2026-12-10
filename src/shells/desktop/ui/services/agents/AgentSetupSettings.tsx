@@ -3,12 +3,10 @@ import { ChevronDown, Download, LogIn } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import type { AgentId, AgentSetupInfo, AgentSetupOperation } from '@services/agents/contract'
 import { useRuntime } from '../../kernel/rpc'
-import { LoadingState, SearchableBlock } from '../../kernel/interaction'
+import { LoadingState, SearchableBlock, Tooltip } from '../../kernel/interaction'
 import { useAgentAvailability } from './useAgentAvailability'
 import { AgentMark } from './AgentMark'
-import { AgentHookControl, useAgentHookSettings } from './AgentHooksSettings'
-
-const actionClass = 'rounded-md border border-subtle px-2.5 py-1.5 text-xs text-secondary hover:bg-hover hover:text-primary disabled:opacity-40 disabled:pointer-events-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus-blue'
+import { AgentHookControl, AgentSetupRow, agentSetupActionClass as actionClass, useAgentHookSettings } from './AgentHooksSettings'
 
 function authenticationLabel(auth: AgentSetupInfo['authentication']): string {
   if (auth.status === 'signed-out') return 'Not signed in'
@@ -67,7 +65,7 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
   })
 
   return (
-    <SearchableBlock keywords="agents hooks activity setup install download login account claude codex cursor grok kiro opencode pi approvals permissions">
+    <SearchableBlock keywords="agents cate integration hooks activity setup install download login account claude codex cursor grok kiro opencode pi approvals permissions">
       {!snapshot && !availability?.error && <LoadingState label="Loading agents" size={14} className="justify-start py-3 text-xs" />}
       {availability?.error && <p role="alert" className="py-2 text-xs text-muted">{availability.error}</p>}
       {hooks.error && <p role="alert" className="py-2 text-xs text-muted">{hooks.error}</p>}
@@ -78,8 +76,10 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
         const installed = agent.installation.status === 'installed'
         const open = expanded === agent.agentId
         const ready = availability?.types.find((type) => type.agentId === agent.agentId)?.ready ?? false
+        const hookTrust = agent.hooksReady === false ? undefined : hooks.states[agent.agentId]?.hookTrust
+        const needsApproval = hookTrust === 'approval-required'
         const status = !installed ? agent.installation.status === 'missing' ? 'Not installed' : 'Unavailable'
-          : agent.hooksReady === false ? 'Integration off' : ready ? 'Ready' : agent.authentication.status === 'signed-out' ? 'Sign in' : 'Installed'
+          : agent.hooksReady === false ? 'Cate integration off' : needsApproval ? 'Cate integration needs approval' : hookTrust === 'unknown' ? 'Cate integration unverified' : ready ? 'Ready' : agent.authentication.status === 'signed-out' ? 'Sign in' : 'Installed'
         const identity = installed ? authenticationLabel(agent.authentication) : null
         return (
           <div key={agent.agentId} data-agent-setup-id={agent.agentId} className="-mx-3 border-b border-subtle px-3 last:border-b-0">
@@ -90,7 +90,7 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-medium text-primary">{agent.displayName}</span>
                     <span className="inline-flex items-center gap-1 text-[10px] text-muted" title={agent.installation.detail}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${ready ? 'bg-[var(--git-added)]' : 'bg-current opacity-40'}`} />{status}
+                      <span className={`h-1.5 w-1.5 rounded-full ${needsApproval ? 'bg-[var(--activity-orange)]' : ready && hookTrust !== 'unknown' ? 'bg-[var(--git-added)]' : 'bg-current opacity-40'}`} />{status}
                     </span>
                   </span>
                   {identity && <span className="mt-0.5 block truncate text-[11px] font-normal text-muted" title={[identity, agent.authentication.detail].filter(Boolean).join(' · ')}>{identity}{agent.authentication.plan ? ` · ${agent.authentication.plan}` : ''}</span>}
@@ -98,24 +98,30 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
                 <ChevronDown size={15} className={`shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
               </button>
             </h3>
-            {open && <div id={`agent-options-${agent.agentId}`} role="region" aria-labelledby={`agent-heading-${agent.agentId}`} className="ml-[34px] space-y-1 pb-3 text-xs">
-              {installed && agent.canLogin && <div className="flex min-h-10 items-center justify-between gap-3 py-2">
-                <span className="text-[13px] font-medium text-primary">Account</span>
-                <button type="button" className={actionClass} disabled={working} onClick={() => { void begin(agent.agentId, 'login') }}><span className="inline-flex items-center gap-1.5"><LogIn size={12} />{agent.authentication.status === 'signed-in' ? 'Switch account' : 'Sign in'}</span></button>
-              </div>}
-              {installed && <div className="py-2"><AgentHookControl agentId={agent.agentId} name={agent.displayName} controller={hooks} /></div>}
-              {!installed && agent.canInstall && <div className="flex min-h-10 items-center justify-between gap-3 py-2"><span className="text-[13px] font-medium text-primary">Installation</span><button type="button" className={actionClass} disabled={working} onClick={() => { void begin(agent.agentId, 'install') }}>Install</button></div>}
-              <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 py-2">
-                <span className="text-[11px] text-muted">{installed ? `Version ${agent.installation.version ?? 'unknown'}` : agent.installation.detail ?? 'Not installed'}</span>
-                <button type="button" aria-label={`${agent.displayName} download`} title="Official download" className="inline-flex items-center gap-1.5 text-xs text-secondary hover:text-primary" onClick={() => clientUi().openExternal(agent.downloadUrl)}><Download size={12} />Download</button>
-              </div>
+            {open && <div id={`agent-options-${agent.agentId}`} role="region" aria-labelledby={`agent-heading-${agent.agentId}`} className="pb-1">
+              {installed && <AgentSetupRow
+                label="Account"
+                action={agent.canLogin ? <button type="button" className={actionClass} disabled={working} onClick={() => { void begin(agent.agentId, 'login') }}><LogIn size={12} />{agent.authentication.status === 'signed-in' ? 'Switch account' : 'Sign in'}</button> : undefined}
+              >
+                {identity}{agent.authentication.plan ? ` · ${agent.authentication.plan}` : ''}
+              </AgentSetupRow>}
+              {installed && <AgentHookControl agentId={agent.agentId} name={agent.displayName} controller={hooks} />}
+              <AgentSetupRow
+                label={installed ? 'Version' : 'Install'}
+                action={<span className="flex items-center gap-1.5">
+                  {!installed && agent.canInstall && <button type="button" className={actionClass} disabled={working} onClick={() => { void begin(agent.agentId, 'install') }}>Install</button>}
+                  <Tooltip label="Official download"><button type="button" aria-label={`${agent.displayName} download`} className={actionClass} onClick={() => clientUi().openExternal(agent.downloadUrl)}><Download size={12} />Download</button></Tooltip>
+                </span>}
+              >
+                {installed ? <span className="font-mono text-[11px]">{agent.installation.version ?? 'unknown'}</span> : agent.installation.detail ?? 'Not installed'}
+              </AgentSetupRow>
             </div>}
-            {operation && (operation.status === 'running' || operation.status === 'failed') && <div role="status" className="mt-2 flex flex-wrap items-center gap-2 pl-[34px] text-xs text-secondary">
+            {operation && (operation.status === 'running' || operation.status === 'failed') && <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-secondary">
               <span>{operation.status === 'running' ? operation.action === 'login' ? 'Signing in…' : 'Installing…' : operation.message ?? 'Setup failed.'}</span>
               {operation.panelId && onOpenSetupTerminal && <button type="button" className={actionClass} disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { if (!await onOpenSetupTerminal(operation.panelId!)) throw new Error('The setup terminal is no longer open. Start setup again to open a new terminal.') }) }}>Open setup terminal</button>}
               {operation.status === 'running' && <button type="button" className={actionClass} disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { await runtime.agents.setupCancel({ operationId: operation.id }) }) }}>Cancel</button>}
             </div>}
-            {errors[agent.agentId] && <p role="alert" className="mt-2 pl-[34px] text-xs text-muted">{errors[agent.agentId]}</p>}
+            {errors[agent.agentId] && <p role="alert" className="mt-2 text-xs text-muted">{errors[agent.agentId]}</p>}
           </div>
         )
       })}

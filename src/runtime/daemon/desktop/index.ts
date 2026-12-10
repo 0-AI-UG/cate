@@ -1,4 +1,4 @@
-export { startLocalRuntime, type LocalRuntime, type StartLocalOptions } from './startLocal'
+export { attachLocalRuntime, listLocalRuntimes, startLocalRuntime, type LocalRuntime, type StartLocalOptions } from './startLocal'
 export {
   createMachineProvisioner,
   dialMachine,
@@ -11,4 +11,4 @@ export {
   type MachineRunner,
   type MachineRunResult,
 } from './machine'
-export { startAskpass, type AskpassServer, type SshPrompting } from './askpass'
+export { askpassPrompting, startAskpass, type AskpassPaths, type AskpassServer, type SshPrompting } from './askpass'

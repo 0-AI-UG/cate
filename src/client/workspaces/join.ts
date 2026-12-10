@@ -5,6 +5,7 @@
 
 import {
   decodePairingUri,
+  isPairingLink,
   parsePairingCode,
   PairingFormatError,
 } from '@runtime/pairing/contract'
@@ -23,11 +24,11 @@ export interface PairingTarget {
   endpoints: NetworkEndpoint[]
 }
 
-/** Parses a `cate://pair?...` link or a typed pairing code. Throws
+/** Parses a pairing link (the QR code's, or `cate://pair?...`) or a typed pairing code. Throws
  *  PairingFormatError with a message to show. */
 export function parsePairingInput(text: string): PairingTarget {
   const input = text.trim()
-  if (input.startsWith('cate://')) {
+  if (isPairingLink(input)) {
     const payload = decodePairingUri(input)
     return { runtimeId: payload.runtimeId, secretId: payload.secretId, secret: payload.secret, fingerprint: payload.fingerprint, endpoints: pairingEndpoints(payload.addresses, payload.mode) }
   }

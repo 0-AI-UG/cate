@@ -40,6 +40,15 @@ export function acquireSession<S = unknown>(workspaceId: string, panelId: string
   return (connections?.get(workspaceId)?.subscribeSession(panelId) as SessionHandle<S> | undefined) ?? null
 }
 
+/** The handle's snapshot when it is one of a `type` session, else null. A
+ *  panel replaced under its id (a surface becoming a browser) changes type in
+ *  the document before the runtime restarts its channel, which until then
+ *  still holds the old session's snapshot. */
+export function sessionSnapshot<S>(handle: SessionHandle<S> | null, type: string): S | null {
+  const state = handle?.getSnapshot()
+  return state && state.subject === type ? state.snapshot : null
+}
+
 /** Called when connections open or close. */
 export function subscribeSessions(listener: () => void): () => void {
   listeners.add(listener)

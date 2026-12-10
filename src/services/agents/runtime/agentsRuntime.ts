@@ -80,7 +80,6 @@ export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
       dataDir: path.join(deps.agentsDir, 'usage'),
       homeDir: deps.homeDir ?? os.homedir(),
       stores,
-      priceOverrides: () => deps.settings.usagePriceOverrides(),
       env: deps.env,
       log: deps.log,
       ...deps.usageOptions,

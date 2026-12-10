@@ -35,7 +35,7 @@ describe('composed slices', () => {
   })
 
   it('default the runtime keys and validate agentHookInjection as one value', () => {
-    expect(workspaceSettingsTable.defaults.keepRunningWhile).toEqual(['agents', 'commands', 'clients'])
+    expect(workspaceSettingsTable.defaults.keepRunningWhile).toEqual(['clients'])
     expect(workspaceSettingsTable.validate('keepRunningWhile', ['agents', 'always'])).toBe(true)
     expect(workspaceSettingsTable.validate('keepRunningWhile', ['sometimes'])).toBe(false)
     expect(workspaceSettingsTable.defaults.runtimeNetwork).toBe('off')
@@ -46,7 +46,6 @@ describe('composed slices', () => {
   it('checks values', () => {
     expect(clientSettingsTable.validate('uiScale', 2)).toBe(false)
     expect(clientSettingsTable.validate('canvasGridStyle', 'dots')).toBe(true)
-    expect(clientSettingsTable.validate('savedPanelRelationLabels', ['ok', ' '])).toBe(false)
     expect(clientSettingsTable.validate('customShortcuts', { 'panel.new.terminal': { key: 'k', command: true, shift: false, option: false, control: false } })).toBe(true)
     expect(clientSettingsTable.validate('customShortcuts', { zoomIn: { key: 42 } })).toBe(false)
     expect(workspaceSettingsTable.validate('terminalScrollback', 50)).toBe(false)

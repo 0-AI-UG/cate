@@ -40,7 +40,7 @@ it('leads with recent workspaces, identifies remote computers, and opens the sel
   const rows = [...host.querySelectorAll('[role="option"]')]
   expect(rows[0].textContent).toContain('Recent')
   expect(rows[0].textContent).toContain('studio')
-  expect(rows[1].textContent).toBe('Older')
+  expect(rows[1].textContent).toContain('Older')
   await act(async () => (rows[0] as HTMLButtonElement).click())
   expect(h.app.workspaces.restore).toHaveBeenCalledWith('recent')
   expect(h.select).toHaveBeenCalledWith('recent')
@@ -55,6 +55,19 @@ it('always displays other computers and supports keyboard selection', async () =
   await act(async () => list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   expect(h.app.workspaces.restore).toHaveBeenCalledWith('recent')
   expect(h.select).toHaveBeenCalledWith('recent')
+})
+
+it('takes the keys from a row that has focus too, and numbers its rows with chips', async () => {
+  await act(async () => root.render(<WorkspacePicker />))
+  const rows = [...host.querySelectorAll<HTMLElement>('[role="option"]')]
+  expect(rows.slice(0, 2).map((row) => row.dataset.key)).toEqual(['1', '2'])
+  rows[0].focus()
+  await act(async () => rows[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+  expect(rows[1].getAttribute('aria-selected')).toBe('true')
+  // The remove button keeps its own Enter.
+  const remove = host.querySelector('[aria-label="Remove Recent"]')!
+  await act(async () => remove.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(h.app.workspaces.restore).not.toHaveBeenCalled()
 })
 
 it('aligns each remove button within the row rather than the section heading', async () => {

@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineCateApi, defineCliArea, num, sessionApi, str, type ApiSessionContext } from '@kernel/api/contract'
+import { defineCateApi, num, sessionApi, str, type ApiSessionContext } from '@kernel/api/contract'
 import { ApiRouter, ApiTokenRegistry } from '@kernel/api/runtime'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
@@ -49,25 +49,6 @@ import {
   type SessionKit,
 } from './index'
 
-// Areas as modules declare them (the kernel knows none).
-const TEST_AREAS = {
-  terminal: defineCliArea({
-    label: 'Terminal',
-    read: { key: 'cliTerminalReadEnabled', code: 'terminal-read-disabled', detail: 'read' },
-    control: { key: 'cliTerminalInputEnabled', code: 'terminal-input-disabled', detail: 'input' },
-  }),
-  panel: defineCliArea({
-    label: 'Panels',
-    read: { key: 'cliPanelReadEnabled', code: 'panel-read-disabled', detail: 'read' },
-    control: { key: 'cliPanelControlEnabled', code: 'panel-control-disabled', detail: 'control' },
-  }),
-  notify: defineCliArea({
-    label: 'Notifications',
-    control: { key: 'cliNotifyEnabled', code: 'notify-disabled', detail: 'notify' },
-  }),
-}
-
-
 // ---- Fake panel types --------------------------------------------------------
 
 const fakeTerminalApi = defineCateApi(
@@ -76,7 +57,6 @@ const fakeTerminalApi = defineCateApi(
     read: { access: 'read', handler: 'session', args: { prefix: str } },
     add: { access: 'control', handler: 'session', args: { by: num } },
   },
-  { area: TEST_AREAS.terminal },
 )
 
 type CounterSnapshot = { count: number; dirty: boolean }
@@ -410,12 +390,12 @@ describe('session channel over rpc', () => {
     // Null once the channel ends at teardown.
     channelA.subscribe(() => { const state = channelA.getSnapshot(); if (state) revs.push(state.rev) })
     await tick()
-    expect(channelA.getSnapshot()).toEqual({ rev: 0, snapshot: { count: 0, dirty: false } })
+    expect(channelA.getSnapshot()).toEqual({ rev: 0, snapshot: { count: 0, dirty: false }, subject: 'terminal' })
 
     await expect(channelA.send({ kind: 'bump', by: 3 } satisfies CounterOp)).resolves.toBe(3)
     await tick()
     await tick()
-    expect(channelA.getSnapshot()).toEqual({ rev: 1, snapshot: { count: 3, dirty: false } })
+    expect(channelA.getSnapshot()).toEqual({ rev: 1, snapshot: { count: 3, dirty: false }, subject: 'terminal' })
     expect(revs).toEqual([0, 1])
 
     // Removing the panel fails later ops with gone.

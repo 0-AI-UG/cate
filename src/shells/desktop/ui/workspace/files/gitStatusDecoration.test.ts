@@ -36,27 +36,27 @@ describe('effectiveStatusChar', () => {
 
 describe('gitDecorationFor', () => {
   it('modified -> yellow M (staged, unstaged, or both)', () => {
-    const want = { letter: 'M', colorClass: 'text-yellow-400', title: 'Modified' }
+    const want = { letter: 'M', colorClass: 'text-git-modified', title: 'Modified' }
     expect(gitDecorationFor(' ', 'M')).toEqual(want)
     expect(gitDecorationFor('M', ' ')).toEqual(want)
     expect(gitDecorationFor('M', 'M')).toEqual(want)
   })
   it('added -> green A', () => {
-    expect(gitDecorationFor('A', ' ')).toEqual({ letter: 'A', colorClass: 'text-green-400', title: 'Added' })
+    expect(gitDecorationFor('A', ' ')).toEqual({ letter: 'A', colorClass: 'text-git-added', title: 'Added' })
   })
   it('deleted -> red D with strikethrough (staged or unstaged)', () => {
-    const want = { letter: 'D', colorClass: 'text-red-400', title: 'Deleted', strike: true }
+    const want = { letter: 'D', colorClass: 'text-git-deleted', title: 'Deleted', strike: true }
     expect(gitDecorationFor('D', ' ')).toEqual(want)
     expect(gitDecorationFor(' ', 'D')).toEqual(want)
   })
   it('renamed -> blue R', () => {
-    expect(gitDecorationFor('R', ' ')).toEqual({ letter: 'R', colorClass: 'text-blue-400', title: 'Renamed' })
+    expect(gitDecorationFor('R', ' ')).toEqual({ letter: 'R', colorClass: 'text-git-renamed', title: 'Renamed' })
   })
   it('untracked -> green U (VS Code style, not muted)', () => {
-    expect(gitDecorationFor('?', '?')).toEqual({ letter: 'U', colorClass: 'text-green-400', title: 'Untracked' })
+    expect(gitDecorationFor('?', '?')).toEqual({ letter: 'U', colorClass: 'text-git-added', title: 'Untracked' })
   })
   it('unmerged/conflict -> orange !', () => {
-    expect(gitDecorationFor('U', 'U')).toEqual({ letter: '!', colorClass: 'text-orange-400', title: 'Conflict' })
+    expect(gitDecorationFor('U', 'U')).toEqual({ letter: '!', colorClass: 'text-warning', title: 'Conflict' })
   })
   it('unmodified -> null', () => {
     expect(gitDecorationFor(' ', ' ')).toBeNull()
@@ -72,7 +72,7 @@ describe('buildGitTreeDecorations', () => {
       [{ path: 'src/a.ts', index: ' ', working_dir: 'M' }],
       root,
     )
-    expect(files.get('/repo/src/a.ts')).toMatchObject({ letter: 'M', colorClass: 'text-yellow-400' })
+    expect(files.get('/repo/src/a.ts')).toMatchObject({ letter: 'M', colorClass: 'text-git-modified' })
   })
 
   it('skips unmodified files', () => {
@@ -122,7 +122,7 @@ describe('buildGitTreeDecorations', () => {
       root,
     )
     expect(dirs.get('/repo/fresh')).toBe('untracked')
-    expect(files.get('/repo/fresh/new.ts')).toMatchObject({ letter: 'U', colorClass: 'text-green-400' })
+    expect(files.get('/repo/fresh/new.ts')).toMatchObject({ letter: 'U', colorClass: 'text-git-added' })
   })
 
   it('ignores paths that escape the repo root', () => {
@@ -146,8 +146,8 @@ describe('buildGitTreeDecorations', () => {
 
 describe('folderColorClass', () => {
   it('maps each kind to a Tailwind class', () => {
-    expect(folderColorClass('changed')).toBe('text-yellow-400')
-    expect(folderColorClass('untracked')).toBe('text-green-400')
+    expect(folderColorClass('changed')).toBe('text-git-modified')
+    expect(folderColorClass('untracked')).toBe('text-git-added')
   })
 })
 

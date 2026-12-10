@@ -4,8 +4,7 @@
 // into it goes with it.
 
 import { useEffect, useState } from 'react'
-import { KeyRound } from 'lucide-react'
-import { Modal, btn, inputCls } from '../../kernel/interaction'
+import { COMPACT_DIALOG_WIDTH, ListField, Modal } from '../../kernel/interaction'
 import { useDesktopPort, type MachinePrompt } from '../desktop'
 
 export function MachinePromptDialog(): JSX.Element | null {
@@ -35,26 +34,21 @@ function PromptDialog({ prompt: current, reply }: { prompt: MachinePrompt; reply
   return (
     <Modal
       onClose={() => reply(null)}
-      width={420}
-      icon={<KeyRound size={16} />}
+      width={COMPACT_DIALOG_WIDTH}
+      hints={[{ keys: ['Enter'], label: 'Continue' }]}
+      escapeLabel="Cancel"
       title={current.machine ? `Sign in to ${current.machine}` : 'Sign in'}
-      bodyClassName="px-5 py-4"
+      subtitle={<span className="block whitespace-pre-wrap break-words">{current.prompt.trim() || 'Password:'}</span>}
+      showClose={false}
+      bodyClassName="px-1.5 pb-1.5 pt-1"
     >
       <form
-        className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault()
           reply(answer)
         }}
       >
-        <label className="flex flex-col gap-1.5 text-[13px] text-secondary">
-          <span className="whitespace-pre-wrap break-words">{current.prompt.trim() || 'Password:'}</span>
-          <input autoFocus type="password" aria-label="Answer" value={answer} onChange={(e) => setAnswer(e.target.value)} className={inputCls} />
-        </label>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={() => reply(null)} className={btn.ghost}>Cancel</button>
-          <button type="submit" className={btn.primary}>Continue</button>
-        </div>
+        <ListField autoFocus type="password" aria-label="Answer" value={answer} onChange={(e) => setAnswer(e.target.value)} />
       </form>
     </Modal>
   )

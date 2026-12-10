@@ -7,9 +7,8 @@
 //      the swap fail); the manual download or a move is offered instead.
 // The quit path must not hard-exit while an update is staged (`pendingInstall`).
 
-import type { MessageBoxOptions } from 'electron'
 import { createLogger } from '@kernel/log/contract'
-import type { UpdateStatus } from '../../contract'
+import type { MessageBoxRequest, UpdateStatus } from '../../contract'
 import { decideInstallState, type UpdateRecord } from './updateState'
 
 const log = createLogger('updater')
@@ -38,7 +37,8 @@ export interface AutoUpdaterDeps {
   state: { get(): UpdateRecord; set(record: UpdateRecord): void }
   track(name: string, props?: Record<string, unknown>): void
   broadcast(status: UpdateStatus): void
-  showMessageBox(options: MessageBoxOptions): Promise<{ response: number }>
+  /** Asks in a main window: the chosen button, or null with none open. */
+  showMessage(request: MessageBoxRequest): Promise<number | null>
   openExternal(url: string): void
   /** False on macOS outside /Applications. */
   canSelfUpdate(): boolean
@@ -115,14 +115,14 @@ export function createAutoUpdater(deps: AutoUpdaterDeps): AutoUpdater {
         : 'Cate could not finish installing the update automatically. Download and install the update to get the newest version.'
     let response = buttons.length - 1
     try {
-      ;({ response } = await deps.showMessageBox({
+      response = (await deps.showMessage({
         type: 'info',
         buttons,
         defaultId: 0,
         cancelId: buttons.length - 1,
         message: reason === 'unsupported' ? 'Update Cate manually' : version ? `Update available (v${version})` : 'Update available',
         detail,
-      }))
+      })) ?? response
     } catch (error) {
       log.warn('manual reinstall dialog failed: %O', error)
       return

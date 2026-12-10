@@ -134,7 +134,7 @@ describe('BrowserView', () => {
 
   it('sends tab ops from the tab strip', () => {
     render(snapshotOf([tab(), tab({ id: 't2', url: 'https://b.test/', title: 'B' })]))
-    const second = host.querySelector<HTMLElement>('[title^="B ·"]')
+    const second = host.querySelector<HTMLElement>('[title="B"]')
     act(() => second?.click())
     expect(send).toHaveBeenCalledWith({ kind: 'selectTab', tabId: 't2' })
   })
@@ -148,7 +148,7 @@ describe('BrowserView', () => {
     expect(shown()).toBe('https://a.test/')
     render(snapshotOf(tabs, { activeTabId: 't3', activeSource: null }))
     expect(shown()).toBe('https://c.test/')
-    act(() => host.querySelector<HTMLElement>('[title^="B ·"]')?.click())
+    act(() => host.querySelector<HTMLElement>('[title="B"]')?.click())
     expect(shown()).toBe('https://b.test/')
     expect(send).toHaveBeenCalledWith({ kind: 'selectTab', tabId: 't2' })
   })
@@ -159,7 +159,7 @@ describe('BrowserView', () => {
     render(snapshotOf(tabs))
     render(snapshotOf(tabs, { activeTabId: 't2', activeSource: 'someone-else' }))
     expect(slots()).toEqual(['https://a.test/'])
-    act(() => host.querySelector<HTMLElement>('[title^="B ·"]')?.click())
+    act(() => host.querySelector<HTMLElement>('[title="B"]')?.click())
     expect(slots()).toEqual(['https://a.test/', 'https://b.test/'])
     expect(host.querySelector('webview')?.getAttribute('style')).not.toContain('display')
   })

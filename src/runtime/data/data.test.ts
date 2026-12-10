@@ -12,10 +12,9 @@ import {
   ensureDataDir,
   ensureRuntimeKeyPair,
   openSecretsFile,
-  readRuntimeInfo,
   writeRuntimeInfo,
 } from './runtime'
-import { ensureLocalEndpointFor, localEndpoint, localEndpointFor, runtimeIdFor, shortSocketDir, workspaceDataDir } from './node'
+import { ensureLocalEndpointFor, readRuntimeInfo, localEndpoint, localEndpointFor, runtimeIdFor, shortSocketDir, workspaceDataDir } from './node'
 
 let tmp: string
 const servers: net.Server[] = []

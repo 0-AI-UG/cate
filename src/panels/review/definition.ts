@@ -1,6 +1,7 @@
 // The review panel type: recorded agent edits. Pure.
 
 import { channel } from '@kernel/rpc/contract'
+import { storedShortcut } from '@kernel/interaction/contract'
 import { definePanel } from '@panels/framework/contract'
 import type { JsonObject } from '@workspace/document/contract'
 import {
@@ -19,15 +20,16 @@ function fields(repoPath: string, request: ReviewOpenRequest | undefined): JsonO
 
 export default definePanel({
   type: 'review',
-  label: 'Agent Review',
+  label: 'Review',
   icon: 'git-compare',
   defaultSize: { width: 640, height: 500 },
   minimumSize: { width: 320, height: 220 },
   dropSize: { width: 540, height: 420 },
   canLiveOnCanvas: true,
+  switchesWorktree: true,
   navigable: true,
-  creation: { order: 8, toolbar: true, inWorktree: true },
-  defaultTitle: 'Agent Review',
+  creation: { order: 8, key: storedShortcut('d', { command: true, shift: true }), toolbar: true, inWorktree: true },
+  defaultTitle: 'Review',
   channel: channel<ReviewSnapshot, Partial<ReviewSnapshot>, ReviewOp>(),
   fields: (options: ReviewCreateOptions) => fields(options.repoPath ?? '', options.request),
   create: (options: ReviewCreateOptions, kit) => {
@@ -46,15 +48,7 @@ export default definePanel({
   commands: [
     { id: 'review.refresh', title: 'Refresh Review', op: { kind: 'refresh' } },
   ],
-  chrome: { worktreeChip: true },
   relation: {
-    produces: 'changes',
-    targetOptions: {
-      execution: [['verify', 'Review in'], ['use', 'Use changes in'], ['context', 'Reference']],
-      changes: [['verify', 'Review in'], ['context', 'Reference'], ['use', 'Use changes in']],
-      findings: [['verify', 'Review in'], ['context', 'Reference'], ['use', 'Use changes in']],
-      notes: [['context', 'Compare with'], ['verify', 'Review in'], ['use', 'Use changes in']],
-    },
-    instruction: () => 'Review the recorded agent edits. Report findings in your response; do not edit files unless asked.',
+    referenceDetail: (record) => reviewRepoPath(record.fields) || undefined,
   },
 })

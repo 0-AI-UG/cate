@@ -96,7 +96,7 @@ export function SkillsSettings({ workspaceId }: { workspaceId: string }) {
                 <Tooltip label={confirmRemoveId === s.id ? 'Confirm removal' : 'Remove'}>
                   <button
                     onClick={() => void remove(s.id)}
-                    className="shrink-0 p-0.5 rounded-lg text-muted opacity-0 group-hover:opacity-100 hover:text-red-400 transition-opacity"
+                    className="shrink-0 p-0.5 rounded-lg text-muted opacity-0 group-hover:opacity-100 hover:text-danger transition-opacity"
                     aria-label={confirmRemoveId === s.id ? 'Confirm removal' : 'Remove'}
                   >
                     <Trash size={12} />

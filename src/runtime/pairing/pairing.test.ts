@@ -19,6 +19,7 @@ import {
   clientProof,
   decodePairingUri,
   encodePairingUri,
+  isPairingLink,
   encodeOpening,
   encodePairAnswer,
   formatPairingCode,
@@ -109,13 +110,19 @@ describe('pairing payload and code', () => {
       addresses: ['192.168.1.4:4100', '[fe80::1]:4100'],
     }
     const uri = encodePairingUri(payload)
-    expect(uri.startsWith(`cate://pair?r=${RUNTIME_ID}&k=`)).toBe(true)
+    expect(uri.startsWith(`https://connect.cate.cero-ai.com/pair#r=${RUNTIME_ID}&k=`)).toBe(true)
+    expect(isPairingLink(uri)).toBe(true)
     expect(decodePairingUri(uri)).toEqual(payload)
+    // The web page hands the same parameters to the app scheme.
+    const appLink = uri.replace('https://connect.cate.cero-ai.com/pair#', 'cate://pair?')
+    expect(isPairingLink(appLink)).toBe(true)
+    expect(decodePairingUri(appLink)).toEqual(payload)
     expect(decodePairingUri(encodePairingUri({ ...payload, addresses: [] })).addresses).toEqual([])
   })
 
   it('rejects malformed payloads', () => {
     expect(() => decodePairingUri('https://x')).toThrow(PairingFormatError)
+    expect(isPairingLink('https://connect.cate.cero-ai.com/other#r=x')).toBe(false)
     expect(() => decodePairingUri('cate://pair?r=short&k=x&s=y&m=sameNetwork')).toThrow(PairingFormatError)
     const uri = encodePairingUri({ runtimeId: RUNTIME_ID, fingerprint: fingerprint(RUNTIME_KEYS.publicKey), secretId: 'ab2c', secret, mode: 'sameNetwork', addresses: [] })
     expect(() => decodePairingUri(uri.replace('&i=ab2c', ''))).toThrow(PairingFormatError)

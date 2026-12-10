@@ -22,7 +22,6 @@ function build(changes: DocChange[]): WorkspaceDocument {
 
 const sources = (over: Partial<CommandSources> = {}): CommandSources => ({
   actions: [],
-  shortcuts: {},
   runAction: vi.fn(),
   inWorktree: [],
   worktrees: [],
@@ -37,22 +36,21 @@ describe('commandItems', () => {
   it('lists the available actions with their key and runs them', () => {
     const src = sources({
       actions: [terminalAction, settingsAction],
-      shortcuts: { 'panel.new.terminal': storedShortcut('t', { command: true }), openSettings: storedShortcut('') },
     })
     const items = commandItems(src, '')
-    expect(items.map((i) => [i.title, i.shortcut, i.icon])).toEqual([['New Terminal', '⌘T', 'terminal'], ['Settings…', undefined, null]])
+    expect(items.map((i) => [i.title, i.action, i.icon])).toEqual([['New Terminal', 'panel.new.terminal', 'terminal'], ['Settings…', 'openSettings', null]])
     items[0].run()
     expect(src.runAction).toHaveBeenCalledWith('panel.new.terminal')
   })
 
-  it('leaves out actions kept from the palette, and shows a key the panel handles itself', () => {
+  it('leaves out actions kept from the palette', () => {
     const items = commandItems(sources({
       actions: [
         { id: 'navigateUp', spec: { title: 'Navigate Up', palette: false } },
-        { id: 'panel.browser.reload', spec: { title: 'Browser: Reload', keyHint: '⌘R' } },
+        { id: 'panel.browser.reload', spec: { title: 'Browser: Reload', keyHint: storedShortcut('r', { command: true }) } },
       ],
     }), '')
-    expect(items.map((i) => [i.id, i.shortcut])).toEqual([['panel.browser.reload', '⌘R']])
+    expect(items.map((i) => i.id)).toEqual(['panel.browser.reload'])
   })
 
   it('filters by title', () => {

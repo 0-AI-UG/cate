@@ -3,8 +3,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import type { WorkspaceEntry, WorkspaceList, WorkspaceListSnapshot } from '@client/workspaces'
 import { installClientApp, type ClientApp } from '../app'
+import { registerOverlay } from '../overlays'
 import { INITIAL_UI_STATE, useUIStore } from '../state/uiStore'
 import { Sidebar } from './Sidebar'
+import { createMemoryDeviceStore } from '@kernel/state/contract'
+import { createUiStateStore, installUiState, setUiState } from '../../kernel/state'
 import { noRuntimeUpdates } from '@client/connections/testing'
 
 let host: HTMLDivElement
@@ -45,7 +48,10 @@ let list: ReturnType<typeof fakeList>
 const rowOf = (name: string) =>
   [...host.querySelectorAll('[role="treeitem"]')].find((el) => el.textContent?.includes(name)) as HTMLElement
 
-beforeEach(() => {
+beforeEach(async () => {
+  const ui = createUiStateStore(createMemoryDeviceStore())
+  await ui.load()
+  installUiState(ui)
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -53,7 +59,7 @@ beforeEach(() => {
   installClientApp({
     runtimeUpdates: noRuntimeUpdates,
     workspaces: list as unknown as WorkspaceList,
-    connections: { get: () => undefined } as unknown as ClientApp['connections'],
+    connections: { get: () => undefined, getSnapshot: () => [], subscribe: () => () => {} } as unknown as ClientApp['connections'],
     version: '2.1.0',
   })
   useUIStore.setState(INITIAL_UI_STATE)
@@ -63,6 +69,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   installClientApp(null)
+  installUiState(null)
 })
 
 describe('Sidebar', () => {
@@ -72,13 +79,13 @@ describe('Sidebar', () => {
     installClientApp({
       runtimeUpdates: noRuntimeUpdates,
       workspaces: empty as unknown as WorkspaceList,
-      connections: { get: () => undefined } as unknown as ClientApp['connections'],
+      connections: { get: () => undefined, getSnapshot: () => [], subscribe: () => () => {} } as unknown as ClientApp['connections'],
       version: '2.1.0',
     })
     act(() => root.render(<Sidebar />))
     expect(host.querySelectorAll('[data-machine], [role="treeitem"]')).toHaveLength(0)
     expect(host.textContent).toContain('No workspaces yet')
-    expect(host.querySelector('[aria-label="Open Workspace…"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Open Workspace…"]')).not.toBeNull()
   })
 
   it('lists local and paired workspaces together with remote location context', () => {
@@ -88,6 +95,33 @@ describe('Sidebar', () => {
     expect(host.querySelectorAll('[data-machine]')).toHaveLength(0)
     expect(rowOf('Shared').textContent).toContain('Remote computer')
     expect(host.querySelector('[aria-label="Open Workspace…"]')).not.toBeNull()
+  })
+
+  it('leaves connection startup to the client when the sidebar mounts', async () => {
+    await act(async () => { root.render(<Sidebar />) })
+    expect(list.open).not.toHaveBeenCalled()
+    expect(useUIStore.getState().selectedWorkspaceId).toBeNull()
+  })
+
+  it('shows threads above the workspace list in one list', () => {
+    act(() => root.render(<Sidebar />))
+    expect(host.querySelector('[aria-label="Search"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Threads"] [aria-label="Workspaces"]')).not.toBeNull()
+  })
+
+  it('filters the workspace list by workspace name', () => {
+    act(() => root.render(<Sidebar />))
+    const input = host.querySelector('[aria-label="Search"]') as HTMLInputElement
+    const type = (text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    type('SIT')
+    expect([...host.querySelectorAll('[role="treeitem"]')].map((el) => el.textContent)).toEqual([expect.stringContaining('site')])
+    expect(rowOf('site').closest('[draggable]')!.getAttribute('draggable')).toBe('false')
+    type('')
+    expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(3)
+    expect(rowOf('site').closest('[draggable]')!.getAttribute('draggable')).toBe('true')
   })
 
   it('reorders a paired workspace across local workspaces', () => {
@@ -122,7 +156,7 @@ describe('Sidebar', () => {
       rowOf('cate').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
       rowOf('site').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
     })
-    expect(rowOf('cate').className).toContain('ring-1')
+    expect(rowOf('cate').closest('[data-workspace-id]')!.className).toContain('--surface-2')
     const container = host.querySelector('[data-sidebar-keynav]') as HTMLElement
     await act(async () => { container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })) })
     expect(list.close).toHaveBeenCalledWith('local:/p/cate')
@@ -151,8 +185,34 @@ describe('Sidebar', () => {
     expect((host.querySelector('[data-app-sidebar]') as HTMLElement).style.width).toBe('0px')
   })
 
+  it('has no Share or iPhone button in the header (Share lives on the workspace row)', () => {
+    act(() => root.render(<Sidebar />))
+    act(() => useUIStore.getState().setSelectedWorkspace('local:/p/cate'))
+    expect(host.querySelector('[aria-label="Share this workspace"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Open on iPhone"]')).toBeNull()
+  })
+
   it('shows buttons only for registered overlay views', () => {
     act(() => root.render(<Sidebar />))
     expect(host.querySelector('[aria-label="Skills"]')).toBeNull()
+  })
+
+  it('opens Skills from the first sidebar footer button', () => {
+    const unregister = registerOverlay('skills', () => null)
+    const unregisterRepository = registerOverlay('pullRequests', () => null)
+    const unregisterUsage = registerOverlay('usage', () => null)
+    try {
+      act(() => root.render(<Sidebar />))
+      const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Skills"], [aria-label="Repository"], [aria-label="Usage"], [aria-label="Settings"]')
+      expect([...buttons].map((button) => button.ariaLabel)).toEqual(['Skills', 'Repository', 'Usage', 'Settings'])
+      act(() => buttons[0].click())
+      expect(useUIStore.getState().overlay).toEqual({ view: 'skills' })
+    } finally {
+      act(() => {
+        unregisterUsage()
+        unregisterRepository()
+        unregister()
+      })
+    }
   })
 })

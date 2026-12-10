@@ -61,26 +61,26 @@ for (const style of ['lines', 'dots'] as const) {
   })
 }
 
-test('panning reuses grid and wallpaper pixels instead of painting the viewport again', async () => {
+test('panning reuses grid pixels instead of painting the viewport again', async () => {
   const home = makeHome(), userDataDir = path.join(home, 'ud')
   mkdirSync(userDataDir)
-  writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ canvasGridStyle: 'dots', canvasBackgroundImagePath: 'builtin:snowy-pass', canvasBackgroundImageOpacity: 1 }))
+  writeFileSync(path.join(userDataDir, 'settings.json'), JSON.stringify({ canvasGridStyle: 'dots' }))
   const { electronApp: app, mainWindow: page } = await launchApp({ home, userDataDir })
   try {
-    await expect(page.locator('[data-canvas-background-image]')).toBeVisible()
+    await expect(page.locator('[data-canvas-grid]')).toBeVisible()
     const cdp = await page.context().newCDPSession(page)
     let layers: { layerId: string; backendNodeId?: number }[] = []
     cdp.on('LayerTree.layerTreeDidChange', event => { layers = event.layers ?? [] })
     await cdp.send('LayerTree.enable')
     const { root } = await cdp.send('DOM.getDocument')
     const backgrounds: number[] = []
-    for (const selector of ['[data-canvas-grid]', '[data-canvas-background-image]']) {
+    for (const selector of ['[data-canvas-grid]']) {
       const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
       const { node } = await cdp.send('DOM.describeNode', { nodeId })
       backgrounds.push(node.backendNodeId)
     }
     const backgroundLayers = () => layers.filter(layer => backgrounds.includes(layer.backendNodeId!)).map(layer => layer.layerId).sort()
-    await expect.poll(() => backgroundLayers().length).toBe(2)
+    await expect.poll(() => backgroundLayers().length).toBe(1)
     const cachedLayers = backgroundLayers()
     await page.screenshot() // Finish the initial image decode and raster.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))

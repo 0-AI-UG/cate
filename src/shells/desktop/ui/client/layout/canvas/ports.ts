@@ -5,8 +5,8 @@
 import type { Point } from '@workspace/canvas/contract'
 import type { AnyPanelDefinition, PanelCreateOptions } from '@panels/framework/contract'
 import type { NodeId, PanelId } from '@workspace/document/contract'
-import { closePanels, createPanel, creatableDefinitions, panelDefinitions } from '@client/host'
-import { beginDrag, useDragStore } from '../drag'
+import { canMoveIntoDock, closePanels, createPanel, creatableDefinitions, moveIntoDock, panelDefinitions } from '@client/host'
+import { beginDrag, selectGhostedNodes, useDragStore } from '../drag'
 
 // --- Panels ---------------------------------------------------------------------
 
@@ -24,6 +24,9 @@ export interface CanvasHost {
   /** Closes panels after the usual confirmations (dirty editors, running
    *  terminals). Resolves true when they were closed. */
   closePanels(workspaceId: string, panelIds: readonly PanelId[]): Promise<boolean>
+  /** The one Move into Dock rule and move (client/host). */
+  canMoveIntoDock(workspaceId: string, panelId: PanelId): boolean
+  moveIntoDock(workspaceId: string, panelId: PanelId): boolean
 }
 
 const CLIENT_HOST: CanvasHost = {
@@ -31,6 +34,8 @@ const CLIENT_HOST: CanvasHost = {
   creatable: (where) => creatableDefinitions(where),
   createPanel: (workspaceId, type, options) => createPanel(workspaceId, type, options),
   closePanels: (workspaceId, panelIds) => closePanels(workspaceId, panelIds),
+  canMoveIntoDock: (workspaceId, panelId) => canMoveIntoDock(workspaceId, panelId),
+  moveIntoDock: (workspaceId, panelId) => moveIntoDock(workspaceId, panelId),
 }
 
 export function canvasHost(): CanvasHost {
@@ -76,11 +81,11 @@ export interface CanvasTabDragSource {
 
 export interface CanvasDragState {
   dragging: boolean
-  /** The node whose whole-node drag is showing a ghost in its place. */
-  sourceNodeId: NodeId | null
-  /** The ghost's canvas-space origin on the source canvas, null while the
-   *  cursor is outside the window. The territory follows it. */
-  ghostOrigin?: Point | null
+  /** Every node a drag ghost stands in for (the dragged node, the rest of
+   *  its group, a detach still settling), each with the canvas-space origin
+   *  its ghost previews on this canvas, or null while the ghost is elsewhere.
+   *  These nodes hide; their connections follow the ghost. */
+  ghosted: Readonly<Record<NodeId, Point | null>>
 }
 
 /** The drag layer as the canvas sees it. The default is ui/client/layout/drag;
@@ -95,21 +100,26 @@ export interface CanvasDragPort {
   wasDragged(): boolean
 }
 
-// The drag layer (ui/client/layout/drag) behind the port.
-let lastDragState: CanvasDragState = { dragging: false, sourceNodeId: null, ghostOrigin: null }
+// The drag layer (ui/client/layout/drag) behind the port. One stable object
+// per distinct state so selectors compare equal between cursor moves.
+let lastDragState: CanvasDragState = { dragging: false, ghosted: {} }
 function readDragState(): CanvasDragState {
   const s = useDragStore.getState()
-  const origin = s.source?.origin
-  const sourceNodeId = s.isDragging && origin?.kind === 'canvas-node' ? origin.nodeId : null
-  const target = s.target
-  const ghostOrigin = sourceNodeId && target?.kind === 'canvas-reposition' ? target.origin : null
+  const ghosted = selectGhostedNodes(s)
   const last = lastDragState
-  if (last.dragging === s.isDragging && last.sourceNodeId === sourceNodeId
-    && (last.ghostOrigin === ghostOrigin || (last.ghostOrigin && ghostOrigin && last.ghostOrigin.x === ghostOrigin.x && last.ghostOrigin.y === ghostOrigin.y))) {
-    return last
-  }
-  lastDragState = { dragging: s.isDragging, sourceNodeId, ghostOrigin }
+  if (last.dragging === s.isDragging && sameGhosted(last.ghosted, ghosted)) return last
+  lastDragState = { dragging: s.isDragging, ghosted }
   return lastDragState
+}
+
+function sameGhosted(a: CanvasDragState['ghosted'], b: CanvasDragState['ghosted']): boolean {
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((id) => {
+    if (!(id in b)) return false
+    const p = a[id], q = b[id]
+    return p === q || (!!p && !!q && p.x === q.x && p.y === q.y)
+  })
 }
 
 // Whether the press that began last turned into a drag: set when the drag

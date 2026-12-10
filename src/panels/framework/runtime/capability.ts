@@ -22,8 +22,11 @@ export function sessionCapabilityImpl(deps: {
       return host.op(panelId, op, opContext(ctx))
     },
     subscribe: ({ panelId }, sink, ctx) => {
+      // A replaced panel keeps its id: its snapshots name the session's type,
+      // so a client never shows one type's snapshot in another type's view.
+      const subject = host.session(panelId)?.record.type
       const detach = host.subscribe(panelId, {
-        snapshot: (rev, snapshot) => sink.emit({ kind: 'snapshot', rev, snapshot }),
+        snapshot: (rev, snapshot) => sink.emit({ kind: 'snapshot', rev, snapshot, subject }),
         change: (rev, change) => sink.emit({ kind: 'change', rev, change }),
         gone: () => sink.fail(new RpcError('gone', `panel ${panelId} is gone`)),
       })

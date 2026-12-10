@@ -2,7 +2,7 @@
 // cursor while a panel is dragged outside every app window.
 
 import { BrowserWindow } from 'electron'
-import type { DragPayload } from '../contract'
+import type { DragGhostTheme, DragPayload } from '../contract'
 import type { DragGhost } from './crossWindowDrag'
 
 const MIN = { width: 200, height: 80 }
@@ -17,19 +17,41 @@ export function clampGhostSize(width: number | undefined, height: number | undef
   }
 }
 
+/** Neutral colours for a payload without a theme. */
+const FALLBACK_THEME: DragGhostTheme = {
+  outline: 'rgba(160,170,190,0.7)', fill: 'rgba(160,170,190,0.12)', label: 'rgb(160,170,190)', chrome: 'rgb(27,27,27)', text: 'rgb(236,236,236)',
+}
+
+/** A colour from the renderer goes into a stylesheet: only plain colour
+ *  syntax (hex, rgb(), color-mix() and the like) passes. */
+const safeColor = (value: unknown, fallback: string) =>
+  typeof value === 'string' && /^[#a-z0-9(),.%\s-]{1,120}$/i.test(value) ? value : fallback
+
+function themeOf(payload: DragPayload): DragGhostTheme {
+  const theme = payload.theme
+  return {
+    outline: safeColor(theme?.outline, FALLBACK_THEME.outline),
+    fill: safeColor(theme?.fill, FALLBACK_THEME.fill),
+    label: safeColor(theme?.label, FALLBACK_THEME.label),
+    chrome: safeColor(theme?.chrome, FALLBACK_THEME.chrome),
+    text: safeColor(theme?.text, FALLBACK_THEME.text),
+  }
+}
+
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
 export function ghostHtml(payload: DragPayload): string {
   // Only an inline <svg> is embedded.
   const icon = typeof payload.iconSvg === 'string' && /^<svg[\s>]/.test(payload.iconSvg) ? payload.iconSvg : ''
   const title = escapeHtml(String(payload.title ?? '').slice(0, 40))
+  const theme = themeOf(payload)
   return `<!DOCTYPE html><html><head><style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{background:transparent;overflow:hidden;font:11px -apple-system,sans-serif}
-.ghost{width:100vw;height:100vh;display:flex;flex-direction:column;border:1.5px solid rgba(74,158,255,0.7);background:rgba(74,158,255,0.08);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.5);overflow:hidden}
-.tbar{height:24px;flex:0 0 24px;display:flex;align-items:center;gap:6px;padding:0 10px;background:rgba(42,42,58,0.95);border-bottom:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.85);font-weight:500;white-space:nowrap;overflow:hidden}
+.ghost{width:100vw;height:100vh;display:flex;flex-direction:column;border:1.5px solid ${theme.outline};background:${theme.fill};border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.5);overflow:hidden}
+.tbar{height:24px;flex:0 0 24px;display:flex;align-items:center;gap:6px;padding:0 10px;background:${theme.chrome};border-bottom:1px solid rgba(255,255,255,0.08);color:${theme.text};font-weight:500;white-space:nowrap;overflow:hidden}
 .tbar svg{flex-shrink:0}.tbar .t{overflow:hidden;text-overflow:ellipsis}
-.body{flex:1;display:flex;align-items:center;justify-content:center;color:rgba(74,158,255,0.85);font-weight:500}
+.body{flex:1;display:flex;align-items:center;justify-content:center;color:${theme.label};font-weight:500}
 </style></head><body><div class="ghost"><div class="tbar">${icon}<span class="t">${title}</span></div><div class="body">Drop to place here</div></div></body></html>`
 }
 

@@ -28,7 +28,7 @@ export interface CanvasE2EHooks {
   moveNode(nodeId: string, origin: Point): void
   seedWorktrees(specs: { color: string; label?: string }[], rootPath?: string): { id: string; path: string; color: string }[]
   tagNodeWorktree(nodeId: string, worktreeId: string): boolean
-  worktreeDebug(): { liveWorktrees: number; metaWorktrees: number; taggedNodes: number; distinctGroups: number; glActive: boolean }
+  worktreeDebug(): { liveWorktrees: number; metaWorktrees: number; taggedNodes: number; distinctGroups: number }
 }
 
 export interface ClientE2E {
@@ -188,8 +188,8 @@ export function createClientE2E(options: { canvas?: CanvasE2EHooks; extensions?:
     },
     async writeTerminal(panelId, data, workspaceId) {
       const id = await ptyOf(panelId, workspaceId)
-      // As a view types: through an attach of its own, as a hidden viewer.
-      const attach = connectionOf(workspaceId).runtime.process.attach({ id, visible: false })
+      // As a view types: through an attach of its own.
+      const attach = connectionOf(workspaceId).runtime.process.attach({ id })
       await new Promise<void>((resolve) => {
         const off = attach.onEvent((event) => {
           if (event.kind !== 'screen') return

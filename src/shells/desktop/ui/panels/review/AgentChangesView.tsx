@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
-import { Crosshair, Ellipsis, GitCompareArrows, Search, X } from 'lucide-react'
-import { LoadingState, Tooltip } from '../../kernel/interaction'
+import { Crosshair, GitCompareArrows, Search, X } from 'lucide-react'
+import { LoadingState, MenuButton, MoreIcon, Tooltip } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { useDocument } from '../../client/document'
 import type { AgentId } from '@services/agents/contract'
 import type { PanelRecord } from '@workspace/document/contract'
 import type { ReviewSnapshot } from '@panels/review/contract'
-import { pickPanelPlace, revealPanel } from '@client/host'
+import { agentHostType, hostsAgent, pickPanelPlace, revealPanel } from '@client/host'
 import { PanelTitle, usePanelTitles } from '../../client/host'
 import { pickReviewTerminal } from './parts/pickTerminal'
 import { ReviewToolbar } from './ReviewToolbar'
@@ -17,7 +17,7 @@ import { sourcePanelId, terminalTitle, useAgentPicker, useReviewView, type Revie
 
 const sameRecords = (a: PanelRecord[], b: PanelRecord[]) => a.length === b.length && a.every((item, index) => item === b[index])
 const countLabel = (count: number, one: string, many: string) => `${count.toLocaleString()} ${count === 1 ? one : many}`
-const scopeIconClass = 'flex h-full w-6 shrink-0 items-center justify-center border-subtle text-muted hover:bg-hover hover:text-primary disabled:opacity-40 disabled:hover:bg-transparent'
+const scopeChipClass = 'flex h-[var(--ctl-h)] min-w-0 max-w-full items-center rounded-[var(--node-tab-radius,6px)] border border-subtle bg-surface-2 text-xs text-secondary'
 
 function RecordedReviewButton({ workspaceId, panelId, send, disabled, busy }: {
   workspaceId: string
@@ -61,7 +61,6 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
   const loading = recorded.loading || refreshing || pending
   const error = sessionError ?? recorded.error
   const root = useRef<HTMLDivElement>(null)
-  const [moreOpen, setMoreOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const setPanelScope = async (panelId: string | null) => {
     setPending(true)
@@ -70,7 +69,8 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
     finally { setPending(false) }
   }
   const selectPanel = async () => {
-    const place = await pickPanelPlace({ workspaceId, panelType: 'terminal', availability: 'existing', sourcePanelId: panelId })
+    const panelType = agentHostType()
+    const place = panelType ? await pickPanelPlace({ workspaceId, panelType, availability: 'existing', sourcePanelId: panelId }) : null
     if (place?.kind === 'existing') await setPanelScope(place.panelId)
   }
   const view = useReviewView(workspaceId, panelId, snapshot)
@@ -78,7 +78,7 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
   const query = fileFilter.trim().toLowerCase()
   const terminals = useMemo(() => {
     const entries = new Map<string, ReviewTerminal>(recorded.panels.map(({ id, title }, index) => [id, { title, index }]))
-    for (const panel of panels) if (panel.type === 'terminal') {
+    for (const panel of panels) if (hostsAgent(panel.type)) {
       entries.set(panel.id, { title: titles.label(panel), index: entries.get(panel.id)?.index ?? Infinity, panel })
     }
     return entries
@@ -92,8 +92,8 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
   const panelScope = !scope.sessionId && !scope.turnId ? scope.panelId : undefined
   const scopedPanel = scope.panelId ? terminals.get(scope.panelId)?.panel : undefined
   const scopeTitle = panelScope && scopeLabel
-    ? <PanelTitle {...(scopedPanel ? titles.props(scopedPanel) : { record: { type: 'terminal', title: scopeLabel } })} iconSize={13} />
-    : <span className="truncate">{scopeLabel ?? 'All terminals'}</span>
+    ? <PanelTitle {...(scopedPanel ? titles.props(scopedPanel) : { record: { type: agentHostType() ?? '', title: scopeLabel } })} iconSize={13} />
+    : <span className="truncate">{scopeLabel}</span>
   const summary = useMemo(() => {
     const paths = new Set<string>()
     const sources = new Set<string>()
@@ -109,58 +109,63 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
     view.setFileFilter('')
     setSearchOpen(false)
   }
-  const showOptions = async () => {
-    if (moreOpen) return
-    setMoreOpen(true)
-    try {
-      const choice = await clientUi().showContextMenu([
-        { id: 'split', label: 'Side-by-side diff', type: 'checkbox', checked: display.split },
-        { id: 'wordDiff', label: 'Word differences', type: 'checkbox', checked: display.wordDiff },
-        { id: 'wrap', label: 'Wrap lines', type: 'checkbox', checked: display.wrap },
-        { type: 'separator' },
-        { id: 'collapse', label: 'Collapse all files', enabled: expanded.size > 0 },
-      ])
-      if (choice === 'collapse') view.collapseAll()
-      else if (choice === 'split' || choice === 'wordDiff' || choice === 'wrap') updateDisplay({ [choice]: !display[choice] })
-    } finally { setMoreOpen(false) }
+  const pickOption = (choice: string) => {
+    if (choice === 'collapse') view.collapseAll()
+    else if (choice === 'split' || choice === 'wordDiff' || choice === 'wrap') updateDisplay({ [choice]: !display[choice] })
   }
   return <div className="flex w-full min-w-0 h-full min-h-0 flex-col overflow-hidden bg-surface-0 text-primary">
-    <ReviewToolbar review={review} busy={loading} send={send}
-      scope={<div className="flex h-7 min-w-0 max-w-full items-center rounded-lg border border-subtle bg-surface-2 text-xs text-secondary">
-        <Tooltip label="Select source panel on canvas">
-          <button type="button" aria-label="Select source panel on canvas" disabled={loading || !panels.some((panel) => panel.type === 'terminal')}
-            onClick={() => void selectPanel()} className={`${scopeIconClass} rounded-l-lg border-r`}>
-            <Crosshair size={13} aria-hidden="true" />
-          </button>
-        </Tooltip>
+    <ReviewToolbar busy={loading}
+      scope={scopeLabel ? <div className={`${scopeChipClass} pl-1.5 pr-0.5`}>
         {scopedPanel ? <Tooltip label={`Go to ${titles.label(scopedPanel)}`}>
           <button type="button" data-review-scope-label aria-label={`Go to ${titles.label(scopedPanel)}`}
             onClick={() => void revealPanel(workspaceId, scopedPanel.id)}
-            className="flex h-full min-w-0 items-center rounded px-1.5 text-left hover:bg-hover hover:text-primary">{scopeTitle}</button>
-        </Tooltip> : <span data-review-scope-label title={scopeLabel ?? 'All terminals'} className="flex min-w-0 items-center px-1.5">{scopeTitle}</span>}
-        {scopeLabel && <Tooltip label="Show all recorded edits">
+            className="flex h-5 min-w-0 items-center rounded px-0.5 text-left hover:text-primary">{scopeTitle}</button>
+        </Tooltip> : <span data-review-scope-label title={scopeLabel} className="flex min-w-0 items-center px-0.5">{scopeTitle}</span>}
+        <Tooltip label="Show all recorded edits">
           <button type="button" aria-label={`Clear review scope: ${scopeLabel}`} disabled={pending}
-            onClick={() => void setPanelScope(null)} className={`${scopeIconClass} rounded-r-lg border-l`}>
-            <X size={13} aria-hidden="true" />
+            onClick={() => void setPanelScope(null)}
+            className="flex size-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary disabled:opacity-40">
+            <X size={12} aria-hidden="true" />
           </button>
-        </Tooltip>}
-      </div>}
+        </Tooltip>
+      </div> : <Tooltip label="Select source panel on canvas">
+        <button type="button" aria-label="Select source panel on canvas" disabled={loading || !panels.some((panel) => hostsAgent(panel.type))}
+          onClick={() => void selectPanel()}
+          className={`${scopeChipClass} gap-1.5 px-2 hover:bg-hover hover:text-primary disabled:opacity-40 disabled:hover:bg-surface-2`}>
+          <Crosshair size={13} aria-hidden="true" className="shrink-0 text-muted" />
+          <span data-review-scope-label className="truncate">All terminals</span>
+        </button>
+      </Tooltip>}
       center={searching
         ? <ReviewSearch value={fileFilter} autoFocus={searchOpen} onChange={view.setFileFilter} onClose={closeSearch} />
-        : !loading && <div className="min-w-0 truncate text-center text-xs tabular-nums text-muted" data-review-summary>
-          {!scope.panelId && <span className="review-summary-detail">{countLabel(summary.sources, 'terminal', 'terminals')} · </span>}
-          {countLabel(summary.paths, 'file', 'files')}
-          <span className="review-summary-detail"> · {countLabel(files.length, 'edit', 'edits')}</span>
-        </div>}
+        : null}
       actions={<>
+        {!searching && !loading && <div className="flex min-w-0 items-center gap-2 truncate pr-1 text-xs tabular-nums text-muted" data-review-summary>
+          {[
+            !scope.panelId && { key: 'terminals', text: countLabel(summary.sources, 'terminal', 'terminals'), detail: true },
+            { key: 'files', text: countLabel(summary.paths, 'file', 'files'), detail: false },
+            { key: 'edits', text: countLabel(files.length, 'edit', 'edits'), detail: true },
+          ].filter((part) => !!part).map((part, index) => <span key={part.key} className={part.detail ? 'review-summary-detail' : undefined}>
+            {index ? ' ' : ''}{part.text}
+          </span>)}
+        </div>}
         {!searching && <ToolbarButton label="Search files and terminals" onClick={() => setSearchOpen(true)}><Search size={14} /></ToolbarButton>}
         <RecordedReviewButton workspaceId={workspaceId} panelId={panelId} send={send} busy={agentBusy} disabled={!recorded.files.length} />
-        <ToolbarButton label="More review options" active={moreOpen} onClick={() => void showOptions()}><Ellipsis size={16} /></ToolbarButton>
+        <MenuButton label="More review options" onPick={pickOption}
+          className="w-[var(--ctl-h)] h-[var(--ctl-h)] shrink-0 rounded-[var(--node-tab-radius,6px)] flex items-center justify-center transition-colors text-muted hover:text-primary hover:bg-hover"
+          openClassName="bg-hover-strong text-primary"
+          entries={[
+            { id: 'split', label: 'Side-by-side diff', checked: display.split },
+            { id: 'wordDiff', label: 'Word differences', checked: display.wordDiff },
+            { id: 'wrap', label: 'Wrap lines', checked: display.wrap },
+            { type: 'separator' },
+            { id: 'collapse', label: 'Collapse all files', enabled: expanded.size > 0 },
+          ]}><MoreIcon size={16} /></MenuButton>
       </>}
     />
     {loading && files.length > 0 && <div role="status" className="flex shrink-0 items-center gap-2 px-2 py-1 text-xs text-muted">Loading agent changes</div>}
     {pending && !files.length && <LoadingState label="Loading agent changes" className="p-4 text-xs" />}
-    {error && <p role="alert" className="px-3 py-2 text-xs text-red-400">{error} <button type="button" disabled={loading} className="underline disabled:opacity-30" onClick={() => void send({ kind: 'refresh' })}>Retry</button></p>}
+    {error && <p role="alert" className="px-3 py-2 text-xs text-danger">{error} <button type="button" disabled={loading} className="underline disabled:opacity-30" onClick={() => void send({ kind: 'refresh' })}>Retry</button></p>}
     <div ref={root} data-review-scroll className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
       {loading && !pending && !files.length && <LoadingState label="Loading recorded changes" className="h-full p-4 text-xs" />}
       {!loading && !error && !files.length && <div data-review-empty role="status" className="flex h-full w-full items-center justify-center px-6 py-8 text-center">

@@ -14,6 +14,6 @@ it('follows the editor font size when the terminal size is 0', () => {
 })
 
 it('maps client settings to xterm options', () => {
-  const options = terminalOptions({ ...clientSettingsTable.defaults, terminalOptionIsMeta: false, terminalContrast: 7 })
-  expect(options).toMatchObject({ macOptionIsMeta: false, minimumContrastRatio: 7, cursorBlink: false, fontSize: 12 })
+  const options = terminalOptions({ ...clientSettingsTable.defaults, terminalOptionIsMeta: false })
+  expect(options).toMatchObject({ macOptionIsMeta: false, minimumContrastRatio: 4.5, cursorBlink: false, fontSize: 12 })
 })

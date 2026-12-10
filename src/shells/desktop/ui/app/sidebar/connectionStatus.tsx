@@ -1,34 +1,27 @@
-// A workspace's connection as the sidebar shows it, as a dot in the row's
-// expand toggle: connecting, offline with when it was last seen, refused, or
-// incompatible. Whatever the trouble, it is resolved in that workspace (its
-// ConnectionBlocker), never in a dialog over the app (7.10).
+// A workspace's connection as the sidebar shows it: a spinner while it
+// connects or reconnects, a warning triangle while something needs the
+// person. Whatever the trouble, it is explained and resolved in that
+// workspace (its ConnectionBlocker), never in the sidebar or a dialog over
+// the app (7.10).
 
-import { ChevronRight as CaretRight } from 'lucide-react'
+import { AlertTriangle } from 'lucide-react'
 import { useConnectionState } from '../../client/connections'
-import { connectionStatus, type ConnectionRemedy, type ConnectionState, type ConnectionStatus, type WorkspaceConnection } from '@client/connections'
+import { Spinner, Tooltip } from '../../kernel/interaction'
+import { connectionStatus, folderName, type ConnectionRemedy, type ConnectionState, type ConnectionStatus, type WorkspaceConnection } from '@client/connections'
+import { isReconnecting, stopOverlapping } from '@client/workspaces'
+import { clientUi, errorMessage } from '@kernel/interaction'
 import { tryClientApp } from '../app'
 import { runWindowAction } from '../actions/run'
-import { closeWorkspace, openLocalFolder, selectWorkspace } from '../navigation'
+import { closeWorkspace, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { useRequiredRuntimeUpdate } from '../workspace/RuntimeMismatch'
-
-/** The dot color of a connection state. It pulses only while connecting:
- *  an offline connection that keeps retrying is a steady amber, since it
- *  retries for as long as the workspace is open and mostly waits. */
-export function connectionDotClass(state: ConnectionState): string {
-  if (state.kind === 'incompatible') return 'bg-amber-400'
-  if (state.kind === 'stopped') return 'bg-zinc-400'
-  if (state.kind === 'connecting') return 'bg-amber-400 animate-pulse motion-reduce:animate-none'
-  return state.kind === 'offline' && state.retrying ? 'bg-amber-400' : 'bg-red-500'
-}
+import { confirmStop } from '../workspace/stopWorkspace'
 
 /** The connection's state in words; null when connected or there is no
  *  connection. */
 export function statusOf(connection: WorkspaceConnection | undefined, state: ConnectionState): ConnectionStatus | null {
   const app = tryClientApp()
-  const status = connection ? connectionStatus(state, { startsRuntime: connection.startsRuntime, version: app?.version ?? '', requiredUpdate: app?.runtimeUpdates.required(connection) }) : null
-  if (status && state.kind === 'stopped') return { ...status, title: 'Workspace stopped' }
-  return status
+  return connection ? connectionStatus(state, { startsRuntime: connection.startsRuntime, version: app?.version ?? '', requiredUpdate: app?.runtimeUpdates.required(connection) }) : null
 }
 
 export interface ConnectionAction {
@@ -52,11 +45,23 @@ function remedyAction(connection: WorkspaceConnection, state: ConnectionState, r
       const machine = entry?.kind === 'paired' ? entry.machineName : undefined
       return { label: 'Pair again…', run: () => useUIStore.getState().openJoinInput(machine ? { machine } : {}) }
     }
-    case 'openNested': {
-      if (state.kind !== 'refused' || !state.nestedIn) return null
-      const outer = state.nestedIn
-      const name = outer.split(/[\\/]/).filter(Boolean).pop() ?? outer
-      return { label: `Open ${name}`, run: () => void openLocalFolder(outer) }
+    case 'stopOverlapping': {
+      if (state.kind !== 'refused' || !state.overlaps || !workspaces) return null
+      const name = folderName(state.overlaps.root)
+      return {
+        label: `Stop ${name}`,
+        run: () => void stopOverlapping(tryClientApp()!.connections, connection, confirmStop(name))
+          .catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not stop ${name}`))),
+      }
+    }
+    case 'openOverlapping': {
+      if (state.kind !== 'refused' || !state.overlaps) return null
+      const { root } = state.overlaps
+      // The running workspace, on the same machine as this one.
+      return {
+        label: `Open ${folderName(root)}`,
+        run: () => void workspaces?.addBeside(id, root).then((entry) => { if (entry) void selectWorkspace(entry.id) }),
+      }
     }
   }
 }
@@ -68,37 +73,32 @@ export function connectionActions(connection: WorkspaceConnection | undefined, s
   return status.remedies.map((remedy) => remedyAction(connection, state, remedy)).filter((a): a is ConnectionAction => a !== null)
 }
 
-/** A workspace row's expand toggle. While the connection is not connected it
- *  is a status dot instead, and clicking it opens the workspace, whose
- *  ConnectionBlocker says what is wrong and how to fix it. */
-export function WorkspaceToggle({ connection, canExpand, expanded, onToggle }: {
-  connection: WorkspaceConnection | undefined
-  canExpand: boolean
-  expanded: boolean
-  onToggle: () => void
-}): JSX.Element {
+/** The workspace's connection in its sidebar row: a spinner while it
+ *  connects or reconnects after a drop (within `RECONNECT_GRACE_MS`), a
+ *  warning triangle while something needs the person (its status title on
+ *  hover), nothing otherwise. A listed workspace not opened here has no
+ *  connection and shows nothing. What is wrong and what to do about it is the
+ *  workspace's own card (ConnectionBlocker), once selected. */
+export function WorkspaceStatus({ connection }: { connection: WorkspaceConnection | undefined }): JSX.Element | null {
   const state = useConnectionState(connection)
   useRequiredRuntimeUpdate(connection)
-  const status = statusOf(connection, state)
-  const label = status ? `${status.title}: ${status.message}` : null
-
+  if (!connection) return null
+  if (state.kind === 'connecting' || isReconnecting(state)) {
+    const label = state.kind === 'connecting' ? 'Connecting' : 'Reconnecting'
+    return (
+      <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-muted" data-connection-status={state.kind}>
+        <Spinner size={12} label={label} />
+      </span>
+    )
+  }
+  const title = statusOf(connection, state)?.title
+  if (!title) return null
   return (
-    <button
-      className="flex-shrink-0 w-4 h-4 flex items-center justify-center text-muted hover:text-primary focus:outline-none"
-      title={label ?? undefined}
-      onClick={(e) => {
-        e.stopPropagation()
-        if (label && connection) void selectWorkspace(connection.workspaceId)
-        else if (canExpand) onToggle()
-      }}
-      aria-label={label ?? (canExpand ? (expanded ? 'Collapse workspace' : 'Expand workspace') : undefined)}
-      data-connection-status={label ? state.kind : undefined}
-      disabled={!canExpand && !label}
-    >
-      {label
-        ? <span className={`w-2 h-2 rounded-full ${connectionDotClass(state)}`} />
-        : canExpand && <CaretRight size={10} className={`transition-transform ${expanded ? 'rotate-90' : ''}`} />}
-    </button>
+    <Tooltip label={title}>
+      <span role="img" className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-muted" data-connection-status={state.kind} aria-label={title}>
+        <AlertTriangle size={13} />
+      </span>
+    </Tooltip>
   )
 }
 

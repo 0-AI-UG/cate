@@ -9,6 +9,7 @@ import type { PanelAgentState } from '../contract'
 import { createAgentApiHandlers } from './api'
 import { agentsCapabilityImpl } from './capability'
 import { createAgentsCore, type AgentsCore, type AgentTerminals } from './core'
+import { AGENT_WAIT_SETTLE_MS } from './settle'
 import type { AgentStarter } from './start'
 
 
@@ -65,8 +66,9 @@ beforeEach(() => {
     root: '/repo',
     agentsDir: dir,
     trust: { isTrusted: () => true, requireTrusted: () => {} },
-    settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true, usagePriceOverrides: () => ({}) },
+    settings: { agentHookInjection: () => ({}), panelRelationsEnabled: () => true },
     relationRole: () => undefined,
+    hostsAgent: () => false,
     document: {
       panel: (id) => panels.find((panel) => panel.id === id),
       panels: () => panels,
@@ -234,7 +236,7 @@ describe('cate.agent.start', () => {
 
 describe('agents capability', () => {
   it('streams every agent panel\'s state as a snapshot, then changes', () => {
-    terminal.set('term', {})
+    terminal.set('term', { status: 'running' })
     const events: unknown[] = []
     const impl = agentsCapabilityImpl(agents, {} as never, {} as never)
     const stop = impl.panels(undefined as never, { emit: (event: unknown) => events.push(event) } as never, {} as never)
@@ -244,6 +246,28 @@ describe('agents capability', () => {
       { kind: 'change', rev: 1, change: { 'term-2': expect.objectContaining({ status: 'running' }) } },
     ])
     ;(stop as () => void)()
+  })
+
+  it('streams a panel that starts to wait only once the wait lasted', () => {
+    vi.useFakeTimers()
+    try {
+      terminal.set('term', { status: 'running' })
+      const events: Array<{ kind: string; change?: Record<string, PanelAgentState | null> }> = []
+      const impl = agentsCapabilityImpl(agents, {} as never, {} as never)
+      const stop = impl.panels(undefined as never, { emit: (event: never) => events.push(event) } as never, {} as never)
+      terminal.set('term', { status: 'waitingForInput', canReceivePrompt: true })
+      expect(events.map((event) => event.kind)).toEqual(['snapshot'])
+      // Ended in time (a queued prompt): never streamed.
+      terminal.set('term', { status: 'running' })
+      terminal.set('term', { status: 'waitingForInput', canReceivePrompt: true })
+      vi.advanceTimersByTime(AGENT_WAIT_SETTLE_MS)
+      expect(events.slice(1)).toEqual([{ kind: 'change', rev: 1, change: { term: expect.objectContaining({ status: 'waitingForInput' }) } }])
+      // The runtime itself reads the state as it is.
+      expect(agents.panels.state('term')?.status).toBe('waitingForInput')
+      ;(stop as () => void)()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reports running agents as busy', () => {

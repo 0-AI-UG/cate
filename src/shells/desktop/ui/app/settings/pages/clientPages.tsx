@@ -1,11 +1,11 @@
-// Small pages: ui/app's own slices (Sidebar, Notifications) and the pages
+// Small pages: ui/app's own slice (Notifications) and the pages
 // of slices whose owners have no page of their own yet (Editor from
 // panels/editor, Terminal from services/terminal, Browser from
 // services/browser). Terminal and Browser have a device page and a
 // workspace page each, so no page mixes the two.
 
 import { useEffect, useState } from 'react'
-import { NumberInput, SecondaryButton, Select, SettingRow, Slider, TextInput, Toggle } from '../../../kernel/interaction'
+import { NumberInput, SecondaryButton, Select, SettingRow, TextInput, Toggle } from '../../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import type { WorkspaceSettingKey, WorkspaceSettings } from '@panels/settings'
 import type { ClientSettings } from '../../../../settings'
@@ -20,21 +20,6 @@ import type { SettingsPageProps } from '../registry'
 
 function setWs<K extends WorkspaceSettingKey>(workspaceId: string, key: K, value: WorkspaceSettings[K]): void {
   void setWorkspaceSetting(workspaceId, key, value).catch(() => { /* the mirror reverts */ })
-}
-
-export function SidebarPage(): JSX.Element {
-  const skills = useClientSetting('showSkillsInWorkspaceOverview')
-  const tint = useClientSetting('sidebarTintOpacity')
-  return (
-    <div className="flex flex-col gap-1">
-      <SettingRow label="Show skills in workspace overview" description="List installed agent skills beneath expanded workspaces.">
-        <Toggle checked={skills} onChange={(v) => setClientSetting('showSkillsInWorkspaceOverview', v)} />
-      </SettingRow>
-      <SettingRow label="Sidebar background opacity" description={`${Math.round(tint * 100)}%`}>
-        <Slider value={tint} onChange={(v) => setClientSetting('sidebarTintOpacity', v)} min={0.3} max={1.0} step={0.05} />
-      </SettingRow>
-    </div>
-  )
 }
 
 export function NotificationsPage(): JSX.Element {
@@ -55,8 +40,6 @@ export function NotificationsPage(): JSX.Element {
 export function EditorPage(): JSX.Element {
   const fontSize = useClientSetting('editorFontSize')
   const fontFamily = useClientSetting('editorFontFamily')
-  const treeOnOpen = useClientSetting('filesTreeOnOpen')
-  const treeOpenFileIn = useClientSetting('filesTreeOpenFileIn')
   return (
     <div className="flex flex-col gap-1">
       <SettingRow label="Editor font size">
@@ -65,35 +48,6 @@ export function EditorPage(): JSX.Element {
       <SettingRow label="Editor font family" description="Blank = default (Menlo, Monaco)">
         <TextInput value={fontFamily} onChange={(v) => setClientSetting('editorFontFamily', v)} placeholder="e.g., JetBrains Mono" />
       </SettingRow>
-      <SettingRow
-        label="Open file tree with workspace"
-        keywords="Files panel tree only sidebar left right"
-        description="Docks a tree-only Files panel in the main window when a workspace opens without one."
-      >
-        <Select
-          value={treeOnOpen}
-          onChange={(v) => setClientSetting('filesTreeOnOpen', v as ClientSettings['filesTreeOnOpen'])}
-          options={[
-            { value: 'off', label: 'Off' },
-            { value: 'left', label: 'On the left' },
-            { value: 'right', label: 'On the right' },
-          ]}
-        />
-      </SettingRow>
-      <SettingRow
-        label="Open files from a tree-only panel"
-        keywords="Files panel tree only click same beside"
-        description="Where a file clicked in a Files panel that shows only its tree opens."
-      >
-        <Select
-          value={treeOpenFileIn}
-          onChange={(v) => setClientSetting('filesTreeOpenFileIn', v as ClientSettings['filesTreeOpenFileIn'])}
-          options={[
-            { value: 'panel', label: 'In the same panel' },
-            { value: 'beside', label: 'In a panel beside it' },
-          ]}
-        />
-      </SettingRow>
     </div>
   )
 }
@@ -101,8 +55,6 @@ export function EditorPage(): JSX.Element {
 export function TerminalPage(): JSX.Element {
   const fontFamily = useClientSetting('terminalFontFamily')
   const fontSize = useClientSetting('terminalFontSize')
-  const scrollSpeed = useClientSetting('terminalScrollSpeed')
-  const contrast = useClientSetting('terminalContrast')
   const cursorBlink = useClientSetting('terminalCursorBlink')
   const optionIsMeta = useClientSetting('terminalOptionIsMeta')
   return (
@@ -112,16 +64,6 @@ export function TerminalPage(): JSX.Element {
       </SettingRow>
       <SettingRow label="Font size override" description="0 = use default">
         <NumberInput value={fontSize} onChange={(v) => setClientSetting('terminalFontSize', v)} min={0} max={32} step={1} />
-      </SettingRow>
-      <SettingRow label="Scroll speed" description={`${scrollSpeed.toFixed(2)}x`}>
-        <Slider value={scrollSpeed} onChange={(v) => setClientSetting('terminalScrollSpeed', v)} min={0.25} max={3.0} step={0.25} />
-      </SettingRow>
-      <SettingRow
-        label="Text contrast"
-        description={contrast <= 1 ? 'Off. Theme colors shown exactly.' : `${contrast.toFixed(1)}:1. Lifts dim text (4.5 = WCAG AA).`}
-      >
-        {/* Above ~7:1 nearly all text is already forced to black or white. */}
-        <Slider value={contrast} onChange={(v) => setClientSetting('terminalContrast', v)} min={1} max={7} step={0.1} />
       </SettingRow>
       <SettingRow label="Blink cursor" description="A steady cursor avoids a compositor redraw on every blink, saving power when idle.">
         <Toggle checked={cursorBlink} onChange={(v) => setClientSetting('terminalCursorBlink', v)} />
@@ -143,12 +85,6 @@ export function WorkspaceTerminalPage({ workspaceId }: SettingsPageProps): JSX.E
       </SettingRow>
       <SettingRow label="Scrollback" description="Lines each terminal keeps.">
         <NumberInput value={ws.terminalScrollback} onChange={(v) => setWs(workspaceId, 'terminalScrollback', v)} min={100} max={10000} step={100} />
-      </SettingRow>
-      <SettingRow
-        label="Auto-suspend idle background terminals"
-        description="Pause terminals idle and offscreen for 2 minutes to free memory. Resumes instantly on focus."
-      >
-        <Toggle checked={ws.autoSuspendIdleTerminals} onChange={(v) => setWs(workspaceId, 'autoSuspendIdleTerminals', v)} />
       </SettingRow>
     </div>
   )
@@ -226,14 +162,6 @@ export function WorkspaceBrowserPage({ workspaceId }: SettingsPageProps): JSX.El
   if (!workspaceId) return null
   return (
     <div className="flex flex-col gap-1">
-      <SettingRow label="Homepage">
-        <TextInput
-          value={ws.browserHomepage}
-          onChange={(v) => setWs(workspaceId, 'browserHomepage', v)}
-          placeholder="about:blank"
-          disabled={ws.browserNewTabBehavior !== 'homepage'}
-        />
-      </SettingRow>
       <SettingRow label="Search engine" keywords="Google DuckDuckGo Bing Brave">
         <Select
           value={ws.browserSearchEngine}
@@ -243,16 +171,6 @@ export function WorkspaceBrowserPage({ workspaceId }: SettingsPageProps): JSX.El
             { value: 'duckDuckGo', label: 'DuckDuckGo' },
             { value: 'bing', label: 'Bing' },
             { value: 'brave', label: 'Brave' },
-          ]}
-        />
-      </SettingRow>
-      <SettingRow label="New tab opens" keywords="Start page Homepage">
-        <Select
-          value={ws.browserNewTabBehavior}
-          onChange={(v) => setWs(workspaceId, 'browserNewTabBehavior', v as WorkspaceSettings['browserNewTabBehavior'])}
-          options={[
-            { value: 'startPage', label: 'Start page' },
-            { value: 'homepage', label: 'Homepage' },
           ]}
         />
       </SettingRow>

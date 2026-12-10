@@ -59,32 +59,6 @@ afterEach(() => {
 })
 
 describe('browser surface layout tracking', () => {
-  it('moves cached portal cutouts with their companion viewport world', () => {
-    const world = host.querySelector<HTMLElement>('main')!
-    world.dataset.canvasWorld = ''
-    vi.spyOn(world, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1, 1))
-    Object.defineProperties(world, { offsetWidth: { get: () => 1 }, offsetHeight: { get: () => 1 } })
-    const companion = document.createElement('div')
-    companion.dataset.canvasTopOverlayWorld = ''
-    const overlay = document.createElement('div')
-    overlay.dataset.browserSurfaceOverlay = 'browser'
-    companion.append(overlay)
-    document.body.append(companion)
-    vi.spyOn(companion, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1, 1))
-    Object.defineProperties(companion, { offsetWidth: { get: () => 1 }, offsetHeight: { get: () => 1 } })
-    vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue(new DOMRect(120, 60, 40, 20))
-    try {
-      syncPanelSurfaces({ world, companions: [companion], zoom: 1, offset: { x: 0, y: 0 } })
-      const clip = surface.style.clipPath
-      const styles = vi.spyOn(window, 'getComputedStyle')
-      styles.mockClear()
-      syncPanelSurfaces({ world, companions: [companion], zoom: .5, offset: { x: 10, y: 5 } })
-      expect(surface.style.transform).toBe('translate(60px, 25px) scale(0.5, 0.5)')
-      expect(surface.style.clipPath).toBe(clip)
-      expect(styles).not.toHaveBeenCalled()
-    } finally { companion.remove() }
-  })
-
   it('derives pan and zoom from cached geometry and invalidates before a structural change', () => {
     act(() => root.render(<main style={{ overflow: 'hidden' }}><div data-canvas-world style={{ width: 1, height: 1 }}>
       <div data-node-id="browser" style={{ zIndex: 1 }}><PanelSurfaceSlot panelId="browser" /></div>
@@ -151,24 +125,6 @@ describe('browser surface layout tracking', () => {
     expect(surface.style.clipPath).toBe('inset(0px 0px 0px 0px)')
     expect(slot.getBoundingClientRect).not.toHaveBeenCalled()
     expect(frames.size).toBe(0)
-  })
-
-  it('discovers portal overlays inserted into an untracked subtree before the next input frame', () => {
-    const portal = document.createElement('div')
-    portal.innerHTML = '<div><div></div></div>'
-    document.body.append(portal)
-    try {
-      const viewport = cachedViewport()
-      const overlay = document.createElement('div')
-      overlay.dataset.browserSurfaceOverlay = 'browser'
-      vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue(new DOMRect(120, 60, 40, 20))
-      portal.firstElementChild!.firstElementChild!.append(overlay)
-      syncPanelSurfaces(viewport)
-      expect(surface.style.clipPath).toContain('M 20 20 H 60 V 40 H 20 Z')
-      overlay.style.visibility = 'hidden'
-      syncPanelSurfaces(viewport)
-      expect(surface.style.clipPath).toBe('inset(0px 0px 0px 0px)')
-    } finally { portal.remove() }
   })
 
   it('ignores no-op canvas class mutations after direct sync but observes real class changes', async () => {
@@ -239,25 +195,39 @@ describe('browser surface layout tracking', () => {
     expect(surface.style.transform).toContain('translate(180px, 80px)')
   })
 
-  it('does not reuse geometry during WAAPI transforms started without CSS events', async () => {
+  it('does not reuse geometry while a CSS transform animation runs', async () => {
     const viewport = cachedViewport()
     const animation = {
       playState: 'running',
       effect: { target: viewport.world, getKeyframes: () => [{ transform: 'scale(1)' }] },
     }
     Object.assign(viewport.world, { getAnimations: () => [animation] })
-    Object.defineProperty(document, 'getAnimations', { configurable: true, value: () => [animation] })
+    viewport.world.dispatchEvent(new Event('animationstart', { bubbles: true }))
+    rect = new DOMRect(120, 60, 240, 160)
+    syncPanelSurfaces(viewport)
+    expect(surface.style.transform).toBe('translate(120px, 60px) scale(0.8, 0.8)')
+    rect = new DOMRect(140, 70, 150, 100)
+    animation.playState = 'finished'
+    syncPanelSurfaces(viewport)
+    expect(surface.style.transform).toBe('translate(140px, 70px) scale(0.5, 0.5)')
+    await frame()
+    expect(frames.size).toBe(0)
+  })
+
+  it('ignores decorative animations outside the tracked surfaces', () => {
+    const toolbar = document.createElement('div')
+    const spinner = document.createElement('div')
+    toolbar.append(spinner)
+    document.body.append(toolbar)
+    const viewport = cachedViewport()
     try {
-      rect = new DOMRect(120, 60, 240, 160)
-      syncPanelSurfaces(viewport)
-      expect(surface.style.transform).toBe('translate(120px, 60px) scale(0.8, 0.8)')
-      rect = new DOMRect(140, 70, 150, 100)
-      animation.playState = 'finished'
-      syncPanelSurfaces(viewport)
-      expect(surface.style.transform).toBe('translate(140px, 70px) scale(0.5, 0.5)')
-      await frame()
-      expect(frames.size).toBe(0)
-    } finally { Reflect.deleteProperty(document, 'getAnimations') }
+      Object.assign(spinner, { getAnimations: () => [{ playState: 'running', effect: { target: spinner, getKeyframes: () => [{ transform: 'rotate(0)' }] } }] })
+      spinner.dispatchEvent(new Event('animationstart', { bubbles: true }))
+      const slot = host.querySelector<HTMLElement>('[data-browser-surface-slot]')!
+      vi.mocked(slot.getBoundingClientRect).mockClear()
+      syncPanelSurfaces({ ...viewport, offset: { x: 10, y: 0 } })
+      expect(slot.getBoundingClientRect).not.toHaveBeenCalled()
+    } finally { toolbar.remove() }
   })
 
   it('subtracts overlapping canvas occluders without reopening their intersection', async () => {
@@ -276,26 +246,6 @@ describe('browser surface layout tracking', () => {
     await frame()
     expect(surface.style.clipPath).toBe('path(evenodd, "M 0 0 H 300 V 200 H 0 Z M 10 10 H 90 V 90 H 10 Z")')
     occluders.forEach((element) => element.remove())
-  })
-
-  it('leaves panel chrome clickable above a scaled persistent guest', async () => {
-    const overlay = document.createElement('div')
-    overlay.dataset.browserSurfaceOverlay = 'browser'
-    host.querySelector('main')!.append(overlay)
-    vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 45, 40, 10))
-    rect = new DOMRect(100, 40, 150, 100)
-    await frame()
-    expect(surface.style.clipPath).toBe('path(evenodd, "M 0 0 H 300 V 200 H 0 Z M 200 10 H 280 V 30 H 200 Z")')
-    const overlapping = overlay.cloneNode() as HTMLElement
-    vi.spyOn(overlapping, 'getBoundingClientRect').mockReturnValue(new DOMRect(210, 45, 20, 10))
-    overlay.parentElement!.append(overlapping)
-    await frame()
-    // An overlapping cutout must not turn the guest back on in the overlap.
-    expect(surface.style.clipPath).toBe('path(evenodd, "M 0 0 H 300 V 200 H 0 Z M 200 10 H 280 V 30 H 200 Z")')
-    overlapping.remove()
-    overlay.remove()
-    await frame()
-    expect(surface.style.clipPath).toBe('inset(0px 0px 0px 0px)')
   })
 
   it('follows sidebar-driven ancestor resize while the slot size stays unchanged', async () => {

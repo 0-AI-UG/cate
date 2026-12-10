@@ -4,7 +4,6 @@
 
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import type { ContextMenuItem } from '@kernel/interaction/contract'
 import {
   DESKTOP_CHANNELS as C,
   type AppPerfSnapshot,
@@ -14,13 +13,15 @@ import {
   type DragPayload,
   type MenuModel,
   type NativeAction,
+  type MessageBoxRequest,
+  type QuitStopping,
 } from '../contract'
 import type { Analytics } from './analytics/analytics'
 import { createCrossWindowDrag } from './crossWindowDrag'
 import { createDragGhost } from './dragGhost'
 import { revealWindow } from './env'
 import { handle, listen } from './ipc'
-import { showContextMenu, type AppMenu } from './menu'
+import type { AppMenu } from './menu'
 import type { OpenRequests } from './openRequests'
 import type { AutoUpdater } from './updater/autoUpdater'
 import { createWebglBudget } from './webglBudget'
@@ -62,7 +63,16 @@ function onRendererGone(contents: WebContents, seen: WeakSet<WebContents>, clean
   contents.on('render-process-gone', () => cleanup(id))
 }
 
-export function registerAppIpc(deps: AppIpcDeps): { blockers(): string[] } {
+export interface AppIpc {
+  blockers(): string[]
+  quitStopping(): Promise<QuitStopping[]>
+  quitLeave(): Promise<void>
+  /** Shows a message in the active main window: the chosen button's index,
+   *  or null when no main window is open to ask. */
+  showMessage(request: MessageBoxRequest): Promise<number | null>
+}
+
+export function registerAppIpc(deps: AppIpcDeps): AppIpc {
   const { registry, factory } = deps
   const windowOf = (event: IpcMainInvokeEvent | Electron.IpcMainEvent) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -109,10 +119,6 @@ export function registerAppIpc(deps: AppIpcDeps): { blockers(): string[] } {
   // Synchronous: the renderer asks on drag moves whether a drag may leave.
   ipcMain.on(C.anyFullscreen, (event) => { event.returnValue = anyFullscreen() })
 
-  handle(C.menuContext, (event, items: ContextMenuItem[]) => {
-    const win = windowOf(event)
-    return win ? showContextMenu(win, items) : null
-  })
   handle(C.menuBarItems, () => deps.menu.barLabels())
   handle(C.menuPopupBarItem, (event, index: number, x: number, y: number) => {
     const win = windowOf(event)
@@ -178,5 +184,61 @@ export function registerAppIpc(deps: AppIpcDeps): { blockers(): string[] } {
 
   handle(C.perfGet, () => deps.perf())
 
-  return { blockers: () => [...blockers.values()].flat() }
+  // Questions to every main window before quitting, each answered on
+  // `quitReply` with its token; a window that does not answer in time
+  // counts as having nothing to say.
+  const replies = new Map<string, (value: unknown) => void>()
+  listen(C.quitReply, (_event, token: unknown, result: unknown) => { replies.get(String(token))?.(result) })
+  const askMainWindows = (channel: typeof C.quitPrepare | typeof C.quitLeave, timeoutMs: number): Promise<unknown[]> =>
+    Promise.all(deps.registry.list().filter((entry) => entry.kind === 'main' && !entry.win.isDestroyed()).map((entry) => new Promise<unknown>((resolve) => {
+      const token = randomUUID()
+      const done = (value: unknown) => { clearTimeout(timer); replies.delete(token); resolve(value) }
+      const timer = setTimeout(() => done(null), timeoutMs)
+      replies.set(token, done)
+      entry.win.webContents.send(channel, token)
+    })))
+
+  // A message waits for the person, so it has no timeout; a window that goes
+  // away while showing it counts as cancelling.
+  const messages = new Map<string, (response: number | null) => void>()
+  listen(C.showMessageReply, (_event, token: unknown, response: unknown) => {
+    messages.get(String(token))?.(typeof response === 'number' ? response : null)
+  })
+  const showMessage = (request: MessageBoxRequest): Promise<number | null> => {
+    const win = deps.registry.activeMain()?.win
+    if (!win || win.isDestroyed()) return Promise.resolve(null)
+    const contents = win.webContents
+    return new Promise((resolve) => {
+      const token = randomUUID()
+      const gone = () => done(request.cancelId ?? null)
+      const done = (response: number | null) => {
+        messages.delete(token)
+        contents.removeListener('destroyed', gone)
+        contents.removeListener('render-process-gone', gone)
+        resolve(response)
+      }
+      messages.set(token, done)
+      contents.once('destroyed', gone)
+      contents.once('render-process-gone', gone)
+      contents.send(C.showMessage, token, request)
+    })
+  }
+
+  return {
+    showMessage,
+    blockers: () => [...blockers.values()].flat(),
+    /** The workspaces quitting would stop, of every main window, once each. */
+    async quitStopping(): Promise<QuitStopping[]> {
+      const byId = new Map<string, QuitStopping>()
+      for (const answer of await askMainWindows(C.quitPrepare, 3000)) {
+        if (!Array.isArray(answer)) continue
+        for (const w of answer as QuitStopping[]) if (w && typeof w.workspaceId === 'string' && !byId.has(w.workspaceId)) byId.set(w.workspaceId, w)
+      }
+      return [...byId.values()]
+    },
+    /** Every main window leaves its workspaces on purpose. */
+    async quitLeave(): Promise<void> {
+      await askMainWindows(C.quitLeave, 3000)
+    },
+  }
 }

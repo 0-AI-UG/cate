@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyOp, createDocument, MAIN_WINDOW, type DocChange, type PanelRecord, type WorkspaceDocument } from '@workspace/document/contract'
+import { registerPanelDefinitions } from '@client/host'
+import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { sortByWorktree, workspacePanelTree } from './panelTree'
 import { moveId } from './WorkspaceList'
 
@@ -52,12 +54,13 @@ describe('sortByWorktree', () => {
     { id: 'wt-main', path: '/repo' },
   ]
   it('keeps untagged and primary panels first, then other worktrees, else document order', () => {
+    registerPanelDefinitions(PANEL_DEFINITIONS)
     const panels = [
-      { id: 'a', worktreeId: 'wt-feature' },
-      { id: 'b' },
-      { id: 'c', worktreeId: 'unknown' },
-      { id: 'd', worktreeId: 'wt-main' },
-      { id: 'e', worktreeId: 'wt-feature' },
+      rec('a', 'terminal', { worktreeId: 'wt-feature' }),
+      rec('b', 'terminal'),
+      rec('c', 'browser', { worktreeId: 'unknown' }),
+      rec('d', 'terminal', { worktreeId: 'wt-main' }),
+      rec('e', 'terminal', { fields: { cwd: '/repo-feature/src' } }),
     ]
     expect(sortByWorktree(panels, worktrees, '/repo').map((p) => p.id)).toEqual(['b', 'd', 'a', 'e', 'c'])
   })

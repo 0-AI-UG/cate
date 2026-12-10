@@ -1,8 +1,8 @@
 // The terminal service: PTYs in the runtime, each with a headless screen that
 // any number of viewers attach to. Output fans out to every viewer as a flow
 // controlled byte stream; input from any viewer goes to the same PTY; the PTY
-// takes the grid the last `fit` asked for, and every viewer is told its size. Activity,
-// ports and cwd are scanned here and published as statuses. Everything that
+// takes the grid the last `fit` asked for, and every viewer is told its size. Activity
+// and cwd are scanned here and published as statuses. Everything that
 // runs a process asks `trust.requireTrusted()` first (9.2).
 
 import { randomUUID } from 'node:crypto'
@@ -26,7 +26,6 @@ import type {
   TerminalStatus,
   TerminalStatusChange,
   TerminalStatuses,
-  ViewParams,
   terminalSettings,
 } from '../contract'
 import { TERMINAL_RESTORE_LAUNCH } from '../contract'
@@ -130,7 +129,6 @@ export interface ViewerSink {
 export interface TerminalService {
   spawn(params: SpawnParams): Promise<SpawnResult>
   write(id: string, data: string): void
-  view(params: ViewParams): void
   fit(params: FitParams): void
   /** Returns the detach function. */
   attach(params: AttachParams, sink: ViewerSink): () => void
@@ -146,7 +144,7 @@ export interface TerminalService {
   /** A live terminal with a foreground program other than its shell, among
    *  the terminals of panels not in `skipPanels`. */
   busy(skipPanels?: ReadonlySet<string>): boolean
-  /** Runs the activity, ports and cwd scans now. */
+  /** Runs the activity and cwd scans now. */
   scan(): Promise<void>
 
   registerEnvContributor(contributor: EnvContributor): () => void
@@ -163,8 +161,6 @@ export interface TerminalService {
 
 // ---- Implementation -----------------------------------------------------------
 
-const IDLE_SUSPEND_MS = 2 * 60_000
-const IDLE_CHECK_MS = 20_000
 /** A viewer that stays behind this long is dropped and re-attaches. */
 const VIEWER_LAG_MS = 5_000
 /** Pause the PTY while the headless screen has this much unparsed. */
@@ -177,7 +173,6 @@ const SHELL_SCREEN_RESET = '\x1b[?1049l\x1b[!p\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1
 interface Viewer {
   id: string
   sink: ViewerSink
-  visible: boolean
   /** The last `size` event sent, so each change is sent once. */
   told: string
   decoder: TextDecoder
@@ -196,10 +191,7 @@ interface Term {
   log: TerminalLog | null
   viewers: Map<string, Viewer>
   activity: TerminalActivity
-  ports: number[]
   cwd: string | null
-  lastOutputAt: number
-  suspended: boolean
   pauses: Set<string>
   lastStatus: string
 }
@@ -274,13 +266,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     if (next.terminalScrollback !== before.terminalScrollback) {
       for (const term of terms.values()) term.screen.setScrollback(next.terminalScrollback)
     }
-    if (next.autoSuspendIdleTerminals !== before.autoSuspendIdleTerminals) {
-      if (!idleSuspendOn()) for (const term of terms.values()) resume(term)
-      syncTimers()
-    }
   })
-
-  const idleSuspendOn = (): boolean => settings.autoSuspendIdleTerminals && process.platform !== 'win32'
 
   const notify = <A extends unknown[]>(set: Set<(...args: A) => void>, ...args: A): void => {
     for (const fn of set) {
@@ -298,9 +284,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     alive: term.alive,
     exitCode: term.exitCode,
     activity: term.activity,
-    ports: term.ports,
     cwd: term.cwd,
-    suspended: term.suspended,
     viewers: term.viewers.size,
   })
 
@@ -368,7 +352,6 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
   /** Output from the PTY, or text the service shows (a notice, a restore). */
   const output = (term: Term, data: string, fromPty: boolean): void => {
     if (fromPty) {
-      term.lastOutputAt = Date.now()
       ioSinceScan = true
     }
     term.screen.write(data)
@@ -384,36 +367,9 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     if (fromPty) notify(outputObservers, term.id, data)
   }
 
-  // ---- Idle suspend ---------------------------------------------------------------
-
-  const visible = (term: Term): boolean => {
-    for (const viewer of term.viewers.values()) if (viewer.visible) return true
-    return false
-  }
-
-  const resume = (term: Term): void => {
-    if (!term.suspended) return
-    signalGroup(term.pid, 'SIGCONT')
-    term.suspended = false
-    term.lastOutputAt = Date.now()
-    touch(term)
-  }
-
-  const checkIdle = (): void => {
-    if (!idleSuspendOn()) return
-    const now = Date.now()
-    for (const term of terms.values()) {
-      if (!term.alive || term.suspended || visible(term) || now - term.lastOutputAt < IDLE_SUSPEND_MS) continue
-      signalGroup(term.pid, 'SIGSTOP')
-      term.suspended = true
-      touch(term)
-    }
-  }
-
   // ---- Scans ------------------------------------------------------------------------
 
   let scanTimer: ReturnType<typeof setInterval> | null = null
-  let idleTimer: ReturnType<typeof setInterval> | null = null
   let ticks = 0
   let scanning = false
   /** A terminal read or wrote since the last scan: its foreground program may have changed. */
@@ -421,8 +377,8 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
 
   const liveTerms = (): Term[] => [...terms.values()].filter((t) => t.alive)
 
-  const scanActivity = async (withCwd: boolean, withPorts: boolean): Promise<void> => {
-    const live = liveTerms().filter((t) => !t.suspended)
+  const scanActivity = async (withCwd: boolean): Promise<void> => {
+    const live = liveTerms()
     if (live.length === 0) return
     deps.countPerf?.('activityScan')
     ioSinceScan = false
@@ -431,10 +387,6 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       if (!term.alive) continue
       term.activity = activityForPid(term.pid, tree)
       notify(activityObservers, { terminalId: term.id, panelId: term.panelId, pid: term.pid, activity: term.activity, tree })
-    }
-    if (withPorts) {
-      const byPid = await scanner.ports(live.map((t) => t.pid), tree)
-      for (const term of live) term.ports = (byPid.get(term.pid) ?? []).slice().sort((a, b) => a - b)
     }
     if (withCwd && scanner.cwds) {
       const byPid = await scanner.cwds(live.map((t) => t.pid)).catch(() => new Map<number, string>())
@@ -451,11 +403,11 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     for (const term of live) touch(term)
   }
 
-  const runScan = async (withCwd: boolean, withPorts: boolean): Promise<void> => {
+  const runScan = async (withCwd: boolean): Promise<void> => {
     if (scanning) return
     scanning = true
     try {
-      await scanActivity(withCwd, withPorts)
+      await scanActivity(withCwd)
     } catch (err) {
       log.debug('terminal scan failed: %O', err)
     } finally {
@@ -464,15 +416,14 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
   }
 
   // Watched terminals scan every second after any terminal I/O (a program
-  // starting or exiting reads or writes), and every 5 s regardless; ports and
-  // cwd every 5 s. With nobody watching (no viewer, or no client has the
-  // person's attention), activity every 5 s and ports every 15 s.
+  // starting or exiting reads or writes), and every 5 s regardless; cwd every
+  // 5 s. With nobody watching (no viewer, or no client has the person's
+  // attention), activity every 5 s and no cwd.
   const tick = (): void => {
     ticks++
     const watched = attended() && liveTerms().some((t) => t.viewers.size > 0)
-    const activity = (watched && ioSinceScan) || ticks % 5 === 0
-    const slow = watched ? ticks % 5 === 0 : ticks % 15 === 0
-    if (activity || slow) void runScan(watched && slow, slow)
+    const slow = ticks % 5 === 0
+    if ((watched && ioSinceScan) || slow) void runScan(watched && slow)
   }
 
   const syncTimers = (): void => {
@@ -483,14 +434,6 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     } else if (!anyLive && scanTimer) {
       clearInterval(scanTimer)
       scanTimer = null
-    }
-    const wantIdle = anyLive && idleSuspendOn()
-    if (wantIdle && !idleTimer) {
-      idleTimer = setInterval(checkIdle, IDLE_CHECK_MS)
-      idleTimer.unref?.()
-    } else if (!wantIdle && idleTimer) {
-      clearInterval(idleTimer)
-      idleTimer = null
     }
   }
 
@@ -508,9 +451,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     if (!term.alive) return
     term.alive = false
     term.exitCode = exitCode
-    term.suspended = false
     term.activity = { type: 'idle' }
-    term.ports = []
     term.pauses.clear()
     for (const viewer of [...term.viewers.values()]) {
       if (viewer.lagTimer) clearTimeout(viewer.lagTimer)
@@ -534,7 +475,6 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
 
   const killPty = (term: Term): void => {
     if (!term.alive) return
-    resume(term)
     signalGroup(term.pid, 'SIGTERM')
     try { term.pty.kill() } catch { /* already dead */ }
   }
@@ -622,10 +562,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
         log: null,
         viewers: new Map(),
         activity: { type: 'idle' },
-        ports: [],
         cwd,
-        lastOutputAt: Date.now(),
-        suspended: false,
         pauses: new Set(),
         lastStatus: '',
       }
@@ -663,20 +600,9 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       deps.trust.requireTrusted()
       const term = get(id)
       if (!term.alive || typeof data !== 'string' || !data) return
-      resume(term)
       try { term.pty.write(data) } catch { return /* closed between exit and write */ }
       ioSinceScan = true
       notify(inputObservers, id, data)
-    },
-
-    view(params) {
-      const term = get(params.id)
-      const viewer = term.viewers.get(params.viewer)
-      if (!viewer) return
-      if (typeof params.visible === 'boolean' && params.visible !== viewer.visible) {
-        viewer.visible = params.visible
-        if (viewer.visible) resume(term)
-      }
     },
 
     fit(params) {
@@ -695,7 +621,6 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       const viewer: Viewer = {
         id: `v${++viewerSeq}`,
         sink,
-        visible: params.visible !== false,
         told: '',
         decoder: new TextDecoder(),
         lagTimer: null,
@@ -717,12 +642,10 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
         sink.end({ reason: 'exit', ...(term.exitCode !== null ? { exitCode: term.exitCode } : {}) })
         return () => {}
       }
-      if (viewer.visible) resume(term)
       sink.onInput((bytes) => {
         if (!term.alive || !deps.trust.isTrusted()) return
         const data = viewer.decoder.decode(bytes, { stream: true })
         if (!data) return
-        resume(term)
         try { term.pty.write(data) } catch { return }
         ioSinceScan = true
         notify(inputObservers, term.id, data)
@@ -797,7 +720,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
 
     busy: (skipPanels) => liveTerms().some((t) => t.activity.type === 'running' && !(t.panelId && skipPanels?.has(t.panelId))),
 
-    scan: () => runScan(true, true),
+    scan: () => runScan(true),
 
     registerEnvContributor(contributor) {
       envContributors.add(contributor)
@@ -833,15 +756,12 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     async shutdown() {
       stopSettings()
       if (scanTimer) clearInterval(scanTimer)
-      if (idleTimer) clearInterval(idleTimer)
-      scanTimer = idleTimer = null
+      scanTimer = null
       const live = [...terms.values()].filter((term) => term.alive)
       // Hang up like a closing window: the shell passes SIGHUP to its jobs,
       // background ones included (they have process groups of their own).
-      // SIGCONT first: a stopped group acts only once resumed.
       for (const term of live) {
         saveScreen(term)
-        signalGroup(term.pid, 'SIGCONT')
         try { term.pty.kill() } catch { /* already dead */ }
       }
       const deadline = Date.now() + SHUTDOWN_GRACE_MS

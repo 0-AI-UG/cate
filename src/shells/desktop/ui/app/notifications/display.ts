@@ -1,16 +1,15 @@
 // The desktop's display for the shared notification consumer
 // (`attachNotifications`, architecture 10.4, 12.2 rule 7): through the core's
-// gate (the client's notification settings and focus), each event becomes an
-// OS notification through `clientUi().notify` when the client has
-// `osNotifications`, else an in-app toast. Clicking one focuses its panel.
+// gate (the client's notification settings and attention), each event becomes an
+// OS notification through `clientUi().notify` (the desktop declares
+// `osNotifications`). Clicking one focuses its panel.
 
-import { clientStateFor, documentStoreFor } from '@client/document'
+import { clientStateFor, documentStoreFor, isClientAttentive } from '@client/document'
 import { clientUi } from '@kernel/interaction'
 import type { NotificationAction } from '@kernel/interaction/contract'
 import { placementOf } from '@workspace/document/contract'
 import { createNotificationGate, type NotificationGate, type NotificationSettingsReader } from '@workspace/notifications/client'
 import type { NotificationEvent } from '@workspace/notifications/contract'
-import { toasts as defaultToasts, type ToastStore } from './toasts'
 
 const focusListeners = new Set<(workspaceId: string, panelId: string) => void>()
 
@@ -40,36 +39,17 @@ export function runNotificationAction(action: NotificationAction): void {
 export interface NotificationDisplayDeps {
   /** The client's settings store. */
   settings: NotificationSettingsReader
-  /** Whether this client has the person's attention. */
-  isFocused?(): boolean
-  /** Whether to use OS notifications; defaults to the client feature plus an
-   *  installed `clientUi().notify`. */
-  osNotifications?(): boolean
-  toasts?: ToastStore
   /** How long an event waits for a newer one or a cancel. */
   debounceMs?: number
 }
 
 export function createNotificationDisplay(deps: NotificationDisplayDeps): NotificationGate {
-  const isFocused = deps.isFocused ?? (() => typeof document !== 'undefined' && document.hasFocus())
-  const osNotifications = deps.osNotifications ?? (() => !!clientUi().notify)
-  const toasts = deps.toasts ?? defaultToasts
-
   const show = (workspaceId: string, event: NotificationEvent) => {
     const action: NotificationAction | undefined = event.panelId
       ? { type: 'focusPanel', workspaceId, panelId: event.panelId }
       : undefined
-    if (osNotifications()) {
-      clientUi().notify?.({ title: event.title, body: event.body, ...(action ? { action } : {}) })
-      return
-    }
-    toasts.show({
-      title: event.title,
-      body: event.body,
-      ...(event.kind === 'runtime.warning' ? { level: 'warning' as const } : {}),
-      ...(action ? { onClick: () => runNotificationAction(action) } : {}),
-    })
+    clientUi().notify?.({ title: event.title, body: event.body, ...(action ? { action } : {}) })
   }
 
-  return createNotificationGate({ settings: deps.settings, isFocused, show, ...(deps.debounceMs !== undefined ? { debounceMs: deps.debounceMs } : {}) })
+  return createNotificationGate({ settings: deps.settings, isFocused: isClientAttentive, show, ...(deps.debounceMs !== undefined ? { debounceMs: deps.debounceMs } : {}) })
 }

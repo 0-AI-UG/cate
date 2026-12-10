@@ -1,6 +1,6 @@
 // =============================================================================
-// treeCollapse — collapse state for the sidebar workspace tree (canvas rows, the
-// Skills node, each agent group), persisted in the device's ui-state document
+// treeCollapse — collapse state for the sidebar workspace tree (canvas rows),
+// persisted in the device's ui-state document
 // so it survives a remount and an app restart.
 //
 // A key is present only while that row is COLLAPSED; absent = expanded, which is
@@ -8,14 +8,11 @@
 // =============================================================================
 
 import { create } from 'zustand'
-import { setUiState, subscribeUiState, uiState } from '../../app/state/uiState'
+import { setUiState, subscribeUiState, uiState } from '../../kernel/state'
 
-/** Keys are workspace-scoped so two workspaces can't share a canvas/agent row. */
+/** Keys are workspace-scoped so two workspaces can't share a canvas row. */
 export const canvasKey = (workspaceId: string, canvasId: string): string =>
   `${workspaceId}:canvas:${canvasId}`
-export const skillsKey = (workspaceId: string): string => `${workspaceId}:skills`
-export const skillAgentKey = (workspaceId: string, targetId: string): string =>
-  `${workspaceId}:skills:${targetId}`
 
 /** The ui-state list last mirrored into the store, to skip unrelated changes. */
 let synced: string[] | undefined

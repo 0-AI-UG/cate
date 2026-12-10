@@ -1,4 +1,4 @@
-// The desktop ClientUi: native message boxes and OS actions over the desktop
+// The desktop ClientUi: in-app message boxes and OS actions over the desktop
 // IPC, settings through this window's overlay, and the portable in-app save
 // dialog. Methods tied to a feature are installed only when the
 // window declares it (12.2 rule 5).
@@ -6,14 +6,15 @@
 import type { ClientFeature } from '@kernel/rpc/contract'
 import type { ClientUi } from '@kernel/interaction/contract'
 import { useUIStore } from '../ui/app'
+import { showContextMenu, showMessage, type MessageRequest } from '../ui/kernel/interaction'
 import { showSavePathDialog } from '../ui/workspace/files'
-import type { DesktopApi, MessageBoxRequest } from '../contract'
+import type { DesktopApi } from '../contract'
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 export function createDesktopClientUi(api: DesktopApi, features: readonly ClientFeature[]): ClientUi {
   const has = (feature: ClientFeature) => features.includes(feature)
-  const ask = (request: MessageBoxRequest) => api.dialogs.messageBox(request)
+  const ask = (request: MessageRequest) => showMessage(request)
 
   const ui: ClientUi = {
     openExternal: (url) => { void api.os.openExternal(url).catch(() => { /* refused: not a web link */ }) },
@@ -24,17 +25,17 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
     showError(message) {
       void ask({ type: 'error', message, buttons: ['OK'] })
     },
-    showContextMenu: (items) => api.menu.showContextMenu(items),
+    showContextMenu,
     async confirmUnsavedChanges({ fileName, multiple, filePath }) {
-      const lost = "Your changes will be lost if you don't save them."
+      const lost = "Unsaved changes will be lost."
       const detail = multiple
         ? lost
         : filePath
           ? `${filePath}\n\n${lost}`
-          : `This file has not been saved yet. Save will prompt for a location.\n\n${lost}`
+          : `Save to choose a location.\n\n${lost}`
       const response = await ask({
         type: 'warning',
-        message: `Do you want to save the changes you made to ${fileName ?? (multiple ? 'these files' : 'this file')}?`,
+        message: `Save changes to ${fileName ?? (multiple ? 'these files' : 'this file')}?`,
         detail,
         buttons: ['Save', "Don't Save", 'Cancel'],
         defaultId: 0,
@@ -51,8 +52,8 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
         type: 'warning',
         message,
         detail: count > 1
-          ? 'The processes running in these terminals will be terminated.'
-          : 'The process running in this terminal will be terminated.',
+          ? 'This stops their running processes.'
+          : 'This stops the running process.',
         buttons: ['Close', 'Cancel'],
         defaultId: 1,
         cancelId: 1,
@@ -63,7 +64,7 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       const response = await ask({
         type: 'question',
         message: 'Open link',
-        detail: `${url}\n\nYou can change this later in Settings → Browser.`,
+        detail: url,
         buttons: ['In Cate', 'In System Browser', 'Cancel'],
         defaultId: 0,
         cancelId: 2,
@@ -76,7 +77,7 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
         const response = await ask({
           type: 'warning',
           message: 'Close this canvas?',
-          detail: panelCount > 0 ? `Closing it will also close its ${panels}.` : 'This canvas has no open panels.',
+          detail: panelCount > 0 ? `This also closes its ${panels}.` : undefined,
           buttons: ['Close', 'Cancel'],
           defaultId: 0,
           cancelId: 1,
@@ -86,7 +87,7 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       const response = await ask({
         type: 'warning',
         message: 'Close this canvas?',
-        detail: `This canvas contains ${panels}. What would you like to do with them?`,
+        detail: `This canvas has ${panels}.`,
         buttons: ['Move to Another Canvas', 'Delete All Panels', 'Cancel'],
         defaultId: 0,
         cancelId: 2,
@@ -98,7 +99,6 @@ export function createDesktopClientUi(api: DesktopApi, features: readonly Client
       const response = await ask({
         type: 'question',
         message: `Copy ${plural(count, 'item', 'items')} into "${destName}"?`,
-        detail: 'The originals stay where they are.',
         buttons: ['Copy', 'Cancel'],
         defaultId: 0,
         cancelId: 1,

@@ -10,8 +10,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { createLogger } from '@kernel/log/contract'
 import { RUNTIME_STOP_DEADLINE_MS } from '../contract'
-import { ensureLocalEndpoint } from '../node'
-import { readRuntimeInfo } from './runtimeInfo'
+import { ensureLocalEndpoint, readRuntimeInfo, socketAnswers } from '../node'
 
 const log = createLogger('runtime-socket')
 
@@ -99,20 +98,6 @@ async function withTakeoverLock<T>(dataDir: string, fn: () => Promise<T>): Promi
 }
 
 /** Whether something accepts a connection on `endpoint`. */
-export function socketAnswers(endpoint: string, timeoutMs: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect(endpoint)
-    const done = (alive: boolean) => {
-      clearTimeout(timer)
-      socket.destroy()
-      resolve(alive)
-    }
-    const timer = setTimeout(() => done(false), timeoutMs)
-    socket.once('connect', () => done(true))
-    socket.once('error', () => done(false))
-  })
-}
-
 /** Waits for the daemon that last owned the workspace to exit. One still
  *  alive after `timeoutMs` is stuck in its shutdown: it no longer serves
  *  anyone but still holds the workspace's files, so it is killed. A pid that

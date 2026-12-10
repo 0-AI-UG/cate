@@ -13,7 +13,7 @@ import { createLogger } from '@kernel/log/contract'
 import type { PanelPlacementOptions } from '@panels/framework/contract'
 import type { RefTarget } from '@workspace/files/client'
 import type { FileLineLocation } from '@workspace/files/contract'
-import { isAnyFileDrag, resolveFileDrop, takeFileDrop } from '../../../workspace/files'
+import { isFileDrag, resolveFileDrop, takeFileDrop } from '../../../workspace/files'
 
 const log = createLogger('file-drop')
 
@@ -48,7 +48,7 @@ export function dropFilesInto(target: RefTarget, dataTransfer: DataTransfer): Pr
 /** Drop handling for a dock or canvas: opens the dropped files there. */
 export function useDockFileDrop(workspaceId: string, placement: () => PanelPlacementOptions) {
   const onDragOver = useCallback((e: React.DragEvent<HTMLElement>) => {
-    if (!isAnyFileDrag(e)) return
+    if (!isFileDrag(e)) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'copy'
   }, [])
@@ -91,10 +91,6 @@ const useFileDropStore = create<FileDropState>((set) => ({
 
 export function useFileDragActive(): boolean {
   return useFileDropStore((state) => state.active)
-}
-
-export function isFileDrag(e: DragEvent): boolean {
-  return isAnyFileDrag(e)
 }
 
 /** Tracks the file-drop host under the cursor. Once per window. */
@@ -149,8 +145,8 @@ export const FileDropOverlay: React.FC = () => {
         pointerEvents: 'none',
         zIndex: 60,
         boxSizing: 'border-box',
-        border: '2px dashed rgba(74, 158, 255, 0.7)',
-        background: 'rgba(74, 158, 255, 0.12)',
+        border: '2px dashed var(--drop-outline)',
+        background: 'var(--drop-fill)',
         borderRadius: 6,
         display: 'flex',
         alignItems: 'center',
@@ -161,8 +157,8 @@ export const FileDropOverlay: React.FC = () => {
         style={{
           fontSize: 12,
           fontWeight: 500,
-          color: '#fff',
-          background: 'rgba(34, 92, 158, 0.92)',
+          color: 'var(--text-inverse)',
+          background: 'var(--drop-label)',
           padding: '4px 10px',
           borderRadius: 6,
           boxShadow: '0 2px 8px rgba(0,0,0,0.35)',

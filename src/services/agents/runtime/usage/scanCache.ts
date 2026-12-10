@@ -5,7 +5,7 @@
 import path from 'node:path'
 import { isAgentId, type AgentId } from '../../contract'
 import type { AgentUsageRecord } from '../sessions/types'
-import { GUARD_LENGTH, type TranscriptPosition } from './transcripts'
+import { GUARD_LENGTH, type TranscriptPosition } from '../transcripts'
 
 export const SCAN_CACHE_VERSION = 1
 

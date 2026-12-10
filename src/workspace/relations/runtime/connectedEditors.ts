@@ -1,17 +1,11 @@
-// Connected editors (9.7, docs/connected-editors.md): an editor reachable
-// through a terminal panel's outgoing relations shares a working file
-// with the agent. This service decides which editors are shared, tells their
+// Connected editors (9.7, docs/connected-editors.md): an editor directly
+// connected to an execution panel shares a working file with the agent. This service decides which editors are shared, tells their
 // sessions, and flushes them before a prompt is submitted. Editor sessions
 // live in a higher layer; the composition root passes the lookup.
 
 import { RpcError } from '@kernel/rpc/contract'
 import type { PanelId, PanelRecord, WorkspaceDocument } from '@workspace/document/contract'
-import {
-  compileRelationContext,
-  isExecutionSurface,
-  relationPanels,
-  type RelationRoleOf,
-} from '../contract'
+import { connectedPanelIds, type RelationRoleOf } from '../contract'
 
 /** What an editor session offers for sharing. */
 export interface SharedEditor {
@@ -36,7 +30,7 @@ export interface ConnectedEditorsDeps {
 }
 
 export interface ConnectedEditors {
-  /** The text editors reachable from an execution panel's relations. */
+  /** The text editors directly connected to an execution panel. */
   connected(sourceId: PanelId): PanelRecord[]
   /** Tells every editor whether it is shared now. Runs on document and
    *  setting changes; exposed for tests and for late editor sessions. */
@@ -50,11 +44,12 @@ export interface ConnectedEditors {
 
 export function createConnectedEditors(deps: ConnectedEditorsDeps): ConnectedEditors {
   const connectedIn = (doc: WorkspaceDocument, sourceId: PanelId): PanelRecord[] => {
-    const panels = relationPanels(Object.values(doc.panels), deps.relationRole)
-    const context = compileRelationContext(sourceId, panels, Object.values(doc.relations))
-    return (context?.relatedPanelIds ?? [])
-      .filter((id) => panels[id]?.role.sharesFile?.(panels[id]))
-      .map((id) => doc.panels[id])
+    const source = doc.panels[sourceId]
+    if (!source || !deps.relationRole(source.type)?.execution) return []
+    return connectedPanelIds(sourceId, Object.values(doc.relations)).flatMap((id) => {
+      const panel = doc.panels[id]
+      return panel && deps.relationRole(panel.type)?.sharesFile?.(panel) ? [panel] : []
+    })
   }
 
   let shared = new Set<PanelId>()
@@ -68,7 +63,7 @@ export function createConnectedEditors(deps: ConnectedEditorsDeps): ConnectedEdi
     const next = new Set<PanelId>()
     if (deps.enabled()) {
       for (const source of Object.values(doc.panels)) {
-        if (!isExecutionSurface({ role: deps.relationRole(source.type) ?? {} })) continue
+        if (!deps.relationRole(source.type)?.execution) continue
         for (const editor of connectedIn(doc, source.id)) next.add(editor.id)
       }
     }

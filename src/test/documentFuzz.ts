@@ -143,11 +143,11 @@ export function randomChange(doc: WorkspaceDocument, rng: Rng, newId: () => stri
   if (roll < 88) {
     return {
       kind: 'addRelation',
-      relation: { id: newId(), fromPanelId: someId(), toPanelId: someId(), kind: rng.pick(['use', 'context', 'verify', 'trigger'] as const) },
+      relation: { id: newId(), fromPanelId: someId(), toPanelId: someId() },
     }
   }
   if (roll < 91 && relations.length) {
-    return { kind: 'updateRelation', id: rng.pick(relations).id, patch: rng.chance(0.5) ? { label: `l${rng.int(9)}` } : { label: null, waypoint: { x: rng.int(99), y: 1 } } }
+    return { kind: 'updateRelation', id: rng.pick(relations).id, patch: rng.chance(0.5) ? { waypoint: null } : { waypoint: { x: rng.int(99), y: 1 } } }
   }
   if (roll < 93 && relations.length) return { kind: 'removeRelation', id: rng.pick(relations).id }
   if (roll < 97) {

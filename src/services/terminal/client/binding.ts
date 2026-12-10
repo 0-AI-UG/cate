@@ -33,14 +33,13 @@ export interface XtermLike {
   onBinary?(listener: (data: string) => void): Disposable
 }
 
-export type ProcessProxy = Pick<CapabilityProxy<typeof processCapability>, 'attach' | 'view' | 'fit'>
+export type ProcessProxy = Pick<CapabilityProxy<typeof processCapability>, 'attach' | 'fit'>
 
 export interface BindTerminalOptions {
   terminal: XtermLike
   process: ProcessProxy
   /** The runtime terminal id. */
   id: string
-  visible?: boolean
   /** The most scrollback lines this view keeps; the attach's screen carries
    *  no more. Default: all of it. */
   scrollback?: number
@@ -58,28 +57,21 @@ export interface TerminalBinding {
   /** Sizes the PTY to the grid this view holds, so it shows it whole. The
    *  PTY's size changes only through a fit. */
   fit(size: { cols: number; rows: number }): void
-  setVisible(visible: boolean): void
   dispose(): void
 }
 
 export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
   const { terminal, process: proc, id } = options
   const encoder = new TextEncoder()
-  let visible = options.visible !== false
   let viewer: string | null = null
   let sub: Subscription<AttachEvent, AttachEnd> | null = null
   let disposed = false
-
-  const view = (): void => {
-    if (!viewer || disposed) return
-    proc.view({ id, viewer, visible }).catch(() => {})
-  }
 
   const attach = (): void => {
     viewer = null
     // `resume` re-opens the attach after a reconnect; it starts with a fresh
     // screen, so nothing is lost or doubled.
-    const current = proc.attach({ id, visible, ...(options.scrollback !== undefined ? { scrollback: options.scrollback } : {}) }, { manualAck: true, resume: true })
+    const current = proc.attach({ id, ...(options.scrollback !== undefined ? { scrollback: options.scrollback } : {}) }, { manualAck: true, resume: true })
     sub = current
     current.onEvent((event) => {
       if (event.kind === 'screen') {
@@ -87,8 +79,6 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
         options.onSize?.({ cols: event.cols, rows: event.rows })
         terminal.reset()
         if (event.data) writeTerminal(terminal, event.data)
-        // The view may have been hidden while the attach was in flight.
-        view()
       } else if (event.kind === 'size') {
         options.onSize?.({ cols: event.cols, rows: event.rows })
       } else if (event.kind === 'exit') {
@@ -115,11 +105,6 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
     fit(size) {
       if (disposed) return
       proc.fit({ id, cols: size.cols, rows: size.rows }).catch(() => {})
-    },
-    setVisible(next) {
-      if (next === visible) return
-      visible = next
-      view()
     },
     dispose() {
       if (disposed) return

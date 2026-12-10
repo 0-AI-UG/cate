@@ -12,16 +12,18 @@ import { GitHubSettings, WorktreeSettings } from '../../workspace/repository'
 import { SkillsSettings } from '../../workspace/skills'
 import { AgentSetupSettings } from '../../services/agents'
 import { useUIStore } from '../state/uiStore'
-import { useOtherClients, useDocument } from '../../client/document'
-import { PanelTitle, usePanelTitles } from '../../client/host'
+import { useOtherClients } from '../../client/document'
 import { clientIdentity } from '@client/connections'
+import { stopConnected } from '@client/workspaces'
+import { clientUi, errorMessage } from '@kernel/interaction'
 import { tryClientApp } from '../app'
 import { DevicesPage } from '../pairing/DevicesPage'
 import { ConnectionNotice } from '../sidebar/connectionStatus'
+import { confirmStop } from '../workspace/stopWorkspace'
 import { AppearancePage } from './pages/AppearancePage'
 import { CanvasPage, WorkspaceCanvasPage } from './pages/CanvasPage'
 import { ShortcutsPage } from './pages/ShortcutsPage'
-import { BrowserPage, EditorPage, NotificationsPage, SidebarPage, TerminalPage, WorkspaceBrowserPage, WorkspaceTerminalPage } from './pages/clientPages'
+import { BrowserPage, EditorPage, NotificationsPage, TerminalPage, WorkspaceBrowserPage, WorkspaceTerminalPage } from './pages/clientPages'
 import { registerSettingsPage, type SettingsPage, type SettingsPageProps } from './registry'
 import { openAgentSetupTerminal } from './agentSetupNavigation'
 
@@ -32,16 +34,18 @@ function RuntimePage({ workspaceId }: SettingsPageProps): JSX.Element | null {
 function AvailabilityPage({ workspaceId }: { workspaceId: string }): JSX.Element {
   const connection = tryClientApp()?.connections.get(workspaceId)
   const others = useOtherClients(workspaceId)
-  const panels = useDocument(workspaceId, (document) => document.panels)
-  const titles = usePanelTitles(workspaceId)
   const ownKey = clientIdentity().device.publicKey
+  const stop = () => {
+    if (!connection) return
+    const name = tryClientApp()?.workspaces.get(workspaceId)?.name ?? workspaceId
+    void stopConnected(connection, confirmStop(name, connection.startsRuntime))
+      .catch((err: unknown) => clientUi().showError(errorMessage(err, `Could not stop ${name}`)))
+  }
   return (
     <AvailabilitySettings
       workspaceId={workspaceId}
-      panelTitle={(panelId) => panels[panelId] ? titles.label(panels[panelId]) : undefined}
-      renderPanelTitle={(panelId) => panels[panelId] ? <PanelTitle {...titles.props(panels[panelId])} /> : undefined}
+      onStop={stop}
       connected={['this device', ...new Set(others.filter((c) => c.device.publicKey !== ownKey).map((c) => c.device.name))]}
-      onAddDevice={() => useUIStore.getState().openShare(workspaceId)}
     >
       <ConnectionNotice connection={connection} />
     </AvailabilitySettings>
@@ -68,26 +72,25 @@ function AgentsPage({ workspaceId }: SettingsPageProps): JSX.Element {
 
 
 export const DEFAULT_SETTINGS_PAGES: readonly SettingsPage[] = [
-  // This device. General (0) and Updates (90) come from the desktop shell.
-  { id: 'appearance', title: 'Appearance', scope: 'client', group: 'general', order: 10, component: AppearancePage },
-  { id: 'notifications', title: 'Notifications', scope: 'client', group: 'general', order: 20, component: NotificationsPage },
-  { id: 'sidebar', title: 'Sidebar', scope: 'client', group: 'layout', order: 10, component: SidebarPage },
-  { id: 'canvas', title: 'Canvas', scope: 'client', group: 'layout', order: 20, component: CanvasPage },
-  { id: 'terminal', title: 'Terminal', scope: 'client', group: 'tools', order: 10, component: TerminalPage },
-  { id: 'editor', title: 'Editor', scope: 'client', group: 'tools', order: 20, component: EditorPage },
-  { id: 'browser', title: 'Browser', scope: 'client', group: 'tools', order: 30, component: BrowserPage },
-  { id: 'shortcuts', title: 'Shortcuts', scope: 'client', group: 'tools', order: 40, component: ShortcutsPage },
   // The active workspace.
-  { id: 'runtime', title: 'Availability', scope: 'workspace', group: 'runtime', order: 10, component: RuntimePage },
-  { id: 'devices', title: 'Devices', scope: 'workspace', group: 'runtime', order: 20, component: DevicesPage },
+  { id: 'agents', title: 'Agents', scope: 'workspace', group: 'agents', order: 0, component: AgentsPage },
+  { id: 'skills', title: 'Skills', scope: 'workspace', group: 'agents', order: 10, component: SkillsPage },
+  { id: 'cli', title: 'CLI', scope: 'workspace', group: 'agents', order: 20, component: CliSettingsPage },
+  { id: 'worktrees', title: 'Worktrees', scope: 'workspace', group: 'sourceControl', order: 10, component: WorktreesPage },
+  { id: 'github', title: 'GitHub', scope: 'workspace', group: 'sourceControl', order: 20, component: GitHubPage },
   { id: 'workspace-terminal', title: 'Terminal', scope: 'workspace', group: 'tools', order: 10, component: WorkspaceTerminalPage },
   { id: 'workspace-browser', title: 'Browser', scope: 'workspace', group: 'tools', order: 20, component: WorkspaceBrowserPage },
   { id: 'workspace-canvas', title: 'Canvas', scope: 'workspace', group: 'tools', order: 30, component: WorkspaceCanvasPage },
-  { id: 'worktrees', title: 'Worktrees', scope: 'workspace', group: 'sourceControl', order: 10, component: WorktreesPage },
-  { id: 'github', title: 'GitHub', scope: 'workspace', group: 'sourceControl', order: 20, component: GitHubPage },
-  { id: 'agents', title: 'Agents', scope: 'workspace', group: 'agents', order: 0, component: AgentsPage },
-  { id: 'cli', title: 'CLI', scope: 'workspace', group: 'agents', order: 10, component: CliSettingsPage },
-  { id: 'skills', title: 'Skills', scope: 'workspace', group: 'agents', order: 30, component: SkillsPage },
+  { id: 'runtime', title: 'Availability', scope: 'workspace', group: 'runtime', order: 10, component: RuntimePage },
+  { id: 'devices', title: 'Devices', scope: 'workspace', group: 'runtime', order: 20, component: DevicesPage },
+  // This device. General (0) and Updates (90) come from the desktop shell.
+  { id: 'appearance', title: 'Appearance', scope: 'client', group: 'general', order: 10, component: AppearancePage },
+  { id: 'notifications', title: 'Notifications', scope: 'client', group: 'general', order: 20, component: NotificationsPage },
+  { id: 'canvas', title: 'Canvas', scope: 'client', group: 'layout', order: 10, component: CanvasPage },
+  { id: 'terminal', title: 'Terminal', scope: 'client', group: 'tools', order: 10, component: TerminalPage },
+  { id: 'editor', title: 'Editor', scope: 'client', group: 'tools', order: 20, component: EditorPage },
+  { id: 'browser', title: 'Browser', scope: 'client', group: 'tools', order: 30, component: BrowserPage },
+  { id: 'shortcuts', title: 'Shortcuts', scope: 'client', group: 'tools', order: 90, component: ShortcutsPage },
 ]
 
 export function registerDefaultSettingsPages(): () => void {

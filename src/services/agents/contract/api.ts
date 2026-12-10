@@ -6,7 +6,6 @@ import {
   ArgError,
   arr,
   defineCateApi,
-  defineCliArea,
   num,
   obj,
   opt,
@@ -36,23 +35,6 @@ function parseWaitTimeoutMs(raw: string): number {
   return ms / 1_000
 }
 
-/** The CLI permission area of these methods. */
-export const agentCliArea = defineCliArea({
-  label: 'Agents & reviews',
-  read: {
-    key: 'cliAgentReadEnabled',
-    code: 'agent-read-disabled',
-    detail:
-      '`cate agent types / list / wait / read`: observe workers, their conversations and terminal output.',
-  },
-  control: {
-    key: 'cliAgentControlEnabled',
-    code: 'agent-control-disabled',
-    detail:
-      '`cate agent start / send / interrupt`: start and steer terminal agents.',
-  },
-})
-
 export const agentApi = defineCateApi(
   'agent',
   {
@@ -77,7 +59,7 @@ export const agentApi = defineCateApi(
     types: {
       access: 'read',
       handler: 'service',
-      summary: 'List the agent CLIs: whether each can start in a terminal here (its Cate hooks are on)',
+      summary: 'List the agent CLIs: whether each can start in a terminal here (its Cate integration is on)',
       // The first hook inspection can run an installed CLI's own check, as
       // start does.
       timeoutMs: 90_000,
@@ -138,5 +120,5 @@ export const agentApi = defineCateApi(
       args: { targetPanelId: panel().pos('panelId').flag('panel').help('Agent panel id or unique prefix, from cate agent list') },
     },
   },
-  { area: agentCliArea, summary: 'Start agents, and observe and prompt the agents running in panels' },
+  { summary: 'Start agents, and observe and prompt the agents running in panels' },
 )

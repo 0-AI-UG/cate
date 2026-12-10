@@ -5,13 +5,13 @@
 
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Copy, Minus, Square, X } from 'lucide-react'
-import { useShortcutLabel } from '../ui/kernel/interaction'
+import { Tooltip } from '../ui/kernel/interaction'
 import type { DesktopApi, WindowState } from '../contract'
 import { TRAFFIC_LIGHTS_WIDTH } from './desktopPort'
 
-/** Matches the top chrome of dock tabs and the sidebar. */
-const MAC_CHROME_HEIGHT = 44
-const TITLE_BAR_HEIGHT = 28
+/** Matches the top chrome of dock tabs and the sidebar; the traffic lights (y 11) centre on it. */
+const MAC_CHROME_HEIGHT = 36
+const TITLE_BAR_HEIGHT = 32
 
 const DRAG = { WebkitAppRegion: 'drag' } as CSSProperties
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties
@@ -55,25 +55,29 @@ function MenuBar({ api }: { api: DesktopApi }) {
 }
 
 function WindowControls({ api, maximized }: { api: DesktopApi; maximized: boolean }) {
-  const shortcutLabel = useShortcutLabel()
   const button = 'h-full w-11 flex items-center justify-center text-secondary transition-colors'
   return (
     <div className="flex items-center h-full shrink-0" style={NO_DRAG}>
-      <button type="button" aria-label="Minimize" title="Minimize" className={`${button} hover:bg-surface-hover hover:text-primary`} onClick={() => void api.window.minimize()}>
-        <Minus size={15} />
-      </button>
-      <button
-        type="button"
-        aria-label={maximized ? 'Restore' : 'Maximize'}
-        title={maximized ? 'Restore' : 'Maximize'}
-        className={`${button} hover:bg-surface-hover hover:text-primary`}
-        onClick={() => void api.window.toggleMaximize()}
-      >
-        {maximized ? <Copy size={13} /> : <Square size={12} />}
-      </button>
-      <button type="button" aria-label="Close" title={shortcutLabel('closeWindow', 'Close')} className={`${button} hover:bg-red-600 hover:text-white`} onClick={() => void api.window.close()}>
-        <X size={15} />
-      </button>
+      <Tooltip label="Minimize">
+        <button type="button" aria-label="Minimize" className={`${button} hover:bg-surface-hover hover:text-primary`} onClick={() => void api.window.minimize()}>
+          <Minus size={15} />
+        </button>
+      </Tooltip>
+      <Tooltip label={maximized ? 'Restore' : 'Maximize'}>
+        <button
+          type="button"
+          aria-label={maximized ? 'Restore' : 'Maximize'}
+          className={`${button} hover:bg-surface-hover hover:text-primary`}
+          onClick={() => void api.window.toggleMaximize()}
+        >
+          {maximized ? <Copy size={13} /> : <Square size={12} />}
+        </button>
+      </Tooltip>
+      <Tooltip action="closeWindow" label="Close">
+        <button type="button" aria-label="Close" className={`${button} hover:bg-danger hover:text-inverse`} onClick={() => void api.window.close()}>
+          <X size={15} />
+        </button>
+      </Tooltip>
     </div>
   )
 }

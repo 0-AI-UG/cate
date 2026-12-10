@@ -17,7 +17,7 @@ import {
   type BrowserSurfaceOp,
   type BrowserSurfaceResult,
 } from '@services/browser/contract'
-import type { BrowserNewTabBehavior, BrowserSearchEngine } from '@services/browser/contract/settings'
+import type { BrowserSearchEngine } from '@services/browser/contract/settings'
 import { createPageControl, pageCall, type PageControl, type PageControlDeps } from '@services/browser/runtime'
 import { isCanvasDock, placementOf, type Json, type PanelRecord } from '@workspace/document/contract'
 import { PanelSession, type OpContext, type OpHandlers, type PanelSessionClass, type SessionKit, type SurfaceCallOptions } from '@panels/framework/runtime'
@@ -47,8 +47,7 @@ export interface BrowserSessionDeps {
       subscribe(panelId: string, cb: (entries: BrowserDownloadEntry[]) => void): () => void
     }
   }
-  /** Workspace settings: `browserSearchEngine`, `browserNewTabBehavior`,
-   *  `browserHomepage`. */
+  /** Workspace settings: `browserSearchEngine`. */
   settings: { get(key: string): unknown }
   /** The workspace's files: a typed path or `file://` URL loads the
    *  workspace's file through `serveUrl`, never the client's disk. */
@@ -312,11 +311,9 @@ export class BrowserSession extends PanelSession<BrowserSnapshot, BrowserOp> {
   /** Opens a tab on `url` (a `file://` URL through the workspace's file
    *  server, like `navigate`). Returns the new tab's id. */
   async newTab(url?: string, source: string | null = null, openedBy: BrowserTabOpener = null): Promise<string> {
-    const homepage = this.deps.settings.get('browserHomepage')
-    const behavior = this.deps.settings.get('browserNewTabBehavior') as BrowserNewTabBehavior | undefined
     const file = url ? filePathOfUrl(url) : null
     const page = file ? await this.deps.files.serveUrl(file) : url
-    const target = page || (behavior === 'homepage' && typeof homepage === 'string' && homepage) || BROWSER_NEW_TAB_URL
+    const target = page || BROWSER_NEW_TAB_URL
     const tab: BrowserTab = {
       id: this.nextTabId(),
       url: target,
