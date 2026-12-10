@@ -61,8 +61,9 @@ export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, ov
 
   const ui = useUIStore.getState
   const utilities = (
-    <div className="absolute bottom-0 inset-x-0 z-10 flex items-center gap-1 px-2 pb-2 pt-16">
-      {/* The list scrolls behind and fades out toward the top, no hard edge. */}
+    <div className="absolute bottom-0 inset-x-0 z-10 flex items-center gap-1 px-2 pb-2 pt-16 pointer-events-none">
+      {/* The list scrolls behind and fades out toward the top, no hard edge.
+          Only the buttons take the pointer, so rows behind the fade stay usable. */}
       <div
         aria-hidden
         className="absolute inset-0 -z-10 pointer-events-none"
@@ -78,7 +79,7 @@ export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, ov
             type="button"
             aria-label={label}
             onClick={() => ui().openOverlay({ view })}
-            className="flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-secondary hover:bg-hover transition-colors"
+            className="pointer-events-auto flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-secondary hover:bg-hover transition-colors"
           >
             <ButtonIcon size={16} className="pointer-events-none" />
           </button>
@@ -90,12 +91,12 @@ export function Sidebar({ defaultWidth = 280, minWidth = 220, maxWidth = 400, ov
           aria-label="Settings"
           aria-pressed={settingsOpen}
           onClick={() => ui().toggleSettings()}
-          className="flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-secondary hover:bg-hover transition-colors"
+          className="pointer-events-auto flex items-center justify-center w-6 h-6 rounded-md text-muted hover:text-secondary hover:bg-hover transition-colors"
         >
           <Gear size={16} className="pointer-events-none" />
         </button>
       </Tooltip>
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-1 pointer-events-auto">
         <Tooltip action="whatsNew" label="What's New" placement="top">
           <button
             type="button"
