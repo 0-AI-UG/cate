@@ -4,7 +4,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight as CaretRight, Folder, Globe, Server } from 'lucide-react'
-import { MoreButton, showContextMenu, Tooltip } from '../../kernel/interaction'
+import { MoreButton, showContextMenu, Tooltip, useSweep } from '../../kernel/interaction'
 import { declaredActions } from '@kernel/interaction'
 import type { ContextMenuItem, MenuAnchor } from '@kernel/interaction/contract'
 import { useConnectionState, useWorkspaceRoot } from '../../client/connections'
@@ -192,6 +192,8 @@ export function WorkspaceRow({
   const canExpand = connected && tree.count > 0
   // The panels, as small icons, while collapsed.
   const collapsedRecords = tree.primary.canvases.flatMap(({ record, children }) => [record, ...children]).concat(tree.primary.topLevel)
+  // A busy icon there pulses once with each shimmer sweep.
+  useSweep(!isExpanded && canExpand && collapsedRecords.slice(0, 8).some((record) => titles.decorations[record.id]?.busy))
 
   return (
     <div
@@ -272,7 +274,7 @@ export function WorkspaceRow({
               onClick={(e) => { e.stopPropagation(); void revealPanel(workspaceId, record.id) }}
               className={`flex h-5 w-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-strong ${
                 titles.decorations[record.id]?.logo ? '' : 'opacity-80 hover:opacity-100'
-              } ${titles.decorations[record.id]?.busy ? 'animate-pulse' : ''}`}
+              } ${titles.decorations[record.id]?.busy ? 'cate-sweep-pulse' : ''}`}
             >
               <PanelIcon type={record.type} size={11} logo={titles.decorations[record.id]?.logo} logoAlt={titles.decorations[record.id]?.logoAlt} />
             </button>

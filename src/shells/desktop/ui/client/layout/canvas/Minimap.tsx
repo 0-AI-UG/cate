@@ -24,8 +24,8 @@ function themedPanelColor(panelType: string | undefined): string {
   return panelType ? `var(--panel-${panelType}, var(--surface-4))` : 'var(--surface-4)'
 }
 
-/** `fade` dissolves the nodes toward that side and blurs them there, so
- *  controls can sit over the map; the viewport outline stays sharp on top. */
+/** `fade` dissolves the nodes toward that side, so controls can sit over
+ *  the map; the viewport outline stays sharp on top. */
 function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' | 'to bottom' }) {
   const nodeList = useCanvasView((s) => Object.values(s.nodes), shallowArrayEqual)
   const zoomLevel = useCanvasView((s) => s.zoomLevel)
@@ -167,7 +167,7 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
       <div
         style={{
           position: 'absolute', inset: 0,
-          ...(fade ? { maskImage: `linear-gradient(${fade}, #000 30%, rgba(0,0,0,0.6) 100%)`, WebkitMaskImage: `linear-gradient(${fade}, #000 30%, rgba(0,0,0,0.6) 100%)` } : {}),
+          ...(fade ? { maskImage: `linear-gradient(${fade}, #000 30%, rgba(0,0,0,0.3) 100%)`, WebkitMaskImage: `linear-gradient(${fade}, #000 30%, rgba(0,0,0,0.3) 100%)` } : {}),
         }}
       >
       {nodeList.map((node) => {
@@ -229,18 +229,6 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
       })}
 
       </div>
-      {fade && (
-        <div
-          className="backdrop-blur-[7px]"
-          style={{
-            position: 'absolute', left: 0, right: 0, height: 48, pointerEvents: 'none',
-            ...(fade === 'to bottom' ? { bottom: 0 } : { top: 0 }),
-            maskImage: `linear-gradient(${fade}, transparent, #000)`,
-            WebkitMaskImage: `linear-gradient(${fade}, transparent, #000)`,
-          }}
-        />
-      )}
-
       {/* Moved imperatively on pan by the subscription above. */}
       <div
         ref={viewportRectRef}

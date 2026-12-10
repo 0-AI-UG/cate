@@ -28,8 +28,9 @@ import { ESCAPE_KEY, Kbd } from './Keys'
 /** The line under a dialog's title (where, which file, which version). */
 const SUBTITLE = 'truncate text-[11.5px] text-[color-mix(in_srgb,var(--text-muted)_85%,transparent)]'
 
-/** Dimmed, blurred backdrop shared by every full-screen modal. */
-export const BACKDROP = 'bg-black/60 backdrop-blur-[6px]'
+/** Dimmed backdrop shared by every full-screen modal. No blur: a backdrop blur
+ *  redraws the whole window whenever something under it repaints. */
+export const BACKDROP = 'bg-black/65'
 
 /** The card surface every modal/overlay shares (Settings-window chrome). */
 export const CARD_SURFACE =
