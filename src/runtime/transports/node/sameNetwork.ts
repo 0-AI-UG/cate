@@ -50,17 +50,62 @@ export interface Advertisement {
   stop(): Promise<void>
 }
 
-export function advertiseRuntime(options: { runtimeId: string; port: number; onError?: (error: Error) => void }): Advertisement {
-  const bonjour = new Bonjour({}, (error: Error) => options.onError?.(error))
+/** Where mDNS runs (multicast-dns options). Tests use another port, away
+ *  from the real network, and may keep it on the loopback interface. */
+export interface MdnsOptions {
+  port?: number
+  /** Interface address to join and send on. */
+  interface?: string
+  /** Address to bind; with `interface` set, multicast needs '0.0.0.0'. */
+  bind?: string
+}
+
+/** The host name the advertisement's address records live under. It is the
+ *  runtime's own: the machine's name (`os.hostname()`, bonjour-service's
+ *  default) belongs to the system responder, and answering for it makes
+ *  macOS think another computer took it, rename itself and say so. */
+export function advertisedHost(runtimeId: string): string {
+  return `cate-${runtimeId}.local`
+}
+
+/** How often the advertisement checks for changed addresses. */
+const ADDRESS_CHECK_MS = 5_000
+
+/** The addresses the advertisement's records carry (bonjour-service's choice:
+ *  every non-internal interface). */
+function advertisedAddresses(): string {
+  return Object.values(os.networkInterfaces())
+    .flatMap((entries) => entries ?? [])
+    .filter((entry) => !entry.internal && entry.mac !== '00:00:00:00:00:00')
+    .map((entry) => entry.address)
+    .sort()
+    .join(',')
+}
+
+export function advertiseRuntime(options: { runtimeId: string; port: number; mdns?: MdnsOptions; onError?: (error: Error) => void }): Advertisement {
+  const bonjour = new Bonjour({ ...options.mdns }, (error: Error) => options.onError?.(error))
   const service = bonjour.publish({
     name: `cate-${options.runtimeId}`,
+    host: advertisedHost(options.runtimeId),
     type: MDNS_SERVICE_TYPE,
     port: options.port,
     txt: { [MDNS_RUNTIME_ID_KEY]: options.runtimeId },
   })
   service.on('error', (error: Error) => options.onError?.(error))
+  // The records carry the addresses of the moment they were made: after a
+  // network change (another Wi-Fi, a VPN) they are announced again, so
+  // devices that look the runtime up find where it is now.
+  let addresses = advertisedAddresses()
+  const check = setInterval(() => {
+    const now = advertisedAddresses()
+    if (now === addresses) return
+    addresses = now
+    service.stop(() => service.start())
+  }, ADDRESS_CHECK_MS)
+  check.unref()
   return {
     stop: () => new Promise<void>((resolve) => {
+      clearInterval(check)
       bonjour.unpublishAll(() => bonjour.destroy(() => resolve()))
     }),
   }
@@ -69,13 +114,16 @@ export function advertiseRuntime(options: { runtimeId: string; port: number; onE
 export interface DiscoverOptions {
   timeoutMs?: number
   signal?: AbortSignal
+  mdns?: MdnsOptions
 }
 
 /** Addresses of the runtime advertising `runtimeId`, or [] when none answers
  *  in time. Resolves on the first answer. */
 export function discoverRuntime(runtimeId: string, options: DiscoverOptions = {}): Promise<string[]> {
   return new Promise((resolve) => {
-    const bonjour = new Bonjour()
+    // An mDNS failure (no multicast, the port refused) finds nothing; left
+    // unhandled, bonjour-service would throw it in the caller's process.
+    const bonjour = new Bonjour({ ...options.mdns }, () => finish([]))
     let done = false
     const finish = (addresses: string[]) => {
       if (done) return
