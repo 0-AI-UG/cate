@@ -75,7 +75,7 @@ describe('ConnectionBlocker', () => {
     act(() => { vi.advanceTimersByTime(400) })
     expect(cover()?.className).toContain('bg-transparent')
     // One quiet line: reconnecting, and since when.
-    expect(cover()?.textContent).toContain('Reconnecting…')
+    expect(cover()?.textContent).toContain('Reconnecting')
     expect(cover()?.querySelector('[data-status-message]')?.textContent).toContain('Last connected just now.')
   })
 

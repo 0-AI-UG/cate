@@ -34,7 +34,7 @@ export interface MobileTerminals {
 
 function stateText(snapshot: TerminalSnapshot): string | null {
   switch (snapshot.status) {
-    case 'starting': return 'Starting…'
+    case 'starting': return 'Starting'
     case 'running': return null
     case 'exited': return snapshot.exitCode === null ? 'The process exited.' : `The process exited with code ${snapshot.exitCode}.`
     case 'failed': return snapshot.error ?? 'The terminal could not start.'

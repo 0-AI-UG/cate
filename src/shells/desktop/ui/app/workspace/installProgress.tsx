@@ -76,7 +76,7 @@ export function InstallProgressView({ progress, where }: { progress: RuntimeInst
       <span className="text-[12px] text-secondary">{label}</span>
       <ProgressBar value={value} label={label} className="!h-1 !bg-surface-3" />
       <div className="flex items-center justify-between gap-3 text-[11px] tabular-nums text-muted">
-        <span>{detail ?? 'Finishing setup…'}</span>
+        <span>{detail ?? 'Finishing setup'}</span>
         {value !== null && <span>{Math.round(Math.max(0, Math.min(1, value)) * 100)}%</span>}
       </div>
     </div>

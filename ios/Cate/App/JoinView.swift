@@ -24,7 +24,7 @@ struct JoinView: View {
             Form {
                 if busy && link != nil {
                     Section {
-                        LabeledContent("Joining the workspace…") { ProgressView() }
+                        LabeledContent("Joining the workspace") { ProgressView() }
                     }
                 } else {
                     if QRScanner.isAvailable {

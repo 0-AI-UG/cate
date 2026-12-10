@@ -185,7 +185,7 @@ describe('TerminalView', () => {
 
   it('shows startup feedback before the PTY is ready', () => {
     render(<TerminalView {...props(snapshotOf({ ptyId: null, status: 'starting' }))} />)
-    expect(host.textContent).toContain('Starting terminal…')
+    expect(host.textContent).toContain('Starting terminal')
     expect(process_.attaches).toHaveLength(0)
   })
 
