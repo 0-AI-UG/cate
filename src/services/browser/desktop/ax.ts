@@ -184,7 +184,7 @@ export async function readBrowserAX({ frames, viewport, send, register }: AXOpti
     const read = Promise.all([
       frameIndex === 0
         ? send('Accessibility.getFullAXTree')
-        : send('Accessibility.getFullAXTree', source.sessionId ? {} : { frameId: source.frameId }, source.sessionId),
+        : send('Accessibility.getFullAXTree', { frameId: source.frameId }, source.sessionId),
       inspect(source.sessionId),
       frameIndex > 0 && source.frameId
         ? send('DOM.getFrameOwner', { frameId: source.frameId }, source.parentSessionId)

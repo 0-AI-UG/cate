@@ -116,7 +116,7 @@
     "simple-git": "^4.0.2",
     "tldts": "^7.4.9",
     "use-sync-external-store": "^1.6.0",
-    "ws": "^8.21.3",
+    "ws": "^8.23.0",
     "y-monaco": "^0.1.6",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33",
