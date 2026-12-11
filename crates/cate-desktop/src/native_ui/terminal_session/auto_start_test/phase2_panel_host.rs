@@ -139,6 +139,58 @@ async fn a_terminal_created_after_discovery_mounts_without_a_refresh_tick() {
 }
 
 #[tokio::test]
+async fn filling_and_clearing_scrollback_never_resizes_the_live_pty() {
+    timeout(Duration::from_secs(12), async {
+        let mut fixture = fresh_with(Some(concat!(
+            "initial=$(/bin/stty size) || exit 1; changed=0; trap 'changed=1' WINCH; ",
+            "fill() { i=0; while [ \"$i\" -lt 200 ]; do printf 'scroll row %s\\n' \"$i\"; ",
+            "i=$((i + 1)); done; }; ",
+            "printf 'GRIDREADY\\n'; IFS= read -r trigger; fill; printf 'GRIDFILLED\\n'; ",
+            "IFS= read -r trigger; printf '\\033[H\\033[2J\\033[3JGRIDCLEARED\\n'; ",
+            "IFS= read -r trigger; fill; ",
+            "if [ \"$changed\" = 0 ] && [ \"$(/bin/stty size)\" = \"$initial\" ]; ",
+            "then printf 'GRIDSTABLE\\n'; else printf 'GRIDRESIZED\\n'; fi; IFS= read -r keep",
+        )))
+        .await;
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(100));
+        let (view, terminal) = observe_terminal(&mut fixture, &mut views, &mut refresh).await;
+        let wanted = [fixture.panel.clone()];
+        let initial_size = views.panes()[&fixture.panel].frame.as_ref().unwrap().size;
+
+        for (marker, expect_history) in [
+            ("GRIDREADY", false),
+            ("GRIDFILLED", true),
+            ("GRIDCLEARED", false),
+            ("GRIDSTABLE", true),
+        ] {
+            if marker != "GRIDREADY" {
+                fixture
+                    .client
+                    .terminal_input(terminal, b"continue\n".to_vec())
+                    .unwrap();
+            }
+            loop {
+                views.reconcile(&mut fixture.client, &wanted);
+                assert_eq!(views.views[&fixture.panel].id, view);
+                let frame = views.panes()[&fixture.panel].frame.as_ref().unwrap();
+                assert_eq!(frame.size, initial_size);
+                let output: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+                assert!(!output.contains("GRIDRESIZED"));
+                if output.contains(marker) {
+                    assert_eq!(frame.metadata.history_lines != 0, expect_history);
+                    break;
+                }
+                fixture.step(&mut refresh).await;
+            }
+        }
+        fixture.stop().await;
+    })
+    .await
+    .expect("the same PTY grid must survive scrollback fill, clear and refill");
+}
+
+#[tokio::test]
 async fn kitty_control_c_press_and_release_reach_the_same_pty_in_order() {
     timeout(Duration::from_secs(12), async {
         let mut fixture = fresh_with(Some(concat!(
