@@ -259,6 +259,10 @@ enum {
     PageHistory = 27,
     PageTraverse = 28,
     PageForceReload = 30,
+    PagePointer = 33,
+    PageControls = 34,
+    AnswerPageDialog = 35,
+    AnswerPageFiles = 36,
     PageSlotBytes = 8,
     PdfRenderer = 9,
     PageSlotsRenderer = 10,
@@ -428,6 +432,91 @@ static void check_force_reload(int input, int output, mach_port_t endpoint, pid_
     release_frame(input, output, 3, 0);
     CFRelease(refreshed);
     puts("Ordinary Reload used the cached page and Force Reload painted the fresh one.");
+}
+
+static NSDictionary *page_controls(int input, int output, bool clear) {
+    const uint8_t query[] = {PageControls, 0, 0, 0, 0, 0, 0, 0, 1, clear};
+    probe_request(input, output, query, sizeof(query), 0);
+    uint32_t length;
+    read_reply(output, &length, sizeof(length));
+    length = ntohl(length);
+    require(length > 0 && length <= 65536, "bounded controls response");
+    NSMutableData *data = [NSMutableData dataWithLength:length];
+    read_reply(output, data.mutableBytes, length);
+    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    require([json isKindOfClass:[NSDictionary class]], "controls response is a JSON object");
+    return json;
+}
+
+static void wait_for_control(int input, int output, NSString *kind, NSString *message) {
+    for (int attempt = 0; attempt < 30; attempt++) {
+        NSDictionary *controls = page_controls(input, output, false);
+        if (kind) {
+            id control = controls[@"control"];
+            if ([control isKindOfClass:[NSDictionary class]] &&
+                [control[@"kind"] isEqual:kind] &&
+                (!message || [control[@"message"] isEqual:message])) {
+                return;
+            }
+        } else {
+            for (NSDictionary *entry in controls[@"console"]) {
+                if ([entry[@"text"] isEqual:message]) {
+                    return;
+                }
+            }
+        }
+        usleep(100000);
+    }
+    fprintf(stderr, "Expected Browser control %s and message %s\n", kind.UTF8String ?: "",
+            message.UTF8String ?: "");
+    fprintf(stderr, "Last controls: %s\n", page_controls(input, output, false).description.UTF8String);
+    require(false, "routed Browser page control arrived");
+}
+
+static void page_pointer(int input, int output, uint8_t x, uint8_t event) {
+    const uint8_t pointer[] = {PagePointer, 0, 0, 0, 0, 0, 0, 0, 1, 0, x, 0, 32, event};
+    probe_request(input, output, pointer, sizeof(pointer), 0);
+}
+
+static void check_page_controls(int input, int output, mach_port_t endpoint, pid_t producer) {
+    uint8_t renderer = renderer_status(input, output);
+    require(renderer == PageSlotsControlsRenderer || renderer == PageSlotsPdfControlsRenderer,
+            "renderer supports page controls");
+    const uint64_t slot = open_page_slot(input, output);
+    page_slot_request(input, output, SelectPageSlot, slot, 0);
+    IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                          1, 1, NULL);
+    servo_witness(first, false);
+    release_frame(input, output, 1, 0);
+    CFRelease(first);
+
+    wait_for_control(input, output, nil, @"fixture script ready");
+    page_pointer(input, output, 24, 0);
+    wait_for_control(input, output, nil, @"fixture pointer arrived");
+    page_pointer(input, output, 24, 1);
+    page_pointer(input, output, 24, 2);
+    wait_for_control(input, output, @"confirm", @"fixture confirmation");
+    const uint8_t accept[] = {AnswerPageDialog, 0, 0, 0, 0, 0, 0, 0, 1, 1, 255, 255, 255, 255};
+    probe_request(input, output, accept, sizeof(accept), 0);
+    wait_for_control(input, output, nil, @"fixture dialog accepted");
+    NSArray *messages = page_controls(input, output, true)[@"console"];
+    require(messages.count >= 2 && [page_controls(input, output, false)[@"console"] count] == 0,
+            "read-and-clear forgets the console entries");
+
+    page_pointer(input, output, 40, 0);
+    page_pointer(input, output, 40, 1);
+    page_pointer(input, output, 40, 2);
+    wait_for_control(input, output, @"files", nil);
+    const char file[] = "proof.txt";
+    const char bytes[] = "routed bytes";
+    const uint8_t offer[] = {AnswerPageFiles, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, sizeof(file) - 1};
+    const uint8_t size[] = {0, 0, 0, sizeof(bytes) - 1};
+    write_request(input, offer, sizeof(offer));
+    write_request(input, file, sizeof(file) - 1);
+    write_request(input, size, sizeof(size));
+    probe_request(input, output, (const uint8_t *)bytes, sizeof(bytes) - 1, 0);
+    wait_for_control(input, output, nil, @"fixture received exact file bytes");
+    puts("A live Servo page observed pointer input, confirmation, console clearing and exact chooser bytes.");
 }
 
 static void check_routed_pages(int input, int output, mach_port_t endpoint, pid_t producer) {
@@ -1487,6 +1576,8 @@ static bool run_case(bool candidate, enum LaunchCase test) {
                 check_website_storage(input, output, endpoint, producer_pid, test);
             } else if (CHECK_FORCE_RELOAD) {
                 check_force_reload(input, output, endpoint, producer_pid);
+            } else if (CHECK_PAGE_CONTROLS) {
+                check_page_controls(input, output, endpoint, producer_pid);
             } else if (CHECK_WORKFLOW_ISOLATION) {
                 check_workflow_isolation(input, output, endpoint, producer_pid);
             } else if (CHECK_MEMORY_RETENTION) {

@@ -102,6 +102,7 @@ def build_and_run(private, candidate, frames, routed, history, titles, pdf_stage
         + f"#define CHECK_KEYBOARD {int(routed is not None and routed.keyboard)}\n"
         + f"#define CHECK_WEBSITE_STORAGE {int(storage)}\n"
         + f"#define CHECK_FORCE_RELOAD {int(routed is not None and routed.force_reload)}\n"
+        + f"#define CHECK_PAGE_CONTROLS {int(routed is not None and routed.page_controls)}\n"
         + f"#define CHECK_WORKFLOW_ISOLATION {int(workflow_isolation)}\n"
         + f"#define CHECK_MEMORY_RETENTION {int(memory_retention)}\n"
         + f"#define CHECK_SHADOW_LIFECYCLE {shadow_lifecycle}\n"
@@ -187,6 +188,8 @@ def main():
                          help="verify cookies, localStorage and IndexedDB across child relaunches and profiles")
     witness.add_argument("--routed-force-reload", action="store_true",
                          help="verify that Force Reload fetches a fresh cacheable document")
+    witness.add_argument("--routed-page-controls", action="store_true",
+                         help="verify pointer, console, confirmation and file chooser against a live page")
     args = parser.parse_args()
     candidate = args.host.resolve(strict=True) if args.host else None
     if candidate and not candidate.is_file():
@@ -219,6 +222,8 @@ def main():
         parser.error("--routed-website-storage requires --routed-frames")
     if args.routed_force_reload and not args.routed_frames:
         parser.error("--routed-force-reload requires --routed-frames")
+    if args.routed_page_controls and not args.routed_frames:
+        parser.error("--routed-page-controls requires --routed-frames")
     target = ROOT / "target/browser-surface"
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="xpc-launch.", dir=target) as private:
@@ -226,7 +231,8 @@ def main():
             connector(websocket=args.routed_websocket, changed_paint=args.routed_changed_paint,
                       scroll=args.routed_scroll, click=args.routed_click,
                       navigation=args.routed_navigation, keyboard=args.routed_keyboard,
-                      storage=args.routed_website_storage, force_reload=args.routed_force_reload)
+                      storage=args.routed_website_storage, force_reload=args.routed_force_reload,
+                      page_controls=args.routed_page_controls)
             if args.routed_frames or pdf_stage else nullcontext()
         )
         with context as routed:

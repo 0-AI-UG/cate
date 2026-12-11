@@ -150,6 +150,11 @@ Use `--routed-frames --routed-force-reload` to compare Reload with Force Reload
 against a fresh HTTP cache entry. Ordinary Reload reuses the first response.
 Force Reload requests the same address and paints the changed response.
 
+Use `--routed-frames --routed-page-controls` to drive the host's pointer,
+dialog, console and file chooser commands on a private page. The page observes
+the pointer coordinates, confirms the chosen answer and reads the exact file
+bytes. The fixture verifies that clearing the console removes its prior entries.
+
 Use `--host <candidate> --pdf-stage <stage> --pdf-scan <scan.pdf>` to check
 PDF capture, rendering and retirement through the private XPC broker. Use
 the pinned asset stage and the four-color `scanned_pdf()` fixture from

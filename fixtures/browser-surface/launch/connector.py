@@ -198,6 +198,38 @@ STORAGE_ROUTES = {
     path.encode(): (b"text/html; charset=utf-8", STORAGE_HTML % path.rsplit("/", 1)[1].encode())
     for path in (*STORAGE_PAGES, STORAGE_PEER_PAGE)
 }
+CONTROLS_PAGE = "/page-controls"
+CONTROLS_ROUTES = {
+    CONTROLS_PAGE.encode(): (
+        b"text/html; charset=utf-8",
+        b"<!doctype html><meta charset=utf-8><title>Page controls</title><link rel=icon href='data:,'>"
+        b"<style>" + (CSS % COLORS) + b"""
+button{position:absolute;top:24px;width:16px;height:16px;padding:0;appearance:none;
+       background:transparent;border:0;outline:0}
+#ask{left:16px}#choose{left:32px}
+</style>
+<aside></aside><button id="ask" aria-label="Ask"></button>
+<button id="choose" aria-label="Choose"></button><input id="files" type="file" hidden>
+<script>
+const ask = document.querySelector('#ask');
+const files = document.querySelector('#files');
+document.addEventListener('mousemove', event => {
+    if (event.clientX === 24 && event.clientY === 32) console.log('fixture pointer arrived');
+});
+ask.onclick = () => setTimeout(() => {
+    if (confirm('fixture confirmation')) console.log('fixture dialog accepted');
+}, 0);
+document.querySelector('#choose').onclick = () => files.click();
+files.onchange = async () => {
+    const file = files.files[0];
+    if (file.name === 'proof.txt' && await file.text() === 'routed bytes') {
+        console.log('fixture received exact file bytes');
+    }
+};
+console.log('fixture script ready');
+</script>""",
+    ),
+}
 
 
 def read_exact(stream, length):
@@ -317,7 +349,7 @@ class Server(socketserver.ThreadingTCPServer):
 
 class Connector:
     def __init__(self, server, origin_port, websocket, paint_gate, scroll, click, navigation,
-                 keyboard=False, storage=False, force_reload=False):
+                 keyboard=False, storage=False, force_reload=False, page_controls=False):
         self.server = server
         self.origin_port = origin_port
         self.authority = HOST + b":" + str(origin_port).encode()
@@ -331,7 +363,11 @@ class Connector:
         self.keyboard = keyboard
         self.storage = storage
         self.force_reload = force_reload
-        if force_reload:
+        self.page_controls = page_controls
+        if page_controls:
+            self.first_page = CONTROLS_PAGE
+            self.routes = CONTROLS_ROUTES
+        elif force_reload:
             self.first_page = PAGES[0]
             self.routes = {route: ROUTES[route] for route in (b"/first", b"/first.css")}
         elif storage:
@@ -491,6 +527,8 @@ class Connector:
                 print("Private connector preserved the original HTTP authority through the history traversal.")
         elif self.keyboard:
             print("Private connector served the keyboard form at its original HTTP authority without navigating on submit.")
+        elif self.page_controls:
+            print("The private origin served the page-controls document without navigation.")
         elif self.force_reload:
             print("The private origin served the cacheable page exactly once before and once after Force Reload.")
         elif self.storage:
@@ -503,7 +541,7 @@ class Connector:
 
 @contextmanager
 def connector(websocket=False, changed_paint=False, scroll=False, click=False, navigation=False,
-              keyboard=False, storage=False, force_reload=False):
+              keyboard=False, storage=False, force_reload=False, page_controls=False):
     # Reserve the logical port without listening. The advertised origin cannot
     # supply a direct response even when a platform resolver maps .localhost.
     with ExitStack() as cleanup, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as logical:
@@ -516,6 +554,7 @@ def connector(websocket=False, changed_paint=False, scroll=False, click=False, n
             fixture = Connector(
                 server, logical.getsockname()[1], websocket, paint_gate, scroll, click, navigation,
                 keyboard=keyboard, storage=storage, force_reload=force_reload,
+                page_controls=page_controls,
             )
             server.fixture = fixture
             listener = threading.Thread(target=server.serve_forever, daemon=True)
