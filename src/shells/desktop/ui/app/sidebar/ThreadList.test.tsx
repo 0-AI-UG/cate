@@ -2,18 +2,16 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import type { PanelAgentState } from '@services/agents/contract'
-import type { TerminalStatus } from '@services/terminal/contract'
 import type { PanelRecord } from '@workspace/document/contract'
 import { ThreadList } from './ThreadList'
 import { revealPanel, selectWorkspace } from '../navigation'
 
 const data = vi.hoisted(() => ({
-  panels: {} as Record<string, PanelRecord>, agents: {} as Record<string, PanelAgentState>, terminals: {} as Record<string, TerminalStatus>, connected: true,
+  panels: {} as Record<string, PanelRecord>, agents: {} as Record<string, PanelAgentState>, connected: true,
 }))
 vi.mock('../../client/document', () => ({ useClientState: () => null, useDocument: (_id: string, select: (d: unknown) => unknown) => select({ panels: data.panels }) }))
 vi.mock('../../client/connections', () => ({ useConnectionState: () => ({ kind: data.connected ? 'connected' : 'offline' }) }))
 vi.mock('../../services/agents', () => ({ useAgentPanels: (_id: string, select: (s: unknown) => unknown) => select(data.agents), AgentMark: () => null }))
-vi.mock('../state/statusStore', () => ({ useTerminalStatuses: () => data.terminals }))
 vi.mock('../app', () => ({ clientApp: () => ({ connections: { get: () => undefined } }) }))
 const titles = vi.hoisted(() => ({ props: (record: { title: string }) => ({ record }) }))
 vi.mock('../../client/host', () => ({
@@ -31,14 +29,10 @@ const agent = (id: string, status: PanelAgentState['status'], canReceivePrompt =
   panel(id)
   data.agents = { ...data.agents, [id]: { panelId: id, agentId: 'codex', agentName: 'Codex', label: 'Codex', status, canReceivePrompt, present: status !== 'finished', session: null, contextPolicy: null } }
 }
-const terminal = (id: string, running: boolean) => {
-  panel(id)
-  data.terminals = { ...data.terminals, [id]: { id, panelId: id, activity: running ? { type: 'running', processName: 'npm test' } : { type: 'idle' }, alive: true, exitCode: null, cwd: '/cate', pid: 1, shell: 'zsh', viewers: 1 } }
-}
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!
 
 beforeEach(() => {
-  data.panels = {}; data.agents = {}; data.terminals = {}; data.connected = true
+  data.panels = {}; data.agents = {}; data.connected = true
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(() => { act(() => root.unmount()); host.remove() })
@@ -84,13 +78,9 @@ it('shows no popover on hover', () => {
   }
 })
 
-it('surfaces a finished command, not an idle or running shell', () => {
-  terminal('shell', false); render()
+it('lists no terminal without an agent', () => {
+  panel('shell'); render()
   expect(rows()).toHaveLength(0)
-  terminal('shell', true); render()
-  expect(rows()).toHaveLength(0)
-  terminal('shell', false); render()
-  expect(rows()).toHaveLength(1)
 })
 
 it('leaves out exited agents and removes stale rows when disconnected or closed', () => {

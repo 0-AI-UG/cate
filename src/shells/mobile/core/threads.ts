@@ -1,6 +1,6 @@
-// Threads for the app's home (architecture 12.5): the panels of every
+// Threads for the app's home (architecture 12.5): the agents of every
 // connected workspace that wait on the person, built as every shell builds
-// them (`ThreadWatch`, `mergeThreads`), with the one warning for agents that
+// them (`workspaceThreads`, `mergeThreads`), with the one warning for agents that
 // report no status, filtered by the home's search (`matchesSearch`, which also
 // picks the workspaces it lists).
 
@@ -8,8 +8,7 @@ import { matchesSearch } from '@kernel/interaction/contract'
 import { eachConnection, type WorkspaceConnection } from '@client/connections'
 import { documentStoreFor } from '@client/document'
 import { machineName, machineOf, type PairedWorkspace } from '@client/workspaces'
-import { ThreadWatch, acquireAgentPanels, mergeThreads, type AgentPanelsHandle, type WorkspaceThreads } from '@services/agents/client'
-import { subscribeTerminalStatuses, terminalStatuses } from '@services/terminal/client'
+import { acquireAgentPanels, mergeThreads, workspaceThreads, type AgentPanelsHandle, type WorkspaceThreads } from '@services/agents/client'
 import type { MobileSearch, MobileThread, MobileUnreportedAgents, MobileWorkspace } from '../contract'
 import type { MobileClient } from './boot'
 
@@ -24,7 +23,6 @@ export interface MobileThreads {
 
 interface Live {
   connection: WorkspaceConnection
-  watch: ThreadWatch
   agents: AgentPanelsHandle
 }
 
@@ -40,9 +38,9 @@ export function createMobileThreads(client: MobileClient): MobileThreads {
   eachConnection(client.connections, (connection) => {
     const { workspaceId } = connection
     const agents = acquireAgentPanels(workspaceId)
-    const entry: Live = { connection, watch: new ThreadWatch(), agents }
+    const entry: Live = { connection, agents }
     live.set(workspaceId, entry)
-    const offs = [agents.subscribe(changed), () => agents.release(), subscribeTerminalStatuses(workspaceId, changed)]
+    const offs = [agents.subscribe(changed), () => agents.release()]
     return () => {
       for (const off of offs) off()
       if (live.get(workspaceId) === entry) live.delete(workspaceId)
@@ -54,17 +52,13 @@ export function createMobileThreads(client: MobileClient): MobileThreads {
     const workspace = live.get(entry.id)
     if (!workspace) return []
     const store = documentStoreFor(entry.id)
-    if (workspace.connection.getState().kind !== 'connected' || !store?.isSynced()) {
-      workspace.watch.reset()
-      return []
-    }
-    return [workspace.watch.read({
+    if (workspace.connection.getState().kind !== 'connected' || !store?.isSynced()) return []
+    return [workspaceThreads({
       workspaceId: entry.id,
       workspaceName: entry.name,
       machineName: machineName(machineOf(entry)),
       panels: store.getSnapshot().panels,
       agents: workspace.agents.getSnapshot(),
-      terminals: terminalStatuses(entry.id),
     })]
   }
 

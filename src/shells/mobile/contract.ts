@@ -329,9 +329,9 @@ export interface MobileOtherClient {
   attentive: boolean
 }
 
-/** A thread (architecture 12.5): a panel that waits on the person, an agent
- *  whose turn is over or that asks something, or a command that finished;
- *  built as every shell builds them (`ThreadWatch`). */
+/** A thread (architecture 12.5): an agent that waits on the person, its turn
+ *  over or asking something; built as every shell builds them
+ *  (`workspaceThreads`). */
 export interface MobileThread {
   /** Unique across workspaces, stable while the panel lives. */
   key: string
