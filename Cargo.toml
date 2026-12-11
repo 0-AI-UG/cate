@@ -31,7 +31,7 @@ cate-client = { path = "crates/cate-client" }
 cate-desktop = { path = "crates/cate-desktop" }
 cate-mobile = { path = "crates/cate-mobile" }
 cate-test-support = { path = "crates/cate-test-support" }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["float_roundtrip", "raw_value"] }
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-perl", "perf"] }
 toml = { version = "=1.2.1", default-features = false, features = ["parse", "serde"] }

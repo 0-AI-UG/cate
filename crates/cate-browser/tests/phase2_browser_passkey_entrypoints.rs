@@ -172,8 +172,8 @@ fn capabilities() -> Capabilities {
     else {
         panic!("incomplete Browser credential capability result {observed:?}");
     };
-    assert_eq!(
-        *secure, true,
+    assert!(
+        *secure,
         "the routed localhost page must be a secure context"
     );
     let capabilities = Capabilities {

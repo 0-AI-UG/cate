@@ -29,7 +29,6 @@ use super::{
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
     repository_session::{RepositoryScreen, RepositorySession},
-    worktree_lifecycle::{WorktreeIntent, WorktreeLifecycle, WorktreeLifecycleScreen},
     review_session::{ReviewAction, ReviewScreens, ReviewSessions},
     terminal_caption_session::{
         TerminalCaptionChange, TerminalCaptionReply, TerminalCaptionWrites,
@@ -39,6 +38,7 @@ use super::{
         TerminalCopyResult, TerminalCopyScope, TerminalPanes, TerminalScroll, TerminalSearchAction,
         TerminalViews,
     },
+    worktree_lifecycle::{WorktreeIntent, WorktreeLifecycle, WorktreeLifecycleScreen},
 };
 use cate_client::{
     DocumentConnectionState, LayoutHistoryDirection, NotificationSettings, PresenceView, TrustState,
@@ -2414,8 +2414,7 @@ impl Owner {
                     _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
                     () = worktree_lifecycle.step(client) => continue,
                 }
-            } else if (repository.mutating_worktree()
-                || repository.mutating_repository_file())
+            } else if (repository.mutating_worktree() || repository.mutating_repository_file())
                 && let Some(client) = connection.client_mut()
             {
                 tokio::select! {
