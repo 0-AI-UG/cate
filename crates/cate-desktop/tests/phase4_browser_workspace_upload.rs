@@ -27,7 +27,7 @@ run_browser() {
     run_browser upload --name Attachment --exact "./$file"
     run_browser wait --text "$file" --timeout 8000
     run_browser click --role button --name "Submit attachment" --exact
-    run_browser wait --text "Upload received" --timeout 8000
+    wait_for_browser_navigation "Upload received"
 } > "$root/browser-upload.log" 2>&1
 
 # Give the outer fixture its normal authenticated snapshot-step receipt.

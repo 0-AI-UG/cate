@@ -139,7 +139,7 @@ const A =
       }
       if (tag === "IMG" || tag === "AREA") return clean(element.getAttribute("alt"));
       if (tag === "FIELDSET") return clean(element.querySelector("legend")?.textContent);
-      if (tag === "IFRAME") return clean(element.getAttribute("title"));
+      if (tag === "FORM" || tag === "IFRAME") return clean(element.getAttribute("title"));
       const own = role(element);
       if (own && NAMED_BY_CONTENT.has(own)) {
         return clean(element.innerText ?? element.textContent) || clean(element.getAttribute("title"));
