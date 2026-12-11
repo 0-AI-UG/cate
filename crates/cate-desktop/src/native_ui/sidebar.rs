@@ -665,8 +665,11 @@ impl WorkspacesView {
                 let entity = cx.entity().downgrade();
                 let folder = folder.clone();
                 agent_threads::render(
-                    &self.threads,
-                    self.snapshot.history.name(&folder).into(),
+                    &[agent_threads::OpenThreads {
+                        workspace: &folder,
+                        name: self.snapshot.history.name(&folder).into(),
+                        read: &self.threads,
+                    }],
                     self.snapshot.ui_state.as_ref().is_some_and(|state| {
                         state
                             .sidebar_tree_collapsed
@@ -675,9 +678,8 @@ impl WorkspacesView {
                     }),
                     projects,
                     move |action, window, cx| {
-                        let _ = entity.update(cx, |view, cx| {
-                            view.thread_action(&folder, action, window, cx)
-                        });
+                        let _ =
+                            entity.update(cx, |view, cx| view.thread_action(action, window, cx));
                     },
                     cx,
                 )
@@ -832,14 +834,18 @@ impl WorkspacesView {
 
     fn thread_action(
         &mut self,
-        folder: &DesktopWorkspace,
         action: agent_threads::ThreadAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use agent_threads::ThreadAction;
         match action {
-            ThreadAction::Reveal(panel) => self.reveal_panel(folder, &panel, window, cx),
+            ThreadAction::Reveal(workspace, panel) => {
+                self.reveal_panel(&workspace, &panel, window, cx);
+            }
+            ThreadAction::AgentSettings(workspace) => {
+                self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
+            }
             ThreadAction::ToggleAttention => {
                 self.toggle_tree_collapsed(ATTENTION_KEY, cx);
             }

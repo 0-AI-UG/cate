@@ -175,3 +175,25 @@ fn agents_without_a_status_are_counted_not_listed() {
     fixture.needs_approval.clear();
     assert_eq!(fixture.read(20), (vec![], 0, None));
 }
+
+#[test]
+fn one_warning_counts_every_open_workspace_and_names_the_first() {
+    let read = |unreported| WorkspaceThreads {
+        threads: Vec::new(),
+        unreported,
+    };
+    let workspaces =
+        ["/quiet", "/first", "/second"].map(|path| DesktopWorkspace::Local(path.into()));
+    let reads = [read(0), read(1), read(2)];
+    let open: Vec<_> = workspaces
+        .iter()
+        .zip(&reads)
+        .map(|(workspace, read)| OpenThreads {
+            workspace,
+            name: "workspace".into(),
+            read,
+        })
+        .collect();
+    assert_eq!(unreported(&open), Some((3, &workspaces[1])));
+    assert_eq!(unreported(&open[..1]), None);
+}

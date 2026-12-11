@@ -8,11 +8,10 @@
 use super::{
     agent_spawn::agent_logo,
     design::{self, ActiveCateTheme, Glyph, metrics},
-    shell::{OpenSettingsPage, SettingsPage},
 };
 use crate::native_ui::design::ui_px;
 use cate_client::AGENT_WAIT_SETTLE;
-use cate_desktop::AgentNotificationSnapshot;
+use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace};
 use cate_model::{AgentHookMode, AgentProvider, AgentStatus, Document, PanelId};
 use cate_protocol::{agent_rpc::ActivityEntry, external_api::TerminalResource};
 use gpui_kit::{
@@ -145,24 +144,41 @@ fn agent<'a>(
 /// What the thread list asks of the App Shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ThreadAction {
-    Reveal(PanelId),
+    Reveal(DesktopWorkspace, PanelId),
+    AgentSettings(DesktopWorkspace),
     /// Fold or unfold "Needs attention".
     ToggleAttention,
 }
 
-/// The one warning, the threads under "Needs attention", then `projects`
+/// An open workspace's threads as the list takes them.
+pub(super) struct OpenThreads<'a> {
+    pub workspace: &'a DesktopWorkspace,
+    pub name: SharedString,
+    pub read: &'a WorkspaceThreads,
+}
+
+/// The agents without a status across `open`, and the first workspace with
+/// one: where the warning opens the agent settings (Electron `mergeThreads`).
+fn unreported<'a>(open: &[OpenThreads<'a>]) -> Option<(usize, &'a DesktopWorkspace)> {
+    let first = open.iter().find(|entry| entry.read.unreported > 0)?;
+    let count = open.iter().map(|entry| entry.read.unreported).sum();
+    Some((count, first.workspace))
+}
+
+/// The one warning, the threads of every `open` workspace under "Needs attention", then `projects`
 /// (Electron `ThreadList`).
 pub(super) fn render(
-    read: &WorkspaceThreads,
-    workspace: SharedString,
+    open: &[OpenThreads<'_>],
     collapsed: bool,
     projects: AnyElement,
     act: impl Fn(ThreadAction, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.cate().app.clone();
-    let warning = (read.unreported > 0).then(|| {
-        let text: SharedString = match read.unreported {
+    let warning = unreported(open).map(|(count, workspace)| {
+        let act = act.clone();
+        let workspace = workspace.clone();
+        let text: SharedString = match count {
             1 => "1 agent without Cate integration".into(),
             count => format!("{count} agents without Cate integration").into(),
         };
@@ -181,8 +197,8 @@ pub(super) fn render(
             .text_size(ui_px(13.0))
             .text_color(theme.text_secondary)
             .hover(|row| row.bg(theme.surface[2]).text_color(theme.text_primary))
-            .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(OpenSettingsPage(SettingsPage::Providers)), cx);
+            .on_click(move |_, window, cx| {
+                act(ThreadAction::AgentSettings(workspace.clone()), window, cx);
             })
             .child(
                 design::icon(Glyph::CircleAlert)
@@ -191,15 +207,17 @@ pub(super) fn render(
             )
             .child(div().flex_1().min_w_0().truncate().child(text))
     });
-    let card = |thread: &Thread| {
+    let card = |(index, entry, thread): (usize, &OpenThreads<'_>, &Thread)| {
+        let name = entry.name.clone();
+        let workspace = entry.workspace.clone();
         let reveal = act.clone();
         let panel = thread.panel.clone();
         div()
             .id(ElementId::Name(
-                format!("agent-thread-{}", thread.panel.as_str()).into(),
+                format!("agent-thread-{index}-{}", thread.panel.as_str()).into(),
             ))
             .role(gpui_kit::Role::Button)
-            .aria_label(SharedString::from(format!("{}, {workspace}", thread.title)))
+            .aria_label(SharedString::from(format!("{}, {name}", thread.title)))
             .my_1()
             .p(ui_px(10.0))
             .rounded(ui_px(8.0))
@@ -207,7 +225,11 @@ pub(super) fn render(
             .hover(|card| card.bg(theme.surface[3]))
             .cursor_pointer()
             .on_click(move |_, window, cx| {
-                reveal(ThreadAction::Reveal(panel.clone()), window, cx);
+                reveal(
+                    ThreadAction::Reveal(workspace.clone(), panel.clone()),
+                    window,
+                    cx,
+                );
             })
             .child(
                 div()
@@ -236,10 +258,11 @@ pub(super) fn render(
                     .truncate()
                     .text_size(ui_px(11.0))
                     .text_color(theme.text_muted)
-                    .child(workspace.clone()),
+                    .child(name),
             )
     };
-    let attention = (!read.threads.is_empty()).then(|| {
+    let count: usize = open.iter().map(|entry| entry.read.threads.len()).sum();
+    let attention = (count > 0).then(|| {
         let act = act.clone();
         div()
             .flex()
@@ -264,7 +287,7 @@ pub(super) fn render(
                     .text_color(theme.text_secondary)
                     .on_click(move |_, window, cx| act(ThreadAction::ToggleAttention, window, cx))
                     .child(div().flex_1().child("Needs attention"))
-                    .child(read.threads.len().to_string())
+                    .child(count.to_string())
                     .child(
                         design::icon(if collapsed {
                             Glyph::ChevronRight
@@ -275,7 +298,18 @@ pub(super) fn render(
                     ),
             )
             .when(!collapsed, |section| {
-                section.children(read.threads.iter().map(card))
+                section.children(
+                    open.iter()
+                        .enumerate()
+                        .flat_map(|(index, entry)| {
+                            entry
+                                .read
+                                .threads
+                                .iter()
+                                .map(move |thread| (index, entry, thread))
+                        })
+                        .map(card),
+                )
             })
     });
     div()
