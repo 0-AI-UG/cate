@@ -1456,6 +1456,15 @@ impl TrustHandle {
                             .then(|| payload["prompt"].as_str())
                             .flatten();
                         reply.prompt_context = agent.prompts.started_turn(provider, submitted);
+                    }
+                    // Every prompt's turn start takes the relation context
+                    // (legacy `encodedPromptContext`); OpenCode asks through
+                    // its own submit report.
+                    if event.kind == cate_model::AgentHookKind::TurnStart
+                        && !projected_opencode
+                        && provider != AgentProvider::OpenCode
+                        && (provider != AgentProvider::Pi || pi_submit)
+                    {
                         relation_panel = Some(agent.session.panel.clone());
                     }
                     // Hooks without a turn ID (Claude) name the turn by its
@@ -2667,13 +2676,13 @@ impl TrustHandle {
     ) -> Result<T, TrustedProcessError> {
         self.process_work(move |inner, state| {
             use cate_protocol::RpcErrorCode as E;
-            let result = if request.cursor.epoch != *inner._endpoint.epoch() {
+            let result = if request.target.epoch() != inner._endpoint.epoch() {
                 Err(E::Conflict)
             } else {
                 state
                     .processes
                     .entries
-                    .get(&TrustedProcessId(request.cursor.terminal))
+                    .get(&TrustedProcessId(request.target.terminal()))
                     .and_then(Entry::visible_screen)
                     .ok_or(E::Gone)
                     .and_then(|screen| screen.selected_text(&request))

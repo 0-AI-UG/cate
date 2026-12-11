@@ -26,7 +26,6 @@ async fn report_prompts_with_a_related_panel() {
 }
 
 #[tokio::test]
-#[ignore = "gap: native-prompt-relation-context-missing"]
 async fn generated_native_prompt_delivers_the_related_panel_once() {
     let (first, second, mode) = codex_relation_replies(CodexRoute::Once).await;
     assert!(
@@ -40,17 +39,18 @@ async fn generated_native_prompt_delivers_the_related_panel_once() {
             .as_deref()
             .is_some_and(|text| text.contains("Checkout investigation Browser"))
     );
-    assert_eq!(mode.as_deref(), Some("off"));
+    // Automatic delivery leaves the user's (default) mode alone.
+    assert_eq!(mode, None);
 }
 
 #[tokio::test]
-#[ignore = "gap: native-prompt-relation-context-missing"]
 async fn generated_native_prompt_renders_the_exact_connected_panel_reference() {
     let (first, _, _) = codex_relation_replies(CodexRoute::Reference).await;
     assert_eq!(
         first.as_deref(),
         Some(concat!(
             "<cate-connected-panels>\n",
+            "Panels connected from your panel. A nested panel is connected from the panel above it.\n",
             "- \"Browser\" (browser, panel 8ba53edf-browser)\n",
             "</cate-connected-panels>"
         ))
@@ -58,17 +58,17 @@ async fn generated_native_prompt_renders_the_exact_connected_panel_reference() {
 }
 
 #[tokio::test]
-#[ignore = "gap: native-prompt-relation-context-missing"]
-async fn generated_native_prompt_lists_only_directly_connected_panels() {
+async fn generated_native_prompt_sends_the_graph_up_to_the_next_terminal() {
+    // backend -> App Browser -> Frontend Agent -> Frontend Source: the walk
+    // includes the next terminal and stops there.
     let (first, _, _) = codex_relation_replies(CodexRoute::DirectOnly).await;
-    let text = first.expect("generated hook omitted the directly connected Browser");
-    assert!(text.contains("App Browser"));
-    assert!(!text.contains("Frontend Agent"));
+    let text = first.expect("generated hook omitted the connected Browser");
+    assert!(text.contains("- \"App Browser\""));
+    assert!(text.contains("  - \"Frontend Agent\""));
     assert!(!text.contains("App.tsx"));
 }
 
 #[tokio::test]
-#[ignore = "gap: native-prompt-receiver-context-mode-missing"]
 async fn generated_native_prompt_leaves_the_receiver_off_for_both_turns() {
     let (first, second, mode) = codex_relation_replies(CodexRoute::ContextMode("off")).await;
     assert_eq!(mode.as_deref(), Some("off"));
@@ -83,7 +83,6 @@ async fn generated_native_prompt_does_not_consume_context_with_workspace_relatio
 }
 
 #[tokio::test]
-#[ignore = "gap: native-prompt-receiver-context-mode-missing"]
 async fn generated_native_prompt_preserves_always_on_context_through_two_turns() {
     let (first, second, mode) = codex_relation_replies(CodexRoute::ContextMode("always")).await;
     assert_eq!(mode.as_deref(), Some("always"));
@@ -99,16 +98,12 @@ async fn generated_native_prompt_preserves_always_on_context_through_two_turns()
 }
 
 #[tokio::test]
-#[ignore = "gap: native-prompt-relation-context-missing"]
-async fn generated_native_prompt_sees_a_connection_drawn_toward_the_terminal() {
-    let (first, _, mode) = codex_relation_replies(CodexRoute::Incoming).await;
+async fn generated_native_prompt_sends_nothing_for_a_connection_drawn_toward_the_terminal() {
+    // A relation goes from its source to its target: a terminal that is
+    // only a target has no graph.
+    let (first, second, mode) = codex_relation_replies(CodexRoute::Incoming).await;
     assert_eq!(mode, None);
-    assert!(
-        first
-            .as_deref()
-            .is_some_and(|text| text.contains("Checkout investigation Browser")),
-        "a connection is symmetric, so the terminal sees its Browser: {first:?}"
-    );
+    assert_eq!((first, second), (None, None));
 }
 
 #[tokio::test]
@@ -879,7 +874,6 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
 }
 
 #[tokio::test]
-#[ignore = "gap: desktop-relation-context-preview"]
 async fn a_connected_terminal_can_request_the_runtime_context_preview() {
     let (_fixture, config, runtime, terminal) = confirmed_relation_workspace().await;
     let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -888,11 +882,13 @@ async fn a_connected_terminal_can_request_the_runtime_context_preview() {
     let before = peer
         .call::<cate_protocol::document_rpc::Snapshot>(&())
         .await;
-    let request = Message::Request {
-        id: peer.next,
-        method: "agents.previewContext".into(),
-        params: json!({ "panelId": terminal }),
-    };
+    let request = agent::PreviewContext::request(
+        peer.next,
+        &agent::ContextPreviewRequest {
+            panel: terminal.clone(),
+        },
+    )
+    .unwrap();
     let reply = relation_reply(&mut peer, request).await;
     let after = peer
         .call::<cate_protocol::document_rpc::Snapshot>(&())
@@ -902,7 +898,7 @@ async fn a_connected_terminal_can_request_the_runtime_context_preview() {
     shutdown.send(()).unwrap();
     serving.await.unwrap().unwrap();
     assert!(
-        matches!(&reply, Reply::Ok(Value::String(text)) if text.contains("Docs")),
+        matches!(&reply, Reply::Ok(value) if value["text"].as_str().is_some_and(|text| text.contains("Docs"))),
         "the runtime did not preview the confirmed related Browser: {reply:?}"
     );
 }
