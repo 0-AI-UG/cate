@@ -1,9 +1,16 @@
-// Native guest lifetime checks. Protection survives navigation and gaps between
-// automation calls; editable pages are never discarded after an input event.
+// Native guest lifetime checks. Protection from discard survives navigation
+// and gaps between automation calls; editable pages are never discarded after
+// an input event.
 import type { WebContents } from 'electron'
+
+/** How long an automated page keeps running at full speed while out of sight
+ *  after its last automation call. A page without background throttling never
+ *  turns hidden: parked or in a minimized window it keeps drawing every frame. */
+export const AUTOMATION_IDLE_MS = 2 * 60_000
 
 export function createPageLifecycle(deps: { busy(id: number): boolean }) {
   const automated = new WeakSet<WebContents>()
+  const idleTimers = new WeakMap<WebContents, ReturnType<typeof setTimeout>>()
   const dirty = new WeakSet<WebContents>()
   const watched = new WeakSet<WebContents>()
   const watch = (page: WebContents) => {
@@ -16,9 +23,16 @@ export function createPageLifecycle(deps: { busy(id: number): boolean }) {
   return {
     watch,
     noteInput(page: WebContents) { watch(page); dirty.add(page) },
+    /** Each automation call: the page runs unthrottled until it has been
+     *  idle for AUTOMATION_IDLE_MS, and is never discarded. */
     protect(page: WebContents) {
       automated.add(page)
       page.setBackgroundThrottling(false)
+      clearTimeout(idleTimers.get(page))
+      idleTimers.set(page, setTimeout(() => {
+        idleTimers.delete(page)
+        if (!page.isDestroyed()) page.setBackgroundThrottling(true)
+      }, AUTOMATION_IDLE_MS))
     },
     async prepareDiscard(page: WebContents): Promise<boolean> {
       const blocked = () => page.isDestroyed() || automated.has(page) || dirty.has(page) || page.isLoading() || page.isCurrentlyAudible() || deps.busy(page.id)

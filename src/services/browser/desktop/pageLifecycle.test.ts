@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 import { expect, it, vi } from 'vitest'
-import { createPageLifecycle } from './pageLifecycle'
+import { AUTOMATION_IDLE_MS, createPageLifecycle } from './pageLifecycle'
 
 function setup() {
   const executeJavaScript = vi.fn(async () => true)
@@ -64,4 +64,28 @@ it('keeps pages with back/forward history alive', async () => {
   const { lifecycle, contents, page } = setup()
   page.navigationHistory.getAllEntries = () => [{ url: 'https://example.com', title: 'First' }, { url: 'https://example.com/next', title: 'Next' }]
   expect(await lifecycle.prepareDiscard(contents)).toBe(false)
+})
+
+it('throttles an automated page again once automation has been idle', () => {
+  vi.useFakeTimers()
+  try {
+    const { lifecycle, contents, page } = setup()
+    lifecycle.protect(contents)
+    vi.advanceTimersByTime(AUTOMATION_IDLE_MS - 1)
+    lifecycle.protect(contents)
+    vi.advanceTimersByTime(AUTOMATION_IDLE_MS - 1)
+    expect(page.setBackgroundThrottling).not.toHaveBeenCalledWith(true)
+    vi.advanceTimersByTime(1)
+    expect(page.setBackgroundThrottling).toHaveBeenLastCalledWith(true)
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps an automated page from being discarded after it is throttled again', async () => {
+  vi.useFakeTimers()
+  try {
+    const { lifecycle, contents } = setup()
+    lifecycle.protect(contents)
+    vi.advanceTimersByTime(AUTOMATION_IDLE_MS)
+    expect(await lifecycle.prepareDiscard(contents)).toBe(false)
+  } finally { vi.useRealTimers() }
 })
