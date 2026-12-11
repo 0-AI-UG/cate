@@ -115,7 +115,12 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_files_at(files, worktree, None, window, cx);
+        for path in files {
+            self.dock_state.dropped_at = Some(DroppedAt::Dock);
+            self.open_file_panel(path, worktree.clone(), None, window, cx);
+            // An existing editor is revealed without consuming a placement.
+            self.dock_state.dropped_at = None;
+        }
     }
 
     fn open_files_at(

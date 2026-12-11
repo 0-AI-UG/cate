@@ -66,6 +66,7 @@ impl WorkspaceCanvas {
         let id = PanelId::new(format!("{role}-{suffix:032x}")).expect("valid panel id");
         let stack = DockId::new(format!("{role}-stack-{suffix:032x}")).expect("valid dock id");
         let mut focus = None;
+        let dock_editor = definition.kind == PanelKind::Editor && spot.is_none();
         let target = if let Some(canvas_id) = self.canvas.clone()
             && let Some(spot) = spot
         {
@@ -94,8 +95,21 @@ impl WorkspaceCanvas {
                 stack,
                 rect,
             }
+        } else if dock_editor && let Some((stack, index)) = self.canvas_host_stack() {
+            PlacementTarget::Tab {
+                stack,
+                index: index + 1,
+            }
         } else {
             main_window_target(&self.document, stack)
+        };
+        let editor_stack = if dock_editor
+            && let PlacementTarget::Window { stack, .. } | PlacementTarget::Tab { stack, .. } =
+                &target
+        {
+            Some(stack.clone())
+        } else {
+            None
         };
         let sent = submit(
             self,
@@ -121,6 +135,9 @@ impl WorkspaceCanvas {
         );
         if sent && definition.kind == PanelKind::Terminal {
             self.focus_when_opened(id);
+        } else if sent && let Some(stack) = editor_stack {
+            self.show_tab(&stack, &id);
+            cx.notify();
         }
         if sent && let Some((node, rect, camera)) = focus {
             self.terminal_focus = None;
