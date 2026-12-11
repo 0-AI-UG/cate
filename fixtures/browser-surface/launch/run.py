@@ -183,7 +183,7 @@ def main():
     witness.add_argument("--routed-keyboard", action="store_true",
                          help="verify ASCII, Unicode, editing, and keyboard form submission")
     witness.add_argument("--routed-website-storage", action="store_true",
-                         help="verify localStorage and persistent cookies across child relaunches and profiles")
+                         help="verify cookies, localStorage and IndexedDB across child relaunches and profiles")
     args = parser.parse_args()
     candidate = args.host.resolve(strict=True) if args.host else None
     if candidate and not candidate.is_file():

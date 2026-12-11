@@ -170,9 +170,28 @@ function seed() {
   return stored();
 }
 const validStorage = stage === 'seed' ? seed() : stage === 'isolation' ? clear() : stored();
-const valid = validStorage && !document.cookie.includes('cate-storage-session=');
-if (valid) {
-  document.documentElement.classList.add(stage === 'isolation' ? 'clear' : 'stored');
+if (validStorage && !document.cookie.includes('cate-storage-session=')) {
+  const request = indexedDB.open('cate-indexeddb-proof', 1);
+  let created = false;
+  request.onupgradeneeded = () => {
+    created = true;
+    request.result.createObjectStore('proof');
+  };
+  request.onsuccess = () => {
+    const database = request.result;
+    const writing = stage === 'seed';
+    const transaction = database.transaction('proof', writing ? 'readwrite' : 'readonly');
+    const store = transaction.objectStore('proof');
+    const done = writing ? store.add('indexed-value', 'key') : store.get('key');
+    transaction.oncomplete = () => {
+      database.close();
+      const isolated = stage === 'isolation';
+      const valid = writing ? created : isolated
+        ? created && done.result === undefined
+        : !created && done.result === 'indexed-value';
+      if (valid) document.documentElement.classList.add(isolated ? 'clear' : 'stored');
+    };
+  };
 }
 </script>"""
 STORAGE_ROUTES = {

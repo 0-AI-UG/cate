@@ -40,8 +40,8 @@ fn a_server_session_is_shared_by_live_pages_and_survives_the_native_host_restart
     let stdout = run_native_pages("--routed-website-storage");
     for witness in [
         "A second live Servo page shares the approved profile's authenticated session.",
-        "Reopened the same private profile and read both persisted values in a new child.",
-        "A separate private profile saw neither value at the same HTTP origin.",
+        "Reopened the same private profile and read all three persisted values in a new child.",
+        "A separate private profile saw none of the values at the same HTTP origin.",
         "Private origin received the HttpOnly cookie from the second live page and the relaunched child only.",
     ] {
         assert!(

@@ -3632,11 +3632,11 @@ against `servo/frame/loopback_page.rs`.
   original URL for HTTP authority, TLS, cookies and WebSocket negotiation.
 - The connector admits loopback only. Public address resolution and upstream
   proxy policy remain open.
-- Routed pages store persistent cookies and localStorage in the injected
-  private workspace profile. Host replacement closes the control pipe and
+- Routed pages store persistent cookies, localStorage and IndexedDB in the
+  injected private workspace profile. Host replacement closes the control pipe and
   waits for orderly exit within the shutdown deadline; the profile lock stays
-  held while Servo shuts down. IndexedDB stays behind Servo's
-  disabled-by-default preference in the pinned release.
+  held while Servo shuts down. The routed host enables Servo's IndexedDB
+  preference and gives its client-storage service a persistent profile.
 
 #### Input
 

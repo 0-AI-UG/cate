@@ -1112,7 +1112,11 @@ pub(super) struct RenderEnvironment {
 }
 
 impl RenderEnvironment {
-    fn new(profile: &Path, configure: impl FnOnce(ServoBuilder, Opts) -> ServoBuilder) -> Rc<Self> {
+    fn new(
+        profile: &Path,
+        persistent_website_storage: bool,
+        configure: impl FnOnce(ServoBuilder, Opts) -> ServoBuilder,
+    ) -> Rc<Self> {
         rustls::crypto::aws_lc_rs::default_provider()
             .install_default()
             .expect("install rustls crypto provider");
@@ -1120,9 +1124,10 @@ impl RenderEnvironment {
         let mut preferences = Preferences::default();
         preferences.network_http_proxy_uri.clear();
         preferences.network_https_proxy_uri.clear();
+        preferences.dom_indexeddb_enabled = persistent_website_storage;
         let opts = Opts {
             config_dir: Some(profile.to_path_buf()),
-            temporary_storage: true,
+            temporary_storage: !persistent_website_storage,
             ..Opts::default()
         };
         let builder = ServoBuilder::default()
@@ -1149,7 +1154,7 @@ impl RenderEnvironment {
     #[cfg(all(target_os = "macos", feature = "servo-page-routing"))]
     pub(super) fn routed(profile: &Path, dial: super::super::page_dial::Endpoint) -> Rc<Self> {
         let (port, token) = dial.credentials();
-        Self::new(profile, |builder, opts| {
+        Self::new(profile, true, |builder, opts| {
             builder
                 .opts(opts)
                 .network_dialer(std::sync::Arc::new(servo::WorkspaceDial::new(port, token)))
@@ -1232,7 +1237,7 @@ impl Drop for LoopbackRenderer {
 
 impl LoopbackRenderer {
     fn new(profile: &Path, url: Url) -> Self {
-        RenderEnvironment::new(profile, ServoBuilder::opts)
+        RenderEnvironment::new(profile, false, ServoBuilder::opts)
             .open(url, PhysicalSize::new(SIZE, SIZE), FrameReady::default())
             .expect("open the first loopback WebView")
     }

@@ -911,7 +911,8 @@ static IOSurfaceRef read_password_state(int input, int output, mach_port_t endpo
             usleep(100000);
             continue;
         }
-        IOSurfaceRef surface = read_routed_frame(output, endpoint, producer, ++*sequence, status, NULL);
+        ++(*sequence);
+        IOSurfaceRef surface = read_routed_frame(output, endpoint, producer, *sequence, status, NULL);
         const bool current = servo_color_order(surface, false) == changed;
         release_frame(input, output, *sequence, 0);
         if (current) {
@@ -1347,16 +1348,41 @@ static void check_pdf_frames(int input, int output, mach_port_t endpoint, pid_t 
     puts("Servo PDF frame receipt, scan colors, close, replacement token and frame lease verified.");
 }
 
+static void wait_for_website_storage(int input, int output, mach_port_t endpoint,
+                                     pid_t producer, const char *url, bool swapped,
+                                     uint8_t *sequence) {
+    for (int attempt = 0; attempt < 40; attempt++) {
+        uint8_t status = routed_status(input, output, url, 1, attempt ? PageChange : PageSnapshot);
+        if (status == UnchangedPage) {
+            usleep(100000);
+            continue;
+        }
+        IOSurfaceRef surface = read_routed_frame(output, endpoint, producer, ++*sequence, status, NULL);
+        uint8_t left[4], right[4];
+        servo_samples(surface, left, right);
+        release_frame(input, output, *sequence, 0);
+        CFRelease(surface);
+
+        const uint8_t blue[] = {187, 103, 29, 255};
+        const uint8_t gold[] = {43, 169, 241, 255};
+        if (memcmp(left, swapped ? gold : blue, sizeof(left)) == 0 &&
+            memcmp(right, swapped ? blue : gold, sizeof(right)) == 0) {
+            return;
+        }
+    }
+    require(false, "cookie, localStorage and IndexedDB checks produce the exact pixels");
+}
+
 static void check_website_storage(int input, int output, mach_port_t endpoint,
                                   pid_t producer, enum LaunchCase test) {
     const char *url = ROUTED_FIRST_URL;
-    const char *result = "Seeded both an expiring cookie and localStorage in the approved profile.";
+    const char *result = "Seeded a cookie, localStorage and IndexedDB in the approved profile.";
     if (test == ReopenStorage) {
         url = ROUTED_STORAGE_REOPEN_URL;
-        result = "Reopened the same private profile and read both persisted values in a new child.";
+        result = "Reopened the same private profile and read all three persisted values in a new child.";
     } else if (test == IsolatedStorage) {
         url = ROUTED_STORAGE_ISOLATION_URL;
-        result = "A separate private profile saw neither value at the same HTTP origin.";
+        result = "A separate private profile saw none of the values at the same HTTP origin.";
     }
     uint64_t first_slot = 0;
     if (test == SeedStorage) {
@@ -1364,20 +1390,15 @@ static void check_website_storage(int input, int output, mach_port_t endpoint,
         first_slot = open_page_slot(input, output);
         page_slot_request(input, output, SelectPageSlot, first_slot, 0);
     }
-    IOSurfaceRef surface = pull_routed_frame(input, output, endpoint, producer, url, 1, 1, NULL);
-    servo_witness(surface, test != IsolatedStorage);
-    release_frame(input, output, 1, 0);
-    CFRelease(surface);
+    uint8_t sequence = 0;
+    wait_for_website_storage(input, output, endpoint, producer, url, test != IsolatedStorage, &sequence);
     puts(result);
     if (test == SeedStorage) {
         uint64_t peer_slot = open_page_slot(input, output);
         require(peer_slot != first_slot, "the second live page has a separate slot");
         page_slot_request(input, output, SelectPageSlot, peer_slot, 0);
-        IOSurfaceRef peer = pull_routed_frame(input, output, endpoint, producer,
-                                               ROUTED_STORAGE_PEER_URL, 1, 2, NULL);
-        servo_witness(peer, true);
-        release_frame(input, output, 2, 0);
-        CFRelease(peer);
+        wait_for_website_storage(input, output, endpoint, producer, ROUTED_STORAGE_PEER_URL, true,
+                                 &sequence);
         puts("A second live Servo page shares the approved profile's authenticated session.");
     }
 }

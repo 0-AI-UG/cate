@@ -139,10 +139,10 @@ and stylesheet authority for both pages.
 
 Use `--routed-frames --routed-website-storage` to verify website storage across
 live page slots and broker launches. The seed page writes `localStorage` and a
-persistent script cookie. The private origin sets a separate persistent
-HttpOnly session cookie. The second page in the same child and a page in the
+persistent script cookie, and commits a record to IndexedDB. The private origin
+sets a separate persistent HttpOnly session cookie. The second page in the same child and a page in the
 relaunched child send the session cookie back to the same origin. A page in a
-separate profile sends no session cookie and sees neither script value. The
+separate profile sends no session cookie and sees none of those three values. The
 session cookie remains invisible to page script. The connector requires one
 request per page, and the Metal witness checks the pixels for each result.
 
