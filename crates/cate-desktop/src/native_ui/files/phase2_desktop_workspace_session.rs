@@ -152,6 +152,111 @@ fn file(path: &str) -> FilePath {
 }
 
 #[tokio::test]
+async fn two_files_views_share_one_draft_and_observe_the_same_save() {
+    let workspace = Workspace::start(&[("notes.txt", b"base\n")]).await;
+    let (mut client, mut left) = workspace.open(true).await;
+    let mut right = FilesSession::new(FilesView::new(2));
+    right.reconcile(&mut client);
+    right.open(&mut client);
+    advance(&mut right, &mut client, |view| {
+        view.page.is_some() && !view.listing_pending
+    })
+    .await;
+
+    let path = FilePath::UnixBytes(b"notes.txt".to_vec());
+    let mut generation = 0;
+    for session in [&mut left, &mut right] {
+        session.browse_action(
+            &mut client,
+            FilesAction::OpenFile(path.clone()),
+            &mut generation,
+        );
+    }
+    let (left_id, left_view, right_id, _) =
+        shared_editor_text(&mut client, &mut left, &mut right, "base\n", false).await;
+    assert_ne!(left_id, right_id);
+    left.draft(
+        left_id,
+        &EditorDraftInput {
+            revision: 1,
+            basis: left_view.draft_basis.clone().unwrap(),
+            text: Some("first\n".into()),
+        },
+    );
+    let (_, _, _, right_view) =
+        shared_editor_text(&mut client, &mut left, &mut right, "first\n", true).await;
+    right.draft(
+        right_id,
+        &EditorDraftInput {
+            revision: 1,
+            basis: right_view.draft_basis.clone().unwrap(),
+            text: Some("first\nsecond\n".into()),
+        },
+    );
+    let (_, _, _, right_view) =
+        shared_editor_text(&mut client, &mut left, &mut right, "first\nsecond\n", true).await;
+    let file = workspace.paths.workspace().join("notes.txt");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "base\n");
+    let save = right_view
+        .observe_save(1, Arc::from("first\nsecond\n"))
+        .unwrap();
+    right.editor_action(
+        &mut client,
+        right_id,
+        EditorAction::Save(save),
+        &mut generation,
+    );
+    shared_editor_text(&mut client, &mut left, &mut right, "first\nsecond\n", false).await;
+    assert_eq!(fs::read_to_string(file).unwrap(), "first\nsecond\n");
+    workspace.stop(client).await;
+}
+
+async fn shared_editor_text(
+    client: &mut LocalReconnectSession,
+    left: &mut FilesSession,
+    right: &mut FilesSession,
+    text: &str,
+    dirty: bool,
+) -> (u64, Arc<EditorSnapshot>, u64, Arc<EditorSnapshot>) {
+    let shown = |view: &FilesSession| match view.screen() {
+        FilesScreen::Editor(id, snapshot)
+            if snapshot.text.as_deref() == Some(text)
+                && snapshot.dirty == dirty
+                && !snapshot.busy
+                && snapshot.draft_basis.is_some() =>
+        {
+            Some((id, snapshot))
+        }
+        _ => None,
+    };
+    timeout(Duration::from_secs(8), async {
+        loop {
+            left.reconcile(client);
+            right.reconcile(client);
+            if let (Some((left_id, left)), Some((right_id, right))) = (shown(left), shown(right)) {
+                return (left_id, left, right_id, right);
+            }
+            let retry = left.retry_deadline().into_iter().chain(right.retry_deadline()).min();
+            tokio::select! {
+                result = client.step() => { result.unwrap(); }
+                () = tokio::time::sleep_until(retry.unwrap_or_else(Instant::now)), if retry.is_some() => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        let state = |view: &FilesSession| match view.screen() {
+            FilesScreen::Editor(_, snapshot) => format!(
+                "text={:?}, dirty={}, busy={}, error={:?}",
+                snapshot.text, snapshot.dirty, snapshot.busy, snapshot.error
+            ),
+            _ => "Editor is not open".into(),
+        };
+        panic!("expected both Editors to show {text:?}, dirty={dirty}. Left: {}. Right: {}", state(left), state(right));
+    })
+}
+
+#[tokio::test]
 async fn starting_a_second_search_discards_visible_rows_and_marks_it_pending() {
     let workspace =
         Workspace::start(&[("original.txt", b"first"), ("replacement.txt", b"second")]).await;
