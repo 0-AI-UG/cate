@@ -908,7 +908,7 @@ mod tests {
         let initial = history.list().await.unwrap();
         assert!(history.remember_open(next.clone()).await.unwrap());
 
-        assert_eq!(initial.sidebar, [first.clone()]);
+        assert_eq!(initial.sidebar.as_slice(), std::slice::from_ref(&first));
         assert_eq!(history.list().await.unwrap().sidebar, [first, next]);
     }
 

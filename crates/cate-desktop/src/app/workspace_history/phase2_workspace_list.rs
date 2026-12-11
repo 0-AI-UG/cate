@@ -173,7 +173,7 @@ async fn closing_and_reopening_local_and_machine_history_rows_appends_them_once(
         assert_eq!(owner.list().await.unwrap().sidebar, front);
         assert!(owner.close(&selected).await.unwrap());
         let closed = owner.list().await.unwrap();
-        assert_eq!(closed.sidebar, [other.clone()]);
+        assert_eq!(closed.sidebar.as_slice(), std::slice::from_ref(&other));
         assert_eq!(closed.recent, front);
         drop(owner);
 

@@ -192,11 +192,7 @@ pub(crate) fn machine_error_message(target: &MachineTarget, stderr: &str) -> Opt
     };
     machine_failure(target, stderr).or_else(|| {
         let text = stderr.replace('\0', "");
-        let last = text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .last();
+        let last = text.lines().map(str::trim).rfind(|line| !line.is_empty());
         Some(match last {
             Some(line) => format!("{}: {line}", ssh.destination),
             None => format!("The command on {} failed.", ssh.destination),
