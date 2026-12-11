@@ -24,6 +24,9 @@ import { accent } from '../../../kernel/interaction'
 
 /** A click ripple's lifetime: purely decorative feedback for "it happened". */
 const RIPPLE_MS = 600
+/** The fade-out after the agent is done; then the overlay unmounts, so its
+ *  looping idle sway stops keeping the window drawing. */
+const FADE_MS = 400
 
 const POINTER_LAYERS = [
   { name: 'deep', fill: '#1265d8', offset: 'translate(0.5 1.2) rotate(-12 16 16)', lag: 45 },
@@ -47,6 +50,13 @@ export function AgentCursorOverlay({
   const event = cursor?.event ?? null
   const activitySerial = cursor?.serial ?? 0
   const visible = !!event && event.kind !== 'done'
+  const [faded, setFaded] = useState(false)
+
+  useEffect(() => {
+    if (visible) { setFaded(false); return }
+    const timer = setTimeout(() => setFaded(true), FADE_MS)
+    return () => clearTimeout(timer)
+  }, [visible])
 
   // Each new click action replays its ripple.
   useEffect(() => {
@@ -63,7 +73,7 @@ export function AgentCursorOverlay({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one replay per action serial
   }, [activitySerial])
 
-  if (!event) return null
+  if (!event || faded) return null
 
   const hasPoint = typeof event.x === 'number' && typeof event.y === 'number'
   const pointX = typeof event.x === 'number' ? event.x * scale : undefined
@@ -84,7 +94,7 @@ export function AgentCursorOverlay({
     <div
       data-agent-cursor-overlay
       className="absolute inset-0 z-30 overflow-hidden pointer-events-none"
-      style={{ containerType: 'size', opacity: visible ? 1 : 0, transition: 'opacity 400ms ease-out' }}
+      style={{ containerType: 'size', opacity: visible ? 1 : 0, transition: `opacity ${FADE_MS}ms ease-out` }}
       aria-hidden
     >
       {/* Drag path: a dashed line from origin to destination. */}

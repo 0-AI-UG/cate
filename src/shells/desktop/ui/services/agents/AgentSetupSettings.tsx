@@ -3,7 +3,7 @@ import { ChevronDown, Download, LogIn } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import type { AgentId, AgentSetupInfo, AgentSetupOperation } from '@services/agents/contract'
 import { useRuntime } from '../../kernel/rpc'
-import { LoadingState, SearchableBlock, Tooltip } from '../../kernel/interaction'
+import { LoadingState, SearchableBlock, Spinner, Tooltip } from '../../kernel/interaction'
 import { useAgentAvailability } from './useAgentAvailability'
 import { AgentMark } from './AgentMark'
 import { AgentHookControl, AgentSetupRow, agentSetupActionClass as actionClass, useAgentHookSettings } from './AgentHooksSettings'
@@ -117,7 +117,8 @@ export function AgentSetupSettings({ workspaceId, onOpenSetupTerminal }: {
               </AgentSetupRow>
             </div>}
             {operation && (operation.status === 'running' || operation.status === 'failed') && <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-secondary">
-              <span>{operation.status === 'running' ? operation.action === 'login' ? 'Signing in…' : 'Installing…' : operation.message ?? 'Setup failed.'}</span>
+              {operation.status === 'running' && <Spinner size={12} />}
+              <span>{operation.status === 'running' ? operation.action === 'login' ? 'Signing in' : 'Installing' : operation.message ?? 'Setup failed.'}</span>
               {operation.panelId && onOpenSetupTerminal && <button type="button" className={actionClass} disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { if (!await onOpenSetupTerminal(operation.panelId!)) throw new Error('The setup terminal is no longer open. Start setup again to open a new terminal.') }) }}>Open setup terminal</button>}
               {operation.status === 'running' && <button type="button" className={actionClass} disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { await runtime.agents.setupCancel({ operationId: operation.id }) }) }}>Cancel</button>}
             </div>}

@@ -159,7 +159,6 @@ function SpawnButton({ definition, workspaceId, canvasId, placement }: {
             pointerEvents: 'none',
             zIndex: 2147483000,
             overflow: 'hidden',
-            backdropFilter: 'blur(1px)',
           }}
         >
           <div style={{

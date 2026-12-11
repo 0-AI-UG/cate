@@ -215,7 +215,7 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
         <div ref={listRef} role="listbox" aria-label="Folders" tabIndex={0} className="flex max-h-[54vh] min-h-0 flex-col gap-px overflow-y-auto outline-none">
           <ListRow
             icon={step === 'opening' ? <Spinner size={14} /> : undefined}
-            label={step === 'opening' ? 'Opening…' : 'Open this folder'}
+            label={step === 'opening' ? 'Opening' : 'Open this folder'}
             detail={listing?.path}
             detailClassName={`font-mono ${MUTED_TEXT}`}
             {...nav.rowProps(0)}

@@ -111,7 +111,7 @@ export function ConnectionStatusCard({ workspaceId, connection, state, compact =
   const updateFailure = useRuntimeUpdateFailure(connection)
   return (
     <StatusCard
-      title={install ? 'Preparing workspace' : compact ? 'Reconnecting…' : state.kind === 'connecting' ? 'Opening workspace' : status?.title}
+      title={install ? 'Preparing workspace' : compact ? 'Reconnecting' : state.kind === 'connecting' ? 'Opening workspace' : status?.title}
       message={install ? 'Setting up what this workspace needs to open.' : compact ? (state.kind === 'offline' ? status?.message : undefined) : status?.message}
       details={status?.details}
       busy={state.kind === 'connecting' || compact}

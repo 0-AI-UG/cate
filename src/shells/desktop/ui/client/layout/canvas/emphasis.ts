@@ -7,8 +7,7 @@
 //   connected   the ends of a hovered or selected connection (PanelConnectionLayer)
 //   dropTarget  the panel a dragged connection would end on (workspace/relations)
 //   eligible    a panel a panel-target request offers (PanelTargetLayer)
-// When several apply, the first in EMPHASIS_ORDER wins. Hover only lifts the
-// frame's shadow (`frameShadow`); it is not an outline.
+// When several apply, the first in EMPHASIS_ORDER wins. Hover draws nothing.
 
 import type { NodeId } from '@workspace/document/contract'
 import { accent } from '../../../kernel/interaction'
@@ -53,11 +52,8 @@ export function emphasisShadow(kind: NodeEmphasis, worktreeColor?: string | null
   }
 }
 
-const FRAME_SHADOW = '0 12px 36px -14px rgba(0,0,0,0.28), 0 4px 10px -5px rgba(0,0,0,0.16)'
-const FRAME_SHADOW_HOVERED = `${FRAME_SHADOW}, 0 0 18px rgba(255,255,255,0.015)`
-
-/** The node frame's own drop shadow; hover lifts it slightly. */
-export const frameShadow = (hovered: boolean) => (hovered ? FRAME_SHADOW_HOVERED : FRAME_SHADOW)
+/** The node frame's own drop shadow. */
+export const FRAME_SHADOW = '0 12px 36px -14px rgba(0,0,0,0.28), 0 4px 10px -5px rgba(0,0,0,0.16)'
 
 /** Above any realistic node z band (1000 + zOrder), so an outline is never
  *  painted under an overlapping neighbour. Controls drawn over an emphasised

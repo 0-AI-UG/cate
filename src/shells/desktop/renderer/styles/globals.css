@@ -446,19 +446,27 @@
 /* Work-in-progress text shimmer (ShimmerText): a bright copy of the text in
    a band whose fixed soft mask is the highlight. The band slides right while
    the copy inside slides left by the same amount, so the copy stays over the
-   text and only the highlight moves. Both are transform animations with the
-   same keyframes, run by the compositor without repainting; the second part
-   of each cycle holds still, so there is nothing to draw. The highlight
-   mixes with the text's normal color so it works on tinted titles too. */
-@keyframes cate-shimmer-band {
-  0%   { transform: translateX(-80%); animation-timing-function: ease-in-out; }
-  65%  { transform: translateX(80%); }
-  100% { transform: translateX(80%); }
+   text and only the highlight moves. Both are transform animations run by the
+   compositor without repainting. They run once each time the shared sweep
+   clock (useSweep) flips the root between .cate-sweep-a and .cate-sweep-b:
+   the same keyframes under two names, so the flip restarts them. Between
+   sweeps nothing animates and the window stops drawing. The band is visible
+   only while it moves. */
+@keyframes cate-shimmer-band-a {
+  from { opacity: 1; transform: translateX(-80%); }
+  to   { opacity: 1; transform: translateX(80%); }
 }
-@keyframes cate-shimmer-copy {
-  0%   { transform: translateX(80%); animation-timing-function: ease-in-out; }
-  65%  { transform: translateX(-80%); }
-  100% { transform: translateX(-80%); }
+@keyframes cate-shimmer-band-b {
+  from { opacity: 1; transform: translateX(-80%); }
+  to   { opacity: 1; transform: translateX(80%); }
+}
+@keyframes cate-shimmer-copy-a {
+  from { transform: translateX(80%); }
+  to   { transform: translateX(-80%); }
+}
+@keyframes cate-shimmer-copy-b {
+  from { transform: translateX(80%); }
+  to   { transform: translateX(-80%); }
 }
 .cate-shimmer {
   position: relative;
@@ -471,20 +479,30 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 15%, #000 50%, transparent 85%);
-  mask-image: linear-gradient(90deg, transparent 15%, #000 50%, transparent 85%);
-  animation: cate-shimmer-band 2s infinite;
+  opacity: 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent 10%, #000 40%, #000 60%, transparent 90%);
+  mask-image: linear-gradient(90deg, transparent 10%, #000 40%, #000 60%, transparent 90%);
 }
 .cate-shimmer-copy {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: color-mix(in srgb, currentColor 15%, var(--shimmer-highlight));
-  animation: cate-shimmer-copy 2s infinite;
+  color: var(--shimmer-highlight);
 }
+.cate-sweep-a .cate-shimmer-band { animation: cate-shimmer-band-a 1.3s ease-in-out; }
+.cate-sweep-b .cate-shimmer-band { animation: cate-shimmer-band-b 1.3s ease-in-out; }
+.cate-sweep-a .cate-shimmer-copy { animation: cate-shimmer-copy-a 1.3s ease-in-out; }
+.cate-sweep-b .cate-shimmer-copy { animation: cate-shimmer-copy-b 1.3s ease-in-out; }
+
+/* A busy icon pulses once with each sweep (useSweep). */
+@keyframes cate-sweep-pulse-a { 50% { opacity: 0.5; } }
+@keyframes cate-sweep-pulse-b { 50% { opacity: 0.5; } }
+.cate-sweep-a .cate-sweep-pulse { animation: cate-sweep-pulse-a 1.3s cubic-bezier(0.4, 0, 0.6, 1); }
+.cate-sweep-b .cate-sweep-pulse { animation: cate-sweep-pulse-b 1.3s cubic-bezier(0.4, 0, 0.6, 1); }
 @media (prefers-reduced-motion: reduce) {
   .cate-shimmer-band { display: none; }
+  .cate-sweep-pulse { animation: none !important; }
 }
 
 /* Second-level bars (panel toolbars) take their size from the bar above them:

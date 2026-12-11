@@ -41,6 +41,16 @@ afterEach(() => {
 })
 
 describe('AgentCursorOverlay', () => {
+  it('unmounts once it has faded out after the agent is done', () => {
+    act(() => show({ kind: 'click', x: 40, y: 30, label: 'click' }))
+    act(() => show({ kind: 'done', x: 40, y: 30, label: 'done' }))
+    expect(host.querySelector('[data-agent-cursor-overlay]')).not.toBeNull()
+    act(() => { vi.advanceTimersByTime(400) })
+    expect(host.querySelector('[data-agent-cursor-overlay]')).toBeNull()
+    act(() => show({ kind: 'move', x: 10, y: 10, label: 'move' }))
+    expect(host.querySelector('[data-agent-cursor-overlay]')).not.toBeNull()
+  })
+
   it('maps the guest cursor through the same display scale without a target box', () => {
     act(() => {
       scale = 0.5
