@@ -1,6 +1,7 @@
 import type { AgentConversationMessage, AgentSessionLocator, UsageAgentLimits, UsageTokenTotals } from '../../contract'
 import type { AgentId } from '../../contract'
 import type { ConversationLog } from './conversationLog'
+import type { TranscriptPosition } from '../transcripts'
 
 export type { AgentSessionLocator }
 
@@ -11,6 +12,9 @@ export interface AgentSessionContext {
   homeDir: string
   /** One active conversation's incremental reader, when available. */
   conversationLog?: ConversationLog
+  /** Where the last title lookup stopped reading each file, so the next one
+   *  reads only what was appended since. Owned by the caller. */
+  titlePositions?: Map<string, TranscriptPosition>
 }
 
 /** One agent CLI's own session persistence, read-only. Both reads are

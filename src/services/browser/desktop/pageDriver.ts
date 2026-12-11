@@ -40,6 +40,7 @@ import { PasswordFrames } from './passwordFrames'
 import { BROWSER_PAGE_CHANNELS } from '../contract/pageBridge'
 import { EMPTY_PASSWORD_FIELD, FILE_INPUT_OF, PASSWORD_FIELD, PASSWORD_FOR_USERNAME, USERNAME_FIELD, USERNAME_FOR_PASSWORD } from './pageScripts'
 import type { GuestDialogs } from './dialogs'
+import { AUTOMATION_IDLE_MS } from './pageLifecycle'
 
 type BrowserArgs = Record<string, unknown>
 
@@ -171,6 +172,14 @@ export class PageDriver {
   private readonly frames = new FrameTree()
   private readonly passwords: PasswordFrames
   private attached = false
+  /** Focus emulation is on: the page acts focused although the guest rarely
+   *  is the OS-focused view (without it Chromium drops the default action of
+   *  trusted keys, Enter submitting a form). It also keeps the page visible
+   *  and drawing out of sight, so it is on only from a command until
+   *  AUTOMATION_IDLE_MS after the last one; turning it off between commands
+   *  would blur the page and close what the agent just opened. */
+  private focusEmulated = false
+  private focusRelease?: ReturnType<typeof setTimeout>
   /** A CDP command timed out: the page's main thread does not yield. */
   private hung = false
   private readonly dialogs?: PageDriverOptions['dialogs']
@@ -186,6 +195,7 @@ export class PageDriver {
     this.contents.debugger.removeListener('message', this.onDebuggerMessage)
     this.contents.debugger.removeListener('detach', this.onDebuggerDetach)
     this.attached = false
+    this.focusEmulated = false
     this.hung = false
     this.intercepting = false
     this.frames.clear()
@@ -249,9 +259,6 @@ export class PageDriver {
         this.send('Runtime.enable'),
         this.send('Accessibility.enable'),
         this.send('Network.enable'),
-        // The guest is rarely the OS-focused view; without this Chromium drops
-        // the default action of trusted keys (Enter submitting a form).
-        this.send('Emulation.setFocusEmulationEnabled', { enabled: true }),
       ])
       await this.passwords.install()
     } catch (error) {
@@ -261,6 +268,7 @@ export class PageDriver {
   }
 
   dispose(): void {
+    clearTimeout(this.focusRelease)
     this.requests.clear()
     this.log.clear()
     this.refs.clear()
@@ -277,6 +285,33 @@ export class PageDriver {
       }
     }
     this.attached = false
+    this.focusEmulated = false
+  }
+
+  /** Turns focus emulation on or off for the page and every frame session. */
+  private async emulateFocus(enabled: boolean): Promise<void> {
+    if (this.focusEmulated === enabled) return
+    this.focusEmulated = enabled
+    await Promise.allSettled([undefined, ...this.frames.sessionIds()].map(sessionId => (
+      this.send('Emulation.setFocusEmulationEnabled', { enabled }, sessionId)
+    )))
+  }
+
+  /** Runs one command with focus emulation on, then keeps it on until the
+   *  page has had no command for AUTOMATION_IDLE_MS. */
+  private emulatingFocus<T>(operation: () => Promise<T>): () => Promise<T> {
+    return async () => {
+      clearTimeout(this.focusRelease)
+      try {
+        await this.emulateFocus(true)
+        return await operation()
+      } finally {
+        clearTimeout(this.focusRelease)
+        this.focusRelease = setTimeout(() => {
+          void this.enqueue(() => this.emulateFocus(false)).catch(() => {})
+        }, AUTOMATION_IDLE_MS)
+      }
+    }
   }
 
   execute(method: string, args: BrowserArgs): Promise<BrowserDriverResult> {
@@ -297,10 +332,10 @@ export class PageDriver {
         resolve({ result: { action }, dialog })
       })
     })
-    const run = this.enqueue(() => {
+    const run = this.enqueue(this.emulatingFocus(() => {
       this.inputSent = false
       return this.executeBound(method, args)
-    }).catch((error) => {
+    })).catch((error) => {
       const message = error instanceof Error ? error.message : 'browser-command-failed'
       const recovery = browserRecovery(message, this.inputSent)
       return { error: message, ...(recovery ? { recovery } : {}) }
@@ -357,13 +392,13 @@ export class PageDriver {
   }
 
   async fillCredential(targetId: string, origin: string, credential: { username: string; password: string }): Promise<{ ok?: true; error?: string }> {
-    return this.enqueue(async () => {
+    return this.enqueue(this.emulatingFocus(async () => {
       const field = await this.passwords.resolve(targetId, origin)
       const password = await this.locate(field, PASSWORD_FIELD)
       if (password) await this.fillLogin(password, credential)
       else await this.fillUsernameStep(field, credential)
       return { ok: true as const }
-    }).catch((error) => ({ error: error instanceof Error ? error.message : 'credential-fill-failed' }))
+    })).catch((error) => ({ error: error instanceof Error ? error.message : 'credential-fill-failed' }))
   }
 
   /** Fills a saved login: the username of the password field's form, then
@@ -615,7 +650,7 @@ export class PageDriver {
         this.send('DOM.enable', {}, sessionId),
         this.send('Runtime.enable', {}, sessionId),
         this.send('Accessibility.enable', {}, sessionId),
-        this.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId),
+        ...(this.focusEmulated ? [this.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)] : []),
         ...(this.intercepting ? [this.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId)] : []),
       ])
       await this.passwords.install(sessionId)

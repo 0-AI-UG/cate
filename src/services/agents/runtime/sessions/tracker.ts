@@ -1,5 +1,6 @@
 import type { AgentHookEvent } from '../../contract'
 import type { AgentSessionStores } from './types'
+import type { TranscriptPosition } from '../transcripts'
 
 const DEFAULT_RETRY_DELAYS_MS = [0, 250, 1_000, 3_000] as const
 const MAX_TITLE_LENGTH = 120
@@ -37,6 +38,8 @@ export function createAgentTitleTracker(options: AgentTitleTrackerOptions): Agen
   const generations = new Map<string, number>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const lastEmitted = new Map<string, string>()
+  /** Per terminal: where its title lookups stopped reading each transcript. */
+  const positions = new Map<string, Map<string, TranscriptPosition>>()
   let sequence = 0
   let disposed = false
 
@@ -50,6 +53,13 @@ export function createAgentTitleTracker(options: AgentTitleTrackerOptions): Agen
     clearTimer(terminalId)
     generations.delete(terminalId)
     lastEmitted.delete(terminalId)
+    positions.delete(terminalId)
+  }
+
+  const positionsOf = (terminalId: string): Map<string, TranscriptPosition> => {
+    let map = positions.get(terminalId)
+    if (!map) positions.set(terminalId, map = new Map())
+    return map
   }
 
   const schedule = (event: AgentHookEvent): void => {
@@ -74,6 +84,7 @@ export function createAgentTitleTracker(options: AgentTitleTrackerOptions): Agen
             transcriptPath: event.transcriptPath,
           },
           homeDir: options.homeDir,
+          titlePositions: positionsOf(terminalId),
         }))
       } catch {
         // Session metadata is best-effort. A missing/corrupt/changing CLI store
@@ -135,6 +146,7 @@ export function createAgentTitleTracker(options: AgentTitleTrackerOptions): Agen
       for (const terminalId of timers.keys()) clearTimer(terminalId)
       generations.clear()
       lastEmitted.clear()
+      positions.clear()
     },
   }
 }
