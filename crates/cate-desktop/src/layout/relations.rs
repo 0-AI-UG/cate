@@ -16,6 +16,9 @@ pub struct ConnectionCurve {
     /// Each segment contains two control points followed by its end point.
     pub segments: [[Point; 3]; 2],
     pub midpoint: Point,
+    /// The arrowhead at the target end (tip, then the two back corners)
+    /// that shows the relation's direction.
+    pub arrow: [Point; 3],
 }
 
 impl CanvasViewport {
@@ -124,8 +127,27 @@ impl CanvasViewport {
                 [move_midpoint(midpoint_b), after, end],
             ],
             midpoint,
+            arrow: arrowhead(end, target.normal, self.zoom),
         })
     }
+}
+
+const ARROW_LENGTH: f64 = 8.0;
+const ARROW_HALF_WIDTH: f64 = 4.0;
+
+/// An arrowhead whose tip is `end`, pointing into the side the curve enters
+/// by (the curve leaves `end` along that side's `normal`).
+fn arrowhead(end: Point, normal: Point, zoom: f64) -> [Point; 3] {
+    let back = offset(end, normal, ARROW_LENGTH * zoom);
+    let across = Point {
+        x: -normal.y,
+        y: normal.x,
+    };
+    [
+        end,
+        offset(back, across, ARROW_HALF_WIDTH * zoom),
+        offset(back, across, -ARROW_HALF_WIDTH * zoom),
+    ]
 }
 
 /// How far beyond the edge a relation's end sits on a declared side.
@@ -415,6 +437,15 @@ mod tests {
         assert!(curve.segments[0][0].y > curve.start.y);
         assert_eq!(curve.segments[1][1].y, curve.segments[1][2].y);
         assert!(curve.segments[1][1].x < curve.segments[1][2].x);
+    }
+
+    #[test]
+    fn the_arrowhead_points_into_the_side_the_target_is_entered_by() {
+        let [tip, left, right] =
+            arrowhead(Point { x: 100.0, y: 50.0 }, Point { x: -1.0, y: 0.0 }, 2.0);
+        assert_eq!(tip, Point { x: 100.0, y: 50.0 });
+        assert_eq!(left, Point { x: 84.0, y: 42.0 });
+        assert_eq!(right, Point { x: 84.0, y: 58.0 });
     }
 
     #[test]

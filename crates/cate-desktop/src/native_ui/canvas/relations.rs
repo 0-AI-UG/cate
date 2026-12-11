@@ -1,7 +1,9 @@
-//! Canvas connections. A relation connects two panels (no kind, no label):
-//! the canvas draws a neutral curve with a midpoint control whose menu
-//! removes the connection (legacy PanelRelationSelector). A node's grip
-//! click or "Connect to…" lists the panels it can connect to.
+//! Canvas connections. A relation goes from one panel to another (no kind,
+//! no label): the canvas draws a neutral curve with an arrowhead at the
+//! target and a midpoint control whose menu removes the connection (legacy
+//! PanelRelationSelector). Selecting a node lights up the relation graph of
+//! each panel it shows. A node's grip click or "Connect to…" lists the
+//! panels it can connect to.
 
 use super::{WorkspaceCanvas, tab_menu::collect_panels};
 use crate::native_ui::{
@@ -37,18 +39,54 @@ pub(super) enum ConnectionMenu {
     },
 }
 
+/// The relations a canvas lights up for its selected nodes: the graph of
+/// each panel they show, walked from any panel (legacy `relationHighlight`).
+pub(super) fn highlighted<'a>(
+    document: &cate_model::Document,
+    canvas: &'a cate_model::Canvas,
+    selection: &std::collections::BTreeSet<NodeId>,
+    shown: impl Fn(&cate_model::DockId) -> Option<&'a PanelId>,
+) -> std::collections::BTreeSet<RelationId> {
+    fn shown_panels<'a>(
+        dock: &'a cate_model::Dock,
+        shown: &impl Fn(&cate_model::DockId) -> Option<&'a PanelId>,
+        out: &mut Vec<&'a PanelId>,
+    ) {
+        match dock {
+            cate_model::Dock::Stack { id, panels } => out.extend(
+                shown(id)
+                    .and_then(|chosen| panels.iter().find(|panel| *panel == chosen))
+                    .or_else(|| panels.first()),
+            ),
+            cate_model::Dock::Split { children, .. } => {
+                for child in children {
+                    shown_panels(child, shown, out);
+                }
+            }
+        }
+    }
+    let mut panels = Vec::new();
+    for node in selection.iter().filter_map(|id| canvas.nodes.get(id)) {
+        shown_panels(&node.dock, &shown, &mut panels);
+    }
+    cate_model::relations::relation_highlight(document, panels).relations
+}
+
 pub(super) fn render<'a>(
     relations: impl Iterator<Item = CanvasRelation<'a>>,
+    lit: &std::collections::BTreeSet<RelationId>,
     width: f64,
     height: f64,
     editable: bool,
     cx: &Context<WorkspaceCanvas>,
 ) -> (Option<AnyElement>, Vec<AnyElement>) {
     let mut curves = Vec::new();
+    let mut lit_curves = Vec::new();
     let mut controls = Vec::new();
     let theme = &cx.cate().app;
     let (muted, surface, border) = (theme.text_muted, theme.surface[1], theme.border_subtle);
     for CanvasRelation { id, curve, .. } in relations {
+        let is_lit = lit.contains(id);
         let Point { x, y } = curve.midpoint;
         if editable && (0.0..width).contains(&x) && (0.0..height).contains(&y) {
             let id = id.clone();
@@ -85,19 +123,26 @@ pub(super) fn render<'a>(
                     .into_any_element(),
             );
         }
-        curves.push(curve);
+        if is_lit {
+            lit_curves.push(curve);
+        } else {
+            curves.push(curve);
+        }
     }
-    if curves.is_empty() {
+    if curves.is_empty() && lit_curves.is_empty() {
         return (None, controls);
     }
     let color = cx.theme().muted_foreground;
+    let lit_color = cx.cate().app.accent;
     let layer = canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             // GPUI's stroked path uses a 16-bit vertex buffer. Batch nearby
             // work without making one dense canvas exhaust the shared path.
-            for batch in curves.chunks(32) {
-                paint_curves(bounds, batch, color, window);
+            for (curves, color) in [(&curves, color), (&lit_curves, lit_color)] {
+                for batch in curves.chunks(32) {
+                    paint_curves(bounds, batch, color, window);
+                }
             }
         },
     )
@@ -360,7 +405,7 @@ fn paint_curves(
     color: Hsla,
     window: &mut Window,
 ) {
-    // A neutral curve: the endpoint order is only geometry, so no arrowhead.
+    // A neutral curve with an arrowhead at its target.
     let screen = |at: Point| bounds.origin + point(px(at.x as f32), px(at.y as f32));
     let mut path = PathBuilder::stroke(px(1.5));
     for curve in curves {
@@ -371,5 +416,16 @@ fn paint_curves(
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
+    }
+    let mut arrows = PathBuilder::fill();
+    for curve in curves {
+        let [tip, left, right] = curve.arrow;
+        arrows.move_to(screen(tip));
+        arrows.line_to(screen(left));
+        arrows.line_to(screen(right));
+        arrows.close();
+    }
+    if let Ok(arrows) = arrows.build() {
+        window.paint_path(arrows, color);
     }
 }

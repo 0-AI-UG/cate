@@ -96,22 +96,13 @@ impl RelationWrites {
             if !endpoints.is_some_and(|(from, to)| from != to) {
                 return Err("Choose two panels on different nodes in this canvas.");
             }
-            // A pair shares one connection: connecting it again from either
-            // end keeps that relation and only takes the new sides.
+            // A pair has one relation: connecting it again keeps that
+            // relation with the new sides, turned to the new direction.
             if let Some(relation) = &mut change.replacement
                 && let Some((id, existing)) =
                     document.relation_between(&relation.from, &relation.to)
             {
-                let (from_side, to_side) = if existing.from == relation.from {
-                    (relation.from_side, relation.to_side)
-                } else {
-                    (relation.to_side, relation.from_side)
-                };
-                *relation = Relation {
-                    from_side,
-                    to_side,
-                    ..existing.clone()
-                };
+                *relation = reconnected(existing, relation);
                 change.id = id.clone();
                 change.expected = Some(existing.clone());
             }
@@ -163,5 +154,68 @@ impl RelationWrites {
         if let Some(pending) = self.0.take() {
             let _ = pending.reply.send(result);
         }
+    }
+}
+
+/// An existing relation connected again as `requested` (legacy
+/// `addRelation`): the same direction keeps it unless new sides are given;
+/// the other direction turns it around, keeping its waypoint.
+fn reconnected(existing: &Relation, requested: &Relation) -> Relation {
+    if existing.from == requested.from
+        && requested.from_side.is_none()
+        && requested.to_side.is_none()
+    {
+        return existing.clone();
+    }
+    Relation {
+        from: requested.from.clone(),
+        to: requested.to.clone(),
+        from_side: requested.from_side,
+        to_side: requested.to_side,
+        waypoint: existing.waypoint,
+    }
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::reconnected;
+    use cate_model::{PanelId, Point, Relation, Side};
+
+    fn relation(from: &str, to: &str, sides: (Option<Side>, Option<Side>)) -> Relation {
+        Relation {
+            from: PanelId::new(from).unwrap(),
+            to: PanelId::new(to).unwrap(),
+            from_side: sides.0,
+            to_side: sides.1,
+            waypoint: None,
+        }
+    }
+
+    #[test]
+    fn connecting_a_pair_again_updates_its_sides() {
+        let existing = relation("a", "b", (None, None));
+        assert_eq!(
+            reconnected(&existing, &relation("a", "b", (None, None))),
+            existing
+        );
+        let sides = (Some(Side::Right), Some(Side::Left));
+        assert_eq!(
+            reconnected(&existing, &relation("a", "b", sides)),
+            relation("a", "b", sides)
+        );
+    }
+
+    #[test]
+    fn turns_a_relation_around_when_the_pair_is_connected_the_other_way() {
+        let mut existing = relation("a", "b", (Some(Side::Right), Some(Side::Left)));
+        existing.waypoint = Some(Point { x: 5.0, y: 6.0 });
+        let turned = reconnected(&existing, &relation("b", "a", (Some(Side::Top), None)));
+        let mut expected = relation("b", "a", (Some(Side::Top), None));
+        expected.waypoint = existing.waypoint;
+        assert_eq!(turned, expected);
+        let back = reconnected(&turned, &relation("a", "b", (None, None)));
+        let mut expected = relation("a", "b", (None, None));
+        expected.waypoint = existing.waypoint;
+        assert_eq!(back, expected);
     }
 }

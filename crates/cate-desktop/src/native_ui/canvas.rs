@@ -390,7 +390,7 @@ impl WorkspaceCanvas {
         if self.terminal_selection.as_ref().is_some_and(|selection| {
             self.terminals
                 .get(selection.panel())
-                .filter(|pane| !pane.scrolling && !pane.failed)
+                .filter(|pane| !pane.failed)
                 .and_then(|pane| pane.frame.as_ref())
                 .is_none_or(|frame| !selection.matches(selection.panel(), frame))
         }) {
@@ -1439,10 +1439,14 @@ impl WorkspaceCanvas {
                 .map(|(id, rect)| (id.clone(), rect))
                 .collect();
             let preview = |id: &NodeId| previews.get(id).copied();
+            let lit = relations::highlighted(&self.document, canvas, &self.selection, |stack| {
+                self.active_tabs.get(stack)
+            });
             let (relation_paths, relation_labels) = relations::render(
                 viewport.projected_relations(canvas, &self.document, preview, |stack| {
                     self.active_tabs.get(stack)
                 }),
+                &lit,
                 width,
                 height,
                 self.editable_epoch().is_some(),
@@ -1852,6 +1856,8 @@ mod tests {
                     links: vec![],
                     title: String::new(),
                     history_lines: viewport,
+                    scrolled_lines: u64::from(viewport),
+                    selection_generation: 0,
                     blocked: false,
                     clipboard_requests_denied: 0,
                 },
