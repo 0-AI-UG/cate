@@ -1465,7 +1465,18 @@ impl TrustHandle {
                         && provider != AgentProvider::OpenCode
                         && (provider != AgentProvider::Pi || pi_submit)
                     {
-                        relation_panel = Some(agent.session.panel.clone());
+                        relation_panel = inner.settings.panel_relations_enabled().then(|| {
+                            crate::workspace::RelationContextRequest {
+                                panel: agent.session.panel.clone(),
+                                workspace_root: inner
+                                    ._endpoint
+                                    .paths()
+                                    .workspace()
+                                    .to_string_lossy()
+                                    .into_owned(),
+                                delivered: agent.prompts.relation_delivered.clone(),
+                            }
+                        });
                     }
                     // Hooks without a turn ID (Claude) name the turn by its
                     // ordinal, so a tool ID reused by a later turn stays distinct.
@@ -1543,7 +1554,7 @@ impl TrustHandle {
             // before the submit are honored (legacy `promptContext.consume`).
             let relations = self
                 .consume_relation_context(digest, peer, panel, document)
-                .await?;
+                .await;
             reply.prompt_context = match (relations, reply.prompt_context.take()) {
                 (Some(relations), Some(attachments)) => {
                     Some(format!("{relations}\n\n{attachments}"))
@@ -1603,53 +1614,27 @@ impl TrustHandle {
         &self,
         digest: [u8; 32],
         peer: HookPeer,
-        panel: cate_model::PanelId,
+        request: crate::workspace::RelationContextRequest,
         document: &crate::DocumentHandle,
-    ) -> Result<Option<String>, TrustedProcessError> {
-        let Some((workspace_root, delivered)) = self
-            .process_work(move |inner, state| {
-                if !inner.settings.panel_relations_enabled() {
-                    return Ok(None);
-                }
-                let entry = agent_entry(inner, state, digest, peer)?;
-                let root = inner
-                    ._endpoint
-                    .paths()
-                    .workspace()
-                    .to_string_lossy()
-                    .into_owned();
-                let delivered = entry
-                    .agent
-                    .as_ref()
-                    .and_then(|agent| agent.prompts.relation_delivered.clone());
-                Ok::<_, TrustedProcessError>(Some((root, delivered)))
-            })
-            .await
-            .map_err(TrustedProcessError::Trust)??
-        else {
-            return Ok(None);
-        };
-        let request = crate::workspace::RelationContextRequest {
-            panel,
-            workspace_root,
-            delivered,
-        };
+    ) -> Option<String> {
         // A document that cannot take the edit leaves the prompt without
         // context rather than failing the hook.
         let Ok(Some(text)) = document.consume_relation_context(request).await else {
-            return Ok(None);
+            return None;
         };
         let recorded = text.clone();
-        self.process_work(move |inner, state| {
-            if let Ok(entry) = agent_entry(inner, state, digest, peer)
-                && let Some(agent) = &mut entry.agent
-            {
-                agent.prompts.relation_delivered = Some(recorded);
-            }
-        })
-        .await
-        .map_err(TrustedProcessError::Trust)?;
-        Ok(Some(text))
+        // Recorded only when the agent is still this caller's; a busy
+        // worker leaves the next prompt to send the same context again.
+        let _ = self
+            .process_work_with_capacity(true, move |inner, state| {
+                if let Ok(entry) = agent_entry(inner, state, digest, peer)
+                    && let Some(agent) = &mut entry.agent
+                {
+                    agent.prompts.relation_delivered = Some(recorded);
+                }
+            })
+            .await;
+        Some(text)
     }
     async fn caller_identity(
         &self,
