@@ -3281,8 +3281,13 @@ import Vision
         for (command, expected) in [("Copy Path", file.resolvingSymlinksInPath().path),
                                     ("Copy Relative Path", name)] {
             let previous = try ProbeClipboardSnapshot(pasteboard)
-            try await chooseFromTabMenu(command, tab: name, app: app, window: saved,
-                                        pid: pid, until: deadline)
+            // Opening a file inline keeps the Files panel's original tab title.
+            let tab = try await desktopControl("Untitled", role: kAXRadioButtonRole, app: app, pid: pid,
+                                               until: deadline, activate: true)
+            guard CFEqual(tab.window, saved) else {
+                throw ProbeError("the Editor tab moved to another window")
+            }
+            try await chooseFromContextMenu(command, on: tab, app: app, pid: pid, until: deadline)
             let copied: (String, Int) = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(4))),
                 failure: "the Editor tab did not copy a path"
