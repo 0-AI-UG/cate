@@ -39,6 +39,9 @@ pub use panels::{
     TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, node_minimum, valid_agent_title,
 };
 
+/// The directional relation graph and the prompt context it makes.
+pub mod relations;
+
 /// Declared settings with scope, defaults and per-key validation.
 pub mod settings;
 

@@ -310,8 +310,9 @@ pub enum Side {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-/// An untyped connection between two panels. Endpoint order only stores
-/// canvas geometry; both ends see each other.
+/// An untyped connection from one panel (`from`, its source) to another
+/// (`to`). A pair has at most one; connecting it the other way round turns
+/// it around. See [`crate::relations`] for the graph it makes.
 pub struct Relation {
     pub from: PanelId,
     pub to: PanelId,
@@ -332,7 +333,7 @@ impl PanelKind {
 
 impl Document {
     /// The relation already connecting the two panels in either direction;
-    /// a pair shares one connection.
+    /// a pair shares one relation.
     pub fn relation_between(&self, a: &PanelId, b: &PanelId) -> Option<(&RelationId, &Relation)> {
         self.relations.iter().find(|(_, relation)| {
             (&relation.from == a && &relation.to == b) || (&relation.from == b && &relation.to == a)
