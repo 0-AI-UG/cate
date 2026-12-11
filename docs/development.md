@@ -279,7 +279,7 @@ maps; LLVM reports those mismatches when generating HTML.
 The committed inventory is enough for the Rust checks. To reproduce its legacy
 declarations, run `node fixtures/coverage/extract-legacy-scenarios.mjs ../cate`
 from the rewrite checkout with TypeScript 5.9.3 installed in the legacy
-checkout and `swiftc` available. Git must have the two objects listed under
+checkout and `swiftc` available. Git must have the revisions listed under
 `source_snapshots`, including the archived legacy worktree snapshot. Add
 `--write` to refresh extracted fields. The extractor checks every file digest
 and parses source without executing the legacy tests.

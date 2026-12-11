@@ -3,7 +3,7 @@
 use std::{env, process::Command};
 
 #[test]
-#[ignore = "gap: editor-view-native-close-choices"]
+#[ignore = "requires a signed Editor development bundle and native fixture"]
 fn closing_a_native_editor_handles_clean_cancel_and_discard() {
     let bundle = env::var_os("CATE_NATIVE_FIXTURE_EDITOR_APP")
         .expect("inject the signed Editor development bundle for this native test");

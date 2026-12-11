@@ -151,6 +151,10 @@ fn collect_test_declarations(
                                 | "verify_workspace"
                         ) | ("xtask/src/testing.rs", "bonjour")
                             | (
+                                "xtask/tests/phase2_desktop_panels.rs",
+                                "closing_a_native_editor_handles_clean_cancel_and_discard"
+                            )
+                            | (
                                 "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
                                 "native_pointer_activates_a_boxless_checkbox_through_its_wrapping_label"
                                     | "native_pointer_activates_a_transparent_checkbox_through_its_associated_label"
