@@ -3,7 +3,7 @@
 //
 // One quiet chrome for every modal, the same as the list dialogs: a lightly
 // translucent surface-1 card with a faint white hairline and a deep shadow over
-// a dimmed+blurred backdrop. A compact title row (no bar, no divider) carries
+// a dimmed backdrop. A compact title row (no bar, no divider) carries
 // the title, optional actions, and close.
 //
 // Two entry points:
@@ -271,7 +271,7 @@ interface ModalProps extends Omit<ModalCardProps, 'onClose' | 'className' | 'onE
   dataAttributes?: Record<`data-${string}`, string>
 }
 
-/** Portaled, centered modal: dimmed blurred backdrop + entrance + the shared
+/** Portaled, centered modal: dimmed backdrop + entrance + the shared
  *  card. Closes on Escape and backdrop click unless `dismissable={false}`. */
 export function Modal({
   onClose,
