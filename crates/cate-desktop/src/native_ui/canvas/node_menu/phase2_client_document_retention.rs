@@ -126,6 +126,7 @@ fn bounded_local_node_state_keeps_live_and_recent_undo_records() {
             document,
             client_counters: Default::default(),
             retired_counters: 0,
+            editor_reveals: Default::default(),
             warnings: vec![],
             persistence_problem: None,
         },

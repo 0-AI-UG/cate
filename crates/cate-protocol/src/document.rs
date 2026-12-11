@@ -1,4 +1,4 @@
-use cate_model::{Batch, ClientId, Document, EpochId};
+use cate_model::{Batch, ClientId, Document, EpochId, FilePath, PanelId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -55,6 +55,43 @@ pub struct DocumentSnapshot {
     pub retired_counters: u64,
     pub warnings: Vec<DocumentWarning>,
     pub persistence_problem: Option<PersistenceProblem>,
+    /// Positions refer to the Editor files in this same snapshot.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub editor_reveals: BTreeMap<PanelId, EditorRevealPosition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditorRevealPosition {
+    pub line: u32,
+    pub column: Option<u32>,
+    pub seq: u64,
+}
+
+impl EditorRevealPosition {
+    pub fn valid(self) -> bool {
+        self.line > 0 && self.column.is_none_or(|column| column > 0) && self.seq > 0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditorRevealRequest {
+    pub panel: PanelId,
+    pub path: FilePath,
+    pub line: u32,
+    pub column: Option<u32>,
+    pub seq: u64,
+}
+
+impl EditorRevealRequest {
+    pub fn position(&self) -> EditorRevealPosition {
+        EditorRevealPosition {
+            line: self.line,
+            column: self.column,
+            seq: self.seq,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -78,6 +115,10 @@ pub enum DocumentEvent {
     PersistenceBlocked {
         epoch: EpochId,
         problem: PersistenceProblem,
+    },
+    EditorReveal {
+        epoch: EpochId,
+        reveal: EditorRevealRequest,
     },
 }
 

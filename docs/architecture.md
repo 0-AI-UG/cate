@@ -1525,6 +1525,11 @@ explicitly continue into the configured shell with new caller credentials.
 Surface-dependent work goes through the client-feature broker. Only the shell's
 UI port asks for dialogs, errors, clipboard, external navigation or confirmations.
 Transient focus and reveal requests are consumed once, not persisted commands.
+An Editor reveal requested through the caller API names the observed panel and
+file. The runtime keeps the latest reveal for each panel in the current epoch
+and publishes it through the document feed, including for newly attached
+clients. A removed or retargeted panel loses its reveal. The client applies
+each reveal once when the matching Editor mounts.
 
 ### 11.3 Panel types
 

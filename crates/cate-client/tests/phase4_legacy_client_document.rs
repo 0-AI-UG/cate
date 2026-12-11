@@ -15,6 +15,7 @@ fn client() -> DocumentProjection {
             document: Document::default(),
             client_counters: Default::default(),
             retired_counters: 0,
+            editor_reveals: Default::default(),
             warnings: vec![],
             persistence_problem: None,
         },

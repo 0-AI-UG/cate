@@ -73,6 +73,7 @@ impl DocumentProjection {
             || saved.scope != scope
             || saved.client != client
             || saved.next_edit == 0
+            || !saved.confirmed.editor_reveals.is_empty()
             || saved.journal.len() > MAX_EDITS
             || saved.durable_hint < saved.confirmed.durable_through
         {
@@ -168,6 +169,7 @@ impl DocumentProjection {
             client,
             visible: saved.confirmed.document.clone(),
             confirmed: saved.confirmed,
+            editor_reveals: BTreeMap::new(),
             journal: saved.journal,
             exact_durable_edits: VecDeque::new(),
             browser_open_receipts: VecDeque::new(),

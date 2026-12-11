@@ -8,11 +8,11 @@ use cate_model::{
 };
 use cate_protocol::{
     DocumentAck, DocumentCommandError, DocumentEvent, DocumentMutation, DocumentSnapshot,
-    DocumentWarning, OperationKey,
+    DocumentWarning, EditorRevealPosition, OperationKey,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     error::Error,
     fmt,
     io::{self, Write},
@@ -105,6 +105,7 @@ struct Entry {
 pub struct DocumentProjection {
     client: ClientId,
     confirmed: DocumentSnapshot,
+    editor_reveals: BTreeMap<PanelId, EditorRevealPosition>,
     visible: Document,
     journal: VecDeque<Entry>,
     exact_durable_edits: VecDeque<LocalEditId>,
@@ -117,12 +118,13 @@ pub struct DocumentProjection {
 }
 
 impl DocumentProjection {
-    pub fn new(client: ClientId, snapshot: DocumentSnapshot) -> Result<Self, ProjectionError> {
+    pub fn new(client: ClientId, mut snapshot: DocumentSnapshot) -> Result<Self, ProjectionError> {
         validate_snapshot(&snapshot)?;
         Ok(Self {
             client,
             visible: snapshot.document.clone(),
             durable_hint: snapshot.durable_through,
+            editor_reveals: std::mem::take(&mut snapshot.editor_reveals),
             confirmed: snapshot,
             journal: VecDeque::new(),
             exact_durable_edits: VecDeque::new(),
@@ -135,6 +137,9 @@ impl DocumentProjection {
     }
     pub fn confirmed(&self) -> &DocumentSnapshot {
         &self.confirmed
+    }
+    pub fn editor_reveals(&self) -> &BTreeMap<PanelId, EditorRevealPosition> {
+        &self.editor_reveals
     }
     pub fn visible(&self) -> &Document {
         &self.visible
@@ -481,6 +486,7 @@ impl DocumentProjection {
         candidate.durable_through = changes.durable_through;
         candidate.warnings = changes.warnings;
         candidate.persistence_problem = changes.persistence_problem;
+        candidate.editor_reveals = changes.editor_reveals;
         self.install_snapshot_with_history(candidate, Some(layout))?;
         self.remember_browser_opens(browser_opens);
         Ok(())
@@ -492,7 +498,7 @@ impl DocumentProjection {
 
     fn install_snapshot_with_history(
         &mut self,
-        snapshot: DocumentSnapshot,
+        mut snapshot: DocumentSnapshot,
         layout: Option<Box<layout_history::LayoutHistory>>,
     ) -> Result<(), ProjectionError> {
         validate_snapshot(&snapshot)?;
@@ -654,6 +660,7 @@ impl DocumentProjection {
             self.exact_durable_edits.clear();
             self.browser_open_receipts.clear();
         }
+        self.editor_reveals = std::mem::take(&mut snapshot.editor_reveals);
         self.confirmed = snapshot;
         self.needs_snapshot = false;
         self.rebuild();
@@ -749,6 +756,18 @@ impl DocumentProjection {
                     };
                     entry.status.recovering = false;
                 }
+                self.editor_reveals.retain(|panel, _| {
+                    self.confirmed
+                        .document
+                        .panels
+                        .get(panel)
+                        .zip(document.panels.get(panel))
+                        .is_some_and(|(before, after)| {
+                            before.worktree == after.worktree
+                                && before.kind == after.kind
+                                && before.fields.get("filePath") == after.fields.get("filePath")
+                        })
+                });
                 self.confirmed.document = document;
                 self.confirmed.sequence = sequence;
                 self.confirmed
@@ -773,6 +792,29 @@ impl DocumentProjection {
                     return Err(ProjectionError::StaleEpoch);
                 }
                 self.confirmed.persistence_problem = Some(problem);
+            }
+            DocumentEvent::EditorReveal { epoch, reveal } => {
+                if epoch != self.confirmed.epoch {
+                    return Err(ProjectionError::StaleEpoch);
+                }
+                let position = reveal.position();
+                if position.valid()
+                    && self
+                        .confirmed
+                        .document
+                        .panels
+                        .get(&reveal.panel)
+                        .and_then(|panel| panel.editor_file_path())
+                        .as_ref()
+                        == Some(&reveal.path)
+                    && self
+                        .editor_reveals
+                        .get(&reveal.panel)
+                        .is_none_or(|current| current.seq < position.seq)
+                {
+                    self.editor_reveals.insert(reveal.panel, position);
+                }
+                return Ok(());
             }
         }
         self.rebuild();
@@ -858,6 +900,15 @@ fn validate_snapshot(snapshot: &DocumentSnapshot) -> Result<(), ProjectionError>
     if snapshot.document.validate().is_err()
         || snapshot.durable_through > snapshot.sequence
         || snapshot.client_counters.len() > 128
+        || snapshot.editor_reveals.iter().any(|(id, position)| {
+            !position.valid()
+                || snapshot
+                    .document
+                    .panels
+                    .get(id)
+                    .and_then(|panel| panel.editor_file_path())
+                    .is_none()
+        })
         || snapshot
             .client_counters
             .values()

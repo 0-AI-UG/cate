@@ -1,5 +1,7 @@
 use crate::{DocumentCommandError, DocumentEvent, DocumentSnapshot};
+use cate_model::PanelId;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const MAX_DOCUMENT_UPLOAD_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_DOCUMENT_HISTORY_CHANGES: usize = 64;
@@ -127,6 +129,9 @@ pub struct DocumentChanges {
     pub changes: Vec<DocumentEvent>,
     pub warnings: Vec<crate::DocumentWarning>,
     pub persistence_problem: Option<crate::PersistenceProblem>,
+    /// Latest positions for Editor files in the reconciled document.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub editor_reveals: BTreeMap<PanelId, crate::EditorRevealPosition>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(

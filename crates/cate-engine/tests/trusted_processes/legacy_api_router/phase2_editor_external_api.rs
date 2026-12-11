@@ -3,6 +3,128 @@ use cate_model::{Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementT
 use cate_protocol::{DocumentRpcResult, file_rpc};
 
 #[test]
+fn authenticated_editor_open_reuses_the_file_and_publishes_ephemeral_reveals() {
+    use cate_protocol::{DocumentEvent, document_rpc as doc};
+
+    run(async {
+        let (fixture, config) = config();
+        let path = config.runtime.workspace().join("notes.ts");
+        fs::write(&path, "// first\n".repeat(8)).unwrap();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let trust = runtime.trust();
+        grant(&trust).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut desktop = ScreenPeer::open(&config, Some(93), false).await;
+        create_caller_panels(&mut desktop, &epoch, &["caller"]).await;
+        let caller_session = session_catalog(&mut desktop)
+            .await
+            .sessions
+            .into_iter()
+            .find(|row| row.id.panel.as_str() == "caller")
+            .unwrap()
+            .id;
+        let marker = fixture.root().join("editor-reveal-caller");
+        caller_wire_launch(&mut desktop, caller_session, &marker).await;
+        let mut caller = caller_peer(&config, captured_caller(&marker, &config).await, false).await;
+        let open = |line, column| api::EditorOpenRequest {
+            path: file_rpc::FilePath::Utf8(path.to_str().unwrap().into()),
+            line,
+            column,
+        };
+        let Reply::Ok(first) = caller
+            .call::<api::OpenEditorFile>(&open(Some(7), None))
+            .await
+        else {
+            panic!("the authenticated caller could not create an Editor");
+        };
+        let first = api::OpenEditorFile::decode_output(first).unwrap();
+        assert!(first.created);
+
+        let subscription = 51;
+        let Reply::Ok(subscribed) = desktop
+            .call::<doc::Subscribe>(&doc::DocumentSubscriptionRequest { subscription })
+            .await
+        else {
+            panic!("a later desktop must receive the current Editor reveal");
+        };
+        let DocumentRpcResult::Value(subscribed) =
+            doc::Subscribe::decode_output(subscribed).unwrap()
+        else {
+            unreachable!()
+        };
+        let initial = subscribed.snapshot.editor_reveals[&first.panel];
+        assert_eq!((initial.line, initial.column, initial.seq), (7, None, 1));
+
+        let Reply::Ok(second) = caller
+            .call::<api::OpenEditorFile>(&open(Some(7), Some(3)))
+            .await
+        else {
+            panic!("the authenticated caller could not reuse its Editor");
+        };
+        let second = api::OpenEditorFile::decode_output(second).unwrap();
+        assert!(!second.created);
+        assert_eq!(second.panel, first.panel);
+
+        let mut cursor = 0;
+        let reveal = loop {
+            let Reply::Ok(value) = desktop
+                .call::<doc::Poll>(&doc::DocumentPollRequest {
+                    subscription,
+                    after: cursor,
+                })
+                .await
+            else {
+                panic!("the live desktop lost its document feed");
+            };
+            let polled = doc::Poll::decode_output(value).unwrap();
+            cursor = polled.cursor;
+            match polled.item {
+                doc::DocumentFeedItem::Event(DocumentEvent::EditorReveal {
+                    epoch: seen,
+                    reveal,
+                }) => {
+                    assert_eq!(seen, epoch);
+                    break reveal;
+                }
+                doc::DocumentFeedItem::Event(_) => {}
+                _ => panic!("the live feed did not deliver the Editor reveal"),
+            }
+        };
+        assert_eq!(reveal.panel, first.panel);
+        assert_eq!(reveal.path, file_rpc::FilePath::Utf8("notes.ts".into()));
+        assert_eq!((reveal.line, reveal.column, reveal.seq), (7, Some(3), 2));
+
+        let Reply::Ok(resumed) = desktop
+            .call::<doc::Resume>(&doc::DocumentResumeRequest {
+                subscription: subscription + 1,
+                epoch,
+                after: subscribed.snapshot.sequence,
+            })
+            .await
+        else {
+            panic!("an admitted client must recover the latest reveal");
+        };
+        let DocumentRpcResult::Value(resumed) = doc::Resume::decode_output(resumed).unwrap() else {
+            unreachable!()
+        };
+        let doc::DocumentResumeState::Changes(changes) = resumed.state else {
+            unreachable!()
+        };
+        assert!(changes.changes.is_empty());
+        assert_eq!(changes.sequence, subscribed.snapshot.sequence);
+        assert_eq!(changes.editor_reveals[&first.panel], reveal.position());
+
+        drop((caller, desktop));
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
 #[ignore = "gap: editor-session-external-active-and-open"]
 fn authenticated_terminal_caller_can_read_the_existing_editor_and_reveal_its_line() {
     run(async {

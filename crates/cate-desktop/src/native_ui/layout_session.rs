@@ -1160,6 +1160,7 @@ mod rejected_edit_tests {
                 document,
                 client_counters: [(ClientId::new("seed").unwrap(), 2)].into(),
                 retired_counters: 0,
+                editor_reveals: Default::default(),
                 warnings: vec![],
                 persistence_problem: None,
             },

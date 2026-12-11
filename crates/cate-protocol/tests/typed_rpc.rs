@@ -534,6 +534,7 @@ fn borrowed_snapshot_and_resume_shapes_decode_as_the_declared_owned_outputs() {
         document: Document::default(),
         client_counters: BTreeMap::new(),
         retired_counters: 0,
+        editor_reveals: Default::default(),
         warnings: vec![],
         persistence_problem: None,
     };
@@ -557,6 +558,7 @@ fn borrowed_snapshot_and_resume_shapes_decode_as_the_declared_owned_outputs() {
         changes: vec![],
         warnings: vec![],
         persistence_problem: None,
+        editor_reveals: Default::default(),
     };
     for state in [
         DocumentResumeState::Snapshot(&snapshot),

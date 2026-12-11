@@ -1094,7 +1094,7 @@ impl BrowserPages {
             reports.append(&mut work.settled);
             active.is_some() || work.navigation.is_some()
         });
-        self.route_operations(connection, &active);
+        self.route_operations(connection, &active).await;
         if let Some(client) = connection.client() {
             if self.history.pending_panel().is_none()
                 && let Some((page, title)) = active
@@ -1945,6 +1945,7 @@ mod tests {
                 document: Document::default(),
                 client_counters: Default::default(),
                 retired_counters: 0,
+                editor_reveals: Default::default(),
                 warnings: Vec::new(),
                 persistence_problem: None,
             },

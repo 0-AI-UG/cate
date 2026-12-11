@@ -3,8 +3,7 @@
 //! new one placed next to the calling terminal, in the checkout the file
 //! belongs to.
 //!
-//! Revealing the requested line in a client's view is not delivered yet: the
-//! runtime has no reveal intent for connected editors.
+//! An explicit position reveals once in the connected views of this Editor.
 use super::{CallerService, policy_denial};
 use cate_model::{
     EDITOR_DEFINITION, FilePath, Panel, PanelId, PanelKind, WorktreeId, WorktreeStatus,
@@ -67,8 +66,10 @@ impl CallerService {
             Err(_) => return super::error(Code::Internal),
         };
         let (worktree, path) = owner;
-        if let Some(panel) = showing(document, &path, worktree.as_ref()) {
-            return reply(panel, false);
+        if let Some((panel, recorded_path)) = showing(document, &path, worktree.as_ref()) {
+            return self
+                .opened_editor(panel, recorded_path, request.line, request.column, false)
+                .await;
         }
         let Ok(value) = serde_json::to_value(&path) else {
             return super::error(Code::Internal);
@@ -93,16 +94,38 @@ impl CallerService {
             }))
             .await;
         match created {
-            Ok(panel) => reply(panel, true),
+            Ok(panel) => {
+                self.opened_editor(panel, path, request.line, request.column, true)
+                    .await
+            }
             Err(CommandError::InvalidBatch(message)) => rejected(Code::InvalidRequest, message),
             Err(_) => rejected(Code::Gone, "the workspace document is unavailable".into()),
         }
     }
-}
 
-fn reply(panel: PanelId, created: bool) -> Reply {
-    api::OpenEditorFile::reply(&api::EditorOpened { panel, created })
-        .unwrap_or_else(|_| super::error(Code::Internal))
+    async fn opened_editor(
+        &self,
+        panel: PanelId,
+        path: FilePath,
+        line: Option<u32>,
+        column: Option<u32>,
+        created: bool,
+    ) -> Reply {
+        if let Some(line) = line
+            && let Err(error) = self
+                .document
+                .reveal_editor(panel.clone(), path, line, column)
+                .await
+        {
+            return match error {
+                CommandError::Gone(message) => rejected(Code::Gone, message),
+                CommandError::LimitExceeded => super::error(Code::ResourceExhausted),
+                _ => super::error(Code::Internal),
+            };
+        }
+        api::OpenEditorFile::reply(&api::EditorOpened { panel, created })
+            .unwrap_or_else(|_| super::error(Code::Internal))
+    }
 }
 
 /// The Files panel of `worktree` already showing `path`.
@@ -110,14 +133,13 @@ fn showing(
     document: &cate_model::Document,
     path: &FilePath,
     worktree: Option<&WorktreeId>,
-) -> Option<PanelId> {
-    document
-        .panels
-        .iter()
-        .find(|(_, panel)| {
-            panel.editor_file_path().as_ref() == Some(path) && panel.worktree.as_ref() == worktree
-        })
-        .map(|(id, _)| id.clone())
+) -> Option<(PanelId, FilePath)> {
+    let path = native_path(path)?;
+    document.panels.iter().find_map(|(id, panel)| {
+        let recorded = panel.editor_file_path()?;
+        (panel.worktree.as_ref() == worktree && native_path(&recorded).as_ref() == Some(&path))
+            .then(|| (id.clone(), recorded))
+    })
 }
 
 fn native_path(path: &FilePath) -> Option<PathBuf> {

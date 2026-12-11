@@ -1278,6 +1278,7 @@ mod tests {
                             document: Default::default(),
                             client_counters: Default::default(),
                             retired_counters: 0,
+                            editor_reveals: Default::default(),
                             warnings: Vec::new(),
                             persistence_problem: None,
                         },

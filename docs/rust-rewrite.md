@@ -2722,6 +2722,13 @@ replicas or pending edits. Resynchronize before retiring an old history; retain
 disconnected unsynchronized edits as recoverable drafts. Bound the journal and
 loaded working set separately from Automerge's durable document history.
 
+`api.editor.open` publishes a transient Editor reveal after resolving an
+existing panel or creating one. Live document feeds carry the exact panel and
+file with a monotonically increasing sequence and a one-based line and optional
+UTF-16 column. Initial snapshots and catch-up replies retain each matching
+panel's latest position in the current runtime epoch. Reveals do not enter
+document mutations, undo or client recovery checkpoints.
+
 ### Replica adapter
 
 - Pure text contracts belong to cate-model. The Automerge implementation is a

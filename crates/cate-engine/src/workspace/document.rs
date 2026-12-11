@@ -4,11 +4,12 @@ use crate::{RuntimeEndpoint, browser_data_rpc::LeasedPageTitle};
 use cate_foundation::{External, JsonStore, Load, StoreError};
 use cate_model::{
     Batch, BrowserPanelState, BrowserTabOperation, Change, ClientId, Document, DocumentError,
-    EpochId, Operation, PanelId, PanelKind, WorktreeId,
+    EpochId, FilePath, Operation, PanelId, PanelKind, WorktreeId,
 };
 use cate_protocol::{
     DocumentAck, DocumentChanges, DocumentCommandError as CommandError, DocumentEvent,
-    DocumentMutation, DocumentSnapshot, DocumentWarning, OperationKey, PersistenceProblem,
+    DocumentMutation, DocumentSnapshot, DocumentWarning, EditorRevealPosition, EditorRevealRequest,
+    OperationKey, PersistenceProblem,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -181,6 +182,13 @@ enum Command {
         oneshot::Sender<Result<DocumentAck, CommandError>>,
     ),
     Snapshot(oneshot::Sender<Arc<DocumentSnapshot>>),
+    RevealEditor {
+        panel: PanelId,
+        path: FilePath,
+        line: u32,
+        column: Option<u32>,
+        reply: oneshot::Sender<Result<(), CommandError>>,
+    },
     CreateAgentPanel(
         AgentPanelPlan,
         oneshot::Sender<Result<PanelId, CommandError>>,
@@ -517,6 +525,8 @@ impl RuntimeEndpoint {
             events,
             history: VecDeque::new(),
             history_bytes: 0,
+            editor_reveals: BTreeMap::new(),
+            editor_reveal_sequence: 0,
             warnings,
             problem: None,
             republish: false,
@@ -542,6 +552,27 @@ impl RuntimeEndpoint {
 }
 
 impl DocumentHandle {
+    pub(crate) async fn reveal_editor(
+        &self,
+        panel: PanelId,
+        path: FilePath,
+        line: u32,
+        column: Option<u32>,
+    ) -> Result<(), CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.commands
+            .send(Command::RevealEditor {
+                panel,
+                path,
+                line,
+                column,
+                reply,
+            })
+            .await
+            .map_err(|_| CommandError::Stopped)?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
     pub(crate) fn pause_mutations(&self) -> Result<(), CommandError> {
         *self
             .mutations_paused
@@ -786,6 +817,8 @@ struct Owner {
     events: broadcast::Sender<DocumentEvent>,
     history: VecDeque<(DocumentEvent, usize)>,
     history_bytes: usize,
+    editor_reveals: BTreeMap<PanelId, EditorRevealPosition>,
+    editor_reveal_sequence: u64,
     warnings: Vec<DocumentWarning>,
     problem: Option<PersistenceProblem>,
     /// The file no longer holds the durable state and must be written again.
@@ -794,6 +827,50 @@ struct Owner {
     notifications: crate::workspace_notifications::WorkspaceNotifications,
 }
 impl Owner {
+    fn reveal_editor(
+        &mut self,
+        panel: PanelId,
+        path: FilePath,
+        line: u32,
+        column: Option<u32>,
+    ) -> Result<(), CommandError> {
+        if self
+            .state
+            .document
+            .panels
+            .get(&panel)
+            .and_then(|record| record.editor_file_path())
+            .as_ref()
+            != Some(&path)
+        {
+            return Err(CommandError::Gone(
+                "the Editor no longer shows this file".into(),
+            ));
+        }
+        let seq = self
+            .editor_reveal_sequence
+            .checked_add(1)
+            .ok_or(CommandError::LimitExceeded)?;
+        let reveal = EditorRevealRequest {
+            panel: panel.clone(),
+            path,
+            line,
+            column,
+            seq,
+        };
+        let position = reveal.position();
+        if !position.valid() {
+            return Err(CommandError::InvalidBatch("invalid Editor position".into()));
+        }
+        self.editor_reveal_sequence = seq;
+        self.editor_reveals.insert(panel, position);
+        let _ = self.events.send(DocumentEvent::EditorReveal {
+            epoch: self.epoch.clone(),
+            reveal,
+        });
+        Ok(())
+    }
+
     async fn reserve_worktree_bindings(
         &mut self,
     ) -> Result<WorktreeBindingReservation, CommandError> {
@@ -1129,6 +1206,7 @@ impl Owner {
             retired_counters: self.state.retired,
             warnings: self.warnings.clone(),
             persistence_problem: self.problem,
+            editor_reveals: self.editor_reveals.clone(),
         })
     }
     fn resume(&self, epoch: EpochId, after: u64) -> DocumentResumeSubscription {
@@ -1158,6 +1236,7 @@ impl Owner {
                     .collect(),
                 warnings: self.warnings.clone(),
                 persistence_problem: self.problem,
+                editor_reveals: self.editor_reveals.clone(),
             }))
         } else {
             DocumentInitial::Snapshot(self.snapshot())
@@ -1329,6 +1408,18 @@ impl Owner {
         if caption_scope.is_some_and(|scope| !scope.current()) {
             return Err(CommandError::StaleEpoch);
         }
+        self.editor_reveals.retain(|panel, _| {
+            self.state
+                .document
+                .panels
+                .get(panel)
+                .zip(next.document.panels.get(panel))
+                .is_some_and(|(before, after)| {
+                    before.worktree == after.worktree
+                        && after.kind == PanelKind::Editor
+                        && before.fields.get("filePath") == after.fields.get("filePath")
+                })
+        });
         self.state = next;
         if let Some(prepared) = prepared {
             prepared.commit();
@@ -1485,6 +1576,9 @@ impl Owner {
                             let _ = reply.send(result);
                         }
                         Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
+                        Some(Command::RevealEditor { panel, path, line, column, reply }) => {
+                            let _ = reply.send(self.reveal_editor(panel, path, line, column));
+                        }
                         Some(Command::CreateAgentPanel(plan, reply)) => {
                             let result = self.create_agent_panel(plan);
                             if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }

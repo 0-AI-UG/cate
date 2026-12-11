@@ -23,6 +23,7 @@ fn snapshot(epoch: &str) -> DocumentSnapshot {
         document: Document::default(),
         client_counters: BTreeMap::new(),
         retired_counters: 0,
+        editor_reveals: Default::default(),
         warnings: vec![],
         persistence_problem: None,
     }
@@ -1215,6 +1216,7 @@ fn reconnect_resume_retries_the_same_base_and_reconciles_a_lost_ack() {
                         changes: vec![applied(&mutation)],
                         warnings: vec![],
                         persistence_problem: None,
+                        editor_reveals: Default::default(),
                     },
                 ),
             },
@@ -1257,6 +1259,7 @@ fn malformed_resume_blocks_without_changing_cached_intent_and_explicit_retry_use
                                         changes: vec![],
                                         warnings: vec![],
                                         persistence_problem: None,
+                                        editor_reveals: Default::default(),
                                     },
                                 ),
                             },

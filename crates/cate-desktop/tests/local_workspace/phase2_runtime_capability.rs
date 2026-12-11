@@ -473,6 +473,7 @@ fn a_live_compatible_workspace_uses_the_core_update_policy_once_per_connection()
                             document: Document::default(),
                             client_counters: Default::default(),
                             retired_counters: 0,
+                            editor_reveals: Default::default(),
                             warnings: vec![],
                             persistence_problem: None,
                         },

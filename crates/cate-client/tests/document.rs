@@ -17,12 +17,89 @@ fn snapshot(epoch: &str) -> DocumentSnapshot {
         document: Document::default(),
         client_counters: BTreeMap::new(),
         retired_counters: 0,
+        editor_reveals: Default::default(),
         warnings: vec![],
         persistence_problem: None,
     }
 }
 fn projection() -> DocumentProjection {
     DocumentProjection::new(ClientId::new("me").unwrap(), snapshot("first")).unwrap()
+}
+
+#[test]
+fn editor_reveals_follow_transient_snapshots_and_ignore_stale_file_targets() {
+    use cate_model::FilePath;
+    use cate_protocol::{DocumentChanges, EditorRevealPosition, EditorRevealRequest};
+
+    let panel = PanelId::new("a").unwrap();
+    let path = FilePath::Utf8("notes.txt".into());
+    let mut snapshot = snapshot("first");
+    let mut create = create("a");
+    let Operation::CreatePanel { panel: record, .. } = &mut create.operations[0] else {
+        unreachable!();
+    };
+    record
+        .fields
+        .insert("filePath".into(), serde_json::to_value(&path).unwrap());
+    snapshot.document.apply_batch(&create, |_| Ok(())).unwrap();
+    let initial = EditorRevealPosition {
+        line: 7,
+        column: Some(3),
+        seq: 1,
+    };
+    snapshot.editor_reveals.insert(panel.clone(), initial);
+    let epoch = snapshot.epoch.clone();
+    let client = ClientId::new("me").unwrap();
+    let mut projection = DocumentProjection::new(client.clone(), snapshot).unwrap();
+    assert_eq!(projection.editor_reveals().get(&panel), Some(&initial));
+
+    let event = |path, line, seq| DocumentEvent::EditorReveal {
+        epoch: epoch.clone(),
+        reveal: EditorRevealRequest {
+            panel: panel.clone(),
+            path,
+            line,
+            column: None,
+            seq,
+        },
+    };
+    projection
+        .apply_event(event(FilePath::Utf8("unrelated.txt".into()), 9, 3))
+        .unwrap();
+    projection.apply_event(event(path.clone(), 9, 1)).unwrap();
+    assert_eq!(projection.editor_reveals().get(&panel), Some(&initial));
+    projection.apply_event(event(path, 8, 2)).unwrap();
+    assert_eq!(projection.editor_reveals()[&panel].line, 8);
+
+    let checkpoint = projection.checkpoint("workspace").unwrap();
+    assert!(!String::from_utf8_lossy(&checkpoint).contains("editorReveals"));
+    let mut restored = DocumentProjection::restore(client, "workspace", &checkpoint).unwrap();
+    assert!(restored.editor_reveals().is_empty());
+    restored
+        .install_changes(DocumentChanges {
+            epoch: epoch.clone(),
+            after: 0,
+            sequence: 0,
+            durable_through: 0,
+            changes: Vec::new(),
+            warnings: Vec::new(),
+            persistence_problem: None,
+            editor_reveals: [(panel.clone(), initial)].into(),
+        })
+        .unwrap();
+    assert_eq!(restored.editor_reveals().get(&panel), Some(&initial));
+    restored
+        .apply_event(DocumentEvent::Applied {
+            epoch,
+            sequence: 1,
+            key: OperationKey {
+                client: ClientId::new("peer").unwrap(),
+                counter: 1,
+            },
+            batch: batch(Operation::RemovePanel { id: panel }),
+        })
+        .unwrap();
+    assert!(restored.editor_reveals().is_empty());
 }
 fn batch(operation: Operation) -> Batch {
     Batch {
@@ -1188,6 +1265,7 @@ fn retained_changes_reconcile_restored_uncertain_work_before_more_sends() {
             changes: vec![applied(&original, 1)],
             warnings: vec![],
             persistence_problem: None,
+            editor_reveals: Default::default(),
         })
         .unwrap();
     assert_eq!(restored.confirmed().sequence, 1);
@@ -1212,6 +1290,7 @@ fn malformed_retained_changes_never_partially_replace_projection_or_journal() {
         changes: vec![applied(&original, 1)],
         warnings: vec![],
         persistence_problem: None,
+        editor_reveals: Default::default(),
     };
     let checkpoint = source.checkpoint("workspace").unwrap();
     for mode in 0..8 {
