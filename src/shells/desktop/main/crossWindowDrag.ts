@@ -3,7 +3,8 @@
 // app window, which draws its own overlay) and tells the other windows where
 // the pointer is. On release the source ends the drag; the window under the
 // pointer claims it within a short wait and applies the placement op itself.
-// Unclaimed, the source decides (detach to a new window, or back in place).
+// Unclaimed, the source decides: released over another app window (where
+// nothing took it) it cancels, else it detaches to a new window.
 
 import type { Bounds, DragPayload, DragPointer } from '../contract'
 
@@ -83,13 +84,16 @@ export function createCrossWindowDrag(deps: CrossWindowDragDeps) {
       return current.payload
     },
 
-    end(source: number, dragId: string): Promise<{ claimed: boolean }> {
+    /** Whether another window claimed the drop, and whether `at` (the
+     *  source's drop point, in screen px) is over an app window at all. */
+    end(source: number, dragId: string, at: { x: number; y: number }): Promise<{ claimed: boolean; overAppWindow: boolean }> {
       const current = drag
-      if (!current || current.id !== dragId || current.source !== source) return Promise.resolve({ claimed: false })
+      if (!current || current.id !== dragId || current.source !== source) return Promise.resolve({ claimed: false, overAppWindow: false })
       stop(current)
+      const overAppWindow = isInsideAnyWindow(at, deps.windows())
       if (current.claimedBy !== null) {
         drag = null
-        return Promise.resolve({ claimed: true })
+        return Promise.resolve({ claimed: true, overAppWindow })
       }
       deps.broadcast('ended', current.id, current.source)
       return new Promise((resolve) => {
@@ -97,7 +101,7 @@ export function createCrossWindowDrag(deps: CrossWindowDragDeps) {
           clearTimeout(wait)
           current.onClaim = null
           if (drag === current) drag = null
-          resolve({ claimed: current.claimedBy !== null })
+          resolve({ claimed: current.claimedBy !== null, overAppWindow })
         }
         const wait = setTimeout(finish, deps.claimWaitMs ?? CLAIM_WAIT_MS)
         current.onClaim = finish

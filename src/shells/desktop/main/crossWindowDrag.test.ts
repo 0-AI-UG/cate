@@ -42,23 +42,28 @@ describe('cross-window drag', () => {
   it('a target claiming within the wait wins the drop', async () => {
     const { drag, ghost, broadcast } = setup()
     const id = drag.start(1, payload)!
-    const ended = drag.end(1, id)
+    const ended = drag.end(1, id, { x: 50, y: 50 })
     expect(ghost.destroy).toHaveBeenCalled()
     expect(broadcast).toHaveBeenCalledWith('ended', id, 1)
     expect(drag.claim(1, id)).toBeNull()
     expect(drag.claim(2, id)).toEqual(payload)
     expect(drag.claim(3, id)).toBeNull()
-    await expect(ended).resolves.toEqual({ claimed: true })
+    await expect(ended).resolves.toEqual({ claimed: true, overAppWindow: true })
     expect(drag.active()).toBeNull()
   })
 
-  it('an unclaimed drop goes back to the source', async () => {
+  it('an unclaimed drop goes back to the source, saying whether it was over an app window', async () => {
     const { drag } = setup()
     const id = drag.start(1, payload)!
-    const ended = drag.end(1, id)
+    const ended = drag.end(1, id, { x: 500, y: 500 })
     vi.advanceTimersByTime(40)
-    await expect(ended).resolves.toEqual({ claimed: false })
+    await expect(ended).resolves.toEqual({ claimed: false, overAppWindow: false })
     expect(drag.claim(2, id)).toBeNull()
+
+    const next = drag.start(1, payload)!
+    const overWindow = drag.end(1, next, { x: 50, y: 50 })
+    vi.advanceTimersByTime(40)
+    await expect(overWindow).resolves.toEqual({ claimed: false, overAppWindow: true })
   })
 
   it('refuses to leave the window while any window is fullscreen', () => {

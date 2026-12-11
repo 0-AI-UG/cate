@@ -115,7 +115,7 @@ export function createFakeDesktop(options: { features?: ClientFeature[]; runtime
     drag: {
       start: async () => null,
       claim: async () => null,
-      end: async () => ({ claimed: false }),
+      end: async () => ({ claimed: false, overAppWindow: false }),
       cancel: async () => {},
       onPointer: off,
       onEnded: off,

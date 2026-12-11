@@ -53,9 +53,9 @@ export function createDragShell(api: DesktopApi, snapToGrid: () => boolean): Dra
     cancel(dragId) {
       void take(dragId).then((id) => { if (id) void api.drag.cancel(id) })
     },
-    async release(dragId) {
+    async release(dragId, screen) {
       const id = await take(dragId)
-      return id ? api.drag.end(id) : { claimed: false }
+      return id ? api.drag.end(id, screen) : { claimed: false, overAppWindow: false }
     },
     onPointer: (listener: (drag: CrossWindowDrag, screen: Point) => void) =>
       api.drag.onPointer((pointer) => listener(relayed(pointer), { x: pointer.x, y: pointer.y })),

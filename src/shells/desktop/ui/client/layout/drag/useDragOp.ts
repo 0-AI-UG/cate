@@ -166,7 +166,8 @@ export function proposeDrop(workspaceId: string, changes: DocChange[], panelId: 
 }
 
 /** Commits a local drop. A detach first asks the shell whether another
- *  window took it; otherwise it opens a new detached window. */
+ *  window took it; released over another app window that refused it, it
+ *  changes nothing; otherwise it opens a new detached window. */
 export async function commitDrop(
   source: DragSource,
   target: DropTarget,
@@ -186,11 +187,12 @@ export async function commitDrop(
   try {
     const shell = dragShell()
     shell.ghost?.hide(geometry.dragId)
-    const { claimed } = shell.crossWindow ? await shell.crossWindow.release(geometry.dragId) : { claimed: false }
+    const { claimed, overAppWindow } = shell.crossWindow ? await shell.crossWindow.release(geometry.dragId, target.screen) : { claimed: false, overAppWindow: false }
     if (claimed) {
       await movedOrTimeout(workspaceId, before, panel.id)
       return
     }
+    if (overAppWindow) return
     const grab = { x: geometry.grab.x * geometry.ghostZoom, y: geometry.grab.y * geometry.ghostZoom }
     moveIntoNewWindow(workspaceId, panel.id, detachBounds(target.screen, grab, geometry.ghostSize))
   } finally {

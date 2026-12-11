@@ -31,9 +31,10 @@ export interface CrossWindowPort {
   begin(drag: CrossWindowDrag, screen: Point): void
   /** Source side: the cursor came back, or the drag was cancelled. */
   cancel(dragId: string): void
-  /** Source side: released outside this window. Resolves once another
-   *  window claimed the drop, or after the shell's short claim wait. */
-  release(dragId: string): Promise<{ claimed: boolean }>
+  /** Source side: released outside this window, at `screen`. Resolves once
+   *  another window claimed the drop, or after the shell's short claim wait;
+   *  `overAppWindow`: it was released over another app window. */
+  release(dragId: string, screen: Point): Promise<{ claimed: boolean; overAppWindow: boolean }>
   /** Receiver side: the relayed pointer, in screen px. */
   onPointer(listener: (drag: CrossWindowDrag, screen: Point) => void): () => void
   /** Receiver side: the drag ended in its source window. */

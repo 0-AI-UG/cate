@@ -52,28 +52,65 @@ export interface TestWorkspace {
 
 let remoteCounter = 0
 
-export function attachTestWorkspace(workspaceId: string, doc: WorkspaceDocument = createDocument()): TestWorkspace {
+type Sequencer = ReturnType<typeof createSequencer>
+type SubmittedOp = Parameters<Sequencer['submit']>[0]
+
+/** A workspace's document runtime: one sequencer that several attached
+ *  clients (client windows) can share, each over its own connection. */
+export interface TestDocumentRuntime {
+  readonly doc: WorkspaceDocument
+  readonly seq: number
+  /** Every applied op in order; `opId.clientId` names its sender. */
+  readonly applied: readonly SubmittedOp[]
+  submit(op: SubmittedOp): ReturnType<Sequencer['submit']>
+  listen(listener: (event: DocumentEvent) => void): () => void
+}
+
+export function createTestDocumentRuntime(doc: WorkspaceDocument = createDocument()): TestDocumentRuntime {
   const sequencer = createSequencer({ doc })
   const listeners = new Set<(event: DocumentEvent) => void>()
-  const broadcast = (event: DocumentEvent) => { for (const listener of [...listeners]) listener(event) }
+  const applied: SubmittedOp[] = []
+  return {
+    get doc() { return sequencer.doc },
+    get seq() { return sequencer.seq },
+    applied,
+    submit(op) {
+      const result = sequencer.submit(op)
+      if (result.status === 'applied') {
+        applied.push(op)
+        for (const listener of [...listeners]) listener({ kind: 'op', seq: result.seq, op })
+      }
+      return result
+    },
+    listen(listener) {
+      listener({ kind: 'doc', seq: sequencer.seq, epoch: sequencer.epoch, startSeq: 0, doc: sequencer.doc })
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+}
+
+/** Attaches this client to a workspace: over its own in-memory runtime made
+ *  from `doc`, or over a shared `runtime` (give each client its `clientId`). */
+export function attachTestWorkspace(
+  workspaceId: string,
+  doc: WorkspaceDocument | TestDocumentRuntime = createDocument(),
+  clientId = `test-${workspaceId}`,
+): TestWorkspace {
+  const runtime = 'submit' in doc ? doc : createTestDocumentRuntime(doc)
   const connection = {
     workspaceId,
-    clientId: `test-${workspaceId}`,
+    clientId,
     identity: { nextCounter: (() => { let n = 0; return () => ++n })() },
     rpc: { onReady: () => () => {} },
     runtime: {
       document: {
-        apply: async ({ op }: { op: Parameters<typeof sequencer.submit>[0] }) => {
-          const result = sequencer.submit(op)
+        apply: async ({ op }: { op: SubmittedOp }) => {
+          const result = runtime.submit(op)
           if (result.status === 'failed') throw new RpcError(result.error.code, result.error.message)
-          if (result.status === 'applied') broadcast({ kind: 'op', seq: result.seq, op })
           return result.status === 'applied' ? { status: 'applied' as const, seq: result.seq } : { status: 'duplicate' as const }
         },
-        subscribe: () => subscription<DocumentEvent>((emit) => {
-          emit({ kind: 'doc', seq: sequencer.seq, epoch: sequencer.epoch, startSeq: 0, doc: sequencer.doc })
-          listeners.add(emit)
-          return () => { listeners.delete(emit) }
-        }),
+        subscribe: () => subscription<DocumentEvent>((emit) => runtime.listen(emit)),
       },
       presence: { report: async () => {}, subscribe: () => ({ onEvent: () => () => {}, cancel: () => {} }) },
     },
@@ -83,11 +120,9 @@ export function attachTestWorkspace(workspaceId: string, doc: WorkspaceDocument 
     workspaceId,
     document: documentStoreFor(workspaceId)!,
     state: clientStateFor(workspaceId)!,
-    confirmed: () => sequencer.doc,
+    confirmed: () => runtime.doc,
     remote(change) {
-      const op = { ...change, opId: { clientId: 'other', counter: ++remoteCounter } }
-      const result = sequencer.submit(op as Parameters<typeof sequencer.submit>[0])
-      if (result.status === 'applied') broadcast({ kind: 'op', seq: result.seq, op: op as Parameters<typeof sequencer.submit>[0] })
+      runtime.submit({ ...change, opId: { clientId: 'other', counter: ++remoteCounter } } as SubmittedOp)
     },
     detach,
   }
