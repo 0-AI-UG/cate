@@ -180,9 +180,6 @@ export default function TerminalView({
 
   const [renderScale, setRenderScale] = useState(1)
   const [cellScale, setCellScale] = useState({ w: 1, h: 1 })
-  const baseCell = useRef<{ w: number; h: number; dpr: number } | null>(null)
-
-  useEffect(() => { baseCell.current = null }, [options.fontSize])
 
   useEffect(() => {
     const target = snapRenderScale(zoom)
@@ -197,23 +194,18 @@ export default function TerminalView({
     const xterm = xtermRef.current
     const renderBox = renderBoxRef.current
     if (!ready || !xterm || !renderBox || renderBox.offsetParent === null) return
-    const screen = xterm.terminal.element?.querySelector('.xterm-screen') as HTMLElement | null
-    const { cols, rows } = xterm.terminal
-    if (!screen || cols <= 0 || rows <= 0 || screen.offsetWidth <= 0) return
     const atBottom = xterm.isAtBottom()
-    if (baseCell.current && baseCell.current.dpr !== window.devicePixelRatio) baseCell.current = null
-    // The base cell can only be read at the base font: a scaled cell has
-    // already lost its remainder to xterm's rounding.
-    if (!baseCell.current && renderScale !== 1) {
-      xterm.setOptions({ fontSize: options.fontSize })
-      baseCell.current = { w: screen.offsetWidth / cols, h: screen.offsetHeight / rows, dpr: window.devicePixelRatio }
-    }
-    xterm.setOptions({ fontSize: options.fontSize * renderScale })
-    const cellW = screen.offsetWidth / cols
-    const cellH = screen.offsetHeight / rows
-    if (renderScale === 1) baseCell.current = { w: cellW, h: cellH, dpr: window.devicePixelRatio }
-    const base = baseCell.current
-    const next = base ? { w: cellW / base.w, h: cellH / base.h } : { w: renderScale, h: renderScale }
+    // The base cell is measured now, at the base font, never cached: the
+    // first cell xterm measures can be the fallback font's, and a ratio
+    // against it fits the PTY to fewer columns on a zoomed canvas (a resize
+    // under a running TUI). xterm's cells are exact and current right after
+    // a font change; the screen element's DOM size lags and is rounded.
+    xterm.setOptions({ fontSize: options.fontSize })
+    const base = xterm.cell()
+    if (renderScale !== 1) xterm.setOptions({ fontSize: options.fontSize * renderScale })
+    const cell = xterm.cell()
+    if (!base || !cell) return
+    const next = { w: cell.width / base.width, h: cell.height / base.height }
     if (next.w > 0.5 && next.w < 3 && next.h > 0.5 && next.h < 3) setCellScale(next)
     if (atBottom) xterm.terminal.scrollToBottom()
   }, [ready, renderScale, options.fontSize])

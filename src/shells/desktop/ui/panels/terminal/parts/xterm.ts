@@ -30,6 +30,10 @@ export interface TerminalXterm {
   /** The grid a box holds (layout px, the parent's coordinates) at the
    *  current font, or null before the first render. */
   gridFor(box: { width: number; height: number }): { cols: number; rows: number } | null
+  /** The cell (layout px) at the current font, or null before the first
+   *  render. Exact, and current right after a font change (the screen
+   *  element's size catches up later). */
+  cell(): { width: number; height: number } | null
   /** The box (layout px) that holds the terminal's grid exactly. */
   gridBox(): { width: number; height: number } | null
   setOptions(options: Partial<TerminalOptionsFromSettings> & { theme?: ITheme; scrollback?: number }): void
@@ -109,17 +113,25 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
       terminal.open(parent)
       void enableWebgl()
     },
+    cell() {
+      // A copy: xterm updates its dimensions in place.
+      const cell = cellSize()
+      return cell ? { width: cell.width, height: cell.height } : null
+    },
     gridFor(box) {
       const cell = cellSize()
       if (!cell || box.width <= 0 || box.height <= 0) return null
+      // A box scaled by a cell ratio lands a hair under a whole cell count
+      // (637 * (9.5 / 7) / 9.5 = 90.999...): don't lose that column.
+      const EPSILON = 1e-6
       return {
         // The whole width: xterm's scrollbar overlays the last columns, as in
         // VS Code. Reserving its track only while there is scrollback would
         // resize the PTY under a running TUI (Claude Code then leaves its
         // previous frame behind, wrapped at the old width).
-        cols: Math.max(1, Math.floor(box.width / cell.width)),
+        cols: Math.max(1, Math.floor(box.width / cell.width + EPSILON)),
         // Rounded down so the bottom row, the freshest TUI frame, is never clipped.
-        rows: Math.max(1, Math.floor(box.height / cell.height)),
+        rows: Math.max(1, Math.floor(box.height / cell.height + EPSILON)),
       }
     },
     gridBox() {
