@@ -19,10 +19,11 @@ pub(crate) fn terminal_ime() -> Result {
     let artifact = crate::building::executables(build, None, "example", &[PROBE])?
         .remove(PROBE)
         .ok_or("Cargo did not report the terminal IME probe")?;
+    let fixture_env = native_fixtures(&root(), None, false)?;
     let _console = crate::native_console::acquire()?;
-    let evidence = crate::output(&mut std::process::Command::new(artifact))?;
+    let evidence = crate::output(std::process::Command::new(artifact).envs(fixture_env))?;
     for receipt in [
-        "AppKit marked text produced no input, committed exact UTF-8 once, and discarded a commit for a retired terminal",
+        "AppKit marked text sent no bytes, the live PTY received one exact UTF-8 commit, and a retired terminal discarded its commit",
         "AppKit marked text in the editor sent no draft, committed one exact draft, and a canceled composition left the text unchanged",
     ] {
         if !evidence.lines().any(|line| line == receipt) {

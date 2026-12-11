@@ -1,17 +1,13 @@
 use super::{
-    CanvasDocument, CanvasPorts, CompositionReset, LinkResolver, Request, TerminalPane,
-    WorkspaceCanvas,
+    CanvasDocument, CanvasPorts, CompositionReset, LinkResolver, Request, WorkspaceCanvas,
 };
+use crate::native_ui::terminal_keys::TerminalInput;
 use cate_client::encode_terminal_input;
 use cate_desktop::DesktopWorkspace;
 use cate_model::{
-    Batch, DockId, Document, EpochId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
-    WindowId,
+    Batch, DockId, Document, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
-use cate_protocol::{
-    terminal_rpc::{SessionId, SessionInfo, SessionState},
-    terminal_screen::{Caret, Cursor, Frame, Metadata, Shape, Size},
-};
+use cate_protocol::terminal_screen::Cursor;
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Context, Entity, IntoElement, Render, Window, WindowOptions, div,
     prelude::*,
@@ -27,12 +23,18 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::RefCell,
     error::Error,
-    io, ptr,
+    io,
+    path::Path,
+    ptr,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, watch};
+
+#[path = "terminal_ime_runtime.rs"]
+mod runtime;
+use runtime::LiveTerminal;
 
 const NO_RANGE: NSRange = NSRange::new(isize::MAX as usize, 0);
 
@@ -45,20 +47,24 @@ impl Render for FixtureWindow {
 }
 
 pub(crate) fn run() -> io::Result<()> {
-    let fixture = cate_test_support::TestRun::new()?;
+    let fixture = cate_test_support::TestRun::new_in(Path::new("/tmp"))?;
     let panel = PanelId::new("ime-terminal").unwrap();
-    let initial = terminal(&panel, 1);
-    let replacement = terminal(&panel, 2);
+    let batch = panel_batch(panel.clone());
+    let live = LiveTerminal::start(fixture.root(), panel.clone(), batch.clone())?;
+    let initial = live.pane();
+    let mut opened = Document::default();
+    opened
+        .apply_batch(&batch, |_| Ok(()))
+        .map_err(io::Error::other)?;
     let document = CanvasDocument {
-        document: Arc::new(document(panel.clone())),
+        document: Arc::new(opened),
         layout: None,
-        reveal_terminal: None,
         file_attachment: None,
-        files_mount: None,
+        open_file: None,
         browser_opened: Arc::default(),
         browser_traversal: Default::default(),
     };
-    let folder = DesktopWorkspace::Local(fixture.root().to_owned());
+    let folder = DesktopWorkspace::Local(fixture.root().join("p"));
     let (requests, input) = mpsc::channel(32);
     let ports = CanvasPorts {
         requests,
@@ -94,8 +100,7 @@ pub(crate) fn run() -> io::Result<()> {
         };
         cx.activate(true);
         cx.spawn(async move |cx| {
-            let mut outcome =
-                exercise(cx, window, canvas, document, panel, replacement, input).await;
+            let mut outcome = exercise(cx, window, canvas, document, panel, live, input).await;
             if outcome.is_ok() {
                 outcome = exercise_editor(cx).await;
             }
@@ -138,7 +143,7 @@ async fn exercise(
     canvas: Entity<WorkspaceCanvas>,
     document: CanvasDocument,
     panel: PanelId,
-    replacement: TerminalPane,
+    live: LiveTerminal,
     mut input: mpsc::Receiver<Request>,
 ) -> Result<(), Box<dyn Error>> {
     let view = window.update(cx, |_, window, cx| {
@@ -160,10 +165,27 @@ async fn exercise(
         ranges == (NSRange::new(0, 4), NSRange::new(2, 2)),
         "incorrect UTF-16 composition range",
     )?;
-    expect_input(&mut input, &panel, None)?;
+    let _ = expect_input(&mut input, &panel, None)?;
 
+    let mut replacement = live.pane();
+    let terminal_id = replacement
+        .session
+        .terminal
+        .ok_or("IME terminal has no PTY")?;
+    let replacement_id = terminal_id + 1;
+    replacement.session.terminal = Some(replacement_id);
+    replacement.session.id.generation += 1;
+    let replacement_frame = replacement
+        .frame
+        .as_mut()
+        .ok_or("IME terminal has no screen")?;
+    Arc::make_mut(replacement_frame).cursor.terminal = replacement_id;
     insert(&client, "日本🚀", NSRange::new(0, 4));
-    expect_input(&mut input, &panel, Some((1, "日本🚀")))?;
+    let (cursor, commit) = expect_input(&mut input, &panel, Some((terminal_id, "日本🚀")))?
+        .ok_or("the terminal did not submit the composition commit")?;
+    cx.background_executor()
+        .spawn(async move { live.confirm(cursor, commit) })
+        .await?;
     require(
         ranges_for(&client).0 == NO_RANGE,
         "commit retained marked text",
@@ -184,18 +206,18 @@ async fn exercise(
         });
     })?;
     insert(&client, "旧", NO_RANGE);
-    expect_input(&mut input, &panel, None)?;
+    let _ = expect_input(&mut input, &panel, None)?;
 
     await_handler(cx, window, &canvas, &client).await?;
     require(
         mark(&client, "新", NSRange::new(1, 0)).0 == NSRange::new(0, 1),
         "replacement composition did not start",
     )?;
-    expect_input(&mut input, &panel, None)?;
+    let _ = expect_input(&mut input, &panel, None)?;
     insert(&client, "新", NSRange::new(0, 1));
-    expect_input(&mut input, &panel, Some((2, "新")))?;
+    let _ = expect_input(&mut input, &panel, Some((replacement_id, "新")))?;
     println!(
-        "AppKit marked text produced no input, committed exact UTF-8 once, and discarded a commit for a retired terminal"
+        "AppKit marked text sent no bytes, the live PTY received one exact UTF-8 commit, and a retired terminal discarded its commit"
     );
     Ok(())
 }
@@ -395,8 +417,9 @@ fn expect_input(
     input: &mut mpsc::Receiver<Request>,
     panel: &PanelId,
     expected: Option<(u64, &str)>,
-) -> io::Result<()> {
+) -> io::Result<Option<(Cursor, TerminalInput)>> {
     let mut expected = expected;
+    let mut commit = None;
     while let Ok(request) = input.try_recv() {
         if let Request::TerminalInput {
             panel: observed,
@@ -416,12 +439,14 @@ fn expect_input(
                 encoded.is_ok_and(|bytes| bytes == text.as_bytes()),
                 "input differed from the UTF-8 commit",
             )?;
+            commit = Some((cursor, input));
         }
     }
     require(
         expected.is_none(),
         "the terminal did not submit the UTF-8 commit",
-    )
+    )?;
+    Ok(commit)
 }
 
 fn require(condition: bool, message: &str) -> io::Result<()> {
@@ -430,95 +455,22 @@ fn require(condition: bool, message: &str) -> io::Result<()> {
         .ok_or_else(|| io::Error::other(message))
 }
 
-fn document(panel: PanelId) -> Document {
-    let mut document = Document::default();
-    document
-        .apply_batch(
-            &Batch {
-                discard: Default::default(),
-                operations: vec![Operation::CreatePanel {
-                    id: panel,
-                    panel: Panel {
-                        kind: PanelKind::Terminal,
-                        title: "IME fixture".into(),
-                        canvas: None,
-                        worktree: None,
-                        fields: Default::default(),
-                    },
-                    target: PlacementTarget::Window {
-                        window: WindowId::main(),
-                        stack: DockId::new("main-dock").unwrap(),
-                    },
-                }],
+fn panel_batch(panel: PanelId) -> Batch {
+    Batch {
+        discard: Default::default(),
+        operations: vec![Operation::CreatePanel {
+            id: panel,
+            panel: Panel {
+                kind: PanelKind::Terminal,
+                title: "IME fixture".into(),
+                canvas: None,
+                worktree: None,
+                fields: Default::default(),
             },
-            |_| Ok(()),
-        )
-        .unwrap();
-    document
-}
-
-fn terminal(panel: &PanelId, terminal: u64) -> TerminalPane {
-    let epoch = EpochId::new("terminal-ime-probe").unwrap();
-    TerminalPane {
-        session: SessionInfo {
-            id: SessionId {
-                epoch: epoch.clone(),
-                panel: panel.clone(),
-                generation: terminal,
+            target: PlacementTarget::Window {
+                window: WindowId::main(),
+                stack: DockId::new("main-dock").unwrap(),
             },
-            state: SessionState::Running,
-            launch_operation: 0,
-            stop_operation: 0,
-            continue_operation: 0,
-            can_continue: false,
-            can_resume_agent: false,
-            terminal: Some(terminal),
-        },
-        frame: Some(Arc::new(Frame {
-            cursor: Cursor {
-                epoch,
-                terminal,
-                revision: 1,
-                viewport: 0,
-            },
-            size: Size {
-                rows: 4,
-                cols: 16,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
-            metadata: Metadata {
-                caret: Caret {
-                    row: 0,
-                    col: 0,
-                    shape: Shape::Block,
-                    blinking: false,
-                },
-                modes: 0,
-                palette: vec![[0; 3]; 269],
-                links: Vec::new(),
-                title: String::new(),
-                history_lines: 0,
-                scrolled_lines: 0,
-                selection_generation: 0,
-                blocked: false,
-                clipboard_requests_denied: 0,
-            },
-            cells: vec![Default::default(); 64],
-        })),
-        writable: true,
-        failed: false,
-        scrolling: false,
-        continuation_attachment: None,
-        find: None,
-        conversation: None,
-        usage: None,
-        prompt_queue: None,
-        foreground: None,
-        clipboard: None,
-        launch_failed: false,
-        exit: None,
-        ports: Vec::new(),
-        pending: false,
+        }],
     }
 }
