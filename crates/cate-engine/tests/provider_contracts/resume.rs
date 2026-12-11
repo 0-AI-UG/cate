@@ -296,7 +296,7 @@ async fn check_permission(
         Duration::from_secs(1),
     );
     let alerts = gate.take_due(
-        Duration::from_secs(2),
+        Duration::from_secs(3),
         cate_client::NotificationSettings::default(),
         false,
     );

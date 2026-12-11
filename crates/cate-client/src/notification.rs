@@ -3,6 +3,9 @@ use cate_protocol::notification_rpc::WorkspaceWarning;
 use std::{mem::discriminant, time::Duration};
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
+/// How long an agent must wait on the person before its thread and its
+/// notification show (Electron `AGENT_WAIT_SETTLE_MS`).
+pub const AGENT_WAIT_SETTLE: Duration = Duration::from_millis(1_500);
 
 mod agent_activity;
 pub use agent_activity::AgentNotificationActivity;
@@ -89,10 +92,15 @@ impl<W: Eq> NotificationGate<W> {
         }
         self.pending
             .retain(|entry| entry.workspace != workspace || !event.replaces(&entry.event));
+        let delay = if event.panel().is_some() {
+            AGENT_WAIT_SETTLE
+        } else {
+            DEBOUNCE
+        };
         self.pending.push(Pending {
             workspace,
             event,
-            deadline: now.saturating_add(DEBOUNCE),
+            deadline: now.saturating_add(delay),
         });
     }
 

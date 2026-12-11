@@ -73,6 +73,9 @@ pub(super) fn canvas_collapse_key(workspace: &DesktopWorkspace, canvas: &PanelId
     format!("{}:canvas:{}", workspace_label(workspace), canvas.as_str())
 }
 
+/// The "Needs attention" section's collapse key, kept with the tree's.
+const ATTENTION_KEY: &str = "attention";
+
 /// `rows` without the panels of a collapsed canvas, each with its canvas
 /// disclosure: `Some(collapsed)` for a canvas row with panels on it.
 pub(super) fn disclosed_rows(
@@ -653,47 +656,23 @@ impl WorkspacesView {
             .child(design::section_label("Projects", cx))
             .children(workspaces)
             .into_any_element();
-        // Threads of the shown workspace (legacy `ThreadList`), with the
-        // projects between what needs the user and what works.
+        // Threads of the shown workspace (legacy `ThreadList`), above
+        // the projects.
         let content = match &self.snapshot.screen {
             Screen::Workspace {
-                document: Some(document),
-                terminals,
-                ..
+                document: Some(_), ..
             } => {
-                let agents = &self.snapshot.agents;
-                let groups = agent_threads::group(
-                    agent_threads::all_threads(
-                        &document.document,
-                        self.snapshot.agent_activity.as_deref(),
-                        terminals,
-                        &self.ran_terminals,
-                        |provider| agents.hook_mode(provider),
-                        &agents.hooks_need_approval,
-                    ),
-                    &self.acknowledged_threads,
-                    |panel| {
-                        self.snapshot.ui_state.as_ref().is_some_and(|state| {
-                            agent_threads::snoozed_until(
-                                &state.sidebar_thread_snoozes,
-                                panel,
-                                jiff::Timestamp::now().as_millisecond(),
-                            )
-                        })
-                    },
-                );
                 let entity = cx.entity().downgrade();
                 let folder = folder.clone();
-                let settled_open = self
-                    .snapshot
-                    .ui_state
-                    .as_ref()
-                    .is_some_and(|state| state.sidebar_settled_open);
                 agent_threads::render(
-                    &groups,
-                    &self.snapshot.thread_activity,
+                    &self.threads,
                     self.snapshot.history.name(&folder).into(),
-                    (settled_open, self.snoozed_threads_open),
+                    self.snapshot.ui_state.as_ref().is_some_and(|state| {
+                        state
+                            .sidebar_tree_collapsed
+                            .iter()
+                            .any(|key| key == ATTENTION_KEY)
+                    }),
                     projects,
                     move |action, window, cx| {
                         let _ = entity.update(cx, |view, cx| {
@@ -851,9 +830,6 @@ impl WorkspacesView {
         }
     }
 
-    /// A sidebar thread's action: reveal, settle, reopen or snooze it, or
-    /// fold a section. Snoozes and the Settled fold persist in the device's
-    /// shell state; settlements last for this observation (legacy).
     fn thread_action(
         &mut self,
         folder: &DesktopWorkspace,
@@ -862,49 +838,12 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         use agent_threads::ThreadAction;
-        let now = jiff::Timestamp::now().as_millisecond();
-        let mut state = self.snapshot.ui_state.clone();
         match action {
-            ThreadAction::Reveal(panel) => return self.reveal_panel(folder, &panel, window, cx),
-            ThreadAction::Settle(panel) => {
-                if !self.acknowledged_threads.contains(&panel) {
-                    self.acknowledged_threads.push(panel);
-                }
-            }
-            ThreadAction::Unsettle(panel) => {
-                self.acknowledged_threads
-                    .retain(|settled| settled != &panel);
-            }
-            ThreadAction::ToggleSnoozed => self.snoozed_threads_open = !self.snoozed_threads_open,
-            ThreadAction::ToggleSettled => {
-                if let Some(state) = &mut state {
-                    state.sidebar_settled_open = !state.sidebar_settled_open;
-                }
-            }
-            ThreadAction::Snooze(panel, until) => {
-                if let Some(state) = &mut state {
-                    let snoozes = &mut state.sidebar_thread_snoozes;
-                    snoozes.retain(|_, until| *until > now);
-                    snoozes.insert(panel.as_str().to_owned(), until);
-                    while snoozes.len() > cate_desktop::MAX_THREAD_SNOOZES {
-                        let soonest = snoozes
-                            .iter()
-                            .min_by_key(|(_, until)| **until)
-                            .map(|(panel, _)| panel.clone());
-                        snoozes.remove(&soonest.expect("a snooze"));
-                    }
-                }
-            }
-            ThreadAction::Unsnooze(panel) => {
-                if let Some(state) = &mut state {
-                    state.sidebar_thread_snoozes.remove(panel.as_str());
-                }
+            ThreadAction::Reveal(panel) => self.reveal_panel(folder, &panel, window, cx),
+            ThreadAction::ToggleAttention => {
+                self.toggle_tree_collapsed(ATTENTION_KEY, cx);
             }
         }
-        if let Some(state) = state.filter(|state| Some(state) != self.snapshot.ui_state.as_ref()) {
-            self.request(Request::SaveUiState(state), cx);
-        }
-        cx.notify();
     }
 
     /// Collapses or expands a sidebar tree row, persisted in the device's
@@ -920,27 +859,41 @@ impl WorkspacesView {
 
     /// The keep-awake toggle (legacy toolbar `KeepAwakeButton`): filled
     /// while the runtime's machine is kept awake, with the time left.
-    /// Re-renders when the soonest thread snooze ends.
-    pub(super) fn wake_snoozed_threads(&mut self, cx: &mut Context<Self>) {
-        let now = jiff::Timestamp::now().as_millisecond();
-        let next = self.snapshot.ui_state.as_ref().and_then(|state| {
-            state
-                .sidebar_thread_snoozes
-                .values()
-                .copied()
-                .filter(|until| *until > now)
-                .min()
-        });
-        if self.snooze_wake.as_ref().map(|(at, _)| *at) == next {
+    /// Reads the shown workspace's threads, and again when the next agent's
+    /// wait has lasted long enough to show.
+    pub(super) fn watch_threads(&mut self, cx: &mut Context<Self>) {
+        let now = self.thread_clock.elapsed();
+        let (threads, next) = match &self.snapshot.screen {
+            Screen::Workspace {
+                document: Some(document),
+                terminals,
+                ..
+            } => {
+                let agents = &self.snapshot.agents;
+                self.thread_watch.read(
+                    &agent_threads::ThreadSources {
+                        document: &document.document,
+                        activity: self.snapshot.agent_activity.as_deref(),
+                        terminals,
+                        hook_mode: &|provider| agents.hook_mode(provider),
+                        needs_approval: &agents.hooks_need_approval,
+                    },
+                    now,
+                )
+            }
+            _ => Default::default(),
+        };
+        self.threads = threads;
+        if self.thread_wake.as_ref().map(|(at, _)| *at) == next {
             return;
         }
-        self.snooze_wake = next.map(|at| {
-            let delay = std::time::Duration::from_millis((at - now).max(0) as u64 + 1);
-            let timer = cx.background_executor().timer(delay);
+        self.thread_wake = next.map(|at| {
+            let timer = cx.background_executor().timer(at.saturating_sub(now));
             let task = cx.spawn(async move |view, cx| {
                 timer.await;
                 let _ = view.update(cx, |view, cx| {
-                    view.snooze_wake = None;
+                    view.thread_wake = None;
+                    view.watch_threads(cx);
                     cx.notify();
                 });
             });

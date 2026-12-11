@@ -92,7 +92,7 @@ impl Watcher {
         let sessions = self.peer.request::<terminal::Sessions>(&()).await;
         self.activity
             .observe(&snapshot, &sessions, &mut self.gate, &(), self.now);
-        self.now += Duration::from_secs(1);
+        self.now += Duration::from_secs(2);
         self.gate
             .take_due(self.now, NotificationSettings::default(), false)
             .into_iter()

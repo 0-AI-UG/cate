@@ -71,7 +71,7 @@ while [ ! -f retire ]; do /bin/sleep 0.01; done
             assert_eq!(activity.entries[0].status, expected);
             let now = Duration::from_secs(1 + 2 * index as u64);
             observer.observe(&activity, &sessions, &mut gate, &(), now);
-            let due = gate.take_due(now + Duration::from_secs(1), settings, false);
+            let due = gate.take_due(now + Duration::from_secs(2), settings, false);
             if expected == AgentStatus::AwaitingApproval {
                 let [(_, NotificationEvent::AgentNeedsPermission { panel, title, body })] = due.as_slice() else { panic!("expected one real native OpenCode permission alert: {due:?}"); };
                 assert_eq!(panel, &panel_id);

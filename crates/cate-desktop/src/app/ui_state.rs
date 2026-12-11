@@ -1,11 +1,12 @@
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io, path::Path};
+use std::{io, path::Path};
 
 /// This device's cosmetic shell state (legacy `ui-state.json` device
-/// document): kept apart from the settings files, which hold preferences.
+/// document): kept apart from the settings files, which hold preferences. Keys
+/// of state that no longer exists are ignored.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct DesktopUiState {
     /// The sidebar's dragged width; `None` uses the default.
     #[serde(rename = "sidebarWidth", skip_serializing_if = "Option::is_none")]
@@ -13,19 +14,6 @@ pub struct DesktopUiState {
     /// The version whose "What's New" was shown (`""` before the first).
     #[serde(rename = "whatsNewSeenVersion")]
     pub whats_new_seen_version: String,
-    /// The sidebar's Settled threads are listed (legacy `sidebarSettledOpen`).
-    #[serde(
-        rename = "sidebarSettledOpen",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub sidebar_settled_open: bool,
-    /// Snoozed sidebar threads by panel, until a Unix time in milliseconds
-    /// (legacy `sidebarThreadSnoozes`).
-    #[serde(
-        rename = "sidebarThreadSnoozes",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    pub sidebar_thread_snoozes: BTreeMap<String, i64>,
     /// The first-run tour was finished or skipped (legacy
     /// `onboardingCompleted`); absent means the tour has yet to run.
     #[serde(
@@ -45,8 +33,6 @@ pub struct DesktopUiState {
 }
 
 const MAX_VERSION: usize = 64;
-pub const MAX_THREAD_SNOOZES: usize = 64;
-const MAX_SNOOZE_KEY: usize = 128;
 const MAX_WINDOW_COORDINATE: f32 = 65_536.0;
 const MIN_WINDOW_SIDE: f32 = 100.0;
 const MAX_COLLAPSED: usize = 256;
@@ -80,13 +66,6 @@ impl DesktopUiState {
                     && [width, height]
                         .iter()
                         .all(|side| (MIN_WINDOW_SIDE..=MAX_WINDOW_COORDINATE).contains(side))
-            })
-            && self.sidebar_thread_snoozes.len() <= MAX_THREAD_SNOOZES
-            && self.sidebar_thread_snoozes.iter().all(|(panel, until)| {
-                !panel.is_empty()
-                    && panel.len() <= MAX_SNOOZE_KEY
-                    && !panel.contains(|c: char| c.is_control())
-                    && *until > 0
             })
             && self.sidebar_tree_collapsed.len() <= MAX_COLLAPSED
             && self.sidebar_tree_collapsed.iter().all(|key| {
@@ -161,8 +140,6 @@ mod tests {
         let chosen = DesktopUiState {
             sidebar_width: Some(312.0),
             whats_new_seen_version: "0.4.0".into(),
-            sidebar_settled_open: true,
-            sidebar_thread_snoozes: BTreeMap::from([("agent-panel".into(), 1_800_000_000_000)]),
             onboarding_completed: true,
             main_window_bounds: Some([40.0, -20.0, 1280.0, 800.0]),
             sidebar_tree_collapsed: vec!["w1:skills".into()],
@@ -194,11 +171,6 @@ mod tests {
             assert!(save(root, &invalid).is_err(), "{bounds:?}");
         }
         assert_eq!(load(root).unwrap(), chosen);
-        let mut crowded = chosen.clone();
-        crowded.sidebar_thread_snoozes = (0..=MAX_THREAD_SNOOZES)
-            .map(|index| (format!("panel-{index}"), 1))
-            .collect();
-        assert!(save(root, &crowded).is_err());
         fs::write(&path, b"{bad").unwrap();
         assert!(load(root).is_err());
         assert_eq!(fs::read(path).unwrap(), b"{bad");

@@ -217,7 +217,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact status_integr
         );
         let sessions = peer.request::<terminal::Sessions>(&()).await;
         activity.observe(&snapshot, &sessions, &mut gate, &(), now);
-        now += Duration::from_secs(1);
+        now += Duration::from_secs(2);
         let due = gate.take_due(now, NotificationSettings::default(), false);
         match (attention, due.as_slice()) {
             (Attention::None, []) => {}

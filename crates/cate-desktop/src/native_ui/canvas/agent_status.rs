@@ -6,6 +6,7 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     agent_spawn::agent_logo,
+    agent_threads,
     bind_button_action,
     design::{self, ActiveCateTheme, Glyph, ui_px},
     review_session::{ReviewAction, ReviewScreens},
@@ -130,27 +131,23 @@ impl WorkspaceCanvas {
         });
         let hooks = entry.and_then(|entry| {
             let name = entry.provider.definition().display_name;
-            if self.agents.hook_mode(entry.provider) == Some(cate_model::AgentHookMode::Off) {
-                Some((
+            match agent_threads::hooks_issue(
+                entry,
+                self.agents.hook_mode(entry.provider),
+                &self.agents.hooks_need_approval,
+            )? {
+                agent_threads::HooksIssue::Off => Some((
                     "Cate integration off",
                     format!(
                         "{name} runs without Cate integration, so its status and connected panels do not reach Cate. Click to fix."
                     ),
-                ))
-            } else if self
-                .agents
-                .hooks_need_approval
-                .iter()
-                .any(|target| target.session == entry.session)
-            {
-                Some((
+                )),
+                agent_threads::HooksIssue::NeedsApproval => Some((
                     "Cate integration needs approval",
                     format!(
                         "{name} has not approved Cate integration yet. Approve them in the agent, or click for settings."
                     ),
-                ))
-            } else {
-                None
+                )),
             }
         });
         let connected = relation_graph_panels(&relation_graph(&self.document, panel, false));

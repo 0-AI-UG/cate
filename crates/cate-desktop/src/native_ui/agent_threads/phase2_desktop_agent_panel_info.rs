@@ -1,4 +1,4 @@
-use super::{ThreadPhase, all_threads, group};
+use super::{Thread, ThreadSources, ThreadWatch};
 use crate::native_ui::{
     agent_spawn::agent_logo,
     canvas::{terminal_tab_title as tab_title, terminal_titled_program as titled_program},
@@ -12,7 +12,7 @@ use cate_protocol::{
     agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot},
     terminal_rpc::{ForegroundProgram, SessionCatalog, SessionId, SessionInfo, SessionState},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 fn running_agent(panel: &PanelId) -> AgentNotificationSnapshot {
     let epoch = EpochId::new("panel-info").unwrap();
@@ -62,7 +62,6 @@ fn exit_agent(snapshot: &mut AgentNotificationSnapshot) {
 }
 
 #[test]
-#[ignore = "gap: desktop-finished-agent-retains-provider-label-and-logo"]
 fn an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity() {
     let panel = PanelId::new("terminal").unwrap();
     let mut document = Document::default();
@@ -89,45 +88,38 @@ fn an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity()
         )
         .unwrap();
     let mut activity = running_agent(&panel);
-    let threads = |activity: &AgentNotificationSnapshot| {
-        all_threads(
-            &document,
-            Some(activity),
-            &BTreeMap::new(),
-            &[],
-            |_| None,
-            &[],
-        )
+    let mut watch = ThreadWatch::default();
+    let mut threads = |activity: &AgentNotificationSnapshot| {
+        let (read, _) = watch.read(
+            &ThreadSources {
+                document: &document,
+                activity: Some(activity),
+                terminals: &BTreeMap::new(),
+                hook_mode: &|_| None,
+                needs_approval: &[],
+            },
+            Duration::ZERO,
+        );
+        read.threads
     };
-    let shown = group(threads(&activity), &[], |_| false);
-    let [ready] = shown.attention.as_slice() else {
-        panic!("expected one ready agent");
-    };
-    assert_eq!(ready.panel, panel);
-    assert_eq!(ready.phase, ThreadPhase::Ready);
-    assert_eq!(ready.title, "Claude Code");
-    assert_eq!(ready.provider, Some(AgentProvider::ClaudeCode));
+    assert_eq!(
+        threads(&activity),
+        [Thread {
+            panel: panel.clone(),
+            title: "Claude Code".into(),
+            provider: Some(AgentProvider::ClaudeCode),
+        }]
+    );
     assert!(
-        agent_logo(ready.provider.unwrap())
+        agent_logo(AgentProvider::ClaudeCode)
             .bytes
             .windows(4)
             .any(|bytes| bytes == b"<svg")
     );
 
+    // A finished agent waits on nobody: it leaves the list.
     exit_agent(&mut activity);
-    let shown = group(threads(&activity), &[], |_| false);
-    assert!(shown.attention.is_empty());
-    let [finished] = shown.done.as_slice() else {
-        panic!("expected one finished agent: {shown:?}");
-    };
-    assert_eq!(finished.panel, panel);
-    assert_eq!(finished.phase, ThreadPhase::Settled);
-    assert_eq!(finished.label, "Agent exited");
-    assert_eq!(
-        (finished.provider, finished.title.as_str()),
-        (None, "Terminal"),
-        "the finished row should keep its status and revert to the terminal title and icon"
-    );
+    assert!(threads(&activity).is_empty());
 }
 
 #[test]

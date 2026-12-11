@@ -47,7 +47,7 @@ pub use app::{
     DesktopBonjourConfig,
 };
 #[cfg(unix)]
-pub use app::{DesktopUiState, MAX_THREAD_SNOOZES};
+pub use app::DesktopUiState;
 #[cfg(unix)]
 pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]

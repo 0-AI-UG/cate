@@ -345,11 +345,6 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         action: TerminalSearchAction,
     },
-    /// Watch the conversations of these visible running agent threads.
-    ThreadActivity {
-        folder: DesktopWorkspace,
-        targets: Vec<cate_protocol::external_api::TerminalResource>,
-    },
     AnswerTrust {
         request: u64,
         trusted: bool,
@@ -627,8 +622,6 @@ pub(super) struct Snapshot {
     pub agents: Arc<AgentSpawnScreen>,
     /// The latest agent activity of the shown workspace, for panel decorations.
     pub agent_activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
-    /// One line of what each watched running agent thread does now.
-    pub thread_activity: Arc<BTreeMap<PanelId, String>>,
     /// The palette's latest file name search in the shown workspace.
     pub palette_files: Option<Arc<super::palette::FileHits>>,
 }
@@ -657,7 +650,6 @@ impl Snapshot {
             historical_usage: Arc::default(),
             agents: Arc::default(),
             agent_activity: None,
-            thread_activity: Arc::default(),
             palette_files: None,
         }
     }
@@ -2110,7 +2102,6 @@ impl Owner {
             });
             skill_sources.reconcile(connection.client_mut());
             self.reconcile_notification_feed(&folder, connection.client_mut());
-            self.reconcile_thread_activity(&folder, connection.client_mut());
             for draft in self.drafts.borrow_and_update().values() {
                 if draft.folder == folder
                     && let Some(session) = files.with_editor(draft.editor)
@@ -3364,14 +3355,6 @@ impl Owner {
                         terminals.search(client, wanted, action);
                     }
                 }
-                Some(Request::ThreadActivity {
-                    folder: requested,
-                    targets,
-                }) if requested == folder => {
-                    if let Some(client) = connection.client_mut() {
-                        client.agent_thread_watches().select(&targets);
-                    }
-                }
                 Some(Request::StartTerminal(session)) => {
                     let traced_session = terminal_startup_probe.as_ref().map(|_| session.clone());
                     let queued = if let Some(client) = connection.client_mut() {
@@ -4100,35 +4083,6 @@ impl Owner {
         });
     }
 
-    fn reconcile_thread_activity(
-        &self,
-        folder: &DesktopWorkspace,
-        client: Option<&mut LocalReconnectSession>,
-    ) {
-        let Some(watches) = client.map(LocalReconnectSession::agent_thread_watches) else {
-            return;
-        };
-        if !watches.take_changed() {
-            return;
-        }
-        let lines: BTreeMap<PanelId, String> = watches
-            .feeds()
-            .filter_map(|feed| {
-                let line = super::agent_threads::activity_text(feed)?;
-                Some((feed.request().terminal.session.panel, line))
-            })
-            .collect();
-        self.updates.send_if_modified(|snapshot| {
-            if *snapshot.thread_activity == lines
-                || !matches!(&snapshot.screen, Screen::Workspace { folder: shown, .. } if shown == folder)
-            {
-                return false;
-            }
-            snapshot.thread_activity = Arc::new(lines);
-            true
-        });
-    }
-
     fn show(&self, screen: Screen, notice: Option<String>) {
         self.updates.send_if_modified(|snapshot| {
             if snapshot.screen == screen && snapshot.notice == notice {
@@ -4140,7 +4094,6 @@ impl Owner {
                 snapshot.historical_usage = Arc::default();
                 snapshot.agents = Arc::default();
                 snapshot.agent_activity = None;
-                snapshot.thread_activity = Arc::default();
                 snapshot.palette_files = None;
             }
             if snapshot.notification_feed.as_ref().is_some_and(|feed|

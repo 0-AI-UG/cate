@@ -115,13 +115,13 @@ fn desktop_notification_delivery_uses_focus_and_settings_when_the_alert_becomes_
         ),
     ];
     for (index, (settings, focused, expected)) in cases.into_iter().enumerate() {
-        let now = index as u64 * 1000;
+        let now = index as u64 * 2000;
         fixture.observe(now, &[("agent", AgentStatus::Running)]);
         fixture.observe(now + 1, &[("agent", AgentStatus::AwaitingApproval)]);
         assert_eq!(
             fixture
                 .observer
-                .take_due(Duration::from_millis(now + 301), settings, focused)
+                .take_due(Duration::from_millis(now + 1_501), settings, focused)
                 .len(),
             usize::from(expected)
         );
@@ -140,12 +140,12 @@ fn desktop_notifications_debounce_per_agent_and_drop_a_cancelled_alert() {
     assert!(
         fixture
             .observer
-            .take_due(Duration::from_millis(499), settings, false)
+            .take_due(Duration::from_millis(1_699), settings, false)
             .is_empty()
     );
     let displayed = fixture
         .observer
-        .take_due(Duration::from_millis(500), settings, false);
+        .take_due(Duration::from_millis(1_700), settings, false);
     let alerts = displayed
         .iter()
         .map(|alert| (alert.source_panel().unwrap().as_str(), alert.title.as_str()))
@@ -155,13 +155,13 @@ fn desktop_notifications_debounce_per_agent_and_drop_a_cancelled_alert() {
         [("a", "Codex needs permission"), ("b", "Codex needs input")]
     );
 
-    fixture.observe(600, &[("a", Running), ("b", Idle)]);
-    fixture.observe(601, &[("a", Idle), ("b", Idle)]);
-    fixture.observe(602, &[("a", Running), ("b", Idle)]);
+    fixture.observe(1_800, &[("a", Running), ("b", Idle)]);
+    fixture.observe(1_801, &[("a", Idle), ("b", Idle)]);
+    fixture.observe(1_802, &[("a", Running), ("b", Idle)]);
     assert!(
         fixture
             .observer
-            .take_due(Duration::from_secs(2), settings, false)
+            .take_due(Duration::from_secs(4), settings, false)
             .is_empty()
     );
 }
@@ -172,7 +172,7 @@ fn an_unfocused_native_alert_retains_its_terminal_tag_and_display_text() {
     fixture.observe(0, &[("p1", AgentStatus::Running)]);
     fixture.observe(1, &[("p1", AgentStatus::Idle)]);
     let alerts = fixture.observer.take_due(
-        Duration::from_secs(1),
+        Duration::from_secs(2),
         NotificationSettings::default(),
         false,
     );
@@ -209,7 +209,7 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
         ],
     );
     let alerts = fixture.observer.take_due(
-        Duration::from_secs(1),
+        Duration::from_secs(2),
         NotificationSettings::default(),
         false,
     );
@@ -260,7 +260,7 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_in_app_and_posted_alert(
     assert_eq!(
         fixture
             .observer
-            .observe(Some(&other.feed), Duration::from_secs(2)),
+            .observe(Some(&other.feed), Duration::from_secs(4)),
         [posted.as_str()]
     );
     assert_eq!(fixture.observer.posted_alert(&posted), None);
@@ -281,7 +281,7 @@ fn dismissing_one_visible_toast_keeps_the_other_until_its_own_removal() {
     fixture.observe(1, &[("first", AwaitingApproval), ("second", Idle)]);
     let alerts = fixture
         .observer
-        .take_due(Duration::from_secs(1), settings, true);
+        .take_due(Duration::from_secs(2), settings, true);
     let shown: Vec<_> = alerts
         .into_iter()
         .map(|alert| fixture.observer.show_banner(alert))

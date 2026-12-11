@@ -1,7 +1,7 @@
 mod appearance_preferences;
 pub use appearance_preferences::AppearancePreferences;
 mod ui_state;
-pub use ui_state::{DesktopUiState, MAX_THREAD_SNOOZES};
+pub use ui_state::DesktopUiState;
 mod canvas_preferences;
 mod review_preferences;
 pub use review_preferences::ReviewPreferences;

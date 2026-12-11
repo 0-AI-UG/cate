@@ -101,10 +101,10 @@ fn approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait
     let terminal = activity.terminal();
     let panel = &terminal.session.panel;
     assert!(!activity.observer.is_waiting(panel));
-    assert!(activity.due(500, false).is_empty());
+    assert!(activity.due(2500, false).is_empty());
 
     activity.current.entries[0].status = AgentStatus::AwaitingApproval;
-    activity.publish(600);
+    activity.publish(3000);
     assert_eq!(
         activity
             .observer
@@ -116,8 +116,8 @@ fn approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait
             .observer
             .is_waiting(&activity.current.entries[1].session.panel)
     );
-    assert!(activity.due(899, false).is_empty());
-    let notices = activity.due(900, false);
+    assert!(activity.due(4495, false).is_empty());
+    let notices = activity.due(4500, false);
     let [
         (
             workspace,
@@ -137,14 +137,14 @@ fn approval_delivery_targets_the_exact_waiting_agent_and_resume_cancels_the_wait
     );
 
     activity.current.entries[0].status = AgentStatus::Running;
-    activity.publish(1000);
+    activity.publish(5000);
     assert!(!activity.observer.is_waiting(panel));
-    assert!(activity.due(1300, false).is_empty());
+    assert!(activity.due(6500, false).is_empty());
     activity.current.entries[0].status = AgentStatus::AwaitingApproval;
-    activity.publish(1400);
+    activity.publish(7000);
     activity.current.entries[0].status = AgentStatus::Running;
-    activity.publish(1450);
-    assert!(activity.due(1700, false).is_empty());
+    activity.publish(7250);
+    assert!(activity.due(8500, false).is_empty());
 
     assert_eq!(body, "Waiting for your approval.");
 }
@@ -159,23 +159,23 @@ fn a_foreground_completion_suppresses_delivery_without_clearing_agent_attention(
         terminal: terminal.clone(),
         sequence: 1,
     }];
-    activity.publish(100);
+    activity.publish(500);
     assert_eq!(
         activity.gate.next_deadline(),
-        Some(Duration::from_millis(400))
+        Some(Duration::from_millis(2000))
     );
-    assert!(activity.due(400, true).is_empty());
+    assert!(activity.due(2000, true).is_empty());
     assert_eq!(
         activity
             .observer
             .notification_terminal(panel, AgentStatus::Idle),
         Some(terminal.clone())
     );
-    assert!(activity.due(500, false).is_empty());
+    assert!(activity.due(2500, false).is_empty());
 
     activity.current.entries[0].status = AgentStatus::Running;
     activity.current.turn_completions.clear();
-    activity.publish(600);
+    activity.publish(3000);
     assert!(
         activity
             .observer
@@ -187,9 +187,9 @@ fn a_foreground_completion_suppresses_delivery_without_clearing_agent_attention(
         terminal: terminal.clone(),
         sequence: 2,
     }];
-    activity.publish(700);
+    activity.publish(3500);
     assert_eq!(
-        activity.due(1000, false),
+        activity.due(5000, false),
         [(
             "paired-workspace",
             NotificationEvent::AgentNeedsInput {

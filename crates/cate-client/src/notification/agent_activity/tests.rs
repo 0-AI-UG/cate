@@ -96,16 +96,16 @@ fn baseline_and_idle_are_quiet_until_the_current_agent_requests_approval() {
     let mut fixture = Fixture::new(session.clone());
     fixture.observe(snapshot(&session, 1, AgentStatus::AwaitingApproval), 0);
     assert_eq!(fixture.gate.next_deadline(), None);
-    fixture.observe(snapshot(&session, 2, AgentStatus::Running), 10);
-    fixture.observe(snapshot(&session, 3, AgentStatus::Idle), 20);
+    fixture.observe(snapshot(&session, 2, AgentStatus::Running), 50);
+    fixture.observe(snapshot(&session, 3, AgentStatus::Idle), 100);
     assert_eq!(fixture.gate.next_deadline(), None);
 
-    fixture.observe(snapshot(&session, 4, AgentStatus::AwaitingApproval), 30);
-    fixture.observe(snapshot(&session, 4, AgentStatus::AwaitingApproval), 50);
-    fixture.observe(snapshot(&session, 5, AgentStatus::AwaitingApproval), 75);
-    assert!(fixture.due(329).is_empty());
+    fixture.observe(snapshot(&session, 4, AgentStatus::AwaitingApproval), 150);
+    fixture.observe(snapshot(&session, 4, AgentStatus::AwaitingApproval), 250);
+    fixture.observe(snapshot(&session, 5, AgentStatus::AwaitingApproval), 375);
+    assert!(fixture.due(1645).is_empty());
     assert_eq!(
-        fixture.due(330),
+        fixture.due(1650),
         [(
             "workspace",
             NotificationEvent::AgentNeedsPermission {
@@ -123,12 +123,12 @@ fn completion_only_notifies_once_while_waiting_for_input() {
     let mut fixture = Fixture::new(session.clone());
     fixture.observe(completed(&session, 1, 1), 0);
     assert_eq!(fixture.gate.next_deadline(), None);
-    fixture.observe(snapshot(&session, 2, AgentStatus::Running), 10);
-    fixture.observe(completed(&session, 3, 2), 20);
-    fixture.observe(completed(&session, 4, 2), 40);
-    assert!(fixture.due(319).is_empty());
+    fixture.observe(snapshot(&session, 2, AgentStatus::Running), 50);
+    fixture.observe(completed(&session, 3, 2), 100);
+    fixture.observe(completed(&session, 4, 2), 200);
+    assert!(fixture.due(1595).is_empty());
     assert_eq!(
-        fixture.due(320),
+        fixture.due(1600),
         [(
             "workspace",
             NotificationEvent::AgentNeedsInput {
@@ -138,17 +138,17 @@ fn completion_only_notifies_once_while_waiting_for_input() {
             }
         )]
     );
-    fixture.observe(completed(&session, 5, 2), 330);
+    fixture.observe(completed(&session, 5, 2), 1650);
     assert_eq!(fixture.gate.next_deadline(), None);
 
-    fixture.observe(snapshot(&session, 6, AgentStatus::Running), 350);
-    fixture.observe(completed(&session, 7, 3), 360);
+    fixture.observe(snapshot(&session, 6, AgentStatus::Running), 1750);
+    fixture.observe(completed(&session, 7, 3), 1800);
     assert!(fixture.gate.next_deadline().is_some());
-    fixture.observe(snapshot(&session, 8, AgentStatus::Idle), 370);
-    fixture.observe(completed(&session, 7, 3), 380);
-    assert!(fixture.due(700).is_empty());
-    fixture.observe(completed(&session, 9, 4), 710);
-    assert_eq!(fixture.due(1010).len(), 1);
+    fixture.observe(snapshot(&session, 8, AgentStatus::Idle), 1850);
+    fixture.observe(completed(&session, 7, 3), 1900);
+    assert!(fixture.due(3500).is_empty());
+    fixture.observe(completed(&session, 9, 4), 3550);
+    assert_eq!(fixture.due(5050).len(), 1);
 }
 
 #[test]
@@ -157,21 +157,21 @@ fn running_or_disappearing_agent_cancels_the_wait_and_stale_activity_cannot_reop
     let stale_epoch = running_session("old-epoch", 1, 9);
     let mut fixture = Fixture::new(session.clone());
     fixture.observe(snapshot(&session, 1, AgentStatus::Running), 0);
-    fixture.observe(snapshot(&session, 2, AgentStatus::AwaitingApproval), 10);
-    fixture.observe(snapshot(&session, 3, AgentStatus::Running), 20);
-    fixture.observe(snapshot(&session, 2, AgentStatus::AwaitingApproval), 30);
+    fixture.observe(snapshot(&session, 2, AgentStatus::AwaitingApproval), 50);
+    fixture.observe(snapshot(&session, 3, AgentStatus::Running), 100);
+    fixture.observe(snapshot(&session, 2, AgentStatus::AwaitingApproval), 150);
     fixture.observe(
         snapshot(&stale_epoch, 100, AgentStatus::AwaitingApproval),
-        35,
+        175,
     );
     assert_eq!(fixture.gate.next_deadline(), None);
-    fixture.observe(snapshot(&session, 4, AgentStatus::AwaitingApproval), 40);
+    fixture.observe(snapshot(&session, 4, AgentStatus::AwaitingApproval), 200);
     assert!(fixture.gate.next_deadline().is_some());
 
     let mut gone = snapshot(&session, 5, AgentStatus::Exited);
     gone.entries.clear();
-    fixture.observe(gone, 50);
-    assert!(fixture.due(1000).is_empty());
+    fixture.observe(gone, 250);
+    assert!(fixture.due(5000).is_empty());
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn panel_reuse_requires_the_current_generation_and_terminal_number() {
     let new = running_session("epoch", 2, 17);
     let mut fixture = Fixture::new(old.clone());
     fixture.observe(snapshot(&old, 1, AgentStatus::Running), 0);
-    fixture.observe(snapshot(&old, 2, AgentStatus::AwaitingApproval), 10);
+    fixture.observe(snapshot(&old, 2, AgentStatus::AwaitingApproval), 50);
     assert!(fixture.gate.next_deadline().is_some());
 
     fixture.sessions.sessions = vec![new.clone()];
@@ -188,17 +188,17 @@ fn panel_reuse_requires_the_current_generation_and_terminal_number() {
         .activity
         .reconcile_sessions(&fixture.sessions, &mut fixture.gate, &"workspace");
     assert_eq!(fixture.gate.next_deadline(), None);
-    fixture.observe(snapshot(&old, 3, AgentStatus::AwaitingApproval), 20);
+    fixture.observe(snapshot(&old, 3, AgentStatus::AwaitingApproval), 100);
     let mut wrong_terminal = snapshot(&new, 4, AgentStatus::AwaitingApproval);
     wrong_terminal.entries[0].terminal = old.terminal.unwrap();
-    fixture.observe(wrong_terminal, 30);
+    fixture.observe(wrong_terminal, 150);
     let mut ambiguous = snapshot(&new, 5, AgentStatus::AwaitingApproval);
     ambiguous.entries.push(ambiguous.entries[0].clone());
-    fixture.observe(ambiguous, 40);
+    fixture.observe(ambiguous, 200);
     assert_eq!(fixture.gate.next_deadline(), None);
 
-    fixture.observe(snapshot(&new, 6, AgentStatus::AwaitingApproval), 50);
-    assert_eq!(fixture.due(350).len(), 1);
+    fixture.observe(snapshot(&new, 6, AgentStatus::AwaitingApproval), 250);
+    assert_eq!(fixture.due(1750).len(), 1);
 }
 
 #[test]
@@ -216,9 +216,9 @@ fn permission_alert_names_the_request_and_a_denied_turn_end_stays_silent() {
             },
             detail: "printf ready".into(),
         });
-    fixture.observe(asking, 10);
+    fixture.observe(asking, 50);
     assert_eq!(
-        fixture.due(310),
+        fixture.due(1550),
         [(
             "workspace",
             NotificationEvent::AgentNeedsPermission {
@@ -229,10 +229,10 @@ fn permission_alert_names_the_request_and_a_denied_turn_end_stays_silent() {
         )]
     );
     // Stop before any resume: the user denied it at the terminal.
-    fixture.observe(completed(&session, 3, 1), 400);
-    assert!(fixture.due(1000).is_empty());
+    fixture.observe(completed(&session, 3, 1), 2000);
+    assert!(fixture.due(5000).is_empty());
     // The next ordinary turn completes with an alert again.
-    fixture.observe(snapshot(&session, 4, AgentStatus::Running), 1100);
-    fixture.observe(completed(&session, 5, 2), 1200);
-    assert_eq!(fixture.due(1600).len(), 1);
+    fixture.observe(snapshot(&session, 4, AgentStatus::Running), 5500);
+    fixture.observe(completed(&session, 5, 2), 6000);
+    assert_eq!(fixture.due(8000).len(), 1);
 }

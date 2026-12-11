@@ -374,7 +374,7 @@ mod tests {
 
         let mut posted = Vec::new();
         let banners = notifications.deliver_due(
-            Duration::from_secs(1),
+            Duration::from_secs(2),
             NotificationSettings::default(),
             false,
             |notification| posted.push(notification),
@@ -501,7 +501,7 @@ mod tests {
             });
         view.observe(Some(&attached), Duration::ZERO);
 
-        let now = Duration::from_secs(1);
+        let now = Duration::from_secs(2);
         let settings = NotificationSettings {
             enabled: true,
             only_when_unfocused: false,
@@ -551,7 +551,7 @@ mod tests {
         view.observe(Some(&attached), Duration::ZERO);
         let alert = view
             .take_due(
-                Duration::from_secs(1),
+                Duration::from_secs(2),
                 NotificationSettings::default(),
                 false,
             )
@@ -562,12 +562,12 @@ mod tests {
 
         attached.connection = Arc::new((*attached.connection).clone());
         observation(&mut attached, 1, AgentStatus::Running);
-        view.observe(Some(&attached), Duration::from_secs(1));
+        view.observe(Some(&attached), Duration::from_secs(2));
         observation(&mut attached, 2, AgentStatus::AwaitingApproval);
-        view.observe(Some(&attached), Duration::from_secs(1));
+        view.observe(Some(&attached), Duration::from_secs(2));
         let alert = view
             .take_due(
-                Duration::from_secs(2),
+                Duration::from_secs(4),
                 NotificationSettings::default(),
                 false,
             )
@@ -592,7 +592,7 @@ mod tests {
         second_terminal(&mut attached, AgentStatus::AwaitingApproval);
         assert!(view.observe(Some(&attached), Duration::ZERO).is_empty());
         let due = view.take_due(
-            Duration::from_secs(1),
+            Duration::from_secs(2),
             NotificationSettings::default(),
             false,
         );
@@ -609,18 +609,18 @@ mod tests {
         observation(&mut attached, 3, AgentStatus::Running);
         second_terminal(&mut attached, AgentStatus::AwaitingApproval);
         assert_eq!(
-            view.observe(Some(&attached), Duration::from_secs(2)),
+            view.observe(Some(&attached), Duration::from_secs(4)),
             ["cate-agent-epoch:agent"]
         );
         assert!(
-            view.observe(Some(&attached), Duration::from_secs(2))
+            view.observe(Some(&attached), Duration::from_secs(4))
                 .is_empty()
         );
         assert_eq!(
-            view.observe(None, Duration::from_secs(3)),
+            view.observe(None, Duration::from_secs(6)),
             ["cate-agent-epoch:other"]
         );
-        assert!(view.observe(None, Duration::from_secs(3)).is_empty());
+        assert!(view.observe(None, Duration::from_secs(6)).is_empty());
     }
 
     #[test]
@@ -632,7 +632,7 @@ mod tests {
         observation(&mut attached, 2, AgentStatus::AwaitingApproval);
         view.observe(Some(&attached), Duration::ZERO);
         let posted = view.take_due(
-            Duration::from_secs(1),
+            Duration::from_secs(2),
             NotificationSettings::default(),
             false,
         );
@@ -650,13 +650,13 @@ mod tests {
         snapshot.activity.entries[0].session.generation = 2;
         snapshot.activity.entries[0].terminal = 99;
         assert_eq!(
-            view.observe(Some(&attached), Duration::from_secs(2))
+            view.observe(Some(&attached), Duration::from_secs(4))
                 .as_slice(),
             std::slice::from_ref(&tag)
         );
 
         let replacement = view.take_due(
-            Duration::from_secs(3),
+            Duration::from_secs(6),
             NotificationSettings::default(),
             false,
         );
@@ -668,7 +668,7 @@ mod tests {
         let mut reattached = attached.clone();
         reattached.connection = Arc::new((*attached.connection).clone());
         assert_eq!(
-            view.observe(Some(&reattached), Duration::from_secs(3)),
+            view.observe(Some(&reattached), Duration::from_secs(6)),
             [tag]
         );
         assert_eq!(view.deadline(), None);
@@ -695,7 +695,7 @@ mod tests {
             });
         view.observe(Some(&attached), Duration::ZERO);
         let mut due = view.take_due(
-            Duration::from_secs(1),
+            Duration::from_secs(2),
             NotificationSettings::default(),
             false,
         );
@@ -706,7 +706,7 @@ mod tests {
         );
         view.show_banner(due.pop().unwrap());
         observation(&mut attached, 3, AgentStatus::Idle);
-        view.observe(Some(&attached), Duration::from_secs(1));
+        view.observe(Some(&attached), Duration::from_secs(2));
         assert!(view.toasts.is_empty());
     }
 
@@ -718,7 +718,7 @@ mod tests {
         view.observe(Some(&attached), Duration::ZERO);
         observation(&mut attached, 2, AgentStatus::AwaitingApproval);
         view.observe(Some(&attached), Duration::ZERO);
-        assert_eq!(view.deadline(), Some(Duration::from_millis(300)));
+        assert_eq!(view.deadline(), Some(cate_client::AGENT_WAIT_SETTLE));
 
         let mut reattached = attached.clone();
         reattached.connection = Arc::new((*attached.connection).clone());
@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(view.deadline(), None);
         assert!(
             view.take_due(
-                Duration::from_secs(1),
+                Duration::from_secs(2),
                 NotificationSettings::default(),
                 false
             )
@@ -734,18 +734,18 @@ mod tests {
         );
 
         observation(&mut reattached, 3, AgentStatus::Running);
-        view.observe(Some(&reattached), Duration::from_secs(1));
+        view.observe(Some(&reattached), Duration::from_secs(2));
         observation(&mut reattached, 4, AgentStatus::AwaitingApproval);
-        view.observe(Some(&reattached), Duration::from_secs(1));
+        view.observe(Some(&reattached), Duration::from_secs(2));
         let mut due = view.take_due(
-            Duration::from_secs(2),
+            Duration::from_secs(4),
             NotificationSettings::default(),
             false,
         );
         assert_eq!(due.len(), 1);
         view.show_banner(due.pop().unwrap());
         observation(&mut reattached, 5, AgentStatus::Running);
-        view.observe(Some(&reattached), Duration::from_secs(2));
+        view.observe(Some(&reattached), Duration::from_secs(4));
         assert!(view.toasts.is_empty());
     }
 }

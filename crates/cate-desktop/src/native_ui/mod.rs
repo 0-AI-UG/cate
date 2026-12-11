@@ -451,16 +451,12 @@ struct WorkspacesView {
     whats_new_since: String,
     /// The first-run tour, while it shows.
     tour: onboarding::Tour,
-    /// Ready agent threads the user opened from the sidebar.
-    acknowledged_threads: Vec<cate_model::PanelId>,
-    /// The sidebar's Snoozed threads are listed.
-    snoozed_threads_open: bool,
-    /// Wakes the sidebar when the soonest thread snooze ends.
-    snooze_wake: Option<(i64, Task<()>)>,
-    /// Terminals seen running a program in the shown workspace.
-    ran_terminals: Vec<cate_model::PanelId>,
-    /// The running agent threads whose conversations the worker watches.
-    watched_threads: Vec<cate_protocol::external_api::TerminalResource>,
+    /// The sidebar's threads and what they are watched with.
+    threads: agent_threads::WorkspaceThreads,
+    thread_watch: agent_threads::ThreadWatch,
+    thread_clock: std::time::Instant,
+    /// Shows the next agent wait once it has lasted long enough.
+    thread_wake: Option<(Duration, Task<()>)>,
     usage_price_editor: Option<workspace_usage::PriceEditor>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
@@ -725,11 +721,10 @@ impl WorkspacesView {
             whats_new_open: false,
             whats_new_since: String::new(),
             tour: onboarding::Tour::default(),
-            acknowledged_threads: Vec::new(),
-            snoozed_threads_open: false,
-            snooze_wake: None,
-            ran_terminals: Vec::new(),
-            watched_threads: Vec::new(),
+            threads: Default::default(),
+            thread_watch: Default::default(),
+            thread_clock: std::time::Instant::now(),
+            thread_wake: None,
             usage_price_editor: None,
             workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
@@ -841,9 +836,7 @@ impl WorkspacesView {
             self.settings_search = None;
             self.palette = None;
             self.whats_new_open = false;
-            self.acknowledged_threads.clear();
-            self.watched_threads.clear();
-            self.ran_terminals.clear();
+            self.thread_watch = Default::default();
             self.share_local = None;
             self.workspace_settings_inputs = Default::default();
         }
@@ -883,31 +876,6 @@ impl WorkspacesView {
                 document
                     .as_deref()
                     .map(|document| document.document.as_ref()),
-            );
-        }
-        // A settled thread that starts a new turn needs attention again; a
-        // terminal seen running a program reads "Command finished" after.
-        if let Screen::Workspace {
-            document: Some(document),
-            terminals,
-            ..
-        } = &snapshot.screen
-        {
-            for (panel, pane) in terminals.iter() {
-                if pane.foreground.is_some() && !self.ran_terminals.contains(panel) {
-                    self.ran_terminals.push(panel.clone());
-                }
-            }
-            agent_threads::retain_settled(
-                &mut self.acknowledged_threads,
-                &agent_threads::all_threads(
-                    &document.document,
-                    snapshot.agent_activity.as_deref(),
-                    terminals,
-                    &self.ran_terminals,
-                    |provider| snapshot.agents.hook_mode(provider),
-                    &snapshot.agents.hooks_need_approval,
-                ),
             );
         }
         let state_arrived = self.snapshot.ui_state.is_none() && snapshot.ui_state.is_some();
@@ -1202,31 +1170,6 @@ impl WorkspacesView {
         }
     }
 
-    /// The sidebar's running threads show what they do now: the worker keeps
-    /// one conversation watch per visible running thread, none while the
-    /// sidebar is hidden.
-    fn watch_running_threads(&mut self, cx: &mut Context<Self>) {
-        let (folder, targets) = match (&self.snapshot.screen, &self.snapshot.agent_activity) {
-            (
-                Screen::Workspace {
-                    folder,
-                    document: Some(document),
-                    ..
-                },
-                Some(activity),
-            ) if !self.sidebar_hidden => (
-                folder.clone(),
-                agent_threads::running_targets(&document.document, activity),
-            ),
-            (Screen::Workspace { folder, .. }, _) => (folder.clone(), Vec::new()),
-            _ => return,
-        };
-        if self.watched_threads != targets {
-            self.watched_threads = targets.clone();
-            self.request(Request::ThreadActivity { folder, targets }, cx);
-        }
-    }
-
     fn request(&mut self, request: Request, cx: &mut Context<Self>) {
         if self.update_restart_requested {
             return;
@@ -1356,8 +1299,7 @@ impl Render for WorkspacesView {
             window.set_window_title(&title);
             self.window_title = title;
         }
-        self.watch_running_threads(cx);
-        self.wake_snoozed_threads(cx);
+        self.watch_threads(cx);
         let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
             Some(page) => self.device_settings_content(page, window, cx),
             None => None,
