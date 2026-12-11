@@ -155,7 +155,11 @@ export function registerAppIpc(deps: AppIpcDeps): AppIpc {
     return drag.start(event.sender.id, payload)
   })
   handle(C.dragClaim, (event, dragId: unknown) => drag.claim(event.sender.id, String(dragId)))
-  handle(C.dragEnd, (event, dragId: unknown) => drag.end(event.sender.id, String(dragId)))
+  handle(C.dragEnd, (event, dragId: unknown, at: unknown) => {
+    const point = at as { x?: unknown; y?: unknown } | null
+    const valid = !!point && Number.isFinite(point.x) && Number.isFinite(point.y)
+    return drag.end(event.sender.id, String(dragId), valid ? { x: point.x as number, y: point.y as number } : screen.getCursorScreenPoint())
+  })
   handle(C.dragCancel, (_event, dragId: unknown) => drag.cancel(String(dragId)))
 
   const webgl = createWebglBudget()

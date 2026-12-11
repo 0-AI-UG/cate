@@ -207,7 +207,7 @@ const api: DesktopApi = {
   drag: {
     start: (payload) => invoke(C.dragStart, payload),
     claim: (dragId) => invoke(C.dragClaim, dragId),
-    end: (dragId) => invoke(C.dragEnd, dragId),
+    end: (dragId, at) => invoke(C.dragEnd, dragId, at),
     cancel: (dragId) => invoke(C.dragCancel, dragId),
     onPointer: (listener) => listen(C.dragPointer, listener),
     onEnded: (listener) => listen(C.dragEnded, listener),

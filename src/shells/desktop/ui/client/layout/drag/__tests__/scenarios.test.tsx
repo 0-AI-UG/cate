@@ -116,7 +116,7 @@ describe('leaving the window', () => {
     const crossWindow: CrossWindowPort = {
       begin: vi.fn(),
       cancel: vi.fn(),
-      release: vi.fn().mockResolvedValue({ claimed: false }),
+      release: vi.fn().mockResolvedValue({ claimed: false, overAppWindow: false }),
       onPointer: () => () => {},
       onEnd: () => () => {},
       claim: vi.fn(),
@@ -142,7 +142,7 @@ describe('leaving the window', () => {
 
   it('a drop another window claimed sends nothing from here', async () => {
     const ports = shell()
-    ;(ports.crossWindow.release as ReturnType<typeof vi.fn>).mockResolvedValue({ claimed: true })
+    ;(ports.crossWindow.release as ReturnType<typeof vi.fn>).mockResolvedValue({ claimed: true, overAppWindow: true })
     scene = renderScene({ doc: canvasDoc(), canvases: [canvasAt()], features: ['windows'], shell: ports })
     const seq = scene.workspace.document.seq
     scene.mouse.downOnNode('N1')
@@ -151,6 +151,21 @@ describe('leaving the window', () => {
     scene.mouse.up()
     await vi.waitFor(() => expect(ports.crossWindow.release).toHaveBeenCalled())
     expect(scene.workspace.document.seq).toBe(seq)
+  })
+
+  it('an unclaimed drop over another app window changes nothing and shows the node again', async () => {
+    const ports = shell()
+    ;(ports.crossWindow.release as ReturnType<typeof vi.fn>).mockResolvedValue({ claimed: false, overAppWindow: true })
+    scene = renderScene({ doc: canvasDoc(), canvases: [canvasAt()], features: ['windows'], shell: ports })
+    const seq = scene.workspace.document.seq
+    scene.mouse.downOnNode('N1')
+    scene.mouse.dragBy({ x: 60, y: 60 })
+    scene.mouse.moveTo({ x: 2000, y: 400 })
+    scene.mouse.up()
+    await vi.waitFor(() => expect(ports.crossWindow.release).toHaveBeenCalled())
+    await vi.waitFor(() => expect(scene!.drag().pendingDetach).toEqual([]))
+    expect(scene.workspace.document.seq).toBe(seq)
+    expect(scene.doc().canvases.C.nodes.N1).toBeDefined()
   })
 
   it('coming back cancels the relay', () => {
