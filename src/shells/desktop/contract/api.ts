@@ -289,8 +289,9 @@ export interface DesktopApi {
     start(payload: DragPayload): Promise<string | null>
     /** A window under the pointer takes the drop; the payload, or null. */
     claim(dragId: string): Promise<DragPayload | null>
-    /** The source released: whether another window claimed it. */
-    end(dragId: string): Promise<{ claimed: boolean }>
+    /** The source released at `at` (screen px): whether another window
+     *  claimed it, and whether `at` is over an app window. */
+    end(dragId: string, at: { x: number; y: number }): Promise<{ claimed: boolean; overAppWindow: boolean }>
     cancel(dragId: string): Promise<void>
     onPointer(listener: (pointer: DragPointer) => void): () => void
     onEnded(listener: (dragId: string) => void): () => void

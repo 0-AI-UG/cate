@@ -133,7 +133,7 @@ function desktopApi(os: Os, w: FakeWindow): DesktopApi {
     drag: {
       start: (payload: DragPayload) => invoke(() => os.arbiter.start(w.contentsId, payload)),
       claim: (dragId: string) => invoke(() => os.arbiter.claim(w.contentsId, dragId), w.claimDelayMs),
-      end: (dragId: string) => invoke(() => os.arbiter.end(w.contentsId, dragId)),
+      end: (dragId: string, at: { x: number; y: number }) => invoke(() => os.arbiter.end(w.contentsId, dragId, at)),
       cancel: (dragId: string) => invoke(() => os.arbiter.cancel(dragId)),
       onPointer: (listener: (pointer: DragPointer) => void) => { w.pointer.add(listener); return () => { w.pointer.delete(listener) } },
       onEnded: (listener: (dragId: string) => void) => { w.ended.add(listener); return () => { w.ended.delete(listener) } },
@@ -406,10 +406,9 @@ describe('a drop no other window takes', () => {
     expect(opsSince(mark)).toEqual([{ from: 'client-detached', kind: 'placePanel' }])
   })
 
-  // Known failing (it.fails): main's canvas refuses a canvas panel, so
-  // nothing claims the drop; the source then treats it as released outside
-  // its window and detaches it into a new window on top of main.
-  it.fails('a canvas panel dropped on the other window\'s canvas is refused there and changes nothing', async () => {
+  // Main's canvas refuses a canvas panel, so nothing claims the drop; it was
+  // released over an app window, so the source cancels instead of detaching.
+  it('a canvas panel dropped on the other window\'s canvas is refused there and changes nothing', async () => {
     const { os, main: m, doc, opsSince, runtime } = setup({ canvasInDetached: true })
     const mark = runtime.applied.length
     const h = hand(os, world!.detached)
@@ -424,7 +423,7 @@ describe('a drop no other window takes', () => {
     expect(placementOf(doc(), 'cv2')?.dock).toEqual(W1)
   })
 
-  it('a claim that arrives after the claim wait is refused: the target sends nothing and the source detaches once', async () => {
+  it('a claim that arrives after the claim wait is refused: nobody sends anything and the panel stays', async () => {
     const { os, detached: d, doc, opsSince, runtime } = setup()
     d.claimDelayMs = CLAIM_WAIT_MS * 3
     const mark = runtime.applied.length
@@ -433,11 +432,13 @@ describe('a drop no other window takes', () => {
     h.arm()
     h.moveToScreen(inDetached({ x: 120, y: 15 }))
     await vi.waitFor(() => expect(d.scene.drag().target).toMatchObject({ kind: 'dock-tab', stackId: 'ws1' }))
+    const before = placementOf(doc(), 'p1')
     h.up()
-    await vi.waitFor(() => expect(detachedWindowsOf(doc()).some((w) => w.id !== 'W1' && dockPanels(w.dock).includes('p1'))).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, CLAIM_WAIT_MS * 4))
     await settle()
     expect(dockPanels(dockOf(doc(), W1))).toEqual(['far'])
-    expect(opsSince(mark)).toEqual([{ from: 'client-main', kind: 'placePanel' }])
+    expect(placementOf(doc(), 'p1')).toEqual(before)
+    expect(opsSince(mark)).toEqual([])
   })
 })
 
