@@ -115,7 +115,7 @@ async fn the_desktop_upload_reads_only_confined_workspace_grants_in_order() {
 }
 
 #[tokio::test]
-#[ignore = "gap: browser-native-workspace-upload-exact-bytes"]
+#[ignore = "requires a signed Browser app and matching runtime and CLI fixtures"]
 async fn mounted_browser_upload_sends_the_exact_workspace_file() {
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
         .expect("inject the native fixture xtask executable");
