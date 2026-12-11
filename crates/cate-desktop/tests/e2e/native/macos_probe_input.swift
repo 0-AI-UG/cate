@@ -3178,6 +3178,26 @@ import Vision
             }
         }
 
+        func answerClose(_ label: String, in window: AXUIElement) async throws {
+            let button: AXUIElement = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))),
+                failure: "the dirty Editor did not ask Save, Don't Save or Cancel"
+            ) {
+                let children = elements(window, kAXChildrenAttribute)
+                let sheets = elements(window, "AXSheets")
+                    + children.filter { attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
+                for sheet in sheets where owns(sheet, pid: pid) {
+                    guard try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "Save") != nil,
+                          try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "Don't Save") != nil,
+                          try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "Cancel") != nil
+                    else { continue }
+                    return try unique(in: sheet, pid: pid, role: kAXButtonRole, label: label)
+                }
+                return nil
+            }
+            try press(button, until: deadline, name: label)
+        }
+
         let clean = try await openEditor()
         try postKey(13, flags: .maskCommand, app: app, window: clean, pid: pid)
         try await waitClosed(clean)
@@ -3188,8 +3208,7 @@ import Vision
                                      app: app, pid: pid, until: deadline, activate: true)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
         try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
-        _ = try await desktopControl("Don't Save", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Cancel", app: app, pid: pid, until: deadline)
+        try await answerClose("Cancel", in: dirty)
         let retained = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                                 until: deadline, expectedValue: draft)
         guard CFEqual(retained.window, dirty), try Data(contentsOf: file) == Data(original.utf8) else {
@@ -3198,7 +3217,7 @@ import Vision
         trace("Cancel kept the original Editor, unsaved draft and disk bytes")
 
         try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
-        try await pressDesktopControl("Don't Save", app: app, pid: pid, until: deadline)
+        try await answerClose("Don't Save", in: dirty)
         try await waitClosed(dirty)
         let reopened = try await openEditor()
         guard try Data(contentsOf: file) == Data(original.utf8) else {
@@ -3210,8 +3229,7 @@ import Vision
                                      app: app, pid: pid, until: deadline, activate: true)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
         try postKey(13, flags: .maskCommand, app: app, window: reopened, pid: pid)
-        _ = try await desktopControl("Don't Save", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await pressDesktopControl("Save", app: app, pid: pid, until: deadline)
+        try await answerClose("Save", in: reopened)
         try await waitClosed(reopened)
         guard try Data(contentsOf: file) == Data(draft.utf8) else {
             throw ProbeError("the Editor closed before Save wrote the draft")
