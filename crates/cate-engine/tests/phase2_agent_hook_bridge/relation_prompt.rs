@@ -546,7 +546,6 @@ async fn connected_prompt_context(
 }
 
 #[tokio::test]
-#[ignore = "gap: native-prompt-relation-context-missing"]
 async fn typed_claude_prompt_receives_connected_browser_context_once() {
     let first = connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, false).await;
     assert!(
@@ -558,7 +557,6 @@ async fn typed_claude_prompt_receives_connected_browser_context_once() {
 }
 
 #[tokio::test]
-#[ignore = "gap: native-prompt-relation-context-missing"]
 async fn cli_sent_claude_prompt_receives_connected_browser_context_once() {
     let first = connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, true).await;
     assert!(
