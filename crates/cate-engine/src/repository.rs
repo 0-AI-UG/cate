@@ -17,6 +17,7 @@ use std::{
 const MAX_GIT_LINK_BYTES: usize = 4096;
 const DOT_GIT: &str = ".git";
 pub(crate) mod agent_attribution;
+mod apply_command;
 mod branch_mutation;
 mod branches;
 mod combined;
@@ -331,6 +332,48 @@ pub(crate) async fn call(
                 })
                 .await,
         ),
+        Ok(rpc::Call::ApplyCommand(request)) => {
+            if !request.valid() {
+                return Reply::Error(error(
+                    RpcErrorCode::InvalidRequest,
+                    "invalid Git comparison selection",
+                ));
+            }
+            let interruption = status::Interruption::default();
+            let cancelled = interruption.flag();
+            let rpc::ApplyCommandRequest {
+                checkout,
+                comparison,
+                ignore_whitespace,
+            } = request;
+            bounded_reply::<rpc::ApplyCommand>(match checkout {
+                Some(checkout) => {
+                    trust
+                        .read_worktree_repository(checkout, move |repo, directory| {
+                            apply_command::read(
+                                repo,
+                                directory,
+                                comparison.as_ref(),
+                                ignore_whitespace,
+                                &cancelled,
+                            )
+                        })
+                        .await
+                }
+                None => {
+                    trust
+                        .read_repository(move |root| {
+                            apply_command::read_primary(
+                                root,
+                                comparison.as_ref(),
+                                ignore_whitespace,
+                                &cancelled,
+                            )
+                        })
+                        .await
+                }
+            })
+        }
         Ok(rpc::Call::CombinedDiff(request)) => {
             let result = match combined::Selection::new(request) {
                 Err(error) => Err(error),

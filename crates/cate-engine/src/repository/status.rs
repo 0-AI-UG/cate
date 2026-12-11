@@ -123,6 +123,30 @@ pub(super) fn filtered_changed_files(
     comparison_files(root, comparison, Inventory::IgnoreWhitespace, cancelled)
 }
 
+/// The files of `comparison` in an opened primary or linked checkout.
+pub(super) fn opened_changed_files(
+    read: &RepositoryRead<'_>,
+    directory: &ConfinedDirectory,
+    comparison: Comparison,
+    ignore_whitespace: bool,
+    cancelled: &AtomicBool,
+) -> Result<Vec<ChangedFile>, RpcError> {
+    let inventory = if ignore_whitespace {
+        Inventory::IgnoreWhitespace
+    } else {
+        Inventory::Raw
+    };
+    let area = match comparison {
+        Comparison::Staged => ChangeArea::Staged,
+        Comparison::Working => ChangeArea::Working,
+        Comparison::Commit { .. } | Comparison::Commits { .. } => {
+            return compare_commits(read, comparison, inventory, cancelled).map(as_changed_files);
+        }
+    };
+    let snapshot = read_opened_areas(read, cancelled, Some(area), inventory, Some(directory))?;
+    Ok(as_changed_files(snapshot.status.changes))
+}
+
 pub(super) fn worktree_changed_files(
     read: &RepositoryRead<'_>,
     directory: &ConfinedDirectory,

@@ -4161,6 +4161,10 @@ GitHub credentials:
 - An immutable comparison can be addressed by one commit ID. The runtime takes
   the first parent from the commit object, or the empty tree for an initial
   commit. History excludes known shallow boundaries.
+- `repository.applyCommand` returns the `git apply` shell command for a whole
+  comparison, for **Display > Copy apply command**. It only reads. The runtime
+  renders the patch from the compared sides, so no configured Git filter or text
+  conversion runs, and refuses a file without a complete text patch.
 - `repository.combinedDiff` backs Desktop **Changes**: staged and working rows
   from one status response grouped by index path. A partially staged file stays
   visible when its working bytes cancel the net change. Each area's paths and

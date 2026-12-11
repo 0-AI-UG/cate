@@ -199,7 +199,7 @@ fn discard_takes_the_selected_linked_rows_or_the_row_itself() {
     let mut menu = WorktreeMenu::default();
     assert_eq!(
         lifecycle::discard_targets(&menu, &rows, &rows[1]),
-        [feature.clone()]
+        std::slice::from_ref(&feature)
     );
     assert!(lifecycle::discard_targets(&menu, &rows, &rows[0]).is_empty());
 

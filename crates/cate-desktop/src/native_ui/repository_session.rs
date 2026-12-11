@@ -1,7 +1,7 @@
 use super::repository::{
-    ExpandedRepositoryFile, RepositoryAction, RepositoryBranchCleanup, RepositoryBranchDeletion,
-    RepositoryDiscard, RepositoryIndexEdit, RepositorySnapshot, RepositorySources,
-    WorkingFileAction, attached_branch, branch_cleanup_candidates,
+    ApplyCommandCopy, ExpandedRepositoryFile, RepositoryAction, RepositoryBranchCleanup,
+    RepositoryBranchDeletion, RepositoryDiscard, RepositoryIndexEdit, RepositorySnapshot,
+    RepositorySources, WorkingFileAction, attached_branch, branch_cleanup_candidates,
     combined::{CombinedExpansions, CombinedRepository},
     file_path_label,
     images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages},
@@ -14,17 +14,18 @@ use cate_protocol::{
     RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        AdoptWorktreeRequest, Branch, BranchCleanupReceipt, BranchComparisonRequest,
-        BranchInventory, CheckoutPullRequestRequest, CleanupBranchesRequest, CombinedDiffRequest,
-        CombinedFileDiff, CombinedRepositoryStatus, CombinedStatusRequest, Comparison,
-        CreateBranchRequest, DeleteBranchRequest, DiffRequest, DiffSide, DiscardPlan,
-        DiscardRequest, FetchRemoteRequest, FileDiff, HistoryPage, HistoryRequest, IndexEdit,
-        IndexEditPlan, IndexEditRequest, InspectPullRequestRequest, LinkedCheckout, LinkedWorktree,
-        PullFastForwardRequest, PushBranchRequest, RepositoryRevision, RepositoryWatch,
-        RepositoryWatchResult, StashOperation, StashRequest, StashStateRequest,
-        SwitchBranchRequest, WorktreeBranchComparisonRequest, WorktreeHistoryRequest,
-        WorktreeInventory, WorktreeRepositorySelection, WorktreeWatchCursor, WorktreeWatchRequest,
-        WorktreeWatchResult, is_repository_image, valid_branch_name,
+        AdoptWorktreeRequest, ApplyCommandRequest, Branch, BranchCleanupReceipt,
+        BranchComparisonRequest, BranchInventory, CheckoutPullRequestRequest,
+        CleanupBranchesRequest, CombinedDiffRequest, CombinedFileDiff, CombinedRepositoryStatus,
+        CombinedStatusRequest, Comparison, CreateBranchRequest, DeleteBranchRequest, DiffRequest,
+        DiffSide, DiscardPlan, DiscardRequest, FetchRemoteRequest, FileDiff, HistoryPage,
+        HistoryRequest, IndexEdit, IndexEditPlan, IndexEditRequest, InspectPullRequestRequest,
+        LinkedCheckout, LinkedWorktree, PullFastForwardRequest, PushBranchRequest,
+        RepositoryRevision, RepositoryWatch, RepositoryWatchResult, StashOperation, StashRequest,
+        StashStateRequest, SwitchBranchRequest, WorktreeBranchComparisonRequest,
+        WorktreeHistoryRequest, WorktreeInventory, WorktreeRepositorySelection,
+        WorktreeWatchCursor, WorktreeWatchRequest, WorktreeWatchResult, is_repository_image,
+        valid_branch_name,
     },
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -56,6 +57,7 @@ pub(super) struct RepositorySession {
     branch_mutation: Option<BranchMutation>,
     /// The commit card's stash or pop of the shown checkout.
     stash_apply: Option<StashOperation>,
+    apply_command: Option<ApplyCommandRequest>,
     index_apply: Option<Arc<IndexEditPlan>>,
     /// Stage All / Unstage All: the Changes rows still to prepare and apply.
     index_all: Option<Vec<IndexEditRequest>>,
@@ -84,6 +86,17 @@ enum WorktreeRequest {
     Adopt(Box<LinkedWorktree>),
     InspectPullRequest(InspectPullRequestRequest),
     CheckoutPullRequest(CheckoutPullRequestRequest),
+}
+
+fn apply_command_request(snapshot: &RepositorySnapshot) -> ApplyCommandRequest {
+    ApplyCommandRequest {
+        checkout: snapshot.checkout.clone(),
+        comparison: snapshot
+            .combined
+            .is_none()
+            .then(|| snapshot.comparison.clone()),
+        ignore_whitespace: snapshot.ignore_whitespace,
+    }
 }
 
 #[derive(Clone)]
@@ -182,6 +195,7 @@ impl RepositorySession {
         self.source_retry = None;
         self.branch_mutation = None;
         self.stash_apply = None;
+        self.apply_command = None;
         self.index_apply = None;
         self.index_all = None;
         self.commit.close();
@@ -324,6 +338,7 @@ impl RepositorySession {
             || self.source_request.is_some()
             || self.branch_mutation.is_some()
             || self.stash_apply.is_some()
+            || self.apply_command.is_some()
             || self.worktree_request.is_some()
             || self.index_apply.is_some()
             || self.index_all.is_some()
@@ -370,6 +385,11 @@ impl RepositorySession {
     pub fn act(&mut self, action: RepositoryAction) {
         if self.mutating_worktree() || self.mutating_repository_file() {
             return;
+        }
+        if let RepositoryScreen::Open(snapshot) = &mut self.screen
+            && matches!(snapshot.apply_command, ApplyCommandCopy::Failed(_))
+        {
+            Arc::make_mut(snapshot).apply_command = ApplyCommandCopy::Idle;
         }
         match action {
             RepositoryAction::CommitDraft { checkout, value } => {
@@ -874,6 +894,10 @@ impl RepositorySession {
                     self.review.collapse_all();
                 }
                 self.focus_file(None);
+            }
+            RepositoryAction::CopyApplyCommand if snapshot.can_copy_apply_command() => {
+                self.apply_command = Some(apply_command_request(snapshot));
+                Arc::make_mut(snapshot).apply_command = ApplyCommandCopy::Reading;
             }
             RepositoryAction::ApplyIndexEdit(plan) => {
                 let edit = plan.request.edit;
@@ -1932,6 +1956,18 @@ impl RepositorySession {
             }
             _ => {}
         }
+        if let Some(request) = self.apply_command.clone() {
+            let result = client.repository_apply_command(&request).await;
+            if !self.current_connection(client) {
+                self.reconcile(Some(client));
+            } else if matches!(&result, Err(error) if access_withdrawn(error)) {
+                self.retire();
+                client.refresh_trust();
+            } else {
+                self.finish_apply_command(&request, result);
+            }
+            return;
+        }
         if let Some(request) = self.worktree_request.clone() {
             match request {
                 WorktreeRequest::List(status) => {
@@ -2072,6 +2108,27 @@ impl RepositorySession {
 
     /// Legacy `git stash` / `git stash pop` from the commit card: the
     /// runtime binds the operation to the stash state it reports first.
+    /// A comparison chosen while the command was read keeps the clipboard.
+    fn finish_apply_command(
+        &mut self,
+        request: &ApplyCommandRequest,
+        result: Result<String, DocumentTransportError>,
+    ) {
+        self.apply_command = None;
+        let RepositoryScreen::Open(snapshot) = &mut self.screen else {
+            return;
+        };
+        let current = apply_command_request(snapshot) == *request;
+        Arc::make_mut(snapshot).apply_command = match result {
+            _ if !current => ApplyCommandCopy::Idle,
+            Ok(command) => ApplyCommandCopy::Ready(command.into()),
+            Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(error))) => {
+                ApplyCommandCopy::Failed(error.message)
+            }
+            Err(_) => ApplyCommandCopy::Failed("Could not copy comparison".into()),
+        };
+    }
+
     async fn apply_stash(&mut self, client: &mut LocalReconnectSession, operation: StashOperation) {
         if !self.current_connection(client) {
             self.reconcile(Some(client));
@@ -4187,6 +4244,65 @@ mod tests {
                 }));
             }
         }
+    }
+
+    #[test]
+    fn a_copied_apply_command_belongs_to_the_shown_comparison() {
+        let mut session = RepositorySession {
+            screen: RepositoryScreen::Closed,
+            ..RepositorySession::default()
+        };
+        session.open();
+        let shown = |session: &RepositorySession| match &session.screen {
+            RepositoryScreen::Open(snapshot) => snapshot.apply_command.clone(),
+            _ => panic!("repository closed"),
+        };
+        session.act(RepositoryAction::CopyApplyCommand);
+        assert!(session.apply_command.is_none(), "no files are listed yet");
+
+        let list = |session: &mut RepositorySession| {
+            let RepositoryScreen::Open(snapshot) = &mut session.screen else {
+                panic!("repository closed");
+            };
+            let snapshot = Arc::make_mut(snapshot);
+            snapshot.inventory_ready = true;
+            snapshot.files = vec![ChangedFile {
+                path: FilePath::Utf8("file.txt".into()),
+                previous_path: None,
+                kind: ChangeKind::Modified,
+            }];
+        };
+        list(&mut session);
+        session.act(RepositoryAction::CopyApplyCommand);
+        let request = session.apply_command.clone().unwrap();
+        assert!(session.pending());
+        assert!(shown(&session) == ApplyCommandCopy::Reading);
+        session.finish_apply_command(&request, Ok("git apply".into()));
+        assert!(shown(&session) == ApplyCommandCopy::Ready("git apply".into()));
+
+        // A command read for another comparison never reaches the clipboard.
+        session.act(RepositoryAction::CopyApplyCommand);
+        let request = session.apply_command.clone().unwrap();
+        session.act(RepositoryAction::Compare(Comparison::Staged));
+        session.finish_apply_command(&request, Ok("stale".into()));
+        assert!(shown(&session) == ApplyCommandCopy::Idle);
+
+        list(&mut session);
+        session.act(RepositoryAction::CopyApplyCommand);
+        let request = session.apply_command.clone().unwrap();
+        let refused = cate_protocol::RpcError {
+            code: RpcErrorCode::Conflict,
+            message: "A complete patch cannot be exported for image.png".into(),
+        };
+        session.finish_apply_command(
+            &request,
+            Err(DocumentTransportError::Controller(
+                DocumentConnectionIssue::Remote(refused.clone()),
+            )),
+        );
+        assert!(shown(&session) == ApplyCommandCopy::Failed(refused.message));
+        session.act(RepositoryAction::CollapseAll);
+        assert!(shown(&session) == ApplyCommandCopy::Idle);
     }
 
     #[test]

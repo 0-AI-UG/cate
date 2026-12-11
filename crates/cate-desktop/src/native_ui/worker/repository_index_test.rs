@@ -3,7 +3,8 @@ use crate::native_ui::files_session::FilesScreen;
 use crate::native_ui::{
     file_export::FileExports,
     repository::{
-        ExpandedRepositoryFile, RepositoryIndexEdit, RepositorySnapshot, RepositorySources,
+        ApplyCommandCopy, ExpandedRepositoryFile, RepositoryIndexEdit, RepositorySnapshot,
+        RepositorySources,
         images::{ImagePatch, ImagePreview, ImageSide},
     },
 };
@@ -306,6 +307,12 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view| view.expanded.is_empty())).await.unwrap();
                 send(RepositoryAction::Compare(Comparison::Working)).await;
                 wait_inventory(&mut snapshots, Comparison::Working, &path, true).await;
+                send(RepositoryAction::CopyApplyCommand).await;
+                snapshots.wait_for(|snapshot| review(snapshot).is_some_and(|view|
+                    matches!(&view.apply_command, ApplyCommandCopy::Ready(command)
+                        if command.starts_with("git -C '")
+                            && command.contains("\n-committed\n+first working edit\n"))
+                )).await.unwrap();
                 verify_repository_expansions(&mut snapshots, &requests, &folder, &path).await;
                 fs::write(project.join("unrelated.txt"), b"other staged edit\n").unwrap();
                 send(RepositoryAction::Compare(Comparison::Working)).await;

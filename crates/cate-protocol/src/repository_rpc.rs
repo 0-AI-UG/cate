@@ -27,6 +27,7 @@ crate::rpc::methods! {
     WorktreeWatch, WORKTREE_WATCH, "repository.watchWorktree", WorktreeWatchRequest => WorktreeWatchResult, Workspace, 10000;
     Diff, DIFF, "repository.diff", DiffRequest => FileDiff, Workspace, 10000;
     WorktreeDiff, WORKTREE_DIFF, "repository.worktreeDiff", WorktreeDiffRequest => FileDiff, Workspace, 10000;
+    ApplyCommand, APPLY_COMMAND, "repository.applyCommand", ApplyCommandRequest => String, Workspace, 10000;
     CombinedDiff, COMBINED_DIFF, "repository.combinedDiff", CombinedDiffRequest => CombinedFileDiff, Workspace, 10000;
     CombinedStatus, COMBINED_STATUS, "repository.combinedStatus", CombinedStatusRequest => CombinedRepositoryStatus, Workspace, 10000;
     ChangedFiles, CHANGED_FILES, "repository.changedFiles", Comparison => Vec<ChangedFile>, Workspace, 10000;
@@ -562,6 +563,27 @@ pub struct FileStatus {
     pub previous_path: Option<FilePath>,
     pub area: ChangeArea,
     pub kind: ChangeKind,
+}
+
+/// Reads the shell command that applies a whole comparison elsewhere. It
+/// changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplyCommandRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<WorktreeRepositorySelection>,
+    /// Absent for HEAD versus the checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Comparison>,
+    /// Leaves out files that differ only in whitespace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_whitespace: bool,
+}
+
+impl ApplyCommandRequest {
+    pub fn valid(&self) -> bool {
+        valid_repository_checkout(self.checkout.as_ref())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

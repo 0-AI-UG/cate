@@ -172,6 +172,87 @@ fn capture_sides(
     Ok((old, new))
 }
 
+/// A file this large still exports a small change. Views load less.
+const MAX_PATCH_SIDE_BYTES: usize = 2 * 1024 * 1024;
+
+/// One side of an exported patch: its content and executable bit.
+pub(super) struct PatchSide {
+    pub(super) content: DiffSide,
+    pub(super) executable: bool,
+}
+
+/// Both sides of one compared file. An absent comparison is HEAD versus the
+/// checkout.
+pub(super) fn patch_sides(
+    repo: &RepositoryRead<'_>,
+    directory: &ConfinedDirectory,
+    comparison: Option<&Comparison>,
+    old_path: &Path,
+    path: &Path,
+) -> Result<(PatchSide, PatchSide), RpcError> {
+    let tree = |commit: Option<gix::Commit<'_>>, path: &Path| {
+        let Some(commit) = commit else {
+            return Ok(PatchSide {
+                content: DiffSide::Missing,
+                executable: false,
+            });
+        };
+        let executable = commit
+            .tree()
+            .map_err(|_| unverifiable())?
+            .lookup_entry_by_path(path)
+            .map_err(|_| unverifiable())?
+            .is_some_and(|entry| entry.mode().kind() == EntryKind::BlobExecutable);
+        Ok(PatchSide {
+            content: capture_tree_side(&repo.repo, &commit, path, MAX_PATCH_SIDE_BYTES)?
+                .into_patch_side(),
+            executable,
+        })
+    };
+    let head = || {
+        let mut head = repo.repo.head().map_err(|_| unverifiable())?;
+        if head.is_unborn() {
+            return Ok(None);
+        }
+        head.peel_to_commit().map(Some).map_err(|_| unverifiable())
+    };
+    let index = |path: &Path| {
+        let index = repo.repo.index_or_empty().map_err(|_| unverifiable())?;
+        let executable = index
+            .entry_by_path(BStr::new(path.as_os_str().as_bytes()))
+            .is_some_and(|entry| entry.mode == Mode::FILE_EXECUTABLE);
+        Ok(PatchSide {
+            content: capture_index_side(&repo.repo, &index, path, MAX_PATCH_SIDE_BYTES)?
+                .into_patch_side(),
+            executable,
+        })
+    };
+    let working = |path: &Path| {
+        let observed = capture_working(directory, path, MAX_PATCH_SIDE_BYTES)?;
+        Ok(PatchSide {
+            executable: observed
+                .file_identity
+                .is_some_and(|(_, _, mode, _, _)| mode & 0o100 != 0),
+            content: observed.side.into_patch_side(),
+        })
+    };
+    let sides = match comparison {
+        None => (tree(head()?, old_path)?, working(path)?),
+        Some(Comparison::Staged) => (tree(head()?, old_path)?, index(path)?),
+        Some(Comparison::Working) => (index(old_path)?, working(path)?),
+        Some(Comparison::Commit { id }) => {
+            let (parent, selected) = first_parent(&repo.repo, id)?;
+            (tree(parent, old_path)?, tree(Some(selected), path)?)
+        }
+        Some(Comparison::Commits { old, new }) => (
+            tree(Some(commit(&repo.repo, old)?), old_path)?,
+            tree(Some(commit(&repo.repo, new)?), path)?,
+        ),
+    };
+    repo.verify()?;
+    Ok(sides)
+}
+
 pub(crate) fn diff_sides(old: DiffSide, new: DiffSide) -> FileDiff {
     let hunks = hunks(&old, &new);
     FileDiff { old, new, hunks }
@@ -367,6 +448,13 @@ impl CapturedSide {
         }
     }
 
+    fn into_patch_side(self) -> DiffSide {
+        match self {
+            Self::Bytes(bytes) => text_or_binary(bytes),
+            side => side.into_diff_side(),
+        }
+    }
+
     fn into_image_side(self) -> RepositoryImageSide {
         match self {
             Self::Bytes(bytes) if !bytes.is_empty() => RepositoryImageSide::Bytes(bytes),
@@ -436,6 +524,10 @@ pub(super) fn classify(bytes: Vec<u8>) -> DiffSide {
     if bytes.len() > MAX_DIFF_SIDE_BYTES {
         return DiffSide::TooLarge;
     }
+    text_or_binary(bytes)
+}
+
+fn text_or_binary(bytes: Vec<u8>) -> DiffSide {
     if bytes.contains(&0) {
         return DiffSide::Binary;
     }

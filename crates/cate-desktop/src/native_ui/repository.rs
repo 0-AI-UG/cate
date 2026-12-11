@@ -16,8 +16,8 @@ use cate_protocol::{
     },
 };
 use gpui_kit::{
-    AccessibleAction, AnyElement, Context, Div, Entity, Hsla, ImageSource, IntoElement,
-    MouseButton, ObjectFit, Render, Role, ScrollHandle, Window,
+    AccessibleAction, AnyElement, ClipboardItem, Context, Div, Entity, Hsla, ImageSource,
+    IntoElement, MouseButton, ObjectFit, Render, Role, ScrollHandle, Window,
     base::{Disableable, Selectable, StyledExt},
     component::{
         ActiveTheme, Sizable,
@@ -69,9 +69,21 @@ pub(super) struct RepositorySnapshot {
     pub branch_error: Option<String>,
     pub stash_mutating: bool,
     pub stash_error: Option<String>,
+    pub apply_command: ApplyCommandCopy,
     pub error: Option<String>,
     pub refresh_error: Option<String>,
     pub sources: Option<RepositorySources>,
+}
+
+/// The Display menu's "Copy apply command". The session reads the command and
+/// the pane puts each one it receives on the clipboard once.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) enum ApplyCommandCopy {
+    #[default]
+    Idle,
+    Reading,
+    Ready(Arc<str>),
+    Failed(String),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -179,6 +191,7 @@ impl Default for RepositorySnapshot {
             branch_error: None,
             stash_mutating: false,
             stash_error: None,
+            apply_command: ApplyCommandCopy::Idle,
             error: None,
             refresh_error: None,
             sources: None,
@@ -219,6 +232,16 @@ impl RepositorySnapshot {
             && self.combined.as_ref().is_some_and(|combined| {
                 combined.rows.values().any(|row| row.action(edit).is_some())
             })
+    }
+
+    /// Legacy offers the copy for a settled comparison with files.
+    pub(super) fn can_copy_apply_command(&self) -> bool {
+        self.apply_command != ApplyCommandCopy::Reading
+            && self.inventory_ready
+            && !self.files.is_empty()
+            && self.sources.is_none()
+            && self.error.is_none()
+            && self.refresh_error.is_none()
     }
 
     pub(super) fn working_file_action(&self, key: &FilePath) -> Option<WorkingFileAction> {
@@ -408,6 +431,7 @@ pub(super) enum RepositoryAction {
     Select(FilePath),
     FocusFile(FilePath),
     CollapseAll,
+    CopyApplyCommand,
     OpenWorkingFile(WorkingFileAction),
     ApplyIndexEdit(Arc<IndexEditPlan>),
     /// Stage All / Unstage All over the displayed Changes rows.
@@ -581,6 +605,10 @@ impl RepositoryPane {
         }
         if scope_changed {
             self.diff_scroll.set_offset(point(px(0.0), px(0.0)));
+        }
+        if let Some(command) = copied_command(&self.snapshot.apply_command, &snapshot.apply_command)
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
         }
         self.snapshot = snapshot;
         cx.notify();
@@ -2224,6 +2252,7 @@ impl RepositoryPane {
     /// checked toggles.
     fn render_diff_controls(&self, cx: &Context<Self>) -> impl IntoElement {
         let pane = cx.entity().downgrade();
+        let can_copy = self.snapshot.can_copy_apply_command();
         let display = (
             self.diff_mode == DiffMode::Split,
             self.word_diff,
@@ -2261,7 +2290,7 @@ impl RepositoryPane {
                     .label("Display")
                     .dropdown_menu(move |mut menu, _, _| {
                         let (split, word, wrap, whitespace, full) = display;
-                        let toggles: [(&str, bool, fn(&mut Self) -> Option<RepositoryAction>); 5] = [
+                        let toggles: [(&str, bool, DisplayToggle); 5] = [
                             ("Split diff", split, |view| {
                                 view.diff_mode = if view.diff_mode == DiffMode::Split {
                                     DiffMode::Unified
@@ -2303,7 +2332,16 @@ impl RepositoryPane {
                                 },
                             ));
                         }
-                        menu
+                        let pane = pane.clone();
+                        menu.separator().item(
+                            PopupMenuItem::new("Copy apply command")
+                                .disabled(!can_copy)
+                                .on_click(move |_, _, cx| {
+                                    let _ = pane.update(cx, |view, _| {
+                                        (view.on_action)(RepositoryAction::CopyApplyCommand);
+                                    });
+                                }),
+                        )
                     }),
             )
     }
@@ -2396,6 +2434,10 @@ impl Render for RepositoryPane {
             .error
             .as_ref()
             .or(self.snapshot.refresh_error.as_ref())
+            .or(match &self.snapshot.apply_command {
+                ApplyCommandCopy::Failed(message) => Some(message),
+                _ => None,
+            })
             .cloned();
         let tabs = self.tabs(cx);
         if self.tab == RepositoryTab::PullRequests {
@@ -2543,6 +2585,20 @@ pub(super) fn file_path_label(path: &FilePath) -> String {
     label
 }
 
+type DisplayToggle = fn(&mut RepositoryPane) -> Option<RepositoryAction>;
+
+/// A command that arrived since the last snapshot.
+fn copied_command<'a>(
+    shown: &ApplyCommandCopy,
+    received: &'a ApplyCommandCopy,
+) -> Option<&'a Arc<str>> {
+    let ApplyCommandCopy::Ready(command) = received else {
+        return None;
+    };
+    let seen = matches!(shown, ApplyCommandCopy::Ready(shown) if Arc::ptr_eq(shown, command));
+    (!seen).then_some(command)
+}
+
 fn diff_message(message: &str, muted: Hsla) -> AnyElement {
     div()
         .p_4()
@@ -2555,6 +2611,16 @@ fn diff_message(message: &str, muted: Hsla) -> AnyElement {
 mod tests {
     use super::*;
     use cate_protocol::repository_rpc::DiffSide;
+
+    #[test]
+    fn each_received_apply_command_is_copied_once() {
+        let ready = |text: &str| ApplyCommandCopy::Ready(text.into());
+        let first = ready("git apply");
+        assert!(copied_command(&ApplyCommandCopy::Reading, &first).is_some());
+        assert!(copied_command(&first, &first.clone()).is_none());
+        assert!(copied_command(&first, &ready("git apply")).is_some());
+        assert!(copied_command(&first, &ApplyCommandCopy::Reading).is_none());
+    }
 
     #[test]
     fn pull_requests_tab_asks_for_the_checkout_inventory() {

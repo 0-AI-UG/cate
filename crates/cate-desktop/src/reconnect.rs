@@ -1636,6 +1636,15 @@ impl LocalReconnectSession {
             .await
     }
 
+    pub async fn repository_apply_command(
+        &mut self,
+        request: &cate_protocol::repository_rpc::ApplyCommandRequest,
+    ) -> Result<String, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::ApplyCommand>(request)
+            .await
+    }
+
     pub async fn repository_combined_diff(
         &mut self,
         request: &cate_protocol::repository_rpc::CombinedDiffRequest,

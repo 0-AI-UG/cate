@@ -2076,6 +2076,7 @@ impl LocalDocumentSession {
                     | cate_protocol::repository_rpc::WORKTREE_WATCH
                     | cate_protocol::repository_rpc::WORKTREE_STATUS
                     | cate_protocol::repository_rpc::WORKTREE_DIFF
+                    | cate_protocol::repository_rpc::APPLY_COMMAND
                     | cate_protocol::repository_rpc::WORKTREES
                     | cate_protocol::repository_rpc::STATUS
                     | cate_protocol::repository_rpc::HISTORY
