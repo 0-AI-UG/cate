@@ -840,10 +840,8 @@ impl Inner {
         if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
             return Err(denied());
         }
-        if automatic {
-            if !self.settings.cli_policy().skills {
-                return Err(denied());
-            }
+        if automatic && !self.settings.cli_policy().skills {
+            return Err(denied());
         }
         self.verify_process_root(state).map_err(|_| denied())?;
         let root = self._endpoint.paths().workspace();

@@ -29,6 +29,9 @@ struct Scan {
     directories: BTreeMap<u32, PathBuf>,
 }
 
+/// Reads the ports and the working directory of each root process.
+type ScanRoots = fn(&BTreeSet<u32>) -> (Scanned, BTreeMap<u32, PathBuf>);
+
 impl ListeningPorts {
     /// The ports the last scan found under `root`, starting a scan of
     /// `roots` when the last one is due.
@@ -42,11 +45,7 @@ impl ListeningPorts {
         });
     }
 
-    fn refresh_with(
-        &self,
-        roots: &BTreeSet<u32>,
-        scan: fn(&BTreeSet<u32>) -> (Scanned, BTreeMap<u32, PathBuf>),
-    ) {
+    fn refresh_with(&self, roots: &BTreeSet<u32>, scan: ScanRoots) {
         let mut state = self.scan.lock().unwrap_or_else(|p| p.into_inner());
         state.by_root.retain(|root, _| roots.contains(root));
         state.directories.retain(|root, _| roots.contains(root));
