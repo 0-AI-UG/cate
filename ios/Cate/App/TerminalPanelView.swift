@@ -19,12 +19,15 @@ struct TerminalPanelView: View {
         TerminalScreen(workspaceId: workspaceId, panelId: panel.id, controller: controller)
             .overlay(alignment: .top) {
                 if let message = controller.message {
-                    Text(message)
-                        .font(.callout)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(.top, 8)
+                    HStack(spacing: 8) {
+                        if controller.starting { ProgressView() }
+                        Text(message)
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8)
                 }
             }
             .panelTitle(panel.title)
@@ -51,6 +54,8 @@ struct TerminalPanelView: View {
 final class TerminalController {
     /// The PTY's state when it is not running.
     fileprivate(set) var message: String?
+    /// The PTY is still starting.
+    fileprivate(set) var starting = false
     /// The keyboard is up.
     fileprivate(set) var typing = false
     @ObservationIgnored fileprivate weak var viewport: TerminalViewport?
@@ -142,8 +147,9 @@ private struct TerminalScreen: UIViewRepresentable {
                     followCursor = false
                     viewport.scrollToCursor()
                 }
-            case .state(_, let text):
+            case .state(let status, let text):
                 controller?.message = text
+                controller?.starting = status == "starting"
             }
         }
 

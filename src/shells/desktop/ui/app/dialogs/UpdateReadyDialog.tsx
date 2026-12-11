@@ -89,7 +89,7 @@ function UpdateReadyDialogWith({ port }: { port: DesktopPort }): JSX.Element | n
       >
         <ListRow
           icon={restarting ? <Spinner size={14} /> : undefined}
-          label={restarting ? 'Restarting…' : 'Restart now'}
+          label={restarting ? 'Restarting' : 'Restart now'}
           detail={restarting ? undefined : 'workspaces keep running'}
           {...nav.rowProps(0)}
           active={nav.active === 0}

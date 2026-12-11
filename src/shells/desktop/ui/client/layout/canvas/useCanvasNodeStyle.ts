@@ -4,14 +4,13 @@
 import type React from 'react'
 import { useMemo } from 'react'
 import { NODE_CORNER_RADIUS } from './constants'
-import { EMPHASIS_Z, emphasisShadow, frameShadow, type NodeEmphasis } from './emphasis'
+import { EMPHASIS_Z, FRAME_SHADOW, emphasisShadow, type NodeEmphasis } from './emphasis'
 import type { ViewNode } from './store'
 
 interface StyleArgs {
   node: ViewNode | undefined
   /** The one outline the node shows (emphasis.ts), or none. */
   emphasis: NodeEmphasis | null
-  isHovered: boolean
   isWholeNodeDragSource: boolean
   /** The active tab's worktree colour; null when untagged or with one worktree. */
   worktreeColor?: string | null
@@ -20,7 +19,7 @@ interface StyleArgs {
 }
 
 export function useCanvasNodeStyle(args: StyleArgs) {
-  const { node, emphasis, isHovered, isWholeNodeDragSource, worktreeColor, worktreeDim } = args
+  const { node, emphasis, isWholeNodeDragSource, worktreeColor, worktreeDim } = args
 
   const containerStyle = useMemo<React.CSSProperties>(() => {
     if (!node) return { display: 'none' }
@@ -39,13 +38,12 @@ export function useCanvasNodeStyle(args: StyleArgs) {
       ['--node-tab-radius' as string]: `calc(${NODE_CORNER_RADIUS}px - var(--hairline) - 2px)`,
       overflow: 'hidden',
       border: 'var(--hairline) solid var(--border-subtle)',
-      boxShadow: frameShadow(isHovered),
+      boxShadow: FRAME_SHADOW,
       backgroundColor: 'var(--node-bg-active)',
       ['--node-chrome-bg' as string]: 'var(--surface-1)',
       ['--node-chrome-active-bg' as string]: 'var(--surface-3)',
       ['--node-chrome-accent' as string]: 'var(--focus-blue)',
-      transition: 'border-color 150ms ease, box-shadow 200ms ease, transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 150ms ease-out, filter 200ms ease',
-      filter: worktreeDim ? 'saturate(0.4)' : undefined,
+      transition: 'border-color 150ms ease, transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 150ms ease-out',
       transform: entering ? 'scale(0.85)' : exiting ? 'scale(0.9)' : 'scale(1)',
       opacity: worktreeDim ? baseOpacity * 0.5 : baseOpacity,
       // A webview guest can stay painted through an opacity:0 ancestor;
@@ -54,7 +52,7 @@ export function useCanvasNodeStyle(args: StyleArgs) {
       pointerEvents: exiting || isWholeNodeDragSource ? 'none' : undefined,
       userSelect: 'none',
     }
-  }, [node, isHovered, isWholeNodeDragSource, worktreeDim])
+  }, [node, isWholeNodeDragSource, worktreeDim])
 
   const emphasisStyle = useMemo<React.CSSProperties | null>(() => {
     if (!node) return null

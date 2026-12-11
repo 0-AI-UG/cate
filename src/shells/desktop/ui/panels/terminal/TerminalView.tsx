@@ -393,7 +393,7 @@ export default function TerminalView({
           {snapshot?.status === 'starting' && (
             <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
               <Spinner size={14} />
-              <span>Starting terminal…</span>
+              <span>Starting terminal</span>
             </div>
           )}
           {failed && (

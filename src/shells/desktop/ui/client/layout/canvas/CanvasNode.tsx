@@ -107,7 +107,6 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   const store = useCanvasViewStore()
   const topOverlayTarget = useCanvasTopOverlayTarget()
   const nodeRef = useRef<HTMLDivElement>(null)
-  const [isHovered, setIsHovered] = useState(false)
   const node = useCanvasView((s) => s.nodes[nodeId], sameNodeView)
   const isSelected = useCanvasView((s) => isNodeSelected(s, nodeId))
   const isDragging = useIsDragging()
@@ -313,7 +312,6 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
   const { containerStyle, emphasisStyle } = useCanvasNodeStyle({
     node,
     emphasis,
-    isHovered,
     isWholeNodeDragSource,
     worktreeColor: worktreeTint,
     worktreeDim,
@@ -351,8 +349,6 @@ function CanvasNode({ workspaceId, canvasId, nodeId, isFocused }: CanvasNodeProp
         onClick={handleClick}
         // A right press inside a panel must not start a canvas pan.
         onMouseDown={(e) => { if (e.button === 2) e.stopPropagation() }}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
       >
         {/* A split node has no single tab bar to grab, so it gets a strip. */}
         {!rootIsStack && (

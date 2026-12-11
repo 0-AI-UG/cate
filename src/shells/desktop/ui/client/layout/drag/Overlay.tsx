@@ -140,7 +140,6 @@ function GhostWindow({
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        backdropFilter: 'blur(2px)',
       }}
     >
       <div

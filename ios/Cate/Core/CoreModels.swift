@@ -220,7 +220,7 @@ struct RememberedWorkspace: Codable, Equatable {
     var state: WorkspaceState {
         WorkspaceState(
             id: id, name: name, runtimeId: runtimeId, machineName: "",
-            connection: Connection(kind: .connecting, title: "", text: "Connecting…", actions: [], updating: false, usable: false),
+            connection: Connection(kind: .connecting, title: "", text: "Connecting", actions: [], updating: false, usable: false),
             panels: nil, worktrees: [], relations: [], relationsEnabled: false, agents: [],
             power: nil, whenClosed: nil, push: nil, others: []
         )

@@ -154,7 +154,7 @@ describe('AI & Agents settings', () => {
     await expand(id)
     await act(async () => { button(row(id), 'Switch account').click() })
     expect(setupBegin).toHaveBeenCalledWith({ agentId: id, action: 'login' })
-    expect(row(id).textContent).toContain('Signing in…')
+    expect(row(id).textContent).toContain('Signing in')
     expect(row(id).querySelector('input[type="password"]')).toBeNull()
     await act(async () => { button(row(id), 'Cancel').click() })
     expect(setupCancel).toHaveBeenCalledWith({ operationId: 'login-1' })
@@ -169,7 +169,7 @@ describe('AI & Agents settings', () => {
     state.operations = [{ id: 'existing-login', agentId: 'codex', action: 'login', status: 'running', message: 'Complete the existing sign-in terminal.', startedAt: new Date().toISOString() }]
     setupInspect.mockResolvedValue(state)
     await render()
-    expect(row('codex').textContent).toContain('Signing in…')
+    expect(row('codex').textContent).toContain('Signing in')
     await act(async () => { button(row('codex'), 'Cancel').click() })
     expect(setupCancel).toHaveBeenCalledWith({ operationId: 'existing-login' })
     expect(setupBegin).not.toHaveBeenCalled()

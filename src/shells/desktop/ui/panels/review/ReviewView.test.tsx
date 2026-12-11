@@ -94,7 +94,7 @@ it('opens in recorded agent changes without Git comparison or filter dropdowns',
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'diff' }))
 })
 
-it('shows initial loading without an empty state, and no animation for each pending file', async () => {
+it('shows initial loading without an empty state, and a spinner for a pending file', async () => {
   installMockClientUi()
   render(agentSnapshot({ recorded: { loading: true, error: null, files: [], panels: [] } }))
   expect(host.textContent).toContain('Loading recorded changes')
@@ -104,7 +104,7 @@ it('shows initial loading without an empty state, and no animation for each pend
   await flush()
   await act(async () => button('Expand src/a.ts').click())
   expect(host.textContent).toContain('Loading recorded diff')
-  expect(host.querySelector('[data-review-file] .animate-spin')).toBeNull()
+  expect(host.querySelector('[data-review-file] .animate-spin')).not.toBeNull()
 })
 
 it('shows diff loading only after a file is clicked', async () => {

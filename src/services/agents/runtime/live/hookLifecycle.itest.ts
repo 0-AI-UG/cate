@@ -205,7 +205,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           await runLiveTui(AGENT_DEFS[agentId].command, launch.args, {
             cwd, env: terminalEnv, renderScreen: true, timeout: 60_000,
             respond: (screen) => {
-              if (scenario === 'automatic-denial' && !billingNoticeAcknowledged && screen.includes('Enter to continue') && screen.includes('classifier requests')) {
+              if (scenario === 'automatic-denial' && !billingNoticeAcknowledged && /enter to continue/i.test(screen) && screen.includes('classifier requests')) {
                 if (!billingNoticeAt) billingNoticeAt = Date.now()
                 if (Date.now() - billingNoticeAt > 1500) { billingNoticeAcknowledged = true; return '\r' }
               }

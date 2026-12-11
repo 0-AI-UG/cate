@@ -549,8 +549,12 @@ private struct PlacingBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: PanelIcon.symbol(choice.icon)).foregroundStyle(.tint)
-            Text(ready ? "Tap a spot for the new \(choice.label)" : "Finding spots…")
+            if ready {
+                Image(systemName: PanelIcon.symbol(choice.icon)).foregroundStyle(.tint)
+            } else {
+                ProgressView()
+            }
+            Text(ready ? "Tap a spot for the new \(choice.label)" : "Finding spots")
                 .font(.subheadline.weight(.medium))
                 .lineLimit(1)
             Button("Cancel", role: .cancel, action: cancel)
