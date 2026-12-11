@@ -258,6 +258,7 @@ enum {
     PageReload = 22,
     PageHistory = 27,
     PageTraverse = 28,
+    PageForceReload = 30,
     PageSlotBytes = 8,
     PdfRenderer = 9,
     PageSlotsRenderer = 10,
@@ -394,6 +395,39 @@ static IOSurfaceRef pull_routed_frame(int input, int output, mach_port_t endpoin
     require(!CHECK_HISTORY || status == DocumentLoaded || status == DocumentTitle,
             "routed frame includes a successful main document");
     return read_routed_frame(output, endpoint, producer, sequence, status, title);
+}
+
+static void check_force_reload(int input, int output, mach_port_t endpoint, pid_t producer) {
+    require(renderer_has_reload(renderer_status(input, output)), "renderer supports Force Reload");
+    const uint64_t slot = open_page_slot(input, output);
+    page_slot_request(input, output, SelectPageSlot, slot, 0);
+    IOSurfaceRef first = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                          1, 1, NULL);
+    servo_witness(first, false);
+    release_frame(input, output, 1, 0);
+    CFRelease(first);
+
+    const uint8_t reload[] = {PageReload, 0, 0, 0, 0, 0, 0, 0, 1};
+    probe_request(input, output, reload, sizeof(reload), 0);
+    IOSurfaceRef cached = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                           1, 2, NULL);
+    servo_witness(cached, false);
+    release_frame(input, output, 2, 0);
+    CFRelease(cached);
+
+    const uint8_t force[] = {PageForceReload, 0, 0, 0, 0, 0, 0, 0, 1};
+    probe_request(input, output, force, sizeof(force), 0);
+    IOSurfaceRef refreshed = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
+                                              1, 3, NULL);
+    uint8_t left[4], right[4];
+    servo_samples(refreshed, left, right);
+    const uint8_t green[] = {109, 191, 85, 255};
+    const uint8_t purple[] = {175, 69, 162, 255};
+    require(memcmp(left, green, sizeof(left)) == 0 && memcmp(right, purple, sizeof(right)) == 0,
+            "Force Reload shows fresh origin pixels at the same admitted navigation");
+    release_frame(input, output, 3, 0);
+    CFRelease(refreshed);
+    puts("Ordinary Reload used the cached page and Force Reload painted the fresh one.");
 }
 
 static void check_routed_pages(int input, int output, mach_port_t endpoint, pid_t producer) {
@@ -1451,6 +1485,8 @@ static bool run_case(bool candidate, enum LaunchCase test) {
                 check_pdf_frames(input, output, endpoint, producer_pid);
             } else if (test != OrdinaryLaunch) {
                 check_website_storage(input, output, endpoint, producer_pid, test);
+            } else if (CHECK_FORCE_RELOAD) {
+                check_force_reload(input, output, endpoint, producer_pid);
             } else if (CHECK_WORKFLOW_ISOLATION) {
                 check_workflow_isolation(input, output, endpoint, producer_pid);
             } else if (CHECK_MEMORY_RETENTION) {

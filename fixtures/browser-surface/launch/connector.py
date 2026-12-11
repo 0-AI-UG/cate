@@ -250,10 +250,11 @@ class Handler(socketserver.StreamRequestHandler):
                     fixture.storage_response_header(route, headers) if fixture.storage
                     else fixture.response_cookies.get(route, b"")
                 )
+                cache_policy = b"max-age=3600" if fixture.force_reload else b"no-store"
                 self.wfile.write(
                     b"HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
-                    b"Cache-Control: no-store\r\nConnection: close\r\n%s\r\n%s"
-                    % (fixture.request_contract(route)[1], media, len(body), cookie_header, body)
+                    b"Cache-Control: %s\r\nConnection: close\r\n%s\r\n%s"
+                    % (fixture.request_contract(route)[1], media, len(body), cache_policy, cookie_header, body)
                 )
             with fixture.lock:
                 fixture.requests[route] += 1
@@ -316,7 +317,7 @@ class Server(socketserver.ThreadingTCPServer):
 
 class Connector:
     def __init__(self, server, origin_port, websocket, paint_gate, scroll, click, navigation,
-                 keyboard=False, storage=False):
+                 keyboard=False, storage=False, force_reload=False):
         self.server = server
         self.origin_port = origin_port
         self.authority = HOST + b":" + str(origin_port).encode()
@@ -329,7 +330,11 @@ class Connector:
         self.navigation = navigation
         self.keyboard = keyboard
         self.storage = storage
-        if storage:
+        self.force_reload = force_reload
+        if force_reload:
+            self.first_page = PAGES[0]
+            self.routes = {route: ROUTES[route] for route in (b"/first", b"/first.css")}
+        elif storage:
             self.first_page = STORAGE_PAGES[0]
             self.routes = STORAGE_ROUTES
         elif keyboard:
@@ -386,7 +391,7 @@ class Connector:
 
     def page_response(self, route):
         media, body = self.routes[route]
-        if self.routes is ROUTES and route == b"/first":
+        if (self.routes is ROUTES or self.force_reload) and route == b"/first":
             with self.lock:
                 reload = self.parsed[route] == 2
             if reload:
@@ -455,7 +460,7 @@ class Connector:
         expected = Counter(self.routes.keys())
         if self.websocket_ready is not None:
             expected[WEBSOCKET] = 1
-        if reloaded:
+        if reloaded or self.force_reload:
             expected[b"/first"] = 2
         with self.lock:
             # The preload scanner can attempt a stylesheet before the script
@@ -486,6 +491,8 @@ class Connector:
                 print("Private connector preserved the original HTTP authority through the history traversal.")
         elif self.keyboard:
             print("Private connector served the keyboard form at its original HTTP authority without navigating on submit.")
+        elif self.force_reload:
+            print("The private origin served the cacheable page exactly once before and once after Force Reload.")
         elif self.storage:
             print("Private origin received the HttpOnly cookie from the second live page and the relaunched child only.")
         else:
@@ -496,7 +503,7 @@ class Connector:
 
 @contextmanager
 def connector(websocket=False, changed_paint=False, scroll=False, click=False, navigation=False,
-              keyboard=False, storage=False):
+              keyboard=False, storage=False, force_reload=False):
     # Reserve the logical port without listening. The advertised origin cannot
     # supply a direct response even when a platform resolver maps .localhost.
     with ExitStack() as cleanup, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as logical:
@@ -508,7 +515,7 @@ def connector(websocket=False, changed_paint=False, scroll=False, click=False, n
         with Server(("127.0.0.1", 0), Handler) as server:
             fixture = Connector(
                 server, logical.getsockname()[1], websocket, paint_gate, scroll, click, navigation,
-                keyboard=keyboard, storage=storage,
+                keyboard=keyboard, storage=storage, force_reload=force_reload,
             )
             server.fixture = fixture
             listener = threading.Thread(target=server.serve_forever, daemon=True)

@@ -67,3 +67,18 @@ fn live_browser_slots_reselect_the_original_page_and_reload_its_navigation() {
     }
     println!("{stdout}");
 }
+
+#[test]
+fn force_reload_bypasses_the_live_pages_http_cache() {
+    let stdout = run_native_pages("--routed-force-reload");
+    assert!(
+        stdout.contains(
+            "Ordinary Reload used the cached page and Force Reload painted the fresh one."
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("The private origin served the cacheable page exactly once before and once after Force Reload."),
+        "{stdout}"
+    );
+}

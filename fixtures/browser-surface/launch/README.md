@@ -146,6 +146,10 @@ separate profile sends no session cookie and sees none of those three values. Th
 session cookie remains invisible to page script. The connector requires one
 request per page, and the Metal witness checks the pixels for each result.
 
+Use `--routed-frames --routed-force-reload` to compare Reload with Force Reload
+against a fresh HTTP cache entry. Ordinary Reload reuses the first response.
+Force Reload requests the same address and paints the changed response.
+
 Use `--host <candidate> --pdf-stage <stage> --pdf-scan <scan.pdf>` to check
 PDF capture, rendering and retirement through the private XPC broker. Use
 the pinned asset stage and the four-color `scanned_pdf()` fixture from
