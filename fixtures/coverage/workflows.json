@@ -6203,8 +6203,21 @@
       "id": "e2e/terminal-stable-grid.spec.ts",
       "source_sha256": "f5a016fb714aadc6491e935cbded0337bd180a5e2a4122717d70fad61d518ac9",
       "status": "pending",
-      "scenarios": [],
-      "targets": [],
+      "owner": "cate-desktop and cate-engine",
+      "suite": "native desktop",
+      "scenarios": [
+        {
+          "source": {
+            "line": 19,
+            "column": 1
+          },
+          "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test/phase2_panel_host.rs",
+          "test": "filling_and_clearing_scrollback_never_resizes_the_live_pty"
+        }
+      ],
+      "targets": [
+        "macOS"
+      ],
       "source_ref": "8783aa11ecf89f16b32ff75cd8b7a7cc2a4c3944",
       "source_scenarios": [
         {
