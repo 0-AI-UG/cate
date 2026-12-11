@@ -487,6 +487,14 @@ pub(super) enum Request {
         setup: Option<cate_protocol::terminal_rpc::AgentSetupAction>,
         operation: Box<cate_model::Operation>,
     },
+    /// A new terminal whose agent reviews the recorded edits of `source`.
+    ReviewWithAgent {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        provider: cate_model::AgentProvider,
+        source: Option<cate_protocol::terminal_rpc::SessionId>,
+        operation: Box<cate_model::Operation>,
+    },
     /// Settings › Providers opened or closed: keep agent setup current.
     WatchAgentSetup {
         folder: DesktopWorkspace,
@@ -2726,6 +2734,22 @@ impl Owner {
                         notice = agent_spawn
                             .pick(client, epoch, provider, setup, *operation)
                             .err();
+                    }
+                }
+                Some(Request::ReviewWithAgent {
+                    folder: requested,
+                    epoch,
+                    provider,
+                    source,
+                    operation,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut() {
+                        notice = match client.agent_review_prompt(source).await {
+                            Ok(prompt) => agent_spawn
+                                .pick_review(client, epoch, provider, prompt, *operation)
+                                .err(),
+                            Err(refused) => Some(refused),
+                        };
                     }
                 }
                 Some(Request::WatchAgentSetup {

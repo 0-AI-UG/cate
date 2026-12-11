@@ -4279,6 +4279,10 @@ GitHub credentials:
   records under 1 MiB, lists up to eight summaries per page and returns one
   captured file on demand, marking tool-reported fragments and files whose
   evidence is insufficient for a diff.
+- `agent.reviewPrompt` renders every retained edit of one terminal session, or of
+  all, as the prompt of "Review with…". The runtime builds it because a client
+  holds only one history page. Scopes over 120,000 patch characters, or over the
+  127 KiB a launch prompt takes, are refused whole.
 - `agent.pollEditHistory` binds a page to an epoch and durable edit revision,
   wakes after persistence and rechecks trust before publishing. History and diff
   fetches run concurrently; a new page keeps the source filter and expanded

@@ -211,7 +211,8 @@ fn file_patch(
     Ok(out)
 }
 
-fn write_hunks(out: &mut String, old: &str, new: &str, hunks: &[DiffHunk]) {
+/// `hunks` in unified form with three context lines.
+pub(crate) fn write_hunks(out: &mut String, old: &str, new: &str, hunks: &[DiffHunk]) {
     let old: Vec<_> = old.split_inclusive('\n').collect();
     let new: Vec<_> = new.split_inclusive('\n').collect();
     let mut rest = hunks;

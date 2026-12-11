@@ -121,6 +121,8 @@ struct Opening {
     panel: PanelId,
     provider: AgentProvider,
     setup: Option<AgentSetupAction>,
+    /// What the agent starts with, such as a review of recorded edits.
+    prompt: Option<String>,
     launched: bool,
 }
 
@@ -291,8 +293,33 @@ impl AgentSpawn {
             panel,
             provider,
             setup,
+            prompt: None,
             launched: false,
         });
+        Ok(())
+    }
+
+    /// Queue a new terminal whose agent starts with a review of recorded
+    /// edits (legacy "Review with…").
+    pub fn pick_review(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        epoch: EpochId,
+        provider: AgentProvider,
+        prompt: String,
+        mut operation: Operation,
+    ) -> Result<(), String> {
+        if let Operation::CreatePanel { panel, .. } = &mut operation {
+            panel.title = "Review changes".into();
+            panel.fields.insert(
+                cate_model::TERMINAL_TITLE_OVERRIDE.into(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        self.pick(client, epoch, provider, None, operation)?;
+        if let Some(opening) = &mut self.opening {
+            opening.prompt = Some(prompt);
+        }
         Ok(())
     }
 
@@ -462,6 +489,7 @@ impl AgentSpawn {
                 terminals.agent_launch_request(&opening.panel, opening.provider)
         {
             request.setup = opening.setup;
+            request.prompt = opening.prompt.clone();
             opening.launched = client.request_agent_launch(request);
         }
         notice
@@ -904,6 +932,7 @@ mod tests {
                 panel: PanelId::new("fixture-terminal").unwrap(),
                 provider: AgentProvider::Codex,
                 setup: None,
+                prompt: None,
                 launched: false,
             }),
             ..AgentSpawn::default()

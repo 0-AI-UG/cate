@@ -32,6 +32,13 @@ impl WorkspaceCanvas {
                 screen,
                 &review::ReviewView {
                     display: self.review_display,
+                    agents: self
+                        .agents
+                        .agents
+                        .as_deref()
+                        .filter(|_| {
+                            self.editable_epoch().is_some() && self.agents.starting.is_none()
+                        }),
                     search: self.review_search.get(panel).map(|search| &search.input),
                     terminals: &self
                         .document

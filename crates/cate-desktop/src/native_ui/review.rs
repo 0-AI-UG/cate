@@ -7,7 +7,7 @@ use super::{
 };
 use crate::native_ui::design::ui_px;
 use cate_client::{ReviewDiffLine, ReviewDiffRow, ReviewDiffRows};
-use cate_model::PanelId;
+use cate_model::{AgentProvider, PanelId};
 use cate_protocol::{
     agent_rpc::{EditDiffRequest, EditFile, RecordedEdit},
     repository_rpc::ChangeKind,
@@ -29,6 +29,8 @@ use std::{collections::BTreeSet, ops::Range, sync::Arc};
 /// What the canvas keeps for a Review panel beside its session's screen.
 pub(super) struct ReviewView<'a> {
     pub display: ReviewDisplay,
+    /// The agents a review can start with now.
+    pub agents: Option<&'a [AgentProvider]>,
     /// The open "Search files and terminals" field.
     pub search: Option<&'a Entity<InputState>>,
     /// Terminal panels a group's "Go to" button can show.
@@ -182,6 +184,7 @@ pub(super) fn render(
                     }),
             )
         })
+        .child(review_with_menu(panel, screen, view.agents, cx))
         .child(options_menu(panel, display, !screen.open.is_empty(), cx));
     let empty = (page.is_some() && screen.error.is_none() && shown.is_empty()).then(|| {
         let (title, detail) = if query.is_some() {
@@ -856,6 +859,44 @@ fn render_diff(
                     to: next,
                 }),
             ))
+        })
+        .into_any_element()
+}
+
+/// Legacy "Review with…": the picked agent reviews the shown scope in a new
+/// terminal.
+fn review_with_menu(
+    panel: &PanelId,
+    screen: &ReviewScreen,
+    agents: Option<&[AgentProvider]>,
+    cx: &Context<WorkspaceCanvas>,
+) -> AnyElement {
+    let canvas = cx.entity().downgrade();
+    let recorded = screen
+        .page
+        .as_ref()
+        .is_some_and(|page| !page.records.is_empty());
+    let (panel, source) = (panel.clone(), screen.source.clone());
+    let choices = agents.map(<[_]>::to_vec).unwrap_or_default();
+    design::icon_button("review-with", Glyph::Terminal, "Review with…")
+        .disabled(agents.is_none() || !recorded || screen.error.is_some())
+        .dropdown_menu(move |mut menu, _, _| {
+            if choices.is_empty() {
+                return menu
+                    .item(PopupMenuItem::new("No agent CLI is installed here").disabled(true));
+            }
+            for &provider in &choices {
+                let (canvas, panel, source) = (canvas.clone(), panel.clone(), source.clone());
+                let name = provider.definition().display_name;
+                menu = menu.item(PopupMenuItem::new(format!("Review with {name}")).on_click(
+                    move |_, window, cx| {
+                        let _ = canvas.update(cx, |view, cx| {
+                            view.review_with_agent(&panel, provider, source.clone(), window, cx);
+                        });
+                    },
+                ));
+            }
+            menu
         })
         .into_any_element()
 }

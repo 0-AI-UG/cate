@@ -83,7 +83,7 @@ impl TrustedProcessSpec {
                         .map(|(name, value)| name.as_bytes().len() + value.as_bytes().len()),
                 )
                 .try_fold(0usize, |sum, len| sum.checked_add(len))
-                .is_some_and(|sum| sum <= 64 * 1024)
+                .is_some_and(|sum| sum <= cate_protocol::terminal_rpc::MAX_LAUNCH_BYTES)
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

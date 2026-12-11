@@ -1636,6 +1636,25 @@ impl LocalReconnectSession {
             .await
     }
 
+    /// The prompt for reviewing the recorded edits of one terminal session,
+    /// or of all; otherwise why there is none.
+    pub async fn agent_review_prompt(
+        &mut self,
+        source: Option<cate_protocol::terminal_rpc::SessionId>,
+    ) -> Result<String, String> {
+        self.session
+            .runtime_request::<cate_protocol::agent_rpc::ReviewPrompt>(
+                &cate_protocol::agent_rpc::ReviewPromptRequest { source },
+            )
+            .await
+            .map_err(|error| match error {
+                DocumentTransportError::Controller(DocumentConnectionIssue::Remote(refused)) => {
+                    refused.message
+                }
+                _ => "Could not start agent review".into(),
+            })
+    }
+
     pub async fn repository_apply_command(
         &mut self,
         request: &cate_protocol::repository_rpc::ApplyCommandRequest,

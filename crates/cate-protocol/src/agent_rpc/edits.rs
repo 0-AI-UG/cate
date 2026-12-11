@@ -112,6 +112,16 @@ pub enum EditCoverage {
     Unavailable,
 }
 
+/// The prompt that asks an agent to review every retained edit of a scope.
+/// It fits an agent launch; a larger scope is refused, never shortened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewPromptRequest {
+    /// One exact terminal session, including a closed one; absent for all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SessionId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditDiffRequest {

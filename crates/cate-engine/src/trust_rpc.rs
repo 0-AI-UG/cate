@@ -111,6 +111,9 @@ impl TrustService {
             Ok(agent::Call::ReadEditDiff(request)) => {
                 prompt_reply::<agent::ReadEditDiff>(self.handle.agent_edit_diff(request).await)
             }
+            Ok(agent::Call::ReviewPrompt(request)) => {
+                prompt_reply::<agent::ReviewPrompt>(self.handle.agent_review_prompt(request).await)
+            }
             Ok(agent::Call::PollConversation(request)) => {
                 let Some(update) = self.conversations.poll(&self.handle, request).await else {
                     return failure(TrustError::Conflict);

@@ -231,7 +231,9 @@ impl TerminalAck {
 }
 
 pub const MAX_SESSIONS: usize = 64;
-pub const MAX_LAUNCH_BYTES: usize = 64 * 1024;
+pub const MAX_LAUNCH_BYTES: usize = 192 * 1024;
+/// Linux refuses any single process argument of 128 KiB.
+pub const MAX_PROMPT_BYTES: usize = 127 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionId {
@@ -522,7 +524,7 @@ impl AgentLaunchRequest {
         self.terminal.valid()
             && (self.setup.is_none() || self.prompt.is_none())
             && self.prompt.as_ref().is_none_or(|prompt| {
-                prompt.len() <= MAX_LAUNCH_BYTES
+                prompt.len() <= MAX_PROMPT_BYTES
                     && !prompt.trim().is_empty()
                     && !prompt.contains('\0')
             })

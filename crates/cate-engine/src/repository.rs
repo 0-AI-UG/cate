@@ -17,7 +17,7 @@ use std::{
 const MAX_GIT_LINK_BYTES: usize = 4096;
 const DOT_GIT: &str = ".git";
 pub(crate) mod agent_attribution;
-mod apply_command;
+pub(crate) mod apply_command;
 mod branch_mutation;
 mod branches;
 mod combined;

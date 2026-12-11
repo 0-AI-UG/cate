@@ -6,7 +6,8 @@ use cate_protocol::{
     DocumentSnapshot, RpcError, RpcErrorCode as Code,
     agent_rpc::{
         EditCoverage, EditDiff, EditDiffRequest, EditHistoryCursor, EditHistoryPage,
-        EditHistoryPoll, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, RecordedEdit, SourceLines,
+        EditHistoryPoll, EditHistoryRequest, MAX_EDIT_HISTORY_PAGE, RecordedEdit,
+        ReviewPromptRequest, SourceLines,
     },
     file_rpc::FilePath,
     repository_rpc::{ChangeKind, DiffSide},
@@ -23,6 +24,7 @@ use std::{
 use tokio::time::{Instant, timeout_at};
 
 mod capture;
+mod review_prompt;
 pub(super) use capture::reports_edit;
 
 const MAX_HISTORY_BYTES: usize = 1024 * 1024;
@@ -722,6 +724,21 @@ impl TrustHandle {
         }
     }
 
+    pub(crate) async fn agent_review_prompt(
+        &self,
+        request: ReviewPromptRequest,
+    ) -> Result<String, RpcError> {
+        if request
+            .source
+            .as_ref()
+            .is_some_and(|source| !source.valid())
+        {
+            return Err(error(Code::InvalidRequest, "invalid agent review scope"));
+        }
+        self.read_edits(move |history| history.review_prompt(request.source.as_ref()))
+            .await
+    }
+
     pub(crate) async fn agent_edit_diff(
         &self,
         request: EditDiffRequest,
@@ -742,7 +759,7 @@ mod tests {
         repository_rpc::{ChangedFile, DiffHunk, FileDiff},
     };
 
-    fn source(panel: &str) -> SessionId {
+    pub(super) fn source(panel: &str) -> SessionId {
         SessionId {
             epoch: EpochId::new("fixture-epoch").unwrap(),
             panel: cate_model::PanelId::new(panel).unwrap(),
@@ -750,7 +767,7 @@ mod tests {
         }
     }
 
-    fn edit(id: u64, source: SessionId, hunks: &[(u32, u32, u32, u32)]) -> Edit {
+    pub(super) fn edit(id: u64, source: SessionId, hunks: &[(u32, u32, u32, u32)]) -> Edit {
         let file = |hunks: Option<Vec<DiffHunk>>| EditDiff {
             file: EditFile {
                 changed: ChangedFile {

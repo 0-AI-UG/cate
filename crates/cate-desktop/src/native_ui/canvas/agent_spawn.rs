@@ -3,8 +3,8 @@
 
 use super::WorkspaceCanvas;
 use crate::native_ui::{agent_spawn::agent_logo, bind_button_action, worker::Request};
-use cate_model::{AgentProvider, TERMINAL_DEFINITION};
-use cate_protocol::terminal_rpc::AgentSetupAction;
+use cate_model::{AgentProvider, Operation, PanelId, TERMINAL_DEFINITION};
+use cate_protocol::terminal_rpc::{AgentSetupAction, SessionId};
 use gpui_kit::{
     AnyElement, Context, IntoElement, Role, Window,
     base::Disableable,
@@ -78,6 +78,46 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) -> bool {
         self.open_agent_terminal(provider, Some(action), window, cx)
+    }
+
+    /// A new terminal in the Review panel's worktree whose agent reviews the
+    /// recorded edits of `source`, or of every terminal.
+    pub(in crate::native_ui) fn review_with_agent(
+        &mut self,
+        review: &PanelId,
+        provider: AgentProvider,
+        source: Option<SessionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        let worktree = self
+            .document
+            .panels
+            .get(review)
+            .and_then(|record| record.worktree.clone());
+        self.layout_send_failed = !self.create_panel(
+            &TERMINAL_DEFINITION,
+            Default::default(),
+            move |view, mut operation| {
+                if let Operation::CreatePanel { panel, .. } = &mut operation {
+                    panel.worktree = worktree;
+                }
+                view.requests
+                    .try_send(Request::ReviewWithAgent {
+                        folder: view.folder.clone(),
+                        epoch,
+                        provider,
+                        source,
+                        operation: Box::new(operation),
+                    })
+                    .is_ok()
+            },
+            window,
+            cx,
+        );
     }
 
     fn open_agent_terminal(

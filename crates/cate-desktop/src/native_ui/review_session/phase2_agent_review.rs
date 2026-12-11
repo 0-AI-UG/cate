@@ -105,6 +105,15 @@ async fn desktop_review_reads_cold_and_warm_recorded_history_without_git() {
         "waiting for fresh attribution displaced cached Review history"
     );
     assert!(!paths.workspace().join(".git").exists());
+    // "Review with…" covers every record, or exactly the chosen source.
+    let all = client.agent_review_prompt(None).await.unwrap();
+    let source = cold.records[0].source.clone();
+    let scoped = client.agent_review_prompt(Some(source)).await.unwrap();
+    for (index, record) in cold.records.iter().enumerate() {
+        let heading = format!("Record {} · codex: ", record.id);
+        assert!(all.contains(&heading), "{all}");
+        assert_eq!(scoped.contains(&heading), index == 0, "{scoped}");
+    }
     client.stop();
     stop_engine(runtime).await;
 }

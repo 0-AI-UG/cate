@@ -953,6 +953,70 @@ async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_cla
     .expect("shared native agent roster refresh deadline");
 }
 
+/// Legacy "starts a terminal review with the selected edits".
+#[tokio::test]
+async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let provider = AgentProvider::Codex;
+        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        assert_eq!(
+            workspace.client.agent_review_prompt(None).await,
+            Err("There are no recorded edits to review.".into())
+        );
+        let panel = PanelId::new("review-agent-terminal").unwrap();
+        let epoch = super::super::layout_session::editable_epoch(&workspace.client)
+            .unwrap()
+            .clone();
+        // Shell syntax stays literal, up to the longest prompt a launch takes.
+        let mut prompt = "Review $HOME `edits` ".to_owned();
+        prompt.push_str(&"x".repeat(cate_protocol::terminal_rpc::MAX_PROMPT_BYTES - prompt.len()));
+        workspace
+            .owner
+            .pick_review(
+                &mut workspace.client,
+                epoch,
+                provider,
+                prompt.clone(),
+                Operation::CreatePanel {
+                    id: panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "Terminal".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("setup-main").unwrap(),
+                    },
+                },
+            )
+            .unwrap();
+        workspace.wanted.push(panel.clone());
+        workspace.wait_until_running(&panel).await;
+        workspace.wait_for_launch(provider).await;
+        assert!(
+            workspace
+                .launches(provider)
+                .iter()
+                .any(|launch| launch.ends_with(&prompt)),
+            "the agent did not receive the whole prompt"
+        );
+        let document = &workspace
+            .client
+            .session()
+            .core()
+            .projection()
+            .unwrap()
+            .confirmed()
+            .document;
+        assert_eq!(document.panels[&panel].title, "Review changes");
+    })
+    .await
+    .expect("review agent launch deadline");
+}
+
 #[tokio::test]
 async fn native_agent_launch_reports_progress_and_refuses_a_second_start_until_reply() {
     tokio::time::timeout(Duration::from_secs(15), async {
