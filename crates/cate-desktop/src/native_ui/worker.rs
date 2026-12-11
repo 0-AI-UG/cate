@@ -293,6 +293,13 @@ pub(super) enum Request {
         reply: RelationReply,
     },
     RenameTerminalCaption {
+    /// Set how a terminal receives its relation context.
+    RelationContextMode {
+        folder: DesktopWorkspace,
+        epoch: cate_model::EpochId,
+        panel: cate_model::PanelId,
+        mode: cate_model::relations::RelationContextMode,
+    },
         folder: DesktopWorkspace,
         change: Box<TerminalCaptionChange>,
         reply: TerminalCaptionReply,
@@ -2763,6 +2770,16 @@ impl Owner {
                 }
                 Some(Request::SaveShortcuts(shortcuts)) => {
                     notice = self.save_shortcuts(workspaces, shortcuts).await;
+                }
+                Some(Request::RelationContextMode {
+                    folder: requested,
+                    epoch,
+                    panel,
+                    mode,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut() {
+                        super::relation_session::submit_context_mode(client, &epoch, panel, mode);
+                    }
                 }
                 Some(Request::SaveTerminalPreferences(terminal)) => {
                     notice = self.save_terminal_preferences(workspaces, terminal).await;

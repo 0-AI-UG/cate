@@ -254,7 +254,7 @@ impl WorkspaceCanvas {
         self.send_relation_change(id, None, Some(relation));
     }
 
-    fn remove_connection(&mut self, id: &RelationId) {
+    pub(super) fn remove_connection(&mut self, id: &RelationId) {
         if let Some(relation) = self.document.relations.get(id).cloned() {
             self.send_relation_change(id.clone(), Some(relation), None);
         }

@@ -1,8 +1,7 @@
 //! What an agent adds to its terminal: on the tab, the agent's logo in place
 //! of the type icon, a pulsing title while it works and the attention color
-//! while it waits for the user (legacy `useAgentPanelDecorations`); inside
-//! the terminal, the agent overlay with the lines it changed (legacy
-//! `AgentOverlay`).
+//! while it waits for the user (legacy `useAgentPanelDecorations`); under
+//! the terminal's output, the agent status line (legacy `AgentStatusLine`).
 
 use super::WorkspaceCanvas;
 use crate::native_ui::{
@@ -10,6 +9,7 @@ use crate::native_ui::{
     bind_button_action,
     design::{self, ActiveCateTheme, Glyph, ui_px},
     review_session::{ReviewAction, ReviewScreens},
+    worker::Request,
 };
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{AgentProvider, AgentStatus, PanelId, PanelKind, Placement};
@@ -17,7 +17,7 @@ use cate_protocol::terminal_rpc::SessionId;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, IntoElement, Role, Window,
     component::{
-        Selectable, Sizable,
+        Sizable,
         button::{Button, ButtonVariants},
     },
     div, img,
@@ -31,6 +31,17 @@ use std::{sync::Arc, time::Duration};
 const REVIEW_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The overlay card's alert when Review never lists the agent's session.
 const CHANGES_FAILED: &str = "Could not open agent changes";
+
+/// The status line's open popup.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum StatusPopup {
+    /// What the panel's relation graph would send as context.
+    Preview,
+    /// The relation context modes.
+    Modes,
+    /// A connected panel's menu: reveal, and disconnect a direct one.
+    Panel(PanelId),
+}
 
 /// The provider and status of the agent in a panel's current terminal. An
 /// entry for a replaced terminal or retired session is not this panel's agent.
@@ -91,163 +102,453 @@ fn pending_review(
 }
 
 impl WorkspaceCanvas {
-    /// The agent overlay over a terminal's output (legacy `AgentOverlay`): a
-    /// pill with the lines the panel's agent changed, which opens a card
-    /// whose Review changes row opens Review on this agent's edits.
-    pub(super) fn agent_overlay(
+    /// The terminal's agent status line under its output (legacy
+    /// `AgentStatusLine`), shown while the panel has something to show: how
+    /// connected context goes (a click previews it, a right click opens the
+    /// modes), each panel of its relation graph (a click pastes its
+    /// reference, a right click reveals or disconnects it), a hooks warning
+    /// (opens agent settings) and the lines its agent changed (opens Review).
+    pub(super) fn agent_status_line(
         &self,
         panel: &PanelId,
+        surface: Option<(&PanelId, &cate_protocol::terminal_screen::Cursor)>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let entry = self
-            .agent_activity
-            .as_deref()?
-            .activity
-            .entries
-            .iter()
-            .find(|entry| &entry.session.panel == panel)?;
-        let session = entry.session.clone();
-        let lines = self.agents.changed_lines(&session)?;
-        let (added, removed) = (lines.additions, lines.deletions);
-        let theme = cx.cate().app.clone();
-        let changed = move || {
-            div()
-                .flex()
-                .gap_1()
-                .text_size(ui_px(10.0))
-                .child(div().text_color(theme.git_added).child(format!("+{added}")))
-                .child(
-                    div()
-                        .text_color(theme.git_deleted)
-                        .child(format!("\u{2212}{removed}")),
-                )
+        use cate_model::relations::{
+            RelationContextMode, relation_graph, relation_graph_panels, relation_target_ids,
         };
-        let open = self.agent_overlay_open.as_ref() == Some(panel);
-        let pill = bind_button_action(
-            Button::new(format!("agent-overlay-{}", panel.as_str()))
-                .ghost()
-                .xsmall()
-                .selected(open)
-                .accessibility_label(format!("Agent overlay: {added} added, {removed} removed"))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(ui_px(6.0))
-                        .text_size(ui_px(10.5))
-                        .text_color(theme.text_secondary)
-                        .child(
-                            design::icon(Glyph::GitCompare)
-                                .size(ui_px(11.0))
-                                .text_color(theme.text_muted),
-                        )
-                        .child(changed()),
-                ),
-            cx,
+        let entry = self.agent_activity.as_deref().and_then(|activity| {
+            activity
+                .activity
+                .entries
+                .iter()
+                .find(|entry| &entry.session.panel == panel)
+        });
+        let lines = entry.and_then(|entry| {
+            let lines = self.agents.changed_lines(&entry.session)?;
+            Some((entry.session.clone(), lines.additions, lines.deletions))
+        });
+        let hooks = entry.and_then(|entry| {
+            let name = entry.provider.definition().display_name;
+            if self.agents.hook_mode(entry.provider) == Some(cate_model::AgentHookMode::Off) {
+                Some((
+                    "Cate integration off",
+                    format!(
+                        "{name} runs without Cate integration, so its status and connected panels do not reach Cate. Click to fix."
+                    ),
+                ))
+            } else if self
+                .agents
+                .hooks_need_approval
+                .iter()
+                .any(|target| target.session == entry.session)
             {
+                Some((
+                    "Cate integration needs approval",
+                    format!(
+                        "{name} has not approved Cate integration yet. Approve them in the agent, or click for settings."
+                    ),
+                ))
+            } else {
+                None
+            }
+        });
+        let connected = relation_graph_panels(&relation_graph(&self.document, panel, false));
+        if hooks.is_none() && lines.is_none() && connected.is_empty() {
+            return None;
+        }
+        let direct = relation_target_ids(&self.document, panel);
+        let mode = self
+            .document
+            .panels
+            .get(panel)
+            .map_or(RelationContextMode::Auto, RelationContextMode::of);
+        let theme = cx.cate().app.clone();
+        let popup = self
+            .agent_status_popup
+            .as_ref()
+            .filter(|(owner, _)| owner == panel)
+            .map(|(_, popup)| popup);
+        let id = panel.as_str().to_owned();
+        let mut line = div()
+            .id(format!("agent-status-line-{id}"))
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_0p5()
+            .h(ui_px(26.0))
+            .px(ui_px(4.0))
+            .overflow_hidden()
+            .border_t_1()
+            .border_color(theme.border_subtle)
+            .bg(theme.surface[1])
+            .text_size(ui_px(11.0))
+            .text_color(theme.text_secondary)
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            });
+        if !connected.is_empty() {
+            let open_popup = |popup: StatusPopup| {
                 let panel = panel.clone();
-                move |view, _, cx| {
-                    view.agent_overlay_open =
-                        (view.agent_overlay_open.as_ref() != Some(&panel)).then(|| panel.clone());
-                    view.agent_changes_failed = None;
-                    cx.stop_propagation();
+                move |view: &mut Self, cx: &mut Context<Self>| {
+                    view.agent_status_popup = Some((panel.clone(), popup.clone()));
                     cx.notify();
                 }
-            },
-        );
-        let card = open.then(|| {
-            let failed = self.agent_changes_failed.as_ref() == Some(panel);
-            div()
-                .id(format!("agent-overlay-card-{}", panel.as_str()))
-                .role(Role::Dialog)
-                .aria_label("Agent details")
-                .w(ui_px(280.0))
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .p(ui_px(5.0))
-                .rounded(ui_px(10.0))
-                .border_1()
-                .border_color(design::dialog_border())
-                .bg(theme.surface[2])
-                .text_size(ui_px(11.5))
-                .text_color(theme.text_secondary)
-                .child(bind_button_action(
-                    Button::new(format!("agent-overlay-changes-{}", panel.as_str()))
-                        .ghost()
-                        .small()
-                        .w_full()
-                        .accessibility_label("Open agent changes")
-                        .tooltip(format!(
-                            "{added} added, {removed} removed. Review changes from this panel"
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    design::icon(Glyph::GitCompare)
-                                        .size(ui_px(12.0))
-                                        .text_color(theme.text_muted),
-                                )
-                                .child(div().flex_1().child("Review changes"))
-                                .child(changed())
-                                .child(
-                                    design::icon(Glyph::ChevronRight)
-                                        .size(ui_px(12.0))
-                                        .text_color(theme.text_muted),
-                                ),
-                        ),
-                    cx,
-                    move |view, window, cx| {
-                        view.agent_changes_failed = None;
-                        view.open_agent_changes(session.clone(), window, cx);
-                        cx.stop_propagation();
-                    },
-                ))
-                .when(failed, |card| {
-                    card.child(
-                        div()
-                            .id(format!("agent-overlay-alert-{}", panel.as_str()))
-                            .role(Role::Alert)
-                            .px_2()
-                            .pb_1()
-                            .text_size(ui_px(11.0))
-                            .text_color(theme.git_deleted)
-                            .child(CHANGES_FAILED),
+            };
+            let label = if entry.is_some() {
+                format!("Connected context: {}", mode.label())
+            } else {
+                "Preview context".into()
+            };
+            let preview = open_popup(StatusPopup::Preview);
+            let modes = open_popup(StatusPopup::Modes);
+            line = line.child(
+                div()
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Right,
+                        cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            modes(view, cx);
+                        }),
                     )
-                })
-        });
+                    .child(bind_button_action(
+                        Button::new(format!("agent-status-context-{id}"))
+                            .ghost()
+                            .xsmall()
+                            .accessibility_label(label)
+                            .tooltip("Preview context. Right-click for modes")
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(ui_px(5.0))
+                                    .child(
+                                        design::icon(Glyph::FileText)
+                                            .size(ui_px(12.0))
+                                            .text_color(theme.text_muted),
+                                    )
+                                    .when(entry.is_some(), |row| {
+                                        row.child(
+                                            div().text_color(theme.text_muted).child(mode.label()),
+                                        )
+                                    }),
+                            ),
+                        cx,
+                        move |view, _, cx| {
+                            cx.stop_propagation();
+                            preview(view, cx);
+                        },
+                    )),
+            );
+            for target in &connected {
+                let Some(record) = self.document.panels.get(target) else {
+                    continue;
+                };
+                let title = record.title.clone();
+                let reference = surface.map(|(terminal, cursor)| {
+                    (
+                        terminal.clone(),
+                        cursor.clone(),
+                        cate_model::relations::panel_reference(
+                            target,
+                            record,
+                            self.workspace_root().unwrap_or(""),
+                        ),
+                    )
+                });
+                let menu = open_popup(StatusPopup::Panel(target.clone()));
+                line = line.child(
+                    div()
+                        .min_w_0()
+                        .max_w(ui_px(160.0))
+                        .on_mouse_down(
+                            gpui_kit::MouseButton::Right,
+                            cx.listener(move |view, _, _, cx| {
+                                cx.stop_propagation();
+                                menu(view, cx);
+                            }),
+                        )
+                        .child(bind_button_action(
+                            Button::new(format!("agent-status-panel-{id}-{}", target.as_str()))
+                                .ghost()
+                                .xsmall()
+                                .accessibility_label(format!("Insert reference to {title}"))
+                                .tooltip(format!(
+                                    "Insert a reference to {title} at the prompt. Right-click for more."
+                                ))
+                                .child(div().truncate().child(title.clone())),
+                            cx,
+                            move |view, _, cx| {
+                                cx.stop_propagation();
+                                if let Some((panel, cursor, text)) = &reference {
+                                    view.insert_panel_reference(panel, cursor, text);
+                                }
+                            },
+                        )),
+                );
+            }
+        }
+        line = line.child(div().flex_1());
+        if let Some((label, tooltip)) = hooks {
+            line = line.child(bind_button_action(
+                Button::new(format!("agent-status-hooks-{id}"))
+                    .ghost()
+                    .xsmall()
+                    .accessibility_label(label)
+                    .tooltip(tooltip)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(ui_px(5.0))
+                            .text_color(theme.activity_orange)
+                            .child(design::icon(Glyph::CircleAlert).size(ui_px(12.0)))
+                            .child(label),
+                    ),
+                cx,
+                |_, window, cx| {
+                    cx.stop_propagation();
+                    window.dispatch_action(
+                        Box::new(crate::native_ui::shell::OpenSettingsPage(
+                            crate::native_ui::shell::SettingsPage::Providers,
+                        )),
+                        cx,
+                    );
+                },
+            ));
+        }
+        if let Some((session, added, removed)) = lines {
+            let failed = self.agent_changes_failed.as_ref() == Some(panel);
+            line = line.child(bind_button_action(
+                Button::new(format!("agent-status-changes-{id}"))
+                    .ghost()
+                    .xsmall()
+                    .accessibility_label("Open agent changes")
+                    .tooltip(if failed {
+                        CHANGES_FAILED.to_owned()
+                    } else {
+                        format!("{added} added, {removed} removed. Review changes from this panel")
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(ui_px(5.0))
+                            .child(
+                                design::icon(if failed {
+                                    Glyph::CircleAlert
+                                } else {
+                                    Glyph::GitCompare
+                                })
+                                .size(ui_px(12.0))
+                                .text_color(if failed {
+                                    theme.git_deleted
+                                } else {
+                                    theme.text_muted
+                                }),
+                            )
+                            .child(div().text_color(theme.git_added).child(format!("+{added}")))
+                            .child(
+                                div()
+                                    .text_color(theme.git_deleted)
+                                    .child(format!("\u{2212}{removed}")),
+                            ),
+                    ),
+                cx,
+                move |view, window, cx| {
+                    view.agent_changes_failed = None;
+                    view.open_agent_changes(session.clone(), window, cx);
+                    cx.stop_propagation();
+                },
+            ));
+        }
+        let card = popup.map(|popup| self.agent_status_card(panel, popup, mode, &direct, cx));
         Some(
             div()
-                .absolute()
-                .top(ui_px(8.0))
-                .right(ui_px(14.0))
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(ui_px(6.0))
-                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation()
-                })
-                .on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                    if view.agent_overlay_open.take().is_some() {
-                        cx.notify();
-                    }
-                }))
-                .child(
-                    div()
-                        .rounded(ui_px(9.0))
-                        .border_1()
-                        .border_color(design::dialog_border())
-                        .bg(theme.surface[2].opacity(0.94))
-                        .child(pill),
-                )
+                .relative()
+                .flex_none()
+                .child(line)
                 .children(card)
                 .into_any_element(),
         )
+    }
+
+    /// Pastes a panel reference at the terminal's prompt.
+    fn insert_panel_reference(
+        &mut self,
+        panel: &PanelId,
+        cursor: &cate_protocol::terminal_screen::Cursor,
+        text: &str,
+    ) {
+        if let Some(input) =
+            crate::native_ui::terminal_keys::TerminalInput::paste_text(text.to_owned())
+        {
+            let _ = self.requests.try_send(Request::TerminalInput {
+                panel: panel.clone(),
+                cursor: cursor.clone(),
+                input,
+            });
+        }
+    }
+
+    /// The status line's open popup: the context preview, the context
+    /// modes, or a connected panel's menu.
+    fn agent_status_card(
+        &self,
+        panel: &PanelId,
+        popup: &StatusPopup,
+        mode: cate_model::relations::RelationContextMode,
+        direct: &[PanelId],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use cate_model::relations::RelationContextMode;
+        let theme = cx.cate().app.clone();
+        let close = |view: &mut Self, cx: &mut Context<Self>| {
+            view.agent_status_popup = None;
+            cx.notify();
+        };
+        let entry = |id: String, label: String, checked: bool| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .w_full()
+                .accessibility_label(label.clone())
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .gap_2()
+                        .child(div().w(ui_px(12.0)).when(checked, |slot| {
+                            slot.child(design::icon(Glyph::Check).size(ui_px(12.0)))
+                        }))
+                        .child(label),
+                )
+        };
+        let id = panel.as_str().to_owned();
+        let mut card = div()
+            .id(format!("agent-status-card-{id}"))
+            .absolute()
+            .bottom(ui_px(28.0))
+            .left(ui_px(4.0))
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .p(ui_px(5.0))
+            .rounded(ui_px(10.0))
+            .border_1()
+            .border_color(design::dialog_border())
+            .bg(theme.surface[2])
+            .text_size(ui_px(11.5))
+            .text_color(theme.text_secondary)
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .on_mouse_down_out(cx.listener(move |view, _, _, cx| close(view, cx)));
+        match popup {
+            StatusPopup::Preview => {
+                let text = cate_model::relations::relation_context(
+                    &self.document,
+                    panel,
+                    self.workspace_root().unwrap_or(""),
+                    false,
+                )
+                .unwrap_or_else(|| "No panels are connected.".into());
+                card = card
+                    .role(Role::Dialog)
+                    .aria_label("Connected context")
+                    .max_w(ui_px(480.0))
+                    .child(
+                        div()
+                            .px_1()
+                            .font_family("Menlo")
+                            .text_size(ui_px(11.0))
+                            .whitespace_normal()
+                            .children(text.lines().map(|line| div().child(line.to_owned()))),
+                    );
+            }
+            StatusPopup::Modes => {
+                card = card
+                    .role(Role::Menu)
+                    .aria_label("Send connected context")
+                    .w(ui_px(160.0));
+                for choice in [
+                    RelationContextMode::Auto,
+                    RelationContextMode::Once,
+                    RelationContextMode::Always,
+                    RelationContextMode::Off,
+                ] {
+                    let panel = panel.clone();
+                    card = card.child(bind_button_action(
+                        entry(
+                            format!("agent-status-mode-{id}-{}", choice.as_str()),
+                            choice.label().into(),
+                            mode == choice,
+                        ),
+                        cx,
+                        move |view, _, cx| {
+                            view.set_relation_context_mode(&panel, choice);
+                            close(view, cx);
+                        },
+                    ));
+                }
+            }
+            StatusPopup::Panel(target) => {
+                card = card
+                    .role(Role::Menu)
+                    .aria_label("Connected panel")
+                    .w(ui_px(180.0));
+                let reveal = target.clone();
+                card = card.child(bind_button_action(
+                    entry(
+                        format!("agent-status-reveal-{id}"),
+                        "Reveal panel".into(),
+                        false,
+                    ),
+                    cx,
+                    move |view, window, cx| {
+                        close(view, cx);
+                        view.reveal_panel(&reveal, window, cx);
+                    },
+                ));
+                // A panel reached through another is disconnected there.
+                if direct.contains(target)
+                    && let Some((relation, _)) = self.document.relation_between(panel, target)
+                {
+                    let relation = relation.clone();
+                    card = card.child(bind_button_action(
+                        entry(
+                            format!("agent-status-disconnect-{id}"),
+                            "Disconnect".into(),
+                            false,
+                        ),
+                        cx,
+                        move |view, _, cx| {
+                            close(view, cx);
+                            view.remove_connection(&relation);
+                        },
+                    ));
+                }
+            }
+        }
+        card.into_any_element()
+    }
+
+    fn set_relation_context_mode(
+        &mut self,
+        panel: &PanelId,
+        mode: cate_model::relations::RelationContextMode,
+    ) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        let _ = self.requests.try_send(Request::RelationContextMode {
+            folder: self.folder.clone(),
+            epoch,
+            panel: panel.clone(),
+            mode,
+        });
     }
 
     fn open_agent_changes(

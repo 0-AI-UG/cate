@@ -157,6 +157,25 @@ impl RelationWrites {
     }
 }
 
+/// Sets how `panel` receives its relation context (legacy
+/// `setRelationContextMode`), when the workspace takes edits in `epoch`.
+pub fn submit_context_mode(
+    client: &mut LocalReconnectSession,
+    epoch: &EpochId,
+    panel: cate_model::PanelId,
+    mode: cate_model::relations::RelationContextMode,
+) -> bool {
+    if editable_epoch(client) != Some(epoch) {
+        return false;
+    }
+    client
+        .submit(Batch {
+            operations: vec![Operation::SetRelationContextMode { id: panel, mode }],
+            discard: Default::default(),
+        })
+        .is_ok()
+}
+
 /// An existing relation connected again as `requested` (legacy
 /// `addRelation`): the same direction keeps it unless new sides are given;
 /// the other direction turns it around, keeping its waypoint.
