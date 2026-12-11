@@ -35,6 +35,86 @@ exec "$cli" browser tabs --json --target browser-cli-fixture
 "#;
 
 #[tokio::test]
+#[ignore = "requires a matching fixture engine"]
+async fn the_desktop_upload_reads_only_confined_workspace_grants_in_order() {
+    use cate_client::DocumentConnectionState;
+    use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+    use cate_foundation::paths::{DataPaths, WorkspacePaths};
+    use cate_model::ClientId;
+    use cate_protocol::ClientDeclaration;
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::{io::ErrorKind, time::Duration};
+
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("workspace");
+    let data = fixture.root().join("data");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("first.bin"), [0, 1, 255]).unwrap();
+    fs::write(workspace.join("second.txt"), "Cate\r\n").unwrap();
+    let outside = fixture.root().join("outside.txt");
+    fs::write(&outside, "outside the workspace").unwrap();
+    let paths = WorkspacePaths::new(&workspace, &DataPaths::new(&data).unwrap()).unwrap();
+
+    let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject the exact fixture engine");
+    let mut runtime = FixtureProcess::spawn(
+        Command::new(engine)
+            .arg("serve")
+            .arg(&workspace)
+            .arg("--data-root")
+            .arg(&data)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(fixture.root()),
+    )
+    .unwrap();
+    let ready = runtime.read_json("").await.unwrap();
+    assert_eq!(ready["runtime_id"], paths.runtime_id());
+    let mut desktop = LocalReconnectSession::new(
+        LocalDocumentSession::new(ClientId::new("upload-fixture").unwrap()),
+        paths.socket(),
+        ClientDeclaration {
+            public_key: vec![42],
+            name: "Browser upload fixture".to_owned(),
+            features: vec!["pageDriver".to_owned()],
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while desktop.session().core().state() != DocumentConnectionState::Live {
+            desktop.step().await.unwrap();
+        }
+        let files = desktop
+            .read_browser_upload_files(&["second.txt".into(), "first.bin".into()])
+            .await
+            .unwrap();
+        assert_eq!(
+            files,
+            [
+                ("second.txt".into(), b"Cate\r\n".to_vec()),
+                ("first.bin".into(), vec![0, 1, 255]),
+            ]
+        );
+        let denied = desktop
+            .read_browser_upload_files(&[outside.to_str().unwrap().into()])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(denied, cate_desktop::DocumentTransportError::Io(error)
+                if error.kind() == ErrorKind::PermissionDenied
+                    && error.to_string() == "outside.txt is outside the files this workspace can read")
+        );
+    })
+    .await
+    .unwrap();
+    drop(desktop);
+    kill_process(
+        Pid::from_raw(runtime.id().try_into().unwrap()).unwrap(),
+        Signal::TERM,
+    )
+    .unwrap();
+    assert!(runtime.wait().await.unwrap().success());
+}
+
+#[tokio::test]
 #[ignore = "gap: browser-native-workspace-upload-exact-bytes"]
 async fn mounted_browser_upload_sends_the_exact_workspace_file() {
     let xtask = std::env::var_os("CATE_NATIVE_FIXTURE_XTASK")
