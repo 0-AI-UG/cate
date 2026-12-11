@@ -10,19 +10,29 @@ use cate_protocol::{
     browser_data_rpc::{DrivenPage, DrivenPages, PageAction, PageKeyName, PageOperationOutcome},
     browser_host::{MAX_PAGE_KEY_TEXT_BYTES, PageHistoryDirection, PageKey},
 };
-use std::{io, sync::Arc};
+use std::{io, sync::Arc, time::Duration};
+use tokio::time::{Instant, timeout, timeout_at};
+
+const UPLOAD_PREPARE_TIMEOUT: Duration = Duration::from_secs(6);
+const UPLOAD_ACTION_TIMEOUT: Duration = Duration::from_secs(9);
 
 pub(super) struct DrivenInput {
     pub id: u64,
     pub demand: BrowserCanvasDemand,
     pub url: String,
     pub action: PageAction,
+    upload: Option<PreparedUpload>,
+}
+
+struct PreparedUpload {
+    files: Vec<(String, Vec<u8>)>,
+    deadline: Instant,
 }
 
 impl BrowserPages {
     /// Declare the shown web pages and take the operations routed to them.
     /// A PDF preview owns the host's only page, so it declares none.
-    pub(super) fn route_operations(
+    pub(super) async fn route_operations(
         &mut self,
         connection: &mut DesktopWorkspaceConnection,
         active: &[(&BrowserCanvasDemand, String)],
@@ -38,23 +48,65 @@ impl BrowserPages {
                 .map(|(demand, _)| driven_page(demand))
                 .collect(),
         });
-        while let Some(operation) = client.take_browser_page_operation() {
-            let settled = match shown
+        while let Some(operation) = connection
+            .client_mut()
+            .and_then(|client| client.take_browser_page_operation())
+        {
+            let id = operation.id;
+            let Some((demand, url)) = shown
                 .iter()
                 .find(|(demand, _)| demand.panel == operation.page.panel)
-            {
-                None => Some(PageOperationOutcome::NoRenderer),
-                Some((demand, _)) if driven_page(demand) != operation.page => {
-                    Some(PageOperationOutcome::Stale)
-                }
-                Some((demand, url)) => match self.pages.get_mut(&demand.panel) {
-                    Some(work) => work.drive(operation.id, demand, url, operation.action),
-                    None => Some(PageOperationOutcome::NoRenderer),
-                },
+            else {
+                self.reports.push((id, PageOperationOutcome::NoRenderer));
+                continue;
             };
-            if let Some(outcome) = settled {
-                self.reports.push((operation.id, outcome));
+            if driven_page(demand) != operation.page {
+                self.reports.push((id, PageOperationOutcome::Stale));
+                continue;
             }
+            let Some(work) = self.pages.get_mut(&demand.panel) else {
+                self.reports.push((id, PageOperationOutcome::NoRenderer));
+                continue;
+            };
+            if let Some(outcome) = work.drive(id, demand, url, operation.action) {
+                self.reports.push((id, outcome));
+                continue;
+            }
+            let driven = work.driven.as_mut().expect("accepted page operation");
+            let PageAction::Upload {
+                files, drop: false, ..
+            } = &driven.action
+            else {
+                continue;
+            };
+            let Some(client) = connection.client_mut() else {
+                work.driven = None;
+                self.reports.push((id, PageOperationOutcome::NoRenderer));
+                break;
+            };
+            let deadline = Instant::now() + UPLOAD_ACTION_TIMEOUT;
+            let prepared = timeout(
+                UPLOAD_PREPARE_TIMEOUT,
+                client.read_browser_upload_files(files),
+            )
+            .await;
+            match prepared {
+                Ok(Ok(files))
+                    if super::confirmed_url(connection, demand).as_deref() == Some(url) =>
+                {
+                    driven.upload = Some(PreparedUpload { files, deadline });
+                    continue;
+                }
+                Ok(Ok(_)) => self.reports.push((id, PageOperationOutcome::Stale)),
+                Ok(Err(error)) => self
+                    .answers
+                    .push((id, super::semantic::failed(error.to_string()))),
+                Err(_) => self.answers.push((
+                    id,
+                    super::semantic::failed("workspace file transfer timed out"),
+                )),
+            }
+            work.driven = None;
         }
         self.flush_reports(connection);
     }
@@ -126,6 +178,7 @@ impl PageWork {
             demand: demand.clone(),
             url: url.to_owned(),
             action,
+            upload: None,
         });
         None
     }
@@ -143,15 +196,35 @@ impl PageWork {
         if super::semantic::is_semantic(&driven.action) {
             let (id, action) = (driven.id, driven.action);
             let (width, height) = (driven.demand.width, driven.demand.height);
+            let upload = driven.upload;
             let task = async move {
-                Ok(
-                    match super::semantic::run(&source, &launch, &frame, action, width, height)
-                        .await?
+                let answer = match upload {
+                    Some(upload) => match timeout_at(
+                        upload.deadline,
+                        super::semantic::upload(
+                            &source,
+                            &launch,
+                            &frame,
+                            action,
+                            upload.files,
+                            width,
+                            height,
+                        ),
+                    )
+                    .await
                     {
-                        Ok(result) => JobOutcome::Answered(id, result),
-                        Err(outcome) => JobOutcome::Driven(id, outcome, false),
+                        Ok(answer) => answer?,
+                        Err(_) => Ok(super::semantic::failed("the file chooser timed out")),
                     },
-                )
+                    None => {
+                        super::semantic::run(&source, &launch, &frame, action, width, height)
+                            .await?
+                    }
+                };
+                Ok(match answer {
+                    Ok(result) => JobOutcome::Answered(id, result),
+                    Err(outcome) => JobOutcome::Driven(id, outcome, false),
+                })
             };
             return Some((driven.demand, id, Box::pin(task)));
         }

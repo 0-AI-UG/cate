@@ -10,6 +10,7 @@ use crate::{
 };
 mod agent_launch_requests;
 mod agent_notification_requests;
+mod browser_upload;
 mod direct_access_requests;
 mod file_import;
 mod file_snapshot;
@@ -2065,6 +2066,7 @@ impl LocalDocumentSession {
             cancel_on_drop: matches!(
                 M::SPEC.name,
                 cate_protocol::runtime_rpc::POLL_LIFETIME_POLICY
+                    | cate_protocol::browser_data_rpc::PREPARE_FILE_UPLOAD
                     | cate_protocol::runtime_rpc::POLL_POWER_STATUS
                     | cate_protocol::agent_rpc::POLL_ACTIVITY
                     | cate_protocol::agent_rpc::POLL_PROMPTS

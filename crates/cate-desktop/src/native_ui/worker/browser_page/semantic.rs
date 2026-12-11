@@ -61,6 +61,7 @@ struct Reply {
     y: Option<f64>,
     width: Option<f64>,
     empty: Option<bool>,
+    id: Option<u32>,
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -212,6 +213,27 @@ fn controls(json: &str) -> io::Result<Controls> {
     serde_json::from_str(json).map_err(|_| invalid("browser page controls"))
 }
 
+async fn click_notice(page: &Page<'_>) -> Option<PageResult> {
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        let controls = page.controls(false).await.ok()?.ok()?;
+        if let Some(control) = controls.control {
+            let text = match control.kind.as_str() {
+                "files" => "A file chooser is open. Use cate browser upload chooser FILE.",
+                "alert" | "confirm" | "prompt" => {
+                    "A page dialog is open. Use cate browser dialog accept or dismiss."
+                }
+                _ => return None,
+            };
+            return Some(PageResult::Text { text: text.into() });
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
 /// The newest `limit` console lines at `level`, oldest first.
 fn console_text(entries: &[ConsoleEntry], level: PageConsoleLevel, limit: u16) -> String {
     let shown: Vec<_> = entries
@@ -233,7 +255,7 @@ fn console_text(entries: &[ConsoleEntry], level: PageConsoleLevel, limit: u16) -
         .join("\n")
 }
 
-fn failed(message: impl Into<String>) -> PageOperationResult {
+pub(super) fn failed(message: impl Into<String>) -> PageOperationResult {
     let mut message = message.into();
     if message.len() > MAX_PAGE_FAILURE_BYTES {
         let mut end = MAX_PAGE_FAILURE_BYTES;
@@ -254,6 +276,84 @@ fn answered(reply: Reply) -> PageOperationResult {
             result: text.map(|text| PageResult::Text { text }),
         },
         (false, _) => failed(reply.message),
+    }
+}
+
+pub(super) async fn upload(
+    source: &DesktopBrowserPageSource,
+    launch: &PageLaunch,
+    frame: &FrameDemand,
+    action: PageAction,
+    files: Vec<(String, Vec<u8>)>,
+    width: u16,
+    height: u16,
+) -> Answer {
+    let PageAction::Upload {
+        target,
+        drop: false,
+        ..
+    } = action
+    else {
+        return Ok(Err(PageScrollOutcome::Unavailable));
+    };
+    let page = Page {
+        source,
+        launch,
+        frame,
+    };
+    match page.controls(false).await? {
+        Ok(Controls {
+            control: Some(control),
+            ..
+        }) if target.is_none() && control.kind == "files" => {}
+        Ok(Controls {
+            control: Some(_), ..
+        }) => {
+            return Ok(Ok(failed("answer the open page dialog or chooser first")));
+        }
+        Ok(Controls { control: None, .. }) => {
+            let field = match page.call("fileTarget", json!({ "target": target })).await? {
+                Err(outcome) => return Ok(Err(outcome)),
+                Ok(reply) => reply,
+            };
+            let Some(id) = field.id.filter(|_| field.ok) else {
+                return Ok(Ok(failed(field.message)));
+            };
+            let (x, y) = match page
+                .center(&PageTarget::Element { id }, width, height)
+                .await?
+            {
+                Ok(Ok(point)) => point,
+                Ok(Err(message)) => return Ok(Ok(failed(message))),
+                Err(outcome) => return Ok(Err(outcome)),
+            };
+            let outcome = source.click(launch, frame, x, y).await?;
+            if outcome != PageScrollOutcome::Applied {
+                return Ok(Err(outcome));
+            }
+            loop {
+                match page.controls(false).await? {
+                    Ok(Controls {
+                        control: Some(control),
+                        ..
+                    }) if control.kind == "files" => break,
+                    Ok(Controls {
+                        control: Some(_), ..
+                    }) => {
+                        return Ok(Ok(failed("a page dialog opened instead of a file chooser")));
+                    }
+                    Ok(Controls { control: None, .. }) => tokio::time::sleep(POLL).await,
+                    Err(outcome) => return Ok(Err(outcome)),
+                }
+            }
+        }
+        Err(outcome) => return Ok(Err(outcome)),
+    }
+
+    match source.answer_files(launch, frame, files).await? {
+        PageScrollOutcome::Applied => Ok(Ok(PageOperationResult::Done { result: None })),
+        PageScrollOutcome::Stale => Ok(Ok(failed("the file chooser closed first"))),
+        outcome => Ok(Err(outcome)),
     }
 }
 
@@ -320,7 +420,9 @@ pub(super) async fn run(
                 return Ok(Ok(failed("the element's center is outside the viewport")));
             }
             match source.click(launch, frame, x as u16, y as u16).await? {
-                PageScrollOutcome::Applied => PageOperationResult::Done { result: None },
+                PageScrollOutcome::Applied => PageOperationResult::Done {
+                    result: click_notice(&page).await,
+                },
                 outcome => return Ok(Err(outcome)),
             }
         }
@@ -501,7 +603,7 @@ pub(super) async fn run(
             }
         }
         PageAction::Upload { .. } => {
-            failed("this desktop cannot hand workspace files to a page yet")
+            failed("dropping workspace files onto the page is unavailable")
         }
         _ => return Ok(Err(PageScrollOutcome::Unavailable)),
     };

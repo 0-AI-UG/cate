@@ -7,7 +7,7 @@ wait_for_browser_navigation() {
             return 0
         fi
         case "$reply" in
-            *'did not run the operation (the tab changed first)'*)
+            *'did not run the operation (the tab changed first)'*|*'did not run the operation (the page is not running)'*)
                 attempts=$((attempts + 1))
                 /bin/sleep 0.15
                 ;;

@@ -1169,6 +1169,12 @@ impl LocalReconnectSession {
     > {
         self.session.take_browser_download_publication()
     }
+    pub async fn read_browser_upload_files(
+        &mut self,
+        paths: &[String],
+    ) -> Result<Vec<(String, Vec<u8>)>, DocumentTransportError> {
+        self.session.read_browser_upload_files(paths).await
+    }
     pub fn query_browser_history(
         &mut self,
         query: cate_protocol::browser_history_rpc::HistoryQuery,
