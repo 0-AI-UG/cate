@@ -105,3 +105,9 @@ fn browser_cli_accepts_a_text_selection_with_exact_adjacent_context() {
         ],
     ]);
 }
+
+#[test]
+fn browser_cli_rejects_raw_page_evaluation_before_contacting_the_runtime() {
+    let error = browser_error(&["eval", "document.title"]);
+    assert!(error.contains("unrecognized subcommand 'eval'"), "{error}");
+}
