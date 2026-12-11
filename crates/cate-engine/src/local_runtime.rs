@@ -5,6 +5,10 @@ use crate::{
 use std::{future::Future, io, sync::Arc, time::Duration};
 use tokio::time::{Instant, sleep_until};
 
+/// How long the runtime waits once its last client left on purpose: a beat
+/// that lets a window closing with others settle.
+const LEFT_GRACE: Duration = Duration::from_secs(2);
+
 /// Explicit local composition. The caller supplies real mutation guards and
 /// shutdown; construction alone neither acquires an endpoint nor starts work.
 pub struct LocalRuntime {
@@ -331,7 +335,8 @@ impl LocalRuntime {
     pub async fn serve(self, shutdown: impl Future<Output = ()>) -> io::Result<LocalServeReport> {
         self.serve_with_idle(shutdown, None).await
     }
-    /// No client plus no retaining work uses a full grace period. This local
+    /// No client plus no retaining work uses a full grace period, or
+    /// `LEFT_GRACE` when the last client left on purpose. This local
     /// composition counts registered trusted children and open text buffers as
     /// retaining work. Panel
     /// sessions and other background resource owners still need integration.
@@ -416,13 +421,21 @@ impl LocalRuntime {
         );
         let service_power = power.handle();
         let mut power_state = service_power.subscribe();
+        let departures = crate::workspace::Departures::new();
+        let mut left_on_purpose = departures.left_on_purpose();
+        let leaving_lifetime = lifetime.subscribe();
+        let leaving_processes = process_lifetime.clone();
         let idle = async move {
             let Some(grace) = idle_grace else {
                 return std::future::pending::<io::Result<()>>().await;
             };
             loop {
                 let count = *activity.borrow_and_update();
-                let buffers = *text_activity.borrow_and_update();
+                let left = *left_on_purpose.borrow_and_update();
+                // Unsaved texts are recovered on the next start, so they
+                // hold only a runtime whose clients dropped.
+                let buffers = *text_activity.borrow_and_update() != 0 && !left;
+                let grace = if left { grace.min(LEFT_GRACE) } else { grace };
                 let (always_available, retained) = {
                     let policy = lifetime_state.borrow_and_update();
                     (policy.always_available, policy.activity)
@@ -434,13 +447,18 @@ impl LocalRuntime {
                     biased;
                     result = activity.changed() => { if result.is_err() { return Err(io::Error::other("client activity owner stopped")); } },
                     result = process_lifetime.changed() => { if result.is_err() { return Err(io::Error::other("process activity owner stopped")); } },
+                    result = left_on_purpose.changed() => { if result.is_err() { return Err(io::Error::other("client departure owner stopped")); } },
                     result = text_activity.changed() => { if result.is_err() { return Err(io::Error::other("text buffer owner stopped")); } },
                     result = lifetime_state.changed() => { if result.is_err() { return Err(io::Error::other("workspace settings owner stopped")); } },
                         result = power_state.changed() => { if result.is_err() { return Err(io::Error::other("workspace power owner stopped")); } },
-                        () = tokio::time::sleep(grace), if count == 0 && !retaining_processes && buffers == 0 && !always_available && !keep_awake => {
+                        () = tokio::time::sleep(grace), if count == 0 && !retaining_processes && !buffers && !always_available && !keep_awake => {
                             if lifetime.refresh_external().await?
                                 && power_state.borrow().mode == cate_protocol::runtime_rpc::KeepAwake::Off
-                                && lifetime.freeze_idle(|activity| admission.freeze_after_idle_grace(activity))? {
+                                && lifetime.freeze_idle(|activity| if left {
+                                    admission.freeze_after_leaving(activity)
+                                } else {
+                                    admission.freeze_after_idle_grace(activity)
+                                })? {
                             return Ok(());
                         }
                     },
@@ -501,6 +519,15 @@ impl LocalRuntime {
                         },
                         runtime: service_runtime.clone(),
                         lifetime: service_lifetime.clone(),
+                        leaving: crate::runtime_rpc::LeavingService {
+                            client: client.as_ref().map(|client| departures.connected(client)),
+                            stops_when_idle: idle_grace.is_some(),
+                            trust: service_trust.clone(),
+                            document: service_document.clone(),
+                            lifetime: leaving_lifetime.clone(),
+                            processes: leaving_processes.clone(),
+                            power: service_power.subscribe(),
+                        },
                         settings: settings.clone(),
                         power: service_power.clone(),
                         screens: screens.service(scope.clone()),
@@ -618,6 +645,7 @@ struct WorkspaceService {
     direct: crate::direct_access_rpc::DirectAccessService,
     runtime: crate::runtime_rpc::RuntimeUpdateService,
     lifetime: crate::workspace::LifetimeSettings,
+    leaving: crate::runtime_rpc::LeavingService,
     settings: crate::workspace::WorkspaceSettings,
     power: crate::workspace::PowerHandle,
     terminals: crate::terminal_rpc::TerminalService,
@@ -692,6 +720,12 @@ impl cate_transport::RpcService for WorkspaceService {
                 | cate_protocol::runtime_rpc::SET_KEEP_AWAKE
         ) {
             return self.power.call(request).await;
+        }
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::WHEN_LEFT | cate_protocol::runtime_rpc::LEAVE
+        ) {
+            return self.leaving.call(request).await;
         }
         if matches!(
             request.method,

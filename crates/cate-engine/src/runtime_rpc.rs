@@ -1,8 +1,11 @@
 use cate_model::EpochId;
 use cate_protocol::{Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc as rpc};
 use cate_transport::{RpcRequest, RpcResponse};
-use std::io;
+use std::{io, time::Duration};
 use tokio::sync::watch;
+
+const PROGRAM_NAME_POLL: Duration = Duration::from_millis(50);
+const PROGRAM_NAME_POLLS: usize = 10;
 
 #[derive(Clone)]
 pub(crate) struct RuntimeUpdateService {
@@ -27,6 +30,15 @@ impl StopAdmission {
         self.freeze_for(clients, require_idle, None, None)
     }
 
+    /// No client is left to edit, and unsaved texts are recovered when the
+    /// runtime starts again, so they do not hold a runtime left on purpose.
+    pub(crate) fn freeze_after_leaving(
+        &self,
+        activity: cate_protocol::runtime_rpc::LifetimeActivity,
+    ) -> io::Result<bool> {
+        self.freeze_texts_and(false, 0, true, None, Some(activity))
+    }
+
     pub(crate) fn freeze_after_idle_grace(
         &self,
         activity: cate_protocol::runtime_rpc::LifetimeActivity,
@@ -40,7 +52,17 @@ impl StopAdmission {
         membership: Option<u64>,
         idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
     ) -> io::Result<bool> {
-        if !self.text.freeze_updates(require_idle) {
+        self.freeze_texts_and(require_idle, clients, require_idle, membership, idle_policy)
+    }
+    fn freeze_texts_and(
+        &self,
+        require_closed_texts: bool,
+        clients: usize,
+        require_idle: bool,
+        membership: Option<u64>,
+        idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
+    ) -> io::Result<bool> {
+        if !self.text.freeze_updates(require_closed_texts) {
             return Ok(false);
         }
         let frozen = self
@@ -69,6 +91,117 @@ impl StopAdmission {
         self.resources.resume_failed_stop();
         self.processes.resume_process_admission();
         self.text.resume();
+    }
+}
+
+/// Answers `runtime.whenLeft` and `runtime.leave` for one connection.
+pub(crate) struct LeavingService {
+    /// None for a connection that is no workspace client.
+    pub(crate) client: Option<crate::workspace::ClientConnection>,
+    /// Whether this runtime ever stops by itself.
+    pub(crate) stops_when_idle: bool,
+    pub(crate) trust: TrustHandle,
+    pub(crate) document: DocumentHandle,
+    pub(crate) lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
+    pub(crate) processes: watch::Receiver<crate::workspace::ProcessLifetime>,
+    pub(crate) power: watch::Receiver<rpc::PowerSnapshot>,
+}
+
+impl LeavingService {
+    pub(crate) async fn call(&self, request: RpcRequest) -> Reply {
+        let call = match rpc::Call::decode(request.method, request.params) {
+            Ok(call) => call,
+            Err(error) => return Reply::Error(error),
+        };
+        let Some(client) = &self.client else {
+            return Reply::Error(RpcError {
+                code: RpcErrorCode::Unauthorized,
+                message: "workspace device admission required".into(),
+            });
+        };
+        match call {
+            rpc::Call::Leave(()) => {
+                client.leave();
+                rpc::Leave::reply(&()).expect("leave reply serializes")
+            }
+            rpc::Call::WhenLeft(()) => match self.when_left(client).await {
+                Ok(outcome) => rpc::WhenLeft::reply(&outcome).expect("leave outcome serializes"),
+                Err(error) => Reply::Error(error),
+            },
+            _ => unreachable!("leaving dispatch"),
+        }
+    }
+
+    async fn when_left(
+        &self,
+        client: &crate::workspace::ClientConnection,
+    ) -> Result<rpc::LeaveOutcome, RpcError> {
+        let unavailable = |message: &str| RpcError {
+            code: RpcErrorCode::Gone,
+            message: message.into(),
+        };
+        let (others, other_devices) = client.others();
+        let work = self.work().await.map_err(unavailable)?;
+        let held = {
+            let policy = self.lifetime.borrow();
+            policy.always_available || self.processes.borrow().retains(policy.activity)
+        };
+        Ok(rpc::LeaveOutcome {
+            stops: self.stops_when_idle
+                && !others
+                && !held
+                && self.power.borrow().mode == rpc::KeepAwake::Off,
+            other_devices,
+            work,
+        })
+    }
+
+    async fn work(&self) -> Result<Vec<rpc::RunningWork>, &'static str> {
+        let unavailable = |_| "runtime activity unavailable";
+        let mut active = self.trust.running_work().await.map_err(unavailable)?;
+        // The name of a program first seen now is read off the worker.
+        for _ in 0..PROGRAM_NAME_POLLS {
+            if active.iter().all(|work| {
+                work.program
+                    .as_ref()
+                    .is_none_or(|program| program.name.is_some())
+            }) {
+                break;
+            }
+            tokio::time::sleep(PROGRAM_NAME_POLL).await;
+            active = self.trust.running_work().await.map_err(unavailable)?;
+        }
+        if active.is_empty() {
+            return Ok(Vec::new());
+        }
+        let snapshot = self
+            .document
+            .snapshot()
+            .await
+            .map_err(|_| "workspace document unavailable")?;
+        Ok(active
+            .into_iter()
+            .map(|work| {
+                let label = match work.kind {
+                    rpc::WorkKind::Agents => work
+                        .panel
+                        .as_ref()
+                        .and_then(|panel| snapshot.document.panels.get(panel))
+                        .map(|panel| panel.title.clone())
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or_else(|| "Agent".into()),
+                    rpc::WorkKind::Commands => work
+                        .program
+                        .and_then(|program| program.name)
+                        .unwrap_or_else(|| "A command".into()),
+                };
+                rpc::RunningWork {
+                    kind: work.kind,
+                    label,
+                    panel: work.panel,
+                }
+            })
+            .collect())
     }
 }
 

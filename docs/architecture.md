@@ -267,11 +267,20 @@ and explicit requests. Clients offer the policy as one question, After closing:
 stop it, finish running work (agents, and commands unless left out) or keep
 available; any other combination shows as custom.
 No client plus no retaining work leads to a bounded grace period, then shutdown.
+That grace period is for connections that drop. Open text buffers retain the
+runtime through it.
+
+Leaving is deliberate. A client that closes a workspace or quits sends
+`runtime.leave`. When the last connection to go left this way, the runtime stops
+after two seconds; unsaved texts are recovered on the next start. Before leaving,
+the client asks `runtime.whenLeft`. The answer says whether the runtime would
+stop, which other devices are connected and what runs. The client asks the person
+first when leaving would stop running work.
 
 A deliberate stop confirms the affected work, flushes state, terminates process
 trees and tells every client why it stopped. Clients do not automatically restart
 a deliberately stopped workspace. Crash, idle stop and update restart use the
-normal reconnect policy. Client application quit does not send workspace stop.
+normal reconnect policy. Quitting leaves every workspace; it never sends a stop.
 
 ### 7.5 Transports
 

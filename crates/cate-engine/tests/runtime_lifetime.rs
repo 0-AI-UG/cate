@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "runtime_lifetime/leaving.rs"]
+mod leaving;
 #[path = "runtime_lifetime/phase2_shared_connection.rs"]
 mod phase2_shared_connection;
 

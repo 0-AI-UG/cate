@@ -4382,6 +4382,70 @@ fn opting_out_of_command_retention_allows_idle_shutdown_during_a_command() {
 }
 
 #[test]
+fn leaving_names_the_command_it_would_end_and_then_ends_it() {
+    use cate_protocol::{Reply, RpcMethod, runtime_rpc as policy};
+
+    async fn value<M: RpcMethod>(peer: &mut ScreenPeer, params: &M::Params) -> M::Output {
+        match peer.call::<M>(params).await {
+            Reply::Ok(value) => M::decode_output(value).unwrap(),
+            other => panic!("{} failed: {other:?}", M::SPEC.name),
+        }
+    }
+
+    run(async {
+        let (fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let epoch = runtime.endpoint().epoch().clone();
+        grant(&runtime.trust()).await;
+        let serving =
+            tokio::spawn(runtime.serve_with_idle(pending(), Some(Duration::from_secs(60))));
+        let mut peer = ScreenPeer::open(&config, Some(74), false).await;
+        create_caller_panels(&mut peer, &epoch, &["work"]).await;
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let marker = fixture.root().join("ending-command");
+        assert!(matches!(
+            launch_rpc(&mut peer, &wire_launch(session, &marker, "sleep")).await,
+            Reply::Ok(_)
+        ));
+        ready(&marker).await;
+
+        let held = value::<policy::WhenLeft>(&mut peer, &()).await;
+        assert!(!held.stops, "the default policy finishes commands");
+        let [work] = held.work.as_slice() else {
+            panic!("expected one running command, got {:?}", held.work);
+        };
+        assert_eq!(work.kind, policy::WorkKind::Commands);
+        assert_eq!(work.panel.as_ref().unwrap().as_str(), "work");
+        assert_ne!(work.label, "A command", "the program's name was not read");
+
+        value::<policy::SetLifetimeActivity>(
+            &mut peer,
+            &policy::LifetimeActivityChange {
+                epoch,
+                expected_revision: 0,
+                activity: policy::LifetimeActivity {
+                    agents: false,
+                    commands: false,
+                    clients: true,
+                },
+            },
+        )
+        .await;
+        let stopping = value::<policy::WhenLeft>(&mut peer, &()).await;
+        assert!(stopping.stops);
+        assert_eq!(stopping.work, held.work);
+        value::<policy::Leave>(&mut peer, &()).await;
+        drop(peer);
+        timeout(Duration::from_secs(8), serving)
+            .await
+            .expect("the runtime must stop soon after its client left")
+            .unwrap()
+            .unwrap();
+        assert!(!config.runtime.socket().exists());
+    });
+}
+
+#[test]
 #[ignore = "subprocess entry point for the native agent hook test"]
 fn direct_agent_hook_fixture() {
     use cate_protocol::{CallerToken, Reply, RpcErrorCode, external_api as api};

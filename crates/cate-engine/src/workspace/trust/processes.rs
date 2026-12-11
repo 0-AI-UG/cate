@@ -4,8 +4,8 @@ use crate::terminal_screen::{
 };
 use crate::terminal_sessions::RESUME_PROVIDERS;
 use cate_foundation::{NativePty, NativePtySize};
-use cate_model::{AgentHookMode, AgentProvider};
-use cate_protocol::trust_rpc::TrustHealth;
+use cate_model::{AgentHookMode, AgentProvider, PanelId};
+use cate_protocol::{runtime_rpc::WorkKind, trust_rpc::TrustHealth};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -588,6 +588,14 @@ pub(super) struct Processes {
     ports: ports::ListeningPorts,
 }
 
+/// Running work before its title is read from the document.
+pub(crate) struct ActiveWork {
+    pub(crate) kind: WorkKind,
+    pub(crate) panel: Option<PanelId>,
+    /// The program of a command.
+    pub(crate) program: Option<cate_protocol::terminal_rpc::ForegroundProgram>,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ProcessLifetime {
     pub(crate) command_active: bool,
@@ -633,6 +641,31 @@ impl Entry {
             .filter(|group| *group != self.status.pid)
     }
 
+    /// The work this terminal runs: an agent in a turn, or a program other
+    /// than the shell at its prompt.
+    fn work(&self) -> Option<WorkKind> {
+        self.child.as_ref()?;
+        match self.kind {
+            ProcessKind::Other => None,
+            ProcessKind::Command => Some(WorkKind::Commands),
+            ProcessKind::Shell => self
+                .pty
+                .as_ref()
+                .and_then(NativePty::foreground_process_group)
+                .filter(|group| *group != self.status.pid)
+                .map(|_| WorkKind::Commands),
+            ProcessKind::Agent(_) => self
+                .agent
+                .as_ref()
+                .is_some_and(|agent| {
+                    agent.activity.is_running()
+                        || agent.confirm_interrupt.is_some()
+                        || agent.prompts.retains(agent.activity.can_receive_prompt())
+                })
+                .then_some(WorkKind::Agents),
+        }
+    }
+
     /// The process whose tree a terminal's listening ports are read from.
     fn listening_root(&self) -> Option<u32> {
         (self.screen.is_some() && self.child.is_some() && !self.finished && self.status.pid != 0)
@@ -660,25 +693,12 @@ impl Processes {
     fn lifetime(&self) -> ProcessLifetime {
         let mut lifetime = ProcessLifetime::default();
         for entry in self.entries.values() {
-            match entry.kind {
-                ProcessKind::Other => lifetime.other_active |= entry.active(),
-                ProcessKind::Command => lifetime.command_active |= entry.child.is_some(),
-                ProcessKind::Shell if entry.child.is_some() => {
-                    let foreground = entry
-                        .pty
-                        .as_ref()
-                        .and_then(NativePty::foreground_process_group);
-                    lifetime.command_active |=
-                        foreground.is_some_and(|group| group != entry.status.pid);
-                }
-                ProcessKind::Shell => {}
-                ProcessKind::Agent(_) => {
-                    lifetime.agent_active |= entry.child.is_some()
-                        && entry.agent.as_ref().is_some_and(|agent| {
-                            agent.activity.is_running()
-                                || agent.confirm_interrupt.is_some()
-                                || agent.prompts.retains(agent.activity.can_receive_prompt())
-                        });
+            match entry.work() {
+                Some(WorkKind::Agents) => lifetime.agent_active = true,
+                Some(WorkKind::Commands) => lifetime.command_active = true,
+                None => {
+                    lifetime.other_active |=
+                        matches!(entry.kind, ProcessKind::Other) && entry.active();
                 }
             }
         }
@@ -1744,6 +1764,34 @@ impl TrustHandle {
             Ok(catalog)
         })
         .await?
+    }
+    /// What runs now and would end with the runtime. A program is unnamed
+    /// until its name has been read.
+    pub(crate) async fn running_work(&self) -> Result<Vec<ActiveWork>, TrustError> {
+        self.process_work(|_, state| {
+            let Processes {
+                entries, programs, ..
+            } = &mut state.processes;
+            entries
+                .iter()
+                .filter_map(|(id, entry)| {
+                    let kind = entry.work()?;
+                    let program = (kind == WorkKind::Commands).then(|| {
+                        let group = entry.foreground_group().unwrap_or(entry.status.pid);
+                        programs.program(*id, group)
+                    });
+                    Some(ActiveWork {
+                        kind,
+                        panel: entry
+                            .credential
+                            .as_ref()
+                            .map(|credential| credential.scope.session.panel.clone()),
+                        program,
+                    })
+                })
+                .collect()
+        })
+        .await
     }
     /// The completion port runs on the actual native worker, even when its
     /// asynchronous observer is canceled. It may retain the exact result receipt.

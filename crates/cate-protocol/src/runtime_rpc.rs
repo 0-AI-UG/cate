@@ -1,4 +1,4 @@
-use cate_model::EpochId;
+use cate_model::{EpochId, PanelId};
 use serde::{Deserialize, Serialize};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -23,6 +23,8 @@ crate::rpc::methods! {
     RepairReadiness, REPAIR_READINESS, "runtime.repairReadiness", () => UpdateStatus, LocalRepair, 1000;
     CommitIdleRepair, COMMIT_IDLE_REPAIR, "runtime.commitIdleRepair", UpdateCommit => UpdateOutcome, LocalRepair, 10000;
     CommitConfirmedRepair, COMMIT_CONFIRMED_REPAIR, "runtime.commitConfirmedRepair", UpdateCommit => UpdateOutcome, LocalRepair, 10000;
+    WhenLeft, WHEN_LEFT, "runtime.whenLeft", () => LeaveOutcome, Workspace, 2000;
+    Leave, LEAVE, "runtime.leave", () => (), Workspace, 1500;
     LifetimePolicy, LIFETIME_POLICY, "runtime.lifetimePolicy", () => LifetimeSnapshot, Workspace, 1000;
     SetAlwaysAvailable, SET_ALWAYS_AVAILABLE, "runtime.setAlwaysAvailable", LifetimeChange => LifetimeSnapshot, Workspace, 5000;
     SetLifetimeActivity, SET_LIFETIME_ACTIVITY, "runtime.setLifetimeActivity", LifetimeActivityChange => LifetimeSnapshot, Workspace, 5000;
@@ -187,6 +189,38 @@ pub struct PowerChange {
     pub epoch: EpochId,
     pub expected_revision: u64,
     pub mode: KeepAwake,
+}
+
+/// A kind of running work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkKind {
+    /// An agent in a turn.
+    Agents,
+    /// A program in a terminal other than its shell.
+    Commands,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunningWork {
+    pub kind: WorkKind,
+    /// The panel title of an agent, or the program's name.
+    pub label: String,
+    pub panel: Option<PanelId>,
+}
+
+/// What happens to the runtime once every connection of the caller's device
+/// is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeaveOutcome {
+    /// No other device is connected and nothing keeps the runtime running.
+    pub stops: bool,
+    /// Names of the other devices connected now.
+    pub other_devices: Vec<String>,
+    /// What runs now; it ends when the runtime stops.
+    pub work: Vec<RunningWork>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

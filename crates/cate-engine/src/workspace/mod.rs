@@ -5,6 +5,8 @@ pub use document::{
     DocumentSubscription, DocumentTask, WorktreeBindingReservation,
 };
 
+mod departures;
+pub(crate) use departures::{ClientConnection, Departures};
 mod presence;
 pub use presence::{PresenceError, PresenceOwner, PresenceSession};
 mod files;
