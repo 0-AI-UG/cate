@@ -293,7 +293,6 @@ pub(super) enum Request {
         change: Box<RelationChange>,
         reply: RelationReply,
     },
-    RenameTerminalCaption {
     /// Set how a terminal receives its relation context.
     RelationContextMode {
         folder: DesktopWorkspace,
@@ -301,6 +300,7 @@ pub(super) enum Request {
         panel: cate_model::PanelId,
         mode: cate_model::relations::RelationContextMode,
     },
+    RenameTerminalCaption {
         folder: DesktopWorkspace,
         change: Box<TerminalCaptionChange>,
         reply: TerminalCaptionReply,
@@ -2771,6 +2771,16 @@ impl Owner {
                 }) if requested == folder => {
                     relation_writes.submit(connection.client_mut(), *change, reply);
                 }
+                Some(Request::RelationContextMode {
+                    folder: requested,
+                    epoch,
+                    panel,
+                    mode,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut() {
+                        super::relation_session::submit_context_mode(client, &epoch, panel, mode);
+                    }
+                }
                 Some(Request::RenameTerminalCaption {
                     folder: requested,
                     change,
@@ -2792,16 +2802,6 @@ impl Owner {
                 }
                 Some(Request::SaveShortcuts(shortcuts)) => {
                     notice = self.save_shortcuts(workspaces, shortcuts).await;
-                }
-                Some(Request::RelationContextMode {
-                    folder: requested,
-                    epoch,
-                    panel,
-                    mode,
-                }) if requested == folder => {
-                    if let Some(client) = connection.client_mut() {
-                        super::relation_session::submit_context_mode(client, &epoch, panel, mode);
-                    }
                 }
                 Some(Request::SaveTerminalPreferences(terminal)) => {
                     notice = self.save_terminal_preferences(workspaces, terminal).await;
