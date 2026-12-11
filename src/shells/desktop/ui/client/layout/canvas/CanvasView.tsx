@@ -12,7 +12,7 @@ import { canvasViewFor } from './registry'
 import { focusedNodeId } from './selection'
 import { CanvasViewProvider, useCanvasView } from './context'
 import { installCanvasTargetPicker } from './targetPicker'
-import { useStagedVisibleNodeIds, useVisibleNodeIds } from './visibleNodes'
+import { useMountedNodeIds } from './visibleNodes'
 import Canvas from './Canvas'
 import CanvasNode from './CanvasNode'
 import CanvasToolbar from './CanvasToolbar'
@@ -48,12 +48,11 @@ function CanvasNodes({ workspaceId, canvasId, store }: Omit<CanvasViewProps, 'ca
   store: NonNullable<ReturnType<typeof canvasViewFor>>
 }) {
   const keepMounted = useKeepMountedPanelIds(workspaceId)
-  const visible = useVisibleNodeIds(store, keepMounted)
-  const staged = useStagedVisibleNodeIds(visible)
+  const mounted = useMountedNodeIds(store, keepMounted)
   return (
     <>
       <PanelConnectionLayer workspaceId={workspaceId} />
-      {staged.map((nodeId) => (
+      {mounted.map((nodeId) => (
         <NodeSlot key={nodeId} workspaceId={workspaceId} canvasId={canvasId} nodeId={nodeId} />
       ))}
     </>
