@@ -14,9 +14,11 @@ import tomllib
 
 FIXTURE = Path(__file__).resolve().parent
 LOCK_SHA256 = "75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202"
-# rebuild-host.py repins the yanked pin-project-lite 0.2.17 to 0.2.19 after the
-# composition matches v4. That registry crate is outside the covered sources.
-REPINNED_LOCK_SHA256 = "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4"
+# The rebuild repins yanked registry packages outside the covered Servo sources.
+REPINNED_LOCKS = (
+    "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4",
+    "de3caddaf7709bc6cae1d11d465155eb562d68ae8c3974511c092c4783d937a8",
+)
 TITLE_EVIDENCE_SHA256 = "ed3b4873c210b99677d92d5ef62823316caf5592eaa95cd7761045dfa28c3aaa"
 PATCHES = (
     ("pull-interceptor.patch", "276f1654e9e50e29f729bc60bc4df568331f039d626656b21d28eebe8097f8d9"),
@@ -58,7 +60,7 @@ def candidate_lock(path):
     """Read a candidate lock that is the v4 lock or its declared repin."""
     VERIFIER.require(path.is_file() and not path.is_symlink(), f"missing regular input: {path}")
     data = path.read_bytes()
-    VERIFIER.require(VERIFIER.digest(data) in (LOCK_SHA256, REPINNED_LOCK_SHA256), f"SHA-256 mismatch: {path}")
+    VERIFIER.require(VERIFIER.digest(data) in (LOCK_SHA256, *REPINNED_LOCKS), f"SHA-256 mismatch: {path}")
     return data
 
 

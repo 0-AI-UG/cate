@@ -77,7 +77,7 @@ if routed_surface:
     manifest = manifest.replace(patch_line, b'', 1)
     feature = 'cate-browser/servo-page-routing'
 if main_resource_outcome:
-    assert lock_digest == ('7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4' if repinned_yanked
+    assert lock_digest == ('de3caddaf7709bc6cae1d11d465155eb562d68ae8c3974511c092c4783d937a8' if repinned_yanked
                            else '75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202')
     if repinned_yanked:
         package, = (item for item in candidate['package'] if item['name'] == 'pin-project-lite')
@@ -86,6 +86,15 @@ if main_resource_outcome:
             '0.2.19', 'f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe')
         assert original['version'] == '0.2.17'
         package['version'], package['checksum'] = original['version'], original['checksum']
+        old_pin = b'version = "=1.0.229"'
+        new_pin = b'version = "=1.0.230"'
+        assert manifest.count(new_pin) == 1 and old_pin not in manifest
+        manifest = manifest.replace(new_pin, old_pin)
+        for name in ('serde', 'serde_core', 'serde_derive'):
+            updated, = (item for item in candidate['package'] if item['name'] == name)
+            original, = (item for item in before['package'] if item['name'] == name)
+            assert (updated['version'], original['version']) == ('1.0.230', '1.0.229')
+            updated['version'], updated['checksum'] = original['version'], original['checksum']
     for name in ('servo-constellation', 'servo-constellation-traits'):
         package, = (item for item in candidate['package'] if item['name'] == name)
         original, = (item for item in before['package'] if item['name'] == name)

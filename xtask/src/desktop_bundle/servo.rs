@@ -43,10 +43,12 @@ const ROUTED_HOST_LOCK_SHA256: &str =
     "db204e823997761655d0257a62990405a19d4db0fdbedbfc9a91d3dcef6aa22e";
 const HISTORY_HOST_LOCK_SHA256: &str =
     "75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202";
-// The v4 lock with the yanked pin-project-lite repinned. Its host is built from
-// the current first-party sources with the expanded favicon Servo sources.
-const CURRENT_SOURCES_HOST_LOCK_SHA256: &str =
+// The v4 locks with yanked registry packages repinned build current
+// first-party sources with the expanded favicon Servo sources.
+const HISTORICAL_CURRENT_SOURCES_HOST_LOCK_SHA256: &str =
     "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4";
+const CURRENT_SOURCES_HOST_LOCK_SHA256: &str =
+    "de3caddaf7709bc6cae1d11d465155eb562d68ae8c3974511c092c4783d937a8";
 pub(crate) const HOST_TARGET: &str = "aarch64-apple-darwin";
 pub(crate) const HOST_BUILD: &str = "servo-frame-probe";
 const MAX_METADATA_BYTES: usize = 2 * 1024 * 1024;
@@ -76,7 +78,9 @@ impl HostCandidate {
             NUMBERED_HOST_LOCK_SHA256 => Ok(Self::NumberedFrames),
             ROUTED_HOST_LOCK_SHA256 => Ok(Self::RoutedFrames),
             HISTORY_HOST_LOCK_SHA256 => Ok(Self::HistoryFrames),
-            CURRENT_SOURCES_HOST_LOCK_SHA256 => Ok(Self::CurrentSources),
+            CURRENT_SOURCES_HOST_LOCK_SHA256 | HISTORICAL_CURRENT_SOURCES_HOST_LOCK_SHA256 => {
+                Ok(Self::CurrentSources)
+            }
             _ => Err("Servo host requires an exact reviewed candidate lock".into()),
         }
     }
@@ -1256,9 +1260,15 @@ mod tests {
             "browserHostNoticesSha256": "",
         }))
         .unwrap();
-        let candidate = HostCandidate::from_receipt(&receipt).unwrap();
-        assert!(matches!(candidate, HostCandidate::CurrentSources));
-        assert_eq!(candidate.build(), "servo-main-resource-outcome");
+        for lock in [
+            CURRENT_SOURCES_HOST_LOCK_SHA256,
+            HISTORICAL_CURRENT_SOURCES_HOST_LOCK_SHA256,
+        ] {
+            receipt.candidate_lock_sha256 = lock.into();
+            let candidate = HostCandidate::from_receipt(&receipt).unwrap();
+            assert!(matches!(candidate, HostCandidate::CurrentSources));
+            assert_eq!(candidate.build(), "servo-main-resource-outcome");
+        }
         for evidence in [
             NATIVE_PULL_SOURCE_EVIDENCE_SHA256,
             SCOPED_FAVICON_SOURCE_EVIDENCE_SHA256,

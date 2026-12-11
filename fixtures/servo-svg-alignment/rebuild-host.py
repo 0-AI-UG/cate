@@ -50,15 +50,20 @@ LOCK_STEPS = (
     ("attach-main-resource-outcome", "75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202"),
 )
 CANDIDATE_LOCK = LOCK_STEPS[-1][1]
-# crates.io yanked pin-project-lite 0.2.1 through 0.2.18 after the v4 audit and
-# the policy denies yanked crates. After the composition matches v4, this
-# declared step repins it in place (same license, no new edges) for the audit
-# and the build. The integration owner approved the repin on 2026-12-04.
+# After composition matches the reviewed v4 inputs, repin the registry
+# packages that were yanked. The replacement versions retain the same
+# licenses and resolved dependency edges.
 YANKED_REPINS = (
     ("pin-project-lite", "0.2.17", "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
      "0.2.19", "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"),
+    ("serde", "1.0.229", "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+     "1.0.230", "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"),
+    ("serde_core", "1.0.229", "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+     "1.0.230", "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"),
+    ("serde_derive", "1.0.229", "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
+     "1.0.230", "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"),
 )
-REPINNED_LOCK = "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4"
+REPINNED_LOCK = "de3caddaf7709bc6cae1d11d465155eb562d68ae8c3974511c092c4783d937a8"
 # First-party crates whose committed sources replace the v4 composition. Their
 # manifests must still equal the exported revision's, so the audited lock holds.
 OVERLAY_CRATES = ("cate-browser", "cate-protocol", "cate-foundation", "cate-model")
@@ -80,7 +85,7 @@ TITLE_EVIDENCE = "rewrite-title-host-source-evidence.json"
 SCOPED_PATCH_SHA256 = "8d306e88925806ab7e51de2a0c899b10455a93a7412cc1f5de6e2a848b8ecbf8"
 DERIVE_MORE_PATCH_SHA256 = "ee7c3dc468521eaac3be124fb9099adcbbea2d57db205db8e5cd055ab8b4cf78"
 SOURCE_EVIDENCE_SHA256 = "56e22cd0b1f8ee249575267c9966d753183198351be92e1267c1cf628f4a379b"
-AUDIT_SHA256 = "c2a6251ac5ceb05c45c4984804496ab8471e374fc2910a8b323d3f3abe5613b5"
+AUDIT_SHA256 = "3e80fd1c55ea546a7e2b6fa98a97ac1c1bb60462f5ebd230ad141ab93e8b1965"
 EXTRA_LOCKED_SOURCES = ("servo-paint-api", "servo", "servo-constellation", "servo-constellation-traits")
 SYN_SEEDS = (
     ("align-syn-owners", "compatibility-synstructure-candidate.Cargo.lock"),
@@ -328,8 +333,9 @@ def overlay_sources(candidate, revision):
     return commit
 
 
-def repin_yanked(lock, crates, caches):
+def repin_yanked(workspace, crates, caches):
     step("repin yanked crates")
+    lock = workspace / "Cargo.lock"
     text = lock.read_text()
     for name, old, old_sum, new, new_sum in YANKED_REPINS:
         source = 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
@@ -344,6 +350,11 @@ def repin_yanked(lock, crates, caches):
         print(f"{name} {old} -> {new}")
     lock.write_text(text)
     require(digest(lock) == REPINNED_LOCK, f"repinned lock {digest(lock)} differs from {REPINNED_LOCK}")
+    manifest = workspace / "Cargo.toml"
+    previous_serde = 'serde = { version = "=1.0.229", features = ["derive"] }'
+    manifest_text = manifest.read_text()
+    require(manifest_text.count(previous_serde) == 1, "unexpected Serde declaration in the v4 manifest")
+    manifest.write_text(manifest_text.replace(previous_serde, previous_serde.replace("1.0.229", "1.0.230")))
     print(f"lock {REPINNED_LOCK}: OK")
 
 
@@ -480,7 +491,7 @@ def main():
     export_sources(root)
     crates, pdf = fetch_all(work, root, [path.resolve() for path in args.archive_cache])
     candidate = compose(root, crates, pdf)
-    repin_yanked(candidate / "workspace/Cargo.lock", crates, [path.resolve() for path in args.archive_cache])
+    repin_yanked(candidate / "workspace", crates, [path.resolve() for path in args.archive_cache])
     overlay_sources(candidate, args.sources)
     if not args.build:
         print(f"\ncandidate composed and overlaid at {candidate}; rerun with --build to compile the host")

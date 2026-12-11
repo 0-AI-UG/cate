@@ -19,9 +19,12 @@ LOCK_SHA256 = "620d562a3ee6ce3f3cc87e88cacfde1dc5c0457ab9950366742be48f62c40db4"
 NUMBERED_LOCK_SHA256 = "6c2b5f0fa9ab6c0a8159b3e8dbb6d8a4efe37e87ee2ff50d1f6a572942fb7fac"
 ROUTED_LOCK_SHA256 = "db204e823997761655d0257a62990405a19d4db0fdbedbfc9a91d3dcef6aa22e"
 MAIN_RESOURCE_LOCK_SHA256 = "75389d48d879a6940ebdc9bfe4482fc90b447c5d8bc5cdc21e1413ac46e25202"
-# rebuild-host.py repins the yanked pin-project-lite in the v4 lock and builds
-# the first-party sources of the current repository (expanded favicon only).
-REPINNED_LOCK_SHA256 = "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4"
+# rebuild-host.py repins yanked packages and builds current first-party sources
+# for the expanded favicon candidate. Retain the earlier reviewed lock.
+CURRENT_SOURCE_LOCKS = frozenset((
+    "7a3fdc893e6ffe0282560bf04dd06162a044ce18d9abddba9d80ab5e3ef6eee4",
+    "de3caddaf7709bc6cae1d11d465155eb562d68ae8c3974511c092c4783d937a8",
+))
 SOURCE_EVIDENCE_SHA256 = "de5ef4f132ddd84a3ebe44ba79a12f4ef7416b05db55f8f083e41f446e2025b8"
 NUMBERED_SOURCE_EVIDENCE_SHA256 = "3ee521c86b82f27523d1eca51dc162407aa7510151b5f3e60242b7c8c6c3dada"
 ROUTED_SOURCE_EVIDENCE_SHA256 = "35459e2b386018c639bc77f9df66df13f959fd5b29321ca6a4caef539d6e67e8"
@@ -208,8 +211,9 @@ def main():
             selected_evidence = SCOPED_FAVICON_SOURCE_EVIDENCE_SHA256
         if args.expanded_favicon_base:
             selected_evidence = EXPANDED_FAVICON_SOURCE_EVIDENCE_SHA256
-            if digest(args.candidate / "workspace/Cargo.lock") == REPINNED_LOCK_SHA256:
-                selected_lock = REPINNED_LOCK_SHA256
+            candidate_lock = digest(args.candidate / "workspace/Cargo.lock")
+            if candidate_lock in CURRENT_SOURCE_LOCKS:
+                selected_lock = candidate_lock
     elif page_titles:
         selected_lock, selected_build, selected_evidence, schema = (
             MAIN_RESOURCE_LOCK_SHA256, MAIN_RESOURCE_BUILD, TITLE_SOURCE_EVIDENCE_SHA256, 5,
@@ -235,7 +239,7 @@ def main():
     pdf_manifest = None
     if args.native_pull:
         pdf_manifest = check_native_pull_host_sources(args.candidate / "workspace", args.dev_attachment_pdf,
-                                                      selected_lock == REPINNED_LOCK_SHA256)
+                                                      selected_lock in CURRENT_SOURCE_LOCKS)
     if args.expanded_favicon_base:
         source_evidence = subprocess.check_output([
             sys.executable, "-B", str(FIXTURE / "derive-expanded-favicon-source-evidence.py"),

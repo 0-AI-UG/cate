@@ -431,10 +431,11 @@ digests. Keep the Cargo home outside the checkout, or Cargo treats the
 SpiderMonkey helper manifests as workspace members. `CARGO_BUILD_JOBS` sets
 the host build's job count (default 1).
 
-crates.io yanked `pin-project-lite` 0.2.1 through 0.2.18, and the policy
-denies yanked crates. Once the composition matches v4, a declared step repins
-it to 0.2.19 (lock `7a3fdc89…`) and checks the fetched archive against its
-checksum. The audit script accepts only that change with `--repinned-yanked`.
+Once the composition matches v4, the rebuild repins yanked registry packages
+and checks the fetched archives against their checksums. The current lock
+(`de3cadd…`) uses `pin-project-lite` 0.2.19 and `serde`, `serde_core` and
+`serde_derive` 1.0.230. The audit checks the exact replacement lock and confirms
+that the dependency graph matches the reviewed v4 graph.
 
 The live renderer is part of `cate-browser` (`src/servo/frame.rs` and its
 `frame/` modules), so hosts build from current sources. After the repin, the
