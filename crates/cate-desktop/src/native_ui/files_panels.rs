@@ -6,11 +6,13 @@
 
 use super::{
     files_session::{FileClipboard, FilesScreen, FilesSession, PdfFilesSnapshot},
+    layout_session::editable_epoch,
     terminal_file_link::canvas_file_source,
     worker::admitted_epoch,
 };
+use cate_client::{DocumentConnectionIssue, LocalEditId};
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
-use cate_model::{PanelId, PanelKind};
+use cate_model::{Batch, Operation, PanelId, PanelKind};
 use cate_protocol::file_rpc::{FileHandoff, FilePath, MAX_FILE_VIEWS};
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
@@ -57,6 +59,52 @@ impl FilesPanels {
     pub fn with_editor(&mut self, editor: u64) -> Option<&mut FilesSession> {
         self.sessions_mut()
             .find(|session| session.editor_id() == Some(editor))
+    }
+
+    /// An Editor opened from an empty Files panel takes that panel's file
+    /// reference. The runtime can then guard the same buffer when it closes.
+    pub fn remember_editor_file(
+        &self,
+        client: &mut LocalReconnectSession,
+        panel: &PanelId,
+    ) -> Result<Option<LocalEditId>, DocumentConnectionIssue> {
+        if editable_epoch(client).is_none() {
+            return Ok(None);
+        }
+        let Some(path) = self
+            .panels
+            .get(panel)
+            .and_then(|files| files.session.editor_path())
+        else {
+            return Ok(None);
+        };
+        let Some(record) = client
+            .session()
+            .core()
+            .projection()
+            .and_then(|projection| projection.visible().panels.get(panel))
+            .filter(|record| {
+                record.kind == PanelKind::Editor
+                    && record.worktree.is_none()
+                    && record.editor_file_path().is_none()
+            })
+        else {
+            return Ok(None);
+        };
+        let mut record = record.clone();
+        let Ok(value) = serde_json::to_value(path) else {
+            return Ok(None);
+        };
+        record.fields.insert("filePath".into(), value);
+        client
+            .submit(Batch {
+                operations: vec![Operation::ReplacePanel {
+                    id: panel.clone(),
+                    panel: record,
+                }],
+                discard: Default::default(),
+            })
+            .map(Some)
     }
 
     /// What each panel with a session shows.
@@ -183,9 +231,15 @@ impl FilesPanels {
         };
         let stale: Vec<PanelId> = self
             .panels
-            .iter()
-            .filter(|(panel, files)| wanted.get(*panel) != Some(&files.path))
-            .map(|(panel, _)| panel.clone())
+            .iter_mut()
+            .filter_map(|(panel, files)| match wanted.get(panel) {
+                Some(path) if path == &files.path => None,
+                Some(Some(path)) if files.session.editor_path() == Some(path) => {
+                    files.path = Some(path.clone());
+                    None
+                }
+                _ => Some(panel.clone()),
+            })
             .collect();
         for panel in stale {
             self.close(client, &panel);

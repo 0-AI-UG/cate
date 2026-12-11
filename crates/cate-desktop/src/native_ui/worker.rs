@@ -3671,7 +3671,18 @@ impl Owner {
                             }
                         }
                         FilesIntent::Action(action) => {
-                            session.browse_action(client, action, &mut self.editor_generation)
+                            session.browse_action(client, action, &mut self.editor_generation);
+                            match files.remember_editor_file(client, &panel) {
+                                Ok(Some(edit)) => {
+                                    notice = layout_edits
+                                        .track(Ok(edit), "The Editor file could not be kept.");
+                                }
+                                Ok(None) => {}
+                                Err(error) => {
+                                    notice =
+                                        Some(format!("The Editor file could not be kept. {error}"));
+                                }
+                            }
                         }
                         FilesIntent::Editor(id, action) => {
                             session.editor_action(client, id, action, &mut self.editor_generation)

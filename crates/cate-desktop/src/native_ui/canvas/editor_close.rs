@@ -64,13 +64,8 @@ impl WorkspaceCanvas {
         else {
             return false;
         };
-        let record = self.document.panels.get(&panel);
-        let (message, detail) = unsaved_question(
-            record.map_or("", |record| record.title.as_str()),
-            record
-                .and_then(cate_model::Panel::editor_file_path)
-                .as_ref(),
-        );
+        let (title, path) = pane.read(cx).close_file();
+        let (message, detail) = unsaved_question(title, path);
         let answer = window.prompt(
             PromptLevel::Warning,
             &message,

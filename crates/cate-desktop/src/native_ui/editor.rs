@@ -413,6 +413,10 @@ impl EditorPane {
         self.unsaved()
     }
 
+    pub(super) fn close_file(&self) -> (&str, Option<&FilePath>) {
+        (&self.snapshot.title, self.snapshot.path.as_ref())
+    }
+
     pub(super) fn contains_keyboard_focus(&self, window: &Window, cx: &App) -> bool {
         self.input.as_ref().is_some_and(|input| {
             input

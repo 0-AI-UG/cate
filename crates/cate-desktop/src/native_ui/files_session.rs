@@ -284,6 +284,10 @@ impl FilesSession {
         self.editor.as_ref().map(|(id, _)| *id)
     }
 
+    pub fn editor_path(&self) -> Option<&FilePath> {
+        self.editor.as_ref()?.1.snapshot().path.as_ref()
+    }
+
     pub fn pdf(&self) -> Option<&PdfFilesSnapshot> {
         self.pdf.as_deref()
     }
