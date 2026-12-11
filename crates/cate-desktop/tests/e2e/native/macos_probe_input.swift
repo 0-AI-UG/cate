@@ -595,7 +595,7 @@ import Vision
             // also verifies that the Option modifier and release send no bytes.
             try postTerminalClick(app: app, window: window, terminal: terminal.element, pid: pid,
                                   flags: .maskAlternate)
-            try await captureMarker("CATEPTYX10", excluding: "CATEPTYX10MISMATCH", to: "mouse-x10.png")
+            try await captureMarker("CATEPTYPRESS", excluding: "CATEPTYPRESSMISMATCH", to: "mouse-x10.png")
             try postTerminalClick(app: app, window: window, terminal: terminal.element, pid: pid)
             try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("mouse.png"),
                                               until: deadline, desktop: true,
@@ -648,7 +648,7 @@ import Vision
             try postKey(8, flags: .maskControl, app: app, window: window, pid: pid)
             try await captureMarker("CATEPTYKEYPAIR", excluding: "CATEPTYKEYMISMATCH", to: "keyboard.png")
             // With Kitty modes popped, Shift-Return sends legacy CSI u.
-            try postKey(36, flags: .maskShift, app: app, window: window, pid: pid)
+            try postKey(36, character: 0x0d, flags: .maskShift, app: app, window: window, pid: pid)
             try await captureMarker("CATEPTYSHIFTENTER", excluding: "CATEPTYSHIFTMISMATCH", to: "shift-return.png")
         } else {
             // Standard macOS virtual key codes for the A key and Return. The

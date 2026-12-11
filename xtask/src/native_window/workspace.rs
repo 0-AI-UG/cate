@@ -1168,9 +1168,9 @@ int main(void) {
                 "/bin/stty min 0 time 5 || exit; ",
                 "extra=$(/bin/dd bs=1 count=1 2>/dev/null); ",
                 "if [ \"$received\" != \"$(printf '\\033[M !!')\" ] || [ -n \"$extra\" ]; then ",
-                "printf 'CATEPTYX10MISMATCH\\n'; exit 1; fi; ",
+                "printf 'CATEPTYPRESSMISMATCH\\n'; exit 1; fi; ",
                 "/bin/stty min 0 time 250 || exit; ",
-                "printf '\\033[?9l\\033[?1000h\\033[?1006hCATEPTYX10\\n'; ",
+                "printf '\\033[?9l\\033[?1000h\\033[?1006hCATEPTYPRESS\\n'; ",
                 "received=$(/bin/dd bs=1 count=18 2>/dev/null); ",
                 "expected=$(printf '\\033[<0;1;1M\\033[<0;1;1m'); ",
                 // Mouse reporting off, caret at the fourth cell of row 1.
@@ -1221,10 +1221,10 @@ int main(void) {
                 "if [ \"$received\" = \"$expected\" ]; then printf 'CATEPTYKEYPAIR\\n'; ",
                 "else printf 'CATEPTYKEYMISMATCH\\n'; fi; ",
                 // Without Kitty modes Shift-Return is legacy CSI u.
-                "/bin/stty -icanon -echo min 1 time 0 || exit; ",
+                "/bin/stty -icanon -echo min 0 time 80 || exit; ",
                 "received=$(/bin/dd bs=1 count=7 2>/dev/null); ",
                 "if [ \"$received\" = \"$(printf '\\033[13;2u')\" ]; then printf 'CATEPTYSHIFTENTER\\n'; ",
-                "else printf 'CATEPTYSHIFTMISMATCH\\n'; fi; ",
+                "else printf 'CATEPTYSHIFTMISMATCH\\n'; printf '%s' \"$received\" | /usr/bin/od -An -tx1; fi; ",
                 "/bin/stty sane; IFS= read -r keep",
             )),
             FixtureKind::TerminalFit => Some(concat!(
