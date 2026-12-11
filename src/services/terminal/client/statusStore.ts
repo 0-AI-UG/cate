@@ -1,5 +1,5 @@
 // Terminal activity of each open workspace: the runtime's `process.statuses`
-// channel, mirrored while someone looks.
+// channel, mirrored once someone asks.
 
 import { mirrorChannel, subscribeRuntimes, tryRuntimeFor, type ChannelMirror } from '@kernel/rpc/client'
 import type { RuntimeProxy } from '@kernel/rpc/contract'
@@ -11,7 +11,6 @@ interface Entry {
   runtime: RuntimeProxy
   mirror: ChannelMirror<TerminalStatuses>
   snapshot: TerminalStatuses
-  listeners: Set<() => void>
 }
 
 const entries = new Map<string, Entry>()
@@ -21,7 +20,6 @@ function dispose(workspaceId: string): void {
   if (!entry) return
   entries.delete(workspaceId)
   entry.mirror.dispose()
-  for (const l of [...entry.listeners]) l()
 }
 
 subscribeRuntimes(() => {
@@ -37,10 +35,9 @@ function entryFor(workspaceId: string): Entry | null {
   if (existing?.runtime === runtime) return existing
   if (existing) dispose(workspaceId)
   const mirror = mirrorChannel<TerminalStatuses, TerminalStatusChange>(() => runtime.process.statuses(), applyStatusChange)
-  const entry: Entry = { runtime, mirror, snapshot: EMPTY, listeners: new Set() }
+  const entry: Entry = { runtime, mirror, snapshot: EMPTY }
   mirror.subscribe((state) => {
     entry.snapshot = state?.snapshot ?? EMPTY
-    for (const l of [...entry.listeners]) l()
   })
   entries.set(workspaceId, entry)
   return entry
@@ -50,28 +47,6 @@ function entryFor(workspaceId: string): Entry | null {
  *  it is not open. */
 export function terminalStatuses(workspaceId: string): TerminalStatuses {
   return entryFor(workspaceId)?.snapshot ?? EMPTY
-}
-
-/** Calls `listener` when the workspace's terminal statuses or its runtime
- *  change, following it to each new runtime; returns the unsubscribe. */
-export function subscribeTerminalStatuses(workspaceId: string, listener: () => void): () => void {
-  let entry: Entry | null = null
-  const follow = () => {
-    const next = entryFor(workspaceId)
-    if (next === entry) return
-    entry?.listeners.delete(listener)
-    entry = next
-    entry?.listeners.add(listener)
-  }
-  const offRuntimes = subscribeRuntimes(() => {
-    follow()
-    listener()
-  })
-  follow()
-  return () => {
-    entry?.listeners.delete(listener)
-    offRuntimes()
-  }
 }
 
 /** A working directory to copy for the workspace: the given panel's terminal,

@@ -22,6 +22,7 @@ describe('threads', () => {
     expect(listed({ agents: { p: agent({ status: 'notRunning', present: true }) } })).toEqual(['p'])
     expect(listed({ agents: { p: agent({ status: 'running', present: true }) } })).toEqual([])
     expect(listed({ agents: { p: agent({ status: 'finished', present: false }) } })).toEqual([])
+    expect(listed({ agents: { p: agent({ status: 'notRunning', present: false }) } })).toEqual([])
   })
 
   it('agents without status are no threads and add up to one warning', () => {
