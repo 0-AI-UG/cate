@@ -13,10 +13,7 @@ pub use shortcut_preferences::{ShortcutPreferences, StoredShortcut};
 mod sidebar_preferences;
 pub use sidebar_preferences::{SIDEBAR_TINT_OPACITIES, SidebarPreferences};
 mod terminal_preferences;
-pub use terminal_preferences::{
-    LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TERMINAL_CONTRASTS, TERMINAL_SCROLL_SPEEDS,
-    TerminalPreferences,
-};
+pub use terminal_preferences::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
 mod notification_preferences;
 pub use notification_preferences::NotificationPreferenceChange;
 mod device;

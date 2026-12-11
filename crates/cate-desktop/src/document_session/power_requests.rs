@@ -354,8 +354,8 @@ mod tests {
             Some(Message::Request { id: 2, method, .. }) if method == POLL_WORKSPACE_SETTINGS
         ));
         let change = WorkspaceSettingChange {
-            key: "browserHomepage".into(),
-            value: serde_json::json!("https://home.test/"),
+            key: "defaultShellPath".into(),
+            value: serde_json::json!("/bin/home"),
         };
         assert!(requests.set(&change));
         assert_eq!(requests.take_request(), Some(Message::Cancel { id: 2 }));

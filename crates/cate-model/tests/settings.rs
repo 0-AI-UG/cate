@@ -113,6 +113,10 @@ fn malformed_external_shortcut_values_leave_the_native_default_in_effect() {
 fn catalog_checks_values() {
     let device = SettingsTable::device();
     let workspace = SettingsTable::workspace();
+    assert_eq!(
+        device.default_value("activeThemeId"),
+        Some(json!("graphite"))
+    );
     assert_eq!(device.default_value("uiScale"), Some(json!(1.0)));
     assert!(device.validate("uiScale", &json!(1.2)));
     assert!(!device.validate("uiScale", &json!(2)));
@@ -131,8 +135,8 @@ fn catalog_checks_values() {
         &json!([{"id": "m", "target": {"destination": "-oProxyCommand=x"}}])
     ));
     assert!(!workspace.validate("terminalScrollback", &json!(50)));
-    assert_eq!(workspace.default_value("browserHomepage"), Some(json!("")));
-    assert!(workspace.validate("browserHomepage", &json!("https://x.dev")));
+    assert_eq!(workspace.default_value("defaultShellPath"), Some(json!("")));
+    assert!(workspace.validate("defaultShellPath", &json!("/bin/zsh")));
     assert!(workspace.validate("browserSearchEngine", &json!("brave")));
     assert!(!workspace.validate("browserSearchEngine", &json!("yahoo")));
     assert!(!workspace.validate("runtimeNetwork", &json!("lan")));
@@ -151,17 +155,17 @@ fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
     let workspace = SettingsTable::workspace();
     let values = workspace.normalize(&json!({
         "terminalScrollback": 5,
-        "browserHomepage": "https://x.dev",
+        "defaultShellPath": "/bin/zsh",
         "junk": 1,
     }));
     assert_eq!(values["terminalScrollback"], json!(2000));
-    assert_eq!(values["browserHomepage"], json!("https://x.dev"));
+    assert_eq!(values["defaultShellPath"], json!("/bin/zsh"));
     assert!(!values.contains_key("junk"));
 
     let device = SettingsTable::device();
-    let preferences = device.normalize(&json!({"uiScale": 1.2, "zoomSpeed": 99}));
+    let preferences = device.normalize(&json!({"uiScale": 1.2, "editorFontSize": 99}));
     assert_eq!(preferences["uiScale"], json!(1.2));
-    assert_eq!(preferences["zoomSpeed"], json!(1.0));
+    assert_eq!(preferences["editorFontSize"], json!(12));
 
     let canvas = device.normalize_slice(
         &["snapToGrid", "placementPicker"],
@@ -178,9 +182,7 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
     let service = SettingsTable::workspace_service();
     let keys = service.keys().collect::<Vec<_>>();
     for key in [
-        "browserHomepage",
         "browserSearchEngine",
-        "browserNewTabBehavior",
         "autoSuspendIdleTerminals",
         "panelRelationsEnabled",
         "closeWorktreePanelsOnDelete",
@@ -199,8 +201,8 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
     assert!(!service.has("runtimeNetwork"));
     assert!(!service.has("agentHookInjection"));
     assert!(!service.has("uiScale"));
-    assert!(service.validate("browserHomepage", &json!("https://example.test")));
-    assert!(!service.validate("browserHomepage", &json!(3)));
+    assert!(service.validate("defaultShellPath", &json!("/bin/zsh")));
+    assert!(!service.validate("defaultShellPath", &json!(3)));
 }
 
 #[test]

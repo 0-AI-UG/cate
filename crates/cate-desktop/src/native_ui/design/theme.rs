@@ -157,7 +157,7 @@ pub(in crate::native_ui) fn remove_custom_theme(choice: &mut AppearancePreferenc
     choice.custom_themes.retain(|theme| theme["id"] != id);
     let defaults = AppearancePreferences::default();
     if choice.active == id {
-        choice.active = defaults.active;
+        choice.active = SYSTEM.into();
     }
     if choice.system_dark == id {
         choice.system_dark = defaults.system_dark;
@@ -856,6 +856,8 @@ mod tests {
         assert_eq!(ids.last(), Some(&"intellij-light"));
         assert!(by_id("nord").unwrap().dark && !by_id("one-light").unwrap().dark);
         let mut choice = AppearancePreferences::default();
+        assert_eq!(resolve(&choice, false).id, "graphite");
+        choice.active = SYSTEM.into();
         assert_eq!(resolve(&choice, true).id, "graphite");
         assert_eq!(resolve(&choice, false).id, "light-subtle");
         choice.system_light = "one-light".into();

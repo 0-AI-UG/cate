@@ -484,7 +484,7 @@ in Git history and the sibling checkout.
 - Dragging a connection's midpoint control to bend its curve, as in
   Electron.
 - Legacy 85% node scale-in, worktree wash setting, sidebar peek,
-  screenshot toolbar item, grid style and wallpaper settings, New Canvas.
+  screenshot toolbar item, grid style setting, New Canvas.
 - Electron's worktree switch on a panel tab (`WorktreeTabSwitch`: fork
   glyph and worktree name, hover highlight, focus and move menu).
 - The desktop does not use the `toolbar`, `inWorktree`, `opens` or

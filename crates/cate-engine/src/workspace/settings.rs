@@ -511,20 +511,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_browser_homepage_persists_by_its_catalog_name_and_publishes_one_change() {
+    async fn the_default_shell_persists_by_its_catalog_name_and_publishes_one_change() {
         let fixture = Fixture::new();
         let settings = WorkspaceSettings::open(fixture.endpoint.clone())
             .await
             .unwrap();
         let initial = settings.state.borrow().snapshot();
-        assert_eq!(values(&initial)["browserHomepage"], json!(""));
+        assert_eq!(values(&initial)["defaultShellPath"], json!(""));
         assert_eq!(
             values(&initial).len(),
             SettingsTable::workspace_service().keys().count()
         );
 
         let changed = settings
-            .set(set("browserHomepage", json!("https://example.test/")))
+            .set(set("defaultShellPath", json!("/bin/example")))
             .await
             .unwrap();
         assert_eq!(
@@ -532,13 +532,13 @@ mod tests {
             WorkspaceSettingsFeed::Change {
                 epoch: initial.cursor().epoch.clone(),
                 revision: 1,
-                patch: [("browserHomepage".into(), json!("https://example.test/"))]
+                patch: [("defaultShellPath".into(), json!("/bin/example"))]
                     .into_iter()
                     .collect(),
             }
         );
         let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
-        assert_eq!(stored["browserHomepage"], json!("https://example.test/"));
+        assert_eq!(stored["defaultShellPath"], json!("/bin/example"));
         // A subscriber one revision behind gets only the change; an older or
         // foreign cursor gets the full snapshot.
         assert_eq!(settings.poll(initial.cursor()).await.unwrap(), changed);
@@ -552,7 +552,7 @@ mod tests {
         ));
         // Setting the same value again changes nothing.
         let same = settings
-            .set(set("browserHomepage", json!("https://example.test/")))
+            .set(set("defaultShellPath", json!("/bin/example")))
             .await
             .unwrap();
         assert_eq!(values(&same).len(), 0);
@@ -563,8 +563,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            values(&reopened.state.borrow().snapshot())["browserHomepage"],
-            json!("https://example.test/")
+            values(&reopened.state.borrow().snapshot())["defaultShellPath"],
+            json!("/bin/example")
         );
     }
 
@@ -577,24 +577,24 @@ mod tests {
         let initial = settings.state.borrow().snapshot();
         let revision_zero = initial.cursor();
         assert_eq!(revision_zero.revision, 0);
-        assert_eq!(values(&initial)["browserHomepage"], json!(""));
+        assert_eq!(values(&initial)["defaultShellPath"], json!(""));
         assert_eq!(values(&initial)["panelRelationsEnabled"], json!(true));
 
-        let homepage = set("browserHomepage", json!("https://example.test/"));
+        let shell = set("defaultShellPath", json!("/bin/example"));
         let (write, first) =
-            tokio::join!(settings.set(homepage.clone()), settings.poll(revision_zero));
+            tokio::join!(settings.set(shell.clone()), settings.poll(revision_zero));
         let first = first.unwrap();
         assert_eq!(write.unwrap(), first);
         let revision_one = first.cursor();
         assert_eq!(revision_one.revision, 1);
         assert_eq!(
             values(&first),
-            json!({"browserHomepage": "https://example.test/"})
+            json!({"defaultShellPath": "/bin/example"})
                 .as_object()
                 .unwrap()
         );
 
-        let unchanged = settings.set(homepage).await.unwrap();
+        let unchanged = settings.set(shell).await.unwrap();
         assert_eq!(unchanged.cursor(), revision_one);
         assert!(values(&unchanged).is_empty());
 
@@ -619,7 +619,7 @@ mod tests {
             .unwrap();
         for change in [
             set("browserSearchEngine", json!("altavista")),
-            set("browserHomepage", json!(7)),
+            set("defaultShellPath", json!(7)),
             set("noSuchSetting", json!(true)),
             set("cliEnabled", json!("yes")),
             set("keepRunningWhile", json!(["always"])),
@@ -658,26 +658,21 @@ mod tests {
     #[tokio::test]
     async fn hand_edits_keep_valid_keys_and_publish_while_running() {
         let fixture = Fixture::new();
-        fixture.write(
-            br#"{"browserHomepage":"https://a.test/","browserSearchEngine":"nope","junk":1}"#,
-        );
+        fixture.write(br#"{"defaultShellPath":"/bin/a","browserSearchEngine":"nope","junk":1}"#);
         let settings = WorkspaceSettings::open(fixture.endpoint.clone())
             .await
             .unwrap();
         let initial = settings.state.borrow().snapshot();
-        assert_eq!(
-            values(&initial)["browserHomepage"],
-            json!("https://a.test/")
-        );
+        assert_eq!(values(&initial)["defaultShellPath"], json!("/bin/a"));
         assert_eq!(values(&initial)["browserSearchEngine"], json!("google"));
 
-        fixture.write(br#"{"browserHomepage":"https://b.test/","panelRelationsEnabled":false}"#);
+        fixture.write(br#"{"defaultShellPath":"/bin/b","panelRelationsEnabled":false}"#);
         assert!(settings.refresh_external().await.unwrap());
         let change = settings.poll(initial.cursor()).await.unwrap();
         assert_eq!(change.cursor().revision, 1);
         assert_eq!(
             Value::Object(values(&change).clone()),
-            json!({"browserHomepage": "https://b.test/", "panelRelationsEnabled": false})
+            json!({"defaultShellPath": "/bin/b", "panelRelationsEnabled": false})
         );
         // An unchanged file publishes nothing; the next write takes the new
         // baseline without a conflict.
@@ -688,7 +683,7 @@ mod tests {
             .await
             .unwrap();
         let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
-        assert_eq!(stored["browserHomepage"], json!("https://b.test/"));
+        assert_eq!(stored["defaultShellPath"], json!("/bin/b"));
         assert_eq!(stored["closeWorktreePanelsOnDelete"], json!(false));
     }
 
@@ -699,7 +694,7 @@ mod tests {
             .await
             .unwrap();
         let local = settings
-            .set(set("browserHomepage", json!("https://local.test/")))
+            .set(set("defaultShellPath", json!("/bin/local")))
             .await
             .unwrap();
         let cursor = local.cursor();
@@ -713,7 +708,7 @@ mod tests {
             "a file echo advanced the live observer"
         );
         assert_eq!(settings.state.borrow().revision, cursor.revision);
-        fixture.write(br#"{"browserHomepage":"https://external.test/"}"#);
+        fixture.write(br#"{"defaultShellPath":"/bin/external"}"#);
         assert!(settings.refresh_external().await.unwrap());
         let external = observing.await.unwrap();
         assert_eq!(settings.state.receiver_count(), 0);
@@ -722,7 +717,7 @@ mod tests {
             WorkspaceSettingsFeed::Change {
                 epoch: cursor.epoch,
                 revision: cursor.revision + 1,
-                patch: json!({"browserHomepage": "https://external.test/"})
+                patch: json!({"defaultShellPath": "/bin/external"})
                     .as_object()
                     .unwrap()
                     .clone(),
@@ -733,15 +728,12 @@ mod tests {
         assert!(pending(cancelled.as_mut()));
         assert_eq!(settings.state.receiver_count(), 1);
         drop(cancelled);
-        fixture.write(br#"{"browserHomepage":"https://later.test/"}"#);
+        fixture.write(br#"{"defaultShellPath":"/bin/later"}"#);
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(settings.state.receiver_count(), 0);
         let later = settings.poll(external.cursor()).await.unwrap();
         assert_eq!(later.cursor().revision, external.cursor().revision + 1);
-        assert_eq!(
-            values(&later)["browserHomepage"],
-            json!("https://later.test/")
-        );
+        assert_eq!(values(&later)["defaultShellPath"], json!("/bin/later"));
     }
 
     #[test]
@@ -753,7 +745,7 @@ mod tests {
             .unwrap()
             .block_on(async {
                 let fixture = Fixture::new();
-                fixture.write(br#"{"browserHomepage":"https://initial.test/"}"#);
+                fixture.write(br#"{"defaultShellPath":"/bin/initial"}"#);
                 let settings = WorkspaceSettings::open(fixture.endpoint.clone())
                     .await
                     .unwrap();
@@ -770,9 +762,9 @@ mod tests {
                 entered.await.unwrap();
                 let (stale, ()) = tokio::join!(
                     biased;
-                    settings.set(set("browserHomepage", json!("https://stale.test/"))),
+                    settings.set(set("defaultShellPath", json!("/bin/stale"))),
                     async {
-                        fixture.write(br#"{"browserHomepage":"https://outside.test/"}"#);
+                        fixture.write(br#"{"defaultShellPath":"/bin/outside"}"#);
                         assert!(!settings.refresh_external().await.unwrap());
                         release.send(()).unwrap();
                     }
@@ -782,13 +774,10 @@ mod tests {
                 assert!(settings.refresh_external().await.unwrap());
                 let outside = settings.poll(initial.clone()).await.unwrap();
                 assert_eq!(outside.cursor().revision, initial.revision + 1);
-                assert_eq!(
-                    values(&outside)["browserHomepage"],
-                    json!("https://outside.test/")
-                );
+                assert_eq!(values(&outside)["defaultShellPath"], json!("/bin/outside"));
                 assert_eq!(
                     fs::read(fixture.path()).unwrap(),
-                    br#"{"browserHomepage":"https://outside.test/"}"#
+                    br#"{"defaultShellPath":"/bin/outside"}"#
                 );
 
                 let (ready, entered) = tokio::sync::oneshot::channel();
@@ -800,7 +789,7 @@ mod tests {
                 entered.await.unwrap();
                 let (newest, ()) = tokio::join!(
                     biased;
-                    settings.set(set("browserHomepage", json!("https://final.test/"))),
+                    settings.set(set("defaultShellPath", json!("/bin/final"))),
                     async {
                         // The previous accepted bytes are still on disk.
                         assert!(!settings.refresh_external().await.unwrap());
@@ -813,13 +802,10 @@ mod tests {
                 assert!(settings.refresh_external().await.unwrap());
                 let current = settings.state.borrow().snapshot();
                 assert_eq!(current.cursor(), newest.cursor());
-                assert_eq!(
-                    values(&current)["browserHomepage"],
-                    json!("https://final.test/")
-                );
+                assert_eq!(values(&current)["defaultShellPath"], json!("/bin/final"));
                 let disk: Value =
                     serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
-                assert_eq!(disk["browserHomepage"], json!("https://final.test/"));
+                assert_eq!(disk["defaultShellPath"], json!("/bin/final"));
             });
     }
 
@@ -838,7 +824,7 @@ mod tests {
     async fn a_corrupt_file_refuses_every_api_area_until_a_valid_file_returns() {
         let fixture = Fixture::new();
         // A corrupt file that would grant terminal input never widens access.
-        fixture.write(br#"{"cliTerminalInputEnabled":true,"browserHomepage":"#);
+        fixture.write(br#"{"cliTerminalInputEnabled":true,"defaultShellPath":"#);
         let warnings = WorkspaceNotifications::new(fixture.endpoint.epoch().clone());
         let settings =
             WorkspaceSettings::open_reporting(fixture.endpoint.clone(), warnings.clone())
@@ -869,7 +855,7 @@ mod tests {
         drop(restarted);
 
         // A repaired file restores the catalog policy and the warning goes.
-        fixture.write(br#"{"browserHomepage":"https://a.test/"}"#);
+        fixture.write(br#"{"defaultShellPath":"/bin/a"}"#);
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(
             view.cli_policy(),
@@ -878,8 +864,8 @@ mod tests {
         assert!(view.cli_policy().enabled);
         assert!(warnings.warnings().is_empty());
         assert_eq!(
-            settings.state.borrow().values["browserHomepage"],
-            json!("https://a.test/")
+            settings.state.borrow().values["defaultShellPath"],
+            json!("/bin/a")
         );
     }
 
@@ -903,7 +889,7 @@ mod tests {
 
         // An unrelated edit writes a valid file that keeps the areas closed.
         settings
-            .set(set("browserHomepage", json!("https://b.test/")))
+            .set(set("defaultShellPath", json!("/bin/b")))
             .await
             .unwrap();
         assert!(warnings.warnings().is_empty());
@@ -913,8 +899,8 @@ mod tests {
             .unwrap();
         assert_eq!(reopened.view().cli_policy(), CliPolicy::default());
         assert_eq!(
-            reopened.state.borrow().values["browserHomepage"],
-            json!("https://b.test/")
+            reopened.state.borrow().values["defaultShellPath"],
+            json!("/bin/b")
         );
     }
 

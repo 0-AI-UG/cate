@@ -101,7 +101,7 @@ macro_rules! def {
 
 pub static CATALOG: &[SettingDef] = &[
     // Appearance (device).
-    def!("activeThemeId", Device, "system"),
+    def!("activeThemeId", Device, "graphite"),
     def!("systemLightThemeId", Device, "light-subtle"),
     // Legacy used `dark-cold`; the native built-in dark theme is `graphite`.
     def!("systemDarkThemeId", Device, "graphite"),
@@ -140,12 +140,6 @@ pub static CATALOG: &[SettingDef] = &[
     def!("terminalFontSize", Device, 0, |v| number_in(
         v, 0.0, 32.0, true
     )),
-    def!("terminalScrollSpeed", Device, 1.0, |v| number_in(
-        v, 0.25, 3.0, false
-    )),
-    def!("terminalContrast", Device, 4.5, |v| number_in(
-        v, 1.0, 21.0, false
-    )),
     def!("terminalCursorBlink", Device, false),
     def!("terminalOptionIsMeta", Device, true),
     // Desktop shell (device).
@@ -153,19 +147,12 @@ pub static CATALOG: &[SettingDef] = &[
     def!("betaUpdatesEnabled", Device, false),
     def!("disableGpuRasterization", Device, false),
     // Canvas (device).
-    def!("zoomSpeed", Device, 1.0, |v| number_in(v, 0.5, 3.0, false)),
     def!("canvasGridStyle", Device, "lines", |v| one_of(
         v,
         &["dots", "lines", "none"]
     )),
-    def!("canvasBackgroundImagePath", Device, ""),
-    def!("canvasBackgroundImageOpacity", Device, 0.4, |v| number_in(
-        v, 0.0, 1.0, false
-    )),
-    def!("showWorktreeTerritory", Device, true),
     def!("snapToGrid", Device, false),
     def!("placementPicker", Device, true),
-    def!("autoFocusLargestVisibleNode", Device, false),
     // Sidebar (device).
     def!("sidebarTintOpacity", Device, 1.0, |v| number_in(
         v, 0.3, 1.0, false
@@ -219,14 +206,9 @@ pub static CATALOG: &[SettingDef] = &[
         usage_price
     )),
     // Browser (workspace).
-    def!("browserHomepage", Workspace, ""),
     def!("browserSearchEngine", Workspace, "google", |v| one_of(
         v,
         &["google", "duckDuckGo", "bing", "brave"]
-    )),
-    def!("browserNewTabBehavior", Workspace, "startPage", |v| one_of(
-        v,
-        &["startPage", "homepage"]
     )),
     // Terminal (workspace). An empty shell resolves at spawn time.
     def!("defaultShellPath", Workspace, ""),

@@ -347,6 +347,7 @@ fn legacy_name_and_type_aliases_are_rejected() {
 #[test]
 fn configured_system_choices_and_matching_fallbacks_resolve() {
     let mut choice = AppearancePreferences {
+        active: SYSTEM.into(),
         system_dark: "nord".into(),
         system_light: "one-light".into(),
         ..AppearancePreferences::default()

@@ -1,12 +1,11 @@
 use super::{TerminalSurface, WorkspaceCanvas};
 use crate::native_ui::{
-    design::ActiveCateTheme, terminal_session::TerminalScroll, terminal_settings, worker::Request,
+    design::ActiveCateTheme, terminal_session::TerminalScroll, worker::Request,
 };
 use cate_model::PanelId;
 use cate_protocol::terminal_screen::{Cursor, Frame, modes};
 use gpui_kit::{
-    AnyElement, Context, KeyDownEvent, Role, ScrollDelta, ScrollEvent, div, point, prelude::*, px,
-    relative,
+    AnyElement, Context, KeyDownEvent, Role, ScrollEvent, div, prelude::*, px, relative,
 };
 
 impl WorkspaceCanvas {
@@ -55,7 +54,6 @@ impl WorkspaceCanvas {
         let Some(grid) = surface.grid.get() else {
             return;
         };
-        let event = &scaled(event, terminal_settings::scroll_speed(cx));
         let modes = surface.frame.metadata.modes;
         let pointer = self
             .terminal_pointers
@@ -146,21 +144,6 @@ pub(super) fn scroll_thumb(frame: &Frame, cx: &Context<WorkspaceCanvas>) -> Opti
 
 /// The thumb's top and height as fractions of the screen, for a view
 /// `offset` rows above the live screen.
-/// The wheel `event` with its delta scaled by the scroll speed setting.
-fn scaled(event: &ScrollEvent, speed: f32) -> ScrollEvent {
-    ScrollEvent {
-        delta: match event.delta {
-            ScrollDelta::Lines(lines) => {
-                ScrollDelta::Lines(point(lines.x * speed, lines.y * speed))
-            }
-            ScrollDelta::Pixels(pixels) => {
-                ScrollDelta::Pixels(point(pixels.x * speed, pixels.y * speed))
-            }
-        },
-        ..event.clone()
-    }
-}
-
 fn thumb_span(offset: u16, rows: u16, history: u16) -> Option<(f32, f32)> {
     if offset == 0 || rows == 0 || history == 0 {
         return None;

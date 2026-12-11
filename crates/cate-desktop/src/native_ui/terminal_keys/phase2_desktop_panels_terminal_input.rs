@@ -32,10 +32,9 @@ fn macos_control_v_stays_a_terminal_byte_while_command_v_selects_clipboard_paste
 }
 
 #[test]
-fn terminal_settings_feed_the_native_option_key_contrast_and_inherited_font() {
+fn terminal_settings_feed_the_native_option_key_and_inherited_font() {
     let preferences = TerminalPreferences {
         option_is_meta: false,
-        contrast: 7.0,
         ..Default::default()
     };
     let option_e = KeyDownEvent {
@@ -56,10 +55,6 @@ fn terminal_settings_feed_the_native_option_key_contrast_and_inherited_font() {
         "é".as_bytes()
     );
 
-    let paired = terminal_settings::contrasted([70; 3], [30; 3], preferences.contrast);
-    let lower = terminal_settings::contrasted([70; 3], [30; 3], 4.5);
-    assert!(paired[0] > lower[0]);
-    assert!(paired.iter().all(|channel| *channel == paired[0]));
     assert!(!preferences.cursor_blink);
     assert_eq!(
         terminal_settings::font_size(&preferences),

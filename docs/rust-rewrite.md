@@ -5192,7 +5192,7 @@ browser/protocol implementation technologies are replaced.
 | runtime/push | engine/runtime/push + mobile/native notification extension | Sealed payloads, invalid-target cleanup, revoke and collapse |
 | workspace/document | model/document + engine/workspace/document + client/document | Shared placement, atomic guards, optimistic convergence, durable ack, undo |
 | workspace/lifecycle | engine/workspace/trust + client/workspaces | Open/trust sequencing, revoke, close/history/forget |
-| workspace/canvas | model/canvas + desktop/layout | Placement, mini docks, pan/zoom, minimap, territory, detachment and culling |
+| workspace/canvas | model/canvas + desktop/layout | Placement, mini docks, pan/zoom, minimap, detachment and culling |
 | workspace/files | engine/workspace/files + client/features/files | Path grants, symlinks, CRUD/search/watch, imports, scoped serving and conflicts |
 | workspace/repository | engine/workspace/repository + client/features/repository | Git operations, PRs/auth, worktree reconcile, bounded status/diff caches |
 | workspace/skills | engine/workspace/skills + client/features/skills | Sources/registry, install/mirrors, trust, atomic publish, edited-copy protection |

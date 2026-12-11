@@ -77,17 +77,10 @@ fn a_refused_edit_rolls_back_to_the_runtime_value() {
 #[test]
 fn a_later_edit_of_the_same_key_stays_when_an_earlier_one_settles() {
     let mut settings = ready();
-    let first = settings
-        .edit("browserHomepage", json!("https://a.dev"))
-        .unwrap();
-    let _second = settings
-        .edit("browserHomepage", json!("https://b.dev"))
-        .unwrap();
+    let first = settings.edit("defaultShellPath", json!("/bin/a")).unwrap();
+    let _second = settings.edit("defaultShellPath", json!("/bin/b")).unwrap();
     assert!(!settings.settle(&first));
-    assert_eq!(
-        settings.get("browserHomepage"),
-        Some(json!("https://b.dev"))
-    );
+    assert_eq!(settings.get("defaultShellPath"), Some(json!("/bin/b")));
 }
 
 #[test]
@@ -105,33 +98,24 @@ fn invalid_values_are_refused_locally() {
 fn remote_changes_apply_and_a_skipped_revision_resubscribes() {
     let mut settings = ready();
     assert_eq!(
-        settings.apply(change(1, json!({"browserHomepage": "https://a.dev"}))),
+        settings.apply(change(1, json!({"defaultShellPath": "/bin/a"}))),
         Update::Changed
     );
+    assert_eq!(settings.get("defaultShellPath"), Some(json!("/bin/a")));
     assert_eq!(
-        settings.get("browserHomepage"),
-        Some(json!("https://a.dev"))
-    );
-    assert_eq!(
-        settings.apply(change(3, json!({"browserHomepage": "https://b.dev"}))),
+        settings.apply(change(3, json!({"defaultShellPath": "/bin/b"}))),
         Update::Resubscribe
     );
     // Changes wait for the fresh snapshot; confirmed values stay shown.
     assert_eq!(
-        settings.apply(change(4, json!({"browserHomepage": "https://c.dev"}))),
+        settings.apply(change(4, json!({"defaultShellPath": "/bin/c"}))),
         Update::Unchanged
     );
-    assert_eq!(
-        settings.get("browserHomepage"),
-        Some(json!("https://a.dev"))
-    );
+    assert_eq!(settings.get("defaultShellPath"), Some(json!("/bin/a")));
     let mut values = SettingsTable::workspace().defaults();
-    values.insert("browserHomepage".into(), json!("https://b.dev"));
+    values.insert("defaultShellPath".into(), json!("/bin/b"));
     assert_eq!(settings.apply(snapshot(0, values)), Update::Changed);
-    assert_eq!(
-        settings.get("browserHomepage"),
-        Some(json!("https://b.dev"))
-    );
+    assert_eq!(settings.get("defaultShellPath"), Some(json!("/bin/b")));
     assert_eq!(
         settings.apply(change(1, json!({"panelRelationsEnabled": false}))),
         Update::Changed
@@ -151,7 +135,7 @@ fn a_snapshot_keeps_valid_keys_beside_invalid_ones() {
 }
 
 #[test]
-fn the_browser_homepage_edit_reply_and_its_echo_apply_once() {
+fn the_default_shell_edit_reply_and_its_echo_apply_once() {
     let mut settings = WorkspaceSettings::new(SettingsTable::workspace_service());
     assert_eq!(settings.cursor(), None);
     settings.apply(snapshot(4, SettingsTable::workspace_service().defaults()));
@@ -163,16 +147,13 @@ fn the_browser_homepage_edit_reply_and_its_echo_apply_once() {
         })
     );
     let edit = settings
-        .edit("browserHomepage", json!("https://home.test/"))
+        .edit("defaultShellPath", json!("/bin/home"))
         .unwrap();
     // The runtime answers with the change the edit made, then settles it.
-    let reply = change(5, json!({"browserHomepage": "https://home.test/"}));
+    let reply = change(5, json!({"defaultShellPath": "/bin/home"}));
     assert_eq!(settings.apply(reply.clone()), Update::Unchanged);
     assert!(!settings.settle(&edit));
-    assert_eq!(
-        settings.get("browserHomepage"),
-        Some(json!("https://home.test/"))
-    );
+    assert_eq!(settings.get("defaultShellPath"), Some(json!("/bin/home")));
     // The subscription delivers the same change again: no resubscribe.
     assert_eq!(settings.apply(reply), Update::Unchanged);
     assert_eq!(settings.cursor().unwrap().revision, 5);
@@ -181,7 +162,7 @@ fn the_browser_homepage_edit_reply_and_its_echo_apply_once() {
         settings.apply(Event::Change {
             epoch: EpochId::new("restarted").unwrap(),
             revision: 1,
-            patch: map(json!({"browserHomepage": "https://other.test/"})),
+            patch: map(json!({"defaultShellPath": "/bin/other"})),
         }),
         Update::Resubscribe
     );

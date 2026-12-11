@@ -31,7 +31,7 @@ pub struct AppearancePreferences {
 impl Default for AppearancePreferences {
     fn default() -> Self {
         Self {
-            active: "system".into(),
+            active: "graphite".into(),
             system_dark: "graphite".into(),
             system_light: "light-subtle".into(),
             ui_scale: 1.0,

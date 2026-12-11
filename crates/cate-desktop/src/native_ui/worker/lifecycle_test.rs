@@ -114,7 +114,7 @@ async fn saving_appearance_publishes_the_new_selection_and_restores_it_on_worker
     prepare_private_directory(&engine_root).unwrap();
     let (release, _) = SigningKey::generate().unwrap();
     let defaults = cate_desktop::AppearancePreferences::default();
-    assert_eq!(defaults.active, "system");
+    assert_eq!(defaults.active, "graphite");
     let light = cate_desktop::AppearancePreferences {
         active: "one-light".into(),
         ..defaults.clone()

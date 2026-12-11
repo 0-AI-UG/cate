@@ -37,7 +37,7 @@ async fn saving_and_reopening_device_appearance_projects_the_selected_light_chro
     };
     let mut device = DesktopDevice::open(config()).await.unwrap();
     let before = device.workspaces().appearance_preferences().await.unwrap();
-    assert_eq!(before.active, "system");
+    assert_eq!(before.active, "graphite");
     let dark = resolve(&before, true);
     assert!(dark.dark);
 

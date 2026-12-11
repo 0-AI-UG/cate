@@ -73,7 +73,7 @@ pub(super) fn screen(
                 advance: sample.width(),
                 font_size,
                 row_height: terminal_settings::row_height(font_size),
-                contrast: preferences.contrast,
+                contrast: terminal_settings::MINIMUM_CONTRAST,
                 caret_on: !blinking || terminal_settings::blink_phase(window, cx),
                 focused,
             }

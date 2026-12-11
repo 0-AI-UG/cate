@@ -249,7 +249,6 @@ fn admitted_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochId
 /// Text inputs survive renders until the runtime value they edit changes.
 #[derive(Default)]
 pub(super) struct WorkspaceSettingsInputs {
-    homepage: Option<(Entity<InputState>, String)>,
     scrollback: Option<(Entity<InputState>, String)>,
     shell: Option<(Entity<InputState>, String)>,
 }
@@ -288,61 +287,17 @@ fn send(
 pub(super) fn render_browser(
     screen: &WorkspaceSettingsScreen,
     folder: &DesktopWorkspace,
-    inputs: &mut WorkspaceSettingsInputs,
-    window: &mut Window,
+    _inputs: &mut WorkspaceSettingsInputs,
+    _window: &mut Window,
     cx: &mut Context<WorkspacesView>,
 ) -> AnyElement {
     let Some(values) = screen.values.as_ref() else {
-        inputs.homepage = None;
         return div()
             .text_sm()
             .child(screen.error.unwrap_or("Waiting for workspace settings…"))
             .into_any_element();
     };
     let text = |key: &str| values.get(key).and_then(Value::as_str).unwrap_or_default();
-    let homepage = text("browserHomepage").to_owned();
-    let state = text_input(&mut inputs.homepage, &homepage, window, cx);
-    let entered = state.read(cx).value().trim().to_owned();
-    let apply = {
-        let folder = folder.clone();
-        let state = state.clone();
-        bind_button_action(
-            Button::new("workspace-browser-homepage-apply")
-                .small()
-                .label("Apply")
-                .disabled(screen.saving || entered == homepage),
-            cx,
-            move |view, _, cx| {
-                let value = state.read(cx).value().trim().to_owned();
-                send(
-                    view,
-                    &folder,
-                    WorkspaceSettingsIntent::Set {
-                        key: "browserHomepage",
-                        value: json!(value),
-                    },
-                    cx,
-                );
-            },
-        )
-    };
-    let homepage_row = design::setting_row(
-        "Homepage",
-        Some("Shared by everyone in this workspace. Leave empty for the start page.".into()),
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div().w(ui_px(240.)).child(
-                    Input::new(&state)
-                        .id("workspace-browser-homepage")
-                        .aria_label("Homepage"),
-                ),
-            )
-            .child(apply),
-        cx,
-    );
     let search = choice(
         screen,
         folder,
@@ -358,23 +313,11 @@ pub(super) fn render_browser(
         ],
         cx,
     );
-    let new_tab = choice(
-        screen,
-        folder,
-        "workspace-browser-new-tab",
-        "New tabs open",
-        "browserNewTabBehavior",
-        text("browserNewTabBehavior"),
-        &[("startPage", "Start page"), ("homepage", "Homepage")],
-        cx,
-    );
     div()
         .flex()
         .flex_col()
         .child(div().pt_4().font_semibold().child("This workspace"))
-        .child(homepage_row)
         .child(design::setting_row("Search engine", None, search, cx))
-        .child(design::setting_row("New tabs open", None, new_tab, cx))
         .when_some(screen.error, |page, error| {
             page.child(div().text_sm().child(error))
         })
@@ -587,9 +530,9 @@ mod tests {
     use super::*;
     use cate_model::EpochId;
 
-    fn snapshot(epoch: &EpochId, revision: u64, homepage: &str) -> WorkspaceSettingsFeed {
+    fn snapshot(epoch: &EpochId, revision: u64, shell: &str) -> WorkspaceSettingsFeed {
         let mut values = SettingsTable::workspace_service().defaults();
-        values.insert("browserHomepage".into(), json!(homepage));
+        values.insert("defaultShellPath".into(), json!(shell));
         WorkspaceSettingsFeed::Snapshot {
             epoch: epoch.clone(),
             revision,
@@ -600,31 +543,31 @@ mod tests {
     fn edit(owner: &mut WorkspaceSettingsOwner, value: &str) {
         let edit = owner
             .settings
-            .edit("browserHomepage", json!(value))
+            .edit("defaultShellPath", json!(value))
             .unwrap();
         owner.pending = Some(edit);
         owner.publish();
     }
 
     #[test]
-    fn a_confirmed_homepage_edit_stays_and_a_refused_one_rolls_back() {
+    fn a_confirmed_shell_edit_stays_and_a_refused_one_rolls_back() {
         let epoch = EpochId::new("workspace-settings").unwrap();
         let mut owner = WorkspaceSettingsOwner::default();
         owner.screen.viewers.insert(SettingsViewer::Browser);
         owner.receive(Ok(snapshot(&epoch, 2, "")), true, Some(&epoch));
         owner.publish();
-        assert_eq!(owner.screen().value("browserHomepage"), Some(&json!("")));
+        assert_eq!(owner.screen().value("defaultShellPath"), Some(&json!("")));
 
-        edit(&mut owner, "https://home.test/");
+        edit(&mut owner, "/bin/home");
         assert!(owner.screen().saving);
         assert_eq!(
-            owner.screen().value("browserHomepage"),
-            Some(&json!("https://home.test/"))
+            owner.screen().value("defaultShellPath"),
+            Some(&json!("/bin/home"))
         );
         let reply = WorkspaceSettingsFeed::Change {
             epoch: epoch.clone(),
             revision: 3,
-            patch: [("browserHomepage".into(), json!("https://home.test/"))]
+            patch: [("defaultShellPath".into(), json!("/bin/home"))]
                 .into_iter()
                 .collect(),
         };
@@ -632,11 +575,11 @@ mod tests {
         owner.publish();
         assert!(!owner.screen().saving);
         assert_eq!(
-            owner.screen().value("browserHomepage"),
-            Some(&json!("https://home.test/"))
+            owner.screen().value("defaultShellPath"),
+            Some(&json!("/bin/home"))
         );
 
-        edit(&mut owner, "https://refused.test/");
+        edit(&mut owner, "/bin/refused");
         owner.receive(
             Err(cate_protocol::RpcError {
                 code: RpcErrorCode::Conflict,
@@ -648,8 +591,8 @@ mod tests {
         owner.publish();
         assert_eq!(owner.screen().error, Some(CHANGED));
         assert_eq!(
-            owner.screen().value("browserHomepage"),
-            Some(&json!("https://home.test/"))
+            owner.screen().value("defaultShellPath"),
+            Some(&json!("/bin/home"))
         );
     }
 
@@ -781,13 +724,9 @@ mod tests {
         let epoch = EpochId::new("current").unwrap();
         let old = EpochId::new("old").unwrap();
         let mut owner = WorkspaceSettingsOwner::default();
-        owner.receive(
-            Ok(snapshot(&old, 1, "https://old.test/")),
-            true,
-            Some(&epoch),
-        );
+        owner.receive(Ok(snapshot(&old, 1, "/bin/old")), true, Some(&epoch));
         owner.publish();
-        assert_eq!(owner.screen().value("browserHomepage"), None);
+        assert_eq!(owner.screen().value("defaultShellPath"), None);
         assert_eq!(owner.screen().error, Some(READ_ERROR));
         assert!(owner.retry_deadline().is_some());
     }

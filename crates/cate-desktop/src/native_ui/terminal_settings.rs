@@ -5,9 +5,7 @@
 
 use super::{WorkspacesView, design, worker::Request};
 use crate::native_ui::design::ui_px;
-use cate_desktop::{
-    LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TERMINAL_SCROLL_SPEEDS, TerminalPreferences,
-};
+use cate_desktop::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
 use gpui_kit::{
     AnyElement, App, Context, Entity, Global, IntoElement, ParentElement, Styled, Subscription,
     Window, WindowId,
@@ -16,7 +14,6 @@ use gpui_kit::{
         button::Button,
         input::{Input, InputEvent, InputState},
         menu::{DropdownMenu, PopupMenuItem},
-        slider::{Slider, SliderEvent, SliderState},
         switch::Switch,
     },
     div,
@@ -32,6 +29,8 @@ const DEFAULT_FONT_FAMILY: &str = "Menlo";
 const DEFAULT_FONT_SIZE: f32 = 13.0;
 /// The row height the default font size draws with.
 const DEFAULT_ROW_HEIGHT: f32 = 17.0;
+/// The least WCAG contrast terminal text draws with (AA).
+pub(super) const MINIMUM_CONTRAST: f32 = 4.5;
 /// xterm's caret blink interval.
 const BLINK: Duration = Duration::from_millis(600);
 
@@ -78,16 +77,6 @@ pub(super) fn font_size_inheriting(preferences: &TerminalPreferences, editor_fon
 
 pub(super) fn row_height(font_size: f32) -> f32 {
     (font_size * DEFAULT_ROW_HEIGHT / DEFAULT_FONT_SIZE).round()
-}
-
-/// Scales a wheel or trackpad delta by the scroll speed setting.
-pub(super) fn scroll_speed(cx: &App) -> f32 {
-    let speed = current(cx).scroll_speed;
-    if TERMINAL_SCROLL_SPEEDS.contains(&speed) {
-        speed
-    } else {
-        1.0
-    }
 }
 
 pub(super) fn option_is_meta(cx: &App) -> bool {
@@ -179,13 +168,11 @@ fn ratio(first: [u8; 3], second: [u8; 3]) -> f32 {
     (first.max(second) + 0.05) / (first.min(second) + 0.05)
 }
 
-/// The page's text and slider controls, rebuilt when the settings change
-/// from elsewhere.
+/// The page's text controls, rebuilt when the settings change from
+/// elsewhere.
 pub(super) struct TerminalSettingsInputs {
     shown: TerminalPreferences,
     font_family: Entity<InputState>,
-    scroll: Entity<SliderState>,
-    contrast: Entity<SliderState>,
     _events: Vec<Subscription>,
 }
 
@@ -206,22 +193,6 @@ impl TerminalSettingsInputs {
             })
         };
         let font_family = text(&shown.font_family, "e.g., Menlo, Monaco", window, cx);
-        let slider = |range: &std::ops::RangeInclusive<f32>,
-                      step: f32,
-                      value: f32,
-                      cx: &mut Context<WorkspacesView>| {
-            let (min, max) = (*range.start(), *range.end());
-            cx.new(|_| {
-                SliderState::new()
-                    .min(min)
-                    .max(max)
-                    .step(step)
-                    .default_value(value)
-            })
-        };
-        let scroll = slider(&TERMINAL_SCROLL_SPEEDS, 0.25, shown.scroll_speed, cx);
-        // Above ~7:1 nearly all text is already forced to black or white.
-        let contrast = slider(&(1.0..=7.0), 0.1, shown.contrast.min(7.0), cx);
         let commit_text = |state: &Entity<InputState>,
                            apply: fn(&mut TerminalPreferences, String),
                            cx: &mut Context<WorkspacesView>| {
@@ -232,39 +203,14 @@ impl TerminalSettingsInputs {
                 }
             })
         };
-        let commit_slider = |state: &Entity<SliderState>,
-                             apply: fn(&mut TerminalPreferences, f32),
-                             cx: &mut Context<WorkspacesView>| {
-            cx.subscribe(state, move |view, _, event: &SliderEvent, cx| match event {
-                SliderEvent::Release(value) => {
-                    let value = value.start();
-                    view.change_terminal_preferences(|preferences| apply(preferences, value), cx);
-                }
-                SliderEvent::Change(_) => cx.notify(),
-            })
-        };
-        let events = vec![
-            commit_text(
-                &font_family,
-                |preferences, value| preferences.font_family = value,
-                cx,
-            ),
-            commit_slider(
-                &scroll,
-                |preferences, value| preferences.scroll_speed = value,
-                cx,
-            ),
-            commit_slider(
-                &contrast,
-                |preferences, value| preferences.contrast = value,
-                cx,
-            ),
-        ];
+        let events = vec![commit_text(
+            &font_family,
+            |preferences, value| preferences.font_family = value,
+            cx,
+        )];
         Self {
             shown,
             font_family,
-            scroll,
-            contrast,
             _events: events,
         }
     }
@@ -323,8 +269,6 @@ impl WorkspacesView {
                     });
                 })
         };
-        let scroll_speed = inputs.scroll.read(cx).value().start();
-        let contrast = inputs.contrast.read(cx).value().start();
         div()
             .flex()
             .flex_col()
@@ -343,29 +287,6 @@ impl WorkspacesView {
                 "Font size override",
                 Some("Default uses the editor font size.".into()),
                 Self::terminal_font_size_select(preferences.font_size, cx),
-                cx,
-            ))
-            .child(design::setting_row(
-                "Scroll speed",
-                Some(format!("{scroll_speed:.2}x").into()),
-                div().w(ui_px(160.0)).child(
-                    Slider::new(&inputs.scroll).accessibility_label("Terminal scroll speed"),
-                ),
-                cx,
-            ))
-            .child(design::setting_row(
-                "Text contrast",
-                Some(
-                    if contrast <= 1.0 {
-                        "Off. Theme colors shown exactly.".to_owned()
-                    } else {
-                        format!("{contrast:.1}:1. Lifts dim text (4.5 = WCAG AA).")
-                    }
-                    .into(),
-                ),
-                div().w(ui_px(160.0)).child(
-                    Slider::new(&inputs.contrast).accessibility_label("Terminal text contrast"),
-                ),
                 cx,
             ))
             .child(design::setting_row(

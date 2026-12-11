@@ -3,9 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
 
 /// This device's terminal settings (legacy client settings `terminalFontFamily`,
-/// `terminalFontSize`, `terminalScrollSpeed`, `terminalContrast`,
-/// `terminalCursorBlink`, `terminalOptionIsMeta`, `linkOpenTarget`, and the
-/// default shell path).
+/// `terminalFontSize`, `terminalCursorBlink`, `terminalOptionIsMeta`,
+/// `linkOpenTarget`, and the default shell path).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TerminalPreferences {
@@ -15,11 +14,6 @@ pub struct TerminalPreferences {
     /// 0 uses the default size.
     #[serde(rename = "terminalFontSize")]
     pub font_size: u8,
-    #[serde(rename = "terminalScrollSpeed")]
-    pub scroll_speed: f32,
-    /// Minimum WCAG contrast ratio; 1 uses theme colors exactly.
-    #[serde(rename = "terminalContrast")]
-    pub contrast: f32,
     /// Off by default: each blink repaints the terminal.
     #[serde(rename = "terminalCursorBlink")]
     pub cursor_blink: bool,
@@ -49,8 +43,6 @@ impl Default for TerminalPreferences {
         Self {
             font_family: String::new(),
             font_size: 0,
-            scroll_speed: 1.0,
-            contrast: 4.5,
             cursor_blink: false,
             option_is_meta: true,
             default_shell: String::new(),
@@ -60,15 +52,11 @@ impl Default for TerminalPreferences {
 }
 
 pub const MAX_TERMINAL_FONT_SIZE: u8 = 32;
-pub const TERMINAL_SCROLL_SPEEDS: std::ops::RangeInclusive<f32> = 0.25..=3.0;
-pub const TERMINAL_CONTRASTS: std::ops::RangeInclusive<f32> = 1.0..=21.0;
 const MAX_TEXT: usize = 1024;
 
 impl TerminalPreferences {
     pub fn valid(&self) -> bool {
         self.font_size <= MAX_TERMINAL_FONT_SIZE
-            && TERMINAL_SCROLL_SPEEDS.contains(&self.scroll_speed)
-            && TERMINAL_CONTRASTS.contains(&self.contrast)
             && [&self.font_family, &self.default_shell]
                 .iter()
                 .all(|text| text.len() <= MAX_TEXT && !text.contains(['\0', '\n']))
@@ -124,7 +112,6 @@ mod tests {
         let chosen = TerminalPreferences {
             font_family: "JetBrains Mono".into(),
             font_size: 15,
-            scroll_speed: 2.5,
             option_is_meta: false,
             default_shell: "/bin/bash".into(),
             link_open_target: LinkOpenTarget::External,
@@ -140,19 +127,19 @@ mod tests {
                 ..chosen.clone()
             },
             TerminalPreferences {
-                scroll_speed: 0.0,
-                ..chosen.clone()
-            },
-            TerminalPreferences {
-                contrast: f32::NAN,
+                font_family: "Menlo\n".into(),
                 ..chosen.clone()
             },
         ] {
             assert!(save(root, &invalid).is_err());
         }
         assert_eq!(load(root).unwrap(), chosen);
-        // Missing keys keep their defaults.
-        fs::write(&path, br#"{"terminalFontSize":12}"#).unwrap();
+        // Missing keys keep their defaults; removed settings are ignored.
+        fs::write(
+            &path,
+            br#"{"terminalFontSize":12,"terminalScrollSpeed":2,"terminalContrast":7}"#,
+        )
+        .unwrap();
         assert_eq!(
             load(root).unwrap(),
             TerminalPreferences {

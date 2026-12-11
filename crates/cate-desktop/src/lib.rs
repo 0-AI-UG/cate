@@ -51,10 +51,7 @@ pub use app::DesktopUiState;
 #[cfg(unix)]
 pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]
-pub use app::{
-    LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TERMINAL_CONTRASTS, TERMINAL_SCROLL_SPEEDS,
-    TerminalPreferences,
-};
+pub use app::{LinkOpenTarget, MAX_TERMINAL_FONT_SIZE, TerminalPreferences};
 #[cfg(unix)]
 pub use app::{SIDEBAR_TINT_OPACITIES, SidebarPreferences};
 pub use app::{ShortcutPreferences, StoredShortcut};
