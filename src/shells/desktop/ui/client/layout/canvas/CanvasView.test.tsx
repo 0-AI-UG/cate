@@ -73,6 +73,29 @@ describe('CanvasView', () => {
     expect(world.style.transform).toBe('scale(2) translate(5px, 10px)')
   })
 
+  it('mounts a panel exposed by fast zoom-out before the next staging frame', () => {
+    vi.useFakeTimers()
+    try {
+      const store = canvasViewFor('ws', 'c1')!
+      act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
+      act(() => store.getState().setContainerSize({ width: 300, height: 300 }))
+      const node = () => container.querySelector('[data-node-id="n2"]')
+      expect(node()).toBeNull()
+
+      // Jump from beyond the overscan (x=375) to inside the viewport (x=240).
+      act(() => store.getState().setZoomAndOffset(0.6, { x: 0, y: 0 }))
+      const world = container.querySelector<HTMLElement>('[data-canvas-world]')!
+      expect(world.style.transform).toBe('scale(0.6) translate(0px, 0px)')
+      const exposed = node()
+      expect(exposed).not.toBeNull()
+
+      act(() => store.getState().setZoomAndOffset(1, { x: 0, y: 0 }))
+      expect(node()).toBe(exposed)
+      act(() => vi.advanceTimersByTime(120))
+      expect(node()).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
   it('a node offers Move into Dock instead of maximize: its tab goes after the canvas panel', async () => {
     act(() => root.render(<CanvasView workspaceId="ws" canvasId="c1" canvasPanelId="canvas-panel" />))
     await frames()
