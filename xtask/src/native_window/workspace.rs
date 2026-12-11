@@ -1184,7 +1184,9 @@ int main(void) {
                 "if [ \"$received\" = \"$(printf '\\033[D\\033[D\\033[D')\" ]; then ",
                 "printf '\\033[4;1HCATEPTYALTCLICK\\n'; ",
                 "else printf '\\033[4;1HCATEPTYALTMISMATCH\\n'; fi; ",
-                "/bin/stty sane; IFS= read -r keep",
+                "/bin/stty sane; IFS= read -r pasted; ",
+                "if [ \"$pasted\" = CATECLIPPASTE ]; then printf 'CATEPTYPASTE\\n'; ",
+                "else printf 'CATEPTYPASTEMISMATCH\\n'; fi; IFS= read -r keep",
             )),
             FixtureKind::TerminalLink => Some(concat!(
                 "--shell-arg=/bin/stty -icanon -echo min 1 time 0 || exit 1; ",

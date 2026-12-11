@@ -607,6 +607,41 @@ import Vision
                                               until: deadline, desktop: true,
                                               expectedLabels: ["CATEPTYALTCLICK"],
                                               absentLabels: ["CATEPTYALTMISMATCH"])
+
+            let pasteboard = NSPasteboard.general
+            let previous = try ProbeClipboardSnapshot(pasteboard)
+            try postTerminalClick(app: app, window: window, terminal: terminal.element, pid: pid,
+                                  clickCount: 2)
+            try postKey(try layoutKeyCode(for: "c"), flags: .maskCommand, app: app, window: window, pid: pid)
+            let copied: (String, Int) = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the Terminal selection did not copy to the native clipboard"
+            ) {
+                let count = pasteboard.changeCount
+                guard count != previous.changeCount, let text = pasteboard.string(forType: .string),
+                      pasteboard.changeCount == count else { return nil }
+                return (text, count)
+            }
+            try previous.restore(pasteboard, after: copied.1)
+            guard copied.0 == "CATEPTYREADY" else {
+                throw ProbeError("the Terminal copied different text from the selected word")
+            }
+
+            let pastePrevious = try ProbeClipboardSnapshot(pasteboard)
+            pasteboard.clearContents()
+            guard pasteboard.setString("CATECLIPPASTE\n", forType: .string) else {
+                try pastePrevious.restore(pasteboard, after: pasteboard.changeCount)
+                throw ProbeError("the native clipboard could not hold the fixture paste")
+            }
+            let fixtureChange = pasteboard.changeCount
+            do {
+                try postKey(try layoutKeyCode(for: "v"), flags: .maskCommand, app: app, window: window, pid: pid)
+                try await captureMarker("CATEPTYPASTE", excluding: "CATEPTYPASTEMISMATCH", to: "paste.png")
+            } catch {
+                try pastePrevious.restore(pasteboard, after: fixtureChange)
+                throw error
+            }
+            try pastePrevious.restore(pasteboard, after: fixtureChange)
         } else if mode == .keyboard {
             // The fixture disables terminal signals and accepts exactly the
             // negotiated Kitty press and release for Control-C.
@@ -1341,7 +1376,7 @@ import Vision
 
     private static func postTerminalClick(app: AXUIElement, window: AXUIElement,
                                           terminal: AXUIElement, pid: Int32,
-                                          flags: CGEventFlags = []) throws {
+                                          flags: CGEventFlags = [], clickCount: Int64 = 1) throws {
         try DisplayState().requireInputSession()
         let windows = ownedWindowIDs(pid: pid)
         guard let actual = focusedWindow(app, pid: pid), CFEqual(actual, window),
@@ -1388,7 +1423,7 @@ import Vision
                 throw ProbeError("the owned Cate terminal geometry changed before the mouse report")
             }
             event.flags = flags
-            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.setIntegerValueField(.mouseEventClickState, value: clickCount)
             event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
             event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
                                        value: Int64(windowID))
