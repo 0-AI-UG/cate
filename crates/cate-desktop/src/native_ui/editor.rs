@@ -10,8 +10,8 @@ use cate_protocol::file_rpc::{
     text::{DiskObservation, DiskVersion, MAX_TEXT_BYTES},
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EntityInputHandler, IntoElement, KeyBinding, Render, Window,
-    actions,
+    AnyElement, App, Context, Entity, EntityInputHandler, Focusable, IntoElement, KeyBinding,
+    Render, Window, actions,
     base::{Disableable, StyledExt},
     component::{
         ActiveTheme, Sizable,
@@ -411,6 +411,16 @@ impl EditorPane {
     /// Whether closing this editor would lose edits (legacy close guard).
     pub(super) fn has_unsaved_changes(&self) -> bool {
         self.unsaved()
+    }
+
+    pub(super) fn contains_keyboard_focus(&self, window: &Window, cx: &App) -> bool {
+        self.input.as_ref().is_some_and(|input| {
+            input
+                .state
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+        })
     }
 
     /// Whether a save this editor started is still in flight.

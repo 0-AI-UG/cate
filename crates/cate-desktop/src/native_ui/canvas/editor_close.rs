@@ -8,6 +8,22 @@ use cate_model::{FilePath, PanelId, PlacementTarget};
 use gpui_kit::{App, Context, Entity, PromptLevel, Window};
 
 impl WorkspaceCanvas {
+    /// Editor input can take focus without selecting its canvas node, for
+    /// example when a file opens through the Files tree's accessibility action.
+    pub(super) fn keyboard_editor(&self, window: &Window, cx: &App) -> Option<PanelId> {
+        self.files_views
+            .iter()
+            .find_map(|(panel, (body, browsing))| {
+                if *browsing {
+                    return None;
+                }
+                let pane = body.clone().downcast::<EditorPane>().ok()?;
+                pane.read(cx)
+                    .contains_keyboard_focus(window, cx)
+                    .then(|| panel.clone())
+            })
+    }
+
     /// The live Editor of `panel` when it holds unsaved edits.
     fn unsaved_editor(&self, panel: &PanelId, cx: &App) -> Option<Entity<EditorPane>> {
         let (body, browsing) = self.files_views.get(panel)?;

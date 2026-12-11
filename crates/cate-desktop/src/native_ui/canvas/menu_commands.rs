@@ -62,7 +62,10 @@ impl WorkspaceCanvas {
             CanvasCommand::NewTerminal => self.spawn(SpawnKind::Terminal, window, cx),
             CanvasCommand::NewBrowser => self.spawn(SpawnKind::Browser, window, cx),
             CanvasCommand::ClosePanel => {
-                if let Some(panel) = self.focused_panel() {
+                if let Some(panel) = self
+                    .keyboard_editor(window, cx)
+                    .or_else(|| self.focused_panel())
+                {
                     self.close_tabs(&[panel], window, cx);
                 }
             }
