@@ -31,6 +31,8 @@ fn frame(revision: u64) -> Frame {
             links: vec![],
             title: String::new(),
             history_lines: 0,
+            scrolled_lines: 0,
+            selection_generation: 0,
             blocked: false,
             clipboard_requests_denied: 0,
         },
@@ -517,6 +519,7 @@ fn viewport_changes_coalesce_and_reopen_one_stable_view_even_at_capacity() {
     let first = next(&mut c);
     let mut f = frame(1);
     f.metadata.history_lines = 10;
+    f.metadata.scrolled_lines = 10;
     let (response, bytes) = offer(&first, Packet::Snapshot(f.snapshot()), None);
     c.receive(a, response).unwrap();
     let fetch = c.take_bulk_fetch().unwrap();
@@ -561,6 +564,7 @@ fn retired_viewport_downloads_cannot_install_and_offsets_are_verified_before_pro
     let first = next(&mut c);
     let mut f = frame(1);
     f.metadata.history_lines = 10;
+    f.metadata.scrolled_lines = 10;
     f.cursor.viewport = 4;
     let (response, bytes) = offer(&first, Packet::Snapshot(f.snapshot()), None);
     c.receive(a, response).unwrap();
@@ -596,6 +600,7 @@ fn ended_views_reopen_without_execution_and_new_remote_opens_remain_ordered() {
     let first = next(&mut c);
     let mut f = frame(1);
     f.metadata.history_lines = 2;
+    f.metadata.scrolled_lines = 2;
     let exit = Some(rpc::ScreenExit {
         code: Some(0),
         signal: None,

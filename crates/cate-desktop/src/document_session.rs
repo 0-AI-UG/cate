@@ -1288,15 +1288,24 @@ impl LocalDocumentSession {
         cursor: cate_protocol::terminal_screen::Cursor,
         selection: cate_protocol::terminal_rpc::TerminalSelection,
     ) -> Result<TerminalTextReadId, TerminalTextIssue> {
+        self.copy_terminal_text_target(cate_protocol::terminal_rpc::TerminalTextTarget::Observed {
+            cursor,
+            selection,
+        })
+    }
+    pub fn copy_terminal_text_target(
+        &mut self,
+        target: cate_protocol::terminal_rpc::TerminalTextTarget,
+    ) -> Result<TerminalTextReadId, TerminalTextIssue> {
         if self.core.state() != cate_client::DocumentConnectionState::Live
             || self
                 .core
                 .projection()
-                .is_none_or(|p| p.confirmed().epoch != cursor.epoch)
+                .is_none_or(|p| &p.confirmed().epoch != target.epoch())
         {
             return Err(TerminalTextIssue::NotConnected);
         }
-        self.text.read(cursor, selection)
+        self.text.read_target(target)
     }
     pub fn take_terminal_text(&mut self) -> Option<TerminalTextResult> {
         self.text.take_result()

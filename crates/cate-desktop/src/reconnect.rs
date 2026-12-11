@@ -700,6 +700,12 @@ impl LocalReconnectSession {
     ) -> Result<cate_client::TerminalTextReadId, cate_client::TerminalTextIssue> {
         self.session.copy_terminal_text(cursor, selection)
     }
+    pub fn copy_terminal_text_target(
+        &mut self,
+        target: cate_protocol::terminal_rpc::TerminalTextTarget,
+    ) -> Result<cate_client::TerminalTextReadId, cate_client::TerminalTextIssue> {
+        self.session.copy_terminal_text_target(target)
+    }
     pub fn take_terminal_text(&mut self) -> Option<cate_client::TerminalTextResult> {
         self.session.take_terminal_text()
     }

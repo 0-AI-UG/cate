@@ -195,6 +195,7 @@ impl TerminalScreen {
         for mode in [
             SwapScreenAndSetRestoreCursor,
             CursorKeys,
+            ReportX10MousePress,
             ReportMouseClicks,
             ReportCellMouseMotion,
             ReportAllMouseMotion,
@@ -253,17 +254,43 @@ impl TerminalScreen {
         };
         use cate_protocol::{
             RpcErrorCode as E,
-            terminal_rpc::{MAX_TERMINAL_TEXT_BYTES, TerminalSelectionKind as K},
+            terminal_rpc::{
+                MAX_TERMINAL_TEXT_BYTES, TerminalSelectionKind as K, TerminalTextTarget,
+            },
         };
         if !request.valid() {
             return Err(E::InvalidRequest);
         }
-        if request.cursor.revision != self.revision
-            || usize::from(request.cursor.viewport) > self.term.grid().history_size()
-        {
-            return Err(E::Conflict);
-        }
-        let selection = &request.selection;
+        let history_lines = self.term.grid().history_size();
+        let (selection, viewport) = match &request.target {
+            TerminalTextTarget::Observed { cursor, selection } => {
+                if cursor.revision != self.revision || usize::from(cursor.viewport) > history_lines
+                {
+                    return Err(E::Conflict);
+                }
+                (selection.clone(), cursor.viewport)
+            }
+            TerminalTextTarget::Anchored { selection, .. } => {
+                let (scrolled_lines, generation) = self.term.selection_coordinates();
+                if self.blocked {
+                    return Err(E::Gone);
+                }
+                let selection = selection
+                    .resolve(
+                        generation,
+                        scrolled_lines,
+                        history_lines as u16,
+                        cate_protocol::terminal_screen::Size {
+                            rows: self.size.rows,
+                            cols: self.size.cols,
+                            pixel_width: self.size.pixel_width,
+                            pixel_height: self.size.pixel_height,
+                        },
+                    )
+                    .ok_or(E::Gone)?;
+                (selection, 0)
+            }
+        };
         for point in [selection.start, selection.end] {
             if i32::from(point.line) < -(self.term.grid().history_size() as i32)
                 || i32::from(point.line) >= i32::from(self.size.rows)
@@ -300,7 +327,7 @@ impl TerminalScreen {
         };
         let text = match selection.kind {
             K::Visible => {
-                let top = -(request.cursor.viewport as i16);
+                let top = -(viewport as i16);
                 let bottom = top + self.size.rows as i16 - 1;
                 if self.blocked {
                     return Err(E::Gone);
@@ -421,7 +448,7 @@ impl TerminalScreen {
             .filter(|(native, _)| flags.contains(*native))
             .fold(0, |all, (_, bit)| all | bit)
         };
-        let mode_bits = [
+        let mut mode_bits = [
             (TermMode::SHOW_CURSOR, wire::modes::SHOW_CURSOR),
             (TermMode::APP_CURSOR, wire::modes::APP_CURSOR),
             (TermMode::APP_KEYPAD, wire::modes::APP_KEYPAD),
@@ -519,6 +546,12 @@ impl TerminalScreen {
             CursorShape::HollowBlock => wire::Shape::HollowBlock,
             CursorShape::Hidden => wire::Shape::Hidden,
         };
+        if native.modes.contains(TermMode::MOUSE_X10)
+            && !native.modes.intersects(TermMode::MOUSE_MODE)
+        {
+            mode_bits |= wire::modes::MOUSE_X10;
+        }
+        let (scrolled_lines, selection_generation) = self.term.selection_coordinates();
         let frame = wire::Frame {
             cursor: wire::Cursor {
                 viewport: offset,
@@ -550,6 +583,8 @@ impl TerminalScreen {
                 title: native.title,
                 history_lines: u16::try_from(native.history_lines)
                     .map_err(|_| wire::ScreenError::Limit)?,
+                scrolled_lines,
+                selection_generation,
                 blocked: native.blocked,
                 clipboard_requests_denied: native.clipboard_requests_denied,
             },
@@ -873,11 +908,18 @@ impl TerminalScreen {
                 [level(n / 36), level((n / 6) % 6), level(n % 6)]
             }
             232..256 => [8 + (index as u8 - 232) * 10; 3],
-            256 | 267 => p.foreground,
+            256 => p.foreground,
             257 => p.background,
-            268 => p.foreground.map(|v| v / 2),
             258 => p.cursor,
-            259..267 => p.ansi[index - 259].map(|v| v / 2),
+            259..267 => {
+                let Rgb { r, g, b } = self.color(index - 259);
+                [r / 2, g / 2, b / 2]
+            }
+            267 => return self.color(256),
+            268 => {
+                let Rgb { r, g, b } = self.color(256);
+                [r / 2, g / 2, b / 2]
+            }
             _ => p.foreground,
         };
         Rgb { r, g, b }
@@ -1056,6 +1098,24 @@ mod tests {
                     | m::UTF8_MOUSE),
             0
         );
+    }
+
+    #[test]
+    fn x10_is_used_only_without_another_mouse_tracking_mode() {
+        use cate_protocol::terminal_screen::modes as m;
+        let mut screen = screen();
+        let epoch = cate_model::EpochId::new("x10").unwrap();
+        for (command, tracking) in [
+            (&b"\x1b[?9h\x1b[?9$p"[..], m::MOUSE_X10),
+            (&b"\x1b[?1002h"[..], m::MOUSE_DRAG),
+            (&b"\x1b[?1002l"[..], m::MOUSE_X10),
+            (&b"\x1b[?9l"[..], 0),
+        ] {
+            screen.feed(command).unwrap();
+            let frame = screen.frame(epoch.clone(), 1).unwrap();
+            assert_eq!(frame.metadata.modes & m::MOUSE_TRACKING, tracking);
+        }
+        assert_eq!(screen.pending_reply(), b"\x1b[?9;1$y");
     }
 
     #[test]
@@ -1352,39 +1412,48 @@ mod tests {
         use cate_protocol::{terminal_rpc::*, terminal_screen::Cursor};
         TerminalTextRequest {
             read: 1,
-            cursor: Cursor {
-                epoch: cate_model::EpochId::new("copy").unwrap(),
-                terminal: 1,
-                revision: s.revision,
-                viewport: 0,
-            },
-            selection: TerminalSelection {
-                start: TerminalTextPoint {
-                    line: start.0,
-                    col: start.1,
+            target: TerminalTextTarget::Observed {
+                cursor: Cursor {
+                    epoch: cate_model::EpochId::new("copy").unwrap(),
+                    terminal: 1,
+                    revision: s.revision,
+                    viewport: 0,
                 },
-                end: TerminalTextPoint {
-                    line: end.0,
-                    col: end.1,
+                selection: TerminalSelection {
+                    start: TerminalTextPoint {
+                        line: start.0,
+                        col: start.1,
+                    },
+                    end: TerminalTextPoint {
+                        line: end.0,
+                        col: end.1,
+                    },
+                    kind,
                 },
-                kind,
             },
         }
     }
     #[test]
     fn copied_visible_viewport_masks_concealed_cells_and_keeps_exact_history_bounds() {
-        use cate_protocol::{RpcErrorCode as E, terminal_rpc::TerminalSelectionKind as K};
+        use cate_protocol::{
+            RpcErrorCode as E,
+            terminal_rpc::{TerminalSelectionKind as K, TerminalTextTarget},
+        };
         let mut s = screen();
         s.feed(" A\tB\x1b[8m界e\u{301}\x1b[28mZ\r\nsecond\r\nthird\r\nfourth\r\nlive".as_bytes())
             .unwrap();
         let mut request = text_request(&s, (-1, 0), (2, 19), K::Visible);
-        request.cursor.viewport = 1;
+        if let TerminalTextTarget::Observed { cursor, .. } = &mut request.target {
+            cursor.viewport = 1;
+        }
         assert_eq!(
             s.selected_text(&request).unwrap(),
             b" A\tB   Z\nsecond\nthird\nfourth"
         );
         let mut forged = request.clone();
-        forged.selection.end.line += 1;
+        if let TerminalTextTarget::Observed { selection, .. } = &mut forged.target {
+            selection.end.line += 1;
+        }
         assert_eq!(s.selected_text(&forged), Err(E::InvalidRequest));
         s.feed(b"!").unwrap();
         assert_eq!(s.selected_text(&request), Err(E::Conflict));
@@ -1567,7 +1636,10 @@ mod tests {
     }
     #[test]
     fn copied_history_requires_current_revision_and_real_retained_grid_bounds() {
-        use cate_protocol::{RpcErrorCode as E, terminal_rpc::TerminalSelectionKind as K};
+        use cate_protocol::{
+            RpcErrorCode as E,
+            terminal_rpc::{TerminalSelectionKind as K, TerminalTextTarget},
+        };
         let mut s = screen();
         for n in 0..15 {
             s.feed(format!("row-{n:02}\r\n").as_bytes()).unwrap();
@@ -1575,16 +1647,92 @@ mod tests {
         let request = text_request(&s, (-10, 0), (-10, 5), K::Linear);
         assert_eq!(s.selected_text(&request).unwrap(), b"row-02");
         let mut bad = request.clone();
-        bad.selection.start.line = -11;
+        if let TerminalTextTarget::Observed { selection, .. } = &mut bad.target {
+            selection.start.line = -11;
+        }
         assert_eq!(s.selected_text(&bad), Err(E::InvalidRequest));
         bad = request.clone();
-        bad.selection.start.col = 20;
+        if let TerminalTextTarget::Observed { selection, .. } = &mut bad.target {
+            selection.start.col = 20;
+        }
         assert_eq!(s.selected_text(&bad), Err(E::InvalidRequest));
         s.feed(b"changed").unwrap();
         assert_eq!(s.selected_text(&request), Err(E::Conflict));
         s.feed(b"\x1b[?1049hALT").unwrap();
         let request = text_request(&s, (-1, 0), (0, 1), K::Linear);
         assert_eq!(s.selected_text(&request), Err(E::InvalidRequest));
+    }
+
+    fn anchored_row_zero(
+        screen: &TerminalScreen,
+    ) -> cate_protocol::terminal_rpc::TerminalTextRequest {
+        use cate_protocol::terminal_rpc::*;
+        let (scrolled_lines, generation) = screen.term.selection_coordinates();
+        TerminalTextRequest {
+            read: 1,
+            target: TerminalTextTarget::Anchored {
+                epoch: cate_model::EpochId::new("anchored-copy").unwrap(),
+                terminal: 1,
+                selection: TerminalAnchoredSelection {
+                    generation,
+                    start: TerminalAbsolutePoint {
+                        line: scrolled_lines,
+                        col: 0,
+                    },
+                    end: TerminalAbsolutePoint {
+                        line: scrolled_lines,
+                        col: 4,
+                    },
+                    kind: TerminalSelectionKind::Linear,
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn anchored_copy_follows_the_original_row_until_it_is_evicted() {
+        let mut dimensions = size();
+        dimensions.rows = 2;
+        let mut screen = TerminalScreen::new(dimensions, options(2)).unwrap();
+        screen.feed(b"first\r\nsecond").unwrap();
+        let capture = anchored_row_zero(&screen);
+        assert_eq!(screen.selected_text(&capture).unwrap(), b"first");
+        screen.feed(b"\r\nthird\r\nfourth").unwrap();
+        let frame = screen.frame(capture.target.epoch().clone(), 1).unwrap();
+        assert_eq!(frame.metadata.history_lines, 2);
+        assert_eq!(frame.metadata.scrolled_lines, 2);
+        assert_eq!(screen.selected_text(&capture).unwrap(), b"first");
+        screen.feed(b"\r\nfifth").unwrap();
+        let frame = screen.frame(capture.target.epoch().clone(), 1).unwrap();
+        assert_eq!(frame.metadata.history_lines, 2);
+        assert_eq!(frame.metadata.scrolled_lines, 3);
+        assert_eq!(
+            screen.selected_text(&capture),
+            Err(cate_protocol::RpcErrorCode::Gone)
+        );
+    }
+
+    #[test]
+    fn resize_and_history_clear_retire_anchored_copies_even_of_live_rows() {
+        let mut screen = screen();
+        screen.feed(b"first").unwrap();
+        let capture = anchored_row_zero(&screen);
+        assert_eq!(screen.selected_text(&capture).unwrap(), b"first");
+        screen.feed(b"\x1b[3J").unwrap();
+        assert_eq!(
+            screen.selected_text(&capture),
+            Err(cate_protocol::RpcErrorCode::Gone)
+        );
+
+        let capture = anchored_row_zero(&screen);
+        assert_eq!(screen.selected_text(&capture).unwrap(), b"first");
+        let mut dimensions = size();
+        dimensions.cols += 1;
+        screen.resize(dimensions).unwrap();
+        assert_eq!(
+            screen.selected_text(&capture),
+            Err(cate_protocol::RpcErrorCode::Gone)
+        );
     }
     #[test]
     fn legacy_terminal_parts_decode_osc52_utf8_and_the_default_clipboard_selection() {
@@ -1672,6 +1820,31 @@ mod tests {
             Err(TerminalScreenError::Blocked)
         );
     }
+
+    #[test]
+    fn program_osc_colors_reach_the_screen_palette_and_reset_to_the_theme() {
+        let mut screen = screen();
+        let epoch = cate_model::EpochId::new("program-colors").unwrap();
+        let frame = screen.frame(epoch.clone(), 1).unwrap();
+        let palette = frame.metadata.palette;
+        screen
+            .feed(b"\x1b]4;1;#c8283c\x07\x1b]10;#0a141e\x07\x1b]11;#f0f0f0\x07")
+            .unwrap();
+        let frame = screen.frame(epoch.clone(), 1).unwrap();
+        assert_eq!(frame.metadata.palette[1], [200, 40, 60]);
+        assert_eq!(frame.metadata.palette[256], [10, 20, 30]);
+        assert_eq!(frame.metadata.palette[257], [240, 240, 240]);
+        assert_eq!(frame.metadata.palette[260], [100, 20, 30]);
+        assert_eq!(frame.metadata.palette[267], [10, 20, 30]);
+        assert_eq!(frame.metadata.palette[268], [5, 10, 15]);
+        assert_eq!(frame.metadata.palette[100], palette[100]);
+
+        screen
+            .feed(b"\x1b]104;1\x07\x1b]110\x07\x1b]111\x07")
+            .unwrap();
+        assert_eq!(screen.frame(epoch, 1).unwrap().metadata.palette, palette);
+    }
+
     #[test]
     fn osc_combining_mark_and_event_limits_block_without_truncated_command_dispatch() {
         let mut screen = screen();

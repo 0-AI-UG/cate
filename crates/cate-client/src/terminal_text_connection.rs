@@ -1,6 +1,6 @@
 use cate_protocol::{
     BulkHandle, Message, Reply, RpcError, RpcErrorCode, RpcMethod,
-    terminal_rpc::{self as rpc, TerminalSelection, TerminalTextRequest},
+    terminal_rpc::{self as rpc, TerminalSelection, TerminalTextRequest, TerminalTextTarget},
     terminal_screen::Cursor,
 };
 use sha2::{Digest, Sha256};
@@ -40,6 +40,7 @@ impl Error for TerminalTextIssue {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalTextFailure {
     Remote(RpcError),
+    Evicted,
     Download,
     Cancelled,
     Disconnected,
@@ -54,8 +55,7 @@ pub struct TerminalTextBytes {
 pub struct TerminalTextResult {
     pub attachment: TerminalTextAttachment,
     pub read: TerminalTextReadId,
-    pub cursor: Cursor,
-    pub selection: TerminalSelection,
+    pub target: TerminalTextTarget,
     pub result: Result<TerminalTextBytes, TerminalTextFailure>,
 }
 pub struct TerminalTextOutbound {
@@ -147,6 +147,13 @@ impl TerminalTextConnection {
         cursor: Cursor,
         selection: TerminalSelection,
     ) -> Result<TerminalTextReadId, TerminalTextIssue> {
+        self.read_target(TerminalTextTarget::Observed { cursor, selection })
+    }
+
+    pub fn read_target(
+        &mut self,
+        target: TerminalTextTarget,
+    ) -> Result<TerminalTextReadId, TerminalTextIssue> {
         if self.attachment.is_none() {
             return Err(TerminalTextIssue::NotConnected);
         }
@@ -157,11 +164,7 @@ impl TerminalTextConnection {
             .next_read
             .checked_add(1)
             .ok_or(TerminalTextIssue::IdExhausted)?;
-        let request = TerminalTextRequest {
-            read: id,
-            cursor,
-            selection,
-        };
+        let request = TerminalTextRequest { read: id, target };
         if !request.valid() {
             return Err(TerminalTextIssue::InvalidRequest);
         }
@@ -201,8 +204,7 @@ impl TerminalTextConnection {
         self.result = Some(TerminalTextResult {
             attachment: self.attachment.expect("active read attachment"),
             read: TerminalTextReadId(read.request.read),
-            cursor: read.request.cursor,
-            selection: read.request.selection,
+            target: read.request.target,
             result,
         });
     }
@@ -344,9 +346,13 @@ impl TerminalTextConnection {
             }
             Reply::Error(error) => {
                 if matches!(pending, Pending::Read) {
-                    let cancelled = self.active.as_ref().expect("pending read").discard;
-                    self.finish(Err(if cancelled {
+                    let read = self.active.as_ref().expect("pending read");
+                    self.finish(Err(if read.discard {
                         TerminalTextFailure::Cancelled
+                    } else if error.code == RpcErrorCode::Gone
+                        && matches!(read.request.target, TerminalTextTarget::Anchored { .. })
+                    {
+                        TerminalTextFailure::Evicted
                     } else {
                         TerminalTextFailure::Remote(error)
                     }));

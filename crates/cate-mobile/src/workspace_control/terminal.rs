@@ -1621,6 +1621,8 @@ mod tests {
                 links: Vec::new(),
                 title: String::new(),
                 history_lines: 0,
+                scrolled_lines: 0,
+                selection_generation: 0,
                 blocked: false,
                 clipboard_requests_denied: 0,
             },
@@ -1634,6 +1636,7 @@ mod tests {
 
         let mut frame = viewport_frame(6, 1);
         frame.metadata.history_lines = 7;
+        frame.metadata.scrolled_lines = 7;
         let observed = frame.cursor.clone();
         let epoch = observed.epoch.clone();
         let panel = PanelId::new("terminal").unwrap();
@@ -1723,6 +1726,7 @@ mod tests {
 
         let mut frame = viewport_frame(6, 8);
         frame.metadata.history_lines = 7;
+        frame.metadata.scrolled_lines = 7;
         let mut find = MobileTerminalFind::default();
         find.attach().unwrap();
         let query = "match";
@@ -1902,6 +1906,7 @@ mod tests {
         let mut frame = viewport_frame(3, 8);
         frame.cursor.viewport = 2;
         frame.metadata.history_lines = 4;
+        frame.metadata.scrolled_lines = 4;
         let cell = |text: &str, flags| Cell {
             text: text.into(),
             flags,
@@ -1950,6 +1955,7 @@ mod tests {
         let mut frame = viewport_frame(6, 8);
         frame.cursor.viewport = 4;
         frame.metadata.history_lines = 7;
+        frame.metadata.scrolled_lines = 7;
         let observed = frame.cursor.clone();
         let mut stale = observed.clone();
         stale.revision += 1;

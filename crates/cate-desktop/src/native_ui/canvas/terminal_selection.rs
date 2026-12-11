@@ -1,11 +1,15 @@
 use super::{TerminalSurface, WorkspaceCanvas};
 use crate::native_ui::{
-    terminal_pointer::Grid, terminal_session::TerminalCopyScope, worker::Request,
+    terminal_pointer::Grid,
+    terminal_session::{TerminalCopyResult, TerminalCopyScope},
+    worker::Request,
 };
-use cate_client::TerminalSelectionAnchor;
 use cate_model::PanelId;
 use cate_protocol::{
-    terminal_rpc::{MAX_INPUT_BYTES, TerminalSelection, TerminalSelectionKind},
+    terminal_rpc::{
+        MAX_INPUT_BYTES, TerminalAbsolutePoint, TerminalAnchoredSelection, TerminalSelection,
+        TerminalSelectionKind,
+    },
     terminal_screen::{
         Cursor, Frame,
         attributes::{HIDDEN, LEADING_WIDE_CHAR_SPACER, WIDE_CHAR, WIDE_CHAR_SPACER, WRAPLINE},
@@ -43,9 +47,8 @@ pub(super) struct Selection {
     cursor: Cursor,
     grid: Grid,
     start_position: Point<Pixels>,
-    origin: (CellPoint, CellPoint),
-    start: TerminalSelectionAnchor,
-    end: TerminalSelectionAnchor,
+    origin: (TerminalAbsolutePoint, TerminalAbsolutePoint),
+    anchors: TerminalAnchoredSelection,
     granularity: Granularity,
     held: bool,
     selected: bool,
@@ -68,19 +71,25 @@ impl Selection {
             2 => Granularity::Word,
             _ => Granularity::Line,
         };
-        let origin = granularity.bounds(frame, cell)?;
-        let ((first_row, first_col), (last_row, last_col)) = origin;
-        let start =
-            TerminalSelectionAnchor::observe(frame, &frame.cursor, first_row, first_col).ok()?;
-        let end = start.at_cell(last_row, last_col).ok()?;
+        let (first, last) = granularity.bounds(frame, cell)?;
+        let start = absolute_point(frame, first)?;
+        let end = absolute_point(frame, last)?;
         Some(Self {
             panel,
             cursor: frame.cursor.clone(),
             grid,
             start_position: position,
-            origin,
-            end,
-            start,
+            origin: (start, end),
+            anchors: TerminalAnchoredSelection {
+                generation: frame.metadata.selection_generation,
+                start,
+                end,
+                kind: if granularity == Granularity::Line {
+                    TerminalSelectionKind::Lines
+                } else {
+                    TerminalSelectionKind::Linear
+                },
+            },
             granularity,
             held: true,
             selected: granularity != Granularity::Cell,
@@ -89,22 +98,24 @@ impl Selection {
     }
 
     pub(super) fn matches(&self, panel: &PanelId, frame: &Frame) -> bool {
-        self.panel == *panel && self.cursor == frame.cursor
+        self.panel == *panel
+            && !frame.metadata.blocked
+            && self.cursor.epoch == frame.cursor.epoch
+            && self.cursor.terminal == frame.cursor.terminal
+            && self.resolve(frame).is_some()
     }
 
-    fn range(&self) -> Option<TerminalSelection> {
-        if !self.selected {
-            return None;
-        }
-        let kind = if self.granularity == Granularity::Line {
-            TerminalSelectionKind::Lines
-        } else {
-            TerminalSelectionKind::Linear
-        };
-        self.start
-            .select_to(&self.end, kind)
-            .ok()
-            .map(|(_, range)| range)
+    fn resolve(&self, frame: &Frame) -> Option<TerminalSelection> {
+        self.anchors.resolve(
+            frame.metadata.selection_generation,
+            frame.metadata.scrolled_lines,
+            frame.metadata.history_lines,
+            frame.size,
+        )
+    }
+
+    fn range(&self, frame: &Frame) -> Option<TerminalSelection> {
+        self.selected.then(|| self.resolve(frame)).flatten()
     }
 
     pub(super) fn panel(&self) -> &PanelId {
@@ -118,24 +129,32 @@ impl Selection {
         let Some((first, last)) = self.granularity.bounds(frame, cell) else {
             return false;
         };
-        let (first_row, first_col) = self.origin.0.min(first);
-        let (last_row, last_col) = self.origin.1.max(last);
-        let (Ok(start), Ok(end)) = (
-            self.start.at_cell(first_row, first_col),
-            self.start.at_cell(last_row, last_col),
-        ) else {
+        let (Some(first), Some(last)) = (absolute_point(frame, first), absolute_point(frame, last))
+        else {
             return false;
         };
+        let start = self.origin.0.min(first);
+        let end = self.origin.1.max(last);
         let moved = position - self.start_position;
         let selected = self.selected
             || start != end
             || moved.x.as_f32().abs().max(moved.y.as_f32().abs()) >= 3.0;
-        let changed = selected != self.selected || start != self.start || end != self.end;
+        let changed =
+            selected != self.selected || start != self.anchors.start || end != self.anchors.end;
         self.selected = selected;
-        self.start = start;
-        self.end = end;
+        self.anchors.start = start;
+        self.anchors.end = end;
         changed
     }
+}
+
+fn absolute_point(frame: &Frame, (row, col): CellPoint) -> Option<TerminalAbsolutePoint> {
+    let line = frame
+        .metadata
+        .scrolled_lines
+        .checked_sub(u64::from(frame.cursor.viewport))?
+        .checked_add(u64::from(row))?;
+    Some(TerminalAbsolutePoint { line, col })
 }
 
 fn selection_cell(frame: &Frame, grid: Grid, position: Point<Pixels>) -> Option<CellPoint> {
@@ -302,11 +321,8 @@ fn alt_click_cursor_move(frame: &Frame, (row, col): CellPoint) -> Option<Vec<u8>
 }
 
 fn permits_selection(frame: &Frame, event: &MouseDownEvent, writable: bool) -> bool {
-    let tracked = writable
-        && frame.cursor.viewport == 0
-        && frame.metadata.modes
-            & (modes::MOUSE_REPORT_CLICK | modes::MOUSE_DRAG | modes::MOUSE_MOTION)
-            != 0;
+    let tracked =
+        writable && frame.cursor.viewport == 0 && frame.metadata.modes & modes::MOUSE_TRACKING != 0;
     event.button == MouseButton::Left && !event.first_mouse && (event.modifiers.shift || !tracked)
 }
 
@@ -370,6 +386,7 @@ impl WorkspaceCanvas {
         }
         if !dragging
             && !selection.selected
+            && selection.cursor == surface.frame.cursor
             && selection
                 .alt_click
                 .is_some_and(|pressed| pressed.elapsed() < ALT_CLICK_TIME)
@@ -395,7 +412,7 @@ impl WorkspaceCanvas {
         self.terminal_selection
             .as_ref()
             .filter(|selection| selection.matches(panel, frame))?
-            .range()
+            .range(frame)
     }
 
     fn terminal_copy_scope(&self, panel: &PanelId) -> Option<TerminalCopyScope> {
@@ -408,14 +425,14 @@ impl WorkspaceCanvas {
             return None;
         }
         let frame = pane.frame.as_ref()?;
-        let selection = self
-            .terminal_selection
-            .as_ref()
-            .filter(|selection| !selection.held && selection.matches(panel, frame))?;
+        let selection = self.terminal_selection.as_ref().filter(|selection| {
+            !selection.held && selection.selected && selection.matches(panel, frame)
+        })?;
         Some(TerminalCopyScope {
             panel: panel.clone(),
-            cursor: frame.cursor.clone(),
-            selection: selection.range()?,
+            epoch: frame.cursor.epoch.clone(),
+            terminal: frame.cursor.terminal,
+            selection: selection.anchors.clone(),
         })
     }
 
@@ -470,10 +487,14 @@ impl WorkspaceCanvas {
             let result = pending.await;
             let _ = view.update(cx, |view, cx| {
                 view.terminal_copy_task = None;
-                if copy_scope_is_current(&scope, view.terminal_copy_scope(&scope.panel).as_ref())
-                    && let Some(text) = result.ok().flatten()
-                {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                if copy_scope_is_current(&scope, view.terminal_copy_scope(&scope.panel).as_ref()) {
+                    match result {
+                        Ok(TerminalCopyResult::Text(text)) => {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
+                        Ok(TerminalCopyResult::Evicted) => view.clear_terminal_selection(),
+                        _ => {}
+                    }
                 }
                 cx.notify();
             });
@@ -541,6 +562,8 @@ mod tests {
                 links: vec![],
                 title: String::new(),
                 history_lines: 3,
+                scrolled_lines: 3,
+                selection_generation: 0,
                 blocked: false,
                 clipboard_requests_denied: 0,
             },
@@ -629,9 +652,9 @@ mod tests {
             assert_eq!(selection_cell(&frame, grid, press), Some((0, 1)));
             assert_eq!(selection_cell(&frame, grid, motion), Some((1, 3)));
             let mut selection = Selection::new(panel.clone(), &frame, grid, press, 1).unwrap();
-            assert!(selection.range().is_none());
+            assert!(selection.range(&frame).is_none());
             assert!(selection.extend(&frame, motion));
-            let range = selection.range().unwrap();
+            let range = selection.range(&frame).unwrap();
             assert_eq!(range.start, TerminalTextPoint { line: -2, col: 1 });
             assert_eq!(range.end, TerminalTextPoint { line: -1, col: 3 });
         }
@@ -648,13 +671,21 @@ mod tests {
         let grid = Grid::new(origin, bounds, px(10.0), px(10.0), frame.size);
         let mut selection =
             Selection::new(panel.clone(), &frame, grid, point(px(33.0), px(14.0)), 1).unwrap();
-        assert!(selection.range().is_none());
+        assert!(selection.range(&frame).is_none());
         assert!(selection.extend(&frame, point(px(24.0), px(5.0))));
-        let result = selection.range().unwrap();
+        let result = selection.range(&frame).unwrap();
         assert_eq!(result.start, TerminalTextPoint { line: -2, col: 1 });
         assert_eq!(result.end, TerminalTextPoint { line: -1, col: 3 });
         assert!(selection_cell(&frame, grid, point(px(45.0), px(5.0))).is_none());
         frame.cursor.revision += 1;
+        frame.metadata.scrolled_lines += 1;
+        frame.metadata.history_lines += 1;
+        assert!(selection.matches(&panel, &frame));
+        assert_eq!(
+            selection.range(&frame).unwrap().start,
+            TerminalTextPoint { line: -3, col: 1 }
+        );
+        frame.metadata.scrolled_lines += 2;
         assert!(!selection.matches(&panel, &frame));
     }
 
@@ -673,7 +704,7 @@ mod tests {
             Selection::new(panel, &frame, grid, point(px(25.0), px(5.0)), 1).unwrap();
 
         assert!(selection.extend(&frame, point(px(35.0), px(5.0))));
-        let range = selection.range().unwrap();
+        let range = selection.range(&frame).unwrap();
         assert_eq!(range.start, TerminalTextPoint { line: -2, col: 2 });
         assert_eq!(range.end, TerminalTextPoint { line: -1, col: 0 });
         assert!(!selection.extend(&frame, point(px(15.0), px(15.0))));
@@ -692,9 +723,9 @@ mod tests {
         let mut selection =
             Selection::new(panel, &frame, grid, point(px(11.0), px(3.0)), 1).unwrap();
         assert!(!selection.extend(&frame, point(px(12.0), px(3.0))));
-        assert!(selection.range().is_none());
+        assert!(selection.range(&frame).is_none());
         assert!(selection.extend(&frame, point(px(15.0), px(3.0))));
-        let range = selection.range().unwrap();
+        let range = selection.range(&frame).unwrap();
         assert_eq!(range.start, TerminalTextPoint { line: -2, col: 1 });
         assert_eq!(range.start, range.end);
     }
@@ -717,15 +748,15 @@ mod tests {
         let grid = Grid::new(origin, bounds, px(10.0), px(10.0), frame.size);
         let mut selection =
             Selection::new(panel, &frame, grid, point(px(35.0), px(5.0)), 2).unwrap();
-        let word = selection.range().unwrap();
+        let word = selection.range(&frame).unwrap();
         assert_eq!(word.start, TerminalTextPoint { line: -2, col: 2 });
         assert_eq!(word.end, TerminalTextPoint { line: -1, col: 2 });
         assert!(selection.extend(&frame, point(px(5.0), px(5.0))));
-        let extended = selection.range().unwrap();
+        let extended = selection.range(&frame).unwrap();
         assert_eq!(extended.start, TerminalTextPoint { line: -2, col: 0 });
         assert_eq!(extended.end, word.end);
         assert!(selection.extend(&frame, point(px(38.0), px(5.0))));
-        assert_eq!(selection.range(), Some(word));
+        assert_eq!(selection.range(&frame), Some(word));
 
         frame.cells[3].flags &= !WRAPLINE;
         assert_eq!(word_bounds(&frame, (1, 0)), Some(((1, 0), (1, 2))));
@@ -767,22 +798,22 @@ mod tests {
         let grid = Grid::new(origin, bounds, px(10.0), px(10.0), frame.size);
         let mut selection =
             Selection::new(panel.clone(), &frame, grid, point(px(15.0), px(15.0)), 3).unwrap();
-        let wrapped = selection.range().unwrap();
+        let wrapped = selection.range(&frame).unwrap();
         assert_eq!(wrapped.kind, TerminalSelectionKind::Lines);
         assert_eq!(wrapped.start, TerminalTextPoint { line: -2, col: 0 });
         assert_eq!(wrapped.end, TerminalTextPoint { line: -1, col: 3 });
         assert!(!selection.extend(&frame, point(px(25.0), px(5.0))));
         assert!(selection.extend(&frame, point(px(15.0), px(25.0))));
-        let across_hard_break = selection.range().unwrap();
+        let across_hard_break = selection.range(&frame).unwrap();
         assert_eq!(across_hard_break.start, wrapped.start);
         assert_eq!(across_hard_break.end, TerminalTextPoint { line: 0, col: 3 });
 
         let mut selection =
             Selection::new(panel, &frame, grid, point(px(25.0), px(25.0)), 3).unwrap();
         assert!(selection.extend(&frame, point(px(25.0), px(15.0))));
-        assert_eq!(selection.range(), Some(across_hard_break));
+        assert_eq!(selection.range(&frame), Some(across_hard_break));
         assert!(selection.extend(&frame, point(px(15.0), px(35.0))));
-        let clipped_wrap = selection.range().unwrap();
+        let clipped_wrap = selection.range(&frame).unwrap();
         assert_eq!(clipped_wrap.start, TerminalTextPoint { line: 0, col: 0 });
         assert_eq!(clipped_wrap.end, TerminalTextPoint { line: 1, col: 3 });
     }
@@ -826,20 +857,22 @@ mod tests {
     fn terminal_copy_requires_the_displayed_selection_scope() {
         let requested = TerminalCopyScope {
             panel: PanelId::new("selection-panel").unwrap(),
-            cursor: frame().cursor,
-            selection: TerminalSelection {
-                start: TerminalTextPoint { line: -2, col: 1 },
-                end: TerminalTextPoint { line: -1, col: 3 },
+            epoch: frame().cursor.epoch,
+            terminal: 1,
+            selection: TerminalAnchoredSelection {
+                generation: 0,
+                start: TerminalAbsolutePoint { line: 1, col: 1 },
+                end: TerminalAbsolutePoint { line: 2, col: 3 },
                 kind: TerminalSelectionKind::Linear,
             },
         };
         assert!(copy_scope_is_current(&requested, Some(&requested)));
         assert!(!copy_scope_is_current(&requested, None));
         let mut changed = requested.clone();
-        changed.cursor.revision += 1;
+        changed.selection.generation += 1;
         assert!(!copy_scope_is_current(&requested, Some(&changed)));
         let mut changed = requested.clone();
-        changed.cursor.viewport += 1;
+        changed.terminal += 1;
         assert!(!copy_scope_is_current(&requested, Some(&changed)));
         let mut changed = requested.clone();
         changed.selection.end.col -= 1;

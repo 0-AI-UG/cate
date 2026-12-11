@@ -167,6 +167,8 @@ fn search_navigation_requires_the_current_native_revision_and_real_retained_boun
             links: vec![],
             title: String::new(),
             history_lines: 5,
+            scrolled_lines: 5,
+            selection_generation: 0,
             blocked: false,
             clipboard_requests_denied: 0,
         },

@@ -112,3 +112,10 @@ niceties like a GUI config editor.
 Alacritty is released under the [Apache License, Version 2.0].
 
 [Apache License, Version 2.0]: https://github.com/alacritty/alacritty/blob/master/LICENSE-APACHE
+
+## Cate patch
+
+The patched terminal records X10 mouse press mode alongside the existing
+tracking modes. It also exposes a monotonic count of rows scrolled above
+the viewport and a selection generation that changes when the grid can
+no longer resolve those row coordinates.

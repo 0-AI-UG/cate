@@ -16,6 +16,26 @@ fn bytes(modes: u32, action: Action) -> Vec<u8> {
     encode(modes, Input::Mouse(mouse(action))).unwrap()
 }
 #[test]
+fn x10_reports_only_unmodified_button_presses() {
+    let event = Mouse {
+        modifiers: SHIFT | ALT | CONTROL,
+        ..mouse(Action::Press(Button::Middle))
+    };
+    assert_eq!(
+        encode(m::MOUSE_X10, Input::Mouse(event)).unwrap(),
+        b"\x1b[M!#\""
+    );
+    for action in [
+        Action::Release(Button::Left),
+        Action::Wheel(Wheel::Up),
+        Action::Motion {
+            held: Some(Button::Left),
+        },
+    ] {
+        assert!(bytes(m::MOUSE_X10, action).is_empty());
+    }
+}
+#[test]
 fn mouse_buttons_releases_modifiers_and_wheels_use_the_selected_encoding() {
     let mode = m::MOUSE_REPORT_CLICK;
     assert_eq!(bytes(mode, Action::Press(Button::Left)), b"\x1b[M #\"");

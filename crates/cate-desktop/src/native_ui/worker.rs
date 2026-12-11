@@ -35,7 +35,8 @@ use super::{
     },
     terminal_keys::TerminalInput,
     terminal_session::{
-        TerminalCopyScope, TerminalPanes, TerminalScroll, TerminalSearchAction, TerminalViews,
+        TerminalCopyResult, TerminalCopyScope, TerminalPanes, TerminalScroll, TerminalSearchAction,
+        TerminalViews,
     },
 };
 use cate_client::{
@@ -501,7 +502,7 @@ pub(super) enum Request {
     CopyTerminal {
         folder: DesktopWorkspace,
         scope: TerminalCopyScope,
-        reply: tokio::sync::oneshot::Sender<Option<String>>,
+        reply: tokio::sync::oneshot::Sender<TerminalCopyResult>,
     },
     ScrollTerminal {
         folder: DesktopWorkspace,

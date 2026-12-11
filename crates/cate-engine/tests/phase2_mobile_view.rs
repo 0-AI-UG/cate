@@ -149,6 +149,8 @@ fn terminal_frame(cursor: Cursor, size: Size, visible: &str) -> Frame {
             links: Vec::new(),
             title: String::new(),
             history_lines: 0,
+            scrolled_lines: 0,
+            selection_generation: 0,
             blocked: false,
             clipboard_requests_denied: 0,
         },

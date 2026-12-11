@@ -42,7 +42,6 @@ pub(super) fn screen(
     install_input: impl FnOnce(Bounds<Pixels>, &mut Window, &App) + 'static,
 ) -> impl IntoElement {
     let program_blinks = frame.metadata.caret.blinking;
-    let frame_palette = frame.metadata.palette.clone();
     canvas(
         move |_, window, cx| {
             let preferences = terminal_settings::current(cx);
@@ -69,11 +68,6 @@ pub(super) fn screen(
             let blinking = focused && (preferences.cursor_blink || program_blinks);
             let theme = &cx.cate().terminal;
             Glyphs {
-                palette: themed_palette(
-                    &frame_palette,
-                    &theme.ansi.map(opaque),
-                    [theme.foreground, theme.background, theme.cursor].map(opaque),
-                ),
                 selection: theme.selection,
                 font,
                 advance: sample.width(),
@@ -133,9 +127,6 @@ pub(super) fn screen(
 
 /// How this device's terminal settings and the app theme draw a frame.
 struct Glyphs {
-    /// The frame's palette with the theme's ANSI 0-15, foreground,
-    /// background and cursor, as the legacy view took them from the theme.
-    palette: Vec<[u8; 3]>,
     selection: Hsla,
     font: Font,
     advance: Pixels,
@@ -162,7 +153,6 @@ fn paint(
     cx: &mut App,
 ) {
     let Glyphs {
-        palette,
         selection: selection_color,
         font,
         advance,
@@ -206,7 +196,7 @@ fn paint(
         cols,
     );
 
-    let palette = &palette;
+    let palette = &frame.metadata.palette;
     let background = palette[BACKGROUND];
     let caret = frame.metadata.caret;
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -447,31 +437,6 @@ fn cell_colors(cell: &Cell, palette: &[[u8; 3]]) -> ([u8; 3], [u8; 3]) {
     (foreground, background)
 }
 
-/// `frame` with the theme's colors in the slots a theme names: ANSI 0-15,
-/// foreground, background, cursor and their dim variants (halved, as the
-/// runtime derives them). Indexed 16-255 and RGB cells keep their colors.
-fn themed_palette(
-    frame: &[[u8; 3]],
-    ansi: &[[u8; 3]; 16],
-    [fg, bg, cursor]: [[u8; 3]; 3],
-) -> Vec<[u8; 3]> {
-    let mut palette = frame.to_vec();
-    if palette.len() != 269 {
-        return palette;
-    }
-    let half = |color: [u8; 3]| color.map(|value| value / 2);
-    palette[..16].copy_from_slice(ansi);
-    palette[usize::from(FOREGROUND)] = fg;
-    palette[BACKGROUND] = bg;
-    palette[CURSOR] = cursor;
-    for (index, color) in ansi[..8].iter().enumerate() {
-        palette[259 + index] = half(*color);
-    }
-    palette[267] = fg;
-    palette[268] = half(fg);
-    palette
-}
-
 /// The app theme's terminal colors for a new shell, so its OSC 4/10/11/12
 /// queries answer them (legacy xterm.js answered from its theme).
 pub(super) fn launch_palette(cx: &App) -> LaunchPalette {
@@ -533,6 +498,8 @@ mod tests {
                 links: vec![],
                 title: String::new(),
                 history_lines: 4,
+                scrolled_lines: 4,
+                selection_generation: 0,
                 blocked: false,
                 clipboard_requests_denied: 0,
             },
@@ -605,28 +572,24 @@ mod tests {
     }
 
     #[test]
-    fn theme_colors_replace_named_slots_and_keep_indexed_and_rgb_colors() {
-        let mut frame = vec![[9, 9, 9]; 269];
-        frame[100] = [1, 2, 3];
-        let mut ansi = [[0; 3]; 16];
-        ansi[1] = [200, 40, 60];
-        ansi[9] = [250, 80, 90];
-        let palette = themed_palette(&frame, &ansi, [[10, 20, 30], [240, 240, 240], [5, 5, 5]]);
-        assert_eq!(palette[1], [200, 40, 60]);
-        assert_eq!(palette[9], [250, 80, 90]);
-        assert_eq!(palette[100], [1, 2, 3]);
-        assert_eq!(palette[usize::from(FOREGROUND)], [10, 20, 30]);
-        assert_eq!(palette[BACKGROUND], [240, 240, 240]);
-        assert_eq!(palette[CURSOR], [5, 5, 5]);
-        assert_eq!(palette[260], [100, 20, 30]);
-        assert_eq!(palette[268], [5, 10, 15]);
-        let dim_red = Cell {
+    fn named_and_dim_cells_use_the_screen_palette() {
+        let mut palette = [[0; 3]; 269];
+        palette[1] = [200, 40, 60];
+        palette[260] = [100, 20, 30];
+        palette[BACKGROUND] = [10, 20, 30];
+        let red = Cell {
             foreground: Color::Named(1),
-            flags: DIM,
+            background: Color::Named(BACKGROUND as u16),
             ..Default::default()
         };
-        assert_eq!(cell_colors(&dim_red, &palette).0, [100, 20, 30]);
-        // A malformed frame palette is left for validation to reject.
-        assert_eq!(themed_palette(&frame[..3], &ansi, [[0; 3]; 3]).len(), 3);
+        let dim_red = Cell {
+            flags: DIM,
+            ..red.clone()
+        };
+        assert_eq!(cell_colors(&red, &palette), ([200, 40, 60], [10, 20, 30]));
+        assert_eq!(
+            cell_colors(&dim_red, &palette),
+            ([100, 20, 30], [10, 20, 30])
+        );
     }
 }

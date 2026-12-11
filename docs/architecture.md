@@ -1114,6 +1114,9 @@ admitting a launch.
 Fit/resize is explicit; attaching or hiding cannot resize a shared terminal.
 Viewers draw the authoritative grid at their own scale. Preserve Unicode,
 alternate screens, mouse modes, paste, selection/search and link semantics.
+Desktop selection follows absolute terminal rows through output and scrollback.
+Copy resolves those rows against the retained grid in the same selection
+generation. Eviction or reflow retires the selection.
 The native canvas sends keys and paste only from a focused, writable view
 bound to the exact terminal screen. A settled scrollback view retains that
 authority. Moving the focus or replacing the live view retires held keys.

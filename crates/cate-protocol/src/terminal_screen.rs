@@ -23,13 +23,13 @@ impl ScreenEncoding {
         }
     }
 }
-pub const FORMAT: u16 = 2;
+pub const FORMAT: u16 = 3;
 pub const MAX_HISTORY_OFFSET: u16 = 4096;
 pub const MAX_CELLS: usize = 16 * 1024;
 pub const MAX_PACKET_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_LINKS: usize = 256;
 pub const CELL_FLAGS: u16 = 0x7fff;
-pub const MODE_FLAGS: u32 = 0x7fffff;
+pub const MODE_FLAGS: u32 = 0xffffff;
 /// Stable format-2 cell attribute bits, independent of parser representation.
 pub mod attributes {
     pub const INVERSE: u16 = 1 << 0;
@@ -48,7 +48,7 @@ pub mod attributes {
     pub const DOTTED_UNDERLINE: u16 = 1 << 13;
     pub const DASHED_UNDERLINE: u16 = 1 << 14;
 }
-/// Stable format-2 terminal mode bits. Unknown bits are refused.
+/// Stable terminal mode bits. Unknown bits are refused.
 pub mod modes {
     pub const SHOW_CURSOR: u32 = 1 << 0;
     pub const APP_CURSOR: u32 = 1 << 1;
@@ -73,6 +73,8 @@ pub mod modes {
     pub const REPORT_ALTERNATE_KEYS: u32 = 1 << 20;
     pub const REPORT_ALL_KEYS_AS_ESC: u32 = 1 << 21;
     pub const REPORT_ASSOCIATED_TEXT: u32 = 1 << 22;
+    pub const MOUSE_X10: u32 = 1 << 23;
+    pub const MOUSE_TRACKING: u32 = MOUSE_X10 | MOUSE_REPORT_CLICK | MOUSE_DRAG | MOUSE_MOTION;
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,6 +178,8 @@ pub struct Metadata {
     pub links: Vec<Link>,
     pub title: String,
     pub history_lines: u16,
+    pub scrolled_lines: u64,
+    pub selection_generation: u64,
     pub blocked: bool,
     pub clipboard_requests_denied: u64,
 }
@@ -202,6 +206,11 @@ impl Metadata {
             && self.title.len() <= 4096
             && !self.title.chars().any(char::is_control)
             && self.history_lines <= 4096
+            && u64::from(self.history_lines) <= self.scrolled_lines
+            && self
+                .scrolled_lines
+                .checked_add(u64::from(size.rows))
+                .is_some()
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +298,10 @@ pub struct MetadataPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history_lines: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub scrolled_lines: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_generation: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clipboard_requests_denied: Option<u64>,
@@ -302,6 +315,10 @@ impl MetadataPatch {
             links: (old.links != new.links).then(|| new.links.clone()),
             title: (old.title != new.title).then(|| new.title.clone()),
             history_lines: (old.history_lines != new.history_lines).then_some(new.history_lines),
+            scrolled_lines: (old.scrolled_lines != new.scrolled_lines)
+                .then_some(new.scrolled_lines),
+            selection_generation: (old.selection_generation != new.selection_generation)
+                .then_some(new.selection_generation),
             blocked: (old.blocked != new.blocked).then_some(new.blocked),
             clipboard_requests_denied: (old.clipboard_requests_denied
                 != new.clipboard_requests_denied)
@@ -326,6 +343,12 @@ impl MetadataPatch {
         }
         if let Some(v) = self.history_lines {
             m.history_lines = v;
+        }
+        if let Some(v) = self.scrolled_lines {
+            m.scrolled_lines = v;
+        }
+        if let Some(v) = self.selection_generation {
+            m.selection_generation = v;
         }
         if let Some(v) = self.blocked {
             m.blocked = v;
@@ -517,6 +540,8 @@ impl Frame {
         delta.metadata.apply(&mut next.metadata);
         if !next.metadata.valid(next.size)
             || next.metadata.clipboard_requests_denied < self.metadata.clipboard_requests_denied
+            || next.metadata.scrolled_lines < self.metadata.scrolled_lines
+            || next.metadata.selection_generation < self.metadata.selection_generation
             || (self.metadata.blocked && !next.metadata.blocked)
         {
             return Err(ScreenError::Invalid);

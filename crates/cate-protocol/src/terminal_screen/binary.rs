@@ -1,5 +1,5 @@
 use super::*;
-const MAGIC: &[u8; 4] = b"CTS\x02";
+const MAGIC: &[u8; 4] = b"CTS\x03";
 struct Writer(Vec<u8>);
 impl Writer {
     fn bytes(&mut self, bytes: &[u8]) -> Result<(), ScreenError> {
@@ -122,19 +122,23 @@ impl Writer {
         self.links(&m.links)?;
         self.string(&m.title, 4096)?;
         self.uint(u64::from(m.history_lines))?;
+        self.uint(m.scrolled_lines)?;
+        self.uint(m.selection_generation)?;
         self.byte(u8::from(m.blocked))?;
         self.uint(m.clipboard_requests_denied)
     }
     fn metadata_patch(&mut self, m: &MetadataPatch) -> Result<(), ScreenError> {
-        let mask = u8::from(m.caret.is_some())
-            | u8::from(m.modes.is_some()) << 1
-            | u8::from(m.palette.is_some()) << 2
-            | u8::from(m.links.is_some()) << 3
-            | u8::from(m.title.is_some()) << 4
-            | u8::from(m.history_lines.is_some()) << 5
-            | u8::from(m.blocked.is_some()) << 6
-            | u8::from(m.clipboard_requests_denied.is_some()) << 7;
-        self.byte(mask)?;
+        let mask = u64::from(m.caret.is_some())
+            | u64::from(m.modes.is_some()) << 1
+            | u64::from(m.palette.is_some()) << 2
+            | u64::from(m.links.is_some()) << 3
+            | u64::from(m.title.is_some()) << 4
+            | u64::from(m.history_lines.is_some()) << 5
+            | u64::from(m.blocked.is_some()) << 6
+            | u64::from(m.clipboard_requests_denied.is_some()) << 7
+            | u64::from(m.scrolled_lines.is_some()) << 8
+            | u64::from(m.selection_generation.is_some()) << 9;
+        self.uint(mask)?;
         if let Some(v) = m.caret {
             self.caret(v)?;
         }
@@ -157,6 +161,12 @@ impl Writer {
             self.byte(u8::from(v))?;
         }
         if let Some(v) = m.clipboard_requests_denied {
+            self.uint(v)?;
+        }
+        if let Some(v) = m.scrolled_lines {
+            self.uint(v)?;
+        }
+        if let Some(v) = m.selection_generation {
             self.uint(v)?;
         }
         Ok(())
@@ -329,12 +339,14 @@ impl<'a> Reader<'a> {
             links: self.links()?,
             title: self.string(4096)?,
             history_lines: self.uint(4096)? as u16,
+            scrolled_lines: self.uint(u64::MAX)?,
+            selection_generation: self.uint(u64::MAX)?,
             blocked: self.boolean()?,
             clipboard_requests_denied: self.uint(u64::MAX)?,
         })
     }
     fn metadata_patch(&mut self) -> Result<MetadataPatch, ScreenError> {
-        let mask = self.byte()?;
+        let mask = self.uint(0x3ff)?;
         Ok(MetadataPatch {
             caret: if mask & 1 != 0 {
                 Some(self.caret()?)
@@ -372,6 +384,16 @@ impl<'a> Reader<'a> {
                 None
             },
             clipboard_requests_denied: if mask & 128 != 0 {
+                Some(self.uint(u64::MAX)?)
+            } else {
+                None
+            },
+            scrolled_lines: if mask & 256 != 0 {
+                Some(self.uint(u64::MAX)?)
+            } else {
+                None
+            },
+            selection_generation: if mask & 512 != 0 {
                 Some(self.uint(u64::MAX)?)
             } else {
                 None

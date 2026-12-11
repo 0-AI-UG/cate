@@ -4,7 +4,7 @@ use cate_client::{
 };
 use cate_protocol::{
     Message,
-    terminal_rpc::TerminalSelectionKind,
+    terminal_rpc::{TerminalSelectionKind, TerminalTextTarget},
     terminal_screen::{Cursor, Frame},
 };
 use tokio::time::Instant;
@@ -100,7 +100,10 @@ impl MobileTerminalCopy {
         }
         self.request = None;
         Some(match result {
-            Some(result) if result.read == read && result.cursor == *observed => {
+            Some(result)
+                if result.read == read
+                    && matches!(&result.target, TerminalTextTarget::Observed { cursor, .. } if cursor == observed) =>
+            {
                 match result.result {
                     Ok(bytes) => MobileTerminalCopyResult::Copied(bytes.text),
                     Err(_) => MobileTerminalCopyResult::Unavailable,

@@ -8,7 +8,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, TouchPhase, point, px,
 };
 
-const TRACKING: u32 = modes::MOUSE_REPORT_CLICK | modes::MOUSE_DRAG | modes::MOUSE_MOTION;
+const TRACKING: u32 = modes::MOUSE_TRACKING;
 const POINTER_MODES: u32 =
     TRACKING | modes::SGR_MOUSE | modes::UTF8_MOUSE | modes::ALT_SCREEN | modes::ALTERNATE_SCROLL;
 const MAX_WHEEL_STEPS: i8 = 4;
@@ -226,6 +226,10 @@ impl Pointer {
         self.observe_scroll_grid(grid);
         let modifiers = modifiers(event.modifiers);
         let cell = grid.cell(event.position);
+        if modes & modes::MOUSE_X10 != 0 {
+            self.wheel_fraction = Point::default();
+            return None;
+        }
         let tracking = modes & TRACKING != 0;
         let alternate = modes & (modes::ALT_SCREEN | modes::ALTERNATE_SCROLL)
             == modes::ALT_SCREEN | modes::ALTERNATE_SCROLL

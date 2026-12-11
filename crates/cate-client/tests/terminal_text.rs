@@ -188,6 +188,8 @@ fn observed_selection_anchors_span_viewports_but_never_native_revisions() {
             links: vec![],
             title: String::new(),
             history_lines: 5,
+            scrolled_lines: 5,
+            selection_generation: 0,
             blocked: false,
             clipboard_requests_denied: 0,
         },

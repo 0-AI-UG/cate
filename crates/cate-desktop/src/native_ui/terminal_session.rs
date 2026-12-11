@@ -1,18 +1,18 @@
 use super::terminal_keys::TerminalInput;
 use cate_client::{
     DocumentConnectionState, ScreenViewId, ScreenViewState, TerminalSearchFailure,
-    TerminalSearchId, TerminalSearchResult, TerminalTextReadId, TrustState,
+    TerminalSearchId, TerminalSearchResult, TerminalTextFailure, TerminalTextReadId, TrustState,
 };
 use cate_desktop::LocalReconnectSession;
-use cate_model::{AgentProvider, PanelId};
+use cate_model::{AgentProvider, PanelId, PanelKind};
 use cate_protocol::{
     RpcErrorCode,
     external_api::TerminalResource,
     screen_rpc::ScreenExit,
     terminal_rpc::{
         ForegroundProgram, LaunchPalette, SessionId, SessionInfo, SessionState, ShellLaunchRequest,
-        TerminalClipboard, TerminalInfo, TerminalSearchDirection, TerminalSelection,
-        TerminalTextPoint,
+        TerminalAnchoredSelection, TerminalClipboard, TerminalInfo, TerminalSearchDirection,
+        TerminalSelection, TerminalTextPoint, TerminalTextTarget,
     },
     terminal_screen::{Cursor, Frame, MAX_HISTORY_OFFSET, Size, modes},
 };
@@ -27,14 +27,46 @@ const BUSY: &str = "Another terminal action is still running. Try again.";
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct TerminalCopyScope {
     pub panel: PanelId,
-    pub cursor: Cursor,
-    pub selection: TerminalSelection,
+    pub epoch: cate_model::EpochId,
+    pub terminal: u64,
+    pub selection: TerminalAnchoredSelection,
+}
+
+impl TerminalCopyScope {
+    fn target(&self) -> TerminalTextTarget {
+        TerminalTextTarget::Anchored {
+            epoch: self.epoch.clone(),
+            terminal: self.terminal,
+            selection: self.selection.clone(),
+        }
+    }
+
+    fn retained(&self, frame: &Frame) -> bool {
+        !frame.metadata.blocked
+            && frame.cursor.epoch == self.epoch
+            && frame.cursor.terminal == self.terminal
+            && self
+                .selection
+                .resolve(
+                    frame.metadata.selection_generation,
+                    frame.metadata.scrolled_lines,
+                    frame.metadata.history_lines,
+                    frame.size,
+                )
+                .is_some()
+    }
+}
+
+pub(super) enum TerminalCopyResult {
+    Text(String),
+    Evicted,
+    Unavailable,
 }
 
 struct PendingCopy {
     read: TerminalTextReadId,
     scope: TerminalCopyScope,
-    reply: oneshot::Sender<Option<String>>,
+    reply: oneshot::Sender<TerminalCopyResult>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -292,6 +324,8 @@ pub(super) struct TerminalViews {
     /// Retries of a failed launch pressed while another terminal action held
     /// the runtime; `auto_start` sends them once the slot is free.
     retry_starts: Vec<SessionId>,
+    /// Confirmed visible panels we already requested discovery for.
+    missing_discovery: Vec<PanelId>,
     /// The app theme's terminal colors for new launches, so a shell's color
     /// queries (OSC 4/10/11/12) answer them; xterm defaults until set.
     launch_palette: Option<LaunchPalette>,
@@ -314,6 +348,7 @@ impl TerminalViews {
     }
 
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession, wanted: &[PanelId]) {
+        self.discover_missing(client, wanted);
         let session = client.session();
         // A session action leaves the last catalog in place, its session
         // marked pending, so screens stay mounted until the refresh.
@@ -451,6 +486,46 @@ impl TerminalViews {
         }
     }
 
+    fn discover_missing(&mut self, client: &mut LocalReconnectSession, wanted: &[PanelId]) {
+        let session = client.session();
+        let Some(document) = session.core().projection().filter(|_| ready(client)) else {
+            self.missing_discovery.clear();
+            return;
+        };
+        let document = document.confirmed();
+        let catalog = session
+            .terminal_sessions()
+            .last_catalog()
+            .filter(|(catalog, _)| catalog.epoch == document.epoch)
+            .map(|(catalog, _)| catalog);
+        let is_missing = |panel: &PanelId| {
+            document
+                .document
+                .panels
+                .get(panel)
+                .is_some_and(|record| record.kind == PanelKind::Terminal)
+                && !catalog.is_some_and(|catalog| {
+                    catalog.sessions.iter().any(|info| &info.id.panel == panel)
+                })
+        };
+        self.missing_discovery
+            .retain(|panel| wanted.contains(panel) && is_missing(panel));
+        if wanted
+            .iter()
+            .any(|panel| !self.missing_discovery.contains(panel) && is_missing(panel))
+        {
+            let missing = wanted
+                .iter()
+                .filter(|panel| is_missing(panel))
+                .cloned()
+                .collect();
+            if client.refresh_terminal_sessions().is_ok() {
+                self.missing_discovery = missing;
+                let _ = client.refresh_terminals();
+            }
+        }
+    }
+
     pub fn panes(&self) -> &TerminalPanes {
         &self.panes
     }
@@ -519,17 +594,16 @@ impl TerminalViews {
         client: &mut LocalReconnectSession,
         wanted: &[PanelId],
         scope: TerminalCopyScope,
-        reply: oneshot::Sender<Option<String>>,
+        reply: oneshot::Sender<TerminalCopyResult>,
     ) {
         if self.pending_copy.is_none()
             && !reply.is_closed()
             && self.can_copy(client, wanted, &scope)
-            && let Ok(read) =
-                client.copy_terminal_text(scope.cursor.clone(), scope.selection.clone())
+            && let Ok(read) = client.copy_terminal_text_target(scope.target())
         {
             self.pending_copy = Some(PendingCopy { read, scope, reply });
         } else {
-            let _ = reply.send(None);
+            let _ = reply.send(TerminalCopyResult::Unavailable);
         }
     }
 
@@ -549,7 +623,7 @@ impl TerminalViews {
                 Some(ScreenViewState::Live | ScreenViewState::Ended)
             ) && screens
                 .frame(view.id)
-                .is_some_and(|frame| !frame.metadata.blocked && frame.cursor == scope.cursor)
+                .is_some_and(|frame| scope.retained(frame))
         })
     }
 
@@ -567,11 +641,16 @@ impl TerminalViews {
                 .is_some_and(|pending| pending.read == result.read)
             && let Some(pending) = self.pending_copy.take()
         {
-            let text = (pending.scope.cursor == result.cursor
-                && pending.scope.selection == result.selection)
-                .then(|| result.result.ok().map(|bytes| bytes.text))
-                .flatten();
-            let _ = pending.reply.send(text);
+            let result = if pending.scope.target() == result.target {
+                match result.result {
+                    Ok(bytes) => TerminalCopyResult::Text(bytes.text),
+                    Err(TerminalTextFailure::Evicted) => TerminalCopyResult::Evicted,
+                    Err(_) => TerminalCopyResult::Unavailable,
+                }
+            } else {
+                TerminalCopyResult::Unavailable
+            };
+            let _ = pending.reply.send(result);
         }
     }
 
@@ -1158,6 +1237,8 @@ mod scrollback_tests {
                 links: vec![],
                 title: String::new(),
                 history_lines: 3,
+                scrolled_lines: 3,
+                selection_generation: 0,
                 blocked: false,
                 clipboard_requests_denied: 0,
             },

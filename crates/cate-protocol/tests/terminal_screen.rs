@@ -26,6 +26,8 @@ fn frame() -> Frame {
             links: Vec::new(),
             title: String::new(),
             history_lines: 0,
+            scrolled_lines: 0,
+            selection_generation: 0,
             blocked: false,
             clipboard_requests_denied: 0,
         },
@@ -53,11 +55,11 @@ fn strict_packets_round_trip_and_reject_unknown_duplicate_and_oversized_data() {
     assert_eq!(Packet::decode(&bytes).unwrap(), packet);
     let duplicate = String::from_utf8(bytes.clone())
         .unwrap()
-        .replace("\"format\":2", "\"format\":2,\"format\":2");
+        .replace("\"format\":3", "\"format\":3,\"format\":3");
     assert!(Packet::decode(duplicate.as_bytes()).is_err());
     let unknown = String::from_utf8(bytes)
         .unwrap()
-        .replace("\"format\":2", "\"format\":2,\"unknown\":true");
+        .replace("\"format\":3", "\"format\":3,\"unknown\":true");
     assert!(Packet::decode(unknown.as_bytes()).is_err());
     assert_eq!(
         Packet::decode(&vec![b' '; MAX_PACKET_BYTES + 1]),
@@ -72,7 +74,7 @@ fn strict_packets_round_trip_and_reject_unknown_duplicate_and_oversized_data() {
 fn structural_bounds_cover_dimensions_cells_metadata_palette_and_canonical_runs() {
     let f = frame();
     assert!(f.valid());
-    for case in 0..13 {
+    for case in 0..15 {
         let mut bad = f.snapshot();
         match case {
             0 => bad.size.rows = 0,
@@ -80,13 +82,15 @@ fn structural_bounds_cover_dimensions_cells_metadata_palette_and_canonical_runs(
             2 => bad.cursor.terminal = 0,
             3 => bad.metadata.caret.col = 4,
             4 => bad.metadata.palette.pop().map(|_| ()).unwrap(),
-            5 => bad.metadata.modes = 1 << 23,
+            5 => bad.metadata.modes = 1 << 24,
             6 => bad.metadata.title = "bad\n".into(),
             7 => bad.cells[0].cell.flags = 1 << 15,
             8 => bad.cells[0].cell.foreground = Color::Named(269),
             9 => bad.cells[0].cell.link = Some(0),
             10 => bad.cells[0].cell.text = "\x1b".into(),
             11 => bad.cells[0].cell.text = "a".repeat(66),
+            12 => bad.metadata.history_lines = 1,
+            13 => bad.metadata.scrolled_lines = u64::MAX,
             _ => {
                 bad.cells[0].count = 6;
                 bad.cells.push(bad.cells[0].clone());
@@ -235,7 +239,7 @@ fn binary_golden_delta_has_one_absolute_scope_and_refuses_noncanonical_or_ambigu
     let mut d = delta(&f);
     d.to.revision = 1;
     let packet = Packet::Delta(d);
-    let golden = b"CTS\x02\x01\x01e\x01\x00\x00\x01\x00\x00\x00";
+    let golden = b"CTS\x03\x01\x01e\x01\x00\x00\x01\x00\x00\x00";
     assert_eq!(packet.encode_binary().unwrap(), golden);
     assert_eq!(Packet::decode_binary(golden).unwrap(), packet);
     for scroll in [-255, -128, -1, 0, 1, 127, 255] {
@@ -321,6 +325,8 @@ fn binary_delta_all_metadata_fields_signed_scroll_and_encoding_choice_reconstruc
         uri: "file:///opaque".into(),
     }];
     next.metadata.history_lines = 4096;
+    next.metadata.scrolled_lines = 4096;
+    next.metadata.selection_generation = 3;
     next.metadata.blocked = true;
     next.metadata.clipboard_requests_denied = u64::MAX;
     next.cells[0] = Cell {
@@ -375,17 +381,18 @@ fn binary_decoder_mutation_corpus_never_panics_and_accepts_only_canonical_record
 }
 
 #[test]
-fn history_offsets_bind_format_two_frames_and_cannot_cross_delta_baselines() {
+fn history_offsets_bind_format_three_frames_and_cannot_cross_delta_baselines() {
     let mut f = frame();
     f.metadata.history_lines = 4096;
+    f.metadata.scrolled_lines = 4096;
     f.cursor.viewport = 4096;
     assert!(f.valid());
     let p = Packet::Snapshot(f.snapshot());
     let encoded = p.encode_binary().unwrap();
-    assert_eq!(&encoded[..4], b"CTS\x02");
+    assert_eq!(&encoded[..4], b"CTS\x03");
     assert_eq!(Packet::decode_binary(&encoded).unwrap(), p);
     let mut old = encoded.clone();
-    old[3] = 1;
+    old[3] = 2;
     assert!(Packet::decode_binary(&old).is_err());
     f.cursor.viewport = 4097;
     assert!(!f.valid());

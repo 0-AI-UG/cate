@@ -17,3 +17,9 @@ See the [docs] for more info.
 
 [Paul Williams' ANSI parser state machine]: https://vt100.net/emu/dec_ansi_parser
 [docs]: https://docs.rs/crate/vte/
+
+## Cate patch
+
+The patched parser names DEC private mode 9 so the terminal can enable,
+disable, and query X10 mouse press reporting through the same parser path
+as the other tracking modes.

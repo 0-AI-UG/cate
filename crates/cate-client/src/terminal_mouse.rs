@@ -49,13 +49,18 @@ pub struct TerminalMouseEvent {
 }
 pub(super) fn encode(modes: u32, event: TerminalMouseEvent) -> Result<Vec<u8>, Error> {
     use TerminalMouseAction::*;
-    let tracking = modes & (m::MOUSE_REPORT_CLICK | m::MOUSE_DRAG | m::MOUSE_MOTION);
+    let tracking = modes & m::MOUSE_TRACKING;
     if tracking.count_ones() > 1
         || modes & (m::SGR_MOUSE | m::UTF8_MOUSE) == m::SGR_MOUSE | m::UTF8_MOUSE
     {
         return Err(Error::InvalidEvent);
     }
-    if event.modifiers & (SUPER | HYPER) != 0 {
+    let x10 = tracking == m::MOUSE_X10;
+    if x10 && !matches!(event.action, Press(_)) {
+        return Ok(Vec::new());
+    }
+    let modifiers = if x10 { 0 } else { event.modifiers };
+    if modifiers & (SUPER | HYPER) != 0 {
         return Err(Error::UnsupportedModifiers);
     }
     let mut button = match event.action {
@@ -105,9 +110,9 @@ pub(super) fn encode(modes: u32, event: TerminalMouseEvent) -> Result<Vec<u8>, E
     if released && modes & m::SGR_MOUSE == 0 {
         button = 3;
     }
-    button |= (u8::from(event.modifiers & SHIFT != 0) * 4)
-        | (u8::from(event.modifiers & (ALT | META) != 0) * 8)
-        | (u8::from(event.modifiers & CONTROL != 0) * 16);
+    button |= (u8::from(modifiers & SHIFT != 0) * 4)
+        | (u8::from(modifiers & (ALT | META) != 0) * 8)
+        | (u8::from(modifiers & CONTROL != 0) * 16);
     let col = u32::from(event.col) + 1;
     let row = u32::from(event.row) + 1;
     if modes & m::SGR_MOUSE != 0 {

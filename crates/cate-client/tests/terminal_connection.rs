@@ -501,6 +501,8 @@ fn input_frame() -> cate_protocol::terminal_screen::Frame {
             links: vec![],
             title: String::new(),
             history_lines: 0,
+            scrolled_lines: 0,
+            selection_generation: 0,
             blocked: false,
             clipboard_requests_denied: 0,
         },
@@ -675,6 +677,7 @@ fn historical_mouse_cells_cannot_be_sent_as_live_application_coordinates() {
     let mut f = input_frame();
     f.cursor.viewport = 1;
     f.metadata.history_lines = 1;
+    f.metadata.scrolled_lines = 1;
     let observed = f.cursor.clone();
     assert_eq!(
         c.event(

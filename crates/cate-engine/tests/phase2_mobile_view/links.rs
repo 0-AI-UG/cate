@@ -116,6 +116,8 @@ fn linked_frame(epoch: &EpochId, revision: u64, web_url: &str) -> Frame {
             links: links.into(),
             title: String::new(),
             history_lines: 0,
+            scrolled_lines: 0,
+            selection_generation: 0,
             blocked: false,
             clipboard_requests_denied: 0,
         },

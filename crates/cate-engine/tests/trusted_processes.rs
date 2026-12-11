@@ -15204,17 +15204,19 @@ fn native_copy_receipts_freeze_text_check_scope_and_read_joined_exit_without_res
         let mut ui = ScreenPeer::open(&config, Some(129), false).await;
         let request = rpc::TerminalTextRequest {
             read: 1,
-            cursor: frame.cursor.clone(),
-            selection: rpc::TerminalSelection {
-                start: rpc::TerminalTextPoint {
-                    line: -(frame.metadata.history_lines as i16),
-                    col: 0,
+            target: rpc::TerminalTextTarget::Observed {
+                cursor: frame.cursor.clone(),
+                selection: rpc::TerminalSelection {
+                    start: rpc::TerminalTextPoint {
+                        line: -(frame.metadata.history_lines as i16),
+                        col: 0,
+                    },
+                    end: rpc::TerminalTextPoint {
+                        line: frame.size.rows as i16 - 1,
+                        col: 0,
+                    },
+                    kind: rpc::TerminalSelectionKind::Lines,
                 },
-                end: rpc::TerminalTextPoint {
-                    line: frame.size.rows as i16 - 1,
-                    col: 0,
-                },
-                kind: rpc::TerminalSelectionKind::Lines,
             },
         };
         let reply = loop {
@@ -15245,7 +15247,9 @@ fn native_copy_receipts_freeze_text_check_scope_and_read_joined_exit_without_res
                 .is_err()
         );
         let mut changed = request.clone();
-        changed.selection.end.col = 1;
+        if let rpc::TerminalTextTarget::Observed { selection, .. } = &mut changed.target {
+            selection.end.col = 1;
+        }
         assert!(
             matches!(ui.call::<rpc::CopyText>(&changed).await,Reply::Error(e)if e.code==RpcErrorCode::Conflict)
         );
@@ -15297,11 +15301,10 @@ fn native_copy_receipts_freeze_text_check_scope_and_read_joined_exit_without_res
         let status = handle.stop_process(process.id()).await.unwrap();
         assert!(status.exit.is_some());
         let final_frame = handle.terminal_frame(process.id()).await.unwrap();
-        let final_request = rpc::TerminalTextRequest {
-            read: 2,
-            cursor: final_frame.cursor,
-            selection: stale.selection,
-        };
+        let mut final_request = stale;
+        if let rpc::TerminalTextTarget::Observed { cursor, .. } = &mut final_request.target {
+            *cursor = final_frame.cursor;
+        }
         let Reply::Ok(value) = ui.call::<rpc::CopyText>(&final_request).await else {
             panic!("retained exit copy")
         };
@@ -15395,8 +15398,10 @@ fn native_search_receipts_bind_history_revision_and_survive_joined_exit_without_
         let Reply::Ok(value) = peer
             .call::<rpc::CopyText>(&rpc::TerminalTextRequest {
                 read: 1,
-                cursor: request.cursor.clone(),
-                selection: found,
+                target: rpc::TerminalTextTarget::Observed {
+                    cursor: request.cursor.clone(),
+                    selection: found,
+                },
             })
             .await
         else {

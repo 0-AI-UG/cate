@@ -250,6 +250,8 @@ mod tests {
                 links: vec![],
                 title: String::new(),
                 history_lines: 0,
+                scrolled_lines: 0,
+                selection_generation: 0,
                 blocked: false,
                 clipboard_requests_denied: 0,
             },
@@ -326,6 +328,7 @@ mod tests {
         let mut top = frame(&["https://example.test/rest"], 30);
         assert!(uri(&top, 0, 3).is_some());
         top.metadata.history_lines = 4;
+        top.metadata.scrolled_lines = 4;
         assert_eq!(uri(&top, 0, 3), None);
         top.cursor.viewport = 4;
         assert!(uri(&top, 0, 3).is_some());

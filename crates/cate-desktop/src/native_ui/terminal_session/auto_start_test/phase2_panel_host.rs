@@ -1,4 +1,6 @@
 use super::*;
+use crate::native_ui::terminal_keys::{PressedKeys, key_down};
+use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers};
 
 async fn observe_terminal(
     fresh: &mut Fresh,
@@ -83,6 +85,144 @@ async fn an_absent_panel_record_creates_no_native_terminal_pane_or_screen() {
     })
     .await
     .expect("the real native terminal view must exercise a confirmed workspace document");
+}
+
+#[tokio::test]
+async fn a_terminal_created_after_discovery_mounts_without_a_refresh_tick() {
+    timeout(Duration::from_secs(12), async {
+        let mut fixture = fresh(true).await;
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(100));
+        let (first_view, _) = observe_terminal(&mut fixture, &mut views, &mut refresh).await;
+        let new_panel = PanelId::new("terminal-after-discovery").unwrap();
+        fixture
+            .client
+            .submit(Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: new_panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "Second terminal".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Tab {
+                        stack: DockId::new("main").unwrap(),
+                        index: 1,
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        let wanted = [fixture.panel.clone(), new_panel.clone()];
+        loop {
+            if let Some(result) = fixture.client.take_terminal_action_result() {
+                assert!(result.result.is_ok(), "{:?}", result.result);
+            }
+            views.reconcile(&mut fixture.client, &wanted);
+            assert_eq!(views.auto_start(&mut fixture.client, &wanted, &[]), None);
+            if views
+                .panes()
+                .get(&new_panel)
+                .is_some_and(|pane| pane.writable)
+            {
+                break;
+            }
+            fixture.client.step().await.unwrap();
+        }
+        assert_eq!(views.views.get(&fixture.panel).unwrap().id, first_view);
+        fixture.stop().await;
+    })
+    .await
+    .expect("discovery mounts a newly confirmed terminal without polling");
+}
+
+#[tokio::test]
+async fn kitty_control_c_press_and_release_reach_the_same_pty_in_order() {
+    timeout(Duration::from_secs(12), async {
+        let mut fixture = fresh_with(Some(concat!(
+            "/bin/stty -isig -icanon -echo min 1 time 0 || exit 1; ",
+            "printf '\\033[>31u'; ",
+            "received=$(/bin/dd bs=1 count=18 2>/dev/null); ",
+            "expected=$(printf '\\033[99;5:1u\\033[99;5:3u'); ",
+            "if [ \"$received\" = \"$expected\" ]; then printf 'CATEPTYKEYPAIR\\n'; ",
+            "else printf 'CATEPTYKEYMISMATCH\\n'; fi; IFS= read -r keep",
+        )))
+        .await;
+        let mut views = TerminalViews::default();
+        let mut refresh = tokio::time::interval(Duration::from_millis(100));
+        let (view, terminal) = observe_terminal(&mut fixture, &mut views, &mut refresh).await;
+        let wanted = [fixture.panel.clone()];
+        let (frame, target) = loop {
+            views.reconcile(&mut fixture.client, &wanted);
+            let pane = &views.panes()[&fixture.panel];
+            if let Some(frame) = pane.frame.as_ref()
+                && frame.metadata.modes & modes::REPORT_EVENT_TYPES != 0
+            {
+                break (Arc::clone(frame), pane.resource().unwrap());
+            }
+            fixture.step(&mut refresh).await;
+        };
+        let down = KeyDownEvent {
+            keystroke: Keystroke {
+                key: "c".into(),
+                key_char: None,
+                modifiers: Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let mut pressed = PressedKeys::default();
+        pressed.observe(Some((target, frame.metadata.modes)));
+        let press = key_down(true, &down, frame.metadata.modes).unwrap();
+        let press_id = fixture
+            .client
+            .terminal_event(view, &frame.cursor, press.as_event())
+            .unwrap()
+            .unwrap();
+        pressed.press(&down, press.release_candidate());
+        let release = pressed
+            .release(&KeyUpEvent {
+                keystroke: down.keystroke,
+            })
+            .unwrap();
+        let release_id = fixture
+            .client
+            .terminal_event(view, &frame.cursor, release.as_event())
+            .unwrap()
+            .unwrap();
+
+        for id in [press_id, release_id] {
+            let reply = loop {
+                if let Some(reply) = fixture.client.take_terminal_result() {
+                    break reply;
+                }
+                fixture.step(&mut refresh).await;
+            };
+            assert_eq!(reply.intent, id);
+            assert_eq!(reply.terminal, terminal);
+            assert_eq!(reply.result, Ok(()));
+            assert_eq!(reply.accepted, 9);
+            assert!(!reply.uncertain);
+        }
+        loop {
+            views.reconcile(&mut fixture.client, &wanted);
+            let frame = views.panes()[&fixture.panel].frame.as_ref().unwrap();
+            let output: String = frame.cells.iter().map(|cell| cell.text.as_str()).collect();
+            assert!(!output.contains("CATEPTYKEYMISMATCH"));
+            if output.contains("CATEPTYKEYPAIR") {
+                break;
+            }
+            fixture.step(&mut refresh).await;
+        }
+        fixture.stop().await;
+    })
+    .await
+    .expect("the client must receive exact receipts and the PTY must witness the key pair");
 }
 
 #[tokio::test]

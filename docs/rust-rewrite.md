@@ -1819,8 +1819,9 @@ authorize PTY starts, resizing, clipboard or link actions.
   and carries changed cell runs and only changed metadata. Resize and viewport
   changes use a snapshot. Deltas stay within one offset; coalescing may skip
   intermediate revisions.
-- The current format is 2 (binary `CTS2`). It binds the history offset to the
-  native revision and history count. There is no format-1 migration path.
+- The current format is 3 (binary `CTS3`). It carries the total lines scrolled
+  from the top and the selection generation in snapshots and deltas. A row's
+  absolute line is `scrolled_lines - viewport_offset + viewport_row`.
 
 Bounds: nonzero size up to 256 rows, 512 columns, 16,384 cells. Cell text at most
 65 scalars and 260 UTF-8 bytes; HT is kept as the parser's tab-cell sentinel,
@@ -2244,10 +2245,11 @@ reads no clipboard or physical pointer state.
 - Mouse: cell press/release, cell motion with an adapter-selected held button,
   and one normalized wheel step. Coordinates are zero-based grid cells checked
   against the observed frame; out-of-grid events fail, with no clamping. Tracking
-  modes 1000/1002/1003 and encodings legacy, 1005 and 1006 are supported, with
+  modes 9/1000/1002/1003 and encodings legacy, 1005 and 1006 are supported, with
   checked one-based coordinates. SGR keeps the released button; legacy uses the
   generic release code. Modifiers, wheel directions and buttons 8..11 use xterm
-  codes. Motion without tracking emits nothing. Without tracking, vertical wheel
+  codes. X10 (mode 9) reports button presses without modifiers while no other
+  tracking mode is enabled. Motion without tracking emits nothing. Without tracking, vertical wheel
   in alternate-scroll plus alternate-screen mode goes through the key encoder;
   other wheel steps stay local. History cells are never application
   coordinates.
@@ -2291,12 +2293,16 @@ recomputes effective capacity within wire and cell budgets. The desktop Terminal
 Settings control saves or clears against the displayed epoch and revision; a
 conflict refreshes it and reconnect retires a stale editor snapshot.
 
-**Copy.** Requests bind a screen cursor and inclusive cell endpoints in
-live-relative rows (negative for history). Linear, rectangular, whole-line and
-exact visible-viewport selections are read intents, not global selection state.
-The native worker checks epoch, resource, revision, viewport and retained bounds
-before reading the parser's text conversion. Later output, resize,
-alternate-screen changes or exit reject stale requests; completed captures stay
+**Copy.** Linear, rectangular, whole-line and exact visible-viewport selections
+are read intents. Revision-bound captures identify a screen cursor and inclusive
+cell endpoints in live-relative rows (negative for history). The native worker
+checks epoch, resource, revision, viewport and retained bounds.
+
+Desktop pointer selections identify the epoch, terminal, selection generation
+and absolute row and column of each endpoint. The worker resolves them in the
+current grid and refuses a read when either endpoint was evicted. Resize,
+history clear (ED 3), terminal reset, screen switches and scrolling that moves
+only part of the grid increment the generation. Completed captures stay
 immutable. Wrapped lines, wide/combining text and tabs keep terminal semantics.
 Linear endpoints expand to whole wide glyphs; rectangular copies exclude wrap
 padding; whole-line follows soft wraps and appends a newline. Visible-viewport
@@ -2309,12 +2315,12 @@ own exact retries; worker completion publishes even if the observer is canceled.
 Explicit release shares the scoped bulk owner. The pure text-copy controller
 verifies length, digest, UTF-8 and scope before yielding text, discards canceled
 content, and never journals or replays copying. Copied text has no Debug value.
-Core and runtime code never write an OS clipboard; the shell does, only if the
-selection and revision still match the completed capture.
+The shell writes the clipboard only if the selection still matches the
+completed capture.
 
 macOS selection: drag across observed cells with highlighting; Shift-drag selects
 locally while an application tracks unmodified mouse events; double-click selects
-and extends by words; triple-click by logical lines, expanded at the same revision
+and extends by words; triple-click by logical lines, expanded in the retained grid
 including continuation outside the frame. Highlights follow soft wraps. Spacer
 cells never split a glyph. Copy Selection and Command-C request the capture. On
 iOS the shell writes the clipboard after matching the capture to the current view

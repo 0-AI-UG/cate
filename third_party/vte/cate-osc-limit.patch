@@ -48,3 +48,31 @@
  
      /// Synchronized update timeout.
      pub fn sync_timeout(&self) -> &T {
+@@ -901,6 +904,7 @@
+             3 => Self::Named(NamedPrivateMode::ColumnMode),
+             6 => Self::Named(NamedPrivateMode::Origin),
+             7 => Self::Named(NamedPrivateMode::LineWrap),
++            9 => Self::Named(NamedPrivateMode::ReportX10MousePress),
+             12 => Self::Named(NamedPrivateMode::BlinkingCursor),
+             25 => Self::Named(NamedPrivateMode::ShowCursor),
+             1000 => Self::Named(NamedPrivateMode::ReportMouseClicks),
+@@ -951,6 +955,7 @@
+     ColumnMode = 3,
+     Origin = 6,
+     LineWrap = 7,
++    ReportX10MousePress = 9,
+     BlinkingCursor = 12,
+     ShowCursor = 25,
+     ReportMouseClicks = 1000,
+--- a/README.md
++++ b/README.md
+@@ -17,3 +17,9 @@
+ 
+ [Paul Williams' ANSI parser state machine]: https://vt100.net/emu/dec_ansi_parser
+ [docs]: https://docs.rs/crate/vte/
++
++## Cate patch
++
++The patched parser names DEC private mode 9 so the terminal can enable,
++disable, and query X10 mouse press reporting through the same parser path
++as the other tracking modes.
