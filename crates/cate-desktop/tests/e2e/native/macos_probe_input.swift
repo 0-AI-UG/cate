@@ -3305,6 +3305,48 @@ import Vision
             guard actual == expected else { throw ProbeError("the Editor tab copied the wrong path") }
             trace("the Editor tab's \(command) copied the exact path")
         }
+
+        try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
+        let nested = workspace.appendingPathComponent("fixture-folder", isDirectory: true)
+        let note = nested.appendingPathComponent("fixture-note.txt")
+        let folderName = "row-created-folder"
+        let fileName = "row-created-file.txt"
+
+        func createFromRow(_ kind: String, row: String, name: String) async throws {
+            try await chooseFromContextMenu("New \(kind)…", target: row, app: app, pid: pid, until: deadline)
+            try await replaceDesktopText("New \(kind.lowercased()) name", role: kAXTextFieldRole,
+                                         from: "", to: name, app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Create \(kind)", app: app, pid: pid, until: deadline)
+            _ = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+            guard !FileManager.default.fileExists(atPath: workspace.appendingPathComponent(name).path) else {
+                throw ProbeError("the Files row created \(name) at the workspace root")
+            }
+        }
+
+        try await createFromRow("Folder", row: "fixture-folder", name: folderName)
+        let newFolder = nested.appendingPathComponent(folderName)
+        guard try newFolder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+            throw ProbeError("the Files folder row did not create its child folder")
+        }
+        try await createFromRow("File", row: note.lastPathComponent, name: fileName)
+        guard try Data(contentsOf: nested.appendingPathComponent(fileName)).isEmpty else {
+            throw ProbeError("the Files file row did not create an empty sibling file")
+        }
+        trace("the Files folder and file menus created entries in the expected nested directory")
+
+        try await chooseFromContextMenu("Open", target: note.lastPathComponent, app: app, pid: pid, until: deadline)
+        let canvasTab = try await desktopControl("Fixture Canvas", role: kAXRadioButtonRole,
+                                                 app: app, pid: pid, until: deadline)
+        let noteTab = try await desktopControl(note.lastPathComponent, role: kAXRadioButtonRole,
+                                               app: app, pid: pid, until: deadline)
+        guard let canvasBar = ownedElement(canvasTab.element, kAXParentAttribute, pid: pid),
+              let noteBar = ownedElement(noteTab.element, kAXParentAttribute, pid: pid),
+              CFEqual(canvasBar, noteBar), attribute(noteBar, kAXRoleAttribute) as? String == kAXTabGroupRole
+        else { throw ProbeError("the Files row did not open the file in the window dock beside the canvas") }
+        let expected = try String(contentsOf: note, encoding: .utf8)
+        _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: expected)
+        trace("the Files row opened the exact file as a dock tab beside the canvas")
     }
 
     static func verifyEditorConflicts(pid: Int32, report: URL, workspace: URL, peerHarness: URL) async throws {
