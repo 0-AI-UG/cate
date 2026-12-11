@@ -1975,13 +1975,15 @@ mod tests {
                 panic!("expected one copy request");
             };
             let request = CopyText::decode_params(params).unwrap();
-            assert_eq!(request.cursor, observed);
             assert_eq!(
-                request.selection,
-                TerminalSelection {
-                    kind: TerminalSelectionKind::Visible,
-                    start: TerminalTextPoint { line: -4, col: 0 },
-                    end: TerminalTextPoint { line: 1, col: 7 },
+                request.target,
+                cate_protocol::terminal_rpc::TerminalTextTarget::Observed {
+                    cursor: observed.clone(),
+                    selection: TerminalSelection {
+                        kind: TerminalSelectionKind::Visible,
+                        start: TerminalTextPoint { line: -4, col: 0 },
+                        end: TerminalTextPoint { line: 1, col: 7 },
+                    },
                 }
             );
             let content = BulkHandle {
