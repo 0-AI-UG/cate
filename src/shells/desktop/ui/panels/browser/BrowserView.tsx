@@ -99,7 +99,9 @@ function WebviewSlot({ tabId, src, partition, active, hidden, viewport, displayS
           transformOrigin: 'top left',
         }}
         partition={partition}
-        {...({ allowpopups: 'true', webpreferences: 'backgroundThrottling=no' } as object)}
+        // Background throttling stays on: a page out of sight turns hidden and
+        // stops drawing. Automation lifts it while an agent works (pageLifecycle).
+        {...({ allowpopups: 'true' } as object)}
       />
     </div>
   )

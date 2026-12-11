@@ -2,8 +2,9 @@ import path from 'node:path'
 import type { AgentConversationMessage, UsageAgentLimits, UsageLimitWindow } from '../../contract'
 import { isoInstant, parseJsonLine, recordedCost, tokenCount } from '../usage/records'
 import { WEEK_WINDOW_MINS, SESSION_WINDOW_MINS, clampPercent, probeJsonLines, sortLimitWindows } from '../usage/probe'
-import { SAFE_SESSION_ID, exists, findInWorkspaceBuckets, forEachJsonlRecord, isoTimestamp, object } from './storeFiles'
+import { SAFE_SESSION_ID, exists, findInWorkspaceBuckets, isoTimestamp, object } from './storeFiles'
 import { conversationParser, createConversationLog } from './conversationLog'
+import { readTranscript, type CreateParser } from '../transcripts'
 import type { AgentSessionContext, AgentSessionStore, AgentUsage, AgentUsageLineParser, AgentUsageRecord } from './types'
 
 const MAX_SLUG_LENGTH = 200
@@ -29,26 +30,43 @@ async function locateTranscript({ session, homeDir }: AgentSessionContext): Prom
   return findInWorkspaceBuckets(projects, session.sessionId, file)
 }
 
+/** The latest `ai-title` of `sessionId`, carried as the parser's state. */
+function titleParser(sessionId: string): CreateParser<never> {
+  return (_file, state) => {
+    let title = typeof state === 'string' ? state : null
+    return {
+      line(text) {
+        const record = parseJsonLine(text)
+        if (record?.type === 'ai-title'
+          && record.sessionId === sessionId
+          && typeof record.aiTitle === 'string'
+          && record.aiTitle.trim()) {
+          title = record.aiTitle
+        }
+        return []
+      },
+      state: () => title,
+    }
+  }
+}
+
 /**
  * Claude Code 2.1.222 writes its session-picker title into the session JSONL as
  * `{type:"ai-title", aiTitle:string, sessionId:string}`. Records are repeated
- * and may change, so the final matching record is authoritative.
+ * and may change, so the final matching record is authoritative. Runs on every
+ * hook event: with `titlePositions` it reads only what was appended since the
+ * last lookup (a transcript reaches tens of MB).
  */
 async function title(context: AgentSessionContext): Promise<string | null> {
   const { sessionId } = context.session
   if (!sessionId) return null
   const file = await locateTranscript(context)
   if (!file) return null
-  let result: string | null = null
-  await forEachJsonlRecord(file, (record) => {
-    if (record.type === 'ai-title'
-      && record.sessionId === sessionId
-      && typeof record.aiTitle === 'string'
-      && record.aiTitle.trim()) {
-      result = record.aiTitle
-    }
-  })
-  return result
+  const key = `${sessionId}\0${file}`
+  const read = await readTranscript(file, titleParser(sessionId), context.titlePositions?.get(key))
+  if (!read) return null
+  context.titlePositions?.set(key, read.position)
+  return read.position.state as string | null
 }
 
 /** Slash-command echoes and local-command output Claude records as user text. */

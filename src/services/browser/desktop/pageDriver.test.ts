@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({}))
 import { setupGuest, identity, domSnapshot } from './pageDriver.testSupport'
 import { isAgentKeyInput } from './pageDriver'
+import { AUTOMATION_IDLE_MS } from './pageLifecycle'
 import { GuestDialogs } from './dialogs'
 
 it('binds every operation to the full guest identity', async () => {
@@ -440,4 +441,32 @@ it('rejects typing when the actual focused element is not editable', async () =>
     if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('element-not-editable')) return { result: { value: 'element-not-editable' } }
   })
   expect(await execute('typeText', { text: 'Reply text' })).toMatchObject({ error: 'browser-type-target-not-focused' })
+})
+
+it('emulates focus only from a command until the page has been idle, in every frame session', async () => {
+  const { observe, events, contents } = await setupGuest()
+  const focusCalls = () => contents.debugger.sendCommand.mock.calls
+    .filter(([method]) => method === 'Emulation.setFocusEmulationEnabled')
+    .map(([, params, sessionId]) => [(params as { enabled: boolean }).enabled, sessionId])
+  // Attaching alone leaves the page to its real focus, so it can go hidden.
+  expect(focusCalls()).toEqual([])
+  vi.useFakeTimers()
+  try {
+    await observe()
+    expect(focusCalls()).toEqual([[true, undefined]])
+    // A frame that attaches while focus is emulated gets it too.
+    events.emit('message', {}, 'Target.attachedToTarget', { sessionId: 'frame-session', targetInfo: { type: 'iframe', targetId: 'frame' } })
+    await vi.waitFor(() => expect(focusCalls()).toContainEqual([true, 'frame-session']))
+    // Each command restarts the idle wait (vi.waitFor moved the clock).
+    await observe()
+    await vi.advanceTimersByTimeAsync(AUTOMATION_IDLE_MS - 1)
+    await observe()
+    await vi.advanceTimersByTimeAsync(AUTOMATION_IDLE_MS - 1)
+    expect(focusCalls().filter(([enabled]) => !enabled)).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(focusCalls().filter(([enabled]) => !enabled)).toEqual([[false, undefined], [false, 'frame-session']])
+    // The next command turns it on again.
+    await observe()
+    expect(focusCalls().at(-1)).toEqual([true, expect.anything()])
+  } finally { vi.useRealTimers() }
 })

@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentSessionLocator } from './types'
+import type { TranscriptPosition } from '../transcripts'
 import { claudeSessionStore, claudeUsageLimits, claudeUsageRecord } from './claude'
 
 const tempDirs: string[] = []
@@ -69,6 +70,27 @@ describe('Claude Code title resolver', () => {
       .resolves.toBeNull()
     await expect(claudeSessionStore.title({ session: session('/missing/transcript.jsonl'), homeDir: '/unused' }))
       .resolves.toBeNull()
+  })
+
+  it('resumes after what the last lookup read, and restarts on a rewritten file', async () => {
+    const file = await transcript(
+      { type: 'user', message: { content: 'x'.repeat(10_000) } },
+      { type: 'ai-title', aiTitle: 'First title', sessionId: 'session-1' },
+    )
+    const titlePositions = new Map<string, TranscriptPosition>()
+    const lookup = () => claudeSessionStore.title({ session: session(file), homeDir: '/unused', titlePositions })
+    await expect(lookup()).resolves.toBe('First title')
+    const [first] = [...titlePositions.values()]
+    expect(first.offset).toBeGreaterThan(10_000)
+
+    // Appended lines only: the old title carries over, a new one replaces it.
+    await appendFile(file, `${JSON.stringify({ type: 'assistant', message: { content: 'ok' } })}\n`)
+    await expect(lookup()).resolves.toBe('First title')
+    await appendFile(file, `${JSON.stringify({ type: 'ai-title', aiTitle: 'Second title', sessionId: 'session-1' })}\n`)
+    await expect(lookup()).resolves.toBe('Second title')
+
+    await writeFile(file, `${JSON.stringify({ type: 'ai-title', aiTitle: 'Rewritten', sessionId: 'session-1' })}\n`)
+    await expect(lookup()).resolves.toBe('Rewritten')
   })
 })
 
