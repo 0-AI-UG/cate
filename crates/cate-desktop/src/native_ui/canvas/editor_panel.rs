@@ -2,14 +2,15 @@ use super::{WorkspaceCanvas, tools::SpawnKind};
 use crate::native_ui::{
     design::{Glyph, icon_button},
     editor::EditorPane,
-    files::{FilesPane, FilesView},
+    files::{FilesPane, FilesView, copy_path_text},
     repository::file_path_label,
     worker::{FilesIntent, Request},
 };
+use cate_desktop::DesktopWorkspace;
 use cate_model::{NodeId, PanelId};
 use gpui_kit::{
-    AnyElement, AnyView, ClickEvent, Context, Entity, IntoElement, MouseButton, MouseDownEvent,
-    Role, ScrollEvent, Window,
+    AnyElement, AnyView, App, ClickEvent, Context, Entity, IntoElement, MouseButton,
+    MouseDownEvent, Role, ScrollEvent, Window,
     base::{Disableable, Selectable},
     component::ActiveTheme,
     div,
@@ -91,6 +92,44 @@ impl WorkspaceCanvas {
             .get(panel)
             .filter(|(_, browsing)| *browsing)
             .and_then(|(body, _)| body.clone().downcast::<FilesPane>().ok())
+    }
+
+    pub(in crate::native_ui) fn editor_clipboard_path(
+        &self,
+        panel: &PanelId,
+        relative: bool,
+        cx: &App,
+    ) -> Option<String> {
+        let record = self.document.panels.get(panel)?;
+        let path = record.editor_file_path()?;
+        if relative {
+            return copy_path_text(&path, None, true);
+        }
+        let root = if let Some(worktree) = &record.worktree {
+            Some(self.document.worktrees.get(worktree)?.path.as_str())
+        } else {
+            match &self.folder {
+                DesktopWorkspace::Local(path) => path.to_str(),
+                DesktopWorkspace::Remote { folder, .. } => Some(folder.as_str()),
+                DesktopWorkspace::Direct { .. } => {
+                    let (body, browsing) = self.files_views.get(panel)?;
+                    if *browsing {
+                        body.clone()
+                            .downcast::<FilesPane>()
+                            .ok()?
+                            .read(cx)
+                            .clipboard_root()
+                    } else {
+                        body.clone()
+                            .downcast::<EditorPane>()
+                            .ok()?
+                            .read(cx)
+                            .clipboard_root()
+                    }
+                }
+            }
+        };
+        copy_path_text(&path, root, false)
     }
 
     /// Like legacy toggleSearch (Shift-Command-F): the focused Files panel

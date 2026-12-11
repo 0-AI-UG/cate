@@ -68,6 +68,7 @@ pub(super) struct EditorSnapshot {
     pub title: String,
     /// The open file's runtime path (Save As starts from it).
     pub path: Option<FilePath>,
+    pub clipboard_root: Option<String>,
     pub text: Option<Arc<str>>,
     pub draft_basis: Option<DraftBasis>,
     pub markdown_images: Arc<PreviewImages>,
@@ -445,6 +446,10 @@ impl EditorPane {
 
     pub(super) fn close_file(&self) -> (&str, Option<&FilePath>) {
         (&self.snapshot.title, self.snapshot.path.as_ref())
+    }
+
+    pub(super) fn clipboard_root(&self) -> Option<&str> {
+        self.snapshot.clipboard_root.as_deref()
     }
 
     pub(super) fn runtime_reveal(&self) -> Option<(&EpochId, u64, &FilePath)> {

@@ -10,7 +10,7 @@ use super::{
     terminal_file_link::canvas_file_source,
     worker::admitted_epoch,
 };
-use cate_client::{DocumentConnectionIssue, LocalEditId};
+use cate_client::{DocumentConnectionIssue, FileAttachment, LocalEditId};
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
 use cate_model::{Batch, EpochId, Operation, PanelId, PanelKind};
 use cate_protocol::file_rpc::{FileHandoff, FilePath, MAX_FILE_VIEWS};
@@ -34,6 +34,8 @@ pub(super) struct FilesPanels {
     pdf_preview_available: bool,
     reveal_epoch: Option<EpochId>,
     revealed_editors: BTreeMap<PanelId, u64>,
+    wants_runtime_root: bool,
+    runtime_root: Option<(FileAttachment, Option<String>)>,
 }
 
 impl FilesPanels {
@@ -44,6 +46,8 @@ impl FilesPanels {
             pdf_preview_available,
             reveal_epoch: None,
             revealed_editors: BTreeMap::new(),
+            wants_runtime_root: false,
+            runtime_root: None,
         }
     }
 
@@ -214,8 +218,15 @@ impl FilesPanels {
     }
 
     pub fn show_root(&mut self, workspace: &DesktopWorkspace) {
-        for session in self.sessions_mut() {
-            session.show_root(workspace);
+        self.wants_runtime_root = matches!(workspace, DesktopWorkspace::Direct { .. });
+        let runtime_root = self
+            .runtime_root
+            .as_ref()
+            .and_then(|(_, path)| path.as_deref());
+        for files in self.panels.values_mut() {
+            files
+                .session
+                .show_root_with_runtime(workspace, runtime_root);
         }
     }
 
@@ -281,9 +292,26 @@ impl FilesPanels {
         handoff: &mut Option<FileHandoff>,
         editor_generation: &mut u64,
     ) {
-        let Some(wanted) = files_panels(client) else {
+        let Some(mut wanted) = files_panels(client) else {
             return;
         };
+        if self.wants_runtime_root
+            && !wanted.is_empty()
+            && let Some(attachment) = client.session().files().attachment()
+            && self
+                .runtime_root
+                .as_ref()
+                .is_none_or(|(current, _)| *current != attachment)
+        {
+            let root = client.runtime_workspace_location().await.ok().flatten();
+            if client.session().files().attachment() == Some(attachment) {
+                self.runtime_root = Some((attachment, root));
+            }
+            let Some(current) = files_panels(client) else {
+                return;
+            };
+            wanted = current;
+        }
         let stale: Vec<PanelId> = self
             .panels
             .iter_mut()

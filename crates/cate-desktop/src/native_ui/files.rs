@@ -207,8 +207,7 @@ pub(super) struct FilesSnapshot {
     /// watched one and `cached` keeps the last page of every other.
     pub expanded: BTreeMap<FilePath, FilePath>,
     pub cached: BTreeMap<FilePath, Arc<ListedDirectory>>,
-    /// The workspace folder as text, when the client knows it (legacy
-    /// "Copy Path"). Paired workspaces opened by scope have none.
+    /// The workspace folder as text, for Copy Path and terminal drops.
     pub root_path: Option<String>,
 }
 
@@ -808,16 +807,35 @@ fn clipboard_text(
     parent: &FilePath,
     name: &FilePath,
 ) -> Option<String> {
-    let text = |path| match path {
-        FilePath::Utf8(text) => Some(text),
-        FilePath::UnixBytes(bytes) => String::from_utf8(bytes).ok(),
-        FilePath::WindowsUtf16(units) => String::from_utf16(&units).ok(),
-    };
     match item {
-        RowMenuItem::CopyName => text(name.clone()),
-        RowMenuItem::CopyRelativePath => text(parent.join_name(name)?),
-        RowMenuItem::CopyPath => Some(absolute_path(root?, &text(parent.join_name(name)?)?)),
+        RowMenuItem::CopyName => path_text(name),
+        RowMenuItem::CopyRelativePath | RowMenuItem::CopyPath => copy_path_text(
+            &parent.join_name(name)?,
+            root,
+            item == RowMenuItem::CopyRelativePath,
+        ),
         _ => None,
+    }
+}
+
+fn path_text(path: &FilePath) -> Option<String> {
+    match path {
+        FilePath::Utf8(text) => Some(text.clone()),
+        FilePath::UnixBytes(bytes) => std::str::from_utf8(bytes).ok().map(str::to_owned),
+        FilePath::WindowsUtf16(units) => String::from_utf16(units).ok(),
+    }
+}
+
+pub(super) fn copy_path_text(
+    path: &FilePath,
+    root: Option<&str>,
+    relative: bool,
+) -> Option<String> {
+    let path = path_text(path)?;
+    if relative {
+        Some(path)
+    } else {
+        Some(absolute_path(root?, &path))
     }
 }
 
@@ -922,6 +940,10 @@ impl FilesPane {
 
     pub fn view(&self) -> FilesView {
         self.view
+    }
+
+    pub(super) fn clipboard_root(&self) -> Option<&str> {
+        self.snapshot.root_path.as_deref()
     }
 
     /// Switches between the explorer and Search, as the panel's sidebar

@@ -298,7 +298,9 @@ impl FilesSession {
         let Some((_, editor)) = &mut self.editor else {
             return false;
         };
-        if editor.snapshot().path.as_ref() != Some(path) {
+        if editor.snapshot().path.as_ref() != Some(path)
+            || (runtime.is_some() && editor.snapshot().text.is_none())
+        {
             return false;
         }
         if let Some(line) = line {
@@ -756,20 +758,32 @@ impl FilesSession {
         );
     }
 
-    /// Shows the workspace folder text for Copy Path where the client knows it.
+    #[cfg(test)]
     pub fn show_root(&mut self, workspace: &DesktopWorkspace) {
+        self.show_root_with_runtime(workspace, None);
+    }
+
+    /// Paths shown by paired Files views are resolved by the admitted runtime.
+    pub fn show_root_with_runtime(
+        &mut self,
+        workspace: &DesktopWorkspace,
+        runtime_root: Option<&str>,
+    ) {
         let root = match workspace {
-            DesktopWorkspace::Local(path) => path.to_str().map(str::to_owned),
-            DesktopWorkspace::Remote { folder, .. } => Some(folder.clone()),
-            DesktopWorkspace::Direct { .. } => None,
+            DesktopWorkspace::Local(path) => path.to_str(),
+            DesktopWorkspace::Remote { folder, .. } => Some(folder.as_str()),
+            DesktopWorkspace::Direct { .. } => runtime_root,
         };
+        if let Some((_, editor)) = &mut self.editor {
+            editor.show_clipboard_root(root);
+        }
         if let Some(browser) = &mut self.browser
-            && browser.root_path != root
+            && browser.root_path.as_deref() != root
         {
             self.restore_search = browser.search.is_none()
                 && root.is_some()
-                && self.saved_search.as_ref().map(|(saved, _)| saved) == root.as_ref();
-            Arc::make_mut(browser).root_path = root;
+                && self.saved_search.as_ref().map(|(saved, _)| saved.as_str()) == root;
+            Arc::make_mut(browser).root_path = root.map(str::to_owned);
         }
     }
 

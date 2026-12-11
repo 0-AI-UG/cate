@@ -18,8 +18,8 @@ use crate::native_ui::{
 };
 use cate_model::{Axis, Dock, DockId, NodeId, Operation, PanelId, PanelKind, Placement};
 use gpui_kit::{
-    AnyElement, Context, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
-    PromptLevel, Role, Subscription, Window, anchored,
+    AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, PromptLevel, Role, Subscription, Window, anchored,
     component::{
         Sizable,
         input::{Input, InputEvent, InputState},
@@ -158,20 +158,30 @@ impl WorkspaceCanvas {
         };
         let place = self.tab_place(panel);
         let node = place.as_ref().and_then(|place| place.node.as_ref());
-        menu_groups(TabContext {
+        let mut groups = menu_groups(TabContext {
             kind: record.kind,
             editable: self.editable_epoch().is_some(),
             placed: place.is_some(),
             on_canvas: node.is_some(),
             dock_beside_canvas: self.canvas_host_stack().is_some(),
             in_multi_selection: node.is_some_and(|node| self.selected_node_panels(node).is_some()),
-        })
+        });
+        if record.editor_file_path().is_some() {
+            groups.insert(
+                0,
+                vec![TabMenuItem::CopyPath, TabMenuItem::CopyRelativePath],
+            );
+        }
+        groups
     }
 
-    fn tab_menu_item_enabled(&self, panel: &PanelId, item: TabMenuItem) -> bool {
+    fn tab_menu_item_enabled(&self, panel: &PanelId, item: TabMenuItem, cx: &App) -> bool {
         let place = || self.tab_place(panel);
         match item {
             TabMenuItem::FitTerminal => self.terminal_fit_request(panel).is_some(),
+            TabMenuItem::CopyPath | TabMenuItem::CopyRelativePath => self
+                .editor_clipboard_path(panel, item == TabMenuItem::CopyRelativePath, cx)
+                .is_some(),
             TabMenuItem::CloseOthers => {
                 place().is_some_and(|place| closable(self, &place.panels, |other| other != panel))
             }
@@ -220,6 +230,13 @@ impl WorkspaceCanvas {
         let place = self.tab_place(panel);
         let stack_panels = place.as_ref().map_or(&[][..], |place| &place.panels[..]);
         match item {
+            TabMenuItem::CopyPath | TabMenuItem::CopyRelativePath => {
+                if let Some(text) =
+                    self.editor_clipboard_path(panel, item == TabMenuItem::CopyRelativePath, cx)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
             TabMenuItem::FitTerminal => {
                 if let Some(request) = self.terminal_fit_request(panel) {
                     let _ = self.requests.try_send(request);
@@ -503,7 +520,7 @@ impl WorkspaceCanvas {
                 list = list.child(div().h(px(1.0)).my_1().bg(border));
             }
             for &item in group {
-                let enabled = self.tab_menu_item_enabled(panel, item);
+                let enabled = self.tab_menu_item_enabled(panel, item, cx);
                 let label = item.label();
                 let row = div()
                     .id(item.id())
@@ -1032,6 +1049,8 @@ pub(super) fn collect_panels(dock: &Dock, out: &mut Vec<PanelId>) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum TabMenuItem {
     FitTerminal,
+    CopyPath,
+    CopyRelativePath,
     Rename,
     Close,
     CloseOthers,
@@ -1047,6 +1066,8 @@ impl TabMenuItem {
     fn label(self) -> &'static str {
         match self {
             Self::FitTerminal => "Fit Terminal to Panel",
+            Self::CopyPath => "Copy Path",
+            Self::CopyRelativePath => "Copy Relative Path",
             Self::Rename => "Rename",
             Self::Close => "Close",
             Self::CloseOthers => "Close Others",
@@ -1061,6 +1082,8 @@ impl TabMenuItem {
     fn id(self) -> &'static str {
         match self {
             Self::FitTerminal => "tab-menu-fit-terminal",
+            Self::CopyPath => "tab-menu-copy-path",
+            Self::CopyRelativePath => "tab-menu-copy-relative-path",
             Self::Rename => "tab-menu-rename",
             Self::Close => "tab-menu-close",
             Self::CloseOthers => "tab-menu-close-others",

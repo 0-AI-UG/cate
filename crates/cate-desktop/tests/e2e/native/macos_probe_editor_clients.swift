@@ -99,12 +99,34 @@ extension MacOSProbeInput {
         func openFile(_ app: AXUIElement, pid: Int32) async throws {
             try await addFilesPanel(app: app, pid: pid, until: deadline, activate: true, maximumWait: .seconds(12))
             try await pressDesktopControl("fixture-folder", app: app, pid: pid, until: deadline)
+            if pid == guestPID {
+                let pasteboard = NSPasteboard.general
+                let previous = try ProbeClipboardSnapshot(pasteboard)
+                try await chooseFromContextMenu("Copy Path", target: name, app: app, pid: pid, until: deadline)
+                let copied: (String, Int) = try await waitFor(
+                    until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                    failure: "the paired Files row did not copy a path"
+                ) {
+                    let count = pasteboard.changeCount
+                    guard count != previous.changeCount,
+                          let value = pasteboard.string(forType: .string), pasteboard.changeCount == count
+                    else { return nil }
+                    return (value, count)
+                }
+                try previous.restore(pasteboard, after: copied.1)
+                guard copied.0.hasPrefix("/"),
+                      URL(fileURLWithPath: copied.0).resolvingSymlinksInPath() == file.resolvingSymlinksInPath()
+                else { throw ProbeError("the paired Files row copied the wrong runtime path") }
+                trace("the paired Files row copied the runtime's absolute path")
+            }
             try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
             _ = try await expectText(original, app: app, pid: pid)
         }
 
         try await openFile(guest, pid: guestPID)
-        try await openFile(host, pid: pid)
+        // The guest's file selection now belongs to the panel record, so
+        // the host already mounts the same Editor in its independent window.
+        _ = try await expectText(original, app: host, pid: pid)
         try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: original, to: hostDraft,
                                      app: host, pid: pid, until: deadline)
         _ = try await expectText(hostDraft, app: guest, pid: guestPID)

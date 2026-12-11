@@ -145,6 +145,7 @@ impl EditorSession {
             snapshot: Arc::new(EditorSnapshot {
                 title: file_path_label(&path),
                 path: Some(path.clone()),
+                clipboard_root: None,
                 text: None,
                 draft_basis: None,
                 markdown_images: Arc::default(),
@@ -210,6 +211,12 @@ impl EditorSession {
 
     pub fn snapshot(&self) -> &Arc<EditorSnapshot> {
         &self.snapshot
+    }
+
+    pub fn show_clipboard_root(&mut self, root: Option<&str>) {
+        if self.snapshot.clipboard_root.as_deref() != root {
+            Arc::make_mut(&mut self.snapshot).clipboard_root = root.map(str::to_owned);
+        }
     }
 
     pub(super) fn read_only_close(

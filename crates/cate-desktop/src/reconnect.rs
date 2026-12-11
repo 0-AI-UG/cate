@@ -2205,6 +2205,16 @@ impl LocalReconnectSession {
             .runtime_request::<cate_protocol::agent_rpc::SetHookMode>(change)
             .await
     }
+
+    /// The absolute workspace path as text on the admitted runtime.
+    pub async fn runtime_workspace_location(
+        &mut self,
+    ) -> Result<Option<String>, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::runtime_rpc::WorkspaceLocation>(&())
+            .await
+    }
+
     pub(crate) async fn runtime_stop_readiness(
         &mut self,
     ) -> io::Result<cate_protocol::runtime_rpc::StopStatus> {

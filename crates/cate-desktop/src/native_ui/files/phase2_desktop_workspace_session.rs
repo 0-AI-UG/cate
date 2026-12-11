@@ -152,6 +152,30 @@ fn file(path: &str) -> FilePath {
 }
 
 #[tokio::test]
+async fn paired_files_use_the_admitted_runtime_path_for_copy_and_drops() {
+    let workspace = Workspace::start(&[("notes.txt", b"base\n")]).await;
+    let (mut client, mut files) = workspace.open(true).await;
+    let paired = DesktopWorkspace::Direct { scope: [12; 32] };
+    files.show_root(&paired);
+    let FilesScreen::Browse(before) = files.screen() else {
+        unreachable!()
+    };
+    assert!(before.root_path.is_none());
+
+    let root = client.runtime_workspace_location().await.unwrap().unwrap();
+    assert_eq!(
+        Path::new(&root),
+        workspace.paths.workspace().canonicalize().unwrap()
+    );
+    files.show_root_with_runtime(&paired, Some(&root));
+    let FilesScreen::Browse(after) = files.screen() else {
+        unreachable!()
+    };
+    assert_eq!(after.root_path.as_deref(), Some(root.as_str()));
+    workspace.stop(client).await;
+}
+
+#[tokio::test]
 async fn two_files_views_share_one_draft_and_observe_the_same_save() {
     let workspace = Workspace::start(&[("notes.txt", b"base\n")]).await;
     let (mut client, mut left) = workspace.open(true).await;
