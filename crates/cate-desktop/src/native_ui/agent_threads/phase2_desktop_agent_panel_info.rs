@@ -12,7 +12,7 @@ use cate_protocol::{
     agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot},
     terminal_rpc::{ForegroundProgram, SessionCatalog, SessionId, SessionInfo, SessionState},
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 
 fn running_agent(panel: &PanelId) -> AgentNotificationSnapshot {
     let epoch = EpochId::new("panel-info").unwrap();
@@ -94,7 +94,6 @@ fn an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity()
             &ThreadSources {
                 document: &document,
                 activity: Some(activity),
-                terminals: &BTreeMap::new(),
                 hook_mode: &|_| None,
                 needs_approval: &[],
             },
@@ -107,7 +106,7 @@ fn an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity()
         [Thread {
             panel: panel.clone(),
             title: "Claude Code".into(),
-            provider: Some(AgentProvider::ClaudeCode),
+            provider: AgentProvider::ClaudeCode,
         }]
     );
     assert!(

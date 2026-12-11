@@ -2,7 +2,7 @@ use super::*;
 use cate_model::{EpochId, Panel, PanelKind};
 use cate_protocol::{
     agent_rpc::{ActivityCursor, ActivitySnapshot},
-    terminal_rpc::{ForegroundProgram, SessionCatalog, SessionId, SessionInfo},
+    terminal_rpc::{SessionCatalog, SessionId, SessionInfo, SessionState},
 };
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
@@ -28,30 +28,10 @@ fn session(id: &str) -> SessionInfo {
     }
 }
 
-fn pane(id: &str, program: Option<&str>) -> TerminalPane {
-    TerminalPane {
-        session: session(id),
-        frame: None,
-        writable: false,
-        failed: false,
-        scrolling: false,
-        find: None,
-        foreground: program.map(|name| ForegroundProgram {
-            name: Some(name.into()),
-        }),
-        clipboard: None,
-        exit: None,
-        ports: Vec::new(),
-        launch_failed: false,
-        pending: false,
-    }
-}
-
 /// A workspace whose panels are terminals; `agents` run in some of them.
 struct Fixture {
     document: Document,
     activity: Option<AgentNotificationSnapshot>,
-    terminals: BTreeMap<PanelId, TerminalPane>,
     mode: Option<AgentHookMode>,
     needs_approval: Vec<TerminalResource>,
     watch: ThreadWatch,
@@ -75,7 +55,6 @@ impl Fixture {
         let mut fixture = Self {
             document,
             activity: None,
-            terminals: BTreeMap::new(),
             mode: Some(AgentHookMode::Auto),
             needs_approval: Vec::new(),
             watch: ThreadWatch::default(),
@@ -111,10 +90,6 @@ impl Fixture {
         });
     }
 
-    fn program(&mut self, id: &str, program: Option<&str>) {
-        self.terminals.insert(panel(id), pane(id, program));
-    }
-
     /// The titles listed at `now`, the warning's count and the next wake.
     fn read(&mut self, now: u64) -> (Vec<String>, usize, Option<Duration>) {
         let mode = self.mode;
@@ -122,7 +97,6 @@ impl Fixture {
             &ThreadSources {
                 document: &self.document,
                 activity: self.activity.as_ref(),
-                terminals: &self.terminals,
                 hook_mode: &|_| mode,
                 needs_approval: &self.needs_approval,
             },
@@ -173,20 +147,13 @@ fn a_new_wait_shows_once_it_lasted_and_a_turn_within_that_time_hides_it() {
 }
 
 #[test]
-fn a_finished_command_waits_but_an_idle_shell_does_not() {
-    let mut fixture = Fixture::new(&["build", "shell"]);
-    fixture.program("build", Some("cargo"));
-    fixture.program("shell", None);
-    assert_eq!(fixture.read(0), (vec![], 0, None));
-    fixture.program("build", None);
-    assert_eq!(fixture.read(10), (vec!["build".into()], 0, None));
-    fixture
-        .terminals
-        .get_mut(&panel("build"))
-        .unwrap()
-        .session
-        .state = SessionState::Exited;
-    assert_eq!(fixture.read(20), (vec![], 0, None));
+fn a_panel_without_an_agent_is_never_a_thread() {
+    let mut fixture = Fixture::new(&["agent", "shell"]);
+    fixture.agents(&[("agent", AgentStatus::Idle)]);
+    assert_eq!(fixture.read(0), (vec!["agent".into()], 0, None));
+    // The connection went: its agents are not known any more.
+    fixture.activity = None;
+    assert_eq!(fixture.read(10), (vec![], 0, None));
 }
 
 #[test]

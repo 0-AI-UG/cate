@@ -1,38 +1,31 @@
 //! The sidebar's threads (Electron `services/agents/client/threads.ts` and
-//! `ThreadList`): the panels that wait on the person. That is an agent whose
-//! turn is over or that asks something, or a command that finished. Working
-//! panels are no threads. Agents whose status does not reach Cate are none
-//! either: one warning counts them all. The App Shell owns the sidebar and
-//! mounts `render`; this module owns the model and the rows.
+//! `ThreadList`): the agents that wait on the person, because their turn is
+//! over or they ask something. Working agents are no threads, and a panel
+//! without an agent never is one. Agents whose status does not reach Cate are
+//! none either: one warning counts them all. The App Shell owns the sidebar
+//! and mounts `render`; this module owns the model and the rows.
 
 use super::{
     agent_spawn::agent_logo,
     design::{self, ActiveCateTheme, Glyph, metrics},
     shell::{OpenSettingsPage, SettingsPage},
-    terminal_session::TerminalPane,
 };
 use crate::native_ui::design::ui_px;
 use cate_client::AGENT_WAIT_SETTLE;
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{AgentHookMode, AgentProvider, AgentStatus, Document, PanelId};
-use cate_protocol::{
-    agent_rpc::ActivityEntry, external_api::TerminalResource, terminal_rpc::SessionState,
-};
+use cate_protocol::{agent_rpc::ActivityEntry, external_api::TerminalResource};
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, SharedString, Window, div, img, prelude::*,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 
-/// A panel that waits on the person.
+/// An agent that waits on the person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Thread {
     pub panel: PanelId,
     pub title: String,
-    /// `None` for a plain terminal.
-    pub provider: Option<AgentProvider>,
+    pub provider: AgentProvider,
 }
 
 /// A workspace's threads in panel order, and how many of its agents report
@@ -47,7 +40,6 @@ pub(super) struct WorkspaceThreads {
 pub(super) struct ThreadSources<'a> {
     pub document: &'a Document,
     pub activity: Option<&'a AgentNotificationSnapshot>,
-    pub terminals: &'a BTreeMap<PanelId, TerminalPane>,
     pub hook_mode: &'a dyn Fn(AgentProvider) -> Option<AgentHookMode>,
     pub needs_approval: &'a [TerminalResource],
 }
@@ -77,13 +69,11 @@ pub(super) fn hooks_issue(
     }
 }
 
-/// One workspace's threads as this window watches them. It remembers which
-/// terminals ran a program, so a finished command waits on the person, and
-/// shows an agent's wait only once it lasted [`AGENT_WAIT_SETTLE`], so a wait
-/// that a queued prompt ends at once never flickers.
+/// One workspace's threads as this window watches them. An agent's wait shows
+/// only once it lasted [`AGENT_WAIT_SETTLE`], so a wait that a queued prompt
+/// ends at once never flickers.
 #[derive(Default)]
 pub(super) struct ThreadWatch {
-    ran: BTreeSet<PanelId>,
     /// When each waiting agent panel may show; `None` before the first
     /// activity of a connection, whose waits are not new.
     waits: Option<BTreeMap<PanelId, Duration>>,
@@ -96,67 +86,40 @@ impl ThreadWatch {
         sources: &ThreadSources<'_>,
         now: Duration,
     ) -> (WorkspaceThreads, Option<Duration>) {
-        for (panel, pane) in sources.terminals {
-            if pane.foreground.is_some() {
-                self.ran.insert(panel.clone());
-            }
-        }
         let held = self.waits.take();
         let mut waits = BTreeMap::new();
         let mut read = WorkspaceThreads::default();
         for (id, panel) in &sources.document.panels {
-            let entry = sources.activity.and_then(|activity| agent(activity, id));
-            let provider = entry.map(|entry| entry.provider);
-            let waiting = match entry {
-                Some(entry)
-                    if hooks_issue(
-                        entry,
-                        (sources.hook_mode)(entry.provider),
-                        sources.needs_approval,
-                    )
-                    .is_some() =>
-                {
-                    read.unreported += 1;
-                    false
-                }
-                // Whether its hooks are off is not known yet.
-                Some(entry)
-                    if entry.status == AgentStatus::Unknown
-                        && (sources.hook_mode)(entry.provider).is_none() =>
-                {
-                    false
-                }
-                Some(entry) => match entry.status {
-                    AgentStatus::Running | AgentStatus::Exited => false,
-                    AgentStatus::AwaitingApproval | AgentStatus::Idle | AgentStatus::Unknown => {
-                        let due = match &held {
-                            None => now,
-                            Some(held) => held
-                                .get(id)
-                                .copied()
-                                .unwrap_or_else(|| now.saturating_add(AGENT_WAIT_SETTLE)),
-                        };
-                        waits.insert(id.clone(), due);
-                        due <= now
-                    }
-                },
-                None => {
-                    self.ran.contains(id)
-                        && sources.terminals.get(id).is_some_and(|pane| {
-                            pane.session.state == SessionState::Running && pane.foreground.is_none()
-                        })
-                }
+            let Some(entry) = sources.activity.and_then(|activity| agent(activity, id)) else {
+                continue;
             };
-            if waiting {
+            let mode = (sources.hook_mode)(entry.provider);
+            if hooks_issue(entry, mode, sources.needs_approval).is_some() {
+                read.unreported += 1;
+                continue;
+            }
+            match entry.status {
+                AgentStatus::Running | AgentStatus::Exited => continue,
+                // Whether its hooks are off is not known yet.
+                AgentStatus::Unknown if mode.is_none() => continue,
+                AgentStatus::AwaitingApproval | AgentStatus::Idle | AgentStatus::Unknown => {}
+            }
+            let due = held.as_ref().map_or(now, |held| {
+                held.get(id)
+                    .copied()
+                    .unwrap_or_else(|| now.saturating_add(AGENT_WAIT_SETTLE))
+            });
+            waits.insert(id.clone(), due);
+            if due <= now {
                 let title = if panel.title.trim().is_empty() {
-                    provider.map_or("Terminal", |provider| provider.definition().display_name)
+                    entry.provider.definition().display_name
                 } else {
                     &panel.title
                 };
                 read.threads.push(Thread {
                     panel: id.clone(),
                     title: title.to_owned(),
-                    provider,
+                    provider: entry.provider,
                 });
             }
         }
@@ -251,16 +214,11 @@ pub(super) fn render(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(match thread.provider {
-                        Some(provider) => img(agent_logo(provider))
+                    .child(
+                        img(agent_logo(thread.provider))
                             .size(ui_px(14.0))
-                            .flex_none()
-                            .into_any_element(),
-                        None => design::icon(Glyph::Terminal)
-                            .size(ui_px(14.0))
-                            .text_color(theme.text_secondary)
-                            .into_any_element(),
-                    })
+                            .flex_none(),
+                    )
                     .child(
                         div()
                             .flex_1()

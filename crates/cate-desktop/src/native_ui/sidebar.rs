@@ -866,7 +866,6 @@ impl WorkspacesView {
         let (threads, next) = match &self.snapshot.screen {
             Screen::Workspace {
                 document: Some(document),
-                terminals,
                 ..
             } => {
                 let agents = &self.snapshot.agents;
@@ -874,7 +873,6 @@ impl WorkspacesView {
                     &agent_threads::ThreadSources {
                         document: &document.document,
                         activity: self.snapshot.agent_activity.as_deref(),
-                        terminals,
                         hook_mode: &|provider| agents.hook_mode(provider),
                         needs_approval: &agents.hooks_need_approval,
                     },
