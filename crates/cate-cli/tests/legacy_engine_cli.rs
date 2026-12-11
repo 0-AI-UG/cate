@@ -463,7 +463,8 @@ mod caller {
             panel: PanelId::new("editor-fixture").unwrap(),
             created: true,
         };
-        let cases: &[(&[&str], &std::path::Path, Option<u32>, Option<u32>)] = &[
+        type OpenCase<'a> = (&'a [&'a str], &'a std::path::Path, Option<u32>, Option<u32>);
+        let cases: &[OpenCase<'_>] = &[
             (
                 &["editor", "open", "src/app.tsx:42:7"],
                 &relative,
