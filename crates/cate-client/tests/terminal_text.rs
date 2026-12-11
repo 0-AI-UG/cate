@@ -59,6 +59,40 @@ fn offer(m: &Message, bytes: &[u8]) -> Message {
     }
 }
 #[test]
+fn an_evicted_absolute_selection_never_yields_clipboard_content() {
+    let mut core = Core::default();
+    let attachment = core.attach().unwrap();
+    let target = rpc::TerminalTextTarget::Anchored {
+        epoch: cursor().epoch,
+        terminal: 7,
+        selection: rpc::TerminalAnchoredSelection {
+            generation: 1,
+            start: rpc::TerminalAbsolutePoint { line: 42, col: 0 },
+            end: rpc::TerminalAbsolutePoint { line: 43, col: 3 },
+            kind: rpc::TerminalSelectionKind::Linear,
+        },
+    };
+    let read = core.read_target(target.clone()).unwrap();
+    let request = next(&mut core);
+    core.receive(
+        attachment,
+        Message::Response {
+            id: id(&request),
+            reply: Reply::Error(RpcError {
+                code: RpcErrorCode::Gone,
+                message: "terminal selection is gone".into(),
+            }),
+        },
+    )
+    .unwrap();
+    let result = core.take_result().unwrap();
+    assert_eq!(result.read, read);
+    assert_eq!(result.target, target);
+    assert!(matches!(result.result, Err(Failure::Evicted)));
+    assert!(core.take_bulk_fetch().is_none());
+}
+
+#[test]
 fn verified_utf8_is_exposed_once_and_capture_release_is_ordered_before_the_next_read() {
     let mut c = Core::default();
     let a = c.attach().unwrap();
