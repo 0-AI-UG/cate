@@ -401,6 +401,29 @@ static IOSurfaceRef pull_routed_frame(int input, int output, mach_port_t endpoin
     return read_routed_frame(output, endpoint, producer, sequence, status, title);
 }
 
+static void wait_for_routed_colors(int input, int output, mach_port_t endpoint, pid_t producer,
+                                   const char *url, uint8_t *sequence, const uint8_t expected_left[4],
+                                   const uint8_t expected_right[4], const char *failure) {
+    for (int attempt = 0; attempt < 40; attempt++) {
+        uint8_t status = routed_status(input, output, url, 1, attempt ? PageChange : PageSnapshot);
+        if (status == UnchangedPage) {
+            usleep(100000);
+            continue;
+        }
+        ++(*sequence);
+        IOSurfaceRef surface = read_routed_frame(output, endpoint, producer, *sequence, status, NULL);
+        uint8_t left[4], right[4];
+        servo_samples(surface, left, right);
+        release_frame(input, output, *sequence, 0);
+        CFRelease(surface);
+        if (memcmp(left, expected_left, sizeof(left)) == 0 &&
+            memcmp(right, expected_right, sizeof(right)) == 0) {
+            return;
+        }
+    }
+    require(false, failure);
+}
+
 static void check_force_reload(int input, int output, mach_port_t endpoint, pid_t producer) {
     require(renderer_has_reload(renderer_status(input, output)), "renderer supports Force Reload");
     const uint64_t slot = open_page_slot(input, output);
@@ -421,16 +444,11 @@ static void check_force_reload(int input, int output, mach_port_t endpoint, pid_
 
     const uint8_t force[] = {PageForceReload, 0, 0, 0, 0, 0, 0, 0, 1};
     probe_request(input, output, force, sizeof(force), 0);
-    IOSurfaceRef refreshed = pull_routed_frame(input, output, endpoint, producer, ROUTED_FIRST_URL,
-                                              1, 3, NULL);
-    uint8_t left[4], right[4];
-    servo_samples(refreshed, left, right);
+    uint8_t sequence = 2;
     const uint8_t green[] = {109, 191, 85, 255};
     const uint8_t purple[] = {175, 69, 162, 255};
-    require(memcmp(left, green, sizeof(left)) == 0 && memcmp(right, purple, sizeof(right)) == 0,
-            "Force Reload shows fresh origin pixels at the same admitted navigation");
-    release_frame(input, output, 3, 0);
-    CFRelease(refreshed);
+    wait_for_routed_colors(input, output, endpoint, producer, ROUTED_FIRST_URL, &sequence,
+                           green, purple, "Force Reload shows fresh origin pixels at the same admitted navigation");
     puts("Ordinary Reload used the cached page and Force Reload painted the fresh one.");
 }
 
@@ -1474,26 +1492,11 @@ static void check_pdf_frames(int input, int output, mach_port_t endpoint, pid_t 
 static void wait_for_website_storage(int input, int output, mach_port_t endpoint,
                                      pid_t producer, const char *url, bool swapped,
                                      uint8_t *sequence) {
-    for (int attempt = 0; attempt < 40; attempt++) {
-        uint8_t status = routed_status(input, output, url, 1, attempt ? PageChange : PageSnapshot);
-        if (status == UnchangedPage) {
-            usleep(100000);
-            continue;
-        }
-        IOSurfaceRef surface = read_routed_frame(output, endpoint, producer, ++*sequence, status, NULL);
-        uint8_t left[4], right[4];
-        servo_samples(surface, left, right);
-        release_frame(input, output, *sequence, 0);
-        CFRelease(surface);
-
-        const uint8_t blue[] = {187, 103, 29, 255};
-        const uint8_t gold[] = {43, 169, 241, 255};
-        if (memcmp(left, swapped ? gold : blue, sizeof(left)) == 0 &&
-            memcmp(right, swapped ? blue : gold, sizeof(right)) == 0) {
-            return;
-        }
-    }
-    require(false, "cookie, localStorage and IndexedDB checks produce the exact pixels");
+    const uint8_t blue[] = {187, 103, 29, 255};
+    const uint8_t gold[] = {43, 169, 241, 255};
+    wait_for_routed_colors(input, output, endpoint, producer, url, sequence,
+                           swapped ? gold : blue, swapped ? blue : gold,
+                           "cookie, localStorage and IndexedDB checks produce the exact pixels");
 }
 
 static void check_website_storage(int input, int output, mach_port_t endpoint,
