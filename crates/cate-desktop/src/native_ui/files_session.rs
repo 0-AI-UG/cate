@@ -288,6 +288,32 @@ impl FilesSession {
         self.editor.as_ref()?.1.snapshot().path.as_ref()
     }
 
+    pub fn reveal_editor(
+        &mut self,
+        path: &FilePath,
+        line: Option<u32>,
+        column: Option<u32>,
+        runtime: Option<(EpochId, u64)>,
+    ) -> bool {
+        let Some((_, editor)) = &mut self.editor else {
+            return false;
+        };
+        if editor.snapshot().path.as_ref() != Some(path) {
+            return false;
+        }
+        if let Some(line) = line {
+            editor.reveal_line(line, column);
+        }
+        editor.mark_runtime_reveal(runtime);
+        true
+    }
+
+    pub fn clear_runtime_reveal(&mut self) {
+        if let Some((_, editor)) = &mut self.editor {
+            editor.mark_runtime_reveal(None);
+        }
+    }
+
     pub fn pdf(&self) -> Option<&PdfFilesSnapshot> {
         self.pdf.as_deref()
     }
@@ -1166,13 +1192,16 @@ impl FilesSession {
                 return;
             };
             *editor_generation = id;
-            let editor = match source {
+            let mut editor = match source {
                 OpenSource::Worktree(checkout) => {
                     EditorSession::open_worktree(wire::OpenWorktree { checkout, path })
                 }
                 OpenSource::Handoff(proof) => EditorSession::open_handoff(proof),
-                OpenSource::Workspace(_) => EditorSession::new(path, line),
+                OpenSource::Workspace(_) => EditorSession::new(path, None),
             };
+            if let Some(line) = line {
+                editor.reveal_line(line, None);
+            }
             self.editor = Some((id, editor));
         }
         self.suspend_browsing(client);

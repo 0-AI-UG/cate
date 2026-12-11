@@ -285,7 +285,7 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
             let Screen::Workspace { document: Some(doc), .. } = &opened.screen else {
                 unreachable!();
             };
-            let Some(FilesScreen::Editor(_, editor)) = files_panel_test::panel_files(&opened.screen, &editor_panel) else {
+            let Some(FilesScreen::Editor(editor_id, editor)) = files_panel_test::panel_files(&opened.screen, &editor_panel) else {
                 unreachable!();
             };
             let canvas_nodes = &doc.document.canvases[&canvas].nodes;
@@ -310,16 +310,31 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
             requests.send(Request::RevealCanvasFile {
                 folder: folder.clone(),
                 panel: editor_panel.clone(),
+                path: path.clone(),
+                line: Some(2),
+            }).await.unwrap();
+            let revealed = wait_for_snapshot(&mut snapshots, "the existing Editor shows the requested line", |snapshot| matches!(files_panel_test::panel_files(&snapshot.screen, &editor_panel),
+                Some(FilesScreen::Editor(id, editor))
+                    if id == editor_id && editor.text.as_deref() == Some(contents)
+                        && editor.initial_file_cursor().is_some_and(|cursor| (cursor.line, cursor.character) == (1, 0))
+            )).await;
+            let Some(FilesScreen::Editor(_, editor)) = files_panel_test::panel_files(&revealed.screen, &editor_panel) else {
+                unreachable!();
+            };
+            let reveal_generation = editor.reveal_generation;
+            let Screen::Workspace { document: Some(revealed), .. } = revealed.screen else { unreachable!() };
+            assert_eq!(revealed.document, confirmed_layout, "revealing an existing Editor must not create another panel");
+            requests.send(Request::RevealCanvasFile {
+                folder: folder.clone(),
+                panel: editor_panel.clone(),
                 path,
                 line: Some(2),
             }).await.unwrap();
-            let revealed = wait_for_snapshot(&mut snapshots, "the existing Editor reopens at the requested line", |snapshot| matches!(files_panel_test::panel_files(&snapshot.screen, &editor_panel),
-                Some(FilesScreen::Editor(_, editor))
-                    if editor.text.as_deref() == Some(contents)
+            wait_for_snapshot(&mut snapshots, "a repeated explicit reveal reaches the same Editor", |snapshot| matches!(files_panel_test::panel_files(&snapshot.screen, &editor_panel),
+                Some(FilesScreen::Editor(id, editor))
+                    if id == editor_id && editor.reveal_generation != reveal_generation
                         && editor.initial_file_cursor().is_some_and(|cursor| (cursor.line, cursor.character) == (1, 0))
             )).await;
-            let Screen::Workspace { document: Some(revealed), .. } = revealed.screen else { unreachable!() };
-            assert_eq!(revealed.document, confirmed_layout, "revealing an existing Editor must not create another panel");
 
             let main = WindowId::main();
             let left = DockId::new("fixture-main").unwrap();

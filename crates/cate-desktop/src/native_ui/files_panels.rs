@@ -12,7 +12,7 @@ use super::{
 };
 use cate_client::{DocumentConnectionIssue, LocalEditId};
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
-use cate_model::{Batch, Operation, PanelId, PanelKind};
+use cate_model::{Batch, EpochId, Operation, PanelId, PanelKind};
 use cate_protocol::file_rpc::{FileHandoff, FilePath, MAX_FILE_VIEWS};
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
@@ -32,6 +32,8 @@ pub(super) struct FilesPanels {
     /// Closed sessions whose editor close is still in flight.
     retiring: Vec<FilesSession>,
     pdf_preview_available: bool,
+    reveal_epoch: Option<EpochId>,
+    revealed_editors: BTreeMap<PanelId, u64>,
 }
 
 impl FilesPanels {
@@ -40,6 +42,8 @@ impl FilesPanels {
             panels: BTreeMap::new(),
             retiring: Vec::new(),
             pdf_preview_available,
+            reveal_epoch: None,
+            revealed_editors: BTreeMap::new(),
         }
     }
 
@@ -113,6 +117,57 @@ impl FilesPanels {
             .iter()
             .map(|(panel, files)| (panel.clone(), files.session.screen()))
             .collect()
+    }
+
+    /// Applies current runtime positions to attached editors. Unmounted
+    /// editors keep their reveal in the projection until they can accept it.
+    fn reconcile_editor_reveals(&mut self, client: &LocalReconnectSession) {
+        let Some(epoch) = admitted_epoch(client) else {
+            return;
+        };
+        let Some(projection) = client.session().core().projection() else {
+            return;
+        };
+        let confirmed = projection.confirmed();
+        if &confirmed.epoch != epoch {
+            return;
+        }
+        if self.reveal_epoch.as_ref() != Some(epoch) {
+            self.reveal_epoch = Some(epoch.clone());
+            self.revealed_editors.clear();
+            for files in self.panels.values_mut() {
+                files.session.clear_runtime_reveal();
+            }
+        }
+        self.revealed_editors
+            .retain(|panel, _| confirmed.document.panels.contains_key(panel));
+        for (panel, position) in projection.editor_reveals() {
+            if self
+                .revealed_editors
+                .get(panel)
+                .is_some_and(|seq| *seq >= position.seq)
+            {
+                continue;
+            }
+            let Some(path) = confirmed
+                .document
+                .panels
+                .get(panel)
+                .and_then(|record| record.editor_file_path())
+            else {
+                continue;
+            };
+            if let Some(files) = self.panels.get_mut(panel)
+                && files.session.reveal_editor(
+                    &path,
+                    Some(position.line),
+                    position.column,
+                    Some((epoch.clone(), position.seq)),
+                )
+            {
+                self.revealed_editors.insert(panel.clone(), position.seq);
+            }
+        }
     }
 
     /// The workspace's one PDF preview, in whichever panel shows it.
@@ -273,10 +328,11 @@ impl FilesPanels {
             }
             self.panels.insert(panel, FilesPanel { session, path });
         }
+        self.reconcile_editor_reveals(client);
     }
 
-    /// Shows the panel's file at the 1-based `line` (a terminal link): its
-    /// session opens there anew. False while its editor cannot close yet.
+    /// Shows the panel's file at the 1-based `line` (a terminal link). A
+    /// matching editor keeps its draft, selection history and attachment.
     pub async fn open_at(
         &mut self,
         client: &mut LocalReconnectSession,
@@ -286,6 +342,12 @@ impl FilesPanels {
         handoff: &mut Option<FileHandoff>,
         editor_generation: &mut u64,
     ) -> bool {
+        if handoff.as_ref().is_none_or(|proof| proof.path != path)
+            && let Some(files) = self.panels.get_mut(&panel)
+            && files.session.reveal_editor(&path, line, None, None)
+        {
+            return true;
+        }
         if self.panels.contains_key(&panel) && !self.close(client, &panel) {
             return false;
         }

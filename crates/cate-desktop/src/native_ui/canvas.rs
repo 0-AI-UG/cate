@@ -11,7 +11,7 @@ use super::{
 use cate_client::TerminalMouseEvent;
 use cate_desktop::CanvasViewport;
 use cate_model::{
-    Canvas, CanvasId, Dock, Document, EpochId, NodeId, PanelId, PanelKind, Point, Rect,
+    Canvas, CanvasId, Dock, Document, EpochId, FilePath, NodeId, PanelId, PanelKind, Point, Rect,
 };
 use cate_protocol::{
     external_api::TerminalResource,
@@ -167,6 +167,8 @@ pub(super) struct WorkspaceCanvas {
     /// A file the worker asked to open in a Files panel, until it opens.
     file_open: Option<CanvasFileOpen>,
     file_open_seen: Option<u64>,
+    runtime_editor_reveal_seen: Option<(EpochId, u64)>,
+    runtime_editor_reveal_pending: Option<(PanelId, FilePath)>,
     /// Find in Files or the Search toggle waits for the panel's tree to show.
     files_search_pending: bool,
     terminal_find: Option<TerminalFindInput>,
@@ -287,6 +289,8 @@ impl WorkspaceCanvas {
             terminal_open_focus: None,
             file_open: document.open_file.clone(),
             file_open_seen: document.open_file.as_ref().map(|open| open.request),
+            runtime_editor_reveal_seen: None,
+            runtime_editor_reveal_pending: None,
             files_search_pending: false,
             terminal_find: None,
             terminal_pointers: BTreeMap::new(),

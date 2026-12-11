@@ -4,7 +4,7 @@ use super::{
 };
 use cate_client::{EditorHistoryDirection, EditorHistoryState, FileAttachment, FileReadId};
 use cate_desktop::MarkdownDiagramBlock;
-use cate_model::{TextBufferId, TextVersion, rebase_text_selection};
+use cate_model::{EpochId, TextBufferId, TextVersion, rebase_text_selection};
 use cate_protocol::file_rpc::{
     FilePath,
     text::{DiskObservation, DiskVersion, MAX_TEXT_BYTES},
@@ -75,9 +75,10 @@ pub(super) struct EditorSnapshot {
     pub diagram_feedback: Option<editor_markdown::DiagramFeedback>,
     pub preview_visible: bool,
     pub line: Option<u32>,
-    /// The UTF-8 byte offset in `line` to place the cursor at (a search
-    /// match's start); the line start without one.
-    pub column: Option<u32>,
+    pub column: Option<EditorColumn>,
+    /// Advances for each explicit reveal, even if the position is unchanged.
+    pub reveal_generation: u64,
+    pub runtime_reveal: Option<(EpochId, u64)>,
     pub edited_through: u64,
     pub read_only: bool,
     pub dirty: bool,
@@ -98,18 +99,45 @@ pub(super) struct EditorSnapshot {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditorColumn {
+    /// The zero-based byte offset of a workspace search match.
+    SearchByte(u32),
+    /// The one-based column used by Electron and the CLI.
+    Utf16(u32),
+}
+
 impl EditorSnapshot {
     pub(super) fn initial_file_cursor(&self) -> Option<Position> {
-        let line = self.line?.checked_sub(1)?;
-        let column = self.column.map_or(0, |column| {
-            // The editor counts characters; convert the byte offset once
-            // the text is known.
-            self.text
-                .as_deref()
-                .and_then(|text| text.split('\n').nth(line as usize))
-                .and_then(|text| text.get(..column as usize))
-                .map_or(column, |prefix| prefix.chars().count() as u32)
+        let requested = self.line?.checked_sub(1)?;
+        let (line, line_text) = self.text.as_ref().map_or((requested, None), |text| {
+            // Stop on the requested line or the last available line.
+            let (line, text) = text
+                .split('\n')
+                .enumerate()
+                .take(requested as usize + 1)
+                .last()
+                .expect("a string has at least one line");
+            (line as u32, Some(text))
         });
+        let column = match self.column {
+            None => 0,
+            Some(EditorColumn::SearchByte(offset)) => line_text
+                .and_then(|text| text.get(..offset as usize))
+                .map_or(offset, |prefix| prefix.chars().count() as u32),
+            Some(EditorColumn::Utf16(column)) => {
+                let offset = column.saturating_sub(1) as usize;
+                let mut units = 0;
+                line_text
+                    .unwrap_or_default()
+                    .chars()
+                    .take_while(|character| {
+                        units += character.len_utf16();
+                        units <= offset
+                    })
+                    .count() as u32
+            }
+        };
         Some(Position::new(line, column))
     }
 
@@ -318,6 +346,7 @@ pub(super) struct EditorPane {
     open_web_link: Box<OpenWebLink>,
     input: Option<EditorInput>,
     revision: u64,
+    revealed_generation: Option<u64>,
     /// The Save As dialog's file name field while the dialog is open.
     save_as_path: Option<Entity<InputState>>,
     go_to_line: Option<Entity<InputState>>,
@@ -345,6 +374,7 @@ impl EditorPane {
             on_action: Box::new(on_action),
             open_web_link: Box::new(open_web_link),
             input: None,
+            revealed_generation: None,
             save_as_path: None,
             go_to_line: None,
             missing_dismissed: false,
@@ -415,6 +445,11 @@ impl EditorPane {
 
     pub(super) fn close_file(&self) -> (&str, Option<&FilePath>) {
         (&self.snapshot.title, self.snapshot.path.as_ref())
+    }
+
+    pub(super) fn runtime_reveal(&self) -> Option<(&EpochId, u64, &FilePath)> {
+        let (epoch, seq) = self.snapshot.runtime_reveal.as_ref()?;
+        Some((epoch, *seq, self.snapshot.path.as_ref()?))
     }
 
     pub(super) fn contains_keyboard_focus(&self, window: &Window, cx: &App) -> bool {
@@ -827,7 +862,8 @@ impl EditorPane {
             };
             return div().p_4().child(message).into_any_element();
         };
-        if self.input.is_none() {
+        let opened = self.input.is_none();
+        if opened {
             // Like legacy Monaco, Find and Replace is the editor's own panel.
             let state = cx.new(|cx| {
                 EditorState::new(window, cx)
@@ -843,17 +879,6 @@ impl EditorPane {
                 }
             })
             .detach();
-            let position = self.snapshot.initial_file_cursor();
-            let editor = state.downgrade();
-            window.on_next_frame(move |window, cx| {
-                let _ = editor.update(cx, |state, cx| {
-                    if let Some(position) = position {
-                        state.set_cursor_position(position, window, cx);
-                    } else {
-                        state.focus(window, cx);
-                    }
-                });
-            });
             self.input = Some(EditorInput {
                 state,
                 committed,
@@ -861,6 +886,20 @@ impl EditorPane {
             });
         }
         let input = self.input.as_mut().expect("loaded file has editor state");
+        if opened || self.revealed_generation != Some(self.snapshot.reveal_generation) {
+            self.revealed_generation = Some(self.snapshot.reveal_generation);
+            let position = self.snapshot.initial_file_cursor();
+            let editor = input.state.downgrade();
+            window.on_next_frame(move |window, cx| {
+                let _ = editor.update(cx, |state, cx| {
+                    if let Some(position) = position {
+                        state.set_cursor_position(position, window, cx);
+                    } else if opened {
+                        state.focus(window, cx);
+                    }
+                });
+            });
+        }
         if self.snapshot.edited_through >= self.revision
             && input.committed.len() <= MAX_TEXT_BYTES as usize
         {
@@ -1294,8 +1333,8 @@ fn save_as_destination(value: &str) -> Option<FilePath> {
 #[cfg(test)]
 mod tests {
     use super::{
-        EDITOR_CONTEXT, EditorSnapshot, PreviewScope, SaveFile, SaveFileAs, go_to_line_target,
-        rebase_text_selection, save_as_destination, save_key_bindings,
+        EDITOR_CONTEXT, EditorColumn, EditorSnapshot, PreviewScope, SaveFile, SaveFileAs,
+        go_to_line_target, rebase_text_selection, save_as_destination, save_key_bindings,
     };
     use cate_client::FileConnection;
     use cate_desktop::MarkdownDiagramBlock;
@@ -1360,6 +1399,22 @@ mod tests {
         for invalid in ["", "0", "x", "2:", "2:0", "-1", "1:2:3"] {
             assert_eq!(go_to_line_target(invalid, 10), None, "{invalid}");
         }
+    }
+
+    #[test]
+    fn reveal_columns_convert_search_bytes_and_cli_utf16_to_editor_positions() {
+        let mut snapshot = EditorSnapshot {
+            text: Some("first\né🐈z".into()),
+            line: Some(2),
+            column: Some(EditorColumn::SearchByte(6)),
+            ..EditorSnapshot::default()
+        };
+        assert_eq!(snapshot.initial_file_cursor(), Some(Position::new(1, 2)));
+        snapshot.column = Some(EditorColumn::Utf16(4));
+        assert_eq!(snapshot.initial_file_cursor(), Some(Position::new(1, 2)));
+        snapshot.line = Some(8);
+        snapshot.column = None;
+        assert_eq!(snapshot.initial_file_cursor(), Some(Position::new(1, 0)));
     }
 
     #[test]

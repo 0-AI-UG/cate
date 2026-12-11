@@ -1,6 +1,7 @@
 use super::{WorkspaceCanvas, tools::SpawnKind};
 use crate::native_ui::{
     design::{Glyph, icon_button},
+    editor::EditorPane,
     files::{FilesPane, FilesView},
     repository::file_path_label,
     worker::{FilesIntent, Request},
@@ -20,6 +21,17 @@ impl WorkspaceCanvas {
     /// Called as the canvas draws: opens the file Repository or a workspace
     /// handoff asked for, once the canvas can place its panel.
     pub(super) fn apply_file_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((panel, path)) = self.runtime_editor_reveal_pending.take()
+            && self
+                .document
+                .panels
+                .get(&panel)
+                .and_then(|record| record.editor_file_path())
+                .as_ref()
+                == Some(&path)
+        {
+            self.show_panel(&panel, window, cx);
+        }
         let Some(open) = self.file_open.take() else {
             return;
         };
@@ -35,6 +47,27 @@ impl WorkspaceCanvas {
         views: BTreeMap<PanelId, (AnyView, bool)>,
         cx: &mut Context<Self>,
     ) {
+        let reveal = views
+            .iter()
+            .filter_map(|(panel, (body, browsing))| {
+                if *browsing {
+                    return None;
+                }
+                let editor = body.clone().downcast::<EditorPane>().ok()?;
+                let (epoch, seq, path) = editor.read(cx).runtime_reveal()?;
+                Some((panel.clone(), path.clone(), epoch.clone(), seq))
+            })
+            .max_by_key(|(_, _, _, seq)| *seq);
+        if let Some((panel, path, epoch, seq)) = reveal
+            && self
+                .runtime_editor_reveal_seen
+                .as_ref()
+                .is_none_or(|(seen_epoch, seen)| seen_epoch != &epoch || *seen < seq)
+        {
+            self.runtime_editor_reveal_seen = Some((epoch, seq));
+            self.runtime_editor_reveal_pending = Some((panel, path));
+            cx.notify();
+        }
         if self.files_views == views {
             return;
         }

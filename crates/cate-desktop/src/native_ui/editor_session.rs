@@ -109,8 +109,23 @@ impl EditorSession {
 
     /// Places the opened file's cursor at this byte offset of its line.
     pub fn at_column(mut self, column: u32) -> Self {
-        Arc::make_mut(&mut self.snapshot).column = Some(column);
+        Arc::make_mut(&mut self.snapshot).column =
+            Some(super::editor::EditorColumn::SearchByte(column));
         self
+    }
+
+    pub fn reveal_line(&mut self, line: u32, column: Option<u32>) {
+        let snapshot = Arc::make_mut(&mut self.snapshot);
+        snapshot.line = Some(line);
+        snapshot.column = column.map(super::editor::EditorColumn::Utf16);
+        snapshot.preview_visible = false;
+        snapshot.reveal_generation = snapshot.reveal_generation.wrapping_add(1);
+    }
+
+    pub fn mark_runtime_reveal(&mut self, reveal: Option<(cate_model::EpochId, u64)>) {
+        if self.snapshot.runtime_reveal != reveal {
+            Arc::make_mut(&mut self.snapshot).runtime_reveal = reveal;
+        }
     }
 
     pub fn open_worktree(request: wire::OpenWorktree) -> Self {
@@ -138,6 +153,8 @@ impl EditorSession {
                 preview_visible: line.is_none() && is_markdown(&path),
                 line,
                 column: None,
+                reveal_generation: 0,
+                runtime_reveal: None,
                 edited_through: 0,
                 read_only: true,
                 dirty: false,
