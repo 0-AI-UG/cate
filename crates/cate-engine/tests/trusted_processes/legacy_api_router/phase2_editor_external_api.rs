@@ -2,6 +2,27 @@ use super::*;
 use cate_model::{Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget};
 use cate_protocol::{DocumentRpcResult, file_rpc};
 
+async fn reveal_document_value<T: serde::de::DeserializeOwned>(
+    result: DocumentRpcResult<T>,
+    config: &EngineConfig,
+    desktop: &mut ScreenPeer,
+) -> T {
+    match result {
+        DocumentRpcResult::Value(value) => value,
+        DocumentRpcResult::Bulk(handle) => {
+            let bytes = screen_download(config, 93, handle.clone()).await.unwrap();
+            let reply = desktop
+                .call::<cate_protocol::document_rpc::ReleaseBulk>(&handle)
+                .await;
+            assert!(
+                matches!(reply, Reply::Ok(ref value) if value == &serde_json::Value::Bool(true))
+            );
+            serde_json::from_slice(&bytes).unwrap()
+        }
+        DocumentRpcResult::Rejected(error) => panic!("document feed rejected: {error:?}"),
+    }
+}
+
 #[test]
 fn authenticated_editor_open_reuses_the_file_and_publishes_ephemeral_reveals() {
     use cate_protocol::{DocumentEvent, document_rpc as doc};
@@ -51,11 +72,12 @@ fn authenticated_editor_open_reuses_the_file_and_publishes_ephemeral_reveals() {
         else {
             panic!("a later desktop must receive the current Editor reveal");
         };
-        let DocumentRpcResult::Value(subscribed) =
-            doc::Subscribe::decode_output(subscribed).unwrap()
-        else {
-            unreachable!()
-        };
+        let subscribed = reveal_document_value(
+            doc::Subscribe::decode_output(subscribed).unwrap(),
+            &config,
+            &mut desktop,
+        )
+        .await;
         let initial = subscribed.snapshot.editor_reveals[&first.panel];
         assert_eq!((initial.line, initial.column, initial.seq), (7, None, 1));
 
@@ -108,9 +130,12 @@ fn authenticated_editor_open_reuses_the_file_and_publishes_ephemeral_reveals() {
         else {
             panic!("an admitted client must recover the latest reveal");
         };
-        let DocumentRpcResult::Value(resumed) = doc::Resume::decode_output(resumed).unwrap() else {
-            unreachable!()
-        };
+        let resumed = reveal_document_value(
+            doc::Resume::decode_output(resumed).unwrap(),
+            &config,
+            &mut desktop,
+        )
+        .await;
         let doc::DocumentResumeState::Changes(changes) = resumed.state else {
             unreachable!()
         };
