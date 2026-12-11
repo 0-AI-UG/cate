@@ -10,12 +10,12 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { canvasToView, type Point } from '@workspace/canvas/contract'
-import { MAIN_WINDOW, dockPanels, type DockRef, type WorkspaceDocument } from '@workspace/document/contract'
+import { MAIN_WINDOW, dockPanels, type DockRef, type WindowId, type WorkspaceDocument } from '@workspace/document/contract'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { registerPanelDefinitions } from '@client/host'
 import type { ClientFeature } from '@kernel/rpc/contract'
 import { DockView } from '../../dock/DockView'
-import { attachTestWorkspace, testPanelDefinitions, type TestWorkspace } from '../../../../../../../test/clientWorkspace'
+import { attachTestWorkspace, testPanelDefinitions, type TestDocumentRuntime, type TestWorkspace } from '../../../../../../../test/clientWorkspace'
 import { installDragShell, type DragShell } from '../ports'
 import { registerCanvasDropSurface, resetDragRegistry } from '../registry'
 import { useDragStore } from '../store'
@@ -46,6 +46,14 @@ export interface SceneSpec {
   shell?: DragShell
   /** Node selection per canvas (group drags). */
   selection?: Record<string, string[]>
+  /** The document window this client window shows (default main). */
+  windowId?: WindowId
+  /** A runtime shared with other scenes (client windows); `doc` is then
+   *  ignored and `clientId` names this one. */
+  runtime?: TestDocumentRuntime
+  clientId?: string
+  /** Where this window sits on screen: screen = client + origin. */
+  screenOrigin?: Point
 }
 
 const domRect = (b: Box): DOMRect => ({
@@ -153,6 +161,7 @@ export interface Scene {
     dragBy(d: Point): void
     up(): void
     blur(): void
+    escape(): void
   }
   unmount(): void
 }
@@ -162,7 +171,7 @@ export function renderScene(spec: SceneSpec): Scene {
   installClientIdentity(createClientIdentity({ device: { name: 'd', publicKey: 'FP' }, features: spec.features ?? [] }))
   const restoreShell = installDragShell(spec.shell ?? {})
   installElementFromPoint()
-  const workspace = attachTestWorkspace(WS, spec.doc)
+  const workspace = attachTestWorkspace(WS, spec.runtime ?? spec.doc, spec.clientId)
   for (const [canvasId, nodes] of Object.entries(spec.selection ?? {})) workspace.state.setSelection(canvasId, { nodes, active: null })
 
   const container = document.createElement('div')
@@ -173,7 +182,7 @@ export function renderScene(spec: SceneSpec): Scene {
     root.render(
       <>
         <div data-test-main>
-          <DockView workspaceId={WS} dock={{ windowId: MAIN_WINDOW }} renderPanel={() => null} />
+          <DockView workspaceId={WS} dock={{ windowId: spec.windowId ?? MAIN_WINDOW }} renderPanel={() => null} />
         </div>
         {spec.canvases?.map((c) => <TestCanvas key={c.canvasId} spec={c} workspace={workspace} />)}
       </>,
@@ -191,11 +200,12 @@ export function renderScene(spec: SceneSpec): Scene {
   }
   stubStacks()
 
+  const origin = spec.screenOrigin ?? { x: 1000, y: 1000 }
   let last: Point = { x: 0, y: 0 }
   const fire = (target: EventTarget, type: string, p: Point) => {
     last = p
     act(() => {
-      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: p.x, clientY: p.y, screenX: p.x + 1000, screenY: p.y + 1000 }))
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: p.x, clientY: p.y, screenX: p.x + origin.x, screenY: p.y + origin.y }))
     })
   }
   const center = (el: Element): Point => {
@@ -228,6 +238,7 @@ export function renderScene(spec: SceneSpec): Scene {
       },
       up() { fire(window, 'mouseup', last) },
       blur() { act(() => { window.dispatchEvent(new Event('blur')) }) },
+      escape() { act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) }) },
     },
     unmount() {
       act(() => root.unmount())
