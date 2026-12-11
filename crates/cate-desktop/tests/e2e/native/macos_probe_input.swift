@@ -587,10 +587,15 @@ import Vision
                                          workspace: workspace, report: report, until: deadline)
             return
         }
-        try press(terminal.element, until: deadline, name: "Focus terminal")
+        if mode != .mouse {
+            try press(terminal.element, until: deadline, name: "Focus terminal")
+        }
         if mode == .mouse {
-            // An AX press can synthesize a click of its own. The mouse event
-            // below selects the terminal through the ordinary pointer path.
+            // X10 reports one press from the ordinary pointer path. The PTY
+            // also verifies that the Option modifier and release send no bytes.
+            try postTerminalClick(app: app, window: window, terminal: terminal.element, pid: pid,
+                                  flags: .maskAlternate)
+            try await captureMarker("CATEPTYX10", excluding: "CATEPTYX10MISMATCH", to: "mouse-x10.png")
             try postTerminalClick(app: app, window: window, terminal: terminal.element, pid: pid)
             try await MacOSWindowProbe.capture(pid: pid, to: report.appendingPathComponent("mouse.png"),
                                               until: deadline, desktop: true,

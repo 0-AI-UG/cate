@@ -1163,7 +1163,14 @@ int main(void) {
             )),
             FixtureKind::TerminalMouse => Some(concat!(
                 "--shell-arg=/bin/stty -icanon -echo min 0 time 250 || exit; ",
-                "printf '\\033[?1000h\\033[?1006hCATEPTYREADY\\n'; ",
+                "printf '\\033[?9hCATEPTYREADY\\n'; ",
+                "received=$(/bin/dd bs=1 count=6 2>/dev/null); ",
+                "/bin/stty min 0 time 5 || exit; ",
+                "extra=$(/bin/dd bs=1 count=1 2>/dev/null); ",
+                "if [ \"$received\" != \"$(printf '\\033[M !!')\" ] || [ -n \"$extra\" ]; then ",
+                "printf 'CATEPTYX10MISMATCH\\n'; exit 1; fi; ",
+                "/bin/stty min 0 time 250 || exit; ",
+                "printf '\\033[?9l\\033[?1000h\\033[?1006hCATEPTYX10\\n'; ",
                 "received=$(/bin/dd bs=1 count=18 2>/dev/null); ",
                 "expected=$(printf '\\033[<0;1;1M\\033[<0;1;1m'); ",
                 // Mouse reporting off, caret at the fourth cell of row 1.
