@@ -5,6 +5,7 @@
 export * from './components/Button'
 export * from './components/DropdownSelect'
 export * from './components/Menu'
+export * from './components/MenuButton'
 export * from './components/ContextMenu'
 export * from './components/MoreButton'
 export * from './components/MessageDialog'
@@ -40,4 +41,4 @@ export * from './platform'
 export * from './textEntry'
 export * from './listNavigation'
 
-export { useDialogLayer, useEscapeLayer, layerOpen, pressDialogAction } from './components/dialogLayers'
+export { useDialogLayer, useEscapeLayer, layerOpen, panelMayTakeFocus, pressDialogAction } from './components/dialogLayers'

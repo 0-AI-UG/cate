@@ -12,6 +12,7 @@ import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { installRelationUiPort } from '../../workspace/relations'
 import { useAgentContextTransport, setAgentChangesOpener } from '../../services/agents'
 import { openTestDocument, testRelationHost } from '../../client/layout/canvas/testing'
+import { ContextMenuHost } from '../../kernel/interaction'
 import { AgentStatusLine } from './AgentStatusLine'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -24,16 +25,17 @@ const panels = fakeStream<ChannelEvent<AgentPanelStates, AgentPanelStatesChange>
 const openChanges = vi.fn(async () => true)
 const openSettings = vi.fn()
 const pasteReference = vi.fn()
+const previewContext = vi.fn(async () => null)
 const showContextMenu = vi.fn(async (_items: unknown[]): Promise<string | null> => null)
 let cleanup: (() => void)[] = []
 let host: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
-  openChanges.mockClear(); openSettings.mockClear(); pasteReference.mockClear(); showContextMenu.mockReset()
+  openChanges.mockClear(); openSettings.mockClear(); pasteReference.mockClear(); previewContext.mockClear(); showContextMenu.mockReset()
   installClientUi({ openSettings, showContextMenu, showError: vi.fn() } as never)
   const relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
-  installRelationUiPort({ pasteReference, useContextTransport: useAgentContextTransport })
+  installRelationUiPort({ pasteReference, previewContext, useContextTransport: useAgentContextTransport })
   cleanup = [
     setRuntimeResolver((id) => (id === 'ws' ? ({ agents: { panels: () => panels.sub } } as never) : null)),
     setAgentChangesOpener(openChanges),
@@ -44,7 +46,7 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  act(() => root.render(<div data-view><AgentStatusLine workspaceId="ws" panel={term} /></div>))
+  act(() => root.render(<><div data-view><AgentStatusLine workspaceId="ws" panel={term} /></div><ContextMenuHost /></>))
 })
 
 afterEach(() => {
@@ -89,27 +91,44 @@ it('draws each connected panel and pastes its reference on click', () => {
   expect(pasteReference).toHaveBeenCalledWith('ws', 'term', '"Docs" (browser, panel docs) ')
 })
 
-it('says when context goes and expands in place to set the mode', () => {
+const menuRows = () => [...document.querySelectorAll<HTMLButtonElement>('[data-context-menu] [role=menuitemcheckbox]')]
+const rightClick = (element: Element) => act(async () => { element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+
+it('previews the context on a click', async () => {
   emit(agent)
   connect()
-  act(() => button('Connected context: Next message')!.click())
-  const radios = [...host.querySelectorAll<HTMLButtonElement>('[role=radio]')]
-  expect(radios.map((radio) => radio.textContent)).toEqual(['Auto', 'Next', 'Always', 'Off'])
-  expect(radios[0].getAttribute('aria-checked')).toBe('true')
-  act(() => radios[3].click())
-  expect(documentStore().getSnapshot().panels.term.fields.relationContextMode).toBe('off')
-  expect(host.querySelector('[role=radiogroup]')).toBeNull()
+  await act(async () => { button('Connected context: Next message')!.click() })
+  expect(previewContext).toHaveBeenCalledWith('ws', 'term')
+  expect(menuRows()).toEqual([])
 })
 
-it('folds the modes back on Escape or a press elsewhere', () => {
+it('picks when context goes from the menu a right click opens', async () => {
   emit(agent)
   connect()
-  act(() => button('Connected context: Next message')!.click())
-  act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
-  expect(host.querySelector('[role=radiogroup]')).toBeNull()
-  act(() => button('Connected context: Next message')!.click())
-  act(() => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
-  expect(host.querySelector('[role=radiogroup]')).toBeNull()
+  await rightClick(button('Connected context: Next message')!)
+  expect(menuRows().map((row) => [row.textContent?.replace(/\d$/, ''), row.getAttribute('aria-checked')]))
+    .toEqual([['Auto', 'true'], ['Next', 'false'], ['Always', 'false'], ['Off', 'false']])
+  await act(async () => { menuRows()[3].click() })
+  expect(documentStore().getSnapshot().panels.term.fields.relationContextMode).toBe('off')
+  expect(menuRows()).toEqual([])
+})
+
+it('keeps the mode when the menu is dismissed', async () => {
+  emit(agent)
+  connect()
+  await rightClick(button('Connected context: Next message')!)
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  expect(menuRows()).toEqual([])
+  expect(documentStore().getSnapshot().panels.term.fields.relationContextMode).toBeUndefined()
+})
+
+it('offers a preview button while no agent runs to show the context control', () => {
+  connect()
+  expect(button('Connected context: Next message')).toBeNull()
+  expect(button('Preview context')).not.toBeNull()
+  emit(agent)
+  expect(button('Preview context')).toBeNull()
+  expect(button('Connected context: Next message')).not.toBeNull()
 })
 
 it('disconnects a connected panel from its menu', async () => {

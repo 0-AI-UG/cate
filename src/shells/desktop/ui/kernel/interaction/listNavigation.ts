@@ -100,6 +100,23 @@ function scrollParent(element: HTMLElement | undefined): HTMLElement | null {
   return null
 }
 
+/** A list that takes focus when it is shown (a menu, a flyout), while
+ *  `enabled`, and gives it back where it was when it goes: focus left in it,
+ *  or lost with it, returns; focus the person moved elsewhere stays. */
+export function useFocusWhileShown(ref: RefObject<HTMLElement | null>, enabled: boolean): void {
+  useEffect(() => {
+    const list = ref.current
+    if (!enabled || !list) return
+    const before = document.activeElement
+    const back = before instanceof HTMLElement && !list.contains(before) ? before : null
+    list.focus({ preventScroll: true })
+    return () => {
+      const active = document.activeElement
+      if (back?.isConnected && (!active || active === document.body || list.contains(active))) back.focus({ preventScroll: true })
+    }
+  }, [ref, enabled])
+}
+
 export function useListNavigation({
   count,
   isEnabled = () => true,

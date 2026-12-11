@@ -19,7 +19,7 @@ export interface RelationUiPort {
   /** React hook: how the panel's running agent takes relation context, or
    *  null when no agent runs there (the toggle then hides). */
   useContextTransport(workspaceId: string, panel: PanelRecord): RelationContextTransport | null
-  /** The context the panel's next prompt would take, exactly as sent. */
+  /** The context the panel's relation graph makes, exactly as it is sent. */
   previewContext(workspaceId: string, panelId: string): Promise<string | null>
   pasteReference(workspaceId: string, panelId: string, text: string): void
   openTextPreview(request: { workspaceId: string; sourcePanelId: string; title: string; content: string }): Promise<unknown>

@@ -4,7 +4,8 @@
 // draws a panel's outline. Its own state gives `focused`, `selected`,
 // `worktree` and `peek`; other layers mark nodes in the canvas view store with
 // `setNodeEmphasis(source, kind, nodeIds)` instead of drawing their own box:
-//   connected   the ends of a hovered or selected connection (PanelConnectionLayer)
+//   connected   the panels of a selected panel's relation graph, or the ends of
+//               a hovered connection (PanelConnectionLayer)
 //   dropTarget  the panel a dragged connection would end on (workspace/relations)
 //   eligible    a panel a panel-target request offers (PanelTargetLayer)
 // When several apply, the first in EMPHASIS_ORDER wins. Hover draws nothing.

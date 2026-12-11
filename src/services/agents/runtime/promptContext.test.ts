@@ -110,21 +110,61 @@ describe('automatic relation context', () => {
     expect(context.peek('source')).toContain('Browser')
   })
 
-  it('resends changed references, ignoring geometry, unrelated changes and relation order', () => {
+  it('resends changed references, ignoring geometry and unrelated changes', () => {
     const { context, panels, relations } = automatic()
-    relations.push({ id: 's', fromPanelId: 'other', toPanelId: 'source' })
+    relations.push({ id: 's', fromPanelId: 'source', toPanelId: 'other' })
     expect(context.consume('source')).toBe([
       '<cate-connected-panels>',
+      'Panels connected from your panel. A nested panel is connected from the panel above it.',
       '- "Browser" (browser, panel browser)',
       '- "Other" (terminal, panel other)',
       '</cate-connected-panels>',
     ].join('\n'))
-    relations.reverse()
     relations[0].waypoint = { x: 20, y: 30 }
     panels.push({ id: 'unrelated', type: 'editor', title: 'Unrelated', fields: {} })
     expect(context.peek('source')).toBeNull()
     panels[1].title = 'New browser'
     expect(context.peek('source')).toContain('New browser')
+  })
+
+  it('sends the graph from the panel up to and including the next terminals', () => {
+    const { context, panels, relations } = automatic()
+    panels.push(
+      { id: 'draft', type: 'editor', title: 'Draft', fields: { filePath: '/repo/draft.md' } },
+      { id: 'beyond', type: 'browser', title: 'Beyond', fields: {} },
+    )
+    relations.push(
+      { id: 'bd', fromPanelId: 'browser', toPanelId: 'draft' },
+      { id: 'do', fromPanelId: 'draft', toPanelId: 'other' },
+      { id: 'ob', fromPanelId: 'other', toPanelId: 'beyond' },
+      { id: 'db', fromPanelId: 'draft', toPanelId: 'browser' },
+    )
+    expect(context.peek('source')).toBe([
+      '<cate-connected-panels>',
+      'Panels connected from your panel. A nested panel is connected from the panel above it.',
+      '- "Browser" (browser, panel browser)',
+      '  - "Draft" (editor, panel draft, "/repo/draft.md")',
+      '    - "Other" (terminal, panel other)',
+      '    - "Browser" (browser, panel browser) (listed above)',
+      '</cate-connected-panels>',
+    ].join('\n'))
+  })
+
+  it('sends nothing to a panel that is only the target of relations', () => {
+    const { context, relations } = automatic()
+    relations.splice(0, 1, { id: 'r', fromPanelId: 'other', toPanelId: 'source' })
+    expect(context.peek('source')).toBeNull()
+    expect(context.peek('other')).toContain('"Agent" (terminal, panel source)')
+  })
+
+  it('previews the context whatever the mode and what was delivered', () => {
+    const { context, document } = automatic()
+    context.consume('source')
+    expect(context.peek('source')).toBeNull()
+    expect(context.preview('source')).toContain('Browser')
+    document.setRelationContextMode('source', 'off')
+    expect(context.preview('source')).toContain('Browser')
+    expect(context.preview('browser')).toBeNull()
   })
 
   it('reports no connected panels when the last relation is removed, then sends new connections', () => {

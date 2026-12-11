@@ -26,7 +26,8 @@ export function useCanConnectFrom(workspaceId: string, panelId: string | null | 
 
 /** Whether a connection from `fromPanelId` may end at `toPanelId`. A pair
  *  that is already connected passes: dropping on it again moves the line's
- *  ends to the sides that now face each other. */
+ *  ends to the sides that now face each other, and points it from
+ *  `fromPanelId`. */
 export function canConnectTo(workspaceId: string, fromPanelId: string, toPanelId: string): boolean {
   const doc = relationUiHost().document(workspaceId)?.getSnapshot()
   return !!doc && !newRelationProblem(doc, relationRoleOf, fromPanelId, toPanelId)

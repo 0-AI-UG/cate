@@ -1,9 +1,9 @@
 // A column of agent logos in a pill that springs open from the button it
 // belongs to: the look of every "pick an agent CLI" menu.
 
-import React, { useEffect, useRef } from 'react'
+import React, { useRef } from 'react'
 import { agentDisplayName, type AgentId } from '@services/agents/contract'
-import { MenuList, POPOVER_SURFACE, Tooltip, useListNavigation } from '../../kernel/interaction'
+import { MenuList, POPOVER_SURFACE, Tooltip, useFocusWhileShown, useListNavigation } from '../../kernel/interaction'
 import { AgentMark } from './AgentMark'
 
 export interface AgentFlyoutExtra {
@@ -14,7 +14,7 @@ export interface AgentFlyoutExtra {
 
 const EXTRA = '\u0000extra'
 
-export function AgentFlyout({ agents, side, label, itemLabel, disabled = false, autoFocus = false, onPick, children, extra }: {
+export function AgentFlyout({ agents, side, label, itemLabel, disabled = false, autoFocus = true, onPick, children, extra }: {
   agents: readonly AgentId[]
   /** The side of the button it opens on; the column grows away from it. */
   side: 'up' | 'down' | 'left' | 'right'
@@ -82,7 +82,7 @@ function AgentRow({ agents, label, itemLabel, disabled, autoFocus, onPick, extra
     onPick: (index) => { if (index === shown.length) extra?.onPick(); else onPick(shown[index]) },
   })
   const cell = (index: number) => `h-7 w-7 shrink-0 flex items-center justify-center rounded-md hover:bg-hover-strong active:scale-[0.94] transition-colors duration-100 disabled:opacity-30 disabled:grayscale disabled:pointer-events-none ${index === nav.active ? 'bg-hover-strong' : ''}`
-  useEffect(() => { if (autoFocus) ref.current?.focus({ preventScroll: true }) }, [autoFocus])
+  useFocusWhileShown(ref, autoFocus)
   return (
     <div ref={ref} role="listbox" aria-label={label} aria-orientation="horizontal" tabIndex={-1} onKeyDown={nav.onKeyDown}
       className="cate-stagger flex items-center gap-px outline-none">

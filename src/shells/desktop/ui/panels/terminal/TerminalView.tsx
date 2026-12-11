@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { useWorkspaceSetting } from '../../kernel/settings'
-import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, SearchField, Spinner, subscribeTheme, Tooltip } from '../../kernel/interaction'
+import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, Tooltip } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
 import { bindTerminal, type TerminalBinding } from '@services/terminal/client'
@@ -148,11 +148,12 @@ export default function TerminalView({
 
   // Every focus call on this panel (becoming focused, or re-focused from its
   // tab or node while already focused: a new focus epoch) takes DOM focus and
-  // holds it past the click that asked for it.
+  // holds it past the click that asked for it, while `panelMayTakeFocus`
+  // (a menu or dialog that click opened keeps its focus).
   useEffect(() => {
     const store = clientStateFor(workspaceId)
     if (!ready || !store) return
-    const owns = () => store.getSnapshot().focusedPanelId === panelId
+    const owns = () => store.getSnapshot().focusedPanelId === panelId && panelMayTakeFocus()
     const textarea = () => xtermRef.current?.terminal.textarea ?? xtermRef.current?.terminal.element
     let stop: (() => void) | null = null
     const run = () => {

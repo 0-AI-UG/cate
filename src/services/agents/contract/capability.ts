@@ -52,8 +52,8 @@ export const agentsCapability = defineCapability('agents', {
     inspectHooks: method<{ cwd?: string }, AgentHookAgentState[]>(),
     /** The agent a panel hosts, or null. */
     panel: method<{ panelId: string }, PanelAgentState | null>(),
-    /** The relation context the panel's next prompt would take, exactly as
-     *  sent (null: none). */
+    /** The relation context the panel's graph makes, exactly as it is sent,
+     *  whether or not its next prompt takes it (null: no graph). */
     previewContext: method<{ panelId: string }, string | null>(),
     /** Agents running a turn right now (closing their panels interrupts them). */
     busy: method<void, { panelIds: string[] }>(),

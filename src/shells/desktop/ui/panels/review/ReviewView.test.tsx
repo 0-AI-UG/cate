@@ -31,6 +31,7 @@ import ReviewView from './ReviewView'
 
 registerPanelDefinitions(PANEL_DEFINITIONS)
 import { type ReviewOp, type ReviewSnapshot } from '@panels/review/contract'
+import { ContextMenuHost } from '../../kernel/interaction'
 
 const diff = {
   path: 'src/a.ts', binary: false, tooLarge: false, byteLength: 1,
@@ -51,7 +52,7 @@ let root: Root
 let send: ReturnType<typeof vi.fn<(op: ReviewOp) => Promise<unknown>>>
 
 function render(snapshot: ReviewSnapshot) {
-  act(() => root.render(<ReviewView workspaceId="ws" panelId="review" record={{ id: 'review', type: 'review', title: 'Review', fields: {} }} session={null as never} send={send} snapshot={snapshot} visible focused={false} />))
+  act(() => root.render(<><ReviewView workspaceId="ws" panelId="review" record={{ id: 'review', type: 'review', title: 'Review', fields: {} }} session={null as never} send={send} snapshot={snapshot} visible focused={false} /><ContextMenuHost /></>))
 }
 const flush = () => act(async () => { await Promise.resolve() })
 const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!

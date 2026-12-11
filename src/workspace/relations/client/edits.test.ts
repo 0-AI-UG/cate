@@ -31,8 +31,18 @@ describe('relation edits', () => {
     const store = storeWith('a', 'b')
     const id = addRelation(store, roleOf, 'a', 'b')
     expect(id).not.toBeNull()
-    expect(addRelation(store, roleOf, 'b', 'a', 'left', 'right')).toBe(id)
+    expect(addRelation(store, roleOf, 'a', 'b', 'right', 'left')).toBe(id)
     expect(Object.values(store.doc.relations)).toEqual([{ id, fromPanelId: 'a', toPanelId: 'b', fromSide: 'right', toSide: 'left' }])
+  })
+
+  it('turns a relation around when the pair is connected the other way', () => {
+    const store = storeWith('a', 'b')
+    const id = addRelation(store, roleOf, 'a', 'b', 'right', 'left')!
+    store.propose({ kind: 'updateRelation', id, patch: { waypoint: { x: 5, y: 6 } } })
+    expect(addRelation(store, roleOf, 'b', 'a', 'top')).toBe(id)
+    expect(Object.values(store.doc.relations)).toEqual([{ id, fromPanelId: 'b', toPanelId: 'a', fromSide: 'top', waypoint: { x: 5, y: 6 } }])
+    expect(addRelation(store, roleOf, 'a', 'b')).toBe(id)
+    expect(Object.values(store.doc.relations)).toEqual([{ id, fromPanelId: 'a', toPanelId: 'b', waypoint: { x: 5, y: 6 } }])
   })
 
   it('refuses a panel relating to itself or to a missing panel', () => {

@@ -709,18 +709,34 @@ dialog and settings.
 
 ### 9.7 Relations
 
-**`workspace/relations`**: a relation connects two panels. The runtime and
+**`workspace/relations`**: a relation goes from one panel (its source,
+`fromPanelId`) to another (`toPanelId`); a pair of panels has at most one,
+and connecting them the other way round turns it around. The runtime and
 clients share one eligibility rule (a canvas is excluded); panel definitions
-supply what a panel contributes (an editor's path, a browser's URL).
+supply what a panel contributes (an editor's path, a browser's URL) and which
+panels take prompts (`execution`).
 
-- **Connected editors** share a working file with a connected terminal,
-  autosave, and flush before an agent prompt is sent
+- **The relation graph** of an execution panel (`relationGraph`, the one walk
+  every consumer uses): the panels its relations lead to, following their
+  direction, depth first in relation order. The walk passes through other
+  panels and stops at an execution panel: that panel is in the graph, the
+  relations leaving it belong to its own graph. A panel reached twice is
+  listed again as a repeat, without what it leads to. A panel that is only
+  the target of relations has no graph. Each graph node carries the relation
+  it was reached by.
+- **Connected editors**: the editors in an execution panel's graph share a
+  working file with it, autosave, and flush before its agent prompt is sent
   (`docs/connected-editors.md`).
-- The agents service delivers connected panel references as prompt context,
-  by the terminal's delivery mode (auto or off).
-- The terminal's own view lists its connections (shared chrome never draws
-  them). The canvas draws neutral curves with a midpoint handle to bend or
-  remove a connection.
+- The agents service delivers the graph as prompt context, a nested list of
+  panel references, by the panel's delivery mode (auto, next, always, off).
+- The execution panel's own view lists its graph (shared chrome never draws
+  it) and disconnects the panels it connects to directly. The canvas draws
+  neutral curves with an arrowhead at the target and a midpoint handle to
+  bend or remove a connection. Selecting a node lights up the graph of each
+  panel it shows (`relationHighlight`: the same walk, started from any
+  panel, so a panel that takes no prompts lights up what lies downstream of
+  it): its relations, and its panels through the `connected` emphasis.
+  Hovering a curve lights up that curve and its ends.
 
 ## 10. Services
 

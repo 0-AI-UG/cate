@@ -1,8 +1,9 @@
 // Prompt context from relations: what a panel's agent is told about the panels
-// connected to it, compiled at the last moment so relation edits made right
-// before a submit are honored.
+// its relations lead to (the relation graph from it, up to and including the
+// next execution panels), compiled at the last moment so relation edits made
+// right before a submit are honored.
 
-import { connectedPanelIds, panelReference, relationContextMode, type RelationContextMode, type RelationRoleOf } from '@workspace/relations/contract'
+import { panelReference, relationContextMode, relationGraph, type RelationContextMode, type RelationGraphNode, type RelationRoleOf } from '@workspace/relations/contract'
 import type { PanelRecord, PanelRelation } from '@workspace/document/contract'
 
 /** The document as the agents service reads and writes it. */
@@ -32,6 +33,9 @@ export interface PromptContextDeps {
 export interface PromptContext {
   /** The armed context for the panel's next prompt, or null. */
   peek(panelId: string): string | null
+  /** The context the panel's relation graph makes, armed or not (its mode
+   *  and what was delivered aside); null when it has no graph. */
+  preview(panelId: string): string | null
   /** The armed context, disarming a `once` context. Called at a real prompt
    *  submit boundary so short follow-ups do not pay for it again. */
   consume(panelId: string): string | null
@@ -44,25 +48,34 @@ export interface PromptContext {
   onSent(listener: (panelId: string) => void): () => void
 }
 
+const GRAPH_NOTE = 'Panels connected from your panel. A nested panel is connected from the panel above it.'
+
+/** The graph as a nested list, one panel reference per line. */
+function graphLines(nodes: readonly RelationGraphNode[], roleOf: RelationRoleOf, depth = 0): string[] {
+  return nodes.flatMap((node) => [
+    `${'  '.repeat(depth)}- ${panelReference(node.panel, roleOf)}${node.repeat ? ' (listed above)' : ''}`,
+    ...graphLines(node.next, roleOf, depth + 1),
+  ])
+}
+
 export function createPromptContext(deps: PromptContextDeps): PromptContext {
   const delivered = new Map<string, string>()
-  const peek = (panelId: string): string | null => {
+  /** The context the panel's graph makes, whatever its mode and delivery. */
+  const compile = (panelId: string): string | null => {
     if (!deps.relationsEnabled()) return null
-    const record = deps.document.panel(panelId)
-    if (!record || relationContextMode(record.fields) === 'off') return null
-    if (!deps.relationRole(record.type)?.execution) return null
-    const ids = connectedPanelIds(panelId, deps.document.relations()).sort()
-    const references = ids.flatMap((id) => {
-      const connected = deps.document.panel(id)
-      return connected ? [`- ${panelReference(connected, deps.relationRole)}`] : []
-    })
+    const references = graphLines(relationGraph(panelId, deps.document.relations(), (id) => deps.document.panel(id), deps.relationRole), deps.relationRole)
     if (!references.length && !delivered.has(panelId)) return null
-    const text = [
+    return [
       '<cate-connected-panels>',
-      ...(references.length ? references : ['No panels are connected.']),
+      ...(references.length ? [GRAPH_NOTE, ...references] : ['No panels are connected.']),
       '</cate-connected-panels>',
     ].join('\n')
-    return relationContextMode(record.fields) === 'auto' && delivered.get(panelId) === text ? null : text
+  }
+  const peek = (panelId: string): string | null => {
+    const record = deps.document.panel(panelId)
+    if (!record || relationContextMode(record.fields) === 'off') return null
+    const text = compile(panelId)
+    return text !== null && relationContextMode(record.fields) === 'auto' && delivered.get(panelId) === text ? null : text
   }
   const sent = new Map<string, number>()
   const sentListeners = new Set<(panelId: string) => void>()
@@ -80,6 +93,7 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
   }
   return {
     peek,
+    preview: compile,
     consume,
     reset: (panelId) => { delivered.delete(panelId); sent.delete(panelId) },
     sentAt: (panelId) => sent.get(panelId),
