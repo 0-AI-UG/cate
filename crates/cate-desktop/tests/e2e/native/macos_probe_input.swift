@@ -3189,6 +3189,10 @@ import Vision
     }
 
     static func verifyEditorCloseChoices(pid: Int32, workspace: URL) async throws {
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_FILES_ROW_MENU"] == "1" {
+            try await verifyFilesRowActions(pid: pid, workspace: workspace)
+            return
+        }
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(42))
         let app = AXUIElementCreateApplication(pid)
@@ -3305,7 +3309,12 @@ import Vision
             guard actual == expected else { throw ProbeError("the Editor tab copied the wrong path") }
             trace("the Editor tab's \(command) copied the exact path")
         }
+    }
 
+    private static func verifyFilesRowActions(pid: Int32, workspace: URL) async throws {
+        let deadline = ContinuousClock().now.advanced(by: .seconds(42))
+        let app = AXUIElementCreateApplication(pid)
+        try boundMessaging(app)
         try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         let nested = workspace.appendingPathComponent("fixture-folder", isDirectory: true)
         let note = nested.appendingPathComponent("fixture-note.txt")
@@ -3315,9 +3324,10 @@ import Vision
         func createFromRow(_ kind: String, row: String, name: String) async throws {
             try await chooseFromContextMenu("New \(kind)…", target: row, app: app, pid: pid, until: deadline)
             try await replaceDesktopText("New \(kind.lowercased()) name", role: kAXTextFieldRole,
-                                         from: "", to: name, app: app, pid: pid, until: deadline)
-            try await pressDesktopControl("Create \(kind)", app: app, pid: pid, until: deadline)
-            _ = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+                                         from: "", to: name, app: app, pid: pid, until: deadline, activate: true)
+            try await pressDesktopControl("Create \(kind)", app: app, pid: pid, until: deadline, activate: true)
+            _ = try await desktopControl(name, role: kAXButtonRole, app: app, pid: pid,
+                                         until: deadline, activate: true)
             guard !FileManager.default.fileExists(atPath: workspace.appendingPathComponent(name).path) else {
                 throw ProbeError("the Files row created \(name) at the workspace root")
             }
@@ -3336,16 +3346,16 @@ import Vision
 
         try await chooseFromContextMenu("Open", target: note.lastPathComponent, app: app, pid: pid, until: deadline)
         let canvasTab = try await desktopControl("Fixture Canvas", role: kAXRadioButtonRole,
-                                                 app: app, pid: pid, until: deadline)
+                                                 app: app, pid: pid, until: deadline, activate: true)
         let noteTab = try await desktopControl(note.lastPathComponent, role: kAXRadioButtonRole,
-                                               app: app, pid: pid, until: deadline)
+                                               app: app, pid: pid, until: deadline, activate: true)
         guard let canvasBar = ownedElement(canvasTab.element, kAXParentAttribute, pid: pid),
               let noteBar = ownedElement(noteTab.element, kAXParentAttribute, pid: pid),
               CFEqual(canvasBar, noteBar), attribute(noteBar, kAXRoleAttribute) as? String == kAXTabGroupRole
         else { throw ProbeError("the Files row did not open the file in the window dock beside the canvas") }
         let expected = try String(contentsOf: note, encoding: .utf8)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
-                                     until: deadline, expectedValue: expected)
+                                     until: deadline, activate: true, expectedValue: expected)
         trace("the Files row opened the exact file as a dock tab beside the canvas")
     }
 
