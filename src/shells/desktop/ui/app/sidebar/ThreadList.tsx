@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AlertTriangle } from 'lucide-react'
 import { machineName, machineOf, type WorkspaceEntry } from '@client/workspaces'
 import { matchesSearch } from '@kernel/interaction/contract'
-import { ThreadWatch, mergeThreads, type Thread, type UnreportedAgents, type WorkspaceThreads as Reported } from '@services/agents/client'
+import { mergeThreads, workspaceThreads, type Thread, type UnreportedAgents, type WorkspaceThreads as Reported } from '@services/agents/client'
 import { useClientState, useDocument } from '../../client/document'
 import { Tooltip } from '../../kernel/interaction'
 import { useConnectionState } from '../../client/connections'
@@ -12,7 +12,6 @@ import { clientApp } from '../app'
 import { revealPanel, selectWorkspace } from '../navigation'
 import { peekPanel } from '@client/host'
 import { PanelTitle, usePanelTitles, type PanelTitleProps } from '../../client/host'
-import { useTerminalStatuses } from '../state/statusStore'
 import { useUIStore } from '../state/uiStore'
 import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
 
@@ -20,21 +19,18 @@ import { SidebarGroupHeader, useSectionCollapsed } from './SidebarGroupHeader'
  *  title drawn like every other panel title (icon, tint). */
 type SidebarThread = Thread & { focused: boolean; titleProps: PanelTitleProps }
 
-/** One observer per connected workspace. It stays mounted in the workspace list,
- *  so command completions are seen while the thread list is hidden. */
+/** One observer per connected workspace: reports its threads to the list. */
 function WorkspaceThreads({ entry, report }: { entry: WorkspaceEntry; report: (read: Reported<SidebarThread>) => void }) {
   const panels = useDocument(entry.id, (doc) => doc.panels)
   const focusedId = useClientState(entry.id, (state) => state.focusedPanelId)
   const agents = useAgentPanels(entry.id, (states) => states)
-  const terminals = useTerminalStatuses(entry.id)
   const connected = useConnectionState(clientApp().connections.get(entry.id)).kind === 'connected'
   const titles = usePanelTitles(entry.id)
-  const watched = useRef(new ThreadWatch())
   const read = useMemo((): Reported<SidebarThread> => {
-    if (!connected) { watched.current.reset(); return { workspaceId: entry.id, threads: [], unreported: 0 } }
-    const { threads, unreported } = watched.current.read({ workspaceId: entry.id, workspaceName: entry.name, machineName: machineName(machineOf(entry)), panels, agents, terminals })
+    if (!connected) return { workspaceId: entry.id, threads: [], unreported: 0 }
+    const { threads, unreported } = workspaceThreads({ workspaceId: entry.id, workspaceName: entry.name, machineName: machineName(machineOf(entry)), panels, agents })
     return { workspaceId: entry.id, unreported, threads: threads.map((thread) => ({ ...thread, focused: focusedId === thread.panel.id, titleProps: titles.props(thread.panel) })) }
-  }, [connected, panels, agents, terminals, entry, focusedId, titles])
+  }, [connected, panels, agents, entry, focusedId, titles])
   useEffect(() => { report(read) }, [read, report])
   useEffect(() => () => report({ workspaceId: entry.id, threads: [], unreported: 0 }), [entry.id, report])
   return null

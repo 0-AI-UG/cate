@@ -6,10 +6,9 @@
 import { clientUi } from '@kernel/interaction'
 import { defineActions } from '@kernel/interaction/contract'
 import { tryRuntimeFor } from '@kernel/rpc/client'
-import { cachedWorkspaceRoot } from '@client/connections'
+import { readWorkspaceRoot } from '@client/connections'
 import { documentStoreFor } from '@client/document'
 import { closePanels, focusedLeafPanelId, registerActions } from '@client/host'
-import { terminalCwd, terminalStatuses } from '@services/terminal/client'
 import { isWorkspaceOpen } from '../app'
 import { closeWorkspace, selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
@@ -21,13 +20,6 @@ export const WORKSPACE_ACTIONS = defineActions({
   closeAllPanels: { title: 'Close All Panels', icon: 'panels', contextMenus: ['workspace'] },
   closeWorkspace: { title: 'Close Workspace', icon: 'log-out', contextMenus: ['workspace'], danger: true },
 })
-
-/** The focused terminal's directory, else the workspace root. */
-function workingDirectory(workspaceId: string): string | undefined {
-  if (!isWorkspaceOpen(workspaceId)) return undefined
-  return terminalCwd(terminalStatuses(workspaceId), focusedLeafPanelId(workspaceId))
-    ?? (cachedWorkspaceRoot(tryRuntimeFor(workspaceId)) || undefined)
-}
 
 const panelIds = (workspaceId: string): string[] => Object.keys(documentStoreFor(workspaceId)?.getSnapshot().panels ?? {})
 
@@ -48,12 +40,19 @@ export function registerWorkspaceActions(): () => void {
       enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id),
     },
     copyWorkingDirectory: {
-      run({ workspaceId: id }) {
-        const cwd = id ? workingDirectory(id) : undefined
-        if (cwd) void clientUi().writeClipboard?.(cwd)
+      async run({ workspaceId: id }) {
+        if (!id) return
+        const runtime = tryRuntimeFor(id)
+        if (!runtime) return
+        const focusedPanelId = focusedLeafPanelId(id)
+        const terminals = await runtime.process.list()
+        const cwd = terminals.find((terminal) => focusedPanelId && terminal.panelId === focusedPanelId && terminal.cwd)?.cwd
+          ?? terminals.find((terminal) => terminal.cwd)?.cwd
+          ?? await readWorkspaceRoot(runtime)
+        if (cwd) await clientUi().writeClipboard?.(cwd)
       },
       requires: ['clipboard'],
-      enabled: ({ workspaceId: id }) => !!id && !!workingDirectory(id),
+      enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id) && !!tryRuntimeFor(id),
     },
     closeAllPanels: {
       async run({ workspaceId: id }) {

@@ -180,9 +180,8 @@ struct UnreportedAgentsRow: View {
     }
 }
 
-/// A thread: its agent (or a terminal for a command), title, where it runs,
-/// and what it asked for. Tapping opens the agent's chat,
-/// or the terminal a command ran in.
+/// A thread: its agent, title, where it runs, and what it asked for. Tapping
+/// opens the agent's chat (its terminal while the agent is not yet known).
 struct ThreadRow: View {
     @Environment(CoreHost.self) private var core
     @Environment(\.navigate) private var navigate

@@ -25,7 +25,6 @@ export {
 // State.
 export { useUIStore, selectedWorkspaceId, type UIStore, type UIState, type OverlayRequest } from './state/uiStore'
 export { useShownWorkspaceId, useWindowContent } from './state/windowContent'
-export { useTerminalStatuses } from './state/statusStore'
 export { WindowIdContext, useWindowId } from './state/windowContext'
 
 // Navigation and actions.

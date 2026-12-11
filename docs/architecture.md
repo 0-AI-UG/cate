@@ -1086,11 +1086,12 @@ code, **share** a workspace.
 - **Share.** One dialog sets who can join (this machine, the same network,
   anywhere), offers an invite (opening it is the person's consent and creates
   the code) and lists devices with revoke. Narrowing access asks first.
-- **The sidebar** opens on Threads: the panels across open workspaces that
-  wait on the person (an agent at its prompt, just opened or with its turn
-  over, or that asks something; a command that finished), in one list, and one warning for every agent whose
-  status does not reach Cate (hooks off or not approved). Both are built by
-  `ThreadWatch` and `mergeThreads` in `services/agents/client`, the same on
+- **The sidebar** opens on Threads: the agents across open workspaces that
+  wait on the person (at its prompt, just opened or with its turn over, or
+  asking something), in one list, and one warning for every agent whose
+  status does not reach Cate (hooks off or not approved). Threads are made of
+  agent states alone: a panel without an agent is never one. Both are built by
+  `workspaceThreads` and `mergeThreads` in `services/agents/client`, the same on
   every shell; a thread names its machine with `machineName` from
   `client/workspaces`. Working agents are no threads: Workspaces (the
   workspace list and panel tree) shows them, their titles shimmering.

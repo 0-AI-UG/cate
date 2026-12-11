@@ -22,9 +22,12 @@ beforeAll(async () => {
   tmp = fs.mkdtempSync('/tmp/cate-s-')
 }, 30_000)
 
+// The stopped daemon may still be flushing its compile cache next to the bundle.
+const removeTree = (dir: string) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+
 afterAll(() => {
-  fs.rmSync(path.dirname(bundle), { recursive: true, force: true })
-  fs.rmSync(tmp, { recursive: true, force: true })
+  removeTree(path.dirname(bundle))
+  removeTree(tmp)
 })
 
 it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers, then reuses it', async () => {
@@ -39,7 +42,8 @@ it.skipIf(process.platform === 'win32')('starts the runtime when nothing answers
 
   const first = await startLocalRuntime(options)
   expect(first.started).toBe(true)
-  const client = new RpcClient({ version: RUNTIME_VERSION, identity: { client: { clientId: 'c', device: { name: 'd', publicKey: 'f' }, features: [] } } })
+  // A cold daemon on a slow CI runner can take longer than the default to say hello.
+  const client = new RpcClient({ version: RUNTIME_VERSION, helloTimeoutMs: 20_000, identity: { client: { clientId: 'c', device: { name: 'd', publicKey: 'f' }, features: [] } } })
   await client.attach(framePortOver(first.duplex, 'stream'))
   const runtime = createCapabilityProxy(client, runtimeCapability)
   try {
