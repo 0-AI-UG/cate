@@ -29,6 +29,7 @@ use super::{
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
     repository_session::{RepositoryScreen, RepositorySession},
+    worktree_lifecycle::{WorktreeIntent, WorktreeLifecycle, WorktreeLifecycleScreen},
     review_session::{ReviewAction, ReviewScreens, ReviewSessions},
     terminal_caption_session::{
         TerminalCaptionChange, TerminalCaptionReply, TerminalCaptionWrites,
@@ -395,6 +396,11 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: RepositoryIntent,
     },
+    /// The canvas Worktrees menu's create, update, merge and discard.
+    WorktreeLifecycle {
+        folder: DesktopWorkspace,
+        intent: WorktreeIntent,
+    },
     /// Files dropped from the OS on the shown canvas: the workspace's own
     /// open as they are, others are copied into `.cate/tmp`; `opened`
     /// answers the paths to open there.
@@ -712,6 +718,7 @@ pub(super) enum Screen {
         terminals: TerminalPanes,
         review: Arc<ReviewScreens>,
         repository: RepositoryScreen,
+        worktree_lifecycle: Arc<WorktreeLifecycleScreen>,
         /// What each canvas Files panel with a session shows.
         files: FilesScreens,
         browser: Arc<BrowserData>,
@@ -1871,6 +1878,7 @@ impl Owner {
         )> = None;
         let mut published_runtime_update = None;
         let mut repository = RepositorySession::default();
+        let mut worktree_lifecycle = WorktreeLifecycle::default();
         let mut agent_spawn = AgentSpawn::default();
         let mut files = FilesPanels::new(workspaces.supports_native_pdf());
         let mut pending_file_mount: Option<super::terminal_file_link::PendingMount> = None;
@@ -1903,6 +1911,7 @@ impl Owner {
         let mut review = ReviewSessions::default();
         let mut published_review = Arc::new(ReviewScreens::default());
         let mut published_repository = RepositoryScreen::default();
+        let mut published_worktree_lifecycle = Arc::new(WorktreeLifecycleScreen::default());
         let mut review_watch_due = false;
         let mut notice = notice;
         let mut published_notice = None;
@@ -2301,6 +2310,7 @@ impl Owner {
                 || published_status != Some(status)
                 || !Arc::ptr_eq(&published_terminals, terminals.panes())
                 || &published_repository != repository.screen()
+                || published_worktree_lifecycle.as_ref() != worktree_lifecycle.screen()
                 || *published_files != file_screens
                 || !Arc::ptr_eq(&published_browser, &browser_screen)
                 || published_power.as_ref() != power.screen()
@@ -2335,6 +2345,9 @@ impl Owner {
                 published_connection_problem = connection_problem.map(Box::new);
                 published_terminals = Arc::clone(terminals.panes());
                 published_repository = repository.screen().clone();
+                if published_worktree_lifecycle.as_ref() != worktree_lifecycle.screen() {
+                    published_worktree_lifecycle = Arc::new(worktree_lifecycle.screen().clone());
+                }
                 if *published_files != file_screens {
                     published_files = Arc::new(file_screens);
                 }
@@ -2376,6 +2389,7 @@ impl Owner {
                         terminals: Arc::clone(&published_terminals),
                         review: Arc::clone(&published_review),
                         repository: published_repository.clone(),
+                        worktree_lifecycle: Arc::clone(&published_worktree_lifecycle),
                         files: Arc::clone(&published_files),
                         browser: published_browser.clone(),
                         power: Arc::clone(&published_power),
@@ -2392,7 +2406,15 @@ impl Owner {
                 );
             }
             let mut machine_work = None;
-            let incoming = if (repository.mutating_worktree()
+            let incoming = if worktree_lifecycle.pending()
+                && let Some(client) = connection.client_mut()
+            {
+                tokio::select! {
+                    biased;
+                    _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
+                    () = worktree_lifecycle.step(client) => continue,
+                }
+            } else if (repository.mutating_worktree()
                 || repository.mutating_repository_file())
                 && let Some(client) = connection.client_mut()
             {
@@ -3525,6 +3547,10 @@ impl Owner {
                     }
                     RepositoryIntent::Action(action) => repository.act(action),
                 },
+                Some(Request::WorktreeLifecycle {
+                    folder: requested,
+                    intent,
+                }) if folder == requested => worktree_lifecycle.act(intent),
                 Some(Request::ImportCanvasDrop {
                     folder: requested,
                     canvas,

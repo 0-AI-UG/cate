@@ -187,3 +187,31 @@ fn the_palette_drops_keys_that_resolve_to_a_color_already_shown() {
     });
     assert_eq!(options, [("green", red), ("blue", blue)]);
 }
+
+/// Legacy row Discard: the selected linked worktrees when the row is one of
+/// them ("Discard selected work (N)…"), else only the row's own; never the
+/// primary.
+#[test]
+fn discard_takes_the_selected_linked_rows_or_the_row_itself() {
+    let (document, feature, hotfix) = fixture();
+    let rows = menu_rows(&document, Some("/work/repo"));
+    let keys: Vec<RowKey> = rows.iter().map(|row| row.key.clone()).collect();
+    let mut menu = WorktreeMenu::default();
+    assert_eq!(
+        lifecycle::discard_targets(&menu, &rows, &rows[1]),
+        [feature.clone()]
+    );
+    assert!(lifecycle::discard_targets(&menu, &rows, &rows[0]).is_empty());
+
+    menu.select(&keys, None, false);
+    menu.select(&keys, Some(hotfix.clone()), true);
+    assert_eq!(
+        lifecycle::discard_targets(&menu, &rows, &rows[2]),
+        [feature.clone(), hotfix.clone()]
+    );
+    assert_eq!(lifecycle::discard_label(2), "Discard selected work (2)…");
+    assert_eq!(lifecycle::discard_label(1), "Discard this work…");
+
+    menu.select(&keys, Some(feature.clone()), false);
+    assert_eq!(lifecycle::discard_targets(&menu, &rows, &rows[2]), [hotfix]);
+}

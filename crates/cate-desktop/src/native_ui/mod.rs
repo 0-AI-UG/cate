@@ -71,6 +71,7 @@ mod workspace_power;
 mod workspace_settings;
 mod workspace_share;
 mod workspace_usage;
+mod worktree_lifecycle;
 
 #[cfg(test)]
 mod phase2_desktop_folder_picker;
@@ -1116,6 +1117,7 @@ impl WorkspacesView {
             power,
             browser,
             saved_passwords,
+            worktree_lifecycle,
             ..
         } = &self.snapshot.screen
         {
@@ -1124,6 +1126,7 @@ impl WorkspacesView {
             {
                 canvas.update(cx, |canvas, cx| {
                     canvas.update_keep_awake(power.keep_awake(), cx);
+                    canvas.update_worktree_lifecycle(worktree_lifecycle, cx);
                     canvas.update_browser_data(browser, saved_passwords, cx);
                     canvas.update_workspace(
                         document,
@@ -1182,6 +1185,7 @@ impl WorkspacesView {
                         cx,
                     );
                     canvas.update_keep_awake(power.keep_awake(), cx);
+                    canvas.update_worktree_lifecycle(worktree_lifecycle, cx);
                     canvas.update_browser_data(browser, saved_passwords, cx);
                     canvas
                 });
