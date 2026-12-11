@@ -50,9 +50,11 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(any(not(target_os = "macos"), test))]
+use tokio::process::Command;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    process::{Child, Command},
+    process::Child,
     sync::{Mutex, OwnedMutexGuard},
     task::JoinSet,
     time::{Instant, timeout, timeout_at},
@@ -187,7 +189,7 @@ impl BrowserHost {
         if let Some(stage) = &stages.diagram {
             command.arg("--diagram-assets").arg(stage);
         }
-        let mut child = command
+        command
             .env_clear()
             .current_dir(directory)
             .kill_on_drop(true)

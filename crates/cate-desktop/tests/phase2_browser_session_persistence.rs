@@ -1,16 +1,20 @@
 #![cfg(all(target_os = "macos", feature = "e2e"))]
 
 use cate_protocol::browser_host::BOOTSTRAP_VERSION;
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn run_native_pages(witness: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .unwrap();
-    let host = root.join(format!(
-        "target/servo-dev-stage-v{BOOTSTRAP_VERSION}/cate-browser-host"
-    ));
+    let stage = std::env::var_os("CATE_DEV_SERVO_STAGE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(format!("target/servo-dev-stage-v{BOOTSTRAP_VERSION}")));
+    let host = stage.join("cate-browser-host");
     assert!(
         host.is_file(),
         "the audited Servo development stage is required"

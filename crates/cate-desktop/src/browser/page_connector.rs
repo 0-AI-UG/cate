@@ -582,7 +582,7 @@ mod tests {
 
     #[tokio::test]
     async fn page_connector_denies_unauthenticated_and_nonloopback_peers_before_dispatch() {
-        let mut connector = connector().await;
+        let connector = connector().await;
         #[cfg(all(target_os = "macos", feature = "native-ui"))]
         assert_eq!(
             connector.page_launch().details(),
