@@ -1,0 +1,189 @@
+use super::*;
+use cate_model::{Panel, PanelId, WorktreeStatus};
+
+fn worktree(path: &str, color: &str, label: Option<&str>) -> Worktree {
+    Worktree {
+        path: path.into(),
+        color: color.into(),
+        label: label.map(Into::into),
+        pr_number: None,
+        status: WorktreeStatus::Ready,
+    }
+}
+
+fn terminal(worktree: Option<&WorktreeId>) -> Panel {
+    Panel {
+        kind: PanelKind::Terminal,
+        title: "Terminal".into(),
+        canvas: None,
+        worktree: worktree.cloned(),
+        fields: Default::default(),
+    }
+}
+
+fn fixture() -> (Document, WorktreeId, WorktreeId) {
+    let mut document = Document::default();
+    let feature = WorktreeId::new("feature").unwrap();
+    let hotfix = WorktreeId::new("hotfix").unwrap();
+    document.worktrees.insert(
+        feature.clone(),
+        worktree("/work/feature", "cyan", Some("Feature A")),
+    );
+    document
+        .worktrees
+        .insert(hotfix.clone(), worktree("/work/hotfix", "magenta", None));
+    (document, feature, hotfix)
+}
+
+/// Legacy "lists worktrees with open panel counts and launches a terminal
+/// on this canvas": primary first, each row with its color and the number
+/// of terminals bound to it, which the launch button announces. Unbound
+/// terminals in the primary checkout are not counted, as in legacy.
+#[test]
+fn rows_list_the_primary_first_with_open_terminal_counts() {
+    let (mut document, feature, hotfix) = fixture();
+    for (index, panel) in [
+        terminal(Some(&feature)),
+        terminal(Some(&feature)),
+        terminal(None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        document
+            .panels
+            .insert(PanelId::new(format!("p{index}")).unwrap(), panel);
+    }
+    let rows = menu_rows(&document, Some("/work/repo"));
+    assert_eq!(
+        rows.iter()
+            .map(|row| (
+                row.key.clone(),
+                row.name.as_str(),
+                row.color.as_str(),
+                row.terminals
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (None, "repo (primary)", PRIMARY_WORKTREE_COLOR, 0),
+            (Some(feature.clone()), "Feature A", "cyan", 2),
+            (Some(hotfix.clone()), "hotfix", "magenta", 0),
+        ]
+    );
+    assert!(rows[0].primary && rows[0].record.is_none());
+    assert_eq!(rows[0].label, "repo");
+    assert_eq!(rows[1].record, Some(feature));
+    assert_eq!(
+        rows.iter().map(launch_label).collect::<Vec<_>>(),
+        [
+            "New Terminal in repo (primary)",
+            "New Terminal in Feature A (2 open panels)",
+            "New Terminal in hotfix",
+        ]
+    );
+}
+
+#[test]
+fn a_primary_with_a_record_is_editable_and_counts_its_bound_terminals() {
+    let (mut document, _, _) = fixture();
+    let main = WorktreeId::new("main").unwrap();
+    document
+        .worktrees
+        .insert(main.clone(), worktree("/work/repo/", "blue", Some("trunk")));
+    document
+        .panels
+        .insert(PanelId::new("bound").unwrap(), terminal(Some(&main)));
+    let rows = menu_rows(&document, Some("/work/repo"));
+    assert_eq!(rows[0].record, Some(main));
+    assert_eq!(rows[0].name, "trunk (primary)");
+    assert_eq!(rows[0].label, "trunk");
+    assert_eq!(rows[0].color, "blue");
+    assert_eq!(rows[0].terminals, 1);
+    assert_eq!(
+        launch_label(&rows[0]),
+        "New Terminal in trunk (primary) (1 open panel)"
+    );
+}
+
+/// Legacy "extends existing row selection with Shift": a click selects one
+/// row, Shift adds the range from the anchor, a plain click replaces the
+/// selection and a second click on the only selected row clears it.
+#[test]
+fn shift_extends_the_selection_and_a_second_click_clears_it() {
+    let (feature, hotfix) = (
+        Some(WorktreeId::new("feature").unwrap()),
+        Some(WorktreeId::new("hotfix").unwrap()),
+    );
+    let rows = [None, feature.clone(), hotfix.clone()];
+    let mut menu = WorktreeMenu::default();
+    menu.select(&rows, None, false);
+    assert_eq!(menu.selected, BTreeSet::from([None]));
+    menu.select(&rows, hotfix.clone(), true);
+    assert_eq!(
+        menu.selected,
+        BTreeSet::from([None, feature.clone(), hotfix.clone()])
+    );
+    menu.select(&rows, feature.clone(), false);
+    assert_eq!(menu.selected, BTreeSet::from([feature.clone()]));
+    menu.select(&rows, feature.clone(), false);
+    assert!(menu.selected.is_empty());
+    // Shift without an anchor selects that row and anchors there.
+    menu.select(&rows, hotfix.clone(), true);
+    assert_eq!(menu.selected, BTreeSet::from([hotfix.clone()]));
+    menu.select(&rows, feature.clone(), true);
+    assert_eq!(menu.selected, BTreeSet::from([feature, hotfix]));
+}
+
+#[test]
+fn rename_and_recolor_write_conditional_record_edits() {
+    let (document, feature, hotfix) = fixture();
+    let current = document.worktrees[&feature].clone();
+    assert_eq!(
+        relabel(&document, &feature, "Feature A", "  Feature B "),
+        Some(Operation::CompareWorktree {
+            id: feature.clone(),
+            expected: Box::new(current.clone()),
+            replacement: Box::new(Worktree {
+                label: Some("Feature B".into()),
+                ..current.clone()
+            }),
+        })
+    );
+    // An untouched or unchanged name writes nothing; an empty one drops the
+    // label so the folder name shows again.
+    assert_eq!(
+        relabel(&document, &feature, "Feature A", "Feature A "),
+        None
+    );
+    assert_eq!(relabel(&document, &hotfix, "hotfix", ""), None);
+    assert!(matches!(
+        relabel(&document, &feature, "Feature A", ""),
+        Some(Operation::CompareWorktree { replacement, .. }) if replacement.label.is_none()
+    ));
+    assert!(relabel(&document, &WorktreeId::new("gone").unwrap(), "x", "y").is_none());
+
+    assert_eq!(recolor(&document, &feature, "cyan"), None);
+    let Some(Operation::CompareWorktree {
+        expected,
+        replacement,
+        ..
+    }) = recolor(&document, &feature, "brightBlue")
+    else {
+        panic!("recolor writes a conditional edit");
+    };
+    assert_eq!(*expected, current);
+    assert_eq!(replacement.color, "brightBlue");
+    assert!(expected.same_lifecycle(&replacement));
+}
+
+#[test]
+fn the_palette_drops_keys_that_resolve_to_a_color_already_shown() {
+    let red = gpui_kit::rgb(0xff0000).into();
+    let blue = gpui_kit::rgb(0x0000ff).into();
+    let options = palette(|key| match key {
+        "green" | "brightGreen" => Some(red),
+        "blue" => Some(blue),
+        _ => None,
+    });
+    assert_eq!(options, [("green", red), ("blue", blue)]);
+}

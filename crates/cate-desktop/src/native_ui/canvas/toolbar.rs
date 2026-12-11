@@ -588,58 +588,22 @@ impl WorkspaceCanvas {
             .disabled(!editable),
             cx,
             |view, _, cx| {
-                view.dock_state.toolbar_worktrees = !view.dock_state.toolbar_worktrees;
+                if view.dock_state.toolbar_worktrees {
+                    view.close_worktree_menu();
+                } else {
+                    view.dock_state.toolbar_worktrees = true;
+                }
                 cx.notify();
             },
         );
-        let theme = &cx.cate().app;
-        let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
         let list = open.then(|| {
-            let rows = worktrees
-                .into_iter()
-                .enumerate()
-                .map(|(index, (id, name))| {
-                    let dot = self.worktree_color(id.as_ref(), cx).unwrap_or(muted);
-                    div()
-                        .id(format!("canvas-worktree-{index}"))
-                        .role(Role::MenuItem)
-                        .aria_label(format!("New Terminal in {name}"))
-                        .h(ui_px(26.0))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .rounded_md()
-                        .text_xs()
-                        .text_color(text)
-                        .cursor_pointer()
-                        .hover(move |row| row.bg(hover))
-                        .child(div().flex_none().size(ui_px(8.0)).rounded_full().bg(dot))
-                        .child(div().flex_1().truncate().child(name))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.dock_state.toolbar_worktrees = false;
-                            view.create_terminal(Some(id.clone()), window, cx);
-                            cx.notify();
-                        }))
-                });
-            let card = self
-                .card(cx)
-                .id("canvas-worktree-menu")
-                .role(Role::Menu)
-                .aria_label("Worktrees")
-                .occlude()
-                .min_w(ui_px(180.0))
-                .p_1()
-                .flex()
-                .flex_col()
-                .children(rows);
+            let card = self.render_worktree_menu(cx);
             let holder = div()
                 .absolute()
                 .flex()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                    view.dock_state.toolbar_worktrees = false;
+                    view.close_worktree_menu();
                     cx.notify();
                 }));
             if horizontal {

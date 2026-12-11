@@ -87,6 +87,7 @@ mod toolbar;
 mod tools;
 mod wheel;
 mod window_dock;
+mod worktree_menu;
 mod worktree_tint;
 mod zoom;
 pub(super) use menu_commands::CanvasCommand;

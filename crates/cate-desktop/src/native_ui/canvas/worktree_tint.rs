@@ -15,7 +15,7 @@ use cate_model::{
 use gpui_kit::{App, Hsla, Rgba};
 
 /// Whether a worktree at `path` is the workspace folder `root`.
-fn is_root(path: &str, root: Option<&str>) -> bool {
+pub(super) fn is_root(path: &str, root: Option<&str>) -> bool {
     root.is_some_and(|root| root.trim_end_matches('/') == path.trim_end_matches('/'))
 }
 
@@ -86,7 +86,10 @@ fn folder_name(path: &str) -> String {
 /// `None`, since a terminal there binds no worktree, legacy
 /// `boundWorktreeId`) first, then each ready worktree; none unless there
 /// are two or more.
-fn worktree_choices(document: &Document, root: Option<&str>) -> Vec<(Option<WorktreeId>, String)> {
+pub(super) fn worktree_choices(
+    document: &Document,
+    root: Option<&str>,
+) -> Vec<(Option<WorktreeId>, String)> {
     let mut choices: Vec<_> = root
         .map(|root| {
             let name = document
@@ -134,7 +137,7 @@ pub(in crate::native_ui) fn terminal_choices(
 }
 
 impl WorkspaceCanvas {
-    fn workspace_root(&self) -> Option<&str> {
+    pub(super) fn workspace_root(&self) -> Option<&str> {
         folder_root(&self.folder)
     }
 
@@ -148,15 +151,6 @@ impl WorkspaceCanvas {
     pub(super) fn worktree_tint(&self, panel: &PanelId, cx: &App) -> Option<Hsla> {
         cx.cate()
             .worktree_color(tint_key(&self.document, panel, self.workspace_root())?)
-    }
-
-    /// The theme color of the worktree with `id`, or of the primary checkout.
-    pub(super) fn worktree_color(&self, id: Option<&WorktreeId>, cx: &App) -> Option<Hsla> {
-        let key = match id {
-            Some(id) => self.document.worktrees.get(id)?.color.as_str(),
-            None => primary_key(&self.document, self.workspace_root())?,
-        };
-        cx.cate().worktree_color(key)
     }
 }
 
