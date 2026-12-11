@@ -1061,14 +1061,14 @@ impl WorkspacesView {
         );
     }
 
-    /// Files' "Open on Canvas": one file is placed like a new panel, in the
-    /// worktree of the Files panel it came from; legacy "Open N Files on
-    /// Canvas" opens them side by side from the view centre.
-    fn open_files_on_canvas(
+    /// Opens files in their source panel's worktree, as dock tabs or as
+    /// canvas panels according to the chosen Files menu item.
+    fn open_listed_files(
         &mut self,
         folder: &DesktopWorkspace,
         from_panel: &cate_model::PanelId,
         mut files: Vec<cate_model::FilePath>,
+        placement: files::FilesPlacement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1092,7 +1092,9 @@ impl WorkspacesView {
             && current == folder
         {
             canvas.update(cx, |canvas, cx| {
-                if files.len() == 1 {
+                if placement == files::FilesPlacement::Dock {
+                    canvas.open_files_in_dock(files, worktree, window, cx);
+                } else if files.len() == 1 {
                     let path = files.remove(0);
                     canvas.open_file_panel(path, worktree, None, window, cx);
                 } else {

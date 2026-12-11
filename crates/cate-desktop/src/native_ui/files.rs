@@ -484,8 +484,7 @@ pub(super) struct FilesPane {
     anchor: Option<FilePath>,
     /// Deletes and drag moves still waiting for their folder's listing.
     entry_queue: EntryQueue,
-    /// Legacy "Open on Canvas": the window opens the file in a panel.
-    open_on_canvas: Option<OpenOnCanvas>,
+    open_files: Option<OpenFiles>,
     /// What dragging a row of the multi-selection carries (this render's).
     selection_drag: Option<FilesDrag>,
     tree_scroll: ScrollHandle,
@@ -500,7 +499,13 @@ pub(super) struct FilesPane {
 }
 
 type OpenTerminal = Box<dyn Fn(&mut Window, &mut App)>;
-type OpenOnCanvas = Box<dyn Fn(Vec<FilePath>, &mut Window, &mut App)>;
+type OpenFiles = Box<dyn Fn(Vec<FilePath>, FilesPlacement, &mut Window, &mut App)>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FilesPlacement {
+    Dock,
+    Canvas,
+}
 
 /// Nested tree folders below this depth stay collapsed.
 const MAX_TREE_DEPTH: usize = 32;
@@ -758,6 +763,7 @@ struct RowMenu {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum RowMenuItem {
+    Open,
     OpenOnCanvas,
     Copy,
     Paste,
@@ -766,9 +772,9 @@ enum RowMenuItem {
     CopyRelativePath,
     CopyName,
     Delete,
-    // The tree background's menu (legacy explorer root menu).
     NewFile,
     NewFolder,
+    // The tree background's menu (legacy explorer root menu).
     OpenTerminal,
     FindInFolder,
 }
@@ -776,6 +782,7 @@ enum RowMenuItem {
 impl RowMenuItem {
     fn label(self) -> &'static str {
         match self {
+            Self::Open => "Open",
             Self::OpenOnCanvas => "Open on Canvas",
             Self::Copy => "Copy",
             Self::Paste => "Paste",
@@ -855,7 +862,8 @@ impl EntryPromptAction {
 struct EntryPrompt {
     action: EntryPromptAction,
     parent: FilePath,
-    page: Arc<ListedDirectory>,
+    // Creating from a directory row waits for the destination's listing.
+    page: Option<Arc<ListedDirectory>>,
     name: Entity<InputState>,
     _events: Subscription,
     error: Option<String>,
@@ -882,7 +890,7 @@ impl FilesPane {
             selection: Vec::new(),
             anchor: None,
             entry_queue: EntryQueue::default(),
-            open_on_canvas: None,
+            open_files: None,
             selection_drag: None,
             tree_scroll: ScrollHandle::new(),
             reveal_cursor: false,
@@ -897,11 +905,11 @@ impl FilesPane {
         self.open_terminal = Some(Box::new(open));
     }
 
-    pub fn on_open_on_canvas(
+    pub fn on_open_files(
         &mut self,
-        open: impl Fn(Vec<FilePath>, &mut Window, &mut App) + 'static,
+        open: impl Fn(Vec<FilePath>, FilesPlacement, &mut Window, &mut App) + 'static,
     ) {
-        self.open_on_canvas = Some(Box::new(open));
+        self.open_files = Some(Box::new(open));
     }
 
     /// Find in Files (legacy `toggleSearch`): shows Search and focuses its
@@ -944,12 +952,23 @@ impl FilesPane {
             if self.snapshot.content_search_allowed != snapshot.content_search_allowed {
                 self.query_error = None;
             }
-            if self.entry_prompt.as_ref().is_some_and(|prompt| {
-                !prompt
-                    .action
-                    .allowed(&snapshot, &prompt.parent, &prompt.page)
-            }) {
-                self.entry_prompt = None;
+            if let Some(prompt) = &mut self.entry_prompt {
+                match &prompt.page {
+                    Some(page) if !prompt.action.allowed(&snapshot, &prompt.parent, page) => {
+                        self.entry_prompt = None;
+                    }
+                    None if snapshot.search.is_some() || !snapshot.entry_actions_allowed => {
+                        self.entry_prompt = None;
+                    }
+                    None => {
+                        prompt.page = snapshot
+                            .page
+                            .as_ref()
+                            .filter(|page| prompt.action.allowed(&snapshot, &prompt.parent, page))
+                            .cloned();
+                    }
+                    Some(_) => {}
+                }
             }
             if self.menu.as_ref().is_some_and(|menu| {
                 snapshot.search.is_some() || !snapshot.is_expanded(&menu.parent)
@@ -1005,17 +1024,20 @@ impl FilesPane {
         &mut self,
         action: EntryPromptAction,
         parent: FilePath,
-        page: Arc<ListedDirectory>,
+        page: Option<Arc<ListedDirectory>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !action.allowed(&self.snapshot, &parent, &page) {
+        if page
+            .as_ref()
+            .is_some_and(|page| !action.allowed(&self.snapshot, &parent, page))
+        {
             return;
         }
         if let Some(prompt) = self
             .entry_prompt
             .as_ref()
-            .filter(|prompt| prompt.action == action && Arc::ptr_eq(&prompt.page, &page))
+            .filter(|prompt| prompt.action == action && prompt.parent == parent)
         {
             prompt.name.update(cx, |input, cx| input.focus(window, cx));
             return;
@@ -1065,11 +1087,14 @@ impl FilesPane {
     }
 
     fn submit_entry_prompt(&mut self, cx: &mut Context<Self>) {
-        let Some(prompt) = self.entry_prompt.as_mut().filter(|prompt| {
-            prompt
-                .action
-                .allowed(&self.snapshot, &prompt.parent, &prompt.page)
-        }) else {
+        let Some(prompt) = self.entry_prompt.as_mut() else {
+            return;
+        };
+        let Some(page) = prompt
+            .page
+            .as_ref()
+            .filter(|page| prompt.action.allowed(&self.snapshot, &prompt.parent, page))
+        else {
             return;
         };
         let input = prompt.name.read(cx).value().to_string();
@@ -1078,14 +1103,14 @@ impl FilesPane {
                 .map(|request| FilesAction::CreateEntry {
                     kind: *kind,
                     request,
-                    page: Arc::clone(&prompt.page),
+                    page: Arc::clone(page),
                 }),
             EntryPromptAction::Rename { name, kind } => {
                 rename_entry_request(&prompt.parent, name, input).map(|request| {
                     FilesAction::RenameEntry {
                         kind: *kind,
                         request,
-                        page: Arc::clone(&prompt.page),
+                        page: Arc::clone(page),
                     }
                 })
             }
@@ -1150,6 +1175,7 @@ impl FilesPane {
                     .child(
                         Button::new(format!("create-workspace-{key}"))
                             .label(commit)
+                            .disabled(prompt.page.is_none())
                             .on_click(cx.listener(|view, _, _, cx| view.submit_entry_prompt(cx))),
                     )
                     .child(
@@ -1378,7 +1404,7 @@ impl FilesPane {
                     view.begin_entry_prompt(
                         EntryPromptAction::Create(kind),
                         parent.clone(),
-                        Arc::clone(page),
+                        Some(Arc::clone(page)),
                         window,
                         cx,
                     );
@@ -2055,8 +2081,11 @@ impl FilesPane {
             return Vec::new();
         }
         let mut items = Vec::new();
-        if self.open_on_canvas.is_some() && canvas_files(menu).is_some() {
-            items.push(RowMenuItem::OpenOnCanvas);
+        if self.open_files.is_some() && canvas_files(menu).is_some_and(|files| !files.is_empty()) {
+            items.extend([RowMenuItem::Open, RowMenuItem::OpenOnCanvas]);
+        }
+        if paste_folder(menu).is_some() {
+            items.extend([RowMenuItem::NewFile, RowMenuItem::NewFolder]);
         }
         if copy_names(menu).is_some() {
             items.push(RowMenuItem::Copy);
@@ -2114,15 +2143,41 @@ impl FilesPane {
             ..
         } = menu;
         let action = match item {
-            RowMenuItem::OpenOnCanvas => {
-                if let (Some(open), Some(files)) = (&self.open_on_canvas, canvas) {
-                    open(files, window, cx);
+            RowMenuItem::Open | RowMenuItem::OpenOnCanvas => {
+                if let (Some(open), Some(files)) = (&self.open_files, canvas) {
+                    let placement = if item == RowMenuItem::Open {
+                        FilesPlacement::Dock
+                    } else {
+                        FilesPlacement::Canvas
+                    };
+                    open(files, placement, window, cx);
                 }
                 return;
             }
             RowMenuItem::Rename => {
                 let action = EntryPromptAction::Rename { name, kind };
-                return self.begin_entry_prompt(action, parent, page, window, cx);
+                return self.begin_entry_prompt(action, parent, Some(page), window, cx);
+            }
+            RowMenuItem::NewFile | RowMenuItem::NewFolder => {
+                let Some(destination) = paste else { return };
+                let kind = if item == RowMenuItem::NewFile {
+                    CreateKind::File
+                } else {
+                    CreateKind::Directory
+                };
+                let page = if destination == parent {
+                    Some(page)
+                } else {
+                    (self.on_action)(FilesAction::Expand(destination.clone()));
+                    None
+                };
+                return self.begin_entry_prompt(
+                    EntryPromptAction::Create(kind),
+                    destination,
+                    page,
+                    window,
+                    cx,
+                );
             }
             RowMenuItem::Copy => {
                 let Some(names) = copy else {
@@ -2234,7 +2289,13 @@ impl FilesPane {
         };
         if let Some(page) = self.root_page() {
             let parent = self.snapshot.directory.clone();
-            self.begin_entry_prompt(EntryPromptAction::Create(kind), parent, page, window, cx);
+            self.begin_entry_prompt(
+                EntryPromptAction::Create(kind),
+                parent,
+                Some(page),
+                window,
+                cx,
+            );
         }
     }
 
@@ -2297,6 +2358,7 @@ impl FilesPane {
                     SharedString::from(format!("Delete {count} Items"))
                 }
                 RowMenuItem::Copy if count > 1 => SharedString::from(format!("Copy {count} Items")),
+                RowMenuItem::Open if count > 1 => SharedString::from(format!("Open {count} Files")),
                 RowMenuItem::OpenOnCanvas if count > 1 => {
                     SharedString::from(format!("Open {count} Files on Canvas"))
                 }
@@ -2997,6 +3059,66 @@ fn search_request(
 mod tests {
     use super::*;
     use cate_protocol::file_rpc::MAX_FILE_PATH_UNITS;
+
+    #[test]
+    fn live_file_and_folder_rows_offer_open_and_creation_at_the_right_destination() {
+        let path = |value: &str| FilePath::Utf8(value.into());
+        let parent = path("docs");
+        let entries = [
+            (path("guide.md"), FileEntryKind::File, parent.clone()),
+            (path("notes"), FileEntryKind::Directory, path("docs/notes")),
+        ];
+        let page = Arc::new(ListedDirectory {
+            listing: 1,
+            page: 1,
+            entries: entries
+                .iter()
+                .map(|(name, kind, _)| FileEntry {
+                    name: name.clone(),
+                    kind: *kind,
+                })
+                .collect(),
+            complete: true,
+        });
+        let snapshot = FilesSnapshot {
+            directory: parent.clone(),
+            page: Some(page),
+            listing_pending: false,
+            entry_actions_allowed: true,
+            ..FilesSnapshot::default()
+        };
+        let mut files = FilesPane::new(Arc::new(snapshot.clone()), |_| {});
+        files.on_open_files(|_, _, _, _| {});
+        let loading = FilesPane::new(
+            Arc::new(FilesSnapshot {
+                listing_pending: true,
+                ..snapshot
+            }),
+            |_| {},
+        );
+        for (name, kind, destination) in entries {
+            let menu = RowMenu {
+                parent: parent.clone(),
+                name: name.clone(),
+                kind,
+                targets: vec![EntryTarget {
+                    parent: parent.clone(),
+                    name,
+                    kind,
+                }],
+                at: Point::default(),
+            };
+            let items = files.menu_items(&menu);
+            assert_eq!(
+                items.contains(&RowMenuItem::Open),
+                kind == FileEntryKind::File
+            );
+            assert!(items.contains(&RowMenuItem::NewFile));
+            assert!(items.contains(&RowMenuItem::NewFolder));
+            assert_eq!(paste_folder(&menu), Some(destination));
+            assert!(loading.menu_items(&menu).is_empty());
+        }
+    }
 
     #[test]
     fn content_search_toggles_reach_the_runtime_request() {

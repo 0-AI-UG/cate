@@ -108,6 +108,16 @@ impl WorkspaceCanvas {
         self.open_files_at(files, worktree, anchor, window, cx);
     }
 
+    pub(in crate::native_ui) fn open_files_in_dock(
+        &mut self,
+        files: Vec<FilePath>,
+        worktree: Option<WorktreeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_files_at(files, worktree, None, window, cx);
+    }
+
     fn open_files_at(
         &mut self,
         files: Vec<FilePath>,

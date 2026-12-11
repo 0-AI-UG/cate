@@ -203,7 +203,7 @@ impl WorkspacesView {
                     });
                 });
             });
-            pane.on_open_on_canvas(move |files, window, cx| {
+            pane.on_open_files(move |files, placement, window, cx| {
                 let (owner, folder, panel) = (
                     canvas_owner.clone(),
                     canvas_workspace.clone(),
@@ -211,7 +211,7 @@ impl WorkspacesView {
                 );
                 window.defer(cx, move |window, cx| {
                     let _ = owner.update(cx, |view, cx| {
-                        view.open_files_on_canvas(&folder, &panel, files, window, cx);
+                        view.open_listed_files(&folder, &panel, files, placement, window, cx);
                     });
                 });
             });
