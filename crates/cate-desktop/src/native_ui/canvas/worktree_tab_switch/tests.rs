@@ -96,3 +96,15 @@ fn the_switch_waits_for_a_second_ready_checkout() {
         Some(None)
     );
 }
+
+#[test]
+fn switching_a_busy_terminal_asks_like_legacy() {
+    assert_eq!(
+        switch_question(Some("vim")),
+        "\u{201c}vim\u{201d} is still running. Switch the worktree anyway?"
+    );
+    assert_eq!(
+        switch_question(None),
+        "This terminal is still running. Switch the worktree anyway?"
+    );
+}

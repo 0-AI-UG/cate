@@ -5,14 +5,15 @@
 //! picking another moves the same terminal there (`SetPanelWorktree`; the
 //! primary checkout binds no worktree).
 
-use super::{WorkspaceCanvas, worktree_menu::menu_rows};
+use super::{WorkspaceCanvas, terminal_close::close_asks, worktree_menu::menu_rows};
 use crate::native_ui::{
     design::{ActiveCateTheme, ui_px},
     worker::Request,
 };
 use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, MouseButton, Pixels, Point, Role, anchored,
+    AnyElement, ClickEvent, Context, MouseButton, Pixels, Point, PromptLevel, Role, Window,
+    anchored,
     component::{Icon, Sizable},
     deferred, div,
     prelude::*,
@@ -47,6 +48,17 @@ pub(super) fn current_checkout(
             .get(id)
             .filter(|worktree| worktree.status == WorktreeStatus::Ready)
             .map(|_| Some(id.clone())),
+    }
+}
+
+/// Legacy asks with the session's `dirty` refusal and "Switch the
+/// worktree anyway?".
+pub(super) fn switch_question(program: Option<&str>) -> String {
+    match program {
+        Some(name) => {
+            format!("\u{201c}{name}\u{201d} is still running. Switch the worktree anyway?")
+        }
+        None => "This terminal is still running. Switch the worktree anyway?".to_owned(),
     }
 }
 
@@ -175,10 +187,10 @@ impl WorkspaceCanvas {
                 .when(!checked, |item| {
                     item.cursor_pointer()
                         .hover(move |item| item.bg(hover))
-                        .on_click(cx.listener(move |view, _, _, cx| {
+                        .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
                             view.dock_state.worktree_menu.tab_switch = None;
-                            view.switch_panel_worktree(&panel, target.clone());
+                            view.ask_switch_panel_worktree(&panel, target.clone(), window, cx);
                             cx.notify();
                         }))
                 })
@@ -211,6 +223,38 @@ impl WorkspaceCanvas {
         )
         .with_priority(1)
         .into_any_element()
+    }
+
+    /// Legacy `switchPanelWorktree`: the runtime restarts a terminal in its
+    /// new checkout, so one running a program asks first.
+    fn ask_switch_panel_worktree(
+        &mut self,
+        panel: &PanelId,
+        target: Option<WorktreeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(program) = close_asks(self.terminals.get(panel)) else {
+            self.switch_panel_worktree(panel, target);
+            return;
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &switch_question(program.name.as_deref()),
+            Some("The process running in this terminal will be terminated."),
+            &["Switch", "Cancel"],
+            cx,
+        );
+        let panel = panel.clone();
+        cx.spawn(async move |view, cx| {
+            if answer.await == Ok(0) {
+                let _ = view.update(cx, |view, cx| {
+                    view.switch_panel_worktree(&panel, target);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn switch_panel_worktree(&mut self, panel: &PanelId, target: Option<WorktreeId>) {
