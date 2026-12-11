@@ -41,7 +41,7 @@ function fakeEditor(ok = true) {
 }
 
 describe('connected editors', () => {
-  it('shares editors directly connected to a terminal and stops when disconnected', async () => {
+  it('shares editors a terminal connects to and stops when disconnected', async () => {
     const e1 = fakeEditor()
     const img = fakeEditor()
     let enabled = true
@@ -54,7 +54,7 @@ describe('connected editors', () => {
     document.apply(add('term', 'terminal'))
     document.apply(add('ed', 'editor'))
     document.apply(add('img', 'editor', { filePath: '/repo/a.png' }))
-    document.apply(relate('r1', 'ed', 'term'))
+    document.apply(relate('r1', 'term', 'ed'))
     document.apply(relate('r2', 'term', 'img'))
     await flushMicrotasks()
     expect(e1.calls).toEqual([true])
@@ -70,6 +70,31 @@ describe('connected editors', () => {
     enabled = false
     service.reconcile()
     expect(e1.calls).toEqual([true, false, true, false])
+    service.dispose()
+  })
+
+  it('shares the editors of the graph from a terminal, not those pointing to it', async () => {
+    const editors = { deep: fakeEditor(), back: fakeEditor(), past: fakeEditor() }
+    const service = createConnectedEditors({
+      document,
+      enabled: () => true,
+      editor: (id) => editors[id as keyof typeof editors]?.editor,
+      relationRole,
+    })
+    for (const id of ['term', 'next']) document.apply(add(id, 'terminal'))
+    document.apply(add('web', 'browser'))
+    for (const id of Object.keys(editors)) document.apply(add(id, 'editor'))
+    document.apply(relate('r1', 'term', 'web'))
+    document.apply(relate('r2', 'web', 'deep'))
+    document.apply(relate('r3', 'back', 'term'))
+    document.apply(relate('r4', 'deep', 'next'))
+    document.apply(relate('r5', 'next', 'past'))
+    await flushMicrotasks()
+    expect(service.connected('term').map((r) => r.id)).toEqual(['deep'])
+    expect(service.connected('next').map((r) => r.id)).toEqual(['past'])
+    expect(editors.deep.calls).toEqual([true])
+    expect(editors.past.calls).toEqual([true])
+    expect(editors.back.calls).toEqual([])
     service.dispose()
   })
 

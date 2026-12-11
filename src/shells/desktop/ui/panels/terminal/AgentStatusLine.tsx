@@ -1,21 +1,22 @@
 // The terminal's agent status line, drawn by the terminal view under its
 // output while the panel's agent has something to show (the panel's title
 // already names the agent). Everything is on the line itself, each piece its
-// own control: how connected context goes (a click expands it into the modes
-// and a preview); each
+// own control: how connected context goes (a click previews it, a right
+// click opens the modes), or without an agent a preview button;
+// each
 // connected panel (a click pastes its reference, the menu reveals or
 // disconnects it); a hooks warning (opens the agent settings); and the lines
 // the agent changed (opens the agent changes). It sits in the view's layout,
 // never over the output.
 
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { AlertTriangle, FileText, GitCompareArrows, Waypoints } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { revealPanel } from '@client/host'
 import type { PanelRecord } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, type RelationContextMode } from '@workspace/relations/contract'
 import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText } from '@services/agents/contract'
-import { Spinner, Tooltip, useDismissableLayer } from '../../kernel/interaction'
+import { MenuButton, Spinner, Tooltip } from '../../kernel/interaction'
 import { usePanelConnections, type PanelConnectionsState } from '../../workspace/relations'
 import { agentChangesOpener, useAgentPanelState } from '../../services/agents'
 import { PanelTitle, usePanelTitles } from '../../client/host'
@@ -47,7 +48,7 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
       onMouseDown={(event) => event.stopPropagation()}
     >
       {count > 0 && <>
-        {connections.transport && <ContextControl connections={connections} agentName={name} />}
+        {connections.transport ? <ContextControl connections={connections} /> : <PreviewButton connections={connections} />}
         <ConnectedPanels workspaceId={workspaceId} connections={connections} />
       </>}
       <span className="flex-1" />
@@ -65,74 +66,64 @@ export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; p
   )
 }
 
-/** How connected context goes with the next prompt. A click expands it in
- *  place into the modes and a preview; picking a mode, Escape or a press
- *  elsewhere folds it back. */
-function ContextControl({ connections, agentName }: { connections: PanelConnectionsState; agentName: string }) {
-  const [open, setOpen] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
+/** How connected context goes with the next prompt. A click previews it; a
+ *  right click opens the modes (the menu of this button, `MenuButton`), the
+ *  current one checked. */
+function ContextControl({ connections }: { connections: PanelConnectionsState }) {
   const blocked = connections.transport?.blocked
-  const state = blocked ? { text: 'Not sent', className: '', title: `${agentName} can’t receive connected context, so nothing is sent: ${blocked.reason}` }
-    : connections.justSent ? { text: 'Sent', className: 'text-[var(--git-added)]', title: 'Connected context went with the last message' }
-      : connections.armed ? { text: 'Next message', className: 'text-focus-blue', title: 'Connected context goes with the next message' }
-        : connections.mode === 'off' ? { text: 'Off', className: 'text-muted', title: 'Connected context is not sent' }
-          : { text: CONTEXT_MODE_LABELS[connections.mode], className: 'text-muted', title: 'Connected context is up to date' }
-
-  useDismissableLayer({ open, contentRef: rootRef, onDismiss: () => setOpen(false) })
-
+  const state = blocked ? { text: 'Not sent', className: '' }
+    : connections.justSent ? { text: 'Sent', className: 'text-[var(--git-added)]' }
+      : connections.armed ? { text: 'Next message', className: 'text-focus-blue' }
+        : connections.mode === 'off' ? { text: 'Off', className: 'text-muted' }
+          : { text: CONTEXT_MODE_LABELS[connections.mode], className: 'text-muted' }
+  const entries = MODES.map((mode) => ({ id: mode, label: CONTEXT_MODE_LABELS[mode], checked: connections.mode === mode }))
+  const pick = (id: string) => {
+    const mode = MODES.find((candidate) => candidate === id)
+    if (mode) connections.setMode(mode)
+  }
   const preview = () => {
-    setOpen(false)
     connections.preview().catch((error) => clientUi().showError(errorMessage(error, 'Could not preview the context')))
   }
 
   return (
-    <div ref={rootRef} className="flex min-w-0 shrink-0 items-center">
-      {!open ? (
-        <Tooltip label={state.title}>
-        <button type="button" aria-label={`Connected context: ${state.text}`} aria-expanded={false}
-          data-relation-context-label
-          className={`${CONTROL} ${state.className || 'hover:text-primary'}`}
-          style={blocked ? { color: WARNING_TEXT } : undefined}
-          onClick={() => setOpen(true)}>
-          {blocked ? <AlertTriangle size={12} className="shrink-0" /> : <Waypoints size={12} className={`shrink-0 ${connections.justSent ? '' : 'text-focus-blue'}`} />}
-          <span className="truncate">{state.text}</span>
-        </button>
-        </Tooltip>
-      ) : (
-        <div className="flex h-[var(--ctl-h)] items-center gap-px rounded-[var(--node-tab-radius,6px)] bg-hover p-[2px]">
-          <Waypoints size={12} aria-hidden className="mx-1.5 shrink-0 text-focus-blue" />
-          <div role="radiogroup" aria-label="Send connected context" className="flex h-full items-center gap-px">
-            {MODES.map((mode) => (
-              <button key={mode} type="button" role="radio" aria-checked={connections.mode === mode}
-                className={`h-full rounded-[calc(var(--node-tab-radius,6px)-2px)] px-2 text-[11px] transition-colors ${connections.mode === mode ? 'bg-surface-5 text-primary' : 'text-muted hover:text-primary'}`}
-                onClick={() => { connections.setMode(mode); setOpen(false) }}>
-                {CONTEXT_MODE_LABELS[mode]}
-              </button>
-            ))}
-          </div>
-          <Tooltip label="Preview context">
-            <button type="button" aria-label="Preview context"
-              className="grid h-full aspect-square place-items-center rounded-[calc(var(--node-tab-radius,6px)-2px)] text-muted hover:bg-surface-5 hover:text-primary"
-              onClick={preview}>
-              <FileText size={12} />
-            </button>
-          </Tooltip>
-        </div>
-      )}
-    </div>
+    <MenuButton label="Send connected context" buttonLabel={`Connected context: ${state.text}`}
+      tooltip={blocked ? `Not sent: ${blocked.reason}. Click to preview` : 'Preview context. Right-click for modes'}
+      entries={entries} onPick={pick} onClick={preview} align="start"
+      className={`${CONTROL} ${state.className || 'hover:text-primary'}`} openClassName="bg-hover">
+      <span data-relation-context-label className="flex min-w-0 items-center gap-1.5" style={blocked ? { color: WARNING_TEXT } : undefined}>
+        {blocked ? <AlertTriangle size={12} className="shrink-0" /> : <Waypoints size={12} className={`shrink-0 ${connections.justSent ? '' : 'text-focus-blue'}`} />}
+        <span className="truncate">{state.text}</span>
+      </span>
+    </MenuButton>
   )
 }
 
-/** Each connected panel as every panel label renders it: a click pastes its
- *  reference at the prompt, the menu (right click) reveals or disconnects it. */
+/** Opens what the runtime would send as context, as an unsaved text panel
+ *  (without an agent, where no context control does it). */
+function PreviewButton({ connections }: { connections: PanelConnectionsState }) {
+  const preview = () => {
+    connections.preview().catch((error) => clientUi().showError(errorMessage(error, 'Could not preview the context')))
+  }
+  return (
+    <Tooltip label="Preview context">
+      <button type="button" aria-label="Preview context" className={`${CONTROL} text-muted hover:text-primary`} onClick={preview}>
+        <FileText size={12} className="shrink-0" />
+      </button>
+    </Tooltip>
+  )
+}
+
+/** Each panel of the relation graph as every panel label renders it: a click
+ *  pastes its reference at the prompt, the menu (right click) reveals it or,
+ *  for a panel this one connects to, disconnects it. */
 function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; connections: PanelConnectionsState }) {
   const titles = usePanelTitles(workspaceId)
   const menu = async (target: PanelRecord) => {
     const choice = await clientUi().showContextMenu([
       { id: 'insert', label: 'Insert reference' },
       { id: 'reveal', label: 'Reveal panel' },
-      { type: 'separator' },
-      { id: 'disconnect', label: 'Disconnect' },
+      // A panel reached through another is disconnected there.
+      ...(connections.direct.has(target.id) ? [{ type: 'separator' as const }, { id: 'disconnect', label: 'Disconnect' }] : []),
     ])
     if (choice === 'insert') connections.insert(target)
     else if (choice === 'reveal') void revealPanel(workspaceId, target.id)
@@ -141,7 +132,7 @@ function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; co
   return (
     <div data-panel-references className="flex min-w-0 shrink items-center gap-0.5 overflow-hidden">
       {connections.connected.map((target) => (
-        <Tooltip key={target.id} label={`Insert a reference to ${target.title} at the prompt. Right-click to reveal or disconnect.`}>
+        <Tooltip key={target.id} label={`Insert a reference to ${target.title} at the prompt. Right-click for more.`}>
         <button type="button" aria-label={`Insert reference to ${target.title}`}
           className={`${CONTROL} max-w-[160px] shrink text-secondary hover:text-primary`}
           onClick={() => connections.insert(target)}

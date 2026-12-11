@@ -4,15 +4,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PanelRecord } from '@workspace/document/contract'
-import { connectedPanelIds, panelReference, relationContextMode, type RelationContextMode } from '@workspace/relations/contract'
+import { panelReference, relationContextMode, relationGraph, relationGraphPanels, relationTargetIds, type RelationContextMode } from '@workspace/relations/contract'
 import { disconnectPanels, setRelationContextMode } from './actions'
 import { relationRoleOf, useRelationMap, useRelationPanels, useRelationsEnabled } from './host'
 import { relationUiPort, type RelationContextTransport } from './port'
 
 export interface PanelConnectionsState {
-  /** Connected panels, in relation order; empty when relations are off or
-   *  the panel cannot take a prompt. */
+  /** The panels of the panel's relation graph (what its context names), in
+   *  walk order; empty when relations are off or the panel cannot take a
+   *  prompt. */
   connected: PanelRecord[]
+  /** The ids of `connected` the panel's own relations point to. */
+  direct: ReadonlySet<string>
   mode: RelationContextMode
   /** How the panel's agent takes context; null when no agent runs. */
   transport: RelationContextTransport | null
@@ -22,7 +25,7 @@ export interface PanelConnectionsState {
   justSent: boolean
   /** Pastes a connected panel's reference into the panel. */
   insert(target: PanelRecord): void
-  /** Removes every relation between the panel and a connected one. */
+  /** Removes the relation between the panel and a directly connected one. */
   disconnect(target: PanelRecord): void
   setMode(mode: RelationContextMode): void
   /** Opens what the runtime would send, as an unsaved text panel. */
@@ -36,10 +39,10 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   // A host may keep a stale record prop while the panel stays mounted.
   const current = records[panel.id] ?? panel
   const transport = relationUiPort().useContextTransport(workspaceId, current)
-  const execution = !!relationRoleOf(current.type)?.execution
-  const connected = useMemo(() => (enabled && execution
-    ? connectedPanelIds(panel.id, Object.values(relationMap)).flatMap((id) => records[id] ? [records[id]] : [])
-    : []), [enabled, execution, panel.id, records, relationMap])
+  const connected = useMemo(() => (enabled
+    ? relationGraphPanels(relationGraph(panel.id, Object.values(relationMap), (id) => (id === panel.id ? current : records[id]), relationRoleOf))
+    : []), [current, enabled, panel.id, records, relationMap])
+  const direct = useMemo(() => new Set(relationTargetIds(panel.id, Object.values(relationMap))), [panel.id, relationMap])
   const mode = relationContextMode(current.fields)
   const justSent = useJustSent(transport?.sentAt)
   const insert = useCallback((target: PanelRecord) => {
@@ -54,6 +57,7 @@ export function usePanelConnections(workspaceId: string, panel: PanelRecord): Pa
   }, [workspaceId, panel.id])
   return {
     connected,
+    direct,
     mode,
     transport,
     armed: mode !== 'off' && transport?.pending === true && !transport.blocked,

@@ -1,8 +1,10 @@
 # Connected text editors
 
-An editor directly connected to a terminal panel shares a normal working file with the agent. Agents read and write it with
-their usual filesystem tools; the `cate` CLI does not provide editor content
-commands.
+An editor in a terminal panel's relation graph (architecture 9.7: connected
+from the terminal, directly or through other panels, short of another
+terminal) shares a normal working file with the agent. An editor that only
+connects to a terminal does not. Agents read and write it with their usual
+filesystem tools; the `cate` CLI does not provide editor content commands.
 
 Everything below runs in the workspace's runtime (architecture 9.7):
 `createConnectedEditors` in `src/workspace/relations/runtime/` decides which
@@ -17,8 +19,8 @@ of the workspace at once.
 - A connected editor autosaves edits after 300 ms.
   Disconnecting the editor stops autosave. The terminal's context delivery
   setting controls prompt context, independently of editor synchronization.
-- Submitting a prompt from a terminal panel flushes the connected
-  editors first. A conflict or failed save blocks submission (the flush fails
+- Submitting a prompt from a terminal panel flushes the editors of its
+  graph first. A conflict or failed save blocks submission (the flush fails
   with `conflict`) until the editor is resolved and the user retries.
 - External file writes reload a clean buffer. Changes made while the buffer
   has unsaved edits mark it as conflicting; neither version is discarded, and

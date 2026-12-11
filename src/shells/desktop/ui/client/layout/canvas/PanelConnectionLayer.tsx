@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { dockStacks, type DockNode, type PanelId, type PanelRelation } from '@workspace/document/contract'
 import { panelConnectionCurve, panelConnectionCurvePath, panelConnectionMidpoint } from '@workspace/canvas/contract'
+import { relationHighlight } from '@workspace/relations/contract'
 import {
   PanelRelationSelector,
   RelationCanvasProvider,
+  relationRoleOf,
   useRelationUi,
   useRelationsEnabled,
 } from '../../../workspace/relations'
@@ -37,13 +39,14 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
   const selection = useCanvasView((state) => state.selection)
   const activeTabs = useClientState(workspaceId, (state) => state.activeTabs)
   const relationMap = useDocument(workspaceId, (doc) => doc.relations)
+  const panels = useDocument(workspaceId, (doc) => doc.panels)
   const relations = useMemo(() => Object.values(relationMap), [relationMap])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const waypointPreview = useRelationUi((state) => state.waypointPreview)
   const panelRelationsEnabled = useRelationsEnabled(workspaceId)
   const ghosted = useCanvasDrag(selectGhosted)
 
-  const connections = useMemo(() => {
+  const { connections, panelToNode } = useMemo(() => {
     const enabledRelations = panelRelationsEnabled ? relations : EMPTY_RELATIONS
     const panelToNode = new Map<string, ViewNode>()
     for (const node of Object.values(nodes)) {
@@ -72,13 +75,28 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
         relation: preview ? { ...relation, waypoint: preview } : relation,
       })
     }
-    return [...byNodePair.values()]
+    return { connections: [...byNodePair.values()], panelToNode }
   }, [activeTabs, ghosted, nodes, panelRelationsEnabled, relations, waypointPreview])
 
+  // A selected node lights up the relation graph of each panel it shows
+  // (relationHighlight, the walk every consumer uses); a hovered curve
+  // lights up just itself.
+  const highlight = useMemo(() => {
+    if (!panelRelationsEnabled) return null
+    const selected = selection.flatMap((nodeId) => {
+      const node = nodes[nodeId]
+      return node ? visiblePanelIds(node.dock, activeTabs) : []
+    })
+    return relationHighlight(selected, relations, (id) => panels[id], relationRoleOf)
+  }, [activeTabs, nodes, panelRelationsEnabled, panels, relations, selection])
   const isEmphasized = (connection: RenderedConnection) =>
-    hoveredId === connection.relation.id || selection.includes(connection.source.id) || selection.includes(connection.target.id)
-  // The ends of an emphasised connection are outlined by the nodes themselves.
-  const connectedIds = [...new Set(connections.filter(isEmphasized).flatMap((c) => [c.source.id, c.target.id]))].sort()
+    hoveredId === connection.relation.id || !!highlight?.relationIds.has(connection.relation.id)
+  // The lit panels and the hovered curve's ends are outlined by their nodes.
+  const hovered = connections.find((connection) => connection.relation.id === hoveredId)
+  const connectedIds = [...new Set([
+    ...[...highlight?.panelIds ?? []].flatMap((id) => panelToNode.get(id)?.id ?? []),
+    ...(hovered ? [hovered.source.id, hovered.target.id] : []),
+  ])].sort()
   const connectedKey = connectedIds.join('\n')
   useEffect(() => {
     const store = canvasStore.getState()
@@ -151,6 +169,12 @@ export function PanelConnectionLayer({ workspaceId }: { workspaceId: string }) {
                 strokeWidth={emphasized ? 1.75 : 1.25}
                 className="cate-panel-connection"
                 style={{ transition: 'stroke-width 150ms ease, stroke 150ms ease', pointerEvents: 'none' }}
+              />
+              <polygon
+                data-panel-connection-arrow={connection.relation.id}
+                points={fullCurve.arrow.map((point) => `${point.x},${point.y}`).join(' ')}
+                fill={color}
+                style={{ transition: 'fill 150ms ease', pointerEvents: 'none' }}
               />
             </g>
           )

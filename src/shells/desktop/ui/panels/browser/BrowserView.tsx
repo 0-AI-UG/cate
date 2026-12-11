@@ -15,7 +15,7 @@ import {
   RotateCw as ArrowClockwise,
   Star,
 } from 'lucide-react'
-import { Button, isMacKeyboard, PanelCenteredState, POPOVER_SURFACE, Spinner, Tooltip } from '../../kernel/interaction'
+import { Button, isMacKeyboard, PanelCenteredState, panelMayTakeFocus, POPOVER_SURFACE, Spinner, Tooltip } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { useRuntime } from '../../kernel/rpc'
 import { clientIdentity } from '@client/connections'
@@ -321,7 +321,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
   useEffect(() => {
     if (!focused || !isStartPage(currentUrl)) return
     const frame = requestAnimationFrame(() => {
-      if (!document.body.classList.contains('canvas-dragging')) urlInputRef.current?.focus()
+      if (panelMayTakeFocus() && !document.body.classList.contains('canvas-dragging')) urlInputRef.current?.focus()
     })
     return () => cancelAnimationFrame(frame)
   }, [currentUrl, focused])
@@ -332,7 +332,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
     if (!webview) return
     const frame = requestAnimationFrame(() => {
       // On start pages, user focus belongs to the address bar.
-      if (isStartPage(activeTab.url)) return
+      if (isStartPage(activeTab.url) || !panelMayTakeFocus()) return
       // Focusing a webview blurs the host window and cancels a pending canvas drag.
       if (document.body.classList.contains('canvas-dragging')) return
       webview.focus()

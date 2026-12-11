@@ -1,6 +1,7 @@
 // The agent's status line inside the composer, based on the desktop's terminal
 // status line (`AgentStatusLine.tsx`): the panels connected to the agent's
-// panel (a menu lists them; each opens or disconnects) and how their context
+// panel and those they lead to (a menu lists them; each opens, and one the
+// panel connects to directly disconnects) and how their context
 // goes with its prompts and why its status does not reach Cate (a tap
 // explains). Everything comes from the core. The
 // desktop's "insert reference" pastes into the terminal view under the line;
@@ -26,9 +27,11 @@ struct AgentStatusLine: View {
                             Button("Open Panel", systemImage: "arrow.up.right") {
                                 navigate(PanelRoute(workspaceId: workspaceId, panelId: other.id))
                             }
-                            Divider()
-                            Button("Disconnect", systemImage: "link.badge.minus", role: .destructive) {
-                                disconnect(other)
+                            if panel.connectsTo.contains(other.id) {
+                                Divider()
+                                Button("Disconnect", systemImage: "link.badge.minus", role: .destructive) {
+                                    disconnect(other)
+                                }
                             }
                         } label: {
                             Label(other.title, systemImage: PanelIcon.symbol(other.icon))
@@ -72,7 +75,7 @@ struct AgentStatusLine: View {
         }
     }
 
-    /// The connected panels, in relation order.
+    /// The panels of the relation graph, in walk order.
     private var connectedPanels: [Panel] {
         let panels = core.workspace(workspaceId)?.panels ?? []
         return panel.connected.compactMap { id in panels.first { $0.id == id } }

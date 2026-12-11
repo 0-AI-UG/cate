@@ -53,7 +53,7 @@ async function startConnectedAgent(expectHooks: boolean, name = 'claude'): Promi
   await page.evaluate(({ from, to }) => window.__cateE2E!.propose({
     kind: 'addRelation',
     relation: { id: crypto.randomUUID(), fromPanelId: from, toPanelId: to },
-  }), { from: browser, to: terminal })
+  }), { from: terminal, to: browser })
   await expectTerminalText(page, terminal, /\S/)
   const fixture = path.resolve(__dirname, 'fixtures/fake-claude.cjs')
   const command = `${shellQuote(binary)} ${shellQuote(fixture)} ${shellQuote(out)}\r`
@@ -78,7 +78,9 @@ test('an agent without Cate hooks gets a Cate integration off warning and no con
 test('an agent that cannot take context gets a context warning', async () => {
   const terminal = await startConnectedAgent(false, 'grok')
   await expect(context()).toHaveAccessibleName('Connected context: Not sent', { timeout: 20_000 })
-  await expect(context()).toHaveAttribute('title', /Not supported/)
+  await focusStatusLine()
+  await context().hover()
+  await expect(page.getByRole('tooltip')).toContainText('Not sent:')
   await typePrompt(terminal, 'hello')
   expect(turns()).toEqual([{ prompt: 'hello', context: null }])
 })
@@ -108,7 +110,6 @@ test('Preview sent context opens an editor at the chosen canvas spot', async () 
   await expect(context()).toHaveAccessibleName('Connected context: Next message', { timeout: 20_000 })
   await focusStatusLine()
   await context().click()
-  await page.getByRole('button', { name: 'Preview context' }).click()
   await page.getByRole('button', { name: 'Create new editor at position 1', exact: true }).click()
   const title = 'Connected panel context.md'
   const previewId = () => page.evaluate((name) => window.__cateE2E!.panels().find((panel) => panel.title === name)?.id, title)

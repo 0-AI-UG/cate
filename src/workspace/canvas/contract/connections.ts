@@ -173,11 +173,13 @@ function quinticDerivative(controls: readonly Point[], t: number): Point {
 
 /** A connection's curve as data, the same on every client: from `start`
  *  through cubic segments (the quintic drawn as four), with its interior
- *  midpoint, where its relation's chip sits. */
+ *  midpoint, where its relation's chip sits, and the arrowhead at its end
+ *  (tip, then the two back corners) that shows its direction. */
 export interface PanelConnectionCurve {
   start: Point
   segments: Array<{ c1: Point; c2: Point; end: Point }>
   midpoint: Point
+  arrow: [Point, Point, Point]
 }
 
 function quinticSegments(controls: readonly Point[]): PanelConnectionCurve['segments'] {
@@ -252,6 +254,18 @@ function resolvePanelConnection(
   return { start, end, sourceSide: sourceResolvedSide, targetSide: targetResolvedSide }
 }
 
+const ARROW_LENGTH = 8
+const ARROW_HALF_WIDTH = 4
+
+/** An arrowhead whose tip is `end`, pointing into the side the curve enters
+ *  by (the curve leaves `end` along that side's normal). */
+function arrowhead(end: Point, side: PanelConnectionSide): [Point, Point, Point] {
+  const normal = SIDE_NORMAL[side]
+  const back = { x: end.x + normal.x * ARROW_LENGTH, y: end.y + normal.y * ARROW_LENGTH }
+  const across = { x: -normal.y * ARROW_HALF_WIDTH, y: normal.x * ARROW_HALF_WIDTH }
+  return [end, { x: back.x + across.x, y: back.y + across.y }, { x: back.x - across.x, y: back.y - across.y }]
+}
+
 /** A stable canvas-space quintic curve between the nearest rectangle edges
  *  (or the given sides), through `waypoint` at its midpoint. */
 export function panelConnectionCurve(
@@ -270,7 +284,12 @@ export function panelConnectionCurve(
     connection.targetSide,
     waypoint,
   )
-  return { start: controls[0], segments: quinticSegments(controls), midpoint: quinticPoint(controls, 0.5) }
+  return {
+    start: controls[0],
+    segments: quinticSegments(controls),
+    midpoint: quinticPoint(controls, 0.5),
+    arrow: arrowhead(connection.end, connection.targetSide),
+  }
 }
 
 /** `panelConnectionCurve` as an SVG path. */

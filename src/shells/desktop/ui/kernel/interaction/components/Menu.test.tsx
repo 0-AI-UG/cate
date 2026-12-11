@@ -5,7 +5,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { declareActions, installShortcutRegistry, createMemoryShortcutRegistry, shortcutRegistry } from '@kernel/interaction'
 import { displayString, storedShortcut } from '@kernel/interaction/contract'
 import { isMacKeyboard } from '../platform'
-import { MenuButton, MenuList, type MenuEntry } from './Menu'
+import { MenuList, type MenuEntry } from './Menu'
+import { MenuButton } from './MenuButton'
+import { ContextMenuHost } from './ContextMenu'
 import { DropdownSelect } from './DropdownSelect'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -132,30 +134,81 @@ describe('MenuList keys', () => {
   })
 })
 
-describe('MenuButton', () => {
-  it('opens focused, picks by digit, and gives focus back to its button', () => {
+describe('a menu\'s focus', () => {
+  it('is taken when the menu opens and given back where it was when it closes', () => {
+    const before = document.createElement('textarea')
+    document.body.append(before)
+    before.focus()
     const pick = vi.fn()
-    act(() => root.render(<MenuButton label="More" className="" entries={ENTRIES} onPick={pick}>More</MenuButton>))
-    const button = host.querySelector('button')!
-    act(() => button.click())
+    act(() => root.render(<MenuList label="Durations" entries={ENTRIES} onPick={pick} />))
+    const list = host.querySelector<HTMLElement>('[role="menu"]')!
+    expect(document.activeElement).toBe(list)
+    press('1')
+    expect(pick).toHaveBeenCalledWith('a')
+    act(() => root.render(<></>))
+    expect(document.activeElement).toBe(before)
+    before.remove()
+  })
+})
+
+describe('MenuButton', () => {
+  const render = (props: Partial<Parameters<typeof MenuButton>[0]> = {}) => {
+    act(() => root.render(<>
+      <MenuButton label="More" className="" entries={ENTRIES} onPick={vi.fn()} {...props}>More</MenuButton>
+      <ContextMenuHost />
+    </>))
+    return host.querySelector('button')!
+  }
+  const menu = () => document.querySelector('[data-context-menu] [role="menu"]')
+  const click = async (button: HTMLButtonElement) => { button.focus(); await act(async () => { button.click() }) }
+
+  it('opens the window\'s menu focused, picks by digit, and gives focus back to its button', async () => {
+    const pick = vi.fn()
+    const button = render({ onPick: pick })
+    await click(button)
     expect(document.activeElement?.getAttribute('aria-label')).toBe('More')
     expect(document.activeElement?.getAttribute('role')).toBe('menu')
-    press('3')
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => { press('3') })
     expect(pick).toHaveBeenCalledWith('d')
-    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(menu()).toBeNull()
     expect(document.activeElement).toBe(button)
+    expect(button.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('closes on Escape and on Tab', () => {
-    act(() => root.render(<MenuButton label="More" className="" entries={ENTRIES} onPick={vi.fn()}>More</MenuButton>))
-    const button = host.querySelector('button')!
-    act(() => button.click())
-    press('Escape')
-    expect(document.querySelector('[role="menu"]')).toBeNull()
+  it('closes on Escape, on Tab, and on a second click', async () => {
+    const button = render()
+    await click(button)
+    await act(async () => { press('Escape') })
+    expect(menu()).toBeNull()
     expect(document.activeElement).toBe(button)
-    act(() => button.click())
-    press('Tab')
-    expect(document.querySelector('[role="menu"]')).toBeNull()
+    await click(button)
+    await act(async () => { press('Tab') })
+    expect(menu()).toBeNull()
+    await click(button)
+    await click(button)
+    expect(menu()).toBeNull()
+  })
+
+  it('runs its click instead and opens the menu on a right click', async () => {
+    const onClick = vi.fn()
+    const pick = vi.fn()
+    const button = render({ onClick, onPick: pick })
+    await click(button)
+    expect(onClick).toHaveBeenCalledOnce()
+    expect(menu()).toBeNull()
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    await act(async () => { button.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(true)
+    expect(menu()).not.toBeNull()
+    await act(async () => { press('1') })
+    expect(pick).toHaveBeenCalledWith('a')
+  })
+
+  it('has no menu on a right click without its own click', async () => {
+    const button = render()
+    await act(async () => { button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+    expect(menu()).toBeNull()
   })
 })
 

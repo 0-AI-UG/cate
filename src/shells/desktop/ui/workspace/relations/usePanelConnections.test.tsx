@@ -51,6 +51,7 @@ describe('usePanelConnections', () => {
       windows: { [MAIN_WINDOW]: { id: MAIN_WINDOW, kind: 'main', dock: { kind: 'stack', id: 'main', panels: ['source', 'docs', 'review'] } } },
       relations: {
         relation: { id: 'relation', fromPanelId: 'source', toPanelId: 'docs' },
+        onward: { id: 'onward', fromPanelId: 'docs', toPanelId: 'review' },
         incoming: { id: 'incoming', fromPanelId: 'review', toPanelId: 'source' },
       },
     })
@@ -65,11 +66,12 @@ describe('usePanelConnections', () => {
     settings.uninstall()
   })
 
-  it('lists every connected panel and pastes its reference even without a running agent', async () => {
+  it('lists the graph from the panel and pastes a reference even without a running agent', async () => {
     supported = false
     await render()
     expect(state.transport).toBeNull()
     expect(state.connected.map((panel) => panel.title)).toEqual(['Docs', 'Review'])
+    expect([...state.direct]).toEqual(['docs'])
     state.insert(state.connected[1])
     expect(pasteReference).toHaveBeenCalledExactlyOnceWith('ws', 'source', '"Review" (review, panel review) ')
   })

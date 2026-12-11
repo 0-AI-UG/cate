@@ -1,9 +1,10 @@
-// The menu any code opens with a list of items: drawn in the app with
-// `MenuList` (Menu.tsx), the rows and keys of every other menu, at the
-// pointer (a right click) or under the control it belongs to (`anchor`: a
-// "⋯" or another button). `showContextMenu(items)` resolves with the picked
-// id, or null when dismissed. `ContextMenuHost` is mounted once per window
-// and draws whichever menu is open.
+// The window's one menu: drawn with `MenuList` (Menu.tsx), the rows and keys
+// of every menu, at the pointer (a right click) or under the control it
+// belongs to (`anchor`: a "⋯", a `MenuButton`). `showContextMenu(items)` opens
+// the contract's items (any code, through `ClientUi`); `showMenu(entries)`
+// opens desktop rows, custom rows included (`MenuButton`). Both resolve with
+// the picked id, or null when dismissed. `ContextMenuHost` is mounted once
+// per window and draws whichever menu is open.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ContextMenuItem, ContextMenuOptions, MenuAnchor } from '@kernel/interaction/contract'
@@ -12,7 +13,7 @@ import { POPOVER_SURFACE } from './Popover'
 import { popoverLayer, useEscapeLayer } from './dialogLayers'
 import { ownLayer } from './layerOwnership'
 
-interface Open { seq: number; items: ContextMenuItem[]; x: number; y: number; anchor?: MenuAnchor; origin: Element | null; onHighlight?(id: string | null): void; resolve(id: string | null): void }
+interface Open { seq: number; entries: readonly MenuEntry[]; label?: string; width?: number; align?: 'start' | 'end'; x: number; y: number; anchor?: MenuAnchor; origin: Element | null; onHighlight?(id: string | null): void; resolve(id: string | null): void }
 
 let current: Open | null = null
 let seq = 0
@@ -34,10 +35,23 @@ function originOf(x: number, y: number, anchor: MenuAnchor | undefined): Element
     : document.elementFromPoint(x, y)
 }
 
-/** Opens a menu at the pointer, or under `options.anchor`. Opening another
+/** How a desktop menu is drawn: its name, its width when its rows need one,
+ *  and which edge of its anchor it lines up with (default the start). */
+export interface MenuOptions extends ContextMenuOptions {
+  label?: string
+  width?: number
+  align?: 'start' | 'end'
+}
+
+/** Opens the contract's items as the window's menu (`showMenu`). */
+export function showContextMenu(items: ContextMenuItem[], options: ContextMenuOptions = {}): Promise<string | null> {
+  return showMenu(menuEntries(items), options)
+}
+
+/** Opens rows at the pointer, or under `options.anchor`. Opening another
  *  dismisses this one; opening one at the open menu's anchor only closes it
  *  (its button toggles). Focus goes back where it was when the menu closes. */
-export function showContextMenu(items: ContextMenuItem[], options: ContextMenuOptions = {}): Promise<string | null> {
+export function showMenu(entries: readonly MenuEntry[], options: MenuOptions = {}): Promise<string | null> {
   const toggled = !!current && sameAnchor(current.anchor, options.anchor)
   current?.resolve(null)
   if (toggled) return Promise.resolve(null)
@@ -45,7 +59,10 @@ export function showContextMenu(items: ContextMenuItem[], options: ContextMenuOp
   return new Promise((resolve) => {
     const entry: Open = {
       seq: ++seq,
-      items,
+      entries,
+      label: options.label,
+      width: options.width,
+      align: options.align,
       x: pointer.x,
       y: pointer.y,
       anchor: options.anchor,
@@ -83,9 +100,10 @@ function menuEntries(items: readonly ContextMenuItem[]): MenuEntry[] {
       })
 }
 
-/** Where a menu of `size` goes: under its anchor's left edge (above when it
- *  does not fit below), else at the pointer; always inside the window. */
-export function menuPosition(open: Pick<Open, 'x' | 'y' | 'anchor'>, size: { width: number; height: number }): { left: number; top: number } {
+/** Where a menu of `size` goes: under its anchor, lined up with its left
+ *  edge (or right, `align: 'end'`), above when it does not fit below; else at
+ *  the pointer; always inside the window. */
+export function menuPosition(open: Pick<Open, 'x' | 'y' | 'anchor' | 'align'>, size: { width: number; height: number }): { left: number; top: number } {
   const margin = 8
   const gap = 4
   const fitLeft = (left: number) => Math.max(margin, Math.min(left, innerWidth - size.width - margin))
@@ -94,7 +112,7 @@ export function menuPosition(open: Pick<Open, 'x' | 'y' | 'anchor'>, size: { wid
   if (!anchor) return { left: fitLeft(open.x), top: fitTop(open.y) }
   const below = anchor.bottom + gap
   const above = anchor.top - gap - size.height
-  return { left: fitLeft(anchor.left), top: fitTop(below + size.height <= innerHeight - margin || above < margin ? below : above) }
+  return { left: fitLeft(open.align === 'end' ? anchor.right - size.width : anchor.left), top: fitTop(below + size.height <= innerHeight - margin || above < margin ? below : above) }
 }
 
 /** The open menu, kept inside the window. */
@@ -103,19 +121,21 @@ function PointMenu({ open }: { open: Open }): JSX.Element {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   useLayoutEffect(() => {
     const box = ref.current?.getBoundingClientRect()
-    if (box) setPos(menuPosition(open, box))
+    if (box) setPos(menuPosition(open, { width: open.width ?? box.width, height: box.height }))
   }, [open])
   useLayoutEffect(() => (ref.current && open.origin ? ownLayer(ref.current, open.origin) : undefined), [open])
   return (
     <div
       ref={ref}
       data-context-menu
-      className={`fixed min-w-[200px] max-w-[320px] p-1 ${POPOVER_SURFACE}`}
-      style={{ left: pos?.left ?? open.x, top: pos?.top ?? open.y, zIndex: popoverLayer(), ...unplaced(pos) }}
+      className={`fixed p-1 ${open.width ? '' : 'min-w-[200px] max-w-[320px]'} ${POPOVER_SURFACE}`}
+      style={{ left: pos?.left ?? open.x, top: pos?.top ?? open.y, width: open.width, zIndex: popoverLayer(), ...unplaced(pos) }}
       onMouseDown={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
+      // Tab leaves the menu, as it leaves any popup.
+      onKeyDown={(event) => { if (event.key === 'Tab') open.resolve(null) }}
     >
-      <MenuList entries={menuEntries(open.items)} onPick={(id) => { if (!id.startsWith(NO_ID)) open.resolve(id) }} onHighlight={open.onHighlight} />
+      <MenuList entries={open.entries} label={open.label} onPick={(id) => { if (!id.startsWith(NO_ID)) open.resolve(id) }} onHighlight={open.onHighlight} />
     </div>
   )
 }
@@ -125,7 +145,8 @@ export function ContextMenuHost(): JSX.Element | null {
   useEffect(() => {
     const update = () => force((n) => n + 1)
     listeners.add(update)
-    return () => { listeners.delete(update) }
+    // A menu nobody draws any more is dismissed.
+    return () => { listeners.delete(update); current?.resolve(null) }
   }, [])
   useEffect(() => {
     // Where the menu opens: the last place the pointer pressed.

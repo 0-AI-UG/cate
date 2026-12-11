@@ -165,10 +165,15 @@ export interface MobilePanel {
   /** `contextMode` as every client names it (`CONTEXT_MODE_LABELS`): Auto,
    *  Next, Always, Off. */
   contextModeLabel: string
-  /** An execution panel's connected panels (ids of this workspace's
-   *  `panels`), in relation order; empty when relations are off or it takes
-   *  no prompts. The agent status line shows them and their count. */
+  /** The panels of an execution panel's relation graph (ids of this
+   *  workspace's `panels`): what its relations lead to, up to and including
+   *  the next execution panels, as its prompt context names them, in walk
+   *  order; empty when relations are off or it takes no prompts. The agent
+   *  status line shows them and their count. */
   connected: string[]
+  /** The ids of `connected` its own relations point to: the ones it can
+   *  disconnect. */
+  connectsTo: string[]
   /** What it shows, in a few words (its type's `describe`): a terminal's
    *  directory, an editor's file, a browser's URL; null when its type says
    *  nothing. */
@@ -217,7 +222,8 @@ export interface MobileRelation {
 
 /** A relation's curve (`panelConnectionCurve`, exactly as the desktop draws
  *  it), in canvas units: from `start` through cubic segments, its chip at
- *  `midpoint`. While a node is dragged the app bends the curve along with it
+ *  `midpoint`, and `arrow` (tip, then the back corners) at its end, the
+ *  `toPanelId` side, showing its direction. While a node is dragged the app bends the curve along with it
  *  until the document has the node's new place. */
 export interface MobileRelationCurve {
   canvasId: string
@@ -226,6 +232,7 @@ export interface MobileRelationCurve {
   start: Point
   segments: Array<{ c1: Point; c2: Point; end: Point }>
   midpoint: Point
+  arrow: [Point, Point, Point]
 }
 
 export interface MobileCanvasNode {

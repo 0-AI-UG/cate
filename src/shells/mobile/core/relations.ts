@@ -7,7 +7,7 @@ import { documentStoreFor } from '@client/document'
 import { panelDefinition } from '@panels/definitions'
 import { panelConnectionCurve } from '@workspace/canvas/contract'
 import { dockPanels, type CanvasNode, type PanelRecord, type PanelRelation, type WorkspaceDocument } from '@workspace/document/contract'
-import { CONTEXT_MODE_LABELS, connectedPanelIds, relationContextMode, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
+import { CONTEXT_MODE_LABELS, relationContextMode, relationGraph, relationGraphPanels, relationTargetIds, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
 import { addRelation, disconnectPanels, removeRelation, setRelationContextMode } from '@workspace/relations/client'
 import type { MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
 import type { MobileWorkspaceSettings } from './workspaceSettings'
@@ -32,16 +32,18 @@ const roleOf = (type: string): RelationRole | undefined => panelDefinition(type)
 
 /** What the app shows of a panel's part in relations; `enabled`: the
  *  workspace's relations are on. */
-export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, enabled: boolean): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected'> {
+export function relationFieldsOf(doc: WorkspaceDocument, record: PanelRecord, enabled: boolean): Pick<MobilePanel, 'relatable' | 'execution' | 'contextMode' | 'contextModeLabel' | 'connected' | 'connectsTo'> {
   const role = roleOf(record.type)
   const execution = role?.execution === true
   const contextMode = relationContextMode(record.fields)
+  const relations = Object.values(doc.relations)
   return {
     relatable: role !== undefined,
     execution,
     contextMode,
     contextModeLabel: CONTEXT_MODE_LABELS[contextMode],
-    connected: enabled && execution ? connectedPanelIds(record.id, Object.values(doc.relations)).filter((id) => doc.panels[id]) : [],
+    connected: enabled ? relationGraphPanels(relationGraph(record.id, relations, (id) => doc.panels[id], roleOf)).map((panel) => panel.id) : [],
+    connectsTo: enabled && execution ? relationTargetIds(record.id, relations).filter((id) => doc.panels[id]) : [],
   }
 }
 

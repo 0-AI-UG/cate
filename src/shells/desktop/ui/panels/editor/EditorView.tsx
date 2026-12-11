@@ -6,7 +6,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSPrope
 import { ChevronRight, Copy, Folders, Github, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
 import { runtimeFor } from '@kernel/rpc/client'
 import { isRpcError } from '@kernel/rpc/contract'
-import { LoadingState, PanelCenteredState, Tooltip, getActiveTheme, isMacKeyboard, subscribeTheme } from '../../kernel/interaction'
+import { LoadingState, PanelCenteredState, Tooltip, getActiveTheme, isMacKeyboard, panelMayTakeFocus, subscribeTheme } from '../../kernel/interaction'
 import { clientUi, errorMessage, shortcutRegistry } from '@kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import { useClientState, usePanelView } from '../../client/document'
@@ -112,7 +112,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   }, [hasRevealIntent, workspaceId, panelId, applyReveal, previewable, pickMode])
 
   useEffect(() => {
-    if (focused && mode === 'code') editorRef.current?.focus()
+    if (focused && mode === 'code' && panelMayTakeFocus()) editorRef.current?.focus()
   }, [focused, mode])
 
   // ---- actions -------------------------------------------------------------
