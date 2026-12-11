@@ -1194,7 +1194,8 @@ struct MapLayout {
                     end: place(segment.end, (i + 1) / count)
                 )
             },
-            middle: place(curve.midpoint, 0.5)
+            middle: place(curve.midpoint, 0.5),
+            arrow: curve.arrow.map { place($0, 1) }
         )
     }
 
@@ -1216,6 +1217,8 @@ struct MapCurve {
     let segments: [Segment]
     /// Where the handle sits.
     let middle: CGPoint
+    /// The arrowhead at the end: tip, then the back corners.
+    let arrow: [CGPoint]
 
     struct Segment {
         let c1: CGPoint
@@ -1223,7 +1226,14 @@ struct MapCurve {
         let end: CGPoint
     }
 
-    var points: [CGPoint] { [start] + segments.flatMap { [$0.c1, $0.c2, $0.end] } }
+    var points: [CGPoint] { [start] + segments.flatMap { [$0.c1, $0.c2, $0.end] } + arrow }
+
+    var arrowPath: Path {
+        var path = Path()
+        path.addLines(arrow)
+        path.closeSubpath()
+        return path
+    }
 
     var path: Path {
         var path = Path()
@@ -1246,6 +1256,7 @@ private struct RelationLine: View {
             let unit = max(layout.scale, 0.5)
             MapStroke(points: line.points) { context in
                 context.stroke(line.path, with: .color(palette.textMuted), style: StrokeStyle(lineWidth: 1.5, lineCap: .butt, dash: TileMetrics.dash.map { $0 * unit }))
+                context.fill(line.arrowPath, with: .color(palette.textMuted))
             }
         }
     }

@@ -4,6 +4,7 @@ import { installMockClientUi } from '../../../../../test/clientUi'
 import { FileViewsContext, type FileViewsHost } from '../files'
 import { GitComparisonView } from './GitComparisonView'
 import { fakeHost, fakeVcs, installFakeRuntime, mount, type Mounted } from './testing'
+import { ContextMenuHost } from '../../kernel/interaction'
 
 const file = { path: 'a.ts', status: 'modified', additions: 1000, deletions: 0, binary: false, working: true, staged: false }
 const comparison = { spec: { kind: 'uncommitted' }, files: [file], additions: 1000, deletions: 0, resolvedBase: null, resolvedTarget: null, currentBranch: 'main' }
@@ -25,7 +26,7 @@ beforeEach(() => {
   m = mount()
 })
 afterEach(() => { m.unmount(); rt.uninstall(); vi.unstubAllGlobals() })
-const render = (focusedFile?: string) => m.render(<GitComparisonView workspaceId="ws" request={{ repoPath: '/repo', spec: { kind: 'uncommitted' }, focusedFile }} onBack={() => {}} />, fakeHost())
+const render = (focusedFile?: string) => m.render(<><GitComparisonView workspaceId="ws" request={{ repoPath: '/repo', spec: { kind: 'uncommitted' }, focusedFile }} onBack={() => {}} /><ContextMenuHost /></>, fakeHost())
 
 it('shows all summaries first and loads only expanded files without pagination', async () => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
@@ -70,7 +71,7 @@ it('dismisses the overlay, then opens the working file through the placement flo
   const order: string[] = []
   const openFileFrom = vi.fn(async () => { order.push('open'); return true }), dismiss = vi.fn(() => { order.push('dismiss') })
   const views: FileViewsHost = { openFiles: vi.fn(), openFileFrom, openMatch: vi.fn(), openTerminal: vi.fn() }
-  await m.render(<FileViewsContext.Provider value={views}><GitComparisonView workspaceId="ws" request={{ repoPath: '/repo', spec: { kind: 'uncommitted' } }} onBack={() => {}} onOpenFile={dismiss} /></FileViewsContext.Provider>, fakeHost())
+  await m.render(<><FileViewsContext.Provider value={views}><GitComparisonView workspaceId="ws" request={{ repoPath: '/repo', spec: { kind: 'uncommitted' } }} onBack={() => {}} onOpenFile={dismiss} /></FileViewsContext.Provider><ContextMenuHost /></>, fakeHost())
   await act(async () => button('Open a.ts').click())
   expect(openFileFrom).toHaveBeenCalledWith('ws', '/repo/a.ts')
   expect(order).toEqual(['dismiss', 'open'])

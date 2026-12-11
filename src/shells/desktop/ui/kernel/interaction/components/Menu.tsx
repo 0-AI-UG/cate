@@ -13,12 +13,11 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Check, ChevronRight } from 'lucide-react'
 import type { ActionId } from '@kernel/interaction/contract'
-import { useListNavigation } from '../listNavigation'
+import { useFocusWhileShown, useListNavigation } from '../listNavigation'
 import { isMacKeyboard } from '../platform'
 import { useActionKeyLabel } from '../shortcuts/hooks'
-import { FloatingLayer, POPOVER_SURFACE, PopoverSurface, useDismissableLayer, useViewportPopoverPosition } from './Popover'
-import { ACTION_KEYS_ATTRIBUTE, useEscapeLayer } from './dialogLayers'
-import { Tooltip } from './Tooltip'
+import { FloatingLayer, POPOVER_SURFACE } from './Popover'
+import { ACTION_KEYS_ATTRIBUTE } from './dialogLayers'
 
 export interface MenuRow {
   type?: 'item'
@@ -68,8 +67,9 @@ export interface MenuListProps {
   labelledBy?: string
   /** `listbox` for a value picker (rows are options). Default `menu`. */
   role?: 'menu' | 'listbox'
-  /** Take focus when shown (default). A menu that opens on hover leaves
-   *  focus where it is, and so shows no digits. */
+  /** Take focus when shown (default), and give it back where it was when
+   *  the menu closes. A submenu opened by hovering its row leaves focus with
+   *  its parent. */
   autoFocus?: boolean
   /** The row active when shown; default none. */
   initialId?: string
@@ -113,7 +113,7 @@ export function MenuList({ entries, onPick, label, labelledBy, role = 'menu', au
     typeInto,
   })
 
-  useEffect(() => { if (autoFocus) ref.current?.focus({ preventScroll: true }) }, [autoFocus])
+  useFocusWhileShown(ref, autoFocus)
   // Other rows (a search narrowed them): the first one is active.
   const rowIds = rows.map((row) => row.id).join('\n')
   const shownIds = useRef(rowIds)
@@ -232,54 +232,3 @@ function Submenu({ ownerId, rect, entries, label, focus, onPick, onBack }: {
   )
 }
 
-/** A button that opens a menu under it. `onPick` gets the chosen row's id;
- *  the caller applies it. */
-export function MenuButton({ entries, onPick, label, buttonLabel = label, className, openClassName = '', tooltip, action, disabled, width = 208, align = 'end', children }: {
-  entries: readonly MenuEntry[]
-  onPick: (id: string) => void
-  /** Names the menu. */
-  label: string
-  /** Names the button: default `label`; null when its content names it. */
-  buttonLabel?: string | null
-  className: string
-  /** Added to the button while the menu is open. */
-  openClassName?: string
-  /** Shown on hover while closed. */
-  tooltip?: string
-  /** The action that opens this menu: the tooltip shows its key. */
-  action?: ActionId
-  disabled?: boolean
-  width?: number
-  /** Which edge of the button the menu lines up with. */
-  align?: 'start' | 'end'
-  /** The button's content, or a function of whether the menu is open. */
-  children: ReactNode | ((open: boolean) => ReactNode)
-}): JSX.Element {
-  const [open, setOpen] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const popover = useRef<HTMLDivElement>(null)
-  const id = useId()
-  const { pos, portalTarget } = useViewportPopoverPosition(trigger, open, (rect, scale) => ({
-    left: Math.max(8, Math.min(align === 'end' ? rect.right - width * scale : rect.left, window.innerWidth - width * scale - 8)),
-    gap: 4,
-    height: entries.length * 28 + 8,
-  }), popover)
-  useDismissableLayer({ open, contentRef: popover, triggerRefs: [trigger], onDismiss: () => setOpen(false), closeOnEscape: false })
-  useEscapeLayer(() => { setOpen(false); trigger.current?.focus() }, open)
-  const choose = (itemId: string): void => { setOpen(false); trigger.current?.focus(); onPick(itemId) }
-  return <>
-    <Tooltip label={tooltip} action={action} suppressed={open || !(tooltip || action)}>
-      <button ref={trigger} id={`${id}-trigger`} type="button" aria-label={buttonLabel ?? undefined} disabled={disabled}
-        aria-haspopup="menu" aria-expanded={open} data-popup-open={open ? '' : undefined}
-        className={`${className} ${open ? openClassName : ''}`}
-        onClick={() => setOpen((value) => !value)}>
-        {typeof children === 'function' ? children(open) : children}
-      </button>
-    </Tooltip>
-    {open && <PopoverSurface popoverRef={popover} pos={pos} portalTarget={portalTarget} ownerId={`${id}-trigger`} width={width} className="p-1">
-      <div onKeyDown={(event) => { if (event.key === 'Tab') setOpen(false) }}>
-        <MenuList entries={entries} label={label} onPick={choose} />
-      </div>
-    </PopoverSurface>}
-  </>
-}

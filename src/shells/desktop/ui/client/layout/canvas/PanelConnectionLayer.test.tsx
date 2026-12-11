@@ -200,7 +200,22 @@ describe('PanelConnectionLayer', () => {
     const lines = [...container.querySelectorAll('[data-panel-connection="relation"]')]
     const arrows = [...container.querySelectorAll('[data-panel-connection-arrow]')]
     expect(lines.map((line) => line.getAttribute('stroke'))).toEqual(Array(4).fill('var(--focus-blue)'))
-    expect(arrows).toHaveLength(0)
+    expect(arrows.map((arrow) => arrow.getAttribute('fill'))).toEqual(Array(4).fill('var(--focus-blue)'))
+  })
+
+  it('points each connection at its target with an arrowhead on the target\'s edge', () => {
+    const doc = docWith(
+      [panel('a', 'terminal'), panel('b', 'browser')],
+      {
+        a: { id: 'a', rect: { origin: { x: 0, y: 0 }, size: { width: 180, height: 100 } }, dock: { kind: 'stack' as const, id: 'a-tabs', panels: ['a'] } },
+        b: { id: 'b', rect: { origin: { x: 400, y: 0 }, size: { width: 180, height: 100 } }, dock: { kind: 'stack' as const, id: 'b-tabs', panels: ['b'] } },
+      },
+      { r: { id: 'r', fromPanelId: 'a', toPanelId: 'b' } },
+    )
+    render(open(doc, false, ['a', 'b']))
+    const arrow = container.querySelector('[data-panel-connection-arrow="r"]')
+    // The tip sits on b's left edge; the back corners lie outside it.
+    expect(arrow?.getAttribute('points')).toBe('400,50 392,46 392,54')
   })
 
   it('reveals the midpoint X only while the pointer is near it, regardless of selection', () => {
@@ -222,10 +237,57 @@ describe('PanelConnectionLayer', () => {
     expect(view.getState().emphasis.connections).toBeUndefined()
     act(() => view.setState({ selection: ['source'] }))
     expect(container.querySelector('[data-panel-connection="relation"]')!.getAttribute('stroke')).toBe('var(--focus-blue)')
-    // Both ends; the selected one shows its stronger selection outline (emphasis.ts).
-    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['source', 'target'] })
+    // The panel it leads to; the selected one shows its own selection outline (emphasis.ts).
+    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['target'] })
     act(() => view.setState({ selection: [] }))
     expect(view.getState().emphasis.connections).toBeUndefined()
+  })
+
+  it('lights up a selected panel\'s relation graph up to the next terminal, and a hovered curve alone', () => {
+    // t1 -> b -> e -> t2 -> x, and an incoming e2 -> t1.
+    const ids = ['t1', 'b', 'e', 't2', 'x', 'e2']
+    const types = { t1: 'terminal', b: 'browser', e: 'editor', t2: 'terminal', x: 'editor', e2: 'editor' } as const
+    const doc = docWith(
+      ids.map((id) => panel(id, types[id as keyof typeof types])),
+      Object.fromEntries(ids.map((id, index) => [id, {
+        id,
+        rect: { origin: { x: index * 240, y: 0 }, size: { width: 180, height: 100 } },
+        dock: { kind: 'stack' as const, id: `${id}-tabs`, panels: [id] },
+      }])),
+      Object.fromEntries([['t1', 'b'], ['b', 'e'], ['e', 't2'], ['t2', 'x'], ['e2', 't1']].map(([from, to]) =>
+        [`${from}-${to}`, { id: `${from}-${to}`, fromPanelId: from, toPanelId: to }])),
+    )
+    const view = open(doc, false, ['t1'])
+    render(view)
+    const lit = () => [...container.querySelectorAll('[data-panel-connection="relation"]')]
+      .filter((line) => line.getAttribute('stroke') === 'var(--focus-blue)')
+      .map((line) => line.getAttribute('data-panel-relation-id'))
+      .sort()
+    expect(lit()).toEqual(['b-e', 'e-t2', 't1-b'])
+    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['b', 'e', 't2'] })
+
+    act(() => view.setState({ selection: [] }))
+    const hit = container.querySelector('[data-panel-connection-hit="t2-x"]')!
+    act(() => hit.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+    expect(lit()).toEqual(['t2-x'])
+    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['t2', 'x'] })
+  })
+
+  it('lights up what lies downstream of a selected panel that takes no prompts', () => {
+    const doc = docWith(
+      [panel('t1', 'terminal'), panel('b', 'browser'), panel('e', 'editor')],
+      Object.fromEntries(['t1', 'b', 'e'].map((id, index) => [id, {
+        id,
+        rect: { origin: { x: index * 240, y: 0 }, size: { width: 180, height: 100 } },
+        dock: { kind: 'stack' as const, id: `${id}-tabs`, panels: [id] },
+      }])),
+      { 't1-b': { id: 't1-b', fromPanelId: 't1', toPanelId: 'b' }, 'b-e': { id: 'b-e', fromPanelId: 'b', toPanelId: 'e' } },
+    )
+    const view = open(doc, false, ['b'])
+    render(view)
+    expect(container.querySelector('[data-panel-relation-id="b-e"]')!.getAttribute('stroke')).toBe('var(--focus-blue)')
+    expect(container.querySelector('[data-panel-relation-id="t1-b"]')!.getAttribute('stroke')).toBe('var(--text-muted)')
+    expect(view.getState().emphasis.connections).toEqual({ kind: 'connected', nodeIds: ['e'] })
   })
 
   it('drags the relationship chip as a zoom-aware point on the curve, sending one op', () => {

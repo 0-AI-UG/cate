@@ -22,6 +22,16 @@ export function layerOpen(): boolean {
   return layers.length > 0
 }
 
+/** Whether a panel's view may take DOM focus on its own (its panel was just
+ *  focused, or re-focused). Not while a dialog, menu or popover is open: the
+ *  press that focused the panel may have opened it, and the layer keeps
+ *  focus, as it keeps the keys. Every view that takes focus for its panel
+ *  asks this first; a focus the person asked for (a click, a command) does
+ *  not. */
+export function panelMayTakeFocus(): boolean {
+  return !layerOpen()
+}
+
 /** A modal dialog is open: the app behind it takes no keys. */
 export function modalLayerOpen(): boolean {
   return layers.some((layer) => layer.modal)

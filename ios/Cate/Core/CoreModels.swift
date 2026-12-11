@@ -349,9 +349,11 @@ struct Panel: Decodable, Equatable, Identifiable, Hashable {
     let contextMode: String
     /// `contextMode` as every client names it: Auto, Next, Always, Off.
     let contextModeLabel: String
-    /// An execution panel's connected panels (ids of its workspace's
-    /// `panels`), in relation order.
+    /// The panels of an execution panel's relation graph (ids of its
+    /// workspace's `panels`), as its prompt context names them.
     let connected: [String]
+    /// The ids of `connected` its own relations point to.
+    let connectsTo: [String]
     /// What it shows, in a few words: a terminal's directory, an editor's
     /// file, a browser's URL.
     let detail: String?
@@ -391,7 +393,7 @@ struct Relation: Decodable, Equatable, Hashable, Identifiable {
 
 /// A relation's curve (`MobileRelationCurve`), exactly as the desktop draws
 /// it, in canvas units: from `start` through cubic segments, its chip at
-/// `midpoint`.
+/// `midpoint`, its direction by `arrow`.
 struct RelationCurve: Decodable, Equatable, Hashable {
     let canvasId: String
     let fromNodeId: String
@@ -399,6 +401,9 @@ struct RelationCurve: Decodable, Equatable, Hashable {
     let start: CanvasPoint
     let segments: [Segment]
     let midpoint: CanvasPoint
+    /// The arrowhead at the end (the `toPanelId` side): tip, then the back
+    /// corners.
+    let arrow: [CanvasPoint]
 
     struct Segment: Decodable, Equatable, Hashable {
         let c1: CanvasPoint

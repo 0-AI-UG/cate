@@ -117,12 +117,12 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
     { id: 'unlimited', duration: null as KeepAwakeDuration, tip: 'Keep awake unlimited', text: 'Unlimited' },
     ...(on ? [{ id: 'off', duration: false as KeepAwakeDuration, tip: 'Turn off', text: 'Turn off' }] : []),
   ]
-  // Opens on hover, so it leaves focus where it is.
+  // Takes focus when it opens, like every menu, and gives it back on close.
   const menu = (
     <MenuList
       label="Keep awake duration"
-      autoFocus={false}
-      className="min-w-[148px] p-1"
+      // Attached to the bar it fills the card, as every attached flyout does.
+      className={side === 'up' ? 'w-full p-1' : 'min-w-[148px] p-1'}
       entries={options.map((item) => ({ id: item.id, label: item.text, ariaLabel: item.tip, enabled: !pending }))}
       onPick={(id) => { const item = options.find((option) => option.id === id); if (item) void select(item.duration) }}
     />
@@ -155,7 +155,7 @@ export function KeepAwakeButton({ workspaceId, tooltipPlacement = 'top' }: { wor
             onMouseEnter={clearHoverTimer}
             onMouseLeave={hoverOut}
           >
-            <div ref={popoverRef} className="flex justify-center">{menu}</div>
+            <div ref={popoverRef}>{menu}</div>
           </AttachedFlyout>
         )
         : anchor && (

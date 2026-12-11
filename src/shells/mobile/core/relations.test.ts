@@ -45,10 +45,11 @@ describe('relations as the app shows them', () => {
 })
 
 describe('a panel\'s part in relations', () => {
-  it('names its context mode and lists its connected panels while relations are on', () => {
+  it('names its context mode and lists the panels it connects to while relations are on', () => {
     registerPanelDefinitions(PANEL_DEFINITIONS)
     const doc = docWith(false)
-    expect(relationFieldsOf(doc, doc.panels.a, true)).toEqual({ relatable: true, execution: true, contextMode: 'auto', contextModeLabel: 'Auto', connected: ['b'] })
-    expect(relationFieldsOf(doc, doc.panels.a, false).connected).toEqual([])
+    expect(relationFieldsOf(doc, doc.panels.a, true)).toEqual({ relatable: true, execution: true, contextMode: 'auto', contextModeLabel: 'Auto', connected: ['b'], connectsTo: ['b'] })
+    expect(relationFieldsOf(doc, doc.panels.b, true)).toMatchObject({ connected: [], connectsTo: [] })
+    expect(relationFieldsOf(doc, doc.panels.a, false)).toMatchObject({ connected: [], connectsTo: [] })
   })
 })
