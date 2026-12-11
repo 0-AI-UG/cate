@@ -3274,8 +3274,32 @@ import Vision
         guard try Data(contentsOf: file) == Data(draft.utf8) else {
             throw ProbeError("the Editor closed before Save wrote the draft")
         }
-        _ = try await openEditor(expected: draft)
+        let saved = try await openEditor(expected: draft)
         trace("Save wrote the draft and closed the Editor")
+
+        let pasteboard = NSPasteboard.general
+        for (command, expected) in [("Copy Path", file.resolvingSymlinksInPath().path),
+                                    ("Copy Relative Path", name)] {
+            let previous = try ProbeClipboardSnapshot(pasteboard)
+            try await chooseFromTabMenu(command, tab: name, app: app, window: saved,
+                                        pid: pid, until: deadline)
+            let copied: (String, Int) = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))),
+                failure: "the Editor tab did not copy a path"
+            ) {
+                let count = pasteboard.changeCount
+                guard count != previous.changeCount,
+                      let value = pasteboard.string(forType: .string), pasteboard.changeCount == count
+                else { return nil }
+                return (value, count)
+            }
+            try previous.restore(pasteboard, after: copied.1)
+            let actual = copied.0.hasPrefix("/")
+                ? URL(fileURLWithPath: copied.0).resolvingSymlinksInPath().path
+                : copied.0
+            guard actual == expected else { throw ProbeError("the Editor tab copied the wrong path") }
+            trace("the Editor tab's \(command) copied the exact path")
+        }
     }
 
     static func verifyEditorConflicts(pid: Int32, report: URL, workspace: URL, peerHarness: URL) async throws {
@@ -3413,9 +3437,9 @@ import Vision
             _ = try await desktopControl("Editor status", role: kAXStaticTextRole, app: app, pid: pid,
                                          until: deadline, activate: true, expectedValue: limitWarning)
             try observePeer(expected: shared, replacing: peerEdit)
-            _ = try await desktopControl("Use Shared Draft", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Reload", role: kAXButtonRole, app: app, pid: pid,
                                          until: deadline, activate: true)
-            _ = try await desktopControl("Apply My Draft", role: kAXButtonRole, app: app, pid: pid,
+            _ = try await desktopControl("Keep mine", role: kAXButtonRole, app: app, pid: pid,
                                          until: deadline, activate: true)
             _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                          until: deadline, expectedValue: heldDraft)
@@ -3425,19 +3449,19 @@ import Vision
         try await showFilesTree(app: app, pid: pid, until: deadline, activate: true)
         try await pressDesktopControl(sharedName, app: app, pid: pid, until: deadline, activate: true)
         try await holdLocalDraft(from: sharedBase, peerEdit: firstShared)
-        try await pressDesktopControl("Use Shared Draft", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Reload", app: app, pid: pid, until: deadline, activate: true)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                      until: deadline, activate: true, expectedValue: firstShared)
         try observePeer(expected: firstShared)
         guard try Data(contentsOf: sharedFile) == Data(sharedBase.utf8) else {
-            throw ProbeError("Use Shared Draft changed the file without an explicit save")
+            throw ProbeError("Reloading the shared draft changed the file without an explicit save")
         }
-        trace("Use Shared Draft dropped the local conflicting text and showed the admitted peer's draft")
+        trace("Reload dropped the local conflicting text and showed the admitted peer's draft")
 
         try await holdLocalDraft(from: firstShared, peerEdit: secondShared)
         try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: heldDraft, to: appliedDraft,
                                      app: app, pid: pid, until: deadline, activate: true)
-        let applyControl = try await desktopControl("Apply My Draft", role: kAXButtonRole, app: app, pid: pid,
+        let applyControl = try await desktopControl("Keep mine", role: kAXButtonRole, app: app, pid: pid,
                                                     until: deadline, activate: true)
         let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
                                         failure: "the editor did not acknowledge the smaller local draft") {
@@ -3451,13 +3475,13 @@ import Vision
                                      until: deadline, activate: true, expectedValue: competingWarning)
         _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                      until: deadline, activate: true, expectedValue: appliedDraft)
-        try await pressDesktopControl("Apply My Draft", app: app, pid: pid, until: deadline, activate: true)
+        try await pressDesktopControl("Keep mine", app: app, pid: pid, until: deadline, activate: true)
         try observePeer(expected: appliedDraft)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
         guard try Data(contentsOf: sharedFile) == Data(sharedBase.utf8) else {
-            throw ProbeError("Apply My Draft changed the file without an explicit save")
+            throw ProbeError("Keeping the local draft changed the file without an explicit save")
         }
-        trace("Apply My Draft published the exact local text to the admitted peer without saving the file")
+        trace("Keep mine published the exact local text to the admitted peer without saving the file")
 
         let parent = browsedFolder.appendingPathComponent("fixture-watched", isDirectory: true)
         let retired = browsedFolder.appendingPathComponent("fixture-retired", isDirectory: true)

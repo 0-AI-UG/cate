@@ -138,10 +138,10 @@ extension MacOSProbeInput {
             until: deadline, expectedValue: "This edit exceeds the runtime's text or single-edit limit. Reduce the edit before saving.")
         try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: hostDraft, to: guestDraft,
                                      app: guest, pid: guestPID, until: deadline, activate: true)
-        _ = try await desktopControl("Use Shared Draft", role: kAXButtonRole, app: host, pid: pid,
+        _ = try await desktopControl("Reload", role: kAXButtonRole, app: host, pid: pid,
                                      until: deadline, activate: true)
         _ = try await expectText(held, app: host, pid: pid)
-        try await pressDesktopControl("Use Shared Draft", app: host, pid: pid, until: deadline)
+        try await pressDesktopControl("Reload", app: host, pid: pid, until: deadline)
         _ = try await expectText(guestDraft, app: host, pid: pid)
         guard try Data(contentsOf: file) == Data(original.utf8) else {
             throw ProbeError("the two editors wrote the file before an explicit Save")
