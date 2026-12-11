@@ -6,8 +6,7 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     agent_spawn::agent_logo,
-    agent_threads,
-    bind_button_action,
+    agent_threads, bind_button_action,
     design::{self, ActiveCateTheme, Glyph, ui_px},
     review_session::{ReviewAction, ReviewScreens},
     worker::Request,
@@ -721,7 +720,7 @@ mod tests {
             let logo = agent_logo(provider);
             let image = renderer.render_single_frame(&logo.bytes, 1.0).unwrap();
             let pixels = image.as_bytes(0).unwrap();
-            assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] != 0));
+            assert!(pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0));
             pixels.to_vec()
         };
         assert_ne!(
