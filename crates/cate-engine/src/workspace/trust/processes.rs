@@ -1371,152 +1371,276 @@ impl TrustHandle {
         } else {
             None
         };
-        self.process_work(move |inner, state| {
-            let entry = agent_entry(inner, state, digest, peer)?;
-            let ProcessKind::Agent(provider) = entry.kind else {
-                unreachable!()
-            };
-            let mut reply = cate_protocol::external_api::AgentHookReply::default();
-            if provider == AgentProvider::OpenCode && payload["type"] == "cate.prompt.submit" {
-                let agent = entry.agent.as_mut().expect("agent launch owns activity");
-                if let Some(session) = payload["sessionID"].as_str()
-                    && agent.activity.session_id() == Some(session)
-                    && agent.attachment_source.is_some()
-                    && let Some(prompt) = payload["prompt"].as_str()
-                    && cate_protocol::agent_rpc::valid_prompt_text(prompt)
-                {
-                    agent.prompts.set_opencode_text_files(true);
-                    if agent.activity.can_receive_prompt() {
-                        reply.prompt_context = agent.prompts.confirm_opencode_attachment(prompt);
-                    }
-                    inner.process_activity_changed(state);
-                }
-                return Ok(reply);
-            }
-            if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
-                let agent = entry.agent.as_mut().expect("agent launch owns activity");
-                let projected_opencode =
-                    provider == AgentProvider::OpenCode && payload["type"] == "session.v2.activity";
-                if projected_opencode && agent.activity.session_id() != event.session_id {
-                    return Ok(reply);
-                }
-                let was_idle = agent.activity.can_receive_prompt();
-                let Some(reset) = agent.activity.observe_hook(event, approvals) else {
-                    return Ok(reply);
+        let (mut reply, relation_panel) = self
+            .process_work(move |inner, state| {
+                let mut relation_panel = None;
+                let entry = agent_entry(inner, state, digest, peer)?;
+                let ProcessKind::Agent(provider) = entry.kind else {
+                    unreachable!()
                 };
-                if let Some(transcript) = &mut agent.transcript
-                    && transcript.observe(event.kind, agent.activity.session_id(), reset, &payload)
+                let mut reply = cate_protocol::external_api::AgentHookReply::default();
+                if provider == AgentProvider::OpenCode && payload["type"] == "cate.prompt.submit" {
+                    let agent = entry.agent.as_mut().expect("agent launch owns activity");
+                    if let Some(session) = payload["sessionID"].as_str()
+                        && agent.activity.session_id() == Some(session)
+                        && agent.attachment_source.is_some()
+                        && let Some(prompt) = payload["prompt"].as_str()
+                        && cate_protocol::agent_rpc::valid_prompt_text(prompt)
+                    {
+                        agent.prompts.set_opencode_text_files(true);
+                        if agent.activity.can_receive_prompt() {
+                            reply.prompt_context =
+                                agent.prompts.confirm_opencode_attachment(prompt);
+                        }
+                        inner.process_activity_changed(state);
+                    }
+                    return Ok::<_, TrustedProcessError>((reply, relation_panel));
+                }
+                if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
+                    let agent = entry.agent.as_mut().expect("agent launch owns activity");
+                    let projected_opencode = provider == AgentProvider::OpenCode
+                        && payload["type"] == "session.v2.activity";
+                    if projected_opencode && agent.activity.session_id() != event.session_id {
+                        return Ok((reply, relation_panel));
+                    }
+                    let was_idle = agent.activity.can_receive_prompt();
+                    let Some(reset) = agent.activity.observe_hook(event, approvals) else {
+                        return Ok((reply, relation_panel));
+                    };
+                    if let Some(transcript) = &mut agent.transcript
+                        && transcript.observe(
+                            event.kind,
+                            agent.activity.session_id(),
+                            reset,
+                            &payload,
+                        )
+                    {
+                        inner.agent_changes.send_replace(());
+                    }
+                    if event.kind == cate_model::AgentHookKind::TurnStart
+                        && agent.activity.in_turn()
+                        && let Some(transcript) = &mut agent.transcript
+                    {
+                        transcript.watch_interrupt();
+                    }
+                    if reset {
+                        agent.prompts.relation_delivered = None;
+                        agent.steps.clear();
+                        agent.steps_since = step_time();
+                    }
+                    if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
+                        inner.agent_changes.send_replace(());
+                    }
+                    if reset || !agent.activity.in_turn() {
+                        agent.confirm_interrupt = None;
+                        agent.prompts.finish_turn();
+                    }
+                    if reset && provider == AgentProvider::OpenCode {
+                        agent.prompts.set_opencode_text_files(false);
+                    }
+                    let pi_submit = provider == AgentProvider::Pi
+                        && payload["type"] == "before_agent_start"
+                        && payload["messageType"] == "user"
+                        && payload["prompt"].is_string();
+                    if !projected_opencode
+                        && (was_idle || pi_submit)
+                        && (provider != AgentProvider::Pi || pi_submit)
+                        && event.kind == cate_model::AgentHookKind::TurnStart
+                        && agent.activity.is_running()
+                    {
+                        let submitted = (pi_submit
+                            || (matches!(
+                                provider,
+                                AgentProvider::Codex | AgentProvider::ClaudeCode
+                            ) && payload["hook_event_name"] == "UserPromptSubmit"))
+                            .then(|| payload["prompt"].as_str())
+                            .flatten();
+                        reply.prompt_context = agent.prompts.started_turn(provider, submitted);
+                        relation_panel = Some(agent.session.panel.clone());
+                    }
+                    // Hooks without a turn ID (Claude) name the turn by its
+                    // ordinal, so a tool ID reused by a later turn stays distinct.
+                    let implicit_turn = format!("turn-{}", agent.activity.turn_ordinal());
+                    let recorded = super::agent_edits::record(
+                        inner,
+                        &agent.session,
+                        cate_model::AgentHookEvent {
+                            turn_id: event.turn_id.or(Some(&implicit_turn)),
+                            ..event
+                        },
+                        &payload,
+                        review_document.as_deref(),
+                    );
+                    inner.process_activity_changed(state);
+                    recorded?;
+                } else if provider == AgentProvider::OpenCode
+                    && payload["type"] == "message.part.updated"
+                    && let Some(session) = payload["sessionID"].as_str()
+                    && let Some(agent) = &mut entry.agent
+                    && agent.activity.session_id() == Some(session)
                 {
-                    inner.agent_changes.send_replace(());
-                }
-                if event.kind == cate_model::AgentHookKind::TurnStart
-                    && agent.activity.in_turn()
-                    && let Some(transcript) = &mut agent.transcript
+                    // A completed tool part is a chat step and may record an
+                    // edit, without changing activity or allowing the tool event
+                    // to select a session.
+                    if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
+                        inner.agent_changes.send_replace(());
+                    }
+                    super::agent_edits::record(
+                        inner,
+                        &agent.session,
+                        cate_model::AgentHookEvent {
+                            provider,
+                            kind: cate_model::AgentHookKind::TurnResume,
+                            session_id: Some(session),
+                            turn_id: None,
+                            conversation_reset: false,
+                            reopens_cleared_session: false,
+                            interrupted: false,
+                            permission: None,
+                        },
+                        &payload,
+                        review_document.as_deref(),
+                    )?;
+                } else if super::agent_edits::reports_edit(&payload)
+                    && let Some(session) = child_agent_session(provider, &payload)
+                    && let Some(agent) = &entry.agent
+                    && agent.activity.session_id() == Some(session)
                 {
-                    transcript.watch_interrupt();
+                    // A sub-agent's hooks never change the parent's activity,
+                    // but its edits are real workspace edits of that conversation.
+                    super::agent_edits::record(
+                        inner,
+                        &agent.session,
+                        cate_model::AgentHookEvent {
+                            provider,
+                            kind: cate_model::AgentHookKind::TurnResume,
+                            session_id: Some(session),
+                            turn_id: payload["turn_id"].as_str(),
+                            conversation_reset: false,
+                            reopens_cleared_session: false,
+                            interrupted: false,
+                            permission: None,
+                        },
+                        &payload,
+                        review_document.as_deref(),
+                    )?;
                 }
-                if reset {
-                    agent.steps.clear();
-                    agent.steps_since = step_time();
+                Ok((reply, relation_panel))
+            })
+            .await
+            .map_err(TrustedProcessError::Trust)??;
+        if let Some(panel) = relation_panel {
+            // Compiled at the last moment, so relation edits made right
+            // before the submit are honored (legacy `promptContext.consume`).
+            let relations = self
+                .consume_relation_context(digest, peer, panel, document)
+                .await?;
+            reply.prompt_context = match (relations, reply.prompt_context.take()) {
+                (Some(relations), Some(attachments)) => {
+                    Some(format!("{relations}\n\n{attachments}"))
                 }
-                if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
-                    inner.agent_changes.send_replace(());
+                (relations, attachments) => relations.or(attachments),
+            };
+        }
+        Ok(reply)
+    }
+
+    /// The context the panel's relation graph makes, whatever its mode and
+    /// what was delivered (legacy `previewContext`). It edits nothing.
+    pub(crate) async fn preview_relation_context(
+        &self,
+        document: &crate::DocumentHandle,
+        panel: cate_model::PanelId,
+    ) -> Result<Option<String>, cate_protocol::RpcError> {
+        let unavailable = |_| cate_protocol::RpcError {
+            code: cate_protocol::RpcErrorCode::Gone,
+            message: "relation context is unavailable".into(),
+        };
+        let (enabled, root) = self
+            .process_work(|inner, _| {
+                (
+                    inner.settings.panel_relations_enabled(),
+                    inner
+                        ._endpoint
+                        .paths()
+                        .workspace()
+                        .to_string_lossy()
+                        .into_owned(),
+                )
+            })
+            .await
+            .map_err(unavailable)?;
+        if !enabled {
+            return Ok(None);
+        }
+        let snapshot = document
+            .snapshot()
+            .await
+            .map_err(|_| cate_protocol::RpcError {
+                code: cate_protocol::RpcErrorCode::Gone,
+                message: "relation context is unavailable".into(),
+            })?;
+        Ok(cate_model::relations::relation_context(
+            &snapshot.document,
+            &panel,
+            &root,
+            false,
+        ))
+    }
+
+    /// The relation context for a prompt the agent just took, recorded as
+    /// delivered for this conversation.
+    async fn consume_relation_context(
+        &self,
+        digest: [u8; 32],
+        peer: HookPeer,
+        panel: cate_model::PanelId,
+        document: &crate::DocumentHandle,
+    ) -> Result<Option<String>, TrustedProcessError> {
+        let Some((workspace_root, delivered)) = self
+            .process_work(move |inner, state| {
+                if !inner.settings.panel_relations_enabled() {
+                    return Ok(None);
                 }
-                if reset || !agent.activity.in_turn() {
-                    agent.confirm_interrupt = None;
-                    agent.prompts.finish_turn();
-                }
-                if reset && provider == AgentProvider::OpenCode {
-                    agent.prompts.set_opencode_text_files(false);
-                }
-                let pi_submit = provider == AgentProvider::Pi
-                    && payload["type"] == "before_agent_start"
-                    && payload["messageType"] == "user"
-                    && payload["prompt"].is_string();
-                if !projected_opencode
-                    && (was_idle || pi_submit)
-                    && (provider != AgentProvider::Pi || pi_submit)
-                    && event.kind == cate_model::AgentHookKind::TurnStart
-                    && agent.activity.is_running()
-                {
-                    let submitted = (pi_submit
-                        || (matches!(provider, AgentProvider::Codex | AgentProvider::ClaudeCode)
-                            && payload["hook_event_name"] == "UserPromptSubmit"))
-                        .then(|| payload["prompt"].as_str())
-                        .flatten();
-                    reply.prompt_context = agent.prompts.started_turn(provider, submitted);
-                }
-                // Hooks without a turn ID (Claude) name the turn by its
-                // ordinal, so a tool ID reused by a later turn stays distinct.
-                let implicit_turn = format!("turn-{}", agent.activity.turn_ordinal());
-                let recorded = super::agent_edits::record(
-                    inner,
-                    &agent.session,
-                    cate_model::AgentHookEvent {
-                        turn_id: event.turn_id.or(Some(&implicit_turn)),
-                        ..event
-                    },
-                    &payload,
-                    review_document.as_deref(),
-                );
-                inner.process_activity_changed(state);
-                recorded?;
-            } else if provider == AgentProvider::OpenCode
-                && payload["type"] == "message.part.updated"
-                && let Some(session) = payload["sessionID"].as_str()
+                let entry = agent_entry(inner, state, digest, peer)?;
+                let root = inner
+                    ._endpoint
+                    .paths()
+                    .workspace()
+                    .to_string_lossy()
+                    .into_owned();
+                let delivered = entry
+                    .agent
+                    .as_ref()
+                    .and_then(|agent| agent.prompts.relation_delivered.clone());
+                Ok::<_, TrustedProcessError>(Some((root, delivered)))
+            })
+            .await
+            .map_err(TrustedProcessError::Trust)??
+        else {
+            return Ok(None);
+        };
+        let request = crate::workspace::RelationContextRequest {
+            panel,
+            workspace_root,
+            delivered,
+        };
+        // A document that cannot take the edit leaves the prompt without
+        // context rather than failing the hook.
+        let Ok(Some(text)) = document.consume_relation_context(request).await else {
+            return Ok(None);
+        };
+        let recorded = text.clone();
+        self.process_work(move |inner, state| {
+            if let Ok(entry) = agent_entry(inner, state, digest, peer)
                 && let Some(agent) = &mut entry.agent
-                && agent.activity.session_id() == Some(session)
             {
-                // A completed tool part is a chat step and may record an
-                // edit, without changing activity or allowing the tool event
-                // to select a session.
-                if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
-                    inner.agent_changes.send_replace(());
-                }
-                super::agent_edits::record(
-                    inner,
-                    &agent.session,
-                    cate_model::AgentHookEvent {
-                        provider,
-                        kind: cate_model::AgentHookKind::TurnResume,
-                        session_id: Some(session),
-                        turn_id: None,
-                        conversation_reset: false,
-                        reopens_cleared_session: false,
-                        interrupted: false,
-                        permission: None,
-                    },
-                    &payload,
-                    review_document.as_deref(),
-                )?;
-            } else if super::agent_edits::reports_edit(&payload)
-                && let Some(session) = child_agent_session(provider, &payload)
-                && let Some(agent) = &entry.agent
-                && agent.activity.session_id() == Some(session)
-            {
-                // A sub-agent's hooks never change the parent's activity,
-                // but its edits are real workspace edits of that conversation.
-                super::agent_edits::record(
-                    inner,
-                    &agent.session,
-                    cate_model::AgentHookEvent {
-                        provider,
-                        kind: cate_model::AgentHookKind::TurnResume,
-                        session_id: Some(session),
-                        turn_id: payload["turn_id"].as_str(),
-                        conversation_reset: false,
-                        reopens_cleared_session: false,
-                        interrupted: false,
-                        permission: None,
-                    },
-                    &payload,
-                    review_document.as_deref(),
-                )?;
+                agent.prompts.relation_delivered = Some(recorded);
             }
-            Ok(reply)
         })
         .await
-        .map_err(TrustedProcessError::Trust)?
+        .map_err(TrustedProcessError::Trust)?;
+        Ok(Some(text))
     }
     async fn caller_identity(
         &self,

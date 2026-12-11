@@ -10,6 +10,7 @@ use live_usage::LiveUsage;
 
 pub(crate) struct TrustService {
     handle: TrustHandle,
+    document: DocumentHandle,
     poll: Mutex<()>,
     agent_poll: Mutex<()>,
     prompt_poll: Mutex<()>,
@@ -28,6 +29,7 @@ impl TrustService {
     ) -> Self {
         Self {
             handle,
+            document: document.clone(),
             poll: Mutex::new(()),
             agent_poll: Mutex::new(()),
             prompt_poll: Mutex::new(()),
@@ -97,6 +99,14 @@ impl TrustService {
                     return failure(TrustError::Conflict);
                 };
                 prompt_reply::<agent::HookTrust>(self.handle.agent_hook_trust(target).await)
+            }
+            Ok(agent::Call::PreviewContext(request)) => {
+                let preview = self
+                    .handle
+                    .preview_relation_context(&self.document, request.panel)
+                    .await
+                    .map(|text| agent::ContextPreview { text });
+                prompt_reply::<agent::PreviewContext>(preview)
             }
             Ok(agent::Call::ReadEditDiff(request)) => {
                 prompt_reply::<agent::ReadEditDiff>(self.handle.agent_edit_diff(request).await)

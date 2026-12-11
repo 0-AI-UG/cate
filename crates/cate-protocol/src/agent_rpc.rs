@@ -30,6 +30,23 @@ crate::rpc::methods! {
     PollEditHistory, POLL_EDIT_HISTORY, "agent.pollEditHistory", EditHistoryPoll => EditHistoryPage, Workspace, 30000;
     ReadEditDiff, READ_EDIT_DIFF, "agent.editDiff", EditDiffRequest => EditDiff, Workspace, 5000;
     HookTrust, HOOK_TRUST, "agent.hookTrust", TerminalResource => AgentHookTrust, Workspace, 20000;
+    PreviewContext, PREVIEW_CONTEXT, "agent.previewContext", ContextPreviewRequest => ContextPreview, Workspace, 5000;
+}
+
+/// The panel whose relation context to preview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContextPreviewRequest {
+    pub panel: cate_model::PanelId,
+}
+
+/// The relation context the panel's graph makes, exactly as it is sent,
+/// whether or not its next prompt takes it (legacy `previewContext`).
+/// None: the panel has no graph, or relations are off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContextPreview {
+    pub text: Option<String>,
 }
 
 /// Whether the agent CLI runs the hooks Cate installed in the terminal's

@@ -51,6 +51,17 @@ const BROWSER_CALLER_CLIENT: &str = "cate-browser-caller-owner";
 /// The author of terminal panels `cate agent start` creates; their new
 /// sessions are reserved for the agent launch.
 pub(crate) const AGENT_START_CLIENT: &str = "cate-agent-start-owner";
+/// The author that turns a `once` relation context mode off after delivery.
+const AGENT_CONTEXT_CLIENT: &str = "cate-agent-context-owner";
+
+/// What a prompt's relation context is compiled from: the panel, the
+/// workspace root its editor paths are shown under, and the text automatic
+/// delivery last sent.
+pub(crate) struct RelationContextRequest {
+    pub panel: PanelId,
+    pub workspace_root: String,
+    pub delivered: Option<String>,
+}
 
 /// Plans one panel creation against the current document, given the next
 /// counter of the reserved author (a fresh number for its IDs).
@@ -178,6 +189,10 @@ enum Command {
         Box<(AgentCaptionScope, String)>,
         oneshot::Sender<Result<(), CommandError>>,
     ),
+    ConsumeRelationContext(
+        Box<RelationContextRequest>,
+        oneshot::Sender<Result<Option<String>, CommandError>>,
+    ),
     BrowserTitle(
         Box<LeasedPageTitle>,
         oneshot::Sender<Result<(), CommandError>>,
@@ -284,6 +299,7 @@ fn is_reserved_client(client: &ClientId) -> bool {
             | BROWSER_TITLE_CLIENT
             | BROWSER_CALLER_CLIENT
             | AGENT_START_CLIENT
+            | AGENT_CONTEXT_CLIENT
     )
 }
 fn unix_now() -> u64 {
@@ -575,6 +591,17 @@ impl DocumentHandle {
     ) -> Result<(), CommandError> {
         let (reply, receive) = oneshot::channel();
         self.enqueue_mutation(Command::AgentCaption(Box::new((scope, title)), reply))?;
+        receive.await.map_err(|_| CommandError::Stopped)?
+    }
+
+    /// The armed relation context for the panel's prompt, compiled from the
+    /// document as it is now; a `once` mode turns off once it is taken.
+    pub(crate) async fn consume_relation_context(
+        &self,
+        request: RelationContextRequest,
+    ) -> Result<Option<String>, CommandError> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue_mutation(Command::ConsumeRelationContext(Box::new(request), reply))?;
         receive.await.map_err(|_| CommandError::Stopped)?
     }
 
@@ -915,6 +942,55 @@ impl Owner {
             Some(&scope),
         )?;
         Ok(())
+    }
+
+    fn consume_relation_context(
+        &mut self,
+        request: &RelationContextRequest,
+    ) -> Result<Option<String>, CommandError> {
+        use cate_model::relations::{RelationContextMode, armed_relation_context};
+        let document = &self.state.document;
+        let Some(text) = armed_relation_context(
+            document,
+            &request.panel,
+            &request.workspace_root,
+            request.delivered.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        if document
+            .panels
+            .get(&request.panel)
+            .is_some_and(|panel| RelationContextMode::of(panel) == RelationContextMode::Once)
+        {
+            let client = ClientId::new(AGENT_CONTEXT_CLIENT).expect("valid reserved client ID");
+            let counter = self
+                .state
+                .clients
+                .get(&client)
+                .copied()
+                .unwrap_or_default()
+                .checked_add(1)
+                .ok_or(CommandError::LimitExceeded)?;
+            self.apply(
+                DocumentMutation {
+                    epoch: self.epoch.clone(),
+                    base_sequence: self.state.sequence,
+                    key: OperationKey { client, counter },
+                    batch: Batch {
+                        operations: vec![Operation::SetRelationContextMode {
+                            id: request.panel.clone(),
+                            mode: RelationContextMode::Off,
+                        }],
+                        discard: Default::default(),
+                    },
+                },
+                false,
+                false,
+                None,
+            )?;
+        }
+        Ok(Some(text))
     }
 
     fn create_agent_panel(&mut self, plan: AgentPanelPlan) -> Result<PanelId, CommandError> {
@@ -1395,6 +1471,11 @@ impl Owner {
                         Some(Command::AgentCaption(caption, reply)) => {
                             let (scope, title) = *caption;
                             let result = self.publish_agent_caption(scope, title);
+                            if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
+                            let _ = reply.send(result);
+                        }
+                        Some(Command::ConsumeRelationContext(request, reply)) => {
+                            let result = self.consume_relation_context(&request);
                             if self.state.sequence > self.durable && self.problem.is_none() && due.is_none() { due = Some(Instant::now() + FLUSH_DELAY); }
                             let _ = reply.send(result);
                         }

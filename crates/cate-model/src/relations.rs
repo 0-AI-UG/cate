@@ -13,7 +13,8 @@ pub const RELATION_CONTEXT_MODE_FIELD: &str = "relationContextMode";
 
 /// The user's delivery policy for a panel's relation context. Automatic
 /// delivery state lives in the agents runtime and never changes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum RelationContextMode {
     Auto,
     Once,

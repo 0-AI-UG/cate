@@ -1,5 +1,5 @@
 mod document;
-pub(crate) use document::AGENT_START_CLIENT;
+pub(crate) use document::{AGENT_START_CLIENT, RelationContextRequest};
 pub use document::{
     DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,
     DocumentSubscription, DocumentTask, WorktreeBindingReservation,

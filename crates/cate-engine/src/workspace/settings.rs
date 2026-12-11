@@ -146,6 +146,16 @@ impl SettingsView {
             .unwrap_or_default()
     }
 
+    /// Whether relations give agents context (`panelRelationsEnabled`).
+    pub(crate) fn panel_relations_enabled(&self) -> bool {
+        self.0
+            .borrow()
+            .values
+            .get("panelRelationsEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
     /// Whether idle hidden terminals are suspended (`autoSuspendIdleTerminals`).
     pub(crate) fn auto_suspend_idle_terminals(&self) -> bool {
         self.0

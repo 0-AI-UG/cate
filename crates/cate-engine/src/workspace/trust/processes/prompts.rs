@@ -32,6 +32,9 @@ pub(super) struct Queue {
     text_files: bool,
     attachment_checkout: Option<String>,
     opencode_admitted: bool,
+    /// The relation context automatic delivery last sent in this
+    /// conversation (legacy `delivered`).
+    pub(super) relation_delivered: Option<String>,
 }
 
 enum Delivery {

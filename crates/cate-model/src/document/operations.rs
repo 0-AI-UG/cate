@@ -118,6 +118,12 @@ pub enum Operation {
         id: PanelId,
         worktree: Option<WorktreeId>,
     },
+    /// Set how a panel that takes prompts receives its relation context.
+    /// It changes the record's field only, so the panel's session stays.
+    SetRelationContextMode {
+        id: PanelId,
+        mode: crate::relations::RelationContextMode,
+    },
     SetNodeRect {
         canvas: CanvasId,
         node: NodeId,
@@ -513,6 +519,26 @@ impl Document {
                     .get_mut(id)
                     .ok_or(gone("panel does not exist"))?
                     .worktree = worktree.clone()
+            }
+            Operation::SetRelationContextMode { id, mode } => {
+                let panel = self
+                    .panels
+                    .get_mut(id)
+                    .ok_or(gone("panel does not exist"))?;
+                if !panel.kind.takes_prompts() {
+                    return Err(invalid(
+                        "only a panel that takes prompts has a context mode",
+                    ));
+                }
+                let field = crate::relations::RELATION_CONTEXT_MODE_FIELD;
+                match mode {
+                    crate::relations::RelationContextMode::Auto => {
+                        panel.fields.remove(field);
+                    }
+                    mode => {
+                        panel.fields.insert(field.into(), mode.as_str().into());
+                    }
+                }
             }
             Operation::SetNodeRect { canvas, node, rect } => {
                 self.canvases
