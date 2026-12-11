@@ -150,14 +150,12 @@ pub(super) fn approval_summary(
 pub(super) const SETUP_FAILED: &str =
     "The setup command exited without completing. Open its terminal for details.";
 
-/// What a running setup terminal is doing.
+/// What a running setup terminal is doing, shown beside a spinner (legacy
+/// `AgentSetupSettings`; loading has no trailing ellipsis).
 pub(super) fn setup_progress(run: &SetupRun) -> &'static str {
     match run.action {
-        AgentSetupAction::Install => "Installing… Follow its terminal, then come back here.",
-        AgentSetupAction::SignIn if run.provider == AgentProvider::Pi => {
-            "Signing in… Run /login in the Pi terminal, then close it."
-        }
-        AgentSetupAction::SignIn => "Signing in… Follow its terminal, then come back here.",
+        AgentSetupAction::Install => "Installing",
+        AgentSetupAction::SignIn => "Signing in",
     }
 }
 
@@ -370,6 +368,14 @@ pub(super) fn render(
                     .when_some(setup_line, |column, line| {
                         column.child(
                             div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .children(running.is_some().then(|| {
+                                    use gpui_kit::component::Sizable;
+                                    gpui_kit::component::spinner::Spinner::new()
+                                        .with_size(gpui_kit::px(12.0))
+                                }))
                                 .text_size(ui_px(metrics::TEXT_XS))
                                 .text_color(
                                     if (attention || failed.is_some()) && running.is_none() {

@@ -398,7 +398,7 @@ async fn reopening_providers_preserves_the_exact_running_setup_and_its_cancel_ta
         }
         assert!(workspace.owner.screen().setup_watched);
         assert_eq!(workspace.owner.screen().setup.as_ref(), Some(&first));
-        assert!(setup_progress(&first).starts_with("Signing in…"));
+        assert_eq!(setup_progress(&first), "Signing in");
         assert_eq!(
             workspace.terminals.panes()[&panel].session.terminal,
             terminal
@@ -456,7 +456,7 @@ async fn all_registered_provider_setup_actions_start_and_cancel_only_their_nativ
             workspace.wait_for_launch(provider).await;
             let run = workspace.owner.screen().setup.as_ref().unwrap();
             assert_eq!((run.provider, &run.panel), (provider, &panel));
-            assert!(setup_progress(run).starts_with("Signing in…"));
+            assert_eq!(setup_progress(run), "Signing in");
             assert_eq!(workspace.launches(provider), [argv]);
             let reply = workspace.cancel(&panel).await;
             if reply == StopOutcome::DiscardRequired {
