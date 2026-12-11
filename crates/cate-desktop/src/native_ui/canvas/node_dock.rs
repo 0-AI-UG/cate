@@ -761,6 +761,7 @@ impl WorkspaceCanvas {
                 self.agent_title_state(panel),
                 cx,
             ))
+            .children(self.worktree_tab_switch(panel, cx))
             .when(closable, |tab| {
                 tab.child(
                     div()

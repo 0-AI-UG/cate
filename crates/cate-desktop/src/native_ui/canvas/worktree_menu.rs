@@ -58,6 +58,8 @@ pub(super) struct WorktreeMenu {
     more: Option<RowKey>,
     rename: Option<WorktreeRename>,
     create: Option<lifecycle::CreateForm>,
+    /// A terminal tab's open Worktree switch list.
+    pub tab_switch: Option<super::worktree_tab_switch::TabSwitchMenu>,
     /// The workspace's worktree lifecycle session, as last published.
     lifecycle: Arc<WorktreeLifecycleScreen>,
 }

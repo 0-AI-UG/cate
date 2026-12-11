@@ -1,0 +1,98 @@
+use super::*;
+use cate_model::{Panel, Worktree};
+
+fn document() -> (Document, WorktreeId, WorktreeId, PanelId) {
+    let mut document = Document::default();
+    let (feature, removing) = (
+        WorktreeId::new("feature").unwrap(),
+        WorktreeId::new("removing").unwrap(),
+    );
+    for (id, status) in [
+        (&feature, WorktreeStatus::Ready),
+        (&removing, WorktreeStatus::Removing),
+    ] {
+        document.worktrees.insert(
+            id.clone(),
+            Worktree {
+                path: format!("/work/{}", id.as_str()),
+                color: "cyan".into(),
+                label: None,
+                pr_number: None,
+                status,
+            },
+        );
+    }
+    let terminal = PanelId::new("terminal").unwrap();
+    document.panels.insert(
+        terminal.clone(),
+        Panel {
+            kind: PanelKind::Terminal,
+            title: "Terminal".into(),
+            canvas: None,
+            worktree: Some(feature.clone()),
+            fields: Default::default(),
+        },
+    );
+    (document, feature, removing, terminal)
+}
+
+/// Legacy "switches the panel to the picked worktree through the client"
+/// and "stays hidden for panel types that do not bind a worktree".
+#[test]
+fn a_terminal_tab_switch_shows_its_checkout_and_moves_the_same_panel() {
+    let (mut document, feature, removing, terminal) = document();
+    let root = Some("/work/repo");
+    assert_eq!(
+        current_checkout(&document, root, &terminal),
+        Some(Some(feature.clone()))
+    );
+    assert_eq!(
+        switch_operation(&document, &terminal, None),
+        Some(Operation::SetPanelWorktree {
+            id: terminal.clone(),
+            worktree: None,
+        })
+    );
+    assert_eq!(
+        switch_operation(&document, &terminal, Some(feature.clone())),
+        None
+    );
+
+    // An unbound terminal works in the primary checkout.
+    document.panels.get_mut(&terminal).unwrap().worktree = None;
+    assert_eq!(current_checkout(&document, root, &terminal), Some(None));
+    // A checkout being removed shows no switch.
+    document.panels.get_mut(&terminal).unwrap().worktree = Some(removing);
+    assert_eq!(current_checkout(&document, root, &terminal), None);
+
+    let browser = PanelId::new("browser").unwrap();
+    document.panels.insert(
+        browser.clone(),
+        Panel {
+            kind: PanelKind::Browser,
+            title: "Browser".into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        },
+    );
+    assert_eq!(current_checkout(&document, root, &browser), None);
+}
+
+/// Legacy "selects the working path for an unbound panel and waits for a
+/// second ready checkout": a single checkout shows no switch.
+#[test]
+fn the_switch_waits_for_a_second_ready_checkout() {
+    let (mut document, feature, _, terminal) = document();
+    document.worktrees.get_mut(&feature).unwrap().status = WorktreeStatus::Creating;
+    document.panels.get_mut(&terminal).unwrap().worktree = None;
+    assert_eq!(
+        current_checkout(&document, Some("/work/repo"), &terminal),
+        None
+    );
+    document.worktrees.get_mut(&feature).unwrap().status = WorktreeStatus::Ready;
+    assert_eq!(
+        current_checkout(&document, Some("/work/repo"), &terminal),
+        Some(None)
+    );
+}

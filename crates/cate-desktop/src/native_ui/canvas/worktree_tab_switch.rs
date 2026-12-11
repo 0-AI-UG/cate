@@ -1,0 +1,232 @@
+//! The worktree switch on a terminal tab, ported from the legacy
+//! `WorktreeTabSwitch`: with two or more ready checkouts, a terminal's tab
+//! shows a fork glyph and its checkout's name in that checkout's color. A
+//! click opens the checkouts, the current one checked and not pickable;
+//! picking another moves the same terminal there (`SetPanelWorktree`; the
+//! primary checkout binds no worktree).
+
+use super::{WorkspaceCanvas, worktree_menu::menu_rows};
+use crate::native_ui::{
+    design::{ActiveCateTheme, ui_px},
+    worker::Request,
+};
+use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, MouseButton, Pixels, Point, Role, anchored,
+    component::{Icon, Sizable},
+    deferred, div,
+    prelude::*,
+    px,
+};
+
+#[cfg(test)]
+mod tests;
+
+/// The open checkout list of one tab's switch.
+pub(super) struct TabSwitchMenu {
+    panel: PanelId,
+    at: Point<Pixels>,
+}
+
+/// The checkout `panel` works in, as a menu row key (`None` is the
+/// primary), when its tab shows a switch: a terminal, with two or more
+/// ready checkouts, bound to a ready one or to none.
+pub(super) fn current_checkout(
+    document: &Document,
+    root: Option<&str>,
+    panel: &PanelId,
+) -> Option<Option<WorktreeId>> {
+    let record = document.panels.get(panel)?;
+    if record.kind != PanelKind::Terminal || menu_rows(document, root).is_empty() {
+        return None;
+    }
+    match &record.worktree {
+        None => Some(None),
+        Some(id) => document
+            .worktrees
+            .get(id)
+            .filter(|worktree| worktree.status == WorktreeStatus::Ready)
+            .map(|_| Some(id.clone())),
+    }
+}
+
+/// The edit moving `panel` to checkout `target`, or none when it is
+/// already there.
+pub(super) fn switch_operation(
+    document: &Document,
+    panel: &PanelId,
+    target: Option<WorktreeId>,
+) -> Option<Operation> {
+    let record = document.panels.get(panel)?;
+    (record.worktree != target).then(|| Operation::SetPanelWorktree {
+        id: panel.clone(),
+        worktree: target,
+    })
+}
+
+impl WorkspaceCanvas {
+    /// The tab's Worktree switch and its open list, when it shows one.
+    pub(super) fn worktree_tab_switch(
+        &self,
+        panel: &PanelId,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let current = current_checkout(&self.document, self.workspace_root(), panel)?;
+        let rows = menu_rows(&self.document, self.workspace_root());
+        let row = rows.iter().find(|row| row.key == current)?;
+        let theme = &cx.cate().app;
+        let (muted, hover) = (theme.text_muted, theme.hover);
+        let color = cx.cate().worktree_color(&row.color).unwrap_or(muted);
+        let open = self
+            .dock_state
+            .worktree_menu
+            .tab_switch
+            .as_ref()
+            .filter(|menu| &menu.panel == panel);
+        let target = panel.clone();
+        let button = div()
+            .id(format!("dock-tab-worktree-{}", panel.as_str()))
+            .role(Role::Button)
+            .aria_label("Worktree")
+            .tooltip({
+                let tip = format!("Worktree: {}", row.label);
+                move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                }
+            })
+            .flex()
+            .min_w_0()
+            .max_w(ui_px(120.0))
+            .items_center()
+            .gap_1()
+            .px_1()
+            .h(ui_px(18.0))
+            .rounded_md()
+            .text_xs()
+            .text_color(color)
+            .hover(move |button| button.bg(hover))
+            .when(open.is_some(), move |button| button.bg(hover))
+            .child(
+                Icon::default()
+                    .path("icons/git-branch.svg")
+                    .xsmall()
+                    .text_color(color),
+            )
+            .child(div().min_w_0().truncate().child(row.label.clone()))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                let menu = &mut view.dock_state.worktree_menu.tab_switch;
+                *menu = match menu {
+                    Some(open) if open.panel == target => None,
+                    _ => Some(TabSwitchMenu {
+                        panel: target.clone(),
+                        at: event.position(),
+                    }),
+                };
+                cx.notify();
+            }));
+        let list = open.map(|menu| self.worktree_tab_switch_list(panel, &current, menu.at, cx));
+        Some(
+            div()
+                .flex()
+                .min_w_0()
+                .child(button)
+                .children(list)
+                .into_any_element(),
+        )
+    }
+
+    fn worktree_tab_switch_list(
+        &self,
+        panel: &PanelId,
+        current: &Option<WorktreeId>,
+        at: Point<Pixels>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = &cx.cate().app;
+        let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
+        let (border, surface) = (theme.border_subtle, theme.surface[1]);
+        let rows = menu_rows(&self.document, self.workspace_root());
+        let items = rows.into_iter().enumerate().map(|(index, row)| {
+            let checked = &row.key == current;
+            let target = row.key.clone();
+            let panel = panel.clone();
+            div()
+                .id(format!("dock-tab-worktree-choice-{index}"))
+                .role(Role::MenuItem)
+                .aria_label(row.name.clone())
+                .aria_selected(checked)
+                .h(ui_px(24.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_md()
+                .text_xs()
+                .text_color(if checked { muted } else { text })
+                .child(
+                    div()
+                        .flex_none()
+                        .w(ui_px(12.0))
+                        .when(checked, |mark| mark.child("✓")),
+                )
+                .child(div().flex_1().truncate().child(row.name))
+                .when(!checked, |item| {
+                    item.cursor_pointer()
+                        .hover(move |item| item.bg(hover))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            view.dock_state.worktree_menu.tab_switch = None;
+                            view.switch_panel_worktree(&panel, target.clone());
+                            cx.notify();
+                        }))
+                })
+        });
+        let list = div()
+            .id(format!("dock-tab-worktree-menu-{}", panel.as_str()))
+            .role(Role::Menu)
+            .aria_label("Worktree")
+            .min_w(px(180.0))
+            .occlude()
+            .flex()
+            .flex_col()
+            .p_1()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(border)
+            .bg(surface)
+            .shadow_lg()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+                view.dock_state.worktree_menu.tab_switch = None;
+                cx.notify();
+            }))
+            .children(items);
+        deferred(
+            anchored()
+                .position(at)
+                .snap_to_window_with_margin(px(8.0))
+                .child(list),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
+    fn switch_panel_worktree(&mut self, panel: &PanelId, target: Option<WorktreeId>) {
+        let (Some(operation), Some(epoch)) = (
+            switch_operation(&self.document, panel, target),
+            self.editable_epoch().cloned(),
+        ) else {
+            return;
+        };
+        self.layout_send_failed = self
+            .requests
+            .try_send(Request::DockLayout {
+                folder: self.folder.clone(),
+                epoch,
+                operation: Box::new(operation),
+            })
+            .is_err();
+    }
+}
