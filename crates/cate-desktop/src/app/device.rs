@@ -737,29 +737,52 @@ impl DesktopWorkspaces {
         invitation: DirectInvitation,
         deadline: Instant,
     ) -> Result<DesktopWorkspaceConnection, DocumentTransportError> {
-        self.ensure_open()?;
         let scope = invitation.workspace;
-        let pairing = self.direct_pairing_directory(scope);
-        let bind = direct_bind(invitation.direct);
         timeout_at(deadline, async {
-            let (endpoint, pin) = join_direct_workspace_for(
-                pairing,
-                bind,
-                invitation,
-                &self.identity,
-                deadline,
-                #[cfg(target_os = "macos")]
-                self.discovery.as_ref(),
-            )
-            .await?;
-            self.history
-                .remember_direct(scope, pin.clone(), false)
-                .await?;
+            let (endpoint, pin) = self.pair_direct_endpoint(invitation, deadline).await?;
             let document = self.open_direct_document(scope).await?;
             self.select_direct(scope, document, endpoint, pin)
         })
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Direct workspace join deadline"))?
+    }
+
+    /// Validate and remember an invitation without opening a document session.
+    pub async fn pair_direct(
+        &self,
+        invitation: DirectInvitation,
+        deadline: Instant,
+    ) -> Result<DesktopWorkspace, DocumentTransportError> {
+        let scope = invitation.workspace;
+        timeout_at(deadline, self.pair_direct_endpoint(invitation, deadline))
+            .await
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::TimedOut, "Direct workspace join deadline")
+            })??;
+        Ok(DesktopWorkspace::Direct { scope })
+    }
+
+    async fn pair_direct_endpoint(
+        &self,
+        invitation: DirectInvitation,
+        deadline: Instant,
+    ) -> Result<(NetworkWorkspaceEndpoint, DirectPairingPin), DocumentTransportError> {
+        self.ensure_open()?;
+        let scope = invitation.workspace;
+        let (endpoint, pin) = join_direct_workspace_for(
+            self.direct_pairing_directory(scope),
+            direct_bind(invitation.direct),
+            invitation,
+            &self.identity,
+            deadline,
+            #[cfg(target_os = "macos")]
+            self.discovery.as_ref(),
+        )
+        .await?;
+        self.history
+            .remember_direct(scope, pin.clone(), false)
+            .await?;
+        Ok((endpoint, pin))
     }
 
     fn direct_pairing_directory(&self, scope: [u8; 32]) -> PathBuf {

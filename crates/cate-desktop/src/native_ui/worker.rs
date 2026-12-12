@@ -945,7 +945,6 @@ enum NextOpen {
     Folder(PathBuf),
     Saved(DesktopWorkspace),
     Machine(Box<PickedMachine>),
-    Join(cate_protocol::pairing::DirectInvitation),
 }
 
 struct DriveState<'a> {
@@ -1194,12 +1193,6 @@ impl Owner {
                         machine = Some(picked.machine);
                         (picked.workspace, WorkspaceOpen::Folder(None))
                     }
-                    NextOpen::Join(invitation) => (
-                        DesktopWorkspace::Direct {
-                            scope: invitation.workspace,
-                        },
-                        WorkspaceOpen::Join(invitation),
-                    ),
                 }
             } else {
                 let mut machine_work = None;
@@ -1937,6 +1930,7 @@ impl Owner {
         let mut agent_spawn = AgentSpawn::default();
         let mut files = FilesPanels::new(workspaces.supports_native_pdf());
         let mut pending_file_mount: Option<super::terminal_file_link::PendingMount> = None;
+        let mut pairing = None;
         // The last file asked of the canvas, and the handoff proof its
         // Files panel opens with.
         let mut canvas_file_open: Option<CanvasFileOpen> = None;
@@ -2461,6 +2455,7 @@ impl Owner {
                 );
             }
             let mut machine_work = None;
+            let mut paired = None::<Result<_, cate_desktop::DocumentTransportError>>;
             let incoming = if worktree_lifecycle.pending()
                 && let Some(client) = connection.client_mut()
             {
@@ -2550,6 +2545,15 @@ impl Owner {
                         machine_work = Some(work);
                         None
                     }
+                    result = async {
+                        match &mut pairing {
+                            Some(pairing) => pairing.await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        paired = Some(result);
+                        None
+                    }
                     _ = tokio::time::sleep_until(address_suggestion_deadline.unwrap_or_else(tokio::time::Instant::now)),
                         if address_suggestion_deadline.is_some() => continue,
                     _ = tokio::time::sleep_until(editor_retry.unwrap_or_else(tokio::time::Instant::now)),
@@ -2626,6 +2630,29 @@ impl Owner {
                 {
                     session.draft(draft.editor, &draft.input);
                 }
+            }
+            if let Some(result) = paired {
+                pairing = None;
+                let picked = match result {
+                    Ok(picked) => picked,
+                    Err(error) => {
+                        self.updates.send_modify(|snapshot| {
+                            snapshot.join_error = Some(error.to_string().into());
+                        });
+                        continue;
+                    }
+                };
+                if picked == folder {
+                    continue;
+                }
+                if let Some(client) = connection.client_mut()
+                    && !files.leave_workspace(client).await
+                {
+                    let _ = self.refresh_history(workspaces).await;
+                    continue;
+                }
+                *next_open = Some(NextOpen::Saved(picked));
+                return Ok(None);
             }
             match incoming {
                 None => return Ok(None),
@@ -3313,19 +3340,17 @@ impl Owner {
                     *next_open = Some(NextOpen::Folder(path));
                     return Ok(None);
                 }
-                // Joining from the picker: this workspace leaves once the
-                // code reads, then the shared workspace opens in the window.
+                // Pair while the current workspace stays usable. Only a
+                // confirmed pairing can switch this window to the new one.
                 Some(Request::JoinWorkspace(code)) => {
+                    if pairing.is_some() {
+                        continue;
+                    }
                     let Some(invitation) = self.read_join_code(&code) else {
                         continue;
                     };
-                    if let Some(client) = connection.client_mut()
-                        && !files.leave_workspace(client).await
-                    {
-                        continue;
-                    }
-                    *next_open = Some(NextOpen::Join(invitation));
-                    return Ok(None);
+                    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+                    pairing = Some(Box::pin(workspaces.pair_direct(invitation, deadline)));
                 }
                 Some(Request::OpenMachineFolder(target)) => {
                     self.open_machine_folder(workspaces, &mut machine_folders, target)

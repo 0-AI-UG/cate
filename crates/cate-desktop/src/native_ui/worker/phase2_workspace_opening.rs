@@ -209,6 +209,77 @@ where
 }
 
 #[tokio::test]
+async fn a_failed_pairing_keeps_the_workspace_shown_and_usable() {
+    with_window(false, |mut window, _| async move {
+        window.open_and_accept().await;
+        let current = window.workspace();
+        let epoch = {
+            let snapshot = window
+                .snapshots
+                .wait_for(|state| {
+                    matches!(&state.screen, Screen::Workspace { document: Some(document), .. }
+                        if document.layout.is_some())
+                })
+                .await
+                .unwrap();
+            let Screen::Workspace {
+                document: Some(document),
+                ..
+            } = &snapshot.screen
+            else {
+                unreachable!();
+            };
+            document.layout.as_ref().unwrap().epoch.clone()
+        };
+        // The local endpoints are deliberately silent. A valid invitation
+        // reaches the pairing operation without dialing an external host.
+        let pairing = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let direct = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let invitation = cate_protocol::pairing::DirectInvitation {
+            workspace: [7; 32],
+            runtime_key: *key.public_key(),
+            endpoint: pairing.local_addr().unwrap(),
+            direct: direct.local_addr().unwrap(),
+            secret: [8; 32],
+        };
+        window
+            .requests
+            .send(Request::JoinWorkspace(invitation.to_code().unwrap()))
+            .await
+            .unwrap();
+        window
+            .requests
+            .send(Request::RenameWorkspace(
+                current.clone(),
+                "Renamed during pairing".into(),
+            ))
+            .await
+            .unwrap();
+        let mut renamed_before_failure = false;
+        loop {
+            {
+                let shown = window.snapshots.borrow_and_update();
+                assert!(matches!(&shown.screen,
+                    Screen::Workspace { folder, document: Some(document), .. }
+                        if folder == &current && document.layout.as_ref().is_some_and(|layout| layout.epoch == epoch)));
+                assert_eq!(
+                    shown.history.listed.as_slice(),
+                    std::slice::from_ref(&current)
+                );
+                if shown.join_error.is_some() {
+                    break;
+                }
+                renamed_before_failure |= shown.history.name(&current) == "Renamed during pairing";
+            }
+            window.snapshots.changed().await.unwrap();
+        }
+        assert!(renamed_before_failure);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_fresh_device_with_no_workspaces_publishes_empty_welcome_history() {
     tokio::time::timeout(
         Duration::from_secs(10),
