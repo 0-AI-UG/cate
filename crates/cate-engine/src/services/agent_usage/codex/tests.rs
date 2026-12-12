@@ -248,7 +248,6 @@ fn codex_usage_rejects_wrong_header_links_and_replacements() {
 }
 
 #[test]
-#[ignore = "gap: codex-fork-new-usage-unattributed"]
 fn codex_fork_omits_copied_usage_then_attributes_the_child_turn() {
     let inherited = count("2026-10-01T11:00:00.010Z", 100);
     let current = count("2026-10-01T11:00:09Z", 200);

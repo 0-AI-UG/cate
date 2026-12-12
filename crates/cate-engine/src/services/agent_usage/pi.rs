@@ -255,6 +255,8 @@ fn valid_session(id: &str) -> bool {
 struct Parser {
     partial: Vec<u8>,
     discard: bool,
+    /// The model in use, for records that name none.
+    model: Option<String>,
 }
 
 impl Parser {
@@ -278,11 +280,11 @@ impl Parser {
             }
             if let Some(line) = line {
                 if self.partial.is_empty() {
-                    records.extend(parse(line, session, fork_created));
+                    records.extend(self.line(line, session, fork_created));
                 } else {
-                    self.partial.extend_from_slice(line);
-                    records.extend(parse(&self.partial, session, fork_created));
-                    self.partial.clear();
+                    let mut pending = std::mem::take(&mut self.partial);
+                    pending.extend_from_slice(line);
+                    records.extend(self.line(&pending, session, fork_created));
                 }
             } else {
                 self.partial.extend_from_slice(content);
@@ -290,10 +292,41 @@ impl Parser {
         }
         records
     }
+
+    fn line(
+        &mut self,
+        line: &[u8],
+        session: &str,
+        fork_created: Option<Timestamp>,
+    ) -> Option<UsageRecord> {
+        let entry: Value = serde_json::from_slice(line).ok()?;
+        if entry["type"] == "model_change" {
+            if let Some(model) = model_name(&entry["provider"], &entry["modelId"]) {
+                self.model = Some(model);
+            }
+            return None;
+        }
+        parse(&entry, session, fork_created, self.model.as_deref())
+    }
 }
 
-fn parse(line: &[u8], session: &str, fork_created: Option<Timestamp>) -> Option<UsageRecord> {
-    let entry: Value = serde_json::from_slice(line).ok()?;
+/// `provider/model`, or the model alone when no provider is recorded.
+fn model_name(provider: &Value, model: &Value) -> Option<String> {
+    let model = model.as_str().filter(|model| valid_model(model))?;
+    let name = match provider.as_str() {
+        Some(provider) if provider.contains('/') || !valid_model(provider) => return None,
+        Some(provider) => format!("{provider}/{model}"),
+        None => model.to_owned(),
+    };
+    valid_model(&name).then_some(name)
+}
+
+fn parse(
+    entry: &Value,
+    session: &str,
+    fork_created: Option<Timestamp>,
+    current: Option<&str>,
+) -> Option<UsageRecord> {
     let recorded: Timestamp = entry["timestamp"].as_str()?.parse().ok()?;
     // Pi gives a fork a new header, but keeps the inherited entries' original
     // timestamps. Attribute only records added after the fork was created.
@@ -317,20 +350,14 @@ fn parse(line: &[u8], session: &str, fork_created: Option<Timestamp>) -> Option<
         }
         // Standalone, compaction and branch summary calls are paid too
         // (legacy `piUsageParser`).
-        "usage" | "compaction" | "branch_summary" => (&entry, recorded),
+        "usage" | "compaction" | "branch_summary" => (entry, recorded),
         _ => return None,
     };
-    let provider = record["provider"]
-        .as_str()
-        .filter(|provider| !provider.contains('/'))?;
-    let model = record["model"].as_str()?;
-    if !valid_model(provider) || !valid_model(model) {
-        return None;
-    }
-    let model = format!("{provider}/{model}");
-    if !valid_model(&model) {
-        return None;
-    }
+    let model = if record["model"].is_null() {
+        current.unwrap_or("unknown").to_owned()
+    } else {
+        model_name(&record["provider"], &record["model"])?
+    };
     let usage = &record["usage"];
     let output = usage["output"].as_u64()?;
     let tokens = UsageTokens {
@@ -340,18 +367,23 @@ fn parse(line: &[u8], session: &str, fork_created: Option<Timestamp>) -> Option<
         output,
         reasoning: usage["reasoning"].as_u64().unwrap_or_default().min(output),
     };
-    let cost = &usage["cost"];
-    let reported_cost_usd = (cost["totalFromProvider"] == true)
-        .then(|| cost["total"].as_f64())
-        .flatten()
-        .filter(|cost| cost.is_finite() && *cost >= 0.0);
-    if tokens == UsageTokens::default() && reported_cost_usd.is_none_or(|cost| cost == 0.0) {
+    // Zero stands for a subscription model, which the price table covers.
+    let reported_cost_usd = usage["cost"]["total"]
+        .as_f64()
+        .filter(|cost| cost.is_finite() && *cost > 0.0);
+    if tokens == UsageTokens::default() && reported_cost_usd.is_none() {
         return None;
     }
     let response_id = record["responseId"]
         .as_str()
         .filter(|id| !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
-        .map(|id| ("response", provider, id))
+        .map(|id| {
+            (
+                "response",
+                record["provider"].as_str().unwrap_or_default(),
+                id,
+            )
+        })
         .or_else(|| {
             entry["id"]
                 .as_str()
@@ -399,7 +431,7 @@ mod tests {
     fn usage() -> Value {
         json!({
             "input":100, "output":20, "cacheRead":50, "cacheWrite":10,
-            "cost":{"total":0.02,"totalFromProvider":true}
+            "cost":{"total":0.02}
         })
     }
 
@@ -472,7 +504,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "gap: pi-usage-drops-records-that-omit-the-active-model"]
     fn pi_usage_keeps_the_active_model_for_compaction_summary_and_standalone_records() {
         let mut parser = Parser::default();
         let model = json!({"type":"model_change","modelId":"provider/model"});

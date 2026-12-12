@@ -1,6 +1,6 @@
 use super::{
     CodexUsageSource, ConfinedDirectory, HEADER_BYTES, Parser, Position, UsageRecord, Value,
-    codex_session_header, copied_history, scan_position,
+    codex_session_header, scan_position, unattributable,
 };
 use crate::AgentLaunchProfile;
 use cate_foundation::{DirectoryEntryKind, DirectoryListing, DirectoryObservation};
@@ -221,10 +221,7 @@ impl Discovery<'_> {
         }) else {
             return Ok(());
         };
-        if filename_session(name) != Some(session)
-            || payload["source"] != "cli"
-            || copied_history(&header)
-        {
+        if filename_session(name) != Some(session) || unattributable(&header) {
             return Ok(());
         }
         let Some(workspace) = payload["cwd"]

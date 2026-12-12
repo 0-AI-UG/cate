@@ -71,7 +71,7 @@ fn append(path: &Path, content: &[u8]) {
 }
 
 #[test]
-fn historical_codex_usage_admits_only_exact_unique_cli_rollouts() {
+fn historical_codex_usage_admits_only_exact_unique_rollouts() {
     let fixture = Fixture::new();
     fixture.rollout(DATED, "local", fixture.header("local", &fixture.workspace));
     fixture.rollout(
@@ -104,9 +104,13 @@ fn historical_codex_usage_admits_only_exact_unique_cli_rollouts() {
     let mut fork = fixture.header("copied", &fixture.workspace);
     fork["payload"]["forked_from_id"] = json!("local");
     fixture.rollout(DATED, "copied", fork);
-    let mut non_cli = fixture.header("non-cli", &fixture.workspace);
-    non_cli["payload"]["source"] = json!("vscode");
-    fixture.rollout(DATED, "non-cli", non_cli);
+    let mut editor = fixture.header("editor", &fixture.workspace);
+    editor["payload"]["source"] = json!("vscode");
+    fixture.rollout(DATED, "editor", editor);
+    let mut child = fixture.header("child", &fixture.workspace);
+    child["timestamp"] = json!("2026-10-01T11:00:00Z");
+    child["payload"]["source"] = json!({"subagent":{"thread_spawn":{"parent_thread_id":"local"}}});
+    fixture.rollout(DATED, "child", child);
     let clean = fixture.rollout(
         DATED,
         "symlinked",
@@ -122,7 +126,10 @@ fn historical_codex_usage_admits_only_exact_unique_cli_rollouts() {
     .unwrap();
 
     let mut usage = fixture.discover();
-    assert_eq!(usage.sessions().collect::<Vec<_>>(), ["archived", "local"]);
+    assert_eq!(
+        usage.sessions().collect::<Vec<_>>(),
+        ["archived", "child", "editor", "local"]
+    );
     assert_eq!(
         usage.read("duplicate").err().unwrap().kind(),
         io::ErrorKind::NotFound

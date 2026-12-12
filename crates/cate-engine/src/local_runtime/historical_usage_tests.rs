@@ -640,7 +640,7 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
                 "responseId": response, "stopReason": "stop", "timestamp": at,
                 "usage": {
                     "input": input, "output": 4, "cacheRead": 2, "cacheWrite": 1, "reasoning": 3,
-                    "cost": {"total": 0.000012, "totalFromProvider": true}
+                    "cost": {"total": 0.000012}
                 }
             }
         })
@@ -673,14 +673,13 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     fork["parentSession"] = json!(unowned.join("foreign-parent.jsonl"));
     fork["timestamp"] = json!("2026-10-01T01:00:00Z");
     let inherited = pi_turn("b1", "foreign-copy", start, midnight, 700);
-    let mut linked_turn = pi_turn("b2", "second", start + day, "2026-10-02T00:00:00Z", 7);
-    linked_turn["message"]["usage"]["cost"]["totalFromProvider"] = json!(false);
+    let linked_turn = pi_turn("b2", "second", start + day, "2026-10-02T00:00:00Z", 7);
     let tool_usage = json!({
         "type":"usage", "id":"b3", "timestamp":"2026-10-02T00:00:01Z",
         "kind":"cache_warm", "provider":"fixture", "model":"pi-model",
         "usage": {
             "input":0, "output":0, "cacheRead":11, "cacheWrite":0,
-            "cost":{"total":0.000021, "totalFromProvider":true}
+            "cost":{"total":0.000021}
         }
     });
     pi_transcript(
@@ -736,7 +735,7 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     assert_eq!(buckets.len(), 2);
     for (bucket, (day, input, cache_read, micros, unpriced)) in buckets.into_iter().zip([
         (OCTOBER_FIRST, 41, 2, 12, 0),
-        (OCTOBER_FIRST + 1, 7, 13, 21, 1),
+        (OCTOBER_FIRST + 1, 7, 13, 33, 0),
     ]) {
         assert_eq!(bucket.day, day);
         assert_eq!(

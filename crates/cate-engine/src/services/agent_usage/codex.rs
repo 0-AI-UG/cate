@@ -58,7 +58,14 @@ struct Parser {
     last: Option<(UsageTokens, Option<UsageTokens>)>,
     partial: Vec<u8>,
     discard_line: bool,
+    header_read: bool,
+    /// Time of the last row known to be copied from the parent, in ms.
+    fork_copies: Option<i64>,
 }
+
+/// Codex copies a parent's history into a fork in one burst, long before the
+/// fork's own first turn reports usage (legacy `FORK_COPY_MAX_GAP_MS`).
+const FORK_COPY_GAP_MS: i64 = 1000;
 
 /// Use the same complete, exact session header admission for resume and usage.
 pub(crate) fn codex_session_header(
@@ -110,6 +117,16 @@ fn copied_history(header: &Value) -> bool {
         || payload["source"]["subagent"]["thread_spawn"]["parent_thread_id"].is_string()
 }
 
+fn recorded_ms(record: &Value) -> Option<i64> {
+    let recorded = record["timestamp"].as_str()?.parse::<Timestamp>().ok()?;
+    Some(recorded.as_millisecond())
+}
+
+/// A fork without a creation time cannot tell its own usage from its parent's.
+fn unattributable(header: &Value) -> bool {
+    copied_history(header) && recorded_ms(header).is_none()
+}
+
 fn scan_position(
     prior: Option<&Position<Parser>>,
     source: &CodexUsageSource<'_>,
@@ -121,7 +138,7 @@ fn scan_position(
             let (header, _) = codex_session_header(bytes, source.session, source.workspace)
                 .filter(|(_, digest)| digest == source.digest)
                 .ok_or_else(changed_identity)?;
-            if copied_history(&header) {
+            if unattributable(&header) {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
                     "copied Codex transcript history cannot be attributed individually",
@@ -285,8 +302,25 @@ impl Parser {
             return None;
         };
         let payload = &record["payload"];
+        if kind == "event_msg"
+            && payload["type"] == "token_count"
+            && let Some(copied) = self.fork_copies
+            && let Some(recorded) = recorded_ms(&record)
+        {
+            if recorded - copied < FORK_COPY_GAP_MS {
+                self.fork_copies = Some(recorded);
+                return None;
+            }
+            self.fork_copies = None;
+        }
         match kind {
+            // A fork repeats its ancestors' headers after its own.
+            "session_meta" if self.header_read => None,
             "session_meta" => {
+                self.header_read = true;
+                self.fork_copies = copied_history(&record)
+                    .then(|| recorded_ms(&record))
+                    .flatten();
                 self.session_active = payload["id"] == source.session
                     && payload["cwd"]
                         .as_str()
@@ -321,7 +355,7 @@ impl Parser {
             }
             "event_msg" if self.in_workspace && payload["type"] == "token_count" => {
                 let model = self.model.as_ref()?;
-                let timestamp = record["timestamp"].as_str()?.parse::<Timestamp>().ok()?;
+                let timestamp_ms = recorded_ms(&record)?;
                 let info = &payload["info"];
                 let tokens = token_usage(&info["last_token_usage"])?;
                 let reading = (tokens, token_usage(&info["total_token_usage"]));
@@ -332,7 +366,7 @@ impl Parser {
                     provider: AgentProvider::Codex,
                     session: source.session.to_owned(),
                     model: model.clone(),
-                    timestamp_ms: timestamp.as_millisecond(),
+                    timestamp_ms,
                     response_id: None,
                     tokens,
                     reported_cost_usd: None,
