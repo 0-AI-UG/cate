@@ -288,6 +288,36 @@ impl LocalSelectedWorkspace {
         self.client.as_mut()
     }
 
+    /// An explicit retry redials the same document driver. If the local
+    /// runtime is unreachable, that dial may start the installed engine.
+    pub fn retry_connection(
+        &mut self,
+        host: &LocalWorkspaceHost,
+    ) -> Result<(), DocumentTransportError> {
+        let Some(problem) = self.connection_problem() else {
+            return Ok(());
+        };
+        let startup = matches!(problem, ConnectionProblem::Unreachable { .. })
+            .then(|| host.reserve(&self.paths))
+            .transpose()?;
+        let client = self.client.as_mut().expect("connection with a problem");
+        client.retry().map_err(io::Error::other)?;
+        if let Some(mut startup) = startup {
+            let selection = Arc::clone(&self.selection);
+            let public_key = self.public_key;
+            let idle_grace = self.idle_grace;
+            let declaration = client.declaration().clone();
+            client.reconnect_with(Box::pin(async move {
+                let installed =
+                    async move { Ok(selection().await?.selected_installation(public_key).await?) };
+                startup
+                    .retry_local_runtime(installed, declaration, idle_grace)
+                    .await
+            }))?;
+        }
+        Ok(())
+    }
+
     pub fn engine_recovery_prompt(&self) -> Option<&EngineRecoveryPrompt> {
         self.recover.as_deref()
     }

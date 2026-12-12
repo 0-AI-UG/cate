@@ -206,7 +206,7 @@ pub(crate) async fn read_stop(paths: &WorkspacePaths) -> io::Result<Option<Works
     .map_err(io::Error::other)?
 }
 
-async fn check_workspace_stop(
+pub(crate) async fn check_workspace_stop(
     paths: &WorkspacePaths,
     resume: Option<&EpochId>,
 ) -> Result<(), DocumentTransportError> {
@@ -220,7 +220,7 @@ async fn check_workspace_stop(
     }
 }
 
-async fn overlap(paths: &WorkspacePaths) -> io::Result<Option<WorkspaceOverlap>> {
+pub(crate) async fn overlap(paths: &WorkspacePaths) -> io::Result<Option<WorkspaceOverlap>> {
     let paths = paths.clone();
     match tokio::task::spawn_blocking(move || inspect_workspace_overlap(&paths))
         .await

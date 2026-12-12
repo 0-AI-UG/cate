@@ -3370,7 +3370,11 @@ impl Owner {
                     }
                 }
                 Some(Request::RetryConnection(requested)) if requested == folder => {
-                    if let Some(client) = connection.client_mut()
+                    if let DesktopWorkspaceConnection::Local(workspace) = connection {
+                        if let Err(error) = workspace.retry_connection(workspaces.host()) {
+                            notice = Some(format!("Could not retry the workspace. {error}"));
+                        }
+                    } else if let Some(client) = connection.client_mut()
                         && client.connection_problem().is_some()
                     {
                         client.retry().map_err(io::Error::other)?;

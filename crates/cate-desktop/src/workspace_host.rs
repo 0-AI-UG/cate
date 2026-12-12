@@ -2,27 +2,37 @@ use crate::{
     DeviceEnginePins, DocumentTransportError, InstalledEngineVerifier, LocalReconnectSession,
     LocalRuntimeJobs, RuntimeJob, RuntimeJobEvent, RuntimeJobId,
     local_workspace::{
-        LocalWorkspaceStart, installed_runtime_command, open_installed_with_selection,
+        LocalWorkspaceStart, check_workspace_stop, installed_runtime_command,
+        open_installed_with_selection, overlap,
     },
     machine_install::release_version,
-    workspace_connection::WorkspaceEndpoint,
+    workspace_connection::{Control, WorkspaceEndpoint},
 };
 use cate_client::{RuntimeUpdateOrder, runtime_repair_order, runtime_update_order};
-use cate_foundation::{InstalledEngine, paths::WorkspacePaths};
+use cate_foundation::{InstalledEngine, check_local_runtime_configuration, paths::WorkspacePaths};
 use cate_model::EpochId;
 use cate_protocol::{
     ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo, runtime_rpc as rpc,
 };
-use cate_transport::{Frame, FrameReader, FrameWriter, LocalLaunchSlot};
+use cate_transport::{
+    Frame, FrameReader, FrameWriter, LocalLaunchSlot, NegotiatedConnection, connect_local,
+    connect_or_launch_local, probe_local_runtime,
+};
 use std::{
+    collections::BTreeMap,
     future::Future,
     io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Child, Command},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::Mutex as AsyncMutex,
+    time::Instant,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdleUpdateProgress {
@@ -57,6 +67,7 @@ pub struct LocalWorkspaceHost {
     bonjour_helper: Option<PathBuf>,
     browser_passwords_keychain: std::sync::atomic::AtomicBool,
     shell: std::sync::Mutex<Option<std::sync::Arc<crate::RuntimeShell>>>,
+    startups: Mutex<BTreeMap<PathBuf, Weak<AsyncMutex<()>>>>,
 }
 impl Default for LocalWorkspaceHost {
     fn default() -> Self {
@@ -71,6 +82,7 @@ impl LocalWorkspaceHost {
             bonjour_helper: None,
             browser_passwords_keychain: std::sync::atomic::AtomicBool::new(false),
             shell: std::sync::Mutex::new(None),
+            startups: Mutex::default(),
         }
     }
     /// The account shell new runtimes give their terminals, resolved by
@@ -94,8 +106,23 @@ impl LocalWorkspaceHost {
         host
     }
     pub fn reserve(&self, paths: &WorkspacePaths) -> io::Result<LocalWorkspaceStartup> {
+        let endpoint = paths.socket();
+        let mut startups = self
+            .startups
+            .lock()
+            .map_err(|_| io::Error::other("runtime startup lock unavailable"))?;
+        startups.retain(|_, startup| startup.strong_count() != 0);
+        let startup = startups
+            .get(&endpoint)
+            .and_then(Weak::upgrade)
+            .unwrap_or_else(|| {
+                let startup = Arc::new(AsyncMutex::new(()));
+                startups.insert(endpoint, Arc::downgrade(&startup));
+                startup
+            });
         Ok(LocalWorkspaceStartup {
             paths: paths.clone(),
+            startup,
             job: self.jobs.reserve(paths)?,
             verifier: self.verifier.clone(),
             bonjour_helper: self.bonjour_helper.clone(),
@@ -161,6 +188,7 @@ pub struct LocalWorkspaceStartup {
     bonjour_helper: Option<PathBuf>,
     browser_passwords_keychain: bool,
     shell: Option<std::sync::Arc<crate::RuntimeShell>>,
+    startup: Arc<AsyncMutex<()>>,
 }
 impl LocalWorkspaceStartup {
     pub fn id(&self) -> RuntimeJobId {
@@ -168,6 +196,65 @@ impl LocalWorkspaceStartup {
     }
     pub fn pid(&self) -> io::Result<Option<u32>> {
         self.job.pid()
+    }
+
+    /// Retry the existing session without opening another document recovery
+    /// slot. An unavailable endpoint is the only reason to launch an engine.
+    pub(crate) async fn retry_local_runtime(
+        &mut self,
+        installed: impl Future<Output = Result<InstalledEngine, DocumentTransportError>>,
+        declaration: ClientDeclaration,
+        idle_grace: Duration,
+    ) -> Result<Box<Control>, DocumentTransportError> {
+        let _startup = self.startup.lock().await;
+        let endpoint = self.paths.socket();
+        self.job.check_endpoint(&endpoint)?;
+        check_workspace_stop(&self.paths, None).await?;
+        let stream =
+            match probe_local_runtime(&endpoint, Instant::now() + Duration::from_secs(5)).await {
+                Ok(()) => connect_local(&endpoint).await?,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    check_local_runtime_configuration(&self.paths, idle_grace)?;
+                    if let Some(overlap) = overlap(&self.paths).await? {
+                        return Err(DocumentTransportError::WorkspaceOverlap(overlap));
+                    }
+                    let installed = installed.await?;
+                    self.paths
+                        .external_data_directory(installed.installation_root())?;
+                    let lease = self.verifier.verify_for_start(&installed).await?;
+                    let mut command = installed_runtime_command(
+                        &lease,
+                        &self.paths,
+                        idle_grace,
+                        self.bonjour_helper.as_deref(),
+                        self.browser_passwords_keychain,
+                        self.shell.as_deref(),
+                    )?;
+                    // Stop may have completed while we were verifying the build.
+                    check_workspace_stop(&self.paths, None).await?;
+                    match connect_or_launch_local(&endpoint, &mut command, &mut self.job).await {
+                        Ok(stream) => stream,
+                        Err(error) => {
+                            check_workspace_stop(&self.paths, None).await?;
+                            return Err(error.into());
+                        }
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            };
+        let connection = NegotiatedConnection::connect_client(
+            stream,
+            VersionInfo::default(),
+            declaration,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await?;
+        Ok(Control::new(connection, None))
     }
 
     pub(crate) fn require_vacant_recovery_endpoint(&self) -> io::Result<()> {
@@ -521,14 +608,15 @@ impl LocalWorkspaceStartup {
         )
     }
 
-    pub(crate) fn open_selected_for(
+    pub(crate) async fn open_selected_for(
         &mut self,
         pins: impl Future<Output = io::Result<DeviceEnginePins>>,
         public_key: [u8; 44],
         mut start: LocalWorkspaceStart,
         declaration: ClientDeclaration,
         idle_grace: Duration,
-    ) -> impl Future<Output = Result<LocalReconnectSession, DocumentTransportError>> {
+    ) -> Result<LocalReconnectSession, DocumentTransportError> {
+        let _startup = self.startup.lock().await;
         start.bonjour_helper = self.bonjour_helper.clone();
         start.browser_passwords_keychain = self.browser_passwords_keychain;
         start.shell = self.shell.clone();
@@ -541,6 +629,7 @@ impl LocalWorkspaceStartup {
             &mut self.job,
             idle_grace,
         )
+        .await
     }
 }
 
@@ -560,6 +649,45 @@ fn socket_identity(endpoint: &Path) -> io::Result<Option<SocketIdentity>> {
         ))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_foundation::{paths::DataPaths, prepare_private_directory, record_workspace_stop};
+
+    #[tokio::test]
+    async fn retry_respects_a_durable_stop_before_selecting_an_engine() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let folder = run.root().join("workspace");
+        std::fs::create_dir(&folder).unwrap();
+        let paths =
+            WorkspacePaths::new(&folder, &DataPaths::new(&run.root().join("data")).unwrap())
+                .unwrap();
+        prepare_private_directory(paths.directory()).unwrap();
+        let epoch = EpochId::new("deliberately-stopped").unwrap();
+        record_workspace_stop(&paths, &epoch).unwrap();
+        let host = LocalWorkspaceHost::new();
+        let mut startup = host.reserve(&paths).unwrap();
+        let result = startup
+            .retry_local_runtime(
+                async {
+                    panic!("Retry may not select a build for a deliberately stopped workspace")
+                },
+                ClientDeclaration {
+                    public_key: vec![1],
+                    name: "Retry fixture".into(),
+                    features: vec![],
+                },
+                Duration::from_secs(5),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(DocumentTransportError::WorkspaceStopped(stopped))
+            if stopped.epoch == epoch)
+        );
+        assert!(startup.pid().unwrap().is_none());
     }
 }
 
