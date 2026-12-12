@@ -95,6 +95,7 @@ impl BundledSkills {
             _ => None,
         };
         let changed = self.catalog_mirrors_changed.clone();
+        let storage = trust.skill_state_directory().to_owned();
         trust
             .write_project_skill(false, move |root, writer| {
                 let target = rpc::InstalledCatalogSkill {
@@ -104,6 +105,11 @@ impl BundledSkills {
                 };
                 let reinstall =
                     mirror::catalog::prepare_reinstall(&writer, &target, &commit, &files)?;
+                let installed = rpc::CatalogInstallationTarget::External(target.clone());
+                let managed = mirror::catalog::managed(&writer, &request.id, request.provider)?;
+                // A skill renamed at its source moves: there is nothing to
+                // update in the new directory yet.
+                let moves = !managed.is_empty() && !managed.contains(&installed);
                 let published = publish_catalog(
                     &writer,
                     &request,
@@ -111,8 +117,9 @@ impl BundledSkills {
                     &commit,
                     &files,
                     legacy_id.as_deref(),
-                    update,
+                    update && !moves,
                 )?;
+                retire_others(root, &storage, &writer, managed, &installed)?;
                 changed.notify_one();
                 drop((registered, curated));
                 drop(files);
@@ -358,6 +365,31 @@ fn publish_catalog(
         }
         (result, _) => result,
     }
+}
+
+/// One managed copy per skill and provider (legacy `writeSkillLocked`): the
+/// copies `installed` replaced go, with their mirrors. Files the person
+/// edited stay, unmanaged.
+pub(super) fn retire_others(
+    workspace: &Path,
+    storage: &Path,
+    writer: &ConfinedFileWriter,
+    managed: Vec<rpc::CatalogInstallationTarget>,
+    installed: &rpc::CatalogInstallationTarget,
+) -> Result<(), RpcError> {
+    for previous in managed.into_iter().filter(|target| target != installed) {
+        match previous {
+            rpc::CatalogInstallationTarget::External(target) => {
+                remove(writer, &target)?;
+                mirror::reconcile_catalog_removals(workspace, storage, writer, &[target]);
+            }
+            rpc::CatalogInstallationTarget::Bundled(target) => {
+                BundledSkills::remove(writer, &target)?;
+                mirror::reconcile(workspace, writer, [target]);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn remove(

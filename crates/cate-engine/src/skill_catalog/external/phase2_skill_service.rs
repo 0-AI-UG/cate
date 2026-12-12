@@ -128,7 +128,6 @@ fn target(provider: AgentProvider) -> rpc::CatalogSkillTarget {
 }
 
 #[tokio::test]
-#[ignore = "gap: skill-update-cannot-relocate-renamed-catalog-install"]
 async fn a_renamed_catalog_update_retires_the_previous_destination_and_uninstalls_by_receipt() {
     let workspace = Workspace::start().await;
     let provider = AgentProvider::Codex;
@@ -168,6 +167,50 @@ async fn a_renamed_catalog_update_retires_the_previous_destination_and_uninstall
         rpc::BundledSkillRemoval::Removed
     );
     assert!(!current.exists());
+    workspace.stop().await;
+}
+
+#[tokio::test]
+async fn an_install_under_another_directory_replaces_the_managed_copy_and_keeps_edits() {
+    let workspace = Workspace::start().await;
+    let provider = AgentProvider::Codex;
+    workspace.install(provider).await;
+    let prior = workspace.root.join(".codex/skills/cate-cli");
+    fs::write(prior.join("refs/guide.md"), b"my notes").unwrap();
+
+    let result = workspace
+        .owner
+        .install_catalog_with(
+            &workspace.runtime.trust(),
+            target(provider),
+            false,
+            |_, _| {
+                std::future::ready(Ok(FetchedBundle {
+                    commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                    files: BTreeMap::from([(
+                        "SKILL.md".into(),
+                        b"---\nname: renamed-skill\n---\nbody\n".to_vec(),
+                    )]),
+                    proves_legacy_path: false,
+                }))
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(fs::read(prior.join("refs/guide.md")).unwrap(), b"my notes");
+    assert!(!prior.join("SKILL.md").exists());
+    let managed = workspace
+        .runtime
+        .trust()
+        .write_project_skill(false, |_, writer| {
+            mirror::catalog::inventory(&writer, SKILL)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        managed,
+        [rpc::CatalogInstallationTarget::External(result.target)]
+    );
     workspace.stop().await;
 }
 

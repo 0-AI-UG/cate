@@ -134,9 +134,15 @@ impl BundledSkills {
                 if request.valid() =>
             {
                 let catalog = self.clone();
+                let storage = trust.skill_state_directory().to_owned();
                 match trust
                     .write_project_skill(false, move |root, writer| {
-                        let result = catalog.install(&writer, request.clone(), update)?;
+                        let installed = rpc::CatalogInstallationTarget::Bundled(request.clone());
+                        let managed =
+                            mirror::catalog::managed(&writer, &request.id, request.provider)?;
+                        let moves = !managed.is_empty() && !managed.contains(&installed);
+                        let result = catalog.install(&writer, request.clone(), update && !moves)?;
+                        external::retire_others(root, &storage, &writer, managed, &installed)?;
                         mirror::reconcile(root, &writer, [request]);
                         Ok(result)
                     })

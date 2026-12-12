@@ -629,7 +629,15 @@ async fn reconcile_legacy_seed(config: &EngineConfig) {
         .await,
         Reply::Ok(_)
     ));
-    let current = output::<trust_rpc::Snapshot>(peer.call::<trust_rpc::Snapshot>(&()).await);
+    // Seeding can still hold the trust worker right after a trusted start.
+    let current = loop {
+        match peer.call::<trust_rpc::Snapshot>(&()).await {
+            Reply::Error(cause) if cause.code == RpcErrorCode::ResourceExhausted => {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            reply => break output::<trust_rpc::Snapshot>(reply),
+        }
+    };
     if !current.trusted {
         let granted = output::<trust_rpc::Change>(
             peer.call::<trust_rpc::Change>(&TrustChange {

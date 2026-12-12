@@ -270,62 +270,75 @@ pub(in crate::skill_catalog) fn inventory(
     writer: &ConfinedFileWriter,
     id: &str,
 ) -> Result<Vec<CatalogInstallationTarget>, RpcError> {
-    let mut targets = BTreeMap::new();
+    let mut targets = Vec::new();
     for provider in AgentProvider::ALL {
-        let parent = Path::new(provider.definition().project_skills);
-        let directories = entries(writer, parent).map_err(|cause| RpcError {
-            code: cause.code,
-            message: if cause.code == RpcErrorCode::ResourceExhausted {
-                "skill installation inventory exceeds its directory entry limit"
-            } else {
-                "provider skill directory could not be verified"
-            }
-            .into(),
-        })?;
-        for entry in directories {
-            if entry.kind != DirectoryEntryKind::Directory {
-                continue;
-            }
-            let Ok(directory) = entry.name.into_string() else {
-                continue;
-            };
-            let Ok(Some((record, _))) = load_ownership(writer, &parent.join(&directory)) else {
-                continue;
-            };
-            if record.id != id {
-                continue;
-            }
-            let target = if record.catalog.is_some() {
-                let target = InstalledCatalogSkill {
-                    id: id.to_owned(),
-                    provider,
-                    directory,
-                };
-                if !target.valid() || !record.matches(id, provider, Some(&target.directory)) {
-                    continue;
-                }
-                CatalogInstallationTarget::External(target)
-            } else {
-                let target = BundledSkillTarget {
-                    id: id.to_owned(),
-                    provider,
-                };
-                if id.strip_prefix(BUNDLED_SKILL_ID_PREFIX) != Some(directory.as_str())
-                    || !target.valid()
-                    || !record.matches(id, provider, None)
-                {
-                    continue;
-                }
-                CatalogInstallationTarget::Bundled(target)
-            };
-            if targets.insert(provider, target).is_some() {
-                return Err(conflict(
-                    "multiple managed installations match this skill and provider",
-                ));
-            }
+        let mut managed = managed(writer, id, provider)?;
+        if managed.len() > 1 {
+            return Err(conflict(
+                "multiple managed installations match this skill and provider",
+            ));
         }
+        targets.append(&mut managed);
     }
-    Ok(targets.into_values().collect())
+    Ok(targets)
+}
+
+/// Every copy of the skill Cate manages for `provider`, whatever its
+/// directory is named.
+pub(in crate::skill_catalog) fn managed(
+    writer: &ConfinedFileWriter,
+    id: &str,
+    provider: AgentProvider,
+) -> Result<Vec<CatalogInstallationTarget>, RpcError> {
+    let mut targets = Vec::new();
+    let parent = Path::new(provider.definition().project_skills);
+    let directories = entries(writer, parent).map_err(|cause| RpcError {
+        code: cause.code,
+        message: if cause.code == RpcErrorCode::ResourceExhausted {
+            "skill installation inventory exceeds its directory entry limit"
+        } else {
+            "provider skill directory could not be verified"
+        }
+        .into(),
+    })?;
+    for entry in directories {
+        if entry.kind != DirectoryEntryKind::Directory {
+            continue;
+        }
+        let Ok(directory) = entry.name.into_string() else {
+            continue;
+        };
+        let Ok(Some((record, _))) = load_ownership(writer, &parent.join(&directory)) else {
+            continue;
+        };
+        if record.id != id {
+            continue;
+        }
+        targets.push(if record.catalog.is_some() {
+            let target = InstalledCatalogSkill {
+                id: id.to_owned(),
+                provider,
+                directory,
+            };
+            if !target.valid() || !record.matches(id, provider, Some(&target.directory)) {
+                continue;
+            }
+            CatalogInstallationTarget::External(target)
+        } else {
+            let target = BundledSkillTarget {
+                id: id.to_owned(),
+                provider,
+            };
+            if id.strip_prefix(BUNDLED_SKILL_ID_PREFIX) != Some(directory.as_str())
+                || !target.valid()
+                || !record.matches(id, provider, None)
+            {
+                continue;
+            }
+            CatalogInstallationTarget::Bundled(target)
+        });
+    }
+    Ok(targets)
 }
 
 fn entries(writer: &ConfinedFileWriter, directory: &Path) -> Result<Vec<DirectoryEntry>, RpcError> {

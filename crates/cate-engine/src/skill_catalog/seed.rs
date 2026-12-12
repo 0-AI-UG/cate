@@ -170,6 +170,11 @@ impl BundledSkills {
             return Ok(());
         }
 
+        // Managed under another directory name: that copy is the installed one.
+        if !super::mirror::catalog::managed(writer, &target.id, target.provider)?.is_empty() {
+            return Ok(());
+        }
+
         let legacy = if intent.is_none() {
             super::legacy::legacy_seed_intent(writer, &target).map_err(|_| state_error())?
         } else {
