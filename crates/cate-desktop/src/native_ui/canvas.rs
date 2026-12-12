@@ -1495,12 +1495,12 @@ impl WorkspaceCanvas {
             let lens = self.active_lens();
             scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
                 let rect = scene_rect(viewport, layout_rect, width, height)?;
+                let frame = self.dock_state.node_motion.frame(id, rect, now);
                 let emphasis =
                     node_dock::NodeEmphasis::of(self.selection.contains(id), self.selection.len());
                 let dimmed = emphasis != node_dock::NodeEmphasis::Active;
                 let peeked = self
                     .dock_state
-                let frame = self.dock_state.node_motion.frame(id, rect, now);
                     .peek
                     .as_ref()
                     .and_then(|peek| peek.node.as_ref());
