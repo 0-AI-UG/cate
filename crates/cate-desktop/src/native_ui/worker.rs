@@ -60,6 +60,7 @@ use cate_protocol::{
     terminal_rpc::LaunchPalette,
 };
 use cate_transport::machine::SshTarget;
+use kept::KeptWorkspaces;
 use remote::{MACHINE_TIMEOUT, MachineFolders, PickedMachine, RemoteMachine};
 use std::{
     collections::BTreeMap, ffi::OsString, io, num::NonZeroU64, os::unix::ffi::OsStringExt,
@@ -89,6 +90,7 @@ mod file_export_test;
 mod files_panel_test;
 #[cfg(test)]
 mod image_preview_test;
+mod kept;
 #[cfg(test)]
 mod lifecycle_test;
 mod presence;
@@ -191,6 +193,18 @@ pub(super) struct PresenceScreen {
 
 pub(super) enum Request {
     Open(PathBuf),
+    /// Which of these workspaces, or of every one this window has open, stop
+    /// while work runs there once the window leaves them.
+    AskLeaving {
+        workspaces: Option<Vec<DesktopWorkspace>>,
+        answer: tokio::sync::oneshot::Sender<Vec<super::leaving::StoppingWorkspace>>,
+    },
+    /// Leaves workspaces on purpose and drops them from the sidebar. When
+    /// the shown one closes, `next` shows.
+    CloseWorkspaces {
+        closing: Vec<DesktopWorkspace>,
+        next: Option<DesktopWorkspace>,
+    },
     /// Reopen the last opened workspace still in the sidebar (the launch
     /// window, legacy `restoreLastWorkspace`); Welcome stays otherwise.
     OpenLastWorkspace,
@@ -536,7 +550,6 @@ pub(super) enum Request {
 #[derive(Clone, Copy)]
 pub(super) enum SavedWorkspaceAction {
     Open,
-    Close,
     Forget,
 }
 
@@ -925,12 +938,16 @@ impl Worker {
 
 enum NextOpen {
     Folder(PathBuf),
+    Saved(DesktopWorkspace),
     Machine(Box<PickedMachine>),
     Join(cate_protocol::pairing::DirectInvitation),
 }
 
-#[derive(Default)]
-struct DriveState {
+struct DriveState<'a> {
+    /// The workspaces this window has open and does not show.
+    open: &'a mut KeptWorkspaces,
+    /// The shown workspace leaves on purpose: the person closed it.
+    closing_shown: bool,
     next_prompt: u64,
     file_clipboard: FileClipboard,
     presence_attachment: u64,
@@ -1038,10 +1055,12 @@ impl Owner {
         terminal_palette: Option<watch::Receiver<LaunchPalette>>,
     ) -> io::Result<()> {
         let observe = observe_device_settings(workspaces, self.updates.clone());
-        tokio::select! {
-            result = self.drive_screens(workspaces, browser_updates, terminal_palette) => result,
+        let mut open = KeptWorkspaces::default();
+        let result = tokio::select! {
+            result = self.drive_screens(workspaces, browser_updates, terminal_palette, &mut open) => result,
             never = observe => match never {},
-        }
+        };
+        result.and(open.finish(self.quit_blockers.restarting()).await)
     }
 
     async fn drive_screens(
@@ -1049,6 +1068,7 @@ impl Owner {
         workspaces: &DesktopWorkspaces,
         browser_updates: Option<mpsc::Sender<BrowserUpdate>>,
         terminal_palette: Option<watch::Receiver<LaunchPalette>>,
+        open: &mut KeptWorkspaces,
     ) -> io::Result<()> {
         let mut preference_error = match workspaces.canvas_snapping().await {
             Ok(enabled) => {
@@ -1156,9 +1176,15 @@ impl Owner {
         navigation.open_window(WINDOW, None)?;
         self.show(Screen::Welcome, preference_error);
         let mut drive_state = DriveState {
+            open,
+            closing_shown: false,
+            next_prompt: 0,
+            file_clipboard: FileClipboard::default(),
+            presence_attachment: 0,
             browser_updates,
+            handoff: None,
+            next_open: None,
             terminal_palette,
-            ..DriveState::default()
         };
         let mut stopped_workspace: Option<StoppedWorkspace> = None;
         let mut failed_open: Option<DesktopWorkspace> = None;
@@ -1178,6 +1204,7 @@ impl Owner {
                     NextOpen::Folder(folder) => {
                         (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
                     }
+                    NextOpen::Saved(workspace) => (workspace, WorkspaceOpen::Saved),
                     NextOpen::Machine(picked) => {
                         self.ssh_scope = Some(picked.scope);
                         machine = Some(picked.machine);
@@ -1403,39 +1430,45 @@ impl Owner {
                         });
                         continue;
                     }
-                    Request::SavedWorkspace(workspace, action) => {
-                        // Legacy `closeWorkspaces`: closing the shown (failed)
-                        // workspace shows its nearest listed neighbour.
-                        let successor = (matches!(action, SavedWorkspaceAction::Close)
-                            && failed_open.as_ref() == Some(&workspace))
-                        .then(|| {
-                            super::sidebar_menu::next_after_close(
-                                &self.updates.borrow().history.listed,
-                                &workspace,
-                            )
-                        })
-                        .flatten();
-                        let history = workspaces.history();
-                        let result = match action {
-                            SavedWorkspaceAction::Close => history.close(&workspace).await,
-                            SavedWorkspaceAction::Forget => {
-                                workspaces.forget_closed(&workspace).await
+                    Request::AskLeaving {
+                        workspaces: wanted,
+                        answer,
+                    } => {
+                        drive_state.open.answer_leaving(None, wanted, answer).await;
+                        continue;
+                    }
+                    Request::CloseWorkspaces { closing, next } => {
+                        let notice = self
+                            .close_workspaces(workspaces, drive_state.open, &closing)
+                            .await;
+                        let shown = failed_open
+                            .as_ref()
+                            .or(stopped_workspace.as_ref().map(|(folder, _)| folder));
+                        if shown.is_some_and(|shown| !closing.contains(shown)) {
+                            self.updates
+                                .send_modify(|snapshot| snapshot.notice = notice);
+                            continue;
+                        }
+                        match next {
+                            Some(next) if notice.is_none() => (next, WorkspaceOpen::Saved),
+                            _ => {
+                                failed_open = None;
+                                stopped_workspace = None;
+                                self.show(Screen::Welcome, notice);
+                                continue;
                             }
-                            SavedWorkspaceAction::Open => unreachable!(),
-                        };
+                        }
+                    }
+                    Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget) => {
+                        let result = workspaces.forget_closed(&workspace).await;
                         let refreshed = self.refresh_history(workspaces).await;
                         let notice = match (result, refreshed) {
                             (Ok(true), Ok(())) => None,
                             (Ok(false), Ok(())) => Some("The saved workspace list changed.".into()),
                             (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
                         };
-                        match successor {
-                            Some(next) if notice.is_none() => (next, WorkspaceOpen::Saved),
-                            _ => {
-                                self.show(Screen::Welcome, notice);
-                                continue;
-                            }
-                        }
+                        self.show(Screen::Welcome, notice);
+                        continue;
                     }
                     _ => continue,
                 }
@@ -1451,7 +1484,16 @@ impl Owner {
             {
                 self.show(Screen::Opening, None);
                 let result = match self.remote_startup(workspaces, target.clone()) {
-                    Ok(startup) => self.await_remote(workspaces, startup).await,
+                    Ok(startup) => {
+                        self.await_remote(
+                            workspaces,
+                            drive_state.open,
+                            &mut drive_state.next_open,
+                            &folder,
+                            startup,
+                        )
+                        .await
+                    }
                     Err(error) => Err(error),
                 };
                 match result {
@@ -1587,14 +1629,14 @@ impl Owner {
         folder: DesktopWorkspace,
         intent: WorkspaceOpen,
         machine: Option<&RemoteMachine>,
-        state: &mut DriveState,
+        state: &mut DriveState<'_>,
     ) -> io::Result<Option<StoppedWorkspace>> {
-        let next_prompt = &mut state.next_prompt;
         let handoff = match &intent {
             WorkspaceOpen::Folder(proof) => proof.clone(),
             _ => None,
         };
         self.show(Screen::Opening, None);
+        state.open.release(&folder).await?;
         let mut pending = Box::pin(async {
             let deadline = tokio::time::Instant::now()
                 + machine.map_or(std::time::Duration::from_secs(15), |_| MACHINE_TIMEOUT);
@@ -1647,16 +1689,13 @@ impl Owner {
             }
         });
         let mut opening = loop {
-            tokio::select! {
+            let incoming = tokio::select! {
                 biased;
                 _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
-                incoming = self.incoming.recv() => {
-                    if Self::withdraws_open(&self.updates, incoming.as_ref()) {
-                        return Ok(None);
-                    }
-                }
+                incoming = self.incoming.recv() => incoming,
                 result = workspaces.host().step() => {
                     result?;
+                    continue;
                 }
                 result = &mut pending => match result {
                     Ok(opening) => break opening,
@@ -1670,6 +1709,18 @@ impl Owner {
                         });
                     }
                 },
+            };
+            if self
+                .serve_while_opening(
+                    workspaces,
+                    state.open,
+                    &mut state.next_open,
+                    &folder,
+                    incoming,
+                )
+                .await
+            {
+                return Ok(None);
             }
         };
         drop(pending);
@@ -1686,7 +1737,7 @@ impl Owner {
             if let Some(prompt) = opening.busy_update_prompt() {
                 if update.as_ref().is_none_or(|(_, seen)| seen != prompt) {
                     update = Some((
-                        RuntimeUpdateControl::new(next_prompt, prompt.target())?,
+                        RuntimeUpdateControl::new(&mut state.next_prompt, prompt.target())?,
                         prompt.clone(),
                     ));
                 }
@@ -1704,17 +1755,18 @@ impl Owner {
                 update = None;
                 if displayed.is_none() {
                     let folder = prompt.workspace();
-                    *next_prompt = next_prompt
+                    state.next_prompt = state
+                        .next_prompt
                         .checked_add(1)
                         .ok_or_else(|| io::Error::other("workspace trust request IDs exhausted"))?;
                     self.show(
                         Screen::Trust {
-                            request: *next_prompt,
+                            request: state.next_prompt,
                             folder: folder.clone(),
                         },
                         update_notice.clone(),
                     );
-                    displayed = Some((*next_prompt, prompt));
+                    displayed = Some((state.next_prompt, prompt));
                 }
             } else {
                 update = None;
@@ -1722,7 +1774,7 @@ impl Owner {
                 self.show(Screen::Opening, update_notice.clone());
             }
 
-            tokio::select! {
+            let incoming = tokio::select! {
                 biased;
                 _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
                 incoming = self.incoming.recv() => match incoming {
@@ -1737,6 +1789,7 @@ impl Owner {
                             }
                             opening.answer_trust(prompt, true)?;
                         }
+                        continue;
                     }
                     Some(Request::AnswerRuntimeUpdate { folder: requested, request, approved })
                         if requested == folder
@@ -1754,14 +1807,16 @@ impl Owner {
                                 update_notice = Some(format!("Could not confirm the engine update. {error}"));
                             }
                         }
+                        continue;
                     }
-                    request if Self::withdraws_open(&self.updates, request.as_ref()) => return Ok(None),
-                    _ => {}
+                    incoming => incoming,
                 },
                 result = workspaces.host().step() => {
                     result?;
+                    continue;
                 },
-                result = Box::pin(opening.step(workspaces.host())) => match result.map_err(io::Error::other)? {
+                result = Box::pin(opening.step(workspaces.host())) => {
+                    match result.map_err(io::Error::other)? {
                     Some(SelectedWorkspaceProgress::HistoryRecorded(result)) => {
                         break result.err().map(|error| format!("Saving workspace history: {error}")).or(update_notice);
                     }
@@ -1785,7 +1840,21 @@ impl Owner {
                     }
                     None => return Ok(None),
                     _ => {}
+                    }
+                    continue;
                 }
+            };
+            if self
+                .serve_while_opening(
+                    workspaces,
+                    state.open,
+                    &mut state.next_open,
+                    &folder,
+                    incoming,
+                )
+                .await
+            {
+                return Ok(None);
             }
         };
         let mut connection = opening.take_connection().ok_or_else(|| {
@@ -1814,6 +1883,9 @@ impl Owner {
             .err()
             .map(|error| format!("Reading workspace history: {error}")));
         let _ = navigation.select_workspace(WINDOW, &active);
+        if active != folder {
+            state.open.release(&active).await?;
+        }
         let result = self
             .watch_workspace(
                 workspaces,
@@ -1830,8 +1902,18 @@ impl Owner {
                 _ => false,
             });
         let closed_browser = workspaces.close_browser_host(&connection).await;
-        if let Some(client) = connection.client_mut() {
-            client.stop();
+        // The app quits, or this window closed.
+        let window_gone = *self.closing.borrow() || self.incoming.is_closed();
+        let closed = std::mem::take(&mut state.closing_shown);
+        let leaves = closed || window_gone && !self.quit_blockers.restarting();
+        if matches!(result, Ok(None)) && !closed && !window_gone {
+            state.open.keep(connection, self.ssh_scope.take()).await?;
+        } else if let Some(client) = connection.client_mut() {
+            if leaves {
+                client.leave().await;
+            } else {
+                client.stop();
+            }
             client.persist().await.map_err(io::Error::other)?;
         }
         let stopped = result?;
@@ -1845,10 +1927,12 @@ impl Owner {
         navigation: &mut DesktopNavigation,
         connection: &mut DesktopWorkspaceConnection,
         notice: Option<String>,
-        state: &mut DriveState,
+        state: &mut DriveState<'_>,
         mut incoming_handoff: Option<FileHandoff>,
     ) -> io::Result<Option<WorkspaceStopped>> {
         let DriveState {
+            open,
+            closing_shown,
             next_prompt,
             file_clipboard,
             presence_attachment,
@@ -3297,16 +3381,33 @@ impl Owner {
                         client.retry().map_err(io::Error::other)?;
                     }
                 }
-                // The sidebar edits the list while a workspace is shown: another
-                // workspace closes or is forgotten, or the rows move.
-                Some(Request::SavedWorkspace(
-                    workspace,
-                    action @ (SavedWorkspaceAction::Close | SavedWorkspaceAction::Forget),
-                )) if workspace != folder => {
-                    let result = match action {
-                        SavedWorkspaceAction::Forget => workspaces.forget_closed(&workspace).await,
-                        _ => workspaces.history().close(&workspace).await,
-                    };
+                // The sidebar edits the list while a workspace is shown.
+                Some(Request::AskLeaving {
+                    workspaces: wanted,
+                    answer,
+                }) => {
+                    let shown = connection.client_mut().map(|client| (&folder, client));
+                    open.answer_leaving(shown, wanted, answer).await;
+                }
+                Some(Request::CloseWorkspaces { closing, next }) => {
+                    let closes = closing.contains(&folder);
+                    if closes
+                        && let Some(client) = connection.client_mut()
+                        && !files.leave_workspace(client).await
+                    {
+                        continue;
+                    }
+                    notice = self.close_workspaces(workspaces, open, &closing).await;
+                    if closes && notice.is_none() {
+                        *closing_shown = true;
+                        *next_open = next.map(NextOpen::Saved);
+                        return Ok(None);
+                    }
+                }
+                Some(Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget))
+                    if workspace != folder =>
+                {
+                    let result = workspaces.forget_closed(&workspace).await;
                     if let Err(error) =
                         result.and(self.refresh_history(workspaces).await.map(|()| true))
                     {

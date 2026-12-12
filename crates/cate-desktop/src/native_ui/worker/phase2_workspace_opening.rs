@@ -536,17 +536,7 @@ async fn restart_publishes_opening_then_the_last_nonempty_workspace_without_welc
 }
 
 #[tokio::test]
-#[ignore = "gap: desktop-workspace-close-dropped-during-successor-open"]
 async fn closing_the_shown_workspace_keeps_the_close_request_during_successor_open() {
-    close_workspace_and_relaunch(false).await;
-}
-
-#[tokio::test]
-async fn closing_a_workspace_after_the_successor_mounts_persists_through_device_restart() {
-    close_workspace_and_relaunch(true).await;
-}
-
-async fn close_workspace_and_relaunch(defer_close_until_mounted: bool) {
     tokio::time::timeout(
         Duration::from_secs(40),
         Box::pin(async {
@@ -601,13 +591,7 @@ async fn close_workspace_and_relaunch(defer_close_until_mounted: bool) {
                     let listed = [alpha.clone(), beta.clone(), gamma.clone()];
                     wait_for_close_sidebar(&mut window, Some(beta), &listed).await;
 
-                    close_shown_sidebar_workspace(
-                        &mut window,
-                        beta,
-                        Some(gamma),
-                        defer_close_until_mounted,
-                    )
-                    .await;
+                    close_shown_sidebar_workspace(&mut window, beta, Some(gamma)).await;
                     wait_for_close_sidebar(
                         &mut window,
                         Some(gamma),
@@ -636,22 +620,10 @@ async fn close_workspace_and_relaunch(defer_close_until_mounted: bool) {
                         &[alpha.clone(), gamma.clone()],
                     )
                     .await;
-                    close_shown_sidebar_workspace(
-                        &mut window,
-                        gamma,
-                        Some(alpha),
-                        defer_close_until_mounted,
-                    )
-                    .await;
+                    close_shown_sidebar_workspace(&mut window, gamma, Some(alpha)).await;
                     wait_for_close_sidebar(&mut window, Some(alpha), std::slice::from_ref(alpha))
                         .await;
-                    close_shown_sidebar_workspace(
-                        &mut window,
-                        alpha,
-                        None,
-                        defer_close_until_mounted,
-                    )
-                    .await;
+                    close_shown_sidebar_workspace(&mut window, alpha, None).await;
                     wait_for_close_sidebar(&mut window, None, &[]).await;
                 },
             )
@@ -674,6 +646,113 @@ async fn close_workspace_and_relaunch(defer_close_until_mounted: bool) {
     )
     .await
     .expect("private sidebar close and device restart fixture deadline");
+}
+
+/// The devices other than `observer` connected to its workspace, once `ready`.
+async fn wait_for_devices(
+    observer: &mut cate_desktop::LocalReconnectSession,
+    ready: impl Fn(&[String]) -> bool,
+) {
+    while !observer
+        .leave_outcome()
+        .await
+        .is_some_and(|outcome| ready(&outcome.other_devices))
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_window_stays_connected_to_a_workspace_it_stops_showing_until_it_is_closed() {
+    tokio::time::timeout(
+        Duration::from_secs(40),
+        Box::pin(async {
+            let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let data = run.root().join("d");
+            let engine_root = run.root().join("empty-engine-root");
+            fs::create_dir(run.root().join("home")).unwrap();
+            prepare_private_directory(&engine_root).unwrap();
+            let [alpha_path, beta_path] = ["alpha", "beta"].map(|name| {
+                let folder = run.root().join(name);
+                fs::create_dir(&folder).unwrap();
+                folder.canonicalize().unwrap()
+            });
+            let alpha_runtime = start_fixture_runtime(run.root(), &alpha_path, &data).await;
+            let beta_runtime = start_fixture_runtime(run.root(), &beta_path, &data).await;
+            let paths = WorkspacePaths::new(&alpha_path, &DataPaths::new(&data).unwrap()).unwrap();
+            let mut observer = cate_desktop::LocalReconnectSession::new(
+                LocalDocumentSession::new(ClientId::new("observer").unwrap()),
+                paths.socket(),
+                ClientDeclaration {
+                    public_key: vec![112],
+                    name: "observer".into(),
+                    features: vec![],
+                },
+            );
+            while !matches!(observer.state(), cate_client::ReconnectState::Live { .. }) {
+                observer.step().await.unwrap();
+            }
+            let mut device = open_fixture_device(data, engine_root).await;
+            let alpha = DesktopWorkspace::Local(alpha_path.clone());
+            let beta = DesktopWorkspace::Local(beta_path.clone());
+            let observer = &mut observer;
+            drive_opening_window(
+                &device,
+                run.root(),
+                alpha_path,
+                None,
+                |mut window| async move {
+                    let connected = |devices: &[String]| devices == ["workspace opening fixture"];
+                    window.welcome().await;
+                    window.open_and_accept().await;
+                    wait_for_devices(observer, connected).await;
+                    // Opening another workspace leaves the first connected.
+                    window.folder = beta_path;
+                    let mut snapshots = window.snapshots.clone();
+                    open_after_trust(
+                        &window.requests,
+                        &mut snapshots,
+                        window.folder.clone(),
+                        None,
+                        true,
+                    )
+                    .await;
+                    wait_for_devices(observer, connected).await;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    wait_for_devices(observer, connected).await;
+
+                    let (answer, stopping) = tokio::sync::oneshot::channel();
+                    window
+                        .requests
+                        .send(Request::AskLeaving {
+                            workspaces: None,
+                            answer,
+                        })
+                        .await
+                        .unwrap();
+                    assert_eq!(stopping.await.unwrap(), [], "nothing runs there");
+
+                    window
+                        .requests
+                        .send(Request::CloseWorkspaces {
+                            closing: vec![alpha.clone()],
+                            next: None,
+                        })
+                        .await
+                        .unwrap();
+                    wait_for_devices(observer, |devices| devices.is_empty()).await;
+                    wait_for_close_sidebar(&mut window, Some(&beta), std::slice::from_ref(&beta))
+                        .await;
+                },
+            )
+            .await;
+            assert!(device.finish_exit().await.unwrap().is_empty());
+            stop_fixture(alpha_runtime).await;
+            stop_fixture(beta_runtime).await;
+        }),
+    )
+    .await
+    .expect("private open workspaces fixture deadline");
 }
 
 async fn wait_for_close_sidebar(
@@ -725,33 +804,18 @@ async fn close_shown_sidebar_workspace(
     window: &mut OpeningWindow,
     closing: &DesktopWorkspace,
     expected_next: Option<&DesktopWorkspace>,
-    defer_close_until_mounted: bool,
 ) {
-    use crate::native_ui::sidebar_menu::next_after_close;
+    use crate::native_ui::leaving::next_after_close;
 
     let listed = window.snapshots.borrow().history.listed.clone();
-    let next = next_after_close(&listed, closing);
+    let next = next_after_close(&listed, closing, std::slice::from_ref(closing));
     assert_eq!(next.as_ref(), expected_next);
-    window.requests.send(Request::Back).await.unwrap();
-    if let Some(next) = next {
-        window
-            .requests
-            .send(Request::SavedWorkspace(
-                next.clone(),
-                SavedWorkspaceAction::Open,
-            ))
-            .await
-            .unwrap();
-        if defer_close_until_mounted {
-            wait_for_close_sidebar(window, Some(&next), &listed).await;
-        }
-    }
     window
         .requests
-        .send(Request::SavedWorkspace(
-            closing.clone(),
-            SavedWorkspaceAction::Close,
-        ))
+        .send(Request::CloseWorkspaces {
+            closing: vec![closing.clone()],
+            next,
+        })
         .await
         .unwrap();
 }

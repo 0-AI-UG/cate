@@ -500,12 +500,11 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                     .await
                     .unwrap();
                 wait_share(&mut snapshots, |share| share.open).await;
-                requests.send(Request::Back).await.unwrap();
                 requests
-                    .send(Request::SavedWorkspace(
-                        folder.clone(),
-                        SavedWorkspaceAction::Close,
-                    ))
+                    .send(Request::CloseWorkspaces {
+                        closing: vec![folder.clone()],
+                        next: None,
+                    })
                     .await
                     .unwrap();
                 snapshots

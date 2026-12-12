@@ -10,7 +10,7 @@
 use super::{
     WorkspacesView,
     design::{self, ActiveCateTheme},
-    worker::{Request, SavedWorkspaceAction},
+    worker::Request,
 };
 use cate_desktop::DesktopWorkspace;
 use gpui_kit::{
@@ -237,6 +237,7 @@ impl WorkspacesView {
     pub(super) fn delete_key_in_sidebar(
         &mut self,
         event: &KeyDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !matches!(event.keystroke.key.as_str(), "delete" | "backspace")
@@ -246,7 +247,7 @@ impl WorkspacesView {
         {
             return false;
         }
-        self.close_selected_workspaces(cx);
+        self.close_selected_workspaces(window, cx);
         true
     }
 
@@ -263,35 +264,18 @@ impl WorkspacesView {
 
     /// "Close N Workspaces" (legacy `closeSelected`): the shown workspace
     /// gives way to the nearest one left, else Welcome.
-    pub(super) fn close_selected_workspaces(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_selected_workspaces(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let selected = self.listed_selection();
         if selected.is_empty() {
             return;
         }
         self.sidebar_selection.clear();
         self.sidebar_anchor = None;
-        if let super::Screen::Workspace { folder, .. } = &self.snapshot.screen
-            && selected.contains(folder)
-        {
-            let remaining: Vec<_> = self
-                .snapshot
-                .history
-                .listed
-                .iter()
-                .filter(|workspace| !selected.contains(workspace) || *workspace == folder)
-                .cloned()
-                .collect();
-            match super::sidebar_menu::next_after_close(&remaining, folder) {
-                Some(next) => self.switch_workspace(next, cx),
-                None => self.request(Request::Back, cx),
-            }
-        }
-        for workspace in selected {
-            self.request(
-                Request::SavedWorkspace(workspace, SavedWorkspaceAction::Close),
-                cx,
-            );
-        }
+        self.close_workspaces(selected, window, cx);
         cx.notify();
     }
 

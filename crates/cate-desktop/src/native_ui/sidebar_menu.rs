@@ -8,7 +8,7 @@ use super::{
     design::{ActiveCateTheme, metrics::ROW_HEIGHT},
     palette::ShellCommand,
     shell::SettingsPage,
-    worker::{Request, SavedWorkspaceAction, Screen},
+    worker::Screen,
 };
 use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
@@ -259,7 +259,7 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         match (target, item) {
-            (MenuTarget::Selection(_), _) => self.close_selected_workspaces(cx),
+            (MenuTarget::Selection(_), _) => self.close_selected_workspaces(window, cx),
             (MenuTarget::Workspace(workspace), Item::RenameWorkspace) => {
                 self.begin_workspace_rename(workspace.clone(), window, cx)
             }
@@ -288,18 +288,7 @@ impl WorkspacesView {
                 }
             }
             (MenuTarget::Workspace(workspace), Item::CloseWorkspace) => {
-                if workspace == folder {
-                    // Legacy `closeWorkspaces`: the nearest workspace left
-                    // in the list shows next, else Welcome.
-                    match next_after_close(&self.snapshot.history.listed, workspace) {
-                        Some(next) => self.switch_workspace(next, cx),
-                        None => self.request(Request::Back, cx),
-                    }
-                }
-                self.request(
-                    Request::SavedWorkspace(workspace.clone(), SavedWorkspaceAction::Close),
-                    cx,
-                );
+                self.close_workspaces(vec![workspace.clone()], window, cx);
             }
             (MenuTarget::Panel(panel), Item::Rename) => self.begin_panel_rename(panel, window, cx),
             (MenuTarget::Panel(panel), Item::MoveToWindow) => {
@@ -418,33 +407,9 @@ impl WorkspacesView {
     }
 }
 
-/// The workspace to show after closing the shown `closing`: the next one
-/// listed after it, else the one before it.
-pub(super) fn next_after_close(
-    listed: &[DesktopWorkspace],
-    closing: &DesktopWorkspace,
-) -> Option<DesktopWorkspace> {
-    let index = listed.iter().position(|workspace| workspace == closing)?;
-    listed
-        .get(index + 1)
-        .or_else(|| index.checked_sub(1).and_then(|before| listed.get(before)))
-        .cloned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn closing_the_shown_workspace_shows_its_nearest_neighbour() {
-        let [a, b, c] = ["/a", "/b", "/c"].map(|path| DesktopWorkspace::Local(path.into()));
-        let listed = [a.clone(), b.clone(), c.clone()];
-        assert_eq!(next_after_close(&listed, &a), Some(b.clone()));
-        assert_eq!(next_after_close(&listed, &b), Some(c.clone()));
-        assert_eq!(next_after_close(&listed, &c), Some(b.clone()));
-        assert_eq!(next_after_close(&[a.clone()], &a), None);
-        assert_eq!(next_after_close(&listed[1..], &a), None);
-    }
 
     fn enabled(groups: &[Vec<(Item, bool)>], item: Item) -> bool {
         groups

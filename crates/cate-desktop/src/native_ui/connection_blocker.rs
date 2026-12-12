@@ -12,15 +12,12 @@ use super::{
         metrics::{TEXT_MD, TEXT_XS},
         ui_px,
     },
-    sidebar_menu,
-    worker::{
-        BLOCKED_STATUS, Request, RuntimeUpdateControl, STOPPED_STATUS, SavedWorkspaceAction, Screen,
-    },
+    worker::{BLOCKED_STATUS, Request, RuntimeUpdateControl, STOPPED_STATUS, Screen},
 };
 use cate_desktop::DesktopWorkspace;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
-    Styled, div, prelude::*,
+    Styled, Window, div, prelude::*,
 };
 
 /// What the card says and offers.
@@ -178,12 +175,24 @@ impl WorkspacesView {
         cx: &Context<Self>,
         run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> AnyElement {
+        self.status_window_action(id, label, index, cx, move |view, _, cx| run(view, cx))
+    }
+
+    /// `status_action` for one that asks in the window.
+    fn status_window_action(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        index: usize,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
         let button = if index == 0 {
             design::primary_button(id, label)
         } else {
             design::button(id, label)
         };
-        bind_button_action(button, cx, move |view, _, cx| run(view, cx)).into_any_element()
+        bind_button_action(button, cx, run).into_any_element()
     }
 
     /// Close Workspace (legacy `closeWorkspace`): a listed workspace leaves
@@ -196,27 +205,18 @@ impl WorkspacesView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let folder = folder.clone();
-        self.status_action(
+        self.status_window_action(
             "close-workspace",
             "Close Workspace",
             index,
             cx,
-            move |view, cx| {
+            move |view, window, cx| {
                 let listed = &view.snapshot.history.listed;
                 if !listed.contains(&folder) {
                     view.request(Request::Back, cx);
                     return;
                 }
-                if matches!(view.snapshot.screen, Screen::Workspace { .. }) {
-                    match sidebar_menu::next_after_close(listed, &folder) {
-                        Some(next) => view.switch_workspace(next, cx),
-                        None => view.request(Request::Back, cx),
-                    }
-                }
-                view.request(
-                    Request::SavedWorkspace(folder.clone(), SavedWorkspaceAction::Close),
-                    cx,
-                );
+                view.close_workspaces(vec![folder.clone()], window, cx);
             },
         )
     }

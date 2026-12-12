@@ -26,6 +26,7 @@ mod files_session;
 mod files_views;
 mod image_viewer;
 mod layout_session;
+mod leaving;
 mod machine_folder;
 mod notifications;
 mod onboarding;
@@ -797,6 +798,11 @@ impl WorkspacesView {
                         break;
                     }
                     if state == app_updates::Status::Restarting {
+                        let _ = view.update(cx, |_, cx| {
+                            if let Some(quit) = cx.try_global::<quit_blockers::QuitBlockers>() {
+                                quit.restart();
+                            }
+                        });
                         app_updates::stop_for_restart();
                         break;
                     }
@@ -1884,6 +1890,14 @@ fn open_main_window(
                 .detach();
             WorkspacesView::follow_browser_updates(browser_updates, window, cx);
             window_geometry::follow(window, cx);
+            let closing = cx.weak_entity();
+            window.on_window_should_close(cx, move |window, cx| {
+                closing
+                    .update(cx, |view: &mut WorkspacesView, cx| {
+                        view.should_close_window(window, cx)
+                    })
+                    .unwrap_or(true)
+            });
             // A closed view's focused field leaves the window without
             // a keyboard target, which would also disable the menu bar.
             cx.on_focus_lost(window, |view: &mut WorkspacesView, window, cx| {

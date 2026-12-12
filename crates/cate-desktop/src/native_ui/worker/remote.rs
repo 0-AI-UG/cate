@@ -213,22 +213,28 @@ impl Owner {
     pub(super) async fn await_remote<T>(
         &mut self,
         workspaces: &DesktopWorkspaces,
+        open: &mut KeptWorkspaces,
+        next_open: &mut Option<NextOpen>,
+        opening: &DesktopWorkspace,
         operation: impl Future<Output = io::Result<T>>,
     ) -> io::Result<Option<T>> {
         tokio::pin!(operation);
         loop {
-            tokio::select! {
+            let incoming = tokio::select! {
                 biased;
                 _ = self.closing.wait_for(|closing| *closing) => return Ok(None),
-                incoming = self.incoming.recv() => {
-                    if Self::withdraws_open(&self.updates, incoming.as_ref()) {
-                        return Ok(None);
-                    }
-                }
+                incoming = self.incoming.recv() => incoming,
                 result = workspaces.host().step() => {
                     result?;
+                    continue;
                 }
                 result = &mut operation => return result.map(Some),
+            };
+            if self
+                .serve_while_opening(workspaces, open, next_open, opening, incoming)
+                .await
+            {
+                return Ok(None);
             }
         }
     }

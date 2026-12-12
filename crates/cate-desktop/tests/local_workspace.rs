@@ -7,6 +7,9 @@ mod phase2_runtime_capability;
 #[path = "local_workspace/phase2_web_security.rs"]
 mod phase2_web_security;
 
+#[path = "local_workspace/open_workspaces.rs"]
+mod open_workspaces;
+
 use cate_client::ReconnectState;
 use cate_desktop::{
     DesktopBundledEngineConfig, DesktopDevice, DesktopDeviceConfig, DesktopFeedConfig,

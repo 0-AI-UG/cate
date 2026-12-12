@@ -762,11 +762,13 @@ impl WorkspacesView {
                 div()
                     .id("sidebar-workspaces")
                     .track_focus(&self.sidebar_focus)
-                    .on_key_down(cx.listener(|view, event: &gpui_kit::KeyDownEvent, _, cx| {
-                        if view.delete_key_in_sidebar(event, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
+                    .on_key_down(
+                        cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                            if view.delete_key_in_sidebar(event, window, cx) {
+                                cx.stop_propagation();
+                            }
+                        }),
+                    )
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()

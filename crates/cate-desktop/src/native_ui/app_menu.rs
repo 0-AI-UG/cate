@@ -10,10 +10,12 @@ use super::{
     WorkspacesView, app_updates,
     canvas::CanvasCommand,
     editor::SaveFile,
+    leaving::{self, Leaving, StoppingWorkspace},
     palette::{self, ShellCommand},
     panel_commands,
     quit_blockers::{QuitBlockers, quit_prompt},
     shell::SettingsPage,
+    worker::Request,
 };
 use cate_desktop::DesktopWorkspace;
 use cate_model::interaction::CanvasAction;
@@ -21,6 +23,7 @@ use gpui_kit::{
     AnyWindowHandle, App, Context, Global, InteractiveElement, KeyBinding, KeyDownEvent, Menu,
     MenuItem, OsAction, PromptLevel, SystemMenuType, WeakEntity, Window, actions, base::input,
 };
+use std::time::Duration;
 
 const DOCUMENTATION_URL: &str = "https://github.com/0-AI-UG/cate";
 const ISSUES_URL: &str = "https://github.com/0-AI-UG/cate/issues";
@@ -184,7 +187,7 @@ pub(super) fn attach_main_window(
 }
 
 /// Where a quit request stands while Cate asks before quitting.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Default)]
 enum QuitGate {
     #[default]
     Ask,
@@ -196,22 +199,9 @@ enum QuitGate {
 
 impl Global for QuitGate {}
 
-#[derive(Debug, PartialEq)]
-enum QuitDecision {
-    Proceed,
-    Ask,
-    Hold,
-}
-
-/// Whether a quit request proceeds, given whether a question applies.
-fn decide_quit(gate: QuitGate, asks: bool) -> QuitDecision {
-    match gate {
-        QuitGate::Confirmed => QuitDecision::Proceed,
-        _ if !asks => QuitDecision::Proceed,
-        QuitGate::Asking => QuitDecision::Hold,
-        QuitGate::Ask => QuitDecision::Ask,
-    }
-}
+/// How long the workspaces have to say what quitting ends before it goes on
+/// without their warning.
+const QUIT_ANSWER: Duration = Duration::from_secs(3);
 
 /// Quits without the question, for Cate's own shutdowns.
 pub(super) fn quit_without_asking(cx: &mut App) {
@@ -354,7 +344,11 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
         }))
         .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
         // Legacy `closeWindow`: like the window's close button.
-        .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
+        .on_action(cx.listener(|view, _: &CloseWindow, window, cx| {
+            if view.should_close_window(window, cx) {
+                window.remove_window();
+            }
+        }))
         .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
         .on_action(cx.listener(|view, _: &ShowWhatsNew, _, cx| view.toggle_whats_new(cx)))
         .on_action(
@@ -437,44 +431,127 @@ impl WorkspacesView {
         }
     }
 
-    /// Whether a quit proceeds now. While client-local work is in progress,
-    /// or when Settings › General warns, this asks once and quits again
-    /// after Quit.
+    /// Whether a quit proceeds now. The first request asks the runtimes
+    /// what leaving would end, then the person when work would end, local
+    /// work is in progress or Settings › General warns, and quits again.
     fn should_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let gate = cx.try_global::<QuitGate>().copied().unwrap_or_default();
-        let blockers = cx
-            .try_global::<QuitBlockers>()
-            .map(QuitBlockers::labels)
-            .unwrap_or_default();
-        let prompt = quit_prompt(self.snapshot.warn_before_quit, &blockers);
-        match decide_quit(gate, prompt.is_some()) {
-            QuitDecision::Proceed => return true,
-            QuitDecision::Hold => {}
-            QuitDecision::Ask => {
-                let (message, detail) = prompt.expect("a quit question");
+        match cx.try_global::<QuitGate>().copied().unwrap_or_default() {
+            QuitGate::Confirmed => return true,
+            // A Dock quit may come while Cate is in the background.
+            QuitGate::Asking => window.activate_window(),
+            QuitGate::Ask => {
                 cx.set_global(QuitGate::Asking);
-                let answer = window.prompt(
-                    PromptLevel::Warning,
-                    &message,
-                    detail.as_deref(),
-                    &["Quit", "Cancel"],
-                    cx,
-                );
-                cx.spawn(async move |view, cx| {
-                    let quit = answer.await == Ok(0);
-                    let _ = view.update(cx, |_, cx| {
-                        if quit {
-                            quit_without_asking(cx);
-                        } else {
-                            cx.set_global(QuitGate::Ask);
-                        }
-                    });
-                })
-                .detach();
+                self.ask_to_quit(window, cx);
             }
         }
-        // A Dock quit may come while Cate is in the background.
-        window.activate_window();
+        false
+    }
+
+    fn ask_to_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this_window = window.window_handle().window_id();
+        let mut windows = vec![self.requests.clone()];
+        for other in cx.windows() {
+            if other.window_id() != this_window
+                && let Some(other) = other.downcast::<Self>()
+                && let Ok(view) = other.read(cx)
+            {
+                windows.push(view.requests.clone());
+            }
+        }
+        let answers: Vec<_> = windows
+            .into_iter()
+            .filter_map(|requests| {
+                let (answer, stopping) = tokio::sync::oneshot::channel();
+                requests
+                    .try_send(Request::AskLeaving {
+                        workspaces: None,
+                        answer,
+                    })
+                    .ok()?;
+                Some(stopping)
+            })
+            .collect();
+        let limit = cx.background_executor().timer(QUIT_ANSWER);
+        cx.spawn_in(window, async move |view, cx| {
+            let mut stopping: Vec<StoppingWorkspace> = Vec::new();
+            let collect = async {
+                for answer in answers {
+                    for workspace in answer.await.unwrap_or_default() {
+                        // Two windows may have one workspace open.
+                        if !stopping.contains(&workspace) {
+                            stopping.push(workspace);
+                        }
+                    }
+                }
+            };
+            tokio::select! {
+                biased;
+                () = collect => {}
+                () = limit => {}
+            }
+            let asked = view.update_in(cx, |view, window, cx| {
+                let blockers = cx
+                    .try_global::<QuitBlockers>()
+                    .map(QuitBlockers::labels)
+                    .unwrap_or_default();
+                let warning = leaving::warning(&stopping, &view.snapshot.history, Leaving::Quit);
+                let prompt = quit_prompt(view.snapshot.warn_before_quit, &blockers, warning)?;
+                window.activate_window();
+                Some(window.prompt(
+                    PromptLevel::Warning,
+                    &prompt.message,
+                    prompt.detail.as_deref(),
+                    &[prompt.confirm, "Cancel"],
+                    cx,
+                ))
+            });
+            let quit = match asked {
+                Ok(Some(answer)) => answer.await == Ok(0),
+                // Nothing to ask, or no window left to ask in.
+                Ok(None) | Err(_) => true,
+            };
+            let _ = cx.update(|_, cx| {
+                if quit {
+                    quit_without_asking(cx);
+                } else {
+                    cx.set_global(QuitGate::Ask);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether this window closes now. Closing the last one quits, which
+    /// asks first; another one leaves its workspaces, after asking when that
+    /// stops running work.
+    pub(super) fn should_close_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let this_window = window.window_handle().window_id();
+        let last = !cx
+            .windows()
+            .iter()
+            .any(|other| other.window_id() != this_window && other.downcast::<Self>().is_some());
+        if last {
+            return self.should_quit(window, cx);
+        }
+        let (answer, stopping) = tokio::sync::oneshot::channel();
+        self.request(
+            Request::AskLeaving {
+                workspaces: None,
+                answer,
+            },
+            cx,
+        );
+        cx.spawn_in(window, async move |view, cx| {
+            let stopping = stopping.await.unwrap_or_default();
+            if leaving::confirm(&view, &stopping, cx).await {
+                let _ = cx.update(|window, _| window.remove_window());
+            }
+        })
+        .detach();
         false
     }
 
@@ -519,18 +596,6 @@ mod tests {
         assert_eq!(cycled(&listed, &listed[0], -1), Some(local("/c")));
         assert_eq!(cycled(&listed[..1], &listed[0], 1), None);
         assert_eq!(cycled(&listed, &local("/elsewhere"), 1), None);
-    }
-
-    #[test]
-    fn quit_asks_once_while_warning_and_proceeds_after_the_answer() {
-        assert_eq!(decide_quit(QuitGate::Ask, false), QuitDecision::Proceed);
-        assert_eq!(decide_quit(QuitGate::Asking, false), QuitDecision::Proceed);
-        assert_eq!(decide_quit(QuitGate::Ask, true), QuitDecision::Ask);
-        assert_eq!(decide_quit(QuitGate::Asking, true), QuitDecision::Hold);
-        assert_eq!(
-            decide_quit(QuitGate::Confirmed, true),
-            QuitDecision::Proceed
-        );
     }
 
     #[test]

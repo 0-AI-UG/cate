@@ -87,10 +87,10 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
 
             let after_action = if enclosing {
                 requests
-                    .send(Request::SavedWorkspace(
-                        blocked.clone(),
-                        SavedWorkspaceAction::Close,
-                    ))
+                    .send(Request::CloseWorkspaces {
+                        closing: vec![blocked.clone()],
+                        next: Some(original.clone()),
+                    })
                     .await
                     .unwrap();
                 snapshots

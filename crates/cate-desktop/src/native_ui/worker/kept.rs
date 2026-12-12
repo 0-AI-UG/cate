@@ -1,0 +1,150 @@
+//! The workspaces this window has open and does not show, and how it leaves
+//! workspaces (architecture 7.4).
+
+use super::{super::leaving::StoppingWorkspace, *};
+use cate_desktop::OpenWorkspaces;
+use tokio::sync::oneshot;
+
+#[derive(Default)]
+pub(super) struct KeptWorkspaces {
+    open: OpenWorkspaces,
+    /// The SSH prompts a kept machine workspace reconnects with.
+    scopes: Vec<(DesktopWorkspace, ssh_prompt::Scope)>,
+}
+
+impl KeptWorkspaces {
+    /// Keeps a workspace connected while the window shows another.
+    pub async fn keep(
+        &mut self,
+        connection: DesktopWorkspaceConnection,
+        scope: Option<ssh_prompt::Scope>,
+    ) -> io::Result<()> {
+        let workspace = connection.location();
+        let kept = Box::pin(self.open.keep(connection)).await;
+        if let Some(scope) = scope {
+            self.scopes.push((workspace, scope));
+        }
+        self.close_unused_scopes().await;
+        kept
+    }
+
+    /// Ends the kept connection of a workspace the window shows again.
+    pub async fn release(&mut self, workspace: &DesktopWorkspace) -> io::Result<()> {
+        let released = self.open.release(workspace).await;
+        self.close_unused_scopes().await;
+        released
+    }
+
+    pub async fn leave(&mut self, workspace: &DesktopWorkspace) -> io::Result<()> {
+        let left = self.open.leave(workspace).await;
+        self.close_unused_scopes().await;
+        left
+    }
+
+    /// The window goes away: a quit leaves every workspace on purpose, a
+    /// restart for an update does not.
+    pub async fn finish(&mut self, restarting: bool) -> io::Result<()> {
+        let finished = if restarting {
+            self.open.release_all().await
+        } else {
+            self.open.leave_all().await
+        };
+        self.close_unused_scopes().await;
+        finished
+    }
+
+    async fn close_unused_scopes(&mut self) {
+        let (used, unused) = std::mem::take(&mut self.scopes)
+            .into_iter()
+            .partition(|(workspace, _)| self.open.contains(workspace));
+        self.scopes = used;
+        for (_, scope) in unused {
+            if let Err(error) = scope.close().await {
+                eprintln!("Closing the SSH prompt scope: {error}");
+            }
+        }
+    }
+
+    /// Answers which of the `wanted` workspaces stop with running work once
+    /// this window leaves them, the shown one included.
+    pub async fn answer_leaving(
+        &self,
+        shown: Option<(&DesktopWorkspace, &mut LocalReconnectSession)>,
+        wanted: Option<Vec<DesktopWorkspace>>,
+        answer: oneshot::Sender<Vec<StoppingWorkspace>>,
+    ) {
+        let shown = async {
+            let (workspace, client) = shown.filter(|(workspace, _)| {
+                wanted
+                    .as_ref()
+                    .is_none_or(|wanted| wanted.contains(workspace))
+            })?;
+            Some((workspace.clone(), client.leave_outcome().await?))
+        };
+        let (shown, kept) = tokio::join!(shown, self.open.leave_outcomes(wanted.as_deref()));
+        let stopping = shown
+            .into_iter()
+            .chain(kept)
+            .filter(|(_, outcome)| outcome.stops && !outcome.work.is_empty())
+            .map(|(workspace, outcome)| StoppingWorkspace {
+                workspace,
+                work: outcome.work,
+            })
+            .collect();
+        let _ = answer.send(stopping);
+    }
+}
+
+impl Owner {
+    /// Leaves the kept ones of `closing` and drops all of them from the
+    /// sidebar. The returned notice says why one is still listed.
+    pub(super) async fn close_workspaces(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        open: &mut KeptWorkspaces,
+        closing: &[DesktopWorkspace],
+    ) -> Option<String> {
+        let mut result = Ok(());
+        for workspace in closing {
+            let left = open.leave(workspace).await;
+            let closed = workspaces.history().close(workspace).await.map(|_| ());
+            result = result.and(closed).and(left);
+        }
+        result
+            .and(self.refresh_history(workspaces).await)
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    /// Handles a request that arrives while `opening` opens. True when it
+    /// ends that opening.
+    pub(super) async fn serve_while_opening(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        open: &mut KeptWorkspaces,
+        next_open: &mut Option<NextOpen>,
+        opening: &DesktopWorkspace,
+        request: Option<Request>,
+    ) -> bool {
+        match request {
+            Some(Request::AskLeaving {
+                workspaces: wanted,
+                answer,
+            }) => {
+                open.answer_leaving(None, wanted, answer).await;
+                false
+            }
+            Some(Request::CloseWorkspaces { closing, next }) => {
+                let closes = closing.contains(opening);
+                if let Some(notice) = self.close_workspaces(workspaces, open, &closing).await {
+                    eprintln!("cate-desktop: closing workspaces: {notice}");
+                }
+                if closes {
+                    *next_open = next.map(NextOpen::Saved);
+                }
+                closes
+            }
+            request => Self::withdraws_open(&self.updates, request.as_ref()),
+        }
+    }
+}

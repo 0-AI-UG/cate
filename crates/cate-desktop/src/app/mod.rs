@@ -36,6 +36,9 @@ pub use workspace_history::{DesktopWorkspace, DeviceWorkspaceHistory, WorkspaceH
 mod navigation;
 pub use navigation::{DesktopNavigation, DesktopWindowRequest};
 
+mod open_workspaces;
+pub use open_workspaces::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+
 mod opening;
 pub use opening::{
     DesktopOpeningWorkspace, DesktopSavedWorkspaceOpen, DesktopTrustPrompt, DesktopWindowOpening,

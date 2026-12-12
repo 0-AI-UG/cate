@@ -1,0 +1,216 @@
+//! A window stays connected to every workspace it opened until the person
+//! closes it (architecture 7.4).
+
+use super::*;
+use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces};
+use cate_model::{DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId};
+use cate_protocol::runtime_rpc::{LifetimeActivity, LifetimeActivityChange, WorkKind};
+
+const GRACE: Duration = Duration::from_secs(1);
+
+/// The only kept workspace, once `ready`.
+async fn kept(
+    states: &mut tokio::sync::watch::Receiver<std::collections::BTreeMap<u64, OpenWorkspace>>,
+    ready: impl Fn(&OpenWorkspace) -> bool,
+) -> OpenWorkspace {
+    let states = states
+        .wait_for(|states| states.len() == 1 && states.values().all(&ready))
+        .await
+        .unwrap();
+    states.values().next().unwrap().clone()
+}
+
+async fn open(
+    workspaces: &cate_desktop::DesktopWorkspaces,
+    path: &Path,
+) -> DesktopWorkspaceConnection {
+    let mut connection =
+        DesktopWorkspaceConnection::Local(Box::new(Box::pin(workspaces.open(path)).await.unwrap()));
+    // Reopening the latest workspace leaves the history as it was.
+    let _ = finish_open_history(local_driver(&mut connection), workspaces.host()).await;
+    connection
+}
+
+#[test]
+fn an_open_workspace_that_is_not_shown_keeps_its_work_until_it_is_closed() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let second = fixture.root().join("second");
+        fs::create_dir(&second).unwrap();
+        let root = fixture.root().join("engines");
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root,
+            release_key: key,
+            client_name: "open workspaces".into(),
+            client_features: vec![],
+            idle_grace: GRACE,
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        workspaces
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+
+        let mut first = open(workspaces, paths.workspace()).await;
+        let location = first.location();
+        let client = first.client_mut().unwrap();
+        client.decide_trust(true).unwrap();
+        live(client).await;
+        let panel = PanelId::new("work").unwrap();
+        client
+            .submit(cate_model::Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: panel.clone(),
+                    panel: Panel {
+                        kind: PanelKind::Terminal,
+                        title: "work".into(),
+                        canvas: None,
+                        worktree: None,
+                        fields: Default::default(),
+                    },
+                    target: PlacementTarget::Window {
+                        window: WindowId::main(),
+                        stack: DockId::new("main").unwrap(),
+                    },
+                }],
+                discard: Default::default(),
+            })
+            .unwrap();
+        while client
+            .session()
+            .core()
+            .projection()
+            .unwrap()
+            .confirmed()
+            .sequence
+            == 0
+        {
+            client.step().await.unwrap();
+        }
+        let epoch = Box::pin(launch_busy_terminal(client)).await;
+        let policy = client.runtime_lifetime_policy().await.unwrap();
+        client
+            .set_runtime_lifetime_activity(&LifetimeActivityChange {
+                epoch: policy.epoch,
+                expected_revision: policy.revision,
+                activity: LifetimeActivity {
+                    agents: false,
+                    commands: false,
+                    clients: true,
+                },
+            })
+            .await
+            .unwrap();
+
+        // Show the second workspace; the first stays open.
+        let mut open_workspaces = OpenWorkspaces::default();
+        Box::pin(open_workspaces.keep(first)).await.unwrap();
+        assert!(open_workspaces.contains(&location));
+        let mut shown = open(workspaces, &second).await;
+        let mut states = open_workspaces.subscribe();
+        let connected = kept(&mut states, |state| {
+            state.connection == OpenConnection::Connected && state.terminals.is_some()
+        })
+        .await;
+        assert_eq!(connected.workspace, location);
+        assert!(connected.document.unwrap().panels.contains_key(&panel));
+
+        tokio::time::sleep(GRACE * 4).await;
+        let later = kept(&mut states, |state| state.terminals.is_some()).await;
+        assert_eq!(later.connection, OpenConnection::Connected);
+        let terminals = later.terminals.unwrap();
+        assert_eq!(terminals.epoch, epoch, "the runtime restarted");
+        assert!(terminals.terminals.iter().all(|entry| entry.exit.is_none()));
+        assert_eq!(terminals.terminals.len(), 1);
+
+        let mut outcomes = open_workspaces
+            .leave_outcomes(Some(std::slice::from_ref(&location)))
+            .await;
+        let (asked, outcome) = outcomes.pop().unwrap();
+        assert_eq!(asked, location);
+        assert!(open_workspaces.leave_outcomes(Some(&[])).await.is_empty());
+        assert!(outcome.stops);
+        assert_eq!(outcome.work.len(), 1);
+        assert_eq!(outcome.work[0].kind, WorkKind::Commands);
+        assert_eq!(outcome.work[0].label, "sleep");
+
+        open_workspaces.leave(&location).await.unwrap();
+        assert!(!open_workspaces.contains(&location));
+        assert!(states.borrow_and_update().is_empty());
+        timeout(Duration::from_secs(8), async {
+            while paths.socket().exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the closed workspace must stop");
+
+        let client = shown.client_mut().unwrap();
+        assert!(matches!(client.state(), ReconnectState::Live { .. }));
+        client.leave().await;
+        client.persist().await.unwrap();
+        drop(shown);
+        wait_for_runtime_reaping(workspaces.host()).await;
+        assert!(desktop.finish_exit().await.unwrap().is_empty());
+    }));
+}
+
+#[test]
+fn showing_a_kept_workspace_again_finds_the_same_runtime() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let root = fixture.root().join("engines");
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root,
+            release_key: key,
+            client_name: "open workspaces".into(),
+            client_features: vec![],
+            idle_grace: Duration::from_secs(5),
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        workspaces
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+        let epoch = |connection: &DesktopWorkspaceConnection| {
+            connection
+                .client()
+                .unwrap()
+                .session()
+                .core()
+                .projection()
+                .unwrap()
+                .confirmed()
+                .epoch
+                .clone()
+        };
+        let first = open(workspaces, paths.workspace()).await;
+        let location = first.location();
+        let before = epoch(&first);
+        let mut open_workspaces = OpenWorkspaces::default();
+        Box::pin(open_workspaces.keep(first)).await.unwrap();
+        open_workspaces.release(&location).await.unwrap();
+        assert!(!open_workspaces.contains(&location));
+
+        let again = open(workspaces, paths.workspace()).await;
+        assert_eq!(epoch(&again), before);
+        Box::pin(open_workspaces.keep(again)).await.unwrap();
+        open_workspaces.leave_all().await.unwrap();
+        wait_for_runtime_reaping(workspaces.host()).await;
+        assert!(desktop.finish_exit().await.unwrap().is_empty());
+    }));
+}

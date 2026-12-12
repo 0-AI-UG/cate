@@ -23,8 +23,14 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::Arc,
+    time::Duration,
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
+
+/// How long a runtime has to say what leaving ends before the person is not
+/// warned, and to take the leave before it is just disconnected.
+const LEAVE_OUTCOME: Duration = Duration::from_secs(2);
+const LEAVE: Duration = Duration::from_millis(1500);
 
 type Dial = Pin<Box<dyn Future<Output = Result<Box<Control>, DocumentTransportError>> + Send>>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1265,6 +1271,38 @@ impl LocalReconnectSession {
         self.incompatible_attempt = None;
         self.session.disconnect();
         Ok(())
+    }
+
+    /// What closing the workspace on this device would end, or `None` when
+    /// the runtime is not connected or does not answer in time.
+    pub async fn leave_outcome(&mut self) -> Option<cate_protocol::runtime_rpc::LeaveOutcome> {
+        if !matches!(self.state(), ReconnectState::Live { .. }) {
+            return None;
+        }
+        tokio::time::timeout(
+            LEAVE_OUTCOME,
+            self.session
+                .runtime_request::<cate_protocol::runtime_rpc::WhenLeft>(&()),
+        )
+        .await
+        .ok()?
+        .ok()
+    }
+
+    /// Disconnects after telling the runtime that this device leaves on
+    /// purpose, so a runtime nobody else uses stops now instead of waiting
+    /// for a dropped connection to return. A runtime that does not answer in
+    /// time is just disconnected.
+    pub async fn leave(&mut self) {
+        if matches!(self.state(), ReconnectState::Live { .. }) {
+            let _ = tokio::time::timeout(
+                LEAVE,
+                self.session
+                    .runtime_request::<cate_protocol::runtime_rpc::Leave>(&()),
+            )
+            .await;
+        }
+        self.stop();
     }
 
     pub async fn runtime_lifetime_policy(
