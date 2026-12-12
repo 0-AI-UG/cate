@@ -64,3 +64,23 @@ it('closes an idle shell without asking', async () => {
   expect(confirm).not.toHaveBeenCalled()
   expect(sessions.refs('terminal')).toBe(0)
 })
+
+it('asks about the running program when an earlier runtime does not know prepareClose', async () => {
+  const { workspace, sessions } = setup(null)
+  sessions.answerOps(() => { throw new RpcError('rejected', 'terminal has no op "prepareClose"') })
+  sessions.publish('terminal', { status: 'running', activity: { type: 'running', processName: 'vim' } }, 'terminal')
+  const propose = vi.spyOn(workspace.document, 'propose')
+  expect(await closePanel('ws', 'terminal')).toBe(false)
+  expect(confirm).toHaveBeenCalledWith('app.confirm', expect.objectContaining({ message: expect.stringContaining('vim') }))
+  confirm.mockResolvedValue(true)
+  expect(await closePanel('ws', 'terminal')).toBe(true)
+  expect(propose).toHaveBeenCalledWith({ kind: 'removePanels', ids: ['terminal'], discard: ['terminal'] })
+})
+
+it('closes an idle shell of an earlier runtime without asking', async () => {
+  const { sessions } = setup(null)
+  sessions.answerOps(() => { throw new RpcError('rejected', 'terminal has no op "prepareClose"') })
+  sessions.publish('terminal', { status: 'running', activity: { type: 'idle' } }, 'terminal')
+  expect(await closePanel('ws', 'terminal')).toBe(true)
+  expect(confirm).not.toHaveBeenCalled()
+})

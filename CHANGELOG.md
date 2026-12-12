@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [iOS 0.1.4 (26)] - 2026-12-12
+
+This build brings the iPhone app in line with Cate 2.2.0-beta.4. Connection compatibility version remains 2.
+
+### Added
+
+- **Directional relations**: the canvas map shows a relation's direction with an arrowhead. An agent's status line lists every panel its relations lead to and offers Disconnect for the ones it connects to directly.
+- **Agent integration state**: agents show when Cate integration is not confirmed.
+
+### Changed
+
+- **Supported agents** are Claude Code, Codex, OpenCode and Pi.
+- **Threads** contain agents only. Finished commands in plain terminals no longer appear there.
+- **Loading states** use a spinner instead of a trailing ellipsis.
+
+### Fixed
+
+- **Closing terminals** checks for a running program at the moment you close, and switching a worktree asks the same way before it stops one.
+- **Opening a changed file from a review** goes to the panel already showing it instead of always opening a new one.
+
 ## [2.2.0-beta.4] - 2026-12-12
 
 This beta gives panel relations a direction, reworks how agents start and take their first prompt, and cuts background CPU use. Cursor, Grok and Kiro are no longer supported agents. Connection compatibility version remains 2. Cate Mobile stays at 0.1.3 (build 24).
