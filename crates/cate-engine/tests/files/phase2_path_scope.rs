@@ -52,7 +52,7 @@ fn existing_file_below_an_unsearchable_parent_fails_closed_and_recovers_after_pe
         assert!(peer.release(&capture).await);
 
         let original_mode = fs::metadata(&folder).unwrap().permissions();
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
         let lookup = fs::canonicalize(&file);
         let access = fs::read(&file);
         let refusal = peer

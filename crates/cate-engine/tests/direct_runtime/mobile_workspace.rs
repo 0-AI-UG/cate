@@ -2527,7 +2527,7 @@ async fn mobile_direct_reveal_stays_out_of_the_vault_after_a_browser_tab_and_pan
         let mut mobile = connect_mobile(access.local_addr(), &host, &phone).await.unwrap();
         assert_eq!(
             mobile_rpc::<passwords::Lookup>(&mut mobile, 1, &passwords::LoginPage { url: url.into() }).await,
-            [saved.clone()]
+            std::slice::from_ref(&saved)
         );
         let before = reads.load(Ordering::Relaxed);
         assert!(before > 0);

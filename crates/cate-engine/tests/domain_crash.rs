@@ -127,7 +127,9 @@ fn domain_crash_process_fixture() {
         let progress = root.join("progress.json");
         let staged = root.join("progress.tmp");
         // Keep mutating until killed; publish acknowledged progress atomically.
-        for counter in 1.. {
+        let mut counter = 0;
+        loop {
+            counter += 1;
             document
                 .apply(mutation(&epoch, counter, operation(counter)))
                 .await

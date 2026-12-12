@@ -375,7 +375,7 @@ async fn a_reconnecting_paired_device_keeps_its_exact_durable_grant() {
             last_connection = Some(self_entry.connection);
             assert_eq!(
                 owner.call::<DirectAccess>(&()).await.approved_devices,
-                [key.clone()]
+                std::slice::from_ref(&key)
             );
         }
         assert_eq!(fs::read(hosted.grants()).unwrap(), grants);
@@ -455,7 +455,7 @@ async fn pairing_watch_reports_each_grant_and_revocation_to_its_own_subscriber()
         join(&hosted, &device, invitation, "watched-pair").await;
         let present = owner.call::<DirectAccess>(&()).await;
         let approved = format_direct_device_key(device.public_key()).unwrap();
-        assert_eq!(present.approved_devices, [approved.clone()]);
+        assert_eq!(present.approved_devices, std::slice::from_ref(&approved));
         assert!(owner.call::<RevokeDirectDevice>(&DirectRevokeRequest { epoch: present.epoch, device_key: approved }).await);
         assert!(owner.call::<DirectAccess>(&()).await.approved_devices.is_empty());
         drop((observer, owner));

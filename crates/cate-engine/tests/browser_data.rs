@@ -908,7 +908,7 @@ async fn browser_download_feed_publishes_prepared_completed_and_deleted_transiti
         );
         let completed =
             output::<rpc::PollDownloads>(reader.call::<rpc::PollDownloads>(&poll).await).unwrap();
-        assert_eq!(completed.downloads, [record.clone()]);
+        assert_eq!(completed.downloads, std::slice::from_ref(&record));
         output::<rpc::RemoveDownload>(
             writer
                 .call::<rpc::RemoveDownload>(&rpc::DownloadId { id: record.id })

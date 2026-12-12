@@ -307,8 +307,8 @@ fn repository_inventory_adopts_an_external_checkout_once() {
         let recorded: Vec<_> = after
             .document
             .worktrees
-            .iter()
-            .map(|(_, worktree)| Path::new(&worktree.path))
+            .values()
+            .map(|worktree| Path::new(&worktree.path))
             .collect();
         assert_eq!(recorded, vec![external.as_path()]);
     });

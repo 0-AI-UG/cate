@@ -127,7 +127,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
         let filtered = peer.request::<agent::EditHistory>(&filtered_request).await;
         let captured = if let Some(record) = codex_record {
             assert_eq!(record.provider, AgentProvider::Codex.into());
-            assert_eq!(filtered.records, [record.clone()]);
+            assert_eq!(filtered.records, std::slice::from_ref(record));
             let path = FilePath::Utf8("large.ts".into());
             assert_eq!(record.files.len(), 1);
             assert_eq!(record.files[0].changed.path, path);

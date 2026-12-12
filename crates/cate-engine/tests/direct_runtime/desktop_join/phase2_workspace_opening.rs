@@ -56,7 +56,7 @@ async fn declining_the_first_paired_workspace_leaves_its_pin_and_membership_but_
             .unwrap();
         let acknowledged_pin = fs::read(&pin_path).unwrap();
         let before = workspaces.history().list().await.unwrap();
-        assert_eq!(before.recent, [location.clone()]);
+        assert_eq!(before.recent, std::slice::from_ref(&location));
         assert!(before.sidebar.is_empty());
         assert!(opening.take_connection().is_none());
         loop {
@@ -81,7 +81,7 @@ async fn declining_the_first_paired_workspace_leaves_its_pin_and_membership_but_
         let decline_state = client.state();
         assert_eq!(
             workspaces.history().list().await.unwrap().sidebar,
-            [location.clone()]
+            std::slice::from_ref(&location)
         );
 
         // Explicit disconnect can retire the connection while leaving the
@@ -93,7 +93,7 @@ async fn declining_the_first_paired_workspace_leaves_its_pin_and_membership_but_
         assert_eq!(fs::read(&pin_path).unwrap(), acknowledged_pin);
         assert_eq!(
             workspaces.history().list().await.unwrap().sidebar,
-            [location.clone()]
+            std::slice::from_ref(&location)
         );
         let reopen = navigation.begin_workspace_open(window).unwrap();
         let mut reopen =

@@ -63,8 +63,9 @@ fn each_terminal_launch_reads_the_workspace_default_shell() {
             ("/nope/zsh", "/bin/sh", false, Some(ShellRejection::Missing)),
             ("", "/bin/sh", false, None),
         ];
-        let mut sequence = 0;
-        for ((setting, program, zsh, rejection), entry) in cases.into_iter().zip(catalog) {
+        for (sequence, ((setting, program, zsh, rejection), entry)) in
+            (1..).zip(cases.into_iter().zip(catalog))
+        {
             set_default_shell(&mut peer, setting).await;
             let request = ShellLaunchRequest {
                 session: entry.id,
@@ -96,7 +97,6 @@ fn each_terminal_launch_reads_the_workspace_default_shell() {
                 panic!("{setting:?} shell did not start");
             };
             let marker = workspace.join(format!("shell-{terminal}.json"));
-            sequence += 1;
             let command = terminal::TerminalCommand {
                 epoch: epoch.clone(),
                 sequence,

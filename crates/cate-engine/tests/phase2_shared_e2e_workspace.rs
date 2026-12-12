@@ -356,7 +356,7 @@ async fn seven_canvas_tabs_keep_each_terminal_placement_in_its_own_canvas() {
     await_document(&mut workspace.a, 1).await;
 
     let mut placed = Vec::new();
-    for index in 4..7 {
+    for (index, canvas) in canvases.iter().enumerate().take(7).skip(4) {
         let id = PanelId::new(format!("workspace-terminal-{index}")).unwrap();
         let node = NodeId::new(format!("workspace-terminal-node-{index}")).unwrap();
         let dock = DockId::new(format!("workspace-terminal-dock-{index}")).unwrap();
@@ -373,7 +373,7 @@ async fn seven_canvas_tabs_keep_each_terminal_placement_in_its_own_canvas() {
                         fields: Default::default(),
                     },
                     target: PlacementTarget::CanvasNode {
-                        canvas: canvases[index].clone(),
+                        canvas: canvas.clone(),
                         node: node.clone(),
                         stack: dock.clone(),
                         rect: Rect {

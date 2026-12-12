@@ -139,7 +139,7 @@ async fn devices_register_for_pushes_and_revocation_removes_the_registration() {
             tablet_peer.call::<UnregisterDevicePush>(&()).await,
             unregistered
         );
-        assert_eq!(registered_devices(&store), [phone_id.clone()]);
+        assert_eq!(registered_devices(&store), std::slice::from_ref(&phone_id));
         assert_eq!(
             tablet_peer
                 .call::<RegisterDevicePush>(&registration("ef", 2))
@@ -149,7 +149,7 @@ async fn devices_register_for_pushes_and_revocation_removes_the_registration() {
 
         assert!(access.revoke(phone.public_key()).await.unwrap());
         phone_peer.closed().await;
-        assert_eq!(registered_devices(&store), [tablet_id.clone()]);
+        assert_eq!(registered_devices(&store), std::slice::from_ref(&tablet_id));
         assert_eq!(tablet_peer.call::<DevicePushStatus>(&()).await, registered);
 
         // Approval again does not restore the registration.

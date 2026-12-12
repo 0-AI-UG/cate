@@ -430,7 +430,7 @@ async fn native_saves_keep_generated_and_supplied_login_values_out_of_metadata()
             assert!(!listed.to_string().contains(value));
             assert_eq!(
                 rpc::Lookup::decode_output(listed).unwrap(),
-                [saved.login.clone()]
+                std::slice::from_ref(&saved.login)
             );
             let wrong_origin = LoginPage {
                 url: format!("{origin}:8443/signup"),

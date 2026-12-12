@@ -845,7 +845,10 @@ async fn a_paired_device_can_reach_the_same_runtime_at_its_current_direct_addres
         let mut old_peer = Peer::new(old_peer);
         let old_access = old_peer.call::<DirectAccess>(&()).await;
         assert_eq!(old_access.bound, Some(old_addr));
-        assert_eq!(old_access.approved_devices, [guest_key.clone()]);
+        assert_eq!(
+            old_access.approved_devices,
+            std::slice::from_ref(&guest_key)
+        );
 
         let off = owner
             .call::<SetDirectNetwork>(&change(&first, DirectNetworkMode::Off))

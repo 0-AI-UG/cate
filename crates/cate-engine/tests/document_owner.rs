@@ -17,7 +17,6 @@ use cate_model::{
 };
 use cate_protocol::{
     DocumentCommandError as Error, DocumentEvent, DocumentMutation, DocumentWarning, OperationKey,
-    PersistenceProblem,
 };
 use cate_test_support::TestRun;
 use std::{

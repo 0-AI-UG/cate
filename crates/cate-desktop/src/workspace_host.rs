@@ -652,45 +652,6 @@ fn socket_identity(endpoint: &Path) -> io::Result<Option<SocketIdentity>> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cate_foundation::{paths::DataPaths, prepare_private_directory, record_workspace_stop};
-
-    #[tokio::test]
-    async fn retry_respects_a_durable_stop_before_selecting_an_engine() {
-        let run = cate_test_support::TestRun::new().unwrap();
-        let folder = run.root().join("workspace");
-        std::fs::create_dir(&folder).unwrap();
-        let paths =
-            WorkspacePaths::new(&folder, &DataPaths::new(&run.root().join("data")).unwrap())
-                .unwrap();
-        prepare_private_directory(paths.directory()).unwrap();
-        let epoch = EpochId::new("deliberately-stopped").unwrap();
-        record_workspace_stop(&paths, &epoch).unwrap();
-        let host = LocalWorkspaceHost::new();
-        let mut startup = host.reserve(&paths).unwrap();
-        let result = startup
-            .retry_local_runtime(
-                async {
-                    panic!("Retry may not select a build for a deliberately stopped workspace")
-                },
-                ClientDeclaration {
-                    public_key: vec![1],
-                    name: "Retry fixture".into(),
-                    features: vec![],
-                },
-                Duration::from_secs(5),
-            )
-            .await;
-        assert!(
-            matches!(result, Err(DocumentTransportError::WorkspaceStopped(stopped))
-            if stopped.epoch == epoch)
-        );
-        assert!(startup.pid().unwrap().is_none());
-    }
-}
-
 pub(crate) async fn repair_call<M: RpcMethod>(
     read: &mut FrameReader<impl AsyncRead + Unpin>,
     write: &mut FrameWriter<impl AsyncWrite + Unpin>,
@@ -731,4 +692,43 @@ pub(crate) async fn repair_call<M: RpcMethod>(
     )
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime repair reply deadline"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_foundation::{paths::DataPaths, prepare_private_directory, record_workspace_stop};
+
+    #[tokio::test]
+    async fn retry_respects_a_durable_stop_before_selecting_an_engine() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let folder = run.root().join("workspace");
+        std::fs::create_dir(&folder).unwrap();
+        let paths =
+            WorkspacePaths::new(&folder, &DataPaths::new(&run.root().join("data")).unwrap())
+                .unwrap();
+        prepare_private_directory(paths.directory()).unwrap();
+        let epoch = EpochId::new("deliberately-stopped").unwrap();
+        record_workspace_stop(&paths, &epoch).unwrap();
+        let host = LocalWorkspaceHost::new();
+        let mut startup = host.reserve(&paths).unwrap();
+        let result = startup
+            .retry_local_runtime(
+                async {
+                    panic!("Retry may not select a build for a deliberately stopped workspace")
+                },
+                ClientDeclaration {
+                    public_key: vec![1],
+                    name: "Retry fixture".into(),
+                    features: vec![],
+                },
+                Duration::from_secs(5),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(DocumentTransportError::WorkspaceStopped(stopped))
+            if stopped.epoch == epoch)
+        );
+        assert!(startup.pid().unwrap().is_none());
+    }
 }

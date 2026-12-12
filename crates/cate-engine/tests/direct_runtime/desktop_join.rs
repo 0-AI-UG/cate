@@ -291,7 +291,7 @@ async fn a_third_desktop_joins_by_code_and_watches_the_pty() {
         assert!(matches!(b_connection, DesktopWorkspaceConnection::Direct(_)));
         assert_eq!(
             owner.call::<runtime_rpc::DirectAccess>(&()).await.approved_devices,
-            [b_key.clone()]
+            std::slice::from_ref(&b_key)
         );
         let mut c_connection = open_invited_desktop(c.workspaces(), &access).await;
         let surviving = b_connection.client_mut().unwrap();
@@ -470,7 +470,7 @@ async fn a_restored_paired_desktop_reconnects_to_the_same_runtime_after_it_goes_
         let workspaces = restored.workspaces();
         assert_eq!(
             workspaces.history().list().await.unwrap().sidebar,
-            [saved.clone()]
+            std::slice::from_ref(&saved)
         );
         let window = NonZeroU64::MIN;
         let mut navigation = workspaces.navigation().await.unwrap();
@@ -496,7 +496,7 @@ async fn a_restored_paired_desktop_reconnects_to_the_same_runtime_after_it_goes_
         assert!(!matches!(session.state(), ReconnectState::Live { .. }));
         assert_eq!(
             workspaces.history().list().await.unwrap().sidebar,
-            [saved.clone()]
+            std::slice::from_ref(&saved)
         );
         let next_window = NonZeroU64::new(2).unwrap();
         navigation.open_window(next_window, None).unwrap();

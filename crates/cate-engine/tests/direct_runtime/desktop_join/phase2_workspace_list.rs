@@ -37,7 +37,7 @@ async fn closing_a_workspace_through_an_independent_history_retires_its_live_con
         assert!(outside_history.close(&location).await.unwrap());
         let closed = outside_history.list().await.unwrap();
         assert!(closed.sidebar.is_empty());
-        assert_eq!(closed.recent, [location.clone()]);
+        assert_eq!(closed.recent, std::slice::from_ref(&location));
         let notified = timeout(Duration::from_secs(1), navigation.step()).await.is_ok();
         let still_selected = navigation.active_workspace(window) == Some(&location);
         let scope_active = request.is_active();

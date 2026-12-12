@@ -90,8 +90,7 @@ fn workspace_configuration_keeps_runtime_data_outside_the_file_capture_root() {
     symlink(workspace, &outside_alias).unwrap();
     for rejected_root in [&nested, &outside_alias.join("runtime-data")] {
         let error = EngineConfig::new(workspace, rejected_root)
-            .err()
-            .expect("runtime data inside the file-capture root must be rejected");
+            .expect_err("runtime data inside the file-capture root must be rejected");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert_eq!(
             error.to_string(),
