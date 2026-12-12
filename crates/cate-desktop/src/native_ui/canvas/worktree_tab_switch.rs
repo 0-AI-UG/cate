@@ -4,15 +4,18 @@
 //! picking another moves the same panel there (`SetPanelWorktree`; the
 //! primary checkout binds no worktree).
 
-use super::{WorkspaceCanvas, terminal_close::close_asks, worktree_menu::menu_rows};
+use super::{
+    WorkspaceCanvas, terminal_close::close_asks, worktree_lens::LensSource,
+    worktree_menu::menu_rows,
+};
 use crate::native_ui::{
     design::{ActiveCateTheme, ui_px},
     worker::Request,
 };
 use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, MouseButton, Pixels, Point, PromptLevel, Role, Window,
-    anchored,
+    AnyElement, App, ClickEvent, Context, Hsla, MouseButton, Pixels, Point, PromptLevel, Role,
+    Window, anchored,
     component::{Icon, Sizable},
     deferred, div,
     prelude::*,
@@ -26,6 +29,8 @@ mod tests;
 pub(super) struct TabSwitchMenu {
     panel: PanelId,
     at: Point<Pixels>,
+    /// The checkout the pointer is on, whose color the tab previews.
+    preview: Option<Option<WorktreeId>>,
 }
 
 /// The checkout `panel` works in, as a menu row key (`None` is the
@@ -50,6 +55,14 @@ pub(super) fn current_checkout(
             .filter(|worktree| worktree.status == WorktreeStatus::Ready)
             .map(|_| Some(id.clone())),
     }
+}
+
+/// The entry that puts the canvas lens on the tab's checkout or takes it off.
+fn focus_label(checkout: &str, focused: bool) -> String {
+    if focused {
+        return "Clear focus".to_owned();
+    }
+    format!("Focus \u{201c}{checkout}\u{201d} on canvas")
 }
 
 /// Legacy asks with the session's `dirty` refusal and "Switch the
@@ -97,6 +110,7 @@ impl WorkspaceCanvas {
             .as_ref()
             .filter(|menu| &menu.panel == panel);
         let target = panel.clone();
+        let (source, key) = (LensSource::Tab(panel.clone()), current.clone());
         let button = div()
             .id(format!("dock-tab-worktree-{}", panel.as_str()))
             .role(Role::Button)
@@ -127,6 +141,9 @@ impl WorkspaceCanvas {
             )
             .child(div().min_w_0().truncate().child(row.label.clone()))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                view.hover_checkout(source.clone(), key.clone(), *hovered, cx);
+            }))
             .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 let menu = &mut view.dock_state.worktree_menu.tab_switch;
@@ -135,6 +152,7 @@ impl WorkspaceCanvas {
                     _ => Some(TabSwitchMenu {
                         panel: target.clone(),
                         at: event.position(),
+                        preview: None,
                     }),
                 };
                 cx.notify();
@@ -161,9 +179,35 @@ impl WorkspaceCanvas {
         let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
         let (border, surface) = (theme.border_subtle, theme.surface[1]);
         let rows = menu_rows(&self.document, self.workspace_root());
+        let focused = self.focused_checkout().as_ref() == Some(current);
+        let focus = rows.iter().find(|row| &row.key == current).map(|row| {
+            let label = focus_label(&row.label, focused);
+            let next = (!focused).then(|| current.clone());
+            div()
+                .id("dock-tab-worktree-focus")
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
+                .h(ui_px(24.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded_md()
+                .text_xs()
+                .text_color(text)
+                .cursor_pointer()
+                .hover(move |item| item.bg(hover))
+                .child(label)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.dock_state.worktree_menu.tab_switch = None;
+                    view.focus_checkout(next.clone());
+                    cx.notify();
+                }))
+        });
         let items = rows.into_iter().enumerate().map(|(index, row)| {
             let checked = &row.key == current;
             let target = row.key.clone();
+            let preview = row.key.clone();
             let panel = panel.clone();
             div()
                 .id(format!("dock-tab-worktree-choice-{index}"))
@@ -188,6 +232,10 @@ impl WorkspaceCanvas {
                 .when(!checked, |item| {
                     item.cursor_pointer()
                         .hover(move |item| item.bg(hover))
+                        .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                            view.preview_tab_switch(preview.clone(), *hovered);
+                            cx.notify();
+                        }))
                         .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
                             view.dock_state.worktree_menu.tab_switch = None;
@@ -215,6 +263,8 @@ impl WorkspaceCanvas {
                 view.dock_state.worktree_menu.tab_switch = None;
                 cx.notify();
             }))
+            .children(focus)
+            .child(div().my_1().h(ui_px(1.0)).bg(border))
             .children(items);
         deferred(
             anchored()
@@ -224,6 +274,23 @@ impl WorkspaceCanvas {
         )
         .with_priority(1)
         .into_any_element()
+    }
+
+    fn preview_tab_switch(&mut self, checkout: Option<WorktreeId>, hovered: bool) {
+        if let Some(menu) = &mut self.dock_state.worktree_menu.tab_switch {
+            if hovered {
+                menu.preview = Some(checkout);
+            } else if menu.preview.as_ref() == Some(&checkout) {
+                menu.preview = None;
+            }
+        }
+    }
+
+    /// The color of the checkout `panel`'s open switch points at.
+    pub(super) fn previewed_tint(&self, panel: &PanelId, cx: &App) -> Option<Hsla> {
+        let menu = self.dock_state.worktree_menu.tab_switch.as_ref()?;
+        let checkout = menu.preview.as_ref().filter(|_| &menu.panel == panel)?;
+        self.checkout_color(checkout, cx)
     }
 
     /// Legacy `switchPanelWorktree`: the runtime restarts a terminal in its

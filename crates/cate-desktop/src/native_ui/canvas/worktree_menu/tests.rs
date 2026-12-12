@@ -134,6 +134,23 @@ fn shift_extends_the_selection_and_a_second_click_clears_it() {
     assert_eq!(menu.selected, BTreeSet::from([feature, hotfix]));
 }
 
+/// Legacy: the popover starts from `focusedWorktreeId`.
+#[test]
+fn the_menu_opens_with_the_focused_checkout_selected() {
+    let feature = Some(WorktreeId::new("feature").unwrap());
+    let rows = [None, feature.clone()];
+    let mut menu = WorktreeMenu::default();
+    menu.select(&rows, None, false);
+    menu.open(Some(feature.clone()));
+    assert_eq!(menu.selected, BTreeSet::from([feature.clone()]));
+    // A click on it is the second one, and clears it.
+    menu.select(&rows, feature, false);
+    assert!(menu.selected.is_empty());
+    menu.select(&rows, None, false);
+    menu.open(None);
+    assert!(menu.selected.is_empty() && menu.anchor.is_none());
+}
+
 #[test]
 fn rename_and_recolor_write_conditional_record_edits() {
     let (document, feature, hotfix) = fixture();

@@ -88,6 +88,7 @@ mod toolbar;
 mod tools;
 mod wheel;
 mod window_dock;
+mod worktree_lens;
 mod worktree_menu;
 mod worktree_tab_switch;
 mod worktree_tint;
@@ -1419,11 +1420,12 @@ impl WorkspaceCanvas {
                 view.terminal_focus = None;
                 view.terminal_keys.observe(None);
                 view.terminal_ime.observe(None);
-                let selection_changed = !view.selection.is_empty();
+                let changed = !view.selection.is_empty() || view.focused_checkout().is_some();
                 view.selection.clear();
+                view.focus_checkout(None);
                 // A terminal selection stays, as xterm's did, so Copy still
                 // takes it once the user comes back to the node.
-                if selection_changed {
+                if changed {
                     cx.notify();
                 }
             }));
@@ -1540,6 +1542,7 @@ impl WorkspaceCanvas {
                 }
             }
             self.prepare_browser_surfaces(demanded_browsers.iter(), window, cx);
+            let lens = self.active_lens();
             scene = scene.children(projected.into_iter().filter_map(|(id, node, layout_rect)| {
                 let rect = scene_rect(viewport, layout_rect, width, height)?;
                 let emphasis =
@@ -1561,6 +1564,8 @@ impl WorkspaceCanvas {
                 let node_id = id.clone();
                 let mut shown = Vec::new();
                 self.active_panels(&node.dock, &mut shown);
+                let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
+                let emphasis = outline.unwrap_or(emphasis);
                 let mut terminals = BTreeSet::new();
                 for panel in &shown {
                     if demanded.len() < cate_client::MAX_CLIENT_SCREENS
@@ -1576,7 +1581,8 @@ impl WorkspaceCanvas {
                 }
                 viewed.extend(titles.iter().map(|(panel, _)| (*panel).clone()));
                 viewed.extend(shown.into_iter().cloned());
-                let opacity = self.dock_state.node_motion.opacity(id, now);
+                let opacity =
+                    self.dock_state.node_motion.opacity(id, now) * if recedes { 0.5 } else { 1.0 };
                 let bodies = node_dock::NodeBodies {
                     terminals: &terminals,
                     browsers: &demanded_browsers,

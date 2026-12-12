@@ -1,24 +1,25 @@
 //! The canvas toolbar's Worktrees menu, ported from the legacy
 //! `WorktreeToolbarMenu`: one row per ready checkout, primary first. A row
-//! click selects that checkout (Shift extends the selection from the last
-//! clicked row; a second click clears it). Each row has a color dot that
-//! opens the palette, its name (double-click renames it in place), "base" on
-//! the primary, the number of open terminals, a New Terminal button and
-//! "More actions" (Update from and Merge into the primary, Rename…, Change
-//! color…, Discard). "Create new worktree…" below the rows opens its form.
-//! Rename and recolor write the worktree's document record with a
-//! conditional `CompareWorktree`, so a peer's newer edit wins. The primary
-//! checkout has no record unless the runtime published one, and then it
-//! cannot be renamed or recolored. Create, update, merge and discard go to
-//! the workspace's worktree lifecycle session (see `lifecycle`).
+//! click selects that checkout and puts the canvas lens on it (Shift extends
+//! the selection from the last clicked row; a second click clears both). Each
+//! row has a color dot that opens the palette, its name (double-click renames
+//! it in place), "base" on the primary, the number of open terminals, a New
+//! Terminal button and "More actions" (Update from and Merge into the
+//! primary, Rename…, Change color…, Discard). "Create new worktree…" below the
+//! rows opens its form. Rename and recolor write the worktree's document
+//! record with a conditional `CompareWorktree`, so a peer's newer edit wins.
+//! The primary checkout has no record unless the runtime published one, and
+//! then it cannot be renamed or recolored. Create, update, merge and discard
+//! go to the workspace's worktree lifecycle session (see `lifecycle`).
 
 use super::{
     WorkspaceCanvas,
+    worktree_lens::LensSource,
     worktree_tint::{is_root, worktree_choices},
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{ActiveCateTheme, ui_px},
+    design::{self, ActiveCateTheme, Glyph, ui_px},
     worker::Request,
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycleScreen},
 };
@@ -45,7 +46,7 @@ mod lifecycle;
 mod tests;
 
 /// A checkout row's identity: its worktree, or `None` for the primary.
-type RowKey = Option<WorktreeId>;
+pub(super) type RowKey = Option<WorktreeId>;
 
 /// Client-only state of the open menu.
 #[derive(Default)]
@@ -249,7 +250,13 @@ impl WorktreeMenu {
         self.selected.contains(key)
     }
 
-    /// Closing the menu drops its transient parts; the selection stays.
+    /// The menu opens with the focused checkout as its selection.
+    fn open(&mut self, focused: Option<RowKey>) {
+        self.selected = focused.iter().cloned().collect();
+        self.anchor = focused;
+    }
+
+    /// Closing the menu drops its transient parts.
     fn close(&mut self) {
         self.recoloring = None;
         self.more = None;
@@ -452,6 +459,9 @@ impl WorkspaceCanvas {
             .when(row.primary && renaming.is_none(), |line| {
                 line.child(div().flex_none().text_color(muted).child("base"))
             })
+            .when(selected && renaming.is_none(), |line| {
+                line.child(design::icon(Glyph::Check).size(ui_px(11.0)))
+            })
             .when(busy, |line| {
                 line.child(div().flex_none().text_color(muted).child("Working…"))
             })
@@ -508,6 +518,7 @@ impl WorkspaceCanvas {
         });
         let actions = more_open.then(|| self.worktree_row_actions(index, &row, rows, primary, cx));
         let key = row.key.clone();
+        let pointed = row.key.clone();
         let keys = keys.to_vec();
         div()
             .id(format!("canvas-worktree-row-{index}"))
@@ -526,16 +537,22 @@ impl WorkspaceCanvas {
             .children(counts)
             .children(swatches)
             .children(actions)
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                view.hover_checkout(LensSource::MenuRow, pointed.clone(), *hovered, cx);
+            }))
             .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
-                view.dock_state
-                    .worktree_menu
-                    .select(&keys, key.clone(), event.modifiers().shift);
+                let extend = event.modifiers().shift;
+                let menu = &mut view.dock_state.worktree_menu;
+                menu.select(&keys, key.clone(), extend);
+                if !extend {
+                    let focused = menu.is_selected(&key).then(|| key.clone());
+                    view.focus_checkout(focused);
+                }
                 cx.notify();
             }))
             .into_any_element()
     }
 
-    /// A row's "More actions" list (legacy `runWorktreeContextMenu`).
     /// A row's "More actions" list (legacy `runWorktreeContextMenu`):
     /// Update from and Merge into the primary for a linked worktree, then
     /// Rename… and Change color…, then Discard for a linked worktree.
@@ -715,7 +732,16 @@ impl WorkspaceCanvas {
             .is_err();
     }
 
-    /// Closes the toolbar's Worktrees menu.
+    /// Opens or closes the toolbar's Worktrees menu.
+    pub(super) fn toggle_worktree_menu(&mut self) {
+        if self.dock_state.toolbar_worktrees {
+            return self.close_worktree_menu();
+        }
+        let focused = self.focused_checkout();
+        self.dock_state.worktree_menu.open(focused);
+        self.dock_state.toolbar_worktrees = true;
+    }
+
     pub(super) fn close_worktree_menu(&mut self) {
         self.dock_state.toolbar_worktrees = false;
         self.dock_state.worktree_menu.close();

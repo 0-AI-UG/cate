@@ -64,6 +64,7 @@ pub(super) struct DockState {
     /// The toolbar's worktree menu is open, and its rows' state.
     pub toolbar_worktrees: bool,
     pub worktree_menu: super::worktree_menu::WorktreeMenu,
+    pub worktree_lens: super::worktree_lens::WorktreeLens,
     /// The document OS file drops import against, while it takes them.
     pub drop_document: Option<Arc<super::CanvasDocument>>,
     /// The panel the sidebar or palette revealed, with its node; Close

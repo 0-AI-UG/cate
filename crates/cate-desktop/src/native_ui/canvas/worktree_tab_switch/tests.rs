@@ -111,3 +111,12 @@ fn switching_a_busy_terminal_asks_like_legacy() {
         "This terminal is still running. Switch the worktree anyway?"
     );
 }
+
+#[test]
+fn the_tab_list_puts_the_lens_on_its_checkout_and_takes_it_off() {
+    assert_eq!(
+        focus_label("feature", false),
+        "Focus \u{201c}feature\u{201d} on canvas"
+    );
+    assert_eq!(focus_label("feature", true), "Clear focus");
+}

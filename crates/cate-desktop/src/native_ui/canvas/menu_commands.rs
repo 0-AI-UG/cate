@@ -102,7 +102,7 @@ impl WorkspaceCanvas {
             }
             CanvasCommand::OpenWorktreeMenu => {
                 if !self.worktree_choices(&TERMINAL_DEFINITION).is_empty() {
-                    self.dock_state.toolbar_worktrees = !self.dock_state.toolbar_worktrees;
+                    self.toggle_worktree_menu();
                     cx.notify();
                 }
             }

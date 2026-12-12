@@ -48,28 +48,49 @@ fn ready_checkouts(document: &Document, root: Option<&str>) -> usize {
     usize::from(root.is_some()) + linked_ready(document, root).count()
 }
 
-/// The color key of the worktree `panel` works in, while two or more
-/// checkouts are ready (legacy `parallelWorktrees`). A checkout-bound
-/// panel without a worktree works in the primary one, at `root`.
-fn tint_key<'a>(document: &'a Document, panel: &PanelId, root: Option<&str>) -> Option<&'a str> {
+/// The checkout `panel` works in, as a menu row key (`None` is the primary),
+/// while two or more checkouts are ready (legacy `parallelWorktrees`). A
+/// checkout-bound panel without a worktree works in the primary one, at
+/// `root`.
+pub(super) fn panel_checkout(
+    document: &Document,
+    panel: &PanelId,
+    root: Option<&str>,
+) -> Option<Option<WorktreeId>> {
     if ready_checkouts(document, root) < 2 {
         return None;
     }
     let panel = document.panels.get(panel)?;
     match &panel.worktree {
         Some(id) => {
-            let worktree: &Worktree = document.worktrees.get(id)?;
-            (worktree.status == WorktreeStatus::Ready).then_some(worktree.color.as_str())
+            let worktree = document.worktrees.get(id)?;
+            (worktree.status == WorktreeStatus::Ready)
+                .then(|| (!is_root(&worktree.path, root)).then(|| id.clone()))
         }
-        None if matches!(
-            panel.kind,
-            PanelKind::Editor | PanelKind::Terminal | PanelKind::Review
-        ) =>
-        {
-            primary_key(document, root)
-        }
-        None => None,
+        None => (root.is_some()
+            && matches!(
+                panel.kind,
+                PanelKind::Editor | PanelKind::Terminal | PanelKind::Review
+            ))
+        .then_some(None),
     }
+}
+
+/// The color key of `checkout`.
+fn checkout_key<'a>(
+    document: &'a Document,
+    checkout: &Option<WorktreeId>,
+    root: Option<&str>,
+) -> Option<&'a str> {
+    match checkout {
+        Some(id) => Some(document.worktrees.get(id)?.color.as_str()),
+        None => primary_key(document, root),
+    }
+}
+
+/// The color key of the checkout `panel` works in.
+fn tint_key<'a>(document: &'a Document, panel: &PanelId, root: Option<&str>) -> Option<&'a str> {
+    checkout_key(document, &panel_checkout(document, panel, root)?, root)
 }
 
 /// The last component of `path`, or `path` itself.
@@ -159,6 +180,12 @@ impl WorkspaceCanvas {
     pub(super) fn worktree_tint(&self, panel: &PanelId, cx: &App) -> Option<Hsla> {
         cx.cate()
             .worktree_color(tint_key(&self.document, panel, self.workspace_root())?)
+    }
+
+    /// The theme color of `checkout` (`None` is the primary).
+    pub(super) fn checkout_color(&self, checkout: &Option<WorktreeId>, cx: &App) -> Option<Hsla> {
+        let key = checkout_key(&self.document, checkout, self.workspace_root())?;
+        cx.cate().worktree_color(key)
     }
 }
 
@@ -253,6 +280,13 @@ mod tests {
         assert_eq!(tint_key(&document, &plain, None), None);
         // Without a worktree, a terminal works in the primary checkout.
         assert_eq!(tint_key(&document, &plain, Some("/w/blue/")), Some("blue"));
+        // The lens tells checkouts apart; a panel bound to the primary's
+        // record works in the primary.
+        let checkout = |panel, root| panel_checkout(&document, panel, root);
+        assert_eq!(checkout(&panel, None), Some(Some(feature.clone())));
+        assert_eq!(checkout(&plain, None), None);
+        assert_eq!(checkout(&plain, Some("/w/blue")), Some(None));
+        assert_eq!(checkout(&panel, Some("/w/green/")), Some(None));
         // A browser is in no checkout.
         document.panels.get_mut(&plain).unwrap().kind = PanelKind::Browser;
         assert_eq!(tint_key(&document, &plain, Some("/w/blue")), None);

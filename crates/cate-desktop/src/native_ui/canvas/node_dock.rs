@@ -71,6 +71,8 @@ pub(super) enum NodeEmphasis {
     Selected,
     /// Shown for the moment from the sidebar.
     Peeked,
+    /// Of the checkout the canvas lens is on, in its color.
+    Worktree(Hsla),
     Idle,
 }
 
@@ -112,6 +114,10 @@ impl NodeEmphasis {
             Self::Peeked => shadows.extend([
                 shadow(0.0, 0.0, 1.0, white(0.4)),
                 shadow(0.0, 26.0, -2.0, white(0.22)),
+            ]),
+            Self::Worktree(color) => shadows.extend([
+                shadow(0.0, 0.0, 1.5, color.opacity(0.28)),
+                shadow(0.0, 18.0, -4.0, color.opacity(0.2)),
             ]),
             Self::Idle => {}
         }
@@ -632,7 +638,8 @@ impl WorkspaceCanvas {
             (theme.tab_active_foreground, theme.muted_foreground);
         let danger = theme.danger;
         // Legacy: the worktree's hue, softened toward the text color.
-        if let Some(tint) = self.worktree_tint(panel, cx) {
+        let tint = self.previewed_tint(panel, cx);
+        if let Some(tint) = tint.or_else(|| self.worktree_tint(panel, cx)) {
             active_fg = super::worktree_tint::mix(tint, active_fg, 0.6);
             inactive_fg = super::worktree_tint::mix(tint, inactive_fg, 0.6);
         }

@@ -594,15 +594,11 @@ impl WorkspaceCanvas {
                 "Worktrees",
                 "New Terminal in Worktree",
             )
-            .selected(open)
+            .selected(open || self.focused_checkout().is_some())
             .disabled(!editable),
             cx,
             |view, _, cx| {
-                if view.dock_state.toolbar_worktrees {
-                    view.close_worktree_menu();
-                } else {
-                    view.dock_state.toolbar_worktrees = true;
-                }
+                view.toggle_worktree_menu();
                 cx.notify();
             },
         );

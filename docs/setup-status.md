@@ -495,8 +495,8 @@ in Git history and the sibling checkout.
   Electron.
 - Legacy 85% node scale-in, worktree wash setting,
   screenshot toolbar item, grid style setting, New Canvas.
-- Electron's worktree switch on a panel tab (`WorktreeTabSwitch`: fork
-  glyph and worktree name, hover highlight, focus and move menu).
+- Electron's worktree switch on a Files or Editor tab. Terminal and Review
+  tabs have it.
 - The desktop does not use the `toolbar`, `inWorktree`, `opens` or
   `onPullRequest` panel definition fields.
 - OS notification presentation for document warnings.
@@ -567,7 +567,7 @@ in Git history and the sibling checkout.
   metadata access. The worktree menu starts a worktree on a new branch from
   any branch or open pull request. It refuses to discard a worktree with a
   running program or unsaved file, where Electron asks about each first.
-- The rest of the legacy worktree toolbar menu (canvas lens, git and PR
+- The rest of the legacy worktree toolbar menu (git and PR
   status), worktree choice for new Files and Review panels, and worktree
   submenus on "+" menus. A direct workspace has no primary row.
 - Live GitHub verification of PR link inspection.
