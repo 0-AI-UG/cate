@@ -6,7 +6,7 @@
 use super::{
     WorkspacesView, bind_button_action,
     design::{self, ActiveCateTheme},
-    worker::Request,
+    worker::{Request, Screen},
 };
 use crate::native_ui::design::ui_px;
 use cate_desktop::AppearancePreferences;
@@ -56,15 +56,15 @@ impl WorkspacesView {
     }
 
     /// One theme card: orbs and name, selected when it is the active choice.
-    /// An imported theme's card also offers Remove theme on hover, which asks
-    /// once more before it removes (legacy `ThemeCard`).
+    /// An exportable theme offers Export on hover. Imported themes also
+    /// offer a confirmed removal, as legacy `ThemeCard` did.
     fn theme_card(
         &self,
         (id, name): (SharedString, SharedString),
         swatches: Div,
         active: bool,
         choose: impl Fn(&mut AppearancePreferences) + 'static,
-        removable: Option<String>,
+        theme: Option<(&str, bool)>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let card = bind_button_action(
@@ -90,15 +90,27 @@ impl WorkspacesView {
                 view.choose_theme(choice, window, cx);
             },
         );
-        let Some(theme) = removable else {
+        let Some((theme, removable)) = theme else {
             return card.into_any_element();
         };
-        let confirming = self.theme_removal.as_deref() == Some(theme.as_str());
+        let confirming = self.theme_removal.as_deref() == Some(theme);
         let label = if confirming {
             "Confirm removal"
         } else {
             "Remove theme"
         };
+        let exporting = theme.to_owned();
+        let export = bind_button_action(
+            design::icon_button(
+                format!("export-theme-{theme}"),
+                design::Glyph::Share,
+                "Export theme",
+            )
+            .xsmall(),
+            cx,
+            move |view, window, cx| view.export_theme(&exporting, window, cx),
+        );
+        let theme = theme.to_owned();
         div()
             .relative()
             .group(id.clone())
@@ -111,31 +123,35 @@ impl WorkspacesView {
                     .right_1()
                     .flex()
                     .items_center()
+                    .gap_0p5()
                     .when(!confirming, |remove| {
                         remove
                             .opacity(0.0)
                             .group_hover(id, |remove| remove.opacity(1.0))
                     })
-                    .child(bind_button_action(
-                        design::icon_button(
-                            format!("remove-theme-{theme}"),
-                            design::Glyph::Close,
-                            label,
+                    .child(export)
+                    .children(removable.then(|| {
+                        bind_button_action(
+                            design::icon_button(
+                                format!("remove-theme-{theme}"),
+                                design::Glyph::Close,
+                                label,
+                            )
+                            .xsmall(),
+                            cx,
+                            move |view, window, cx| {
+                                if view.theme_removal.as_deref() != Some(theme.as_str()) {
+                                    view.theme_removal = Some(theme.clone());
+                                    cx.notify();
+                                    return;
+                                }
+                                view.theme_removal = None;
+                                let mut choice = design::selected(cx);
+                                design::remove_custom_theme(&mut choice, &theme);
+                                view.choose_theme(choice, window, cx);
+                            },
                         )
-                        .xsmall(),
-                        cx,
-                        move |view, window, cx| {
-                            if view.theme_removal.as_deref() != Some(theme.as_str()) {
-                                view.theme_removal = Some(theme.clone());
-                                cx.notify();
-                                return;
-                            }
-                            view.theme_removal = None;
-                            let mut choice = design::selected(cx);
-                            design::remove_custom_theme(&mut choice, &theme);
-                            view.choose_theme(choice, window, cx);
-                        },
-                    )),
+                    })),
             )
             .into_any_element()
     }
@@ -250,6 +266,40 @@ impl WorkspacesView {
         .detach();
     }
 
+    fn export_theme(&mut self, theme: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (filename, bytes) = match design::export_theme(&design::selected(cx), theme) {
+            Ok(export) => export,
+            Err(error) => {
+                self.input_error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let directory = match &self.snapshot.screen {
+            Screen::Workspace { folder, .. } => {
+                super::browser_downloads::download_directory(folder)
+            }
+            _ => std::path::PathBuf::from("/"),
+        };
+        let pending = cx.prompt_for_new_path(&directory, Some(&filename));
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |view, cx| {
+            let result = match pending.await {
+                Ok(Ok(Some(path))) => executor
+                    .spawn(async move { design::write_theme_export(&path, &bytes) })
+                    .await
+                    .map_err(|error| error.to_string()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Ok(Ok(None)) | Err(_) => return,
+            };
+            let _ = view.update_in(cx, |view, _, cx| {
+                view.input_error = result.err().map(|error| format!("Export failed: {error}"));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The Appearance page: the theme catalog and the System mapping.
     pub(super) fn appearance_page(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
@@ -272,7 +322,7 @@ impl WorkspacesView {
         )];
         for entry in catalog.iter().copied() {
             let id = entry.id.clone();
-            let removable = design::is_custom(&choice, &entry.id).then(|| entry.id.clone());
+            let removable = design::is_custom(&choice, &entry.id);
             cards.push(self.theme_card(
                 (
                     format!("theme-{}", entry.id).into(),
@@ -285,7 +335,7 @@ impl WorkspacesView {
                 ),
                 !system && choice.active == entry.id,
                 move |choice| choice.active = id.clone(),
-                removable,
+                Some((&entry.id, removable)),
                 cx,
             ));
         }

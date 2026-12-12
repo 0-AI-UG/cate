@@ -172,6 +172,58 @@ pub(in crate::native_ui) fn is_custom(choice: &AppearancePreferences, id: &str) 
     choice.custom_themes.iter().any(|theme| theme["id"] == id)
 }
 
+/// Exports the original schema JSON, including keys the native palette does
+/// not interpret, with the device's built-in marker removed.
+pub(in crate::native_ui) fn export_theme(
+    choice: &AppearancePreferences,
+    id: &str,
+) -> Result<(String, Vec<u8>), String> {
+    let mut source =
+        if let Some(theme) = choice.custom_themes.iter().find(|theme| theme["id"] == id) {
+            theme.clone()
+        } else {
+            let (_, source) = catalog()
+                .iter()
+                .zip(BUILT_IN)
+                .find(|(theme, _)| theme.id == id)
+                .ok_or_else(|| "The theme is unavailable.".to_owned())?;
+            serde_json::from_str(source).map_err(|error| error.to_string())?
+        };
+    let object = source
+        .as_object_mut()
+        .ok_or_else(|| "The theme is unavailable.".to_owned())?;
+    object.remove("builtIn");
+    let stem: String = id
+        .chars()
+        .map(|character| match character {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => character,
+            _ => '_',
+        })
+        .collect();
+    let bytes = serde_json::to_vec_pretty(&source).map_err(|error| error.to_string())?;
+    Ok((format!("{stem}.cate-theme.json"), bytes))
+}
+
+/// Publishes bytes only to a new file under the chosen directory.
+pub(in crate::native_ui) fn write_theme_export(
+    path: &std::path::Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    let parent = path.parent().filter(|parent| parent.is_absolute());
+    let (Some(parent), Some(filename)) = (parent, path.file_name()) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Choose a file for the exported theme.",
+        ));
+    };
+    let parent = parent.canonicalize()?;
+    cate_foundation::ConfinedFileWriter::open(&parent)?.publish_new_file(
+        std::path::Path::new(filename),
+        bytes,
+        false,
+    )
+}
+
 /// The theme `choice` shows while the OS appearance is `system_dark`.
 /// A custom theme precedes a built-in one with its id; unknown ids fall
 /// back to Graphite or Light Subtle.
@@ -742,6 +794,45 @@ mod tests {
         assert!(choice.custom_themes.is_empty());
         assert_eq!(choice.system_light, "light-subtle");
         assert_eq!(resolve(&choice, false).id, "light-subtle");
+    }
+
+    #[test]
+    fn exports_the_builtin_source_without_its_device_marker() {
+        let (filename, bytes) =
+            export_theme(&AppearancePreferences::default(), "graphite").unwrap();
+        assert_eq!(filename, "graphite.cate-theme.json");
+        let source: Value = serde_json::from_slice(&bytes).unwrap();
+        let mut original: Value = serde_json::from_str(BUILT_IN[0]).unwrap();
+        original.as_object_mut().unwrap().remove("builtIn");
+        assert_eq!(source, original);
+    }
+
+    #[test]
+    fn a_custom_theme_round_trips_its_source_and_cannot_suggest_a_path() {
+        let mut source = custom_source("fixture/custom", "#010203");
+        source["author"] = Value::String("Fixture Author".into());
+        source["app"]["future-token"] = Value::String("#040506".into());
+        let mut choice = AppearancePreferences::default();
+        import_custom_themes(&mut choice, &source.to_string()).unwrap();
+        let expected = choice.custom_themes.clone();
+        choice.custom_themes[0]["builtIn"] = Value::Bool(true);
+
+        let (filename, bytes) = export_theme(&choice, "fixture/custom").unwrap();
+        assert_eq!(filename, "fixture_custom.cate-theme.json");
+        let mut reimported = AppearancePreferences::default();
+        import_custom_themes(&mut reimported, str::from_utf8(&bytes).unwrap()).unwrap();
+        assert_eq!(reimported.custom_themes, expected);
+    }
+
+    #[test]
+    fn a_theme_export_preserves_a_file_already_at_the_destination() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let (filename, bytes) =
+            export_theme(&AppearancePreferences::default(), "graphite").unwrap();
+        let path = run.root().join(filename);
+        write_theme_export(&path, &bytes).unwrap();
+        assert!(write_theme_export(&path, b"new contents").is_err());
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 
     #[test]
