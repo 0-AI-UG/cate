@@ -34,6 +34,9 @@ pub struct RuntimeShell {
     program: PathBuf,
     home: PathBuf,
     login_environment: Option<PathBuf>,
+    /// The socket of the user's SSH agent. macOS sets it for the desktop
+    /// session, so no shell startup file provides it.
+    ssh_agent: Option<PathBuf>,
 }
 
 impl RuntimeShell {
@@ -46,6 +49,18 @@ impl RuntimeShell {
             FALLBACKS,
             Path::new(ENVIRONMENT_DUMPER),
         )
+        .map(Self::with_desktop_agent)
+    }
+
+    fn with_desktop_agent(self) -> Self {
+        self.with_agent(std::env::var_os("SSH_AUTH_SOCK"))
+    }
+
+    fn with_agent(mut self, socket: Option<OsString>) -> Self {
+        self.ssh_agent = socket
+            .map(PathBuf::from)
+            .filter(|socket| socket.is_absolute() && socket.to_str().is_some());
+        self
     }
 
     /// Like `discover`, but prefers this device's default shell setting
@@ -61,6 +76,7 @@ impl RuntimeShell {
                     Path::new(ENVIRONMENT_DUMPER),
                 )
             })
+            .map(Self::with_desktop_agent)
             .or_else(Self::discover)
     }
 
@@ -89,6 +105,7 @@ impl RuntimeShell {
             program,
             home,
             login_environment,
+            ssh_agent: None,
         })
     }
 
@@ -105,6 +122,11 @@ impl RuntimeShell {
             .arg(&self.home);
         if let Some(dumper) = &self.login_environment {
             command.arg("--login-environment-program").arg(dumper);
+        }
+        if let Some(socket) = &self.ssh_agent {
+            let mut agent = OsString::from("SSH_AUTH_SOCK=");
+            agent.push(socket);
+            command.arg("--shell-env").arg(agent);
         }
     }
 }
@@ -185,6 +207,22 @@ mod tests {
                 env.to_str().unwrap(),
             ]
         );
+    }
+
+    #[test]
+    fn the_shell_gets_the_desktop_sessions_ssh_agent() {
+        let fixture = Fixture::new("agent");
+        let sh = fixture.program("sh", 0o755);
+        let env = fixture.program("env", 0o755);
+        let shell = RuntimeShell::resolve(Some(sh.into()), fixture.home(), &[], &env).unwrap();
+        let given = |socket: Option<&str>| args(&shell.clone().with_agent(socket.map(Into::into)));
+        assert!(given(Some("/private/agent")).ends_with(&[
+            "--shell-env".to_owned(),
+            "SSH_AUTH_SOCK=/private/agent".to_owned()
+        ]));
+        for unusable in [None, Some(""), Some("relative")] {
+            assert_eq!(given(unusable), args(&shell));
+        }
     }
 
     #[test]

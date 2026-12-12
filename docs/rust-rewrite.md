@@ -2143,7 +2143,8 @@ terminal type and per-candidate arguments.
 The desktop composition root resolves the account shell once, like the legacy
 resolver: `SHELL` when it names a supported executable shell, else the platform
 fallbacks, with the desktop's `HOME`. Installed local runtimes it starts receive
-`--shell`, `--shell-home` and `/usr/bin/env` as the login environment program
+`--shell`, `--shell-home`, the desktop session's `SSH_AUTH_SOCK` as a `--shell-env`
+value and `/usr/bin/env` as the login environment program
 (none for fish), so terminals and agent discovery see the login PATH. Remote and
 Direct runtimes keep their own configuration. Standalone `serve` accepts an
 explicit shell, home, arguments, environment and terminal type, not persisted;
@@ -4044,9 +4045,9 @@ inventory afterward.
 | Delete Branch (confirmed) | Revalidates the branch and uses Git's merged-branch deletion from the primary repository |
 | Clean Up Merged Branches (confirmed) | Same merge rule for the displayed candidates; reports partial progress |
 | Stash, Pop Stash | Binds HEAD and the shared stash tip; native Git handles apply and conflicts |
-| Fetch | Configured remote; anonymous HTTPS and workspace-confined bare repositories; updates and pruning scoped to that remote's tracking refs; an injected GitHub credential enables its authorized HTTPS repository |
-| Pull (Fast-Forward) | Selected local branch and configured upstream over Fetch; refreshes the comparison and inventory even if integration fails after Fetch |
-| Push | Captured commit of an attached branch to its upstream with one non-forcing refspec over the authorized GitHub or confined bare transport |
+| Fetch | `git fetch --prune origin` with the user's Git: SSH, credential helpers, tags and fetch mappings as configured; an injected GitHub credential serves its own HTTPS repository |
+| Pull | `git pull origin` in the displayed checkout and branch; merges, rebases or fast-forwards as configured; conflicts stay in the checkout and Commit finishes the merge |
+| Push | `git push origin` after rechecking the displayed branch and commit; follows `push.default`, runs the pre-push hook, never forces on its own |
 | Merge (Fast-Forward) | Source ref and exact commit from the inventory into that checkout's attached HEAD, using local objects and the isolated fast-forward path |
 | Merge into Primary (confirmed) | From a verified linked worktree; binds both branch observations, refuses a dirty primary, previews before changing it; a clean divergent history can commit with primary and worktree tips as ordered parents |
 | Update from Primary | Confirms both tips and integrates into the clean linked checkout; conflicts stay there for local resolution; Fetch is separate |
