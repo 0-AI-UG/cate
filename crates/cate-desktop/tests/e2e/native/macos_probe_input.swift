@@ -4436,13 +4436,15 @@ import Vision
 
     /// The message dialog Cate draws in `window` whose buttons include every
     /// one of `labels`.
-    static func messageDialog(in window: AXUIElement, pid: Int32, offering labels: [String]) -> AXUIElement? {
+    static func messageDialog(in window: AXUIElement, pid: Int32, titled title: String? = nil,
+                              offering labels: [String]) -> AXUIElement? {
         var pending = [window]
         var visited = 0
         while let element = pending.popLast(), visited < 8192 {
             visited += 1
             guard owns(element, pid: pid) else { continue }
             if attribute(element, kAXSubroleAttribute) as? String == kAXDialogSubrole,
+               title.map({ hasLabel(element, $0) }) ?? true,
                labels.allSatisfy({ (try? unique(in: element, pid: pid, role: kAXButtonRole, label: $0)) ?? nil != nil }) {
                 return element
             }

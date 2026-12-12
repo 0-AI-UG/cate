@@ -839,20 +839,10 @@ extension MacOSProbeInput {
                                              until deadline: ContinuousClock.Instant) async throws -> AXUIElement {
         try await waitFor(until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
                           failure: "no prompt asked \"\(question)\"") {
-            var pending = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-            var asked = false
-            var found: AXUIElement?
-            var visited = 0
-            while let element = pending.popLast(), visited < 8192 {
-                visited += 1
-                if hasLabel(element, question) { asked = true }
-                if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole, hasLabel(element, button) {
-                    found = element
-                }
-                pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
-                pending.append(contentsOf: elements(element, "AXSheets"))
-            }
-            return asked ? found : nil
+            guard let window = focusedWindow(app, pid: pid),
+                  let dialog = messageDialog(in: window, pid: pid, titled: question, offering: [button])
+            else { return nil }
+            return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: button)
         }
     }
 

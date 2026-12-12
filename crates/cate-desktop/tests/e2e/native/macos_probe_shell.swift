@@ -237,20 +237,10 @@ extension MacOSProbeInput {
         /// The Cancel button of the "Quit Cate?" question, once it shows.
         func quitQuestionCancel(_ source: String) async throws -> AXUIElement {
             try await waitFor(until: deadline, failure: "\(source) did not ask \"Quit Cate?\"") {
-                var pending = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-                var question = false
-                var button: AXUIElement?
-                var visited = 0
-                while let element = pending.popLast(), visited < 8192 {
-                    visited += 1
-                    if hasLabel(element, "Quit Cate?") { question = true }
-                    if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole, hasLabel(element, "Cancel") {
-                        button = element
-                    }
-                    pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
-                    pending.append(contentsOf: elements(element, "AXSheets"))
-                }
-                return question ? button : nil
+                guard let window = focusedWindow(app, pid: pid),
+                      let dialog = messageDialog(in: window, pid: pid, titled: "Quit Cate?", offering: ["Cancel", "Quit"])
+                else { return nil }
+                return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: "Cancel")
             }
         }
         try await pressShortcut(12, app: app, pid: pid, until: deadline) // Command-Q
