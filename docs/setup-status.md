@@ -538,25 +538,25 @@ in Git history and the sibling checkout.
 - A canvas Files panel from Open on Canvas can be titled "Untitled".
 - A disconnect during return to Welcome can leave a read-only preview
   retained.
-- An adopted checkout outside the workspace needs a separate admitted
-  connection.
+- A Files panel bound to a checkout outside the workspace shows it as
+  unavailable; browsing it needs a separate admitted connection. Create,
+  rename, paste and trash in a bound panel have no live test yet.
+- The shared-draft test for two Files views of one file fails most runs: the
+  editor download ends early. The cause is unknown.
 
 ### Repository, Worktrees and Review
 
-- Review "Review with…". Installed Kiro acceptance for Review fragments.
-- The comparison Display menu has no Copy apply command; it needs a new
-  runtime RPC.
+- Installed Kiro acceptance for Review fragments.
 - The Repository Pull Requests list (legacy `PullRequestsOverview`: GitHub
   authored and review-requested pull requests, search, sort, filters and
   sign-in). Only the checkout by URL exists.
 - More Git mutations in the Repository overlay and descriptor-bound Git
-  metadata access. Electron's worktree create, merge, update and remove
-  (`WorktreeToolbarMenu`, `CreateWorktreeForm`) have runtime RPCs but no
-  desktop control yet.
+  metadata access. The worktree menu creates, updates, merges and discards
+  checkouts, but has no base branch picker and refuses to discard a checkout
+  while panels are bound to it, where Electron closes them first.
 - The rest of the legacy worktree toolbar menu (canvas lens, git and PR
-  status, rename, recolor), worktree choice for new Files and Review
-  panels, and worktree submenus on "+" menus. A bound Files panel does not
-  browse its checkout. A direct workspace has no primary row.
+  status), worktree choice for new Files and Review panels, and worktree
+  submenus on "+" menus. A direct workspace has no primary row.
 - Live GitHub verification of PR link inspection.
 
 ### Agents and providers
