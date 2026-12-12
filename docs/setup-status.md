@@ -555,8 +555,8 @@ in Git history and the sibling checkout.
   retained.
 - A Files panel bound to a checkout outside the workspace shows it as
   unavailable; browsing it needs a separate admitted connection.
-- The shared-draft test for two Files views of one file fails most runs: the
-  editor download ends early. The cause is unknown.
+- Opening a search result at its original line fails every time in
+  `a_copied_workspace_search_match_opens_the_new_file_at_its_original_line`.
 
 ### Repository, Worktrees and Review
 
