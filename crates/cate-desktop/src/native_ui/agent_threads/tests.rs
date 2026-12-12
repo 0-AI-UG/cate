@@ -217,6 +217,7 @@ fn kept(path: &str, fixture: &Fixture) -> OpenWorkspace {
             }
             .into()
         }),
+        warnings: None,
         terminals: None,
     }
 }

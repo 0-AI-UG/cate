@@ -339,7 +339,9 @@ in Git history and the sibling checkout.
 
 - Questions and errors are drawn in the window instead of as native alerts,
   one at a time. There are no toasts: agent and workspace alerts are system
-  notifications, and success and progress show no message.
+  notifications for every workspace the window has open, and success and
+  progress show no message. The system notifications and the click on one are
+  not checked on screen.
   VoiceOver reading them and a question over a live Browser panel are not
   checked on screen. There is no prompt for a window that keeps crashing.
 - An app that stops responding for 15 seconds asks in a native alert to keep

@@ -4317,14 +4317,14 @@ impl Owner {
                 Some((_, true, None, _)) => {}
                 _ => activity_changed = snapshot.agent_activity.take().is_some(),
             }
-            let Some((Some(scope), agent_ready, observation, warnings)) =
+            let Some((Some((_, epoch)), agent_ready, observation, warnings)) =
                 current.filter(|_| enabled)
             else {
                 return snapshot.notification_feed.take().is_some() || activity_changed;
             };
             if let Some(feed) = &mut snapshot.notification_feed
                 && feed.folder == *folder
-                && *feed.connection == scope
+                && feed.epoch == epoch
             {
                 let mut changed = activity_changed;
                 if !agent_ready {
@@ -4341,7 +4341,7 @@ impl Owner {
             }
             snapshot.notification_feed = Some(notifications::Feed {
                 folder: folder.clone(),
-                connection: Arc::new(scope),
+                epoch,
                 observation: observation.or_else(|| {
                     agent_ready
                         .then(|| snapshot.agent_activity.clone())

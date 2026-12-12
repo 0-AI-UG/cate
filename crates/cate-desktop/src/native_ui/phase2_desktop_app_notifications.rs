@@ -1,7 +1,7 @@
-use super::{Feed, Notifications};
-use cate_client::{DocumentConnection, NotificationSettings};
+use super::{Feed, WorkspaceAlerts};
+use cate_client::NotificationSettings;
 use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace};
-use cate_model::{AgentProvider, AgentStatus, ClientId, EpochId, PanelId};
+use cate_model::{AgentProvider, AgentStatus, EpochId, PanelId};
 use cate_protocol::{
     agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot, AgentTurnCompletion},
     external_api::TerminalResource,
@@ -11,31 +11,27 @@ use std::{sync::Arc, time::Duration};
 
 struct ActivityFixture {
     feed: Feed,
-    observer: Notifications,
+    observer: WorkspaceAlerts,
     revision: u64,
 }
 
 impl ActivityFixture {
     fn new() -> Self {
-        let attachment =
-            DocumentConnection::new(ClientId::new("desktop-app-notifications").unwrap())
-                .attach()
-                .unwrap();
         Self {
             feed: Feed {
                 folder: DesktopWorkspace::Local("/notification-test".into()),
-                connection: Arc::new((attachment, EpochId::new("notification-epoch").unwrap())),
+                epoch: EpochId::new("notification-epoch").unwrap(),
                 observation: None,
                 warnings: None,
             },
-            observer: Notifications::default(),
+            observer: WorkspaceAlerts::default(),
             revision: 0,
         }
     }
 
     fn observe(&mut self, millis: u64, states: &[(&str, AgentStatus)]) {
         self.revision += 1;
-        let epoch = &self.feed.connection.1;
+        let epoch = &self.feed.epoch;
         let mut activity = Vec::new();
         let mut sessions = Vec::new();
         let mut completions = Vec::new();
@@ -122,7 +118,7 @@ fn desktop_notification_delivery_uses_focus_and_settings_when_the_alert_becomes_
         assert_eq!(
             fixture
                 .observer
-                .take_due(Duration::from_millis(now + 1_501), settings, focused)
+                .take_due(Duration::from_millis(now + 1_801), settings, focused)
                 .len(),
             usize::from(expected)
         );
@@ -141,12 +137,12 @@ fn desktop_notifications_debounce_per_agent_and_drop_a_cancelled_alert() {
     assert!(
         fixture
             .observer
-            .take_due(Duration::from_millis(1_699), settings, false)
+            .take_due(Duration::from_millis(1_999), settings, false)
             .is_empty()
     );
     let displayed = fixture
         .observer
-        .take_due(Duration::from_millis(1_700), settings, false);
+        .take_due(Duration::from_millis(2_000), settings, false);
     let alerts = displayed
         .iter()
         .map(|alert| (alert.source_panel().unwrap().as_str(), alert.title.as_str()))
@@ -156,9 +152,9 @@ fn desktop_notifications_debounce_per_agent_and_drop_a_cancelled_alert() {
         [("a", "Codex needs permission"), ("b", "Codex needs input")]
     );
 
-    fixture.observe(1_800, &[("a", Running), ("b", Idle)]);
-    fixture.observe(1_801, &[("a", Idle), ("b", Idle)]);
-    fixture.observe(1_802, &[("a", Running), ("b", Idle)]);
+    fixture.observe(2_100, &[("a", Running), ("b", Idle)]);
+    fixture.observe(2_101, &[("a", Idle), ("b", Idle)]);
+    fixture.observe(2_102, &[("a", Running), ("b", Idle)]);
     assert!(
         fixture
             .observer
@@ -244,6 +240,7 @@ fn a_removed_terminal_or_replaced_workspace_retires_its_posted_alert() {
     );
 
     let mut other = ActivityFixture::new();
+    other.feed.epoch = EpochId::new("other-epoch").unwrap();
     other.feed.folder = DesktopWorkspace::Local("/other-notification-test".into());
     assert_eq!(
         fixture

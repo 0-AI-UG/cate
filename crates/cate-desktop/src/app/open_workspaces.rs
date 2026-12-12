@@ -8,7 +8,8 @@ use crate::{AgentNotificationSnapshot, LocalReconnectSession};
 use cate_client::{PresenceView, ReconnectState};
 use cate_model::Document;
 use cate_protocol::{
-    presence_rpc::Attention, runtime_rpc::LeaveOutcome, terminal_rpc::TerminalCatalog,
+    notification_rpc::NotificationSnapshot, presence_rpc::Attention, runtime_rpc::LeaveOutcome,
+    terminal_rpc::TerminalCatalog,
 };
 use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
 use tokio::{
@@ -44,6 +45,8 @@ pub struct OpenWorkspace {
     pub document: Option<Arc<Document>>,
     /// Agent activity with its session catalog; none while disconnected.
     pub activity: Option<Arc<AgentNotificationSnapshot>>,
+    /// The runtime's workspace warnings, once read.
+    pub warnings: Option<Arc<NotificationSnapshot>>,
     /// Terminals with their foreground programs; none while disconnected.
     pub terminals: Option<Arc<TerminalCatalog>>,
 }
@@ -129,6 +132,7 @@ impl OpenWorkspaces {
                     },
                     document: None,
                     activity: None,
+                    warnings: None,
                     terminals: None,
                 },
             );
@@ -320,6 +324,8 @@ fn publish(
 ) {
     client.watch_agent_notifications(true);
     let activity = client.take_agent_notification_snapshot().map(Arc::new);
+    client.watch_workspace_warnings(true);
+    let warnings = client.take_workspace_warnings().map(Arc::new);
     let connected = matches!(client.state(), ReconnectState::Live { .. });
     let ended = matches!(
         client.state(),
@@ -343,8 +349,11 @@ fn publish(
                 since: Instant::now(),
             },
         };
-        let mut changed = state.connection != connection;
+        let mut changed = state.connection != connection || warnings.is_some();
         state.connection = connection;
+        if warnings.is_some() {
+            state.warnings = warnings;
+        }
         if let Some(document) = document
             && state.document.as_deref() != Some(document)
         {

@@ -422,6 +422,7 @@ mod tests {
             connection,
             document: None,
             activity: None,
+            warnings: None,
             terminals: None,
         }
     }

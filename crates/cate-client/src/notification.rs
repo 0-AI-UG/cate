@@ -6,6 +6,8 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 /// How long an agent must wait on the person before its thread and its
 /// notification show (Electron `AGENT_WAIT_SETTLE_MS`).
 pub const AGENT_WAIT_SETTLE: Duration = Duration::from_millis(1_500);
+/// In Electron the runtime lets the wait settle and the client then debounces.
+const AGENT_DELAY: Duration = AGENT_WAIT_SETTLE.saturating_add(DEBOUNCE);
 
 mod agent_activity;
 pub use agent_activity::AgentNotificationActivity;
@@ -93,7 +95,7 @@ impl<W: Eq> NotificationGate<W> {
         self.pending
             .retain(|entry| entry.workspace != workspace || !event.replaces(&entry.event));
         let delay = if event.panel().is_some() {
-            AGENT_WAIT_SETTLE
+            AGENT_DELAY
         } else {
             DEBOUNCE
         };

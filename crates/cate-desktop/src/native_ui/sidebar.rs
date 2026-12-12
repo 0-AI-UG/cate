@@ -921,7 +921,7 @@ impl WorkspacesView {
         }
     }
 
-    fn thread_action(
+    pub(super) fn thread_action(
         &mut self,
         action: agent_threads::ThreadAction,
         window: &mut Window,

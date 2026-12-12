@@ -959,11 +959,18 @@ impl WorkspacesView {
         let now = self.notification_origin.elapsed();
         let latest = self.notification_updates.borrow();
         let settings = latest.notification_settings;
-        let feed = latest.notification_feed.as_ref().filter(|feed| {
-            settings.is_some_and(|settings| settings.enabled)
-                && matches!(&latest.screen, Screen::Workspace { folder, .. } if feed.folder == *folder)
-        });
-        let retired = self.notifications.observe(feed, now);
+        let (mut feeds, mut listed) = (Vec::new(), &[][..]);
+        if settings.is_some_and(|settings| settings.enabled) {
+            listed = &latest.history.listed;
+            feeds.extend(latest.notification_feed.clone());
+            let kept = latest.kept.values().filter_map(notifications::Feed::kept);
+            for feed in kept {
+                if feeds.iter().all(|shown| shown.folder != feed.folder) {
+                    feeds.push(feed);
+                }
+            }
+        }
+        let retired = self.notifications.observe(&feeds, listed, now);
         drop(latest);
         for tag in retired {
             cx.dismiss_system_notification(&tag);
@@ -1281,13 +1288,16 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(panel) = self.notifications.posted_alert(tag) else {
+        let Some((workspace, panel)) = self.notifications.posted_alert(tag) else {
             return false;
         };
         window.activate_window();
-        if let (Some(panel), Screen::Workspace { folder, .. }) = (panel, &self.snapshot.screen) {
-            let folder = folder.clone();
-            self.reveal_panel(&folder, &panel, window, cx);
+        if let Some(panel) = panel {
+            self.thread_action(
+                agent_threads::ThreadAction::Reveal(workspace, panel),
+                window,
+                cx,
+            );
         }
         true
     }

@@ -1,9 +1,8 @@
 use cate_client::{
-    AgentNotificationActivity, DocumentConnectionId, NotificationEvent, NotificationGate,
-    NotificationSettings,
+    AgentNotificationActivity, NotificationEvent, NotificationGate, NotificationSettings,
 };
-use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace};
-use cate_model::{AgentStatus, EpochId};
+use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace};
+use cate_model::{AgentStatus, EpochId, PanelId};
 use cate_protocol::{
     PersistenceProblem,
     external_api::TerminalResource,
@@ -12,17 +11,100 @@ use cate_protocol::{
 use gpui_kit::SystemNotification;
 use std::{sync::Arc, time::Duration};
 
+/// What one open workspace reports. A new runtime has a new epoch.
 #[derive(Clone)]
 pub(super) struct Feed {
     pub folder: DesktopWorkspace,
-    pub connection: Arc<(DocumentConnectionId, EpochId)>,
+    pub epoch: EpochId,
     pub observation: Option<Arc<AgentNotificationSnapshot>>,
     pub warnings: Option<Arc<NotificationSnapshot>>,
 }
 
+impl Feed {
+    /// A workspace the window has open and does not show.
+    pub fn kept(open: &OpenWorkspace) -> Option<Self> {
+        let epoch = match (&open.activity, &open.warnings) {
+            (Some(activity), _) => &activity.activity.cursor.epoch,
+            (None, warnings) => &warnings.as_ref()?.cursor.epoch,
+        };
+        Some(Self {
+            folder: open.workspace.clone(),
+            epoch: epoch.clone(),
+            observation: open.activity.clone(),
+            warnings: open.warnings.clone(),
+        })
+    }
+}
+
+/// The alerts of every workspace the window has open, shown or not.
 #[derive(Default)]
-pub(super) struct Notifications {
-    connection: Option<Arc<(DocumentConnectionId, EpochId)>>,
+pub(super) struct Notifications(Vec<(DesktopWorkspace, WorkspaceAlerts)>);
+
+impl Notifications {
+    /// Takes the latest reports and answers the posted alerts that are over.
+    /// A workspace in `listed` keeps its alerts while it reports nothing: it
+    /// is between two connections, or stopped.
+    pub fn observe(
+        &mut self,
+        feeds: &[Feed],
+        listed: &[DesktopWorkspace],
+        now: Duration,
+    ) -> Vec<String> {
+        let mut retired = Vec::new();
+        self.0.retain_mut(|(workspace, alerts)| {
+            let open =
+                listed.contains(workspace) || feeds.iter().any(|feed| feed.folder == *workspace);
+            if !open {
+                retired.extend(alerts.observe(None, now));
+            }
+            open
+        });
+        for feed in feeds {
+            let index = self
+                .0
+                .iter()
+                .position(|(workspace, _)| *workspace == feed.folder)
+                .unwrap_or_else(|| {
+                    self.0.push((feed.folder.clone(), Default::default()));
+                    self.0.len() - 1
+                });
+            retired.extend(self.0[index].1.observe(Some(feed), now));
+        }
+        retired
+    }
+
+    pub fn deadline(&self) -> Option<Duration> {
+        self.0
+            .iter()
+            .filter_map(|(_, alerts)| alerts.deadline())
+            .min()
+    }
+
+    /// Posts what is due as system alerts (Electron `createNotificationDisplay`).
+    pub fn deliver_due(
+        &mut self,
+        now: Duration,
+        settings: NotificationSettings,
+        focused: bool,
+        mut post: impl FnMut(SystemNotification),
+    ) {
+        for (_, alerts) in &mut self.0 {
+            alerts.deliver_due(now, settings, focused, &mut post);
+        }
+    }
+
+    /// Where a click on the posted alert `tag` leads: its workspace, and its
+    /// panel if it has one.
+    pub fn posted_alert(&self, tag: &str) -> Option<(DesktopWorkspace, Option<PanelId>)> {
+        self.0
+            .iter()
+            .find_map(|(workspace, alerts)| Some((workspace.clone(), alerts.posted_alert(tag)?)))
+    }
+}
+
+#[derive(Default)]
+struct WorkspaceAlerts {
+    epoch: Option<EpochId>,
     activity: Option<AgentNotificationActivity>,
     gate: NotificationGate<()>,
     warnings_gate: NotificationGate<()>,
@@ -108,20 +190,15 @@ fn warning_alert(warning: WorkspaceWarning) -> Alert {
     }
 }
 
-impl Notifications {
-    pub fn observe(&mut self, feed: Option<&Feed>, now: Duration) -> Vec<String> {
+impl WorkspaceAlerts {
+    fn observe(&mut self, feed: Option<&Feed>, now: Duration) -> Vec<String> {
         let mut retired = Vec::new();
-        if !self
-            .connection
-            .as_ref()
-            .zip(feed)
-            .is_some_and(|(current, feed)| Arc::ptr_eq(current, &feed.connection))
-        {
+        if self.epoch.as_ref() != feed.map(|feed| &feed.epoch) {
             self.gate.clear_workspace(&());
             self.warnings_gate.clear_workspace(&());
             self.observed_warnings.clear();
             retired.extend(self.posted.drain(..).map(|(tag, _)| tag));
-            self.connection = feed.map(|feed| feed.connection.clone());
+            self.epoch = feed.map(|feed| feed.epoch.clone());
             self.activity = None;
         }
         if let Some(feed) = feed
@@ -129,7 +206,7 @@ impl Notifications {
         {
             let activity = self
                 .activity
-                .get_or_insert_with(|| AgentNotificationActivity::new(feed.connection.1.clone()));
+                .get_or_insert_with(|| AgentNotificationActivity::new(feed.epoch.clone()));
             activity.observe(
                 &observation.activity,
                 &observation.sessions,
@@ -137,8 +214,6 @@ impl Notifications {
                 &(),
                 now,
             );
-        } else if self.activity.take().is_some() {
-            self.gate.clear_workspace(&());
         }
         retired.extend(
             self.posted
@@ -160,7 +235,7 @@ impl Notifications {
         retired
     }
 
-    pub fn deadline(&self) -> Option<Duration> {
+    fn deadline(&self) -> Option<Duration> {
         self.gate
             .next_deadline()
             .into_iter()
@@ -168,7 +243,7 @@ impl Notifications {
             .min()
     }
 
-    pub fn take_due(
+    fn take_due(
         &mut self,
         now: Duration,
         settings: NotificationSettings,
@@ -203,8 +278,7 @@ impl Notifications {
             .collect()
     }
 
-    /// Posts what is due as system alerts (Electron `createNotificationDisplay`).
-    pub fn deliver_due(
+    fn deliver_due(
         &mut self,
         now: Duration,
         settings: NotificationSettings,
@@ -225,7 +299,7 @@ impl Notifications {
 
     /// Whether this view posted the system alert `tag`, and the terminal a
     /// click on it shows (legacy `runNotificationAction`).
-    pub fn posted_alert(&self, tag: &str) -> Option<Option<cate_model::PanelId>> {
+    fn posted_alert(&self, tag: &str) -> Option<Option<PanelId>> {
         let (_, target) = self.posted.iter().find(|(posted, _)| posted == tag)?;
         Some(match target {
             AlertTarget::Agent { terminal, .. } => Some(terminal.session.panel.clone()),
@@ -233,9 +307,8 @@ impl Notifications {
         })
     }
 
-    pub fn record_system_alert(&mut self, alert: &Alert) -> Option<String> {
-        let connection = self.connection.as_ref()?;
-        let epoch = connection.1.as_str();
+    fn record_system_alert(&mut self, alert: &Alert) -> Option<String> {
+        let epoch = self.epoch.as_ref()?.as_str();
         let tag = match &alert.target {
             AlertTarget::Agent { terminal, .. } => {
                 format!("cate-agent-{epoch}:{}", terminal.session.panel.as_str())
@@ -253,27 +326,23 @@ impl Notifications {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_client::DocumentConnection;
-    use cate_model::{AgentProvider, ClientId, PanelId};
+    use cate_model::AgentProvider;
     use cate_protocol::{
         agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot, AgentTurnCompletion},
         terminal_rpc::{SessionCatalog, SessionId, SessionInfo, SessionState},
     };
 
     fn feed() -> Feed {
-        let attachment = DocumentConnection::new(ClientId::new("notifications").unwrap())
-            .attach()
-            .unwrap();
         Feed {
             folder: DesktopWorkspace::Local("/notification-fixture".into()),
-            connection: Arc::new((attachment, EpochId::new("epoch").unwrap())),
+            epoch: EpochId::new("epoch").unwrap(),
             observation: None,
             warnings: None,
         }
     }
 
     fn observation(feed: &mut Feed, revision: u64, status: AgentStatus) {
-        let epoch = feed.connection.1.clone();
+        let epoch = feed.epoch.clone();
         let session = SessionId {
             epoch: epoch.clone(),
             panel: PanelId::new("agent").unwrap(),
@@ -328,7 +397,7 @@ mod tests {
     #[test]
     fn an_unfocused_agent_alert_uses_only_the_installed_system_adapter() {
         let mut attached = feed();
-        let mut notifications = Notifications::default();
+        let mut notifications = WorkspaceAlerts::default();
         observation(&mut attached, 1, AgentStatus::Running);
         notifications.observe(Some(&attached), Duration::ZERO);
         observation(&mut attached, 2, AgentStatus::AwaitingApproval);
@@ -359,7 +428,7 @@ mod tests {
         let mut attached = feed();
         attached.warnings = Some(Arc::new(NotificationSnapshot {
             cursor: NotificationCursor {
-                epoch: attached.connection.1.clone(),
+                epoch: attached.epoch.clone(),
                 revision: 2,
             },
             warnings: vec![
@@ -369,7 +438,7 @@ mod tests {
                 },
             ],
         }));
-        let mut view = Notifications::default();
+        let mut view = WorkspaceAlerts::default();
         assert!(view.observe(Some(&attached), Duration::ZERO).is_empty());
         view.observe(Some(&attached), Duration::from_millis(250));
         let now = Duration::from_millis(300);
@@ -394,7 +463,7 @@ mod tests {
     #[test]
     fn an_alert_posts_while_the_app_is_focused_when_the_setting_allows_it() {
         let mut attached = feed();
-        let mut view = Notifications::default();
+        let mut view = WorkspaceAlerts::default();
         observation(&mut attached, 1, AgentStatus::Running);
         view.observe(Some(&attached), Duration::ZERO);
         observation(&mut attached, 2, AgentStatus::Idle);
@@ -435,7 +504,7 @@ mod tests {
     #[test]
     fn notification_view_retires_only_posted_alerts_whose_live_target_ends() {
         let mut attached = feed();
-        let mut view = Notifications::default();
+        let mut view = WorkspaceAlerts::default();
         observation(&mut attached, 1, AgentStatus::Running);
         second_terminal(&mut attached, AgentStatus::Running);
         assert!(view.observe(Some(&attached), Duration::ZERO).is_empty());
@@ -478,7 +547,7 @@ mod tests {
     #[test]
     fn notification_view_retires_a_posted_alert_on_same_panel_terminal_replacement() {
         let mut attached = feed();
-        let mut view = Notifications::default();
+        let mut view = WorkspaceAlerts::default();
         observation(&mut attached, 1, AgentStatus::Running);
         view.observe(Some(&attached), Duration::ZERO);
         observation(&mut attached, 2, AgentStatus::AwaitingApproval);
@@ -517,10 +586,10 @@ mod tests {
         );
         assert_eq!(view.record_system_alert(&replacement[0]), Some(tag.clone()));
 
-        let mut reattached = attached.clone();
-        reattached.connection = Arc::new((*attached.connection).clone());
+        let mut restarted = attached.clone();
+        restarted.epoch = EpochId::new("restarted").unwrap();
         assert_eq!(
-            view.observe(Some(&reattached), Duration::from_secs(6)),
+            view.observe(Some(&restarted), Duration::from_secs(6)),
             [tag]
         );
         assert_eq!(view.deadline(), None);
@@ -529,7 +598,7 @@ mod tests {
     #[test]
     fn notification_view_delivers_completion_and_clears_it_when_the_conversation_resets() {
         let mut attached = feed();
-        let mut view = Notifications::default();
+        let mut view = WorkspaceAlerts::default();
         observation(&mut attached, 1, AgentStatus::Running);
         view.observe(Some(&attached), Duration::ZERO);
         observation(&mut attached, 2, AgentStatus::Idle);
@@ -562,44 +631,55 @@ mod tests {
     }
 
     #[test]
-    fn notification_view_retires_pending_delivery_on_same_epoch_reattachment() {
+    fn a_workspace_keeps_its_alerts_while_it_moves_between_connections() {
         let mut attached = feed();
-        let mut view = Notifications::default();
+        let workspace = attached.folder.clone();
+        let listed = [workspace.clone()];
+        let mut open = Notifications::default();
+        observation(&mut attached, 1, AgentStatus::Running);
+        open.observe(&[attached.clone()], &listed, Duration::ZERO);
+        // Not shown any more: the agent stops to ask while nothing reports it.
+        open.observe(&[], &listed, Duration::ZERO);
+        observation(&mut attached, 2, AgentStatus::AwaitingApproval);
+        let kept = OpenWorkspace {
+            workspace: workspace.clone(),
+            connection: cate_desktop::OpenConnection::Connected,
+            document: None,
+            activity: attached.observation.clone(),
+            warnings: None,
+            terminals: None,
+        };
+        open.observe(&[Feed::kept(&kept).unwrap()], &listed, Duration::ZERO);
+        let mut tags = Vec::new();
+        open.deliver_due(
+            open.deadline().unwrap(),
+            NotificationSettings::default(),
+            false,
+            |alert| tags.push(alert.tag.to_string()),
+        );
+        assert_eq!(tags, ["cate-agent-epoch:agent"]);
+        assert_eq!(
+            open.posted_alert(&tags[0]),
+            Some((workspace, Some(PanelId::new("agent").unwrap())))
+        );
+        assert_eq!(open.observe(&[], &[], Duration::ZERO), tags);
+        assert_eq!(open.posted_alert(&tags[0]), None);
+    }
+
+    #[test]
+    fn a_new_runtime_starts_quiet() {
+        let mut attached = feed();
+        let mut view = WorkspaceAlerts::default();
         observation(&mut attached, 1, AgentStatus::Running);
         view.observe(Some(&attached), Duration::ZERO);
         observation(&mut attached, 2, AgentStatus::AwaitingApproval);
         view.observe(Some(&attached), Duration::ZERO);
-        assert_eq!(view.deadline(), Some(cate_client::AGENT_WAIT_SETTLE));
+        assert_eq!(view.deadline(), Some(Duration::from_millis(1_800)));
 
-        let mut reattached = attached.clone();
-        reattached.connection = Arc::new((*attached.connection).clone());
-        view.observe(Some(&reattached), Duration::from_millis(200));
+        attached.epoch = EpochId::new("restarted").unwrap();
+        observation(&mut attached, 1, AgentStatus::AwaitingApproval);
+        view.observe(Some(&attached), Duration::from_millis(200));
         assert_eq!(view.deadline(), None);
-        assert!(
-            view.take_due(
-                Duration::from_secs(2),
-                NotificationSettings::default(),
-                false
-            )
-            .is_empty()
-        );
-
-        observation(&mut reattached, 3, AgentStatus::Running);
-        view.observe(Some(&reattached), Duration::from_secs(2));
-        observation(&mut reattached, 4, AgentStatus::AwaitingApproval);
-        view.observe(Some(&reattached), Duration::from_secs(2));
-        let due = view.take_due(
-            Duration::from_secs(4),
-            NotificationSettings::default(),
-            false,
-        );
-        assert_eq!(due.len(), 1);
-        let tag = view.record_system_alert(&due[0]).unwrap();
-        observation(&mut reattached, 5, AgentStatus::Running);
-        assert_eq!(
-            view.observe(Some(&reattached), Duration::from_secs(4)),
-            [tag]
-        );
     }
 }
 

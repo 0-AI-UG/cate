@@ -23,11 +23,11 @@ fn delivers_once_at_the_deadline() {
     let event = input("p1", "What should I do?");
     gate.schedule("workspace", event.clone(), ms(500));
 
-    assert_eq!(gate.next_deadline(), Some(ms(2000)));
+    assert_eq!(gate.next_deadline(), Some(ms(2300)));
     let settings = NotificationSettings::default();
-    assert!(gate.take_due(ms(1995), settings, false).is_empty());
+    assert!(gate.take_due(ms(2295), settings, false).is_empty());
     assert_eq!(
-        gate.take_due(ms(2000), settings, false),
+        gate.take_due(ms(2300), settings, false),
         [("workspace", event)]
     );
     assert_eq!(gate.next_deadline(), None);
@@ -46,10 +46,10 @@ fn replaces_a_panel_request_and_restarts_its_delay() {
     };
     gate.schedule("workspace", permission.clone(), ms(1000));
 
-    assert_eq!(gate.next_deadline(), Some(ms(2500)));
-    assert!(gate.take_due(ms(2495), settings, false).is_empty());
+    assert_eq!(gate.next_deadline(), Some(ms(2800)));
+    assert!(gate.take_due(ms(2795), settings, false).is_empty());
     assert_eq!(
-        gate.take_due(ms(2500), settings, false),
+        gate.take_due(ms(2800), settings, false),
         [("workspace", permission)]
     );
 }
@@ -65,14 +65,14 @@ fn agent_resume_cancels_only_its_own_panel_in_its_workspace() {
     gate.cancel_panel(&"first", &panel("p1"));
 
     let settings = NotificationSettings::default();
-    assert_eq!(gate.next_deadline(), Some(ms(1550)));
-    assert!(gate.take_due(ms(1500), settings, false).is_empty());
+    assert_eq!(gate.next_deadline(), Some(ms(1850)));
+    assert!(gate.take_due(ms(1800), settings, false).is_empty());
     assert_eq!(
-        gate.take_due(ms(1550), settings, false),
+        gate.take_due(ms(1850), settings, false),
         [("first", other_panel)]
     );
     assert_eq!(
-        gate.take_due(ms(1700), settings, false),
+        gate.take_due(ms(2000), settings, false),
         [("second", other_workspace)]
     );
 }
@@ -91,7 +91,7 @@ fn disabled_settings_at_delivery_discard_due_events() {
             only_when_unfocused,
         };
         gate.schedule("workspace", input("p2", "Second"), ms(now));
-        assert!(gate.take_due(ms(now + 1_500), settings, false).is_empty());
+        assert!(gate.take_due(ms(now + 1_800), settings, false).is_empty());
     }
     assert!(
         gate.take_due(ms(4500), NotificationSettings::default(), false)
@@ -106,14 +106,14 @@ fn unfocused_only_policy_uses_focus_at_delivery() {
     let settings = NotificationSettings::default();
     gate.schedule("workspace", input("p1", "Focus arrives later"), ms(0));
     assert!(gate.take_due(ms(1000), settings, false).is_empty());
-    assert!(gate.take_due(ms(1500), settings, true).is_empty());
+    assert!(gate.take_due(ms(1800), settings, true).is_empty());
     assert!(gate.take_due(ms(2000), settings, false).is_empty());
 
     let event = input("p1", "Focus leaves later");
     gate.schedule("workspace", event.clone(), ms(2000));
     assert!(gate.take_due(ms(3000), settings, true).is_empty());
     assert_eq!(
-        gate.take_due(ms(3500), settings, false),
+        gate.take_due(ms(3800), settings, false),
         [("workspace", event)]
     );
 }
@@ -129,7 +129,7 @@ fn settings_allow_delivering_with_or_without_focus() {
         let event = input("p1", "Visible regardless of focus");
         gate.schedule("workspace", event.clone(), ms(now));
         assert_eq!(
-            gate.take_due(ms(now + 1_500), settings, focused),
+            gate.take_due(ms(now + 1_800), settings, focused),
             [("workspace", event)]
         );
     }
@@ -165,7 +165,7 @@ fn workspace_detachment_and_disposal_clear_pending_deliveries() {
     gate.schedule("second", own_event.clone(), ms(50));
     gate.clear_workspace(&"first");
     assert_eq!(
-        gate.take_due(ms(1550), settings, false),
+        gate.take_due(ms(1850), settings, false),
         [("second", own_event)]
     );
 

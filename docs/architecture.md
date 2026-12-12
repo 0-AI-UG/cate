@@ -1574,9 +1574,12 @@ activity and the matching live terminal incarnation from the same workspace
 connection. The runtime advances a terminal's completion sequence only for
 an authenticated turn-end event that finishes an active turn. It publishes
 that completion while the terminal is waiting for input. A new
-connection establishes a quiet baseline. The desktop evaluates device-local
+runtime epoch establishes a quiet baseline. Every workspace the window has
+open alerts, shown or not. After the agent's 1.5 s of waiting the client
+waits 300 ms more for a newer event or a cancel. The desktop evaluates device-local
 notification preferences and application focus at delivery and posts a native
-alert, in front or not. A click reveals the alert's panel.
+alert, in front or not. A click shows the alert's workspace and reveals its
+panel.
 
 An error the window runs into shows once in a message dialog. A copy that
 misses files names them. Finished work, progress and layout edits the runtime

@@ -192,8 +192,6 @@ extension MacOSProbeInput {
         }
         trace("the native drop copied exact bytes to the selected directory row")
         fixture.terminate()
-        _ = try await desktopControl("Imported 1 file.", role: kAXStaticTextRole,
-                                     app: app, pid: pid, until: deadline, activate: true)
         // The copy can complete before the root listing has been refreshed.
         _ = try await desktopControl("New File", role: kAXButtonRole, app: app,
                                      pid: pid, until: deadline, activate: true)

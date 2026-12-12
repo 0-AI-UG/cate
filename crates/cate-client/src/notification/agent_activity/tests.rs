@@ -104,9 +104,9 @@ fn baseline_and_idle_are_quiet_until_the_current_agent_requests_approval() {
     fixture.observe(snapshot(&session, 4, AgentStatus::AwaitingApproval), 150);
     fixture.observe(snapshot(&session, 4, AgentStatus::AwaitingApproval), 250);
     fixture.observe(snapshot(&session, 5, AgentStatus::AwaitingApproval), 375);
-    assert!(fixture.due(1645).is_empty());
+    assert!(fixture.due(1945).is_empty());
     assert_eq!(
-        fixture.due(1650),
+        fixture.due(1950),
         [(
             "workspace",
             NotificationEvent::AgentNeedsPermission {
@@ -127,9 +127,9 @@ fn completion_only_notifies_once_while_waiting_for_input() {
     fixture.observe(snapshot(&session, 2, AgentStatus::Running), 50);
     fixture.observe(completed(&session, 3, 2), 100);
     fixture.observe(completed(&session, 4, 2), 200);
-    assert!(fixture.due(1595).is_empty());
+    assert!(fixture.due(1895).is_empty());
     assert_eq!(
-        fixture.due(1600),
+        fixture.due(1900),
         [(
             "workspace",
             NotificationEvent::AgentNeedsInput {
@@ -139,17 +139,17 @@ fn completion_only_notifies_once_while_waiting_for_input() {
             }
         )]
     );
-    fixture.observe(completed(&session, 5, 2), 1650);
+    fixture.observe(completed(&session, 5, 2), 1950);
     assert_eq!(fixture.gate.next_deadline(), None);
 
-    fixture.observe(snapshot(&session, 6, AgentStatus::Running), 1750);
-    fixture.observe(completed(&session, 7, 3), 1800);
+    fixture.observe(snapshot(&session, 6, AgentStatus::Running), 2050);
+    fixture.observe(completed(&session, 7, 3), 2100);
     assert!(fixture.gate.next_deadline().is_some());
-    fixture.observe(snapshot(&session, 8, AgentStatus::Idle), 1850);
-    fixture.observe(completed(&session, 7, 3), 1900);
+    fixture.observe(snapshot(&session, 8, AgentStatus::Idle), 2150);
+    fixture.observe(completed(&session, 7, 3), 2200);
     assert!(fixture.due(3500).is_empty());
     fixture.observe(completed(&session, 9, 4), 3550);
-    assert_eq!(fixture.due(5050).len(), 1);
+    assert_eq!(fixture.due(5350).len(), 1);
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn panel_reuse_requires_the_current_generation_and_terminal_number() {
     assert_eq!(fixture.gate.next_deadline(), None);
 
     fixture.observe(snapshot(&new, 6, AgentStatus::AwaitingApproval), 250);
-    assert_eq!(fixture.due(1750).len(), 1);
+    assert_eq!(fixture.due(2050).len(), 1);
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn permission_alert_names_the_request_and_a_denied_turn_end_stays_silent() {
         });
     fixture.observe(asking, 50);
     assert_eq!(
-        fixture.due(1550),
+        fixture.due(1850),
         [(
             "workspace",
             NotificationEvent::AgentNeedsPermission {
