@@ -267,6 +267,19 @@ pub fn panel_reference(id: &PanelId, panel: &Panel, workspace_root: &str) -> Str
 const GRAPH_NOTE: &str =
     "Panels connected from your panel. A nested panel is connected from the panel above it.";
 
+/// Told when a connected panel runs agents itself.
+const EXECUTION_NOTE: &str = "To work with a connected terminal: cate agent list shows the agents running; prompt one with cate agent send <panel>, start one in an idle terminal with cate agent start --panel <panel> <prompt>.";
+
+fn reaches_execution(document: &Document, nodes: &[RelationGraphNode]) -> bool {
+    nodes.iter().any(|node| {
+        document
+            .panels
+            .get(&node.panel)
+            .is_some_and(|panel| panel.kind.takes_prompts())
+            || reaches_execution(document, &node.next)
+    })
+}
+
 fn graph_lines(
     document: &Document,
     nodes: &[RelationGraphNode],
@@ -299,13 +312,8 @@ pub fn relation_context(
     delivered: bool,
 ) -> Option<String> {
     let mut references = Vec::new();
-    graph_lines(
-        document,
-        &relation_graph(document, source, false),
-        workspace_root,
-        0,
-        &mut references,
-    );
+    let graph = relation_graph(document, source, false);
+    graph_lines(document, &graph, workspace_root, 0, &mut references);
     if references.is_empty() && !delivered {
         return None;
     }
@@ -315,6 +323,9 @@ pub fn relation_context(
     } else {
         lines.push(GRAPH_NOTE.into());
         lines.extend(references);
+        if reaches_execution(document, &graph) {
+            lines.push(EXECUTION_NOTE.into());
+        }
     }
     lines.push("</cate-connected-panels>".into());
     Some(lines.join("\n"))
@@ -580,6 +591,7 @@ mod tests {
                 "  - \"edraft\" (editor, panel edraft)",
                 "    - \"tother\" (terminal, panel tother)",
                 "    - \"Browser\" (browser, panel browser) (listed above)",
+                EXECUTION_NOTE,
                 "</cate-connected-panels>",
             ]
             .join("\n")

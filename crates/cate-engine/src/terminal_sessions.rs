@@ -370,6 +370,29 @@ impl TerminalSessions {
         Some((request.size, request.history_lines, request.palette.clone()))
     }
 
+    /// Whether an agent may replace what this panel runs: `Stale` without a
+    /// terminal, `Conflict` while it starts or runs anything but its shell.
+    pub(crate) fn idle_for_agent(&self, panel: &PanelId) -> Result<(), TerminalSessionError> {
+        let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let trust = ready(&state)?;
+        let slot = state
+            .sessions
+            .get(panel)
+            .ok_or(TerminalSessionError::Stale)?;
+        if continuation::pending(slot) || slot.agent_reserved.load(Ordering::Acquire) {
+            return Err(TerminalSessionError::Conflict);
+        }
+        match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
+            Status::Starting => Err(TerminalSessionError::Conflict),
+            Status::Resource(process) => match trust.cached_terminal_busy(process.id()) {
+                Ok(Some(true)) => Err(TerminalSessionError::Conflict),
+                Ok(_) => Ok(()),
+                Err(_) => Err(TerminalSessionError::Busy),
+            },
+            Status::Idle | Status::Unsupported => Ok(()),
+        }
+    }
+
     /// A started agent's terminal is an ordinary one again.
     pub(crate) fn release_agent_reservation(&self, panel: &PanelId) {
         let state = self.0.lock().unwrap_or_else(|p| p.into_inner());

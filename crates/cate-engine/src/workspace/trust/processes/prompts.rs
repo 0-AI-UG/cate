@@ -881,7 +881,8 @@ impl TrustHandle {
                 return Err(error(Code::Gone));
             }
             let resource = binding.resource;
-            let entry = find_agent(state, &resource.session, Some(resource.terminal))?;
+            let entry = find_agent(state, &resource.session, Some(resource.terminal))
+                .map_err(|_| crate::caller_rpc::no_agent_in_terminal(&resource.session.panel))?;
             let result = operation(entry, resource);
             inner.process_activity_changed(state);
             result

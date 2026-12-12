@@ -774,6 +774,12 @@ fn commands() -> Command {
                             .help("Agent CLI (default: the first installed one whose Cate integration is on here)"),
                     )
                     .arg(
+                        Arg::new(api::AGENT_PANEL_ARG)
+                            .long(api::AGENT_PANEL_ARG)
+                            .value_name("PANEL")
+                            .help("Run in this idle terminal panel instead of a new one (its shell is replaced)"),
+                    )
+                    .arg(
                         Arg::new(api::AGENT_TITLE_ARG)
                             .long(api::AGENT_TITLE_ARG)
                             .value_name("TITLE")
@@ -783,7 +789,14 @@ fn commands() -> Command {
                         Arg::new(api::AGENT_WORKTREE_ARG)
                             .long(api::AGENT_WORKTREE_ARG)
                             .value_name("ID")
-                            .help("Run in this worktree (default: the calling panel's checkout)"),
+                            .help("Run in this existing worktree (default: the calling panel's checkout)"),
+                    )
+                    .arg(
+                        Arg::new(api::AGENT_NEW_WORKTREE_ARG)
+                            .long(api::AGENT_NEW_WORKTREE_ARG)
+                            .value_name("NAME")
+                            .conflicts_with(api::AGENT_WORKTREE_ARG)
+                            .help("Create a worktree with this name and run in it"),
                     )
                     .arg(
                         Arg::new(api::AGENT_CANVAS_ARG)
@@ -1366,13 +1379,16 @@ fn main() -> ExitCode {
                     serde_json::from_value(serde_json::Value::String(id.clone()))
                         .expect("declared agent ID")
                 }),
+                terminal_panel_id: args.get_one::<String>(api::AGENT_PANEL_ARG).cloned(),
                 title: args.get_one::<String>(api::AGENT_TITLE_ARG).cloned(),
                 worktree_id,
+                new_worktree: args.get_one::<String>(api::AGENT_NEW_WORKTREE_ARG).cloned(),
                 canvas_panel_id: args.get_one::<String>(api::AGENT_CANVAS_ARG).cloned(),
+                position: None,
             };
             if !request.valid() {
                 eprintln!(
-                    "cate: specify a nonempty prompt of at most {} bytes, a title of at most {} characters and a valid canvas panel",
+                    "cate: specify a nonempty prompt of at most {} bytes, a title of at most {} characters, valid panels and a worktree name",
                     api::MAX_AGENT_START_PROMPT_BYTES,
                     api::MAX_AGENT_START_TITLE_CHARS
                 );

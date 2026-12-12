@@ -205,7 +205,7 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
             };
             assert_eq!(error.code, RpcErrorCode::Gone);
             assert_eq!(
-                error.message.contains("target resolution failed"),
+                error.message.contains("agent-panel-not-found"),
                 missing,
                 "{panel}: {error:?}"
             );
@@ -240,7 +240,7 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
         };
         assert!(
             matches!(caller_terminal::<api::WaitForAgents>(&mut waiter, &missing_request).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Gone && error.message == "agent panel not found")
+            Reply::Error(error) if error.code == RpcErrorCode::Gone && error.message == "agent-panel-not-found")
         );
         let Reply::Ok(value) =
             caller_terminal::<api::ReadAgentConversation>(&mut caller, &read("backend")).await
@@ -278,8 +278,15 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
             };
             assert_eq!(error.code, RpcErrorCode::Gone);
             assert_eq!(
-                error.message.contains("target resolution failed"),
+                error.message.contains("agent-panel-not-found"),
                 missing,
+                "{panel}: {error:?}"
+            );
+            assert_eq!(
+                error
+                    .message
+                    .contains("cate agent start --panel idle-shell"),
+                !missing,
                 "{panel}: {error:?}"
             );
         }

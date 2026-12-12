@@ -673,6 +673,9 @@ fn failed_native_agent_placement_can_be_compensated_by_removing_the_worktree() {
                 title: None,
                 worktree_id: Some(worktree.clone()),
                 canvas_panel_id: Some("absent-canvas".into()),
+                terminal_panel_id: None,
+                new_worktree: None,
+                position: None,
             },
         )
         .await;

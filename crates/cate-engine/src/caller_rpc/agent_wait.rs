@@ -1,4 +1,5 @@
 use super::CallerService;
+use cate_model::{PanelId, PanelKind};
 use cate_protocol::{RpcError, RpcErrorCode as Code, external_api as api};
 use tokio::time::{Duration, Instant, sleep, sleep_until};
 
@@ -22,6 +23,21 @@ impl CallerService {
         self.trust
             .caller_agent_runs(&self.token, snapshot, command)
             .await
+    }
+
+    async fn terminal_panels(&self) -> Result<Vec<PanelId>, RpcError> {
+        let snapshot = self
+            .document
+            .snapshot()
+            .await
+            .map_err(|_| error(Code::Gone, "workspace document unavailable"))?;
+        Ok(snapshot
+            .document
+            .panels
+            .iter()
+            .filter(|(_, panel)| panel.kind == PanelKind::Terminal)
+            .map(|(id, _)| id.clone())
+            .collect())
     }
 
     pub(super) async fn wait_for_agents(
@@ -55,7 +71,8 @@ impl CallerService {
                 runs.into_iter().map(|(_, run)| run).collect::<Vec<_>>()
             } else {
                 if targets.is_none() {
-                    targets = Some(resolve_targets(&runs, &request.panels)?);
+                    let terminals = self.terminal_panels().await?;
+                    targets = Some(resolve_targets(&runs, &request.panels, &terminals)?);
                 }
                 targets
                     .as_ref()
@@ -84,7 +101,13 @@ impl CallerService {
     }
 }
 
-fn resolve_targets(runs: &[(u64, api::AgentRun)], panels: &[String]) -> Result<Vec<u64>, RpcError> {
+/// `terminals`: every terminal panel, to tell one without an agent apart from
+/// a missing panel.
+fn resolve_targets(
+    runs: &[(u64, api::AgentRun)],
+    panels: &[String],
+    terminals: &[PanelId],
+) -> Result<Vec<u64>, RpcError> {
     let mut targets = Vec::with_capacity(panels.len());
     for panel in panels {
         let terminal = if let Some((terminal, _)) =
@@ -96,7 +119,15 @@ fn resolve_targets(runs: &[(u64, api::AgentRun)], panels: &[String]) -> Result<V
                 .iter()
                 .filter(|(_, run)| run.panel_id.as_str().starts_with(panel));
             let Some((terminal, _)) = matches.next() else {
-                return Err(error(Code::Gone, "agent panel not found"));
+                let mut named = terminals
+                    .iter()
+                    .filter(|terminal| terminal.as_str().starts_with(panel));
+                return Err(match (named.next(), named.next()) {
+                    (Some(terminal), other) if terminal.as_str() == panel || other.is_none() => {
+                        super::no_agent_in_terminal(terminal)
+                    }
+                    _ => super::no_agent_panel(),
+                });
             };
             if matches.next().is_some() {
                 return Err(error(Code::Conflict, "ambiguous agent panel prefix"));

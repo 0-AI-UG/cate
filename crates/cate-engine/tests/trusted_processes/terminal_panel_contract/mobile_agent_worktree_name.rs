@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::AgentProvider;
-use cate_protocol::{CallerToken, external_api as api, repository_rpc as repo};
+use cate_protocol::{CallerToken, external_api as api};
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
@@ -64,8 +64,6 @@ printf '%s\n' "$(pwd -P)" "$prompt" > agent-receipt-tmp
             Reply::Ok(_)
         ));
         let mut caller = caller_peer(&config, token, false).await;
-        let status = output::<repo::Status>(&mut owner, &()).await;
-        let commit = status.head.unwrap();
 
         for (prompt, name) in [
             (
@@ -80,60 +78,23 @@ printf '%s\n' "$(pwd -P)" "$prompt" > agent-receipt-tmp
                 title: None,
                 worktree_id: None,
                 canvas_panel_id: None,
+                terminal_panel_id: None,
+                new_worktree: Some(name.into()),
+                position: None,
             };
-            let before = document.snapshot().await.unwrap();
-            let reply = start_with_legacy_new_worktree(&mut caller, &request, name).await;
-            assert!(
-                matches!(&reply, Reply::Error(error) if error.code == RpcErrorCode::InvalidRequest),
-                "legacy newWorktree input unexpectedly returned {reply:?}"
-            );
-            let after = document.snapshot().await.unwrap();
-            assert_eq!(after.sequence, before.sequence);
-            assert_eq!(after.document, before.document);
-
-            let created = output::<repo::CreateWorktree>(
-                &mut owner,
-                &repo::CreateWorktreeRequest {
-                    name: name.into(),
-                    commit: commit.clone(),
-                },
-            )
-            .await;
-            assert_eq!(created.registration, FilePath::Utf8(name.into()));
-            let repo::LinkedCheckout::Ready {
-                path: FilePath::Utf8(path),
-            } = created.checkout
-            else {
-                panic!("named managed checkout is not ready");
-            };
+            let started = output::<api::StartAgent>(&mut caller, &request).await;
+            assert_eq!(started.agent_id, provider);
+            let snapshot = document.snapshot().await.unwrap();
+            let worktree = snapshot.document.panels[&started.panel_id]
+                .worktree
+                .as_ref()
+                .expect("the agent panel runs in its worktree");
+            let path = snapshot.document.worktrees[worktree].path.clone();
             let checkout = Path::new(&path);
             assert_eq!(checkout.file_name().unwrap(), name);
             assert_eq!(
                 fs::read(checkout.join("baseline.txt")).unwrap(),
                 b"baseline\n"
-            );
-            let snapshot = document.snapshot().await.unwrap();
-            let (worktree, _) = snapshot
-                .document
-                .worktrees
-                .iter()
-                .find(|(_, record)| record.path == path)
-                .expect("published worktree");
-            let started = output::<api::StartAgent>(
-                &mut caller,
-                &api::AgentStartRequest {
-                    worktree_id: Some(worktree.clone()),
-                    ..request
-                },
-            )
-            .await;
-            assert_eq!(started.agent_id, provider);
-            let projected = document.snapshot().await.unwrap();
-            assert_eq!(
-                projected.document.panels[&started.panel_id]
-                    .worktree
-                    .as_ref(),
-                Some(worktree)
             );
             let expected = format!("{path}\n{prompt}\n");
             let launched = checkout.join("agent-receipt");
@@ -162,20 +123,4 @@ async fn output<M: RpcMethod>(peer: &mut ScreenPeer, request: &M::Params) -> M::
         panic!("{} rejected private request: {reply:?}", M::SPEC.name);
     };
     M::decode_output(value).unwrap()
-}
-
-async fn start_with_legacy_new_worktree(
-    peer: &mut ScreenPeer,
-    request: &api::AgentStartRequest,
-    name: &str,
-) -> Reply {
-    peer.next += 1;
-    let mut message = api::StartAgent::request(peer.next, request).unwrap();
-    let Message::Request { ref mut params, .. } = message else {
-        unreachable!()
-    };
-    params["newWorktree"] = serde_json::json!(name);
-    peer.write.enqueue(&Frame::Control(message)).unwrap();
-    peer.write.flush().await.unwrap();
-    peer.receive(peer.next).await
 }

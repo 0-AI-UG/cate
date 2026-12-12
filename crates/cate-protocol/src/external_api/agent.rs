@@ -157,20 +157,31 @@ pub const MAX_AGENT_START_TITLE_CHARS: usize = 80;
 pub const AGENT_ID_ARG: &str = "agent";
 pub const AGENT_TITLE_ARG: &str = "title";
 pub const AGENT_WORKTREE_ARG: &str = "worktree";
+pub const AGENT_NEW_WORKTREE_ARG: &str = "new-worktree";
 pub const AGENT_CANVAS_ARG: &str = "canvas";
 
 /// Start an agent CLI in a new terminal panel: next to the calling panel, or
-/// on the canvas of `canvas_panel_id`. Its prompt is queued for it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// on the canvas of `canvas_panel_id`. With `terminal_panel_id` it runs in
+/// that idle terminal panel instead. Its prompt is queued for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentStartRequest {
     pub prompt: String,
     /// Absent: the first agent CLI found in this workspace.
     pub agent_id: Option<cate_model::AgentProvider>,
+    /// The shell of this terminal panel is replaced; its title stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_panel_id: Option<String>,
     pub title: Option<String>,
     /// Absent: the calling panel's checkout.
     pub worktree_id: Option<cate_model::WorktreeId>,
+    /// Create a worktree with this name from HEAD and run in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_worktree: Option<String>,
     pub canvas_panel_id: Option<String>,
+    /// Where on that canvas. Absent: the first free place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<cate_model::Point>,
 }
 impl AgentStartRequest {
     pub fn valid(&self) -> bool {
@@ -181,10 +192,18 @@ impl AgentStartRequest {
                     && title.chars().count() <= MAX_AGENT_START_TITLE_CHARS
                     && !title.chars().any(char::is_control)
             })
+            && [&self.canvas_panel_id, &self.terminal_panel_id]
+                .into_iter()
+                .flatten()
+                .all(|panel| valid_selector(panel))
+            && self.new_worktree.as_ref().is_none_or(|name| {
+                !name.trim().is_empty()
+                    && name.len() <= crate::repository_rpc::MAX_WORKTREE_NAME_BYTES
+            })
+            && !(self.worktree_id.is_some() && self.new_worktree.is_some())
             && self
-                .canvas_panel_id
-                .as_ref()
-                .is_none_or(|panel| valid_selector(panel))
+                .position
+                .is_none_or(|at| at.x.is_finite() && at.y.is_finite())
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,7 +226,7 @@ pub struct AgentType {
 pub const AGENT_START: ApiCommand = ApiCommand {
     method: StartAgent::SPEC,
     words: ["agent", "start"],
-    help: "Start an agent in a new terminal panel next to this one, and give it a prompt",
+    help: "Start an agent on a prompt in a new terminal panel, or in an idle one",
     access: ApiAccess::Control,
     opt_in: None,
     target: ApiTarget::None,

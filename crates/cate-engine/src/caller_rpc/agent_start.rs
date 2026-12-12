@@ -1,12 +1,12 @@
 //! `cate agent start` and `cate agent types`: a terminal running the CLI
-//! starts an agent in a new terminal panel next to it (legacy
-//! `cate.agent.start`). The runtime places the panel, reserves its session
-//! for the agent, launches the CLI's interactive session and queues the
-//! prompt for it like any other.
+//! starts an agent in a new terminal panel next to it, or in an idle one
+//! (legacy `cate.agent.start`). The runtime places the panel, reserves its
+//! session for the agent, launches the CLI's interactive session and queues
+//! the prompt for it like any other.
 use super::CallerService;
 use cate_model::{
     AgentProvider, CanvasId, DockId, Document, EDITOR_DEFINITION, NodeId, Operation, Panel,
-    PanelId, PanelKind, Placement, PlacementTarget, Rect, TERMINAL_DEFINITION,
+    PanelId, PanelKind, Placement, PlacementTarget, Point, Rect, TERMINAL_DEFINITION,
     TERMINAL_TITLE_OVERRIDE, WorktreeId, WorktreeStatus,
 };
 use cate_protocol::{
@@ -20,6 +20,7 @@ const GAP: f64 = 24.0;
 /// How far down a canvas the start looks for free space.
 const PLACEMENT_TRIES: usize = 32;
 const HOOKS_OFF: &str = "agent-hooks-not-ready: its Cate integration is not on in this checkout; turn it on in Settings";
+const IDLE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Legacy titled an unnamed agent panel after the start of its prompt.
 const PROMPT_TITLE_CHARS: usize = 54;
 
@@ -93,22 +94,38 @@ impl CallerService {
             .sessions
             .as_ref()
             .ok_or_else(|| error(Code::Gone, "terminals are unavailable"))?;
+        let document = self.workspace_document().await?;
+        let reused = match &request.terminal_panel_id {
+            Some(selector) => {
+                let panel = resolve_terminal(&document.document, selector)?;
+                if panel == caller {
+                    return Err(error(
+                        Code::InvalidRequest,
+                        "agent-cannot-replace-caller-terminal",
+                    ));
+                }
+                idle_terminal(sessions, &panel).await?;
+                Some(panel)
+            }
+            None => None,
+        };
         // The CLIs come from the login PATH: resolve before placing anything.
         let found = sessions
             .agent_providers_after_login()
             .await
             .map_err(session_error)?;
         // Without its hooks no prompt could be confirmed, so none is started.
-        let document = self
-            .document
-            .snapshot()
-            .await
-            .map_err(|_| error(Code::Gone, "the workspace document is unavailable"))?;
-        let checkout = request
-            .worktree_id
-            .as_ref()
-            .or_else(|| document.document.panels.get(&caller)?.worktree.as_ref())
-            .and_then(|id| Some(document.document.worktrees.get(id)?.path.clone()));
+        // The agent is picked before any worktree exists, so a refused start
+        // leaves none.
+        let checkout = if request.new_worktree.is_some() {
+            None
+        } else {
+            request
+                .worktree_id
+                .as_ref()
+                .or_else(|| document.document.panels.get(&caller)?.worktree.as_ref())
+                .and_then(|id| Some(document.document.worktrees.get(id)?.path.clone()))
+        };
         let ready = self.hook_ready_agents(checkout).await?;
         if found.is_empty() {
             return Err(error(Code::Gone, "no agent CLI is installed here"));
@@ -131,9 +148,76 @@ impl CallerService {
                     )
                 })?,
         };
-        let (size, history_lines, palette) = sessions
-            .launch_viewport(&caller)
+        let (size, history_lines, palette) = reused
+            .as_ref()
+            .and_then(|panel| sessions.launch_viewport(panel))
+            .or_else(|| sessions.launch_viewport(&caller))
             .ok_or_else(|| error(Code::Gone, "the calling terminal is gone"))?;
+        let viewport = Viewport {
+            size,
+            history_lines,
+            palette,
+        };
+        let Some(name) = request.new_worktree.clone() else {
+            let worktree = request.worktree_id.clone();
+            return self
+                .run_agent(
+                    sessions, request, caller, reused, agent_id, worktree, viewport,
+                )
+                .await;
+        };
+        let worktree =
+            crate::repository::start_agent_worktree(&self.trust, &self.document, sessions, name)
+                .await?;
+        let started = self
+            .run_agent(
+                sessions,
+                request,
+                caller,
+                reused,
+                agent_id,
+                Some(worktree.clone()),
+                viewport,
+            )
+            .await;
+        if started.is_err()
+            && let Err(cause) = crate::repository::discard_agent_worktree(
+                &self.trust,
+                &self.document,
+                sessions,
+                worktree,
+            )
+            .await
+        {
+            eprintln!(
+                "The worktree of an agent that did not start was kept: {}",
+                cause.message
+            );
+        }
+        started
+    }
+
+    async fn workspace_document(
+        &self,
+    ) -> Result<std::sync::Arc<cate_protocol::DocumentSnapshot>, RpcError> {
+        self.document
+            .snapshot()
+            .await
+            .map_err(|_| error(Code::Gone, "the workspace document is unavailable"))
+    }
+
+    /// Run the chosen agent in `reused`, else in a new panel.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_agent(
+        &self,
+        sessions: &crate::TerminalSessions,
+        request: api::AgentStartRequest,
+        caller: PanelId,
+        reused: Option<PanelId>,
+        agent_id: AgentProvider,
+        worktree: Option<WorktreeId>,
+        viewport: Viewport,
+    ) -> Result<api::AgentStarted, RpcError> {
         let title = request.title.as_deref().map(str::trim);
         let panel = Panel {
             kind: PanelKind::Terminal,
@@ -146,28 +230,40 @@ impl CallerService {
             )]),
         };
         let canvas = request.canvas_panel_id.clone();
-        let worktree = request.worktree_id.clone();
-        let plan_caller = caller.clone();
+        let position = request.position;
+        let replaced = reused.clone();
         let created = self
             .document
             .create_agent_panel(Box::new(move |document, counter| {
+                if let Some(panel) = replaced {
+                    return plan_reused_panel(document, &caller, panel, worktree);
+                }
                 plan_agent_panel(
                     document,
-                    &plan_caller,
-                    canvas.as_deref(),
+                    &caller,
+                    canvas.as_deref().map(|canvas| (canvas, position)),
                     worktree,
                     panel,
                     counter,
                 )
             }))
-            .await
-            .map_err(|cause| match cause {
-                CommandError::InvalidBatch(message) => RpcError {
-                    code: Code::InvalidRequest,
-                    message,
-                },
-                _ => error(Code::Gone, "the workspace document is unavailable"),
-            })?;
+            .await;
+        let created = match created {
+            Ok(created) => created,
+            Err(cause) => {
+                // Something may have started in it since the check above.
+                if let Some(panel) = &reused {
+                    idle_terminal(sessions, panel).await?;
+                }
+                return Err(match cause {
+                    CommandError::InvalidBatch(message) => RpcError {
+                        code: Code::InvalidRequest,
+                        message,
+                    },
+                    _ => error(Code::Gone, "the workspace document is unavailable"),
+                });
+            }
+        };
         let session = sessions
             .snapshot()
             .map_err(session_error)?
@@ -182,9 +278,9 @@ impl CallerService {
                     terminal: rpc::ShellLaunchRequest {
                         session,
                         operation: 1,
-                        size,
-                        history_lines,
-                        palette,
+                        size: viewport.size,
+                        history_lines: viewport.history_lines,
+                        palette: viewport.palette,
                     },
                     setup: None,
                 })
@@ -209,6 +305,33 @@ impl CallerService {
     }
 }
 
+struct Viewport {
+    size: cate_protocol::terminal_screen::Size,
+    history_lines: u16,
+    palette: rpc::LaunchPalette,
+}
+
+/// Refuse a terminal that starts, or that runs an agent or a program.
+async fn idle_terminal(
+    sessions: &crate::TerminalSessions,
+    panel: &PanelId,
+) -> Result<(), RpcError> {
+    use crate::TerminalSessionError as E;
+    let deadline = tokio::time::Instant::now() + IDLE_CHECK_TIMEOUT;
+    loop {
+        return Err(match sessions.idle_for_agent(panel) {
+            Ok(()) => return Ok(()),
+            Err(E::Busy) if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                continue;
+            }
+            Err(E::Conflict) => error(Code::Conflict, "terminal-busy"),
+            Err(E::Stale) => error(Code::Gone, "terminal-not-found"),
+            Err(cause) => session_error(cause),
+        });
+    }
+}
+
 fn prompt_title(prompt: &str) -> String {
     prompt
         .split_whitespace()
@@ -223,15 +346,59 @@ fn invalid(message: &str) -> CommandError {
     CommandError::InvalidBatch(message.into())
 }
 
-/// The new terminal panel: on `canvas` (a canvas panel ID or unique prefix)
-/// beside its last node, else next to the caller — beside it on its canvas,
-/// or as the next tab of its dock. It runs in `worktree`, else the caller's
+/// The checkout an agent runs in: the asked worktree, else the caller's own.
+fn agent_checkout(
+    document: &Document,
+    caller: &Panel,
+    worktree: Option<WorktreeId>,
+) -> Result<Option<WorktreeId>, CommandError> {
+    match worktree {
+        Some(worktree)
+            if document
+                .worktrees
+                .get(&worktree)
+                .is_none_or(|known| known.status != WorktreeStatus::Ready) =>
+        {
+            Err(invalid("that worktree is not ready"))
+        }
+        Some(worktree) => Ok(Some(worktree)),
+        None => Ok(caller.worktree.clone()),
+    }
+}
+
+/// The panel stays where it is with its title; its session starts over in
+/// the agent's checkout, which ends its shell.
+fn plan_reused_panel(
+    document: &Document,
+    caller: &PanelId,
+    id: PanelId,
+    worktree: Option<WorktreeId>,
+) -> Result<(PanelId, Operation), CommandError> {
+    let caller = document
+        .panels
+        .get(caller)
+        .ok_or_else(|| invalid("the calling panel is gone"))?;
+    let panel = document
+        .panels
+        .get(&id)
+        .filter(|panel| panel.kind == PanelKind::Terminal)
+        .ok_or_else(|| invalid("terminal-not-found"))?;
+    let panel = Panel {
+        worktree: agent_checkout(document, caller, worktree)?,
+        ..panel.clone()
+    };
+    Ok((id.clone(), Operation::ReplacePanel { id, panel }))
+}
+
+/// The new terminal panel: on a canvas (a canvas panel ID or unique prefix)
+/// at the given point or beside its last node, else next to the caller —
+/// beside it on its canvas, or as the next tab of its dock. It runs in `worktree`, else the caller's
 /// checkout. A Files panel (`cate editor open`) is planned the same way but
 /// shows a file of the workspace root when no worktree is given.
 pub(super) fn plan_agent_panel(
     document: &Document,
     caller: &PanelId,
-    canvas: Option<&str>,
+    canvas: Option<(&str, Option<Point>)>,
     worktree: Option<WorktreeId>,
     mut panel: Panel,
     counter: u64,
@@ -250,35 +417,27 @@ pub(super) fn plan_agent_panel(
         .panels
         .get(caller)
         .ok_or_else(|| invalid("the calling panel is gone"))?;
-    panel.worktree = match worktree {
-        Some(worktree) => {
-            if document
-                .worktrees
-                .get(&worktree)
-                .is_none_or(|known| known.status != WorktreeStatus::Ready)
-            {
-                return Err(invalid("that worktree is not ready"));
-            }
-            Some(worktree)
-        }
-        None if panel.kind == PanelKind::Editor => None,
-        None => caller_panel.worktree.clone(),
+    panel.worktree = if worktree.is_none() && panel.kind == PanelKind::Editor {
+        None
+    } else {
+        agent_checkout(document, caller_panel, worktree)?
     };
     let placements = document
         .placements()
         .map_err(|_| invalid("the workspace layout is invalid"))?;
-    let target = if let Some(selector) = canvas {
+    let target = if let Some((selector, position)) = canvas {
         let canvas = resolve_canvas(document, selector)?;
         let nodes = &document.canvases.get(&canvas).map(|c| &c.nodes);
-        let rect = match nodes.and_then(|nodes| {
+        let last = nodes.and_then(|nodes| {
             nodes
                 .values()
                 .max_by(|a, b| (a.rect.x + a.rect.width).total_cmp(&(b.rect.x + b.rect.width)))
-        }) {
-            Some(last) => free_rect(document, &canvas, beside(last.rect)),
-            None => Rect {
-                x: 0.0,
-                y: 0.0,
+        });
+        let rect = match (position, last) {
+            (None, Some(last)) => free_rect(document, &canvas, beside(last.rect)),
+            (at, _) => Rect {
+                x: at.map_or(0.0, |at| at.x),
+                y: at.map_or(0.0, |at| at.y),
                 width: size.width,
                 height: size.height,
             },
@@ -343,6 +502,28 @@ fn free_rect(document: &Document, canvas: &CanvasId, start: Rect) -> Rect {
         rect.y += rect.height + GAP;
     }
     start
+}
+
+/// A terminal panel by its ID or a unique prefix.
+fn resolve_terminal(document: &Document, selector: &str) -> Result<PanelId, RpcError> {
+    let mut terminals = document
+        .panels
+        .iter()
+        .filter(|(id, panel)| {
+            panel.kind == PanelKind::Terminal && id.as_str().starts_with(selector)
+        })
+        .map(|(id, _)| id);
+    let first = terminals
+        .next()
+        .ok_or_else(|| error(Code::Gone, "terminal-not-found"))?;
+    // The exact ID sorts before the IDs it is a prefix of.
+    if first.as_str() != selector && terminals.next().is_some() {
+        return Err(error(
+            Code::Conflict,
+            "that panel prefix names several terminal panels",
+        ));
+    }
+    Ok(first.clone())
 }
 
 fn resolve_canvas(document: &Document, selector: &str) -> Result<CanvasId, CommandError> {
@@ -441,7 +622,7 @@ mod tests {
         let (id, operation) = plan_agent_panel(
             document,
             &PanelId::new(caller).unwrap(),
-            canvas,
+            canvas.map(|canvas| (canvas, None)),
             None,
             terminal("task"),
             7,
@@ -514,13 +695,55 @@ mod tests {
             plan_agent_panel(
                 &document,
                 &PanelId::new("caller").unwrap(),
-                Some("nope"),
+                Some(("nope", None)),
                 None,
                 terminal("task"),
                 8,
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_named_canvas_takes_the_agent_at_the_asked_point() {
+        let mut document = Document::default();
+        on_canvas(&mut document, "caller", rect(0.0, 0.0));
+        let (_, operation) = plan_agent_panel(
+            &document,
+            &PanelId::new("caller").unwrap(),
+            Some(("canvas", Some(Point { x: 10.0, y: 20.0 }))),
+            None,
+            terminal("task"),
+            9,
+        )
+        .unwrap();
+        let Operation::CreatePanel {
+            target: PlacementTarget::CanvasNode { rect, .. },
+            ..
+        } = operation
+        else {
+            panic!("the agent panel is not on the canvas");
+        };
+        assert_eq!((rect.x, rect.y), (10.0, 20.0));
+    }
+
+    #[test]
+    fn a_reused_terminal_is_named_by_its_id_or_one_unique_prefix() {
+        let mut document = Document::default();
+        for (index, id) in ["idle", "idle-2", "other"].into_iter().enumerate() {
+            on_canvas(&mut document, id, rect(600.0 * index as f64, 0.0));
+        }
+        let named = |selector| {
+            resolve_terminal(&document, selector)
+                .map(|id| id.as_str().to_owned())
+                .map_err(|cause| cause.code)
+        };
+        assert_eq!(named("idle").unwrap(), "idle");
+        assert_eq!(named("idle-").unwrap(), "idle-2");
+        assert_eq!(named("o").unwrap(), "other");
+        assert_eq!(named("id"), Err(Code::Conflict));
+        // A canvas panel is no terminal.
+        assert_eq!(named("canvas"), Err(Code::Gone));
     }
 
     #[test]

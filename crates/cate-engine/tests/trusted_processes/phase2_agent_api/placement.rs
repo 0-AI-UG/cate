@@ -14,7 +14,6 @@ fn a_panel_caller_starts_an_agent_on_a_named_canvas_or_beside_itself() {
 }
 
 #[test]
-#[ignore = "gap: native-agent-start-explicit-position-missing"]
 fn a_panel_caller_can_choose_explicit_native_agent_coordinates() {
     run(async {
         start_with_placement(PlacementRequest::Position).await;
@@ -150,6 +149,9 @@ async fn start_with_placement(case: PlacementRequest) {
         title: None,
         worktree_id: None,
         canvas_panel_id: Some("canvas".into()),
+        terminal_panel_id: None,
+        new_worktree: None,
+        position: None,
     };
     let failure = if matches!(case, PlacementRequest::PanelLess) {
         let before = caption_snapshot(&mut owner).await;

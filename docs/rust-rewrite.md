@@ -2598,7 +2598,13 @@ new prompts; one that is not confirmed keeps them waiting. A prompt takes up to
 
 `cate agent start` picks an installed agent whose hooks are on, or set to Auto
 with the agent's own folder in the checkout or the workspace root, before it
-places anything.
+places anything. It opens a new terminal panel next to the caller or on a named
+canvas, or with `--panel` runs in an idle terminal: the panel keeps its place
+and title, its shell ends and its session starts over in the agent's checkout.
+The caller's own terminal, one that is starting and one that runs a program are
+refused. `--new-worktree` creates a worktree from HEAD first, and removes it
+again if the agent cannot start. Agent commands that name a terminal without an
+agent, or no terminal, say so and how to start one there.
 
 Terminal prompt reads, polls and mutations bind the runtime epoch, panel session
 and native terminal identity. The runtime checks that resource under the queue

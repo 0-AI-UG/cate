@@ -936,6 +936,58 @@ pub(crate) async fn call(
 }
 
 /// The user's Git, or none on a host whose runtime has no login shell.
+/// A worktree with a new branch from HEAD, as `repository.startWorktree`
+/// makes one, for an agent that starts in it.
+pub(crate) async fn start_agent_worktree(
+    trust: &crate::TrustHandle,
+    document: &crate::DocumentHandle,
+    sessions: &crate::TerminalSessions,
+    name: String,
+) -> Result<cate_model::WorktreeId, RpcError> {
+    let git = user_git(trust, Some(sessions)).await?;
+    let request = rpc::StartWorktreeRequest {
+        name,
+        from: rpc::WorktreeBase::Head,
+    };
+    let started = trust.start_worktree(document, request, git, None).await?;
+    let gone = || {
+        error(
+            RpcErrorCode::Gone,
+            "The new worktree is not in this workspace.",
+        )
+    };
+    let rpc::LinkedCheckout::Ready { path, .. } = started.worktree.checkout else {
+        return Err(gone());
+    };
+    let path = crate::workspace::native_path(path).map_err(|_| gone())?;
+    document
+        .snapshot()
+        .await
+        .map_err(|_| gone())?
+        .document
+        .worktrees
+        .iter()
+        .find(|(_, record)| std::path::Path::new(&record.path) == path)
+        .map(|(id, _)| id.clone())
+        .ok_or_else(gone)
+}
+
+/// Remove a worktree that was made for an agent that then could not start.
+pub(crate) async fn discard_agent_worktree(
+    trust: &crate::TrustHandle,
+    document: &crate::DocumentHandle,
+    sessions: &crate::TerminalSessions,
+    worktree: cate_model::WorktreeId,
+) -> Result<rpc::DiscardedWorktree, RpcError> {
+    let git = user_git(trust, Some(sessions)).await?;
+    let request = rpc::DiscardWorktreeRequest {
+        worktree,
+        shown: None,
+        discard: Default::default(),
+    };
+    trust.discard_worktree(document, request, git, false).await
+}
+
 async fn github_cli(sessions: Option<&crate::TerminalSessions>) -> Option<github::GitHubCli> {
     sessions?.github_cli().await.ok().flatten()
 }

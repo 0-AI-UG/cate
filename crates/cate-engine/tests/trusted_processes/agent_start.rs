@@ -15,6 +15,9 @@ use cate_protocol::{
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
+#[path = "agent_start/places.rs"]
+mod places;
+
 /// Codex before its first prompt: it reports nothing, and says through its app
 /// server that it trusts Cate's hooks. Its first line is its first prompt.
 pub(super) const CODEX_OPENS: &str = r#"
@@ -351,6 +354,9 @@ done
             title: None,
             worktree_id: None,
             canvas_panel_id: None,
+            terminal_panel_id: None,
+            new_worktree: None,
+            position: None,
         };
         let result = caller_terminal::<api::StartAgent>(&mut caller_api, &request).await;
         assert!(matches!(result, Reply::Error(error)
@@ -813,6 +819,9 @@ fn an_oversized_agent_prompt_never_places_or_starts_a_review_terminal() {
             title: None,
             worktree_id: None,
             canvas_panel_id: None,
+            terminal_panel_id: None,
+            new_worktree: None,
+            position: None,
         };
         let reply = caller_terminal::<api::StartAgent>(&mut caller, &request).await;
         assert!(matches!(reply, Reply::Error(error)

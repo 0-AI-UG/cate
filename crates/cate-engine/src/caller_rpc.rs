@@ -157,19 +157,24 @@ impl CallerService {
         let panel = match selection.resolution {
             api::PanelResolution::Resolved { panel, .. } => panel,
             api::PanelResolution::Rejected { rejection } => {
-                return Err(Reply::Error(RpcError {
-                    code: if rejection.reason == api::TargetFailure::Ambiguous {
-                        RpcErrorCode::Conflict
+                return Err(Reply::Error(
+                    if rejection.reason == api::TargetFailure::Ambiguous {
+                        RpcError {
+                            code: RpcErrorCode::Conflict,
+                            message: "ambiguous agent panel prefix".into(),
+                        }
                     } else {
-                        RpcErrorCode::Gone
+                        no_agent_panel()
                     },
-                    message: format!("Agent target resolution failed ({:?})", rejection.reason),
-                }));
+                ));
             }
         };
-        let binding = self
-            .bind_terminal(&panel.id, None)?
-            .map_err(|_| error(RpcErrorCode::Gone))?;
+        let binding = self.bind_terminal(&panel.id, None)?.map_err(|cause| {
+            Reply::Error(match cause {
+                api::ControlRejection::NotRunning => no_agent_in_terminal(&panel.id),
+                _ => no_agent_panel(),
+            })
+        })?;
         Ok((observed, binding))
     }
 
@@ -197,6 +202,22 @@ fn error(code: RpcErrorCode) -> Reply {
         code,
         message: api::UNAVAILABLE_MESSAGE.into(),
     })
+}
+fn no_agent_panel() -> RpcError {
+    RpcError {
+        code: RpcErrorCode::Gone,
+        message: "agent-panel-not-found".into(),
+    }
+}
+/// A terminal where no agent runs, and what the caller can do with it.
+pub(crate) fn no_agent_in_terminal(panel: &cate_model::PanelId) -> RpcError {
+    let panel = panel.as_str();
+    RpcError {
+        code: RpcErrorCode::Gone,
+        message: format!(
+            "no-agent-in-terminal: start one there with cate agent start --panel {panel}, or use cate terminal read, type and press on it"
+        ),
+    }
 }
 /// The refusal naming the setting that would allow `command`, when the
 /// current Cate API policy refuses it.

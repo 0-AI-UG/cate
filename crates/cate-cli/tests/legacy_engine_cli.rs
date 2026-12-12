@@ -659,6 +659,9 @@ mod caller {
             title: None,
             worktree_id: None,
             canvas_panel_id: None,
+            terminal_panel_id: None,
+            new_worktree: None,
+            position: None,
         };
         let started = AgentStarted {
             panel_id: PanelId::new("fixture-started-agent").unwrap(),
@@ -685,6 +688,40 @@ mod caller {
     }
 
     #[test]
+    fn agent_start_names_an_idle_terminal_and_a_worktree_to_create() {
+        let args = [
+            "agent",
+            "start",
+            "--panel",
+            "idle",
+            "--new-worktree",
+            "side work",
+            "Fix",
+            "it",
+        ];
+        let output = exchange::<StartAgent>(
+            &args,
+            &AgentStartRequest {
+                prompt: "Fix it".into(),
+                agent_id: None,
+                terminal_panel_id: Some("idle".into()),
+                title: None,
+                worktree_id: None,
+                new_worktree: Some("side work".into()),
+                canvas_panel_id: None,
+                position: None,
+            },
+            StartAgent::reply(&AgentStarted {
+                panel_id: PanelId::new("idle").unwrap(),
+                agent_id: AgentProvider::Codex,
+            })
+            .unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(output.stdout, b"idle\n");
+    }
+
+    #[test]
     fn agent_start_recognizes_long_options_after_the_prompt_words() {
         let output = exchange::<StartAgent>(
             &["agent", "start", "Fix", "it", "--agent", "codex", "--json"],
@@ -694,6 +731,9 @@ mod caller {
                 title: None,
                 worktree_id: None,
                 canvas_panel_id: None,
+                terminal_panel_id: None,
+                new_worktree: None,
+                position: None,
             },
             StartAgent::reply(&AgentStarted {
                 panel_id: PanelId::new("fixture-started-agent").unwrap(),

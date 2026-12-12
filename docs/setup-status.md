@@ -258,7 +258,8 @@ in Git history and the sibling checkout.
   steps, queued and failed prompts, and a composer. Conversations page
   from each provider's own store, and session titles become captions.
 - The prompt queue delivers text when idle and confirms through hooks. A
-  started agent gets its first prompt through it.
+  started agent gets its first prompt through it. `cate agent start` can
+  run in an idle terminal or a new worktree.
   All of them accept up to 20 files with a queued prompt. Interrupt
   and Resume Agent work on iOS, including after a runtime restart.
 - Settings > Providers shows each CLI, version, sign-in and hook mode and
