@@ -13188,6 +13188,66 @@ fn directory_continuation_revalidates_root_directory_and_symlink_authority() {
 }
 
 #[test]
+fn replaced_text_capture_cannot_return_another_buffers_bytes() {
+    use cate_protocol::file_rpc::text;
+
+    run(async {
+        let (_fixture, config) = config();
+        let workspace = config.runtime.workspace();
+        fs::write(workspace.join("left.txt"), "left only\n").unwrap();
+        fs::write(workspace.join("right.txt"), "right txt\n").unwrap();
+        let (stop, task) = start(&config).await;
+        let key = 63;
+        let mut peer = Peer::open(&config, Some(key), false).await;
+        let left = ok::<rpc::OpenText>(
+            &mut peer,
+            &text::Open {
+                path: FilePath::Utf8("left.txt".into()),
+            },
+        )
+        .await;
+        let right = ok::<rpc::OpenText>(
+            &mut peer,
+            &text::Open {
+                path: FilePath::Utf8("right.txt".into()),
+            },
+        )
+        .await;
+        assert_ne!(left.buffer, right.buffer);
+
+        let prior = ok::<rpc::CaptureText>(
+            &mut peer,
+            &text::Buffer {
+                buffer: left.buffer,
+            },
+        )
+        .await;
+        let replacement = ok::<rpc::CaptureText>(
+            &mut peer,
+            &text::Buffer {
+                buffer: right.buffer,
+            },
+        )
+        .await;
+        let stale_download = download(&config, key, prior.content.clone())
+            .await
+            .expect_err("the replaced ticket must not return any bytes");
+        assert_eq!(stale_download.kind(), io::ErrorKind::UnexpectedEof);
+        let bytes = download(&config, key, replacement.content.clone())
+            .await
+            .unwrap();
+        let view = cate_client::verify_text_capture(right.buffer, &replacement, &bytes).unwrap();
+        assert_eq!(view.text, "right txt\n");
+        assert!(cate_client::verify_text_capture(left.buffer, &replacement, &bytes).is_none());
+        assert!(cate_client::verify_text_capture(left.buffer, &prior, &bytes).is_none());
+        assert!(peer.release(&replacement.content).await);
+
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    });
+}
+
+#[test]
 fn admitted_peers_share_revision_bound_text_and_save_through_real_file_rpc() {
     use cate_model::TextEdit;
     use cate_protocol::file_rpc::text;

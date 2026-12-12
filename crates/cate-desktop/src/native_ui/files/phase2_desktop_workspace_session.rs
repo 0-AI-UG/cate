@@ -176,6 +176,66 @@ async fn paired_files_use_the_admitted_runtime_path_for_copy_and_drops() {
 }
 
 #[tokio::test]
+async fn overlapping_editor_captures_return_each_views_own_file() {
+    use cate_protocol::file_rpc::text::{Buffer, Open};
+
+    let files = [("left.txt", "left only\n"), ("right.txt", "right txt\n")];
+    let workspace =
+        Workspace::start(&files.map(|(name, contents)| (name, contents.as_bytes()))).await;
+    let (mut client, _files) = workspace.open(true).await;
+    let views = [FilesView::new(1), FilesView::new(2)];
+
+    let mut buffers = Vec::new();
+    for (view, (name, _)) in views.into_iter().zip(files) {
+        client
+            .submit_editor(view, EditorCommand::Open(Open { path: file(name) }))
+            .unwrap();
+        match editor_result(&mut client, view).await.outcome {
+            Ok(EditorValue::Head(head)) => buffers.push(head.buffer),
+            Err(error) => panic!("Editor open for {name} failed: {error:?}"),
+            Ok(_) => panic!("Editor open for {name} did not return a buffer head"),
+        }
+    }
+    assert_ne!(buffers[0], buffers[1]);
+
+    // Both views queue their capture before the shared connection advances.
+    for (view, &buffer) in views.into_iter().zip(&buffers) {
+        client
+            .submit_editor(view, EditorCommand::Capture(Buffer { buffer }))
+            .unwrap();
+    }
+    for ((view, buffer), (name, contents)) in views.into_iter().zip(buffers).zip(files) {
+        let result = editor_result(&mut client, view).await;
+        assert!(
+            matches!(result.command, EditorCommand::Capture(request) if request.buffer == buffer)
+        );
+        match result.outcome {
+            Ok(EditorValue::Capture(capture)) => {
+                assert_eq!(capture.head.buffer, buffer, "{name}");
+                assert_eq!(capture.text, contents, "{name}");
+                assert_eq!(capture.external, None, "{name}");
+            }
+            Err(error) => panic!("Editor capture for {name} failed: {error:?}"),
+            Ok(_) => panic!("Editor capture for {name} did not return text"),
+        }
+    }
+    workspace.stop(client).await;
+}
+
+async fn editor_result(client: &mut LocalReconnectSession, view: FilesView) -> EditorResult {
+    timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(result) = client.take_editor_result(view) {
+                return result;
+            }
+            client.step().await.unwrap();
+        }
+    })
+    .await
+    .expect("Editor view must receive its result")
+}
+
+#[tokio::test]
 async fn two_files_views_share_one_draft_and_observe_the_same_save() {
     let workspace = Workspace::start(&[("notes.txt", b"base\n")]).await;
     let (mut client, mut left) = workspace.open(true).await;
