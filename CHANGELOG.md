@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.5] - 2026-12-12
+
+This beta fixes closing terminals in workspaces that still run an earlier version of Cate. Connection compatibility version remains 2. Cate Mobile 0.1.4 (build 26) already includes the fix.
+
+### Fixed
+
+- **Closing a busy terminal in a workspace on an earlier version**: Cate asks before it stops the running program, then closes the terminal. In 2.2.0-beta.4, closing such a terminal did nothing when the workspace's runtime was still on 2.1.3 or 2.2.0-beta.3. This happens while another connected device or running work keeps the runtime from updating.
+
 ## [iOS 0.1.4 (26)] - 2026-12-12
 
 This build brings the iPhone app in line with Cate 2.2.0-beta.4. Connection compatibility version remains 2.
