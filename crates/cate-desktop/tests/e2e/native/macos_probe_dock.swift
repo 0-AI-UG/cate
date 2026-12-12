@@ -40,8 +40,8 @@ extension MacOSProbeInput {
     /// which becomes the picked type by press or by its one-letter key.
     static func verifyDock(pid: Int32, report: URL) async throws {
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
-            if ["active-canvas-shortcut", "active-canvas-camera"].contains(mode) {
-                try await verifyActiveCanvasShortcut(pid: pid, report: report, camera: mode == "active-canvas-camera")
+            if ["active-canvas-shortcut", "active-canvas-camera", "canvas-close-move"].contains(mode) {
+                try await verifyActiveCanvasShortcut(pid: pid, report: report, mode: mode)
                 return
             }
             if mode.hasPrefix("detached-panels-") {
@@ -259,7 +259,7 @@ extension MacOSProbeInput {
         ])
     }
 
-    private static func verifyActiveCanvasShortcut(pid: Int32, report: URL, camera: Bool) async throws {
+    private static func verifyActiveCanvasShortcut(pid: Int32, report: URL, mode: String) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(55))
         let app = AXUIElementCreateApplication(pid)
@@ -371,7 +371,7 @@ extension MacOSProbeInput {
             until: deadline, failure: "the active Canvas did not mount the new Terminal node"
         ) { try terminalFrame() }
         var outcomes = ["commandTCreatesTerminalOnActiveCanvas": true, "primaryCanvasUnchanged": true]
-        if camera {
+        if mode == "active-canvas-camera" {
             func readZoom() async throws -> String {
                 try await canvasZoom(app: app, pid: pid, until: deadline)
             }
@@ -403,6 +403,50 @@ extension MacOSProbeInput {
                 throw ProbeError("restoring the secondary camera changed its zoom or durable layout")
             }
             outcomes["restoredSecondaryCanvasCamera"] = true
+        }
+        if mode == "canvas-close-move" {
+            guard let source = placed.canvases[secondary]?.nodes.values.first,
+                  let initialTabs = placed.windows["main"]?.dock?.leaves,
+                  let terminal = source.dock.leaves.first?.first else {
+                throw ProbeError("the second Canvas did not contain the Terminal")
+            }
+            func openClosePrompt() async throws -> AXUIElement {
+                let tab = tabs[1]
+                guard let close = try unique(in: tab, pid: pid, role: kAXButtonRole, label: "Close panel") else {
+                    throw ProbeError("the selected Canvas tab offered no Close panel button")
+                }
+                try press(close, until: deadline, name: "Close the second Canvas")
+                let move = try await desktopControl("Move to Another Canvas", role: kAXButtonRole,
+                                                    app: app, pid: pid, until: deadline)
+                guard CFEqual(move.window, window) else {
+                    throw ProbeError("the Canvas close prompt did not stay in the asking window")
+                }
+                return move.element
+            }
+            _ = try await openClosePrompt()
+            try await pressDesktopControl("Cancel", app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(until: deadline, failure: "Cancel did not dismiss the Canvas close prompt") {
+                try unique(in: window, pid: pid, role: kAXButtonRole, label: "Move to Another Canvas") == nil ? true : nil
+            }
+            let before = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
+            guard before.document == placed else {
+                throw ProbeError("Cancel changed the durable layout")
+            }
+            let move = try await openClosePrompt()
+            try press(move, until: deadline, name: "Move to Another Canvas")
+            let _: Bool = try await waitFor(until: deadline, failure: "closing the second Canvas did not move its Terminal in one edit") {
+                let after = try JSONDecoder().decode(DockLayoutWitness.self, from: Data(contentsOf: durable))
+                guard after.sequence == before.sequence + 1, after.document.canvases.count == 1,
+                      after.document.canvases[secondary] == nil,
+                      let received = after.document.canvases[original], received.nodes.count == 1,
+                      let node = received.nodes.values.first, node.dock.leaves == [[terminal]],
+                      node.rect == source.rect,
+                      let tabs = after.document.windows["main"]?.dock?.leaves,
+                      tabs.flatMap({ $0 }).count + 1 == initialTabs.flatMap({ $0 }).count else { return nil }
+                return true
+            }
+            outcomes["cancelPreservedBothCanvases"] = true
+            outcomes["closedCanvasMovedSameTerminalInOneEdit"] = true
         }
         try MacOSWindowProbe.printJSON(outcomes)
     }
