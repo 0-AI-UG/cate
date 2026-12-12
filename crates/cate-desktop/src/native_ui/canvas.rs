@@ -59,7 +59,7 @@ mod node_menu;
 mod node_motion;
 mod panel_creation;
 mod panel_drag;
-mod peek;
+pub(super) mod peek;
 mod placement_picker;
 mod relation_drop;
 mod relations;

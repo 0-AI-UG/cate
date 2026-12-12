@@ -196,6 +196,7 @@ struct Window {
     snapshot: Snapshot,
     threads: ThreadWatches,
     clock: Instant,
+    drafts: watch::Sender<EditorDrafts>,
 }
 
 impl Window {
@@ -252,13 +253,14 @@ impl Window {
 
     /// Opens what a click on a thread or the warning asks for.
     async fn act(&mut self, action: ThreadAction) {
-        let mut switch = ThreadSwitch::needed(&action, &self.snapshot.screen).unwrap();
-        self.request(Request::Back).await;
-        self.request(Request::SavedWorkspace(
-            switch.workspace().clone(),
-            SavedWorkspaceAction::Open,
-        ))
+        let mut switch = ThreadSwitch::needed(&action, &self.snapshot.screen, None).unwrap();
+        let (shown, delivered) = tokio::sync::oneshot::channel();
+        self.request(Request::ShowKeptWorkspace {
+            workspace: switch.workspace().clone(),
+            shown,
+        })
         .await;
+        assert!(delivered.await.unwrap(), "the kept workspace was refused");
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             self.until("snapshot", |_| true).await;
@@ -270,6 +272,72 @@ impl Window {
             assert!(Instant::now() < deadline, "the switch did not finish");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    async fn request_peek(
+        &self,
+        workspace: &DesktopWorkspace,
+    ) -> tokio::sync::oneshot::Receiver<bool> {
+        let (shown, delivered) = tokio::sync::oneshot::channel();
+        self.request(Request::ShowKeptWorkspace {
+            workspace: workspace.clone(),
+            shown,
+        })
+        .await;
+        delivered
+    }
+
+    async fn edit_at_hover_origin(
+        &mut self,
+        workspace: &DesktopWorkspace,
+    ) -> (PanelId, u64, crate::native_ui::editor::DraftBasis) {
+        let shown = self
+            .until("admitted files at the hover origin", |window| {
+                matches!(&window.snapshot.screen, Screen::Workspace { folder, document: Some(document), .. }
+                    if folder == workspace && document.layout.is_some() && document.file_attachment.is_some())
+            })
+            .await;
+        let Screen::Workspace {
+            document: Some(document),
+            ..
+        } = &shown.screen
+        else {
+            panic!("the hover origin has no document");
+        };
+        let epoch = document.layout.as_ref().unwrap().epoch.clone();
+        let panel = PanelId::new("thread-peek-editor").unwrap();
+        self.request(Request::CreateCanvasEditor {
+            folder: workspace.clone(),
+            epoch,
+            operation: Box::new(cate_model::Operation::CreatePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Editor,
+                    title: "note.md".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: [("filePath".into(), json!(FilePath::Utf8("note.md".into())))].into(),
+                },
+                target: PlacementTarget::Tab {
+                    stack: DockId::new("threads-main").unwrap(),
+                    index: 1,
+                },
+            }),
+        })
+        .await;
+        let shown = self
+            .until("the origin's Editor buffer", |window| {
+                matches!(super::files_panel_test::panel_files(&window.snapshot.screen, &panel),
+                Some(FilesScreen::Editor(_, editor)) if editor.draft_basis.is_some()
+                    && editor.text.as_deref() == Some("on disk"))
+            })
+            .await;
+        let Some(FilesScreen::Editor(id, editor)) =
+            super::files_panel_test::panel_files(&shown.screen, &panel)
+        else {
+            unreachable!();
+        };
+        (panel, *id, editor.draft_basis.clone().unwrap())
     }
 }
 
@@ -288,7 +356,7 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
             let (requests, incoming) = mpsc::channel(8);
             let (canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
             let (_presence, presence_input) = watch::channel(None);
-            let (_drafts, drafts) = watch::channel(EditorDrafts::new());
+            let (draft_input, drafts) = watch::channel(EditorDrafts::new());
             let (updates, snapshots) = watch::channel(Snapshot::starting());
             let (shutdown, closing) = watch::channel(false);
             let mut owner = Owner {
@@ -315,6 +383,7 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                     snapshots,
                     threads: ThreadWatches::default(),
                     clock: Instant::now(),
+                    drafts: draft_input,
                 };
                 let first = open_after_trust(
                     &window.requests,
@@ -415,11 +484,91 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                             && window.warning() == Some((1, silent.workspace.clone()))
                     })
                     .await;
-                for codex in [&silent, &reporting] {
+                let origin = Codex::serve(&root, &data, "r", true).await;
+                fs::write(origin.root.join("note.md"), "on disk").unwrap();
+                window.request(Request::Back).await;
+                open_after_trust(
+                    &window.requests,
+                    &mut window.snapshots,
+                    origin.root.clone(),
+                    None,
+                    true,
+                )
+                .await;
+                origin.start(&mut window).await;
+                window.until("both previous workspaces kept", |window| {
+                    origin.status(&window.snapshot) == Some(AgentStatus::Running)
+                        && [&silent.workspace, &reporting.workspace].iter().all(|wanted| {
+                        window.snapshot.kept.values().any(|kept| {
+                            &kept.workspace == *wanted && kept.connection == cate_desktop::OpenConnection::Connected
+                        })
+                    })
+                }).await;
+                let (editor_panel, editor, basis) = window.edit_at_hover_origin(&origin.workspace).await;
+                let Screen::Workspace { document: Some(document), .. } = &window.snapshot.screen else {
+                    unreachable!();
+                };
+                let original_epoch = document.layout.as_ref().unwrap().epoch.clone();
+                let draft = |revision, text| EditorDraft {
+                    folder: origin.workspace.clone(),
+                    editor,
+                    input: EditorDraftInput { revision, basis: basis.clone(), text },
+                };
+                // An edit that exceeds the editor's admitted limit cannot be
+                // flushed. The hover must leave the origin on screen.
+                window.drafts.send_modify(|drafts| {
+                    drafts.insert(editor, draft(1, None));
+                });
+                assert!(!window.request_peek(&reporting.workspace).await.await.unwrap());
+                assert!(matches!(&window.snapshots.borrow().screen,
+                    Screen::Workspace { folder, .. } if folder == &origin.workspace));
+                let stopped = root.join("closed");
+                fs::create_dir(&stopped).unwrap();
+                let closed_paths = WorkspacePaths::new(&stopped, &data).unwrap();
+                assert!(!window.request_peek(&DesktopWorkspace::Local(stopped)).await.await.unwrap());
+                assert!(!closed_paths.socket().exists());
+
+                // Replacing an unaccepted hover leaves its destination untouched.
+                let (shown, cancelled) = tokio::sync::oneshot::channel();
+                drop(cancelled);
+                window.request(Request::ShowKeptWorkspace {
+                    workspace: silent.workspace.clone(),
+                    shown,
+                }).await;
+                window.drafts.send_modify(|drafts| {
+                    drafts.insert(editor, draft(2, Some("typed".into())));
+                });
+                let showing = window.request_peek(&reporting.workspace).await;
+                window.drafts.send_modify(|drafts| {
+                    drafts.insert(editor, draft(3, Some("typed while hovering".into())));
+                });
+                assert!(showing.await.unwrap());
+                window.until("the uncancelled hover target", |window| {
+                    matches!(&window.snapshot.screen,
+                        Screen::Workspace { folder, document: Some(_), .. } if folder == &reporting.workspace)
+                }).await;
+                for destination in [&silent.workspace, &origin.workspace] {
+                    assert!(window.request_peek(destination).await.await.unwrap());
+                    window.until("the selected live workspace", |window| {
+                        matches!(&window.snapshot.screen,
+                            Screen::Workspace { folder, document: Some(_), .. } if folder == destination)
+                    }).await;
+                }
+                let returned = window.until("the flushed draft after returning", |window| {
+                    matches!(super::files_panel_test::panel_files(&window.snapshot.screen, &editor_panel),
+                        Some(FilesScreen::Editor(_, editor))
+                            if editor.dirty && editor.text.as_deref() == Some("typed while hovering"))
+                }).await;
+                let Screen::Workspace { document: Some(document), .. } = returned.screen else {
+                    unreachable!();
+                };
+                assert_eq!(document.layout.as_ref().unwrap().epoch, original_epoch);
+                assert_eq!(fs::read_to_string(origin.root.join("note.md")).unwrap(), "on disk");
+                for codex in [&silent, &reporting, &origin] {
                     fs::write(codex.state.join("exit"), []).unwrap();
                 }
                 shutdown.send_replace(true);
-                (silent, reporting)
+                (silent, reporting, origin)
             });
             Box::pin(owner.drive(device.workspaces())).await.unwrap();
             let _runtimes = actions.await.unwrap();

@@ -50,6 +50,7 @@ pub struct OpenWorkspace {
 
 enum Command {
     WhenLeft(oneshot::Sender<Option<LeaveOutcome>>),
+    Show(oneshot::Sender<bool>),
     /// Ends the connection, deliberately when `leave`.
     End {
         leave: bool,
@@ -59,7 +60,7 @@ enum Command {
 struct Kept {
     key: DesktopWorkspace,
     commands: mpsc::Sender<Command>,
-    driver: JoinHandle<io::Result<()>>,
+    driver: JoinHandle<io::Result<Option<DesktopWorkspaceConnection>>>,
 }
 
 /// The kept connections of one window.
@@ -140,7 +141,7 @@ impl OpenWorkspaces {
                 states.send_modify(|states| {
                     states.remove(&id);
                 });
-                result
+                result.map(|show| show.then_some(connection))
             }),
         });
         Ok(())
@@ -150,6 +151,32 @@ impl OpenWorkspaces {
     /// workspace again.
     pub async fn release(&mut self, workspace: &DesktopWorkspace) -> io::Result<()> {
         self.end(workspace, false).await
+    }
+
+    /// Moves a live kept connection back to the window without dialing a
+    /// runtime or leaving the workspace.
+    pub async fn take_live(
+        &mut self,
+        workspace: &DesktopWorkspace,
+    ) -> io::Result<Option<DesktopWorkspaceConnection>> {
+        let Some(index) = self.kept.iter().position(|kept| kept.key == *workspace) else {
+            return Ok(None);
+        };
+        let (reply, ready) = oneshot::channel();
+        if self.kept[index]
+            .commands
+            .send(Command::Show(reply))
+            .await
+            .is_err()
+            || !matches!(ready.await, Ok(true))
+        {
+            return Ok(None);
+        }
+        self.kept
+            .remove(index)
+            .driver
+            .await
+            .map_err(io::Error::other)?
     }
 
     /// What leaving these kept workspaces, or all of them, would end. A
@@ -197,7 +224,7 @@ impl OpenWorkspaces {
         }
         let mut result = Ok(());
         for kept in self.kept.drain(..) {
-            result = result.and(kept.driver.await.map_err(io::Error::other)?);
+            result = result.and(kept.driver.await.map_err(io::Error::other)?.map(|_| ()));
         }
         result
     }
@@ -208,7 +235,7 @@ impl OpenWorkspaces {
         };
         let kept = self.kept.remove(index);
         let _ = kept.commands.send(Command::End { leave }).await;
-        kept.driver.await.map_err(io::Error::other)?
+        kept.driver.await.map_err(io::Error::other)?.map(|_| ())
     }
 }
 
@@ -217,7 +244,7 @@ async fn drive(
     mut commands: mpsc::Receiver<Command>,
     states: &watch::Sender<BTreeMap<u64, OpenWorkspace>>,
     id: u64,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let client = connection
         .client_mut()
         .ok_or_else(|| io::Error::other("an open workspace lost its connection"))?;
@@ -244,6 +271,15 @@ async fn drive(
                 until_live(client).await;
                 let _ = reply.send(client.leave_outcome().await);
             }
+            Command::Show(reply) => {
+                if !failed {
+                    until_live(client).await;
+                }
+                let live = !failed && matches!(client.state(), ReconnectState::Live { .. });
+                if reply.send(live).is_ok() && live {
+                    return Ok(true);
+                }
+            }
             Command::End { leave } => {
                 if leave {
                     until_live(client).await;
@@ -251,7 +287,11 @@ async fn drive(
                 } else {
                     client.stop();
                 }
-                return client.persist().await.map_err(io::Error::other);
+                return client
+                    .persist()
+                    .await
+                    .map(|()| false)
+                    .map_err(io::Error::other);
             }
         }
     }

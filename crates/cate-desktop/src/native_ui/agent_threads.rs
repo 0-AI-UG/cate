@@ -179,12 +179,14 @@ impl ThreadWatches {
         next
     }
 
-    pub(super) fn lists(&self, panel: &PanelId) -> bool {
+    pub(super) fn lists(&self, workspace: &DesktopWorkspace, panel: &PanelId) -> bool {
         self.0.iter().any(|open| {
-            open.read
-                .threads
-                .iter()
-                .any(|thread| thread.panel == *panel)
+            &open.workspace == workspace
+                && open
+                    .read
+                    .threads
+                    .iter()
+                    .any(|thread| thread.panel == *panel)
         })
     }
 
@@ -225,6 +227,28 @@ pub(super) enum ThreadAction {
     ToggleAttention,
 }
 
+pub(super) struct ThreadPeek {
+    pub workspace: DesktopWorkspace,
+    pub panel: PanelId,
+    pub return_to: Option<DesktopWorkspace>,
+}
+
+impl ThreadPeek {
+    pub(super) fn replace(
+        previous: Option<Self>,
+        shown: Option<&DesktopWorkspace>,
+        workspace: DesktopWorkspace,
+        panel: PanelId,
+    ) -> Self {
+        let return_to = previous.map_or_else(|| shown.cloned(), |peek| peek.return_to);
+        Self {
+            workspace,
+            panel,
+            return_to,
+        }
+    }
+}
+
 /// An action on a workspace the window switches to first.
 pub(super) struct ThreadSwitch {
     pub action: ThreadAction,
@@ -232,6 +256,8 @@ pub(super) struct ThreadSwitch {
     from: Option<DesktopWorkspace>,
     /// The workspace started to open: Welcome now means that it failed.
     opening: bool,
+    /// A superseded transfer may still deliver its last screen snapshot.
+    replacing: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -244,19 +270,35 @@ pub(super) enum SwitchProgress {
 
 impl ThreadSwitch {
     /// The switch `action` needs before it can run on `screen`, if any.
-    pub(super) fn needed(action: &ThreadAction, screen: &Screen) -> Option<Self> {
-        let (ThreadAction::Reveal(to, _) | ThreadAction::AgentSettings(to)) = action else {
+    pub(super) fn needed(
+        action: &ThreadAction,
+        screen: &Screen,
+        pending: Option<&Self>,
+    ) -> Option<Self> {
+        let (ThreadAction::Reveal(to, _)
+        | ThreadAction::Peek(to, _)
+        | ThreadAction::AgentSettings(to)) = action
+        else {
             return None;
         };
         let from = match screen {
             Screen::Workspace { folder, .. } => Some(folder.clone()),
             _ => None,
         };
-        (from.as_ref() != Some(to)).then(|| Self {
+        let replacing = pending.is_some_and(|switch| switch.workspace() != to);
+        let read = matches!(
+            screen,
+            Screen::Workspace {
+                document: Some(_),
+                ..
+            }
+        );
+        (replacing || !read || from.as_ref() != Some(to)).then(|| Self {
             action: action.clone(),
             to: to.clone(),
             from,
             opening: false,
+            replacing,
         })
     }
 
@@ -272,7 +314,7 @@ impl ThreadSwitch {
             Screen::OpeningFailed { .. } | Screen::RuntimeStopped { .. } | Screen::Unavailable => {
                 SwitchProgress::Elsewhere
             }
-            Screen::Welcome if self.opening => SwitchProgress::Elsewhere,
+            Screen::Welcome if self.opening && !self.replacing => SwitchProgress::Elsewhere,
             Screen::Starting | Screen::Welcome => SwitchProgress::Waiting,
             Screen::Opening | Screen::OpeningRuntimeUpdate { .. } | Screen::Trust { .. } => {
                 self.opening = true;
@@ -290,7 +332,10 @@ impl ThreadSwitch {
             } else {
                 SwitchProgress::Waiting
             }
-        } else if self.from.as_ref() == Some(workspace) {
+        } else if self.from.as_ref() == Some(workspace)
+            || self.replacing
+            || matches!(self.action, ThreadAction::Peek(..))
+        {
             // The worker has not left the previous workspace yet.
             SwitchProgress::Waiting
         } else {

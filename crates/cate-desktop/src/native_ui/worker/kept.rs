@@ -3,7 +3,7 @@
 
 use super::super::workspace_sections::placement_changes_at;
 use super::{super::leaving::StoppingWorkspace, *};
-use cate_desktop::{OpenWorkspace, OpenWorkspaces};
+use cate_desktop::{OpenConnection, OpenWorkspace, OpenWorkspaces};
 use tokio::sync::oneshot;
 
 #[derive(Default)]
@@ -11,6 +11,13 @@ pub(super) struct KeptWorkspaces {
     open: OpenWorkspaces,
     /// The SSH prompts a kept machine workspace reconnects with.
     scopes: Vec<(DesktopWorkspace, ssh_prompt::Scope)>,
+}
+
+pub(super) struct KeptSelection {
+    pub connection: DesktopWorkspaceConnection,
+    pub scope: Option<ssh_prompt::Scope>,
+    pub shown: oneshot::Sender<bool>,
+    pub activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
 }
 
 /// Keeps the window snapshot's `kept` workspaces current, also when one
@@ -45,6 +52,53 @@ pub(super) async fn observe(
 impl KeptWorkspaces {
     pub fn subscribe(&self) -> watch::Receiver<BTreeMap<u64, OpenWorkspace>> {
         self.open.subscribe()
+    }
+
+    pub fn can_show(&self, workspace: &DesktopWorkspace) -> bool {
+        self.subscribe()
+            .borrow()
+            .values()
+            .any(|open| &open.workspace == workspace && open.connection != OpenConnection::Ended)
+    }
+
+    pub async fn take_live(
+        &mut self,
+        workspace: &DesktopWorkspace,
+        shown: oneshot::Sender<bool>,
+    ) -> Option<Box<KeptSelection>> {
+        if shown.is_closed() {
+            return None;
+        }
+        let activity = self
+            .subscribe()
+            .borrow()
+            .values()
+            .find(|open| &open.workspace == workspace)
+            .and_then(|open| open.activity.clone());
+        let connection = match self.open.take_live(workspace).await {
+            Ok(Some(connection)) => connection,
+            _ => {
+                let _ = shown.send(false);
+                return None;
+            }
+        };
+        let scope = self
+            .scopes
+            .iter()
+            .position(|(key, _)| key == workspace)
+            .map(|index| self.scopes.remove(index).1);
+        let activity = activity.filter(|activity| {
+            connection
+                .client()
+                .and_then(LocalReconnectSession::agent_notification_connection)
+                .is_some_and(|(_, epoch)| activity.activity.cursor.epoch == epoch)
+        });
+        Some(Box::new(KeptSelection {
+            connection,
+            scope,
+            shown,
+            activity,
+        }))
     }
 
     /// Keeps a workspace connected while the window shows another.
@@ -181,6 +235,14 @@ impl Owner {
             Some(Request::Running { root, intent }) => {
                 self.serve_running(workspaces, root, intent);
                 false
+            }
+            Some(Request::ShowKeptWorkspace { workspace, shown }) => {
+                if let Some(selected) = open.take_live(&workspace, shown).await {
+                    *next_open = Some(NextOpen::Kept(workspace, selected));
+                    true
+                } else {
+                    false
+                }
             }
             request => Self::withdraws_open(&self.updates, request.as_ref()),
         }

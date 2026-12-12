@@ -480,8 +480,10 @@ struct WorkspacesView {
     /// Shows the next agent wait once it has lasted long enough.
     thread_wake: Option<(Duration, Task<()>)>,
     /// The thread the pointer rests on, and the wait before its peek ends.
-    thread_peek: Option<cate_model::PanelId>,
+    thread_peek: Option<agent_threads::ThreadPeek>,
     thread_peek_end: Option<Task<()>>,
+    thread_navigation: Option<Task<()>>,
+    thread_peek_return: Option<(DesktopWorkspace, canvas::peek::PeekReturn)>,
     sidebar_search: Option<Entity<InputState>>,
     usage_price_editor: Option<workspace_usage::PriceEditor>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
@@ -757,6 +759,8 @@ impl WorkspacesView {
             thread_wake: None,
             thread_peek: None,
             thread_peek_end: None,
+            thread_navigation: None,
+            thread_peek_return: None,
             sidebar_search: None,
             usage_price_editor: None,
             workspace_settings_inputs: Default::default(),
@@ -1168,6 +1172,12 @@ impl WorkspacesView {
                 if let Some((_, previous)) = self.canvas.take() {
                     previous.update(cx, |view, _| view.retire_terminal_ime());
                 }
+                let return_view = self
+                    .thread_peek_return
+                    .as_ref()
+                    .is_some_and(|(origin, _)| origin == folder)
+                    .then(|| self.thread_peek_return.take())
+                    .flatten();
                 let canvas = cx.new(|cx| {
                     let mut canvas = WorkspaceCanvas::new(
                         folder.clone(),
@@ -1201,6 +1211,9 @@ impl WorkspacesView {
                     canvas.update_keep_awake(power.keep_awake(), cx);
                     canvas.update_worktree_lifecycle(worktree_lifecycle, cx);
                     canvas.update_browser_data(browser, saved_passwords, cx);
+                    if let Some((_, saved)) = return_view {
+                        canvas.restore_peek_return(saved);
+                    }
                     canvas
                 });
                 self.canvas = Some((folder.clone(), canvas));

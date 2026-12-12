@@ -35,6 +35,14 @@ struct CanvasCamera {
     fitted: bool,
 }
 
+pub(in crate::native_ui) struct PeekReturn {
+    tabs: Tabs,
+    before: Before,
+    origin: Point,
+    zoom: f64,
+    fitted: bool,
+}
+
 /// Shows `tabs` and returns what their stacks showed.
 fn show_tabs(active: &mut Tabs, tabs: &[(DockId, PanelId)]) -> Vec<(DockId, Option<PanelId>)> {
     let mut changed = Vec::new();
@@ -57,6 +65,48 @@ fn restore_tabs(active: &mut Tabs, changed: &[(DockId, Option<PanelId>)]) {
 }
 
 impl WorkspaceCanvas {
+    /// Captures the origin before another workspace replaces this view.
+    pub(in crate::native_ui) fn record_peek_return(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> PeekReturn {
+        if let Some(peek) = self.dock_state.peek.take() {
+            self.put_back(peek, false);
+            cx.notify();
+        }
+        PeekReturn {
+            tabs: self.active_tabs.clone(),
+            before: Before {
+                canvas: self.canvas.clone(),
+                selection: self.selection.clone(),
+                revealed: self.dock_state.revealed.clone(),
+                terminal_focus: self.terminal_focus.clone(),
+            },
+            origin: self.origin,
+            zoom: self.zoom,
+            fitted: self.fitted,
+        }
+    }
+
+    pub(in crate::native_ui) fn restore_peek_return(&mut self, saved: PeekReturn) {
+        self.active_tabs = saved.tabs;
+        if saved
+            .before
+            .canvas
+            .as_ref()
+            .is_none_or(|id| self.document.canvases.contains_key(id))
+        {
+            self.show_peeked_canvas(saved.before.canvas);
+            self.selection = saved.before.selection;
+            self.dock_state.revealed = saved.before.revealed;
+            self.terminal_focus = saved.before.terminal_focus;
+            self.origin = saved.origin;
+            self.zoom = saved.zoom;
+            self.fitted = saved.fitted;
+        }
+        self.reconcile_selection();
+    }
+
     pub(super) fn peek_with_plan(&mut self, panel: &PanelId, plan: RevealPlan, window: &Window) {
         let target = plan.node.as_ref().map(|(canvas, ..)| canvas);
         let (before, camera) = match self.dock_state.peek.take() {

@@ -349,6 +349,10 @@ impl WorkspacesView {
     /// Opens another workspace: back to the workspace list, then open it.
     pub(super) fn switch_workspace(&mut self, workspace: DesktopWorkspace, cx: &mut Context<Self>) {
         self.thread_switch = None;
+        self.thread_navigation = None;
+        self.thread_peek = None;
+        self.thread_peek_end = None;
+        self.thread_peek_return = None;
         self.request(Request::Back, cx);
         self.request(
             Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
@@ -923,30 +927,65 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use agent_threads::{ThreadAction, ThreadSwitch};
+        use agent_threads::{ThreadAction, ThreadPeek, ThreadSwitch};
         match &action {
-            ThreadAction::Peek(..) | ThreadAction::EndPeek => {}
-            _ => self.thread_peek_end = None,
+            ThreadAction::Peek(workspace, panel) => {
+                self.thread_peek_end = None;
+                let previous = self.thread_peek.take();
+                if self.thread_peek_return.is_none()
+                    && let Some((origin, canvas)) = self.canvas.as_ref()
+                    && origin != workspace
+                {
+                    let state = canvas.update(cx, |canvas, cx| canvas.record_peek_return(cx));
+                    self.thread_peek_return = Some((origin.clone(), state));
+                } else if previous
+                    .as_ref()
+                    .is_some_and(|peek| &peek.workspace != workspace)
+                    && let Some((_, canvas)) = &self.canvas
+                {
+                    canvas.update(cx, |canvas, cx| canvas.end_peek(cx));
+                }
+                self.thread_peek = Some(ThreadPeek::replace(
+                    previous,
+                    self.shown_workspace(),
+                    workspace.clone(),
+                    panel.clone(),
+                ));
+            }
+            ThreadAction::EndPeek => {}
+            ThreadAction::Reveal(workspace, _) | ThreadAction::AgentSettings(workspace) => {
+                // An explicit choice takes over the temporary presentation.
+                self.thread_navigation = None;
+                self.thread_peek_end = None;
+                self.thread_peek = None;
+                if self
+                    .thread_peek_return
+                    .as_ref()
+                    .is_some_and(|(origin, _)| origin != workspace)
+                {
+                    self.thread_peek_return = None;
+                }
+            }
+            ThreadAction::ToggleAttention => {}
         }
-        if let Some(switch) = ThreadSwitch::needed(&action, &self.snapshot.screen) {
-            self.switch_workspace(switch.workspace().clone(), cx);
-            self.thread_switch = self.input_error.is_none().then_some(switch);
+        if let Some(switch) =
+            ThreadSwitch::needed(&action, &self.snapshot.screen, self.thread_switch.as_ref())
+        {
+            let target = switch.workspace().clone();
+            self.thread_switch = Some(switch);
+            self.show_thread_workspace(target, cx);
             return;
         }
         match action {
             ThreadAction::Reveal(workspace, panel) => {
-                self.thread_peek = None;
+                self.thread_switch = None;
                 self.reveal_panel(&workspace, &panel, window, cx);
             }
-            ThreadAction::Peek(workspace, panel) => {
-                self.thread_peek_end = None;
-                if self.shown_workspace() == Some(&workspace) {
-                    if let Some((_, canvas)) = &self.canvas {
-                        canvas.update(cx, |canvas, cx| canvas.peek_panel(&panel, window, cx));
-                    }
-                    self.thread_peek = Some(panel);
-                } else {
-                    self.end_thread_peek(cx);
+            ThreadAction::Peek(_, panel) => {
+                self.thread_switch = None;
+                self.thread_navigation = None;
+                if let Some((_, canvas)) = &self.canvas {
+                    canvas.update(cx, |canvas, cx| canvas.peek_panel(&panel, window, cx));
                 }
             }
             // The pointer may be on its way to the next thread.
@@ -958,6 +997,7 @@ impl WorkspacesView {
                 }));
             }
             ThreadAction::AgentSettings(workspace) => {
+                self.thread_switch = None;
                 self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
             }
             ThreadAction::ToggleAttention => {
@@ -968,11 +1008,41 @@ impl WorkspacesView {
 
     fn end_thread_peek(&mut self, cx: &mut Context<Self>) {
         self.thread_peek_end = None;
-        if self.thread_peek.take().is_some()
-            && let Some((_, canvas)) = &self.canvas
-        {
+        let Some(peek) = self.thread_peek.take() else {
+            return;
+        };
+        let pending = self.thread_switch.is_some();
+        self.thread_switch = None;
+        self.thread_navigation = None;
+        if let Some((_, canvas)) = &self.canvas {
             canvas.update(cx, |canvas, cx| canvas.end_peek(cx));
         }
+        if let Some(origin) = peek.return_to
+            && (pending || self.shown_workspace() != Some(&origin))
+        {
+            // The target may be opening even though the view still shows the
+            // origin. Queue the return so it also wins that race.
+            self.show_thread_workspace(origin, cx);
+        } else {
+            self.thread_peek_return = None;
+        }
+    }
+
+    fn show_thread_workspace(&mut self, workspace: DesktopWorkspace, cx: &mut Context<Self>) {
+        // Dropping the earlier receipt cancels an unaccepted presentation.
+        self.thread_navigation = None;
+        let (shown, delivered) = tokio::sync::oneshot::channel();
+        self.request(Request::ShowKeptWorkspace { workspace, shown }, cx);
+        self.thread_navigation = Some(cx.spawn(async move |view, cx| {
+            if !matches!(delivered.await, Ok(true)) {
+                let _ = view.update(cx, |view, cx| {
+                    view.thread_switch = None;
+                    view.thread_peek = None;
+                    view.thread_peek_return = None;
+                    cx.notify();
+                });
+            }
+        }));
     }
 
     /// What the sidebar's search field holds.
@@ -1029,7 +1099,9 @@ impl WorkspacesView {
         let next = self.threads.read_snapshot(&self.snapshot, now);
         // A thread that is answered meanwhile leaves the list under the pointer.
         if let Some(peeked) = &self.thread_peek
-            && !self.threads.lists(peeked)
+            && self.shown_workspace() == Some(&peeked.workspace)
+            && self.thread_switch.is_none()
+            && !self.threads.lists(&peeked.workspace, &peeked.panel)
         {
             self.end_thread_peek(cx);
         }

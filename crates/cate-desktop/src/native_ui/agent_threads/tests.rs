@@ -302,8 +302,8 @@ fn showing_another_workspace_keeps_a_held_wait_running() {
 #[test]
 fn an_action_waits_until_its_workspace_shows() {
     let action = ThreadAction::Reveal(local("/other"), panel("a"));
-    assert!(ThreadSwitch::needed(&ThreadAction::ToggleAttention, &Screen::Welcome).is_none());
-    let mut switch = ThreadSwitch::needed(&action, &Screen::Welcome).unwrap();
+    assert!(ThreadSwitch::needed(&ThreadAction::ToggleAttention, &Screen::Welcome, None).is_none());
+    let mut switch = ThreadSwitch::needed(&action, &Screen::Welcome, None).unwrap();
     assert_eq!(switch.workspace(), &local("/other"));
     assert_eq!(switch.progress(&Screen::Welcome), SwitchProgress::Waiting);
     assert_eq!(switch.progress(&Screen::Opening), SwitchProgress::Waiting);
@@ -319,6 +319,7 @@ fn an_action_waits_until_its_workspace_shows() {
         to: local("/other"),
         from: Some(local("/shown")),
         opening: false,
+        replacing: false,
     };
     for (workspace, read, progress) in [
         ("/shown", true, SwitchProgress::Waiting),
@@ -328,6 +329,43 @@ fn an_action_waits_until_its_workspace_shows() {
     ] {
         assert_eq!(switch.progress_in(&local(workspace), read), progress);
     }
+}
+
+#[test]
+fn moving_between_threads_keeps_the_first_workspace_and_ignores_stale_presentation() {
+    let origin = local("/origin");
+    let first = local("/first");
+    let second = local("/second");
+    let first_peek = ThreadPeek::replace(None, Some(&origin), first.clone(), panel("a"));
+    let second_peek =
+        ThreadPeek::replace(Some(first_peek), Some(&first), second.clone(), panel("b"));
+    assert_eq!(second_peek.return_to.as_ref(), Some(&origin));
+    assert_eq!(second_peek.workspace, second);
+
+    let start = ThreadSwitch::needed(
+        &ThreadAction::Peek(first.clone(), panel("a")),
+        &Screen::Opening,
+        None,
+    )
+    .unwrap();
+    let replacement = ThreadSwitch::needed(
+        &ThreadAction::Peek(second.clone(), panel("b")),
+        &Screen::Opening,
+        Some(&start),
+    )
+    .unwrap();
+    assert_eq!(
+        replacement.progress_in(&first, true),
+        SwitchProgress::Waiting
+    );
+    assert_eq!(
+        replacement.progress_in(&second, false),
+        SwitchProgress::Waiting
+    );
+    assert_eq!(
+        replacement.progress_in(&second, true),
+        SwitchProgress::Shown
+    );
 }
 
 #[test]

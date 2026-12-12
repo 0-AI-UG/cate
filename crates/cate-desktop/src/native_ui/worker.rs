@@ -62,7 +62,7 @@ use cate_protocol::{
     terminal_rpc::LaunchPalette,
 };
 use cate_transport::machine::SshTarget;
-use kept::KeptWorkspaces;
+use kept::{KeptSelection, KeptWorkspaces};
 mod workspace_activity;
 use remote::{MACHINE_TIMEOUT, MachineFolders, PickedMachine, RemoteMachine};
 use std::{
@@ -276,6 +276,10 @@ pub(super) enum Request {
         approved: bool,
     },
     SavedWorkspace(DesktopWorkspace, SavedWorkspaceAction),
+    ShowKeptWorkspace {
+        workspace: DesktopWorkspace,
+        shown: tokio::sync::oneshot::Sender<bool>,
+    },
     /// The sidebar's workspaces in a new order (a row dragged elsewhere).
     ReorderWorkspaces(Vec<DesktopWorkspace>),
     /// Gives a workspace a name; a blank one restores its folder name.
@@ -898,6 +902,14 @@ enum WorkspaceOpen {
     Saved,
     Join(cate_protocol::pairing::DirectInvitation),
     Start(WorkspaceStopped),
+    Kept(Box<KeptSelection>),
+}
+
+#[derive(Default)]
+struct WorkspaceViewSeed {
+    notice: Option<String>,
+    handoff: Option<FileHandoff>,
+    activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
 }
 
 type StoppedWorkspace = (DesktopWorkspace, WorkspaceStopped);
@@ -976,6 +988,7 @@ impl Worker {
 enum NextOpen {
     Folder(PathBuf),
     Saved(DesktopWorkspace),
+    Kept(DesktopWorkspace, Box<KeptSelection>),
     Machine(Box<PickedMachine>),
 }
 
@@ -1232,6 +1245,9 @@ impl Owner {
                         (DesktopWorkspace::Local(folder), WorkspaceOpen::Folder(None))
                     }
                     NextOpen::Saved(workspace) => (workspace, WorkspaceOpen::Saved),
+                    NextOpen::Kept(workspace, selected) => {
+                        (workspace, WorkspaceOpen::Kept(selected))
+                    }
                     NextOpen::Machine(picked) => {
                         self.ssh_scope = Some(picked.scope);
                         machine = Some(picked.machine);
@@ -1390,6 +1406,13 @@ impl Owner {
                     Request::SavedWorkspace(folder, SavedWorkspaceAction::Open) => {
                         (folder, WorkspaceOpen::Saved)
                     }
+                    Request::ShowKeptWorkspace { workspace, shown } => {
+                        let Some(selected) = drive_state.open.take_live(&workspace, shown).await
+                        else {
+                            continue;
+                        };
+                        (workspace, WorkspaceOpen::Kept(selected))
+                    }
                     Request::StartRuntime(folder, stopped)
                         if stopped_workspace.as_ref().is_some_and(|(shown, epoch)| {
                             shown == &folder && epoch == &stopped
@@ -1495,6 +1518,7 @@ impl Owner {
             let opened = folder.clone();
             if let DesktopWorkspace::Remote { target, .. } = &folder
                 && machine.is_none()
+                && !matches!(&intent, WorkspaceOpen::Kept(_))
             {
                 self.show(Screen::Opening, None);
                 let result = match self.remote_startup(workspaces, target.clone()) {
@@ -1645,6 +1669,32 @@ impl Owner {
         machine: Option<&RemoteMachine>,
         state: &mut DriveState<'_>,
     ) -> io::Result<Option<StoppedWorkspace>> {
+        if let WorkspaceOpen::Kept(selected) = intent {
+            let KeptSelection {
+                mut connection,
+                scope,
+                shown,
+                activity,
+            } = *selected;
+            if shown.send(true).is_err() {
+                state.open.keep(connection, scope).await?;
+                return Ok(None);
+            }
+            // The kept driver already consumed its last activity snapshot.
+            // The shown workspace needs its own initial observation.
+            if let Some(client) = connection.client_mut() {
+                client.watch_agent_notifications(false);
+            }
+            self.ssh_scope = scope;
+            let _ = navigation.select_workspace(WINDOW, &folder);
+            let seed = WorkspaceViewSeed {
+                activity,
+                ..WorkspaceViewSeed::default()
+            };
+            return self
+                .watch_open_connection(workspaces, navigation, connection, seed, state)
+                .await;
+        }
         let handoff = match &intent {
             WorkspaceOpen::Folder(proof) => proof.clone(),
             _ => None,
@@ -1700,6 +1750,7 @@ impl Owner {
                     ))
                     .await
                 }
+                WorkspaceOpen::Kept(_) => unreachable!("a kept workspace is already connected"),
             }
         });
         let mut opening = loop {
@@ -1871,7 +1922,7 @@ impl Owner {
                 return Ok(None);
             }
         };
-        let mut connection = opening.take_connection().ok_or_else(|| {
+        let connection = opening.take_connection().ok_or_else(|| {
             io::Error::other(
                 history_notice
                     .clone()
@@ -1879,7 +1930,6 @@ impl Owner {
             )
         })?;
         let active = connection.location();
-        workspaces.attach_browser_host(&connection)?;
         let machine_notice = match &connection {
             DesktopWorkspaceConnection::Machine(machine) => async {
                 machine
@@ -1900,15 +1950,32 @@ impl Owner {
         if active != folder {
             state.open.release(&active).await?;
         }
-        let result = self
-            .watch_workspace(
-                workspaces,
-                navigation,
-                &mut connection,
-                history_notice,
-                state,
+        self.watch_open_connection(
+            workspaces,
+            navigation,
+            connection,
+            WorkspaceViewSeed {
+                notice: history_notice,
                 handoff,
-            )
+                activity: None,
+            },
+            state,
+        )
+        .await
+    }
+
+    async fn watch_open_connection(
+        &mut self,
+        workspaces: &DesktopWorkspaces,
+        navigation: &mut DesktopNavigation,
+        mut connection: DesktopWorkspaceConnection,
+        seed: WorkspaceViewSeed,
+        state: &mut DriveState<'_>,
+    ) -> io::Result<Option<StoppedWorkspace>> {
+        let active = connection.location();
+        workspaces.attach_browser_host(&connection)?;
+        let result = self
+            .watch_workspace(workspaces, navigation, &mut connection, seed, state)
             .await;
         self.updates
             .send_if_modified(|snapshot| match &mut snapshot.screen {
@@ -1940,10 +2007,14 @@ impl Owner {
         workspaces: &DesktopWorkspaces,
         navigation: &mut DesktopNavigation,
         connection: &mut DesktopWorkspaceConnection,
-        notice: Option<String>,
+        seed: WorkspaceViewSeed,
         state: &mut DriveState<'_>,
-        mut incoming_handoff: Option<FileHandoff>,
     ) -> io::Result<Option<WorkspaceStopped>> {
+        let WorkspaceViewSeed {
+            mut notice,
+            handoff: mut incoming_handoff,
+            activity: mut initial_activity,
+        } = seed;
         let DriveState {
             open,
             closing_shown,
@@ -2015,7 +2086,6 @@ impl Owner {
         let mut published_worktree_lifecycle = Arc::new(WorktreeLifecycleScreen::default());
         let mut published_github = Arc::clone(github.screen());
         let mut review_watch_due = false;
-        let mut notice = notice;
         let mut published_notice = None;
         let mut published_recovery = None;
         let mut published_connection_problem: Option<Box<cate_desktop::ConnectionProblem>> = None;
@@ -2209,14 +2279,7 @@ impl Owner {
                 true
             });
             skill_sources.reconcile(connection.client_mut());
-            self.reconcile_notification_feed(&folder, connection.client_mut());
-            for draft in self.drafts.borrow_and_update().values() {
-                if draft.folder == folder
-                    && let Some(session) = files.with_editor(draft.editor)
-                {
-                    session.draft(draft.editor, &draft.input);
-                }
-            }
+            files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             review_watch_due &= repository.active();
             let (wanted, wanted_review, wanted_page, visible_browsers, wanted_pdf) = {
                 let demand = self.demanded_canvas.borrow_and_update();
@@ -2489,7 +2552,7 @@ impl Owner {
                 if published_review.as_ref() != review.screen() {
                     published_review = Arc::new(review.screen().clone());
                 }
-                self.show(
+                self.show_with_activity(
                     Screen::Workspace {
                         folder: folder.clone(),
                         status,
@@ -2514,8 +2577,10 @@ impl Owner {
                         presence: published_presence.clone(),
                     },
                     notice.clone(),
+                    initial_activity.take(),
                 );
             }
+            self.reconcile_notification_feed(&folder, connection.client_mut());
             let mut machine_work = None;
             let mut paired = None::<Result<_, cate_desktop::DocumentTransportError>>;
             let incoming = if worktree_lifecycle.pending()
@@ -2690,13 +2755,7 @@ impl Owner {
             } else {
                 &[]
             };
-            for draft in self.drafts.borrow_and_update().values() {
-                if draft.folder == folder
-                    && let Some(session) = files.with_editor(draft.editor)
-                {
-                    session.draft(draft.editor, &draft.input);
-                }
-            }
+            files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             if let Some(result) = paired {
                 pairing = None;
                 let picked = match result {
@@ -2722,6 +2781,45 @@ impl Owner {
             }
             match incoming {
                 None => return Ok(None),
+                Some(Request::ShowKeptWorkspace { workspace, shown }) => {
+                    if shown.is_closed() {
+                        continue;
+                    }
+                    if workspace == folder {
+                        let _ = shown.send(true);
+                        continue;
+                    }
+                    let Some(client) = connection
+                        .client_mut()
+                        .filter(|_| open.can_show(&workspace))
+                    else {
+                        let _ = shown.send(false);
+                        continue;
+                    };
+                    let Some(selected) = open.take_live(&workspace, shown).await else {
+                        continue;
+                    };
+                    // The current editor stays mounted while a kept
+                    // connection may need to finish reconnecting. Drain its
+                    // latest text only once a target can actually be shown.
+                    if selected.shown.is_closed()
+                        || !files
+                            .leave_workspace_flushing(client, Some((&mut self.drafts, &folder)))
+                            .await
+                    {
+                        let KeptSelection {
+                            connection,
+                            scope,
+                            shown,
+                            ..
+                        } = *selected;
+                        open.keep(connection, scope).await?;
+                        let _ = shown.send(false);
+                        continue;
+                    }
+                    *next_open = Some(NextOpen::Kept(workspace, selected));
+                    return Ok(None);
+                }
                 Some(Request::CancelSshPrompt(prompt)) if machine_folders.preparing() => {
                     prompt.cancel()
                 }
@@ -4303,6 +4401,15 @@ impl Owner {
     }
 
     fn show(&self, screen: Screen, notice: Option<String>) {
+        self.show_with_activity(screen, notice, None);
+    }
+
+    fn show_with_activity(
+        &self,
+        screen: Screen,
+        notice: Option<String>,
+        activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
+    ) {
         self.updates.send_if_modified(|snapshot| {
             if snapshot.screen == screen && snapshot.notice == notice {
                 return false;
@@ -4312,7 +4419,7 @@ impl Owner {
             ) {
                 snapshot.historical_usage = Arc::default();
                 snapshot.agents = Arc::default();
-                snapshot.agent_activity = None;
+                snapshot.agent_activity = activity;
                 snapshot.palette_files = None;
             }
             if snapshot.notification_feed.as_ref().is_some_and(|feed|

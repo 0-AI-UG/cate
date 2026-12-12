@@ -8,7 +8,7 @@ use super::{
     files_session::{FileClipboard, FilesPanelScreen, FilesRoot, FilesSession, PdfFilesSnapshot},
     layout_session::editable_epoch,
     terminal_file_link::files_root,
-    worker::admitted_epoch,
+    worker::{EditorDrafts, admitted_epoch},
 };
 use cate_client::{
     DirectoryFailureReason, DirectoryListingId, DocumentConnectionIssue, FileAttachment,
@@ -24,7 +24,10 @@ use cate_protocol::{
 };
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep_until, timeout},
+};
 
 /// How long leaving a workspace waits for editors to finish their actions.
 const SETTLE_DEADLINE: Duration = Duration::from_secs(2);
@@ -32,6 +35,7 @@ const TREE_REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 
 /// The worktree a panel is bound to and where its record says it is.
 type Binding = Option<(WorktreeId, Option<(String, WorktreeStatus)>)>;
+type DraftsBeforeLeave<'a> = (&'a mut watch::Receiver<EditorDrafts>, &'a DesktopWorkspace);
 
 struct FilesPanel {
     session: FilesSession,
@@ -253,7 +257,15 @@ impl FilesPanels {
     /// confirming an action get a short while to finish; false while one
     /// still needs to.
     pub async fn leave_workspace(&mut self, client: &mut LocalReconnectSession) -> bool {
-        self.settle(client, None).await;
+        self.leave_workspace_flushing(client, None).await
+    }
+
+    pub async fn leave_workspace_flushing(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        drafts: Option<DraftsBeforeLeave<'_>>,
+    ) -> bool {
+        self.settle_flushing(client, None, drafts).await;
         if !self.can_leave_editor() {
             return false;
         }
@@ -281,12 +293,22 @@ impl FilesPanels {
         client: &mut LocalReconnectSession,
         panels: Option<&[PanelId]>,
     ) -> bool {
+        self.settle_flushing(client, panels, None).await
+    }
+
+    async fn settle_flushing(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        panels: Option<&[PanelId]>,
+        mut drafts: Option<DraftsBeforeLeave<'_>>,
+    ) -> bool {
         let sending = |files: &Self| {
             files.panels.iter().any(|(panel, files)| {
                 panels.is_none_or(|panels| panels.contains(panel)) && files.session.editor_sending()
             })
         };
         // Only a draft already on its way has an answer to wait for.
+        self.stage_drafts_before_leave(&mut drafts);
         self.reconcile(client);
         let _ = timeout(SETTLE_DEADLINE, async {
             while sending(self) {
@@ -296,17 +318,43 @@ impl FilesPanels {
                         break;
                     },
                     () = sleep_until(retry.unwrap_or_else(Instant::now)), if retry.is_some() => {}
+                    () = async {
+                        if let Some((pending, _)) = &mut drafts
+                            && pending.changed().await.is_ok()
+                        {
+                            return;
+                        }
+                        std::future::pending::<()>().await;
+                    } => {}
                 }
+                self.stage_drafts_before_leave(&mut drafts);
                 self.reconcile(client);
             }
         })
         .await;
+        self.stage_drafts_before_leave(&mut drafts);
         !sending(self)
     }
 
     /// The revision of text in `panel` that the runtime cannot take.
     pub fn undelivered(&self, panel: &PanelId) -> Option<u64> {
         self.panels.get(panel)?.session.editor_undelivered()
+    }
+
+    fn stage_drafts_before_leave(&mut self, drafts: &mut Option<DraftsBeforeLeave<'_>>) {
+        if let Some((pending, workspace)) = drafts {
+            self.stage_editor_drafts(workspace, &pending.borrow_and_update());
+        }
+    }
+
+    pub fn stage_editor_drafts(&mut self, workspace: &DesktopWorkspace, drafts: &EditorDrafts) {
+        for draft in drafts.values() {
+            if &draft.folder == workspace
+                && let Some(session) = self.with_editor(draft.editor)
+            {
+                session.draft(draft.editor, &draft.input);
+            }
+        }
     }
 
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession) {
