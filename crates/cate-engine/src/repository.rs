@@ -593,45 +593,61 @@ pub(crate) async fn call(
             bounded_reply::<rpc::Remotes>(trust.read_repository(remotes::read).await)
         }
         Ok(rpc::Call::CreateBranch(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::CreateBranch>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        branch_mutation::create(root, storage, request, &cancelled)
+                        branch_mutation::create(root, storage, &git, request, &cancelled)
                     })
                     .await,
             )
         }
         Ok(rpc::Call::SwitchBranch(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::SwitchBranch>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        branch_mutation::switch(root, storage, request, &cancelled)
+                        branch_mutation::switch(root, storage, &git, request, &cancelled)
                     })
                     .await,
             )
         }
         Ok(rpc::Call::DeleteBranch(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::DeleteBranch>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        branch_mutation::delete(root, storage, request, &cancelled)
+                        branch_mutation::delete(root, storage, &git, request, &cancelled)
                     })
                     .await,
             )
         }
         Ok(rpc::Call::CleanupBranches(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::CleanupBranches>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        branch_mutation::cleanup(root, storage, request, &cancelled)
+                        branch_mutation::cleanup(root, storage, &git, request, &cancelled)
                     })
                     .await,
             )
@@ -648,12 +664,16 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::ApplyStash(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::ApplyStash>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        stash::apply(root, storage, request, &cancelled)
+                        stash::apply(root, storage, &git, request, &cancelled)
                     })
                     .await,
             )

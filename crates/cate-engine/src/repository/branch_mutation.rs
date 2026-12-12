@@ -1,8 +1,11 @@
 //! Branch mutations for an explicitly selected, verified checkout.
 
 use super::{
-    MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, RepositoryRead, comparison::commit_id, error,
-    native, real_directory, unverifiable, worktrees::SelectedIndexCheckout,
+    MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, RepositoryRead,
+    comparison::commit_id,
+    error, native, real_directory, unverifiable,
+    user_git::{FetchMapping, HostedGit, UserGit},
+    worktrees::SelectedIndexCheckout,
 };
 use cate_foundation::ConfinedDirectory;
 use cate_protocol::{
@@ -46,6 +49,7 @@ struct SwitchTarget {
 pub(super) fn create(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: CreateBranchRequest,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
@@ -58,6 +62,7 @@ pub(super) fn create(
     execute(
         root,
         storage,
+        git.as_deref(),
         request.checkout.as_ref(),
         SwitchRequest::Create(&request),
         cancelled,
@@ -67,6 +72,7 @@ pub(super) fn create(
 pub(super) fn switch(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: SwitchBranchRequest,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
@@ -79,6 +85,7 @@ pub(super) fn switch(
     execute(
         root,
         storage,
+        git.as_deref(),
         request.checkout.as_ref(),
         SwitchRequest::Existing(&request),
         cancelled,
@@ -88,6 +95,7 @@ pub(super) fn switch(
 pub(super) fn delete(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: DeleteBranchRequest,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
@@ -103,16 +111,25 @@ pub(super) fn delete(
     let primary = prepare_deletion(
         root,
         storage,
+        git.as_deref(),
         request.checkout.as_ref(),
         &request.expected_head,
         &request.expected_branch,
     )?;
-    delete_target(&primary, &request.target, &reference, deadline, cancelled)
+    delete_target(
+        &primary,
+        git.as_deref(),
+        &request.target,
+        &reference,
+        deadline,
+        cancelled,
+    )
 }
 
 pub(super) fn cleanup(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: CleanupBranchesRequest,
     cancelled: &AtomicBool,
 ) -> Result<BranchCleanupReceipt, RpcError> {
@@ -144,6 +161,7 @@ pub(super) fn cleanup(
         prepare_deletion(
             root,
             storage,
+            git.as_deref(),
             request.checkout.as_ref(),
             &request.expected_head,
             &request.expected_branch,
@@ -171,7 +189,14 @@ pub(super) fn cleanup(
             }
             primary = current;
         }
-        match delete_target(&primary, target, reference, deadline, cancelled) {
+        match delete_target(
+            &primary,
+            git.as_deref(),
+            target,
+            reference,
+            deadline,
+            cancelled,
+        ) {
             Ok(()) => receipt.deleted += 1,
             Err(cause) if cause.code == RpcErrorCode::Conflict => receipt.kept += 1,
             Err(_) => break,
@@ -184,6 +209,7 @@ pub(super) fn cleanup(
 fn prepare_deletion<'root>(
     root: &'root Path,
     storage: &Path,
+    git: Option<&UserGit>,
     checkout: Option<&WorktreeRepositorySelection>,
     expected_head: &Option<String>,
     expected_branch: &Option<FilePath>,
@@ -203,8 +229,10 @@ fn prepare_deletion<'root>(
     {
         return Err(unverifiable());
     }
-    let _ = git_mutation_config(&primary.layout.common, "config", true, &[])?;
-    let _ = git_mutation_config(&primary.layout.admin, "config.worktree", false, &[])?;
+    if git.is_none() {
+        let _ = git_mutation_config(&primary.layout.common, "config", true, &[])?;
+        let _ = git_mutation_config(&primary.layout.admin, "config.worktree", false, &[])?;
+    }
     verify_config_unlocked(&primary.layout.common)?;
     primary.verify()?;
     if let Some(selected) = &selected {
@@ -221,6 +249,7 @@ fn deletion_ref(target: &Branch) -> Result<PathBuf, RpcError> {
 
 fn delete_target(
     primary: &RepositoryRead<'_>,
+    git: Option<&UserGit>,
     target: &Branch,
     reference: &Path,
     deadline: Instant,
@@ -235,20 +264,18 @@ fn delete_target(
     // This binds the displayed tip before launch. Native branch deletion
     // checks current merge and checkout state, but has no expected-tip argument.
     verify_target(primary, target, reference)?;
-    let mut command = git_mutation_command(primary);
+    let mut command = mutation_command(primary, git);
     command.args(["branch", "--delete", "--quiet", "--"]);
     command.arg(OsStr::from_bytes(short));
-    run_git_mutation_command(
-        command,
-        deadline,
-        cancelled,
-        "Git refused to delete the branch. Check whether it is fully merged or checked out.",
-    )
+    let refusal =
+        "Git refused to delete the branch. Check whether it is fully merged or checked out.";
+    run_mutation(command, git, deadline, cancelled, refusal)
 }
 
 fn execute(
     root: &Path,
     storage: &Path,
+    git: Option<&UserGit>,
     selection: Option<&WorktreeRepositorySelection>,
     request: SwitchRequest<'_>,
     cancelled: &AtomicBool,
@@ -259,26 +286,35 @@ fn execute(
         Some(selection) => {
             let selected = SelectedIndexCheckout::open(root, storage, selection)?;
             let read = selected.repository()?;
-            run_switch(&read, request, || selected.verify(), deadline, cancelled)
+            run_switch(
+                &read,
+                git,
+                request,
+                || selected.verify(),
+                deadline,
+                cancelled,
+            )
         }
         None => {
             let read = RepositoryRead::open(root)?
                 .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
-            run_switch(&read, request, || Ok(()), deadline, cancelled)
+            run_switch(&read, git, request, || Ok(()), deadline, cancelled)
         }
     }
 }
 
 fn run_switch(
     read: &RepositoryRead<'_>,
+    git: Option<&UserGit>,
     request: SwitchRequest<'_>,
     verify_selection: impl FnOnce() -> Result<(), RpcError>,
     deadline: Instant,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
-    let common = git_mutation_config(&read.layout.common, "config", true, &["filter"])?
-        .ok_or_else(unverifiable)?;
-    let worktree = git_mutation_config(&read.layout.admin, "config.worktree", false, &["filter"])?;
+    let mappings = match git {
+        Some(git) => git.fetch_mappings(read, deadline, cancelled)?,
+        None => builtin_fetch_mappings(read)?,
+    };
     let (expected_head, expected_branch) = match &request {
         SwitchRequest::Create(request) => (&request.expected_head, &request.expected_branch),
         SwitchRequest::Existing(request) => (&request.expected_head, &request.expected_branch),
@@ -308,15 +344,13 @@ fn run_switch(
                 arguments,
             }
         }
-        SwitchRequest::Existing(request) => {
-            observed_target(read, request, &common, worktree.as_ref())?
-        }
+        SwitchRequest::Existing(request) => observed_target(read, request, &mappings)?,
     };
     verify_reflog(&read.layout.common, &target.destination)?;
     if tracking {
         verify_config_unlocked(&read.layout.common)?;
     }
-    let mut command = git_mutation_command(read);
+    let mut command = mutation_command(read, git);
     command
         .args([
             "switch",
@@ -331,7 +365,42 @@ fn run_switch(
     } else {
         "Git refused to switch branches. Check the branch name, linked checkouts, and local changes."
     };
-    run_git_mutation_command(command, deadline, cancelled, refusal)
+    if git.is_none() {
+        return run_git_mutation_command(command, deadline, cancelled, refusal);
+    }
+    let Err(failed) = UserGit::mutate(command, deadline, cancelled)? else {
+        return Ok(());
+    };
+    // Git runs the hook after switching and ends with the hook's status.
+    let destination = native(target.destination.as_os_str());
+    if destination.is_some()
+        && destination != *expected_branch
+        && read_head(read).is_ok_and(|(_, branch)| branch == destination)
+    {
+        return Err(failed.hook("Git switched to the branch"));
+    }
+    Err(failed.refusal(refusal))
+}
+
+/// The user's Git, or an isolated one on a host without a login shell.
+pub(super) fn mutation_command(read: &RepositoryRead<'_>, git: Option<&UserGit>) -> Command {
+    match git {
+        Some(git) => git.command(read),
+        None => git_mutation_command(read),
+    }
+}
+
+pub(super) fn run_mutation(
+    command: Command,
+    git: Option<&UserGit>,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+    refusal: &'static str,
+) -> Result<(), RpcError> {
+    if git.is_none() {
+        return run_git_mutation_command(command, deadline, cancelled, refusal);
+    }
+    UserGit::mutate(command, deadline, cancelled)?.map_err(|failed| failed.refusal(refusal))
 }
 
 pub(super) fn git_mutation_command(read: &RepositoryRead<'_>) -> Command {
@@ -403,9 +472,16 @@ pub(super) fn run_git_mutation_status(
     cancelled: &AtomicBool,
 ) -> Result<ExitStatus, RpcError> {
     check_ready(deadline, cancelled)?;
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|_| error(RpcErrorCode::Gone, "Git executable is unavailable"))?;
+    wait_for_mutation(child, deadline)
+}
+
+pub(super) fn wait_for_mutation(
+    mut child: std::process::Child,
+    deadline: Instant,
+) -> Result<ExitStatus, RpcError> {
     let group = rustix::process::Pid::from_child(&child);
     loop {
         // Once Git owns the mutation, a disconnected requester must not
@@ -464,8 +540,7 @@ pub(super) fn safe_reference(reference: &[u8]) -> bool {
 fn observed_target(
     read: &RepositoryRead<'_>,
     request: &SwitchBranchRequest,
-    common: &gix::config::File,
-    worktree: Option<&gix::config::File>,
+    mappings: &[FetchMapping],
 ) -> Result<SwitchTarget, RpcError> {
     let target = &request.target;
     let reference = branch_path(target)?;
@@ -478,12 +553,7 @@ fn observed_target(
     verify_target(read, target, &reference)?;
 
     if target.remote {
-        let active_worktree = common
-            .boolean("extensions.worktreeConfig")
-            .map_err(|_| unverifiable())?
-            .unwrap_or(false);
-        let worktree = worktree.filter(|_| active_worktree);
-        let name = tracking_name(reference.as_os_str().as_bytes(), short, common, worktree)?;
+        let name = tracking_name(reference.as_os_str().as_bytes(), short, mappings)?;
         Ok(SwitchTarget {
             destination: local_ref(name)?,
             arguments: vec![
@@ -591,24 +661,46 @@ pub(super) fn read_head(
     Ok((current, current_branch))
 }
 
-fn tracking_name<'a>(
-    reference: &[u8],
-    short: &'a [u8],
-    common: &gix::config::File,
-    worktree: Option<&gix::config::File>,
-) -> Result<&'a [u8], RpcError> {
-    let mut owner = None;
-    for config in std::iter::once(common).chain(worktree) {
+/// The mappings in the repository's own configuration, which has neither
+/// includes nor filters.
+fn builtin_fetch_mappings(read: &RepositoryRead<'_>) -> Result<Vec<FetchMapping>, RpcError> {
+    let common = git_mutation_config(&read.layout.common, "config", true, &["filter"])?
+        .ok_or_else(unverifiable)?;
+    let worktree = git_mutation_config(&read.layout.admin, "config.worktree", false, &["filter"])?;
+    let active_worktree = common
+        .boolean("extensions.worktreeConfig")
+        .map_err(|_| unverifiable())?
+        .unwrap_or(false);
+    let mut mappings = Vec::new();
+    for config in std::iter::once(&common).chain(worktree.as_ref().filter(|_| active_worktree)) {
         for section in config.sections_by_name("remote").into_iter().flatten() {
             let Some(remote) = section.header().subsection_name() else {
                 continue;
             };
-            let matches = section.body().values("fetch").iter().any(|value| {
-                let spec =
-                    gix::refspec::parse(value.as_ref(), gix::refspec::parse::Operation::Fetch);
-                let Some(pattern) = spec.as_ref().ok().and_then(|spec| spec.local()) else {
-                    return false;
-                };
+            for spec in section.body().values("fetch") {
+                mappings.push(FetchMapping {
+                    remote: remote.to_vec(),
+                    spec: spec.to_vec(),
+                });
+            }
+        }
+    }
+    Ok(mappings)
+}
+
+fn tracking_name<'a>(
+    reference: &[u8],
+    short: &'a [u8],
+    mappings: &[FetchMapping],
+) -> Result<&'a [u8], RpcError> {
+    let mut owner = None;
+    for FetchMapping { remote, spec } in mappings {
+        let spec = gix::refspec::parse(BStr::new(spec), gix::refspec::parse::Operation::Fetch);
+        let matches = spec
+            .as_ref()
+            .ok()
+            .and_then(|spec| spec.local())
+            .is_some_and(|pattern| {
                 let pattern: &[u8] = pattern.as_ref();
                 let Some(star) = pattern.iter().position(|&byte| byte == b'*') else {
                     return pattern == reference;
@@ -617,12 +709,11 @@ fn tracking_name<'a>(
                     .strip_prefix(&pattern[..star])
                     .is_some_and(|rest| rest.ends_with(&pattern[star + 1..]))
             });
-            if matches && owner.replace(remote).is_some_and(|owner| owner != remote) {
-                return Err(error(
-                    RpcErrorCode::Conflict,
-                    "Multiple Git remotes track the selected branch",
-                ));
-            }
+        if matches && owner.replace(remote).is_some_and(|owner| owner != remote) {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "Multiple Git remotes track the selected branch",
+            ));
         }
     }
     let owner = owner.ok_or_else(|| {
@@ -631,9 +722,8 @@ fn tracking_name<'a>(
             "No configured Git remote tracks the selected branch",
         )
     })?;
-    let owner: &[u8] = owner.as_ref();
     short
-        .strip_prefix(owner)
+        .strip_prefix(owner.as_slice())
         .and_then(|name| name.strip_prefix(b"/"))
         .or_else(|| {
             short

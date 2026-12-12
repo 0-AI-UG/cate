@@ -753,18 +753,20 @@ service owns branches, commits, staging/discard, comparisons, GitHub operations,
 PRs and worktree lifecycle. Shared progress is observable, concurrent identical
 worktree operations coalesce, and interrupted creates/removals reconcile on start.
 
-In a trusted workspace, Stage, Discard, branch creation and switching, Stash,
-Pop and Commit follow the user's own Git setup, as Git does in the user's
+In a trusted workspace, Stage, Discard, branch creation, switching and deletion,
+Stash, Pop and Commit follow the user's own Git setup, as Git does in the user's
 terminal. They use the `git` on the login shell's `PATH` with that shell's
 environment, and the system, global and repository configuration: includes,
 attributes, line endings, filters and hooks. Status and working comparisons
 apply the same conversions, so a file they call unchanged is one Git calls
 unchanged. The runtime leaves conversions to native Git instead of
 reimplementing them. Each Git process runs in its own process group under a
-deadline and never prompts. Following the user's setup does not relax the
-checks below: an operation still binds what the client displayed, stays inside
-the checkout, and preserves staged changes. An untrusted workspace runs no Git
-program, filter or hook.
+deadline and never prompts. A program that a hook leaves running keeps running
+and does not hold up the operation. A hook that fails after the operation took
+effect is reported as that, not as a refused operation. Following the user's
+setup does not relax the checks below: an operation still binds what the client
+displayed, stays inside the checkout, and preserves staged changes. An untrusted
+workspace runs no Git program, filter or hook.
 
 Create and switch branch is an explicit operation on the selected checkout.
 The request carries the displayed HEAD and the exact start commit. The trusted

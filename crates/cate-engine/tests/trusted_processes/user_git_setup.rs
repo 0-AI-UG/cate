@@ -20,6 +20,9 @@ use std::{
     process::Command,
 };
 
+#[path = "user_git_setup/branches.rs"]
+mod branches;
+
 const NOTES: &str = "notes.txt";
 
 /// Git as the user runs it in a terminal with `home`.

@@ -1,11 +1,13 @@
 use super::{
     RepositoryRead,
     branch_mutation::{
-        GIT_MUTATION_TIMEOUT, check_ready, git_mutation_command, git_mutation_config, read_head,
-        run_git_mutation_command, verify_reflog,
+        GIT_MUTATION_TIMEOUT, check_ready, git_mutation_config, mutation_command, read_head,
+        run_mutation, verify_reflog,
     },
     comparison::commit_id,
-    error, unverifiable, verify_metadata_file,
+    error, unverifiable,
+    user_git::{HostedGit, UserGit},
+    verify_metadata_file,
     worktrees::SelectedIndexCheckout,
 };
 use cate_protocol::{
@@ -38,6 +40,7 @@ pub(super) fn read(
 pub(super) fn apply(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: StashRequest,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
@@ -46,9 +49,10 @@ pub(super) fn apply(
     }
     let deadline = Instant::now() + GIT_MUTATION_TIMEOUT;
     check_ready(deadline, cancelled)?;
+    let git = git.as_deref();
     let expected = &request.observation;
     with_checkout(root, storage, expected.checkout.as_ref(), |read| {
-        verify_mutation_paths(read)?;
+        verify_mutation_paths(read, git)?;
         let actual = observe(read, expected.checkout.clone())?;
         if actual.branch != expected.branch
             || !same_oid(actual.head.as_deref(), expected.head.as_deref())
@@ -66,19 +70,21 @@ pub(super) fn apply(
             }
             verify_reflog(&read.layout.common, &reference)?;
         }
-        let mut command = git_mutation_command(read);
-        command
-            .env("GIT_AUTHOR_NAME", "Cate")
-            .env("GIT_AUTHOR_EMAIL", "cate@localhost")
-            .args([
-                "-c",
-                "submodule.recurse=false",
-                "-c",
-                "rerere.enabled=false",
-                "-c",
-                "rerere.autoupdate=false",
-                "stash",
-            ]);
+        let mut command = mutation_command(read, git);
+        if git.is_none() {
+            command
+                .env("GIT_AUTHOR_NAME", "Cate")
+                .env("GIT_AUTHOR_EMAIL", "cate@localhost")
+                .args([
+                    "-c",
+                    "submodule.recurse=false",
+                    "-c",
+                    "rerere.enabled=false",
+                    "-c",
+                    "rerere.autoupdate=false",
+                ]);
+        }
+        command.arg("stash");
         let refusal = match request.operation {
             StashOperation::Save { message } => {
                 command.args(["push", "--quiet"]);
@@ -92,7 +98,7 @@ pub(super) fn apply(
                 "Git could not pop the stash. Refresh to check the stash and any working changes."
             }
         };
-        run_git_mutation_command(command, deadline, cancelled, refusal)
+        run_mutation(command, git, deadline, cancelled, refusal)
     })
 }
 
@@ -154,11 +160,13 @@ fn stash_top(read: &RepositoryRead<'_>) -> Result<Option<String>, RpcError> {
     Ok(Some(id))
 }
 
-fn verify_mutation_paths(read: &RepositoryRead<'_>) -> Result<(), RpcError> {
-    for (root, name, required) in [
+fn verify_mutation_paths(read: &RepositoryRead<'_>, git: Option<&UserGit>) -> Result<(), RpcError> {
+    let configs = [
         (&read.layout.common, "config", true),
         (&read.layout.admin, "config.worktree", false),
-    ] {
+    ];
+    // The user's Git runs the filters and merge drivers they set up.
+    for (root, name, required) in configs.into_iter().filter(|_| git.is_none()) {
         let config = git_mutation_config(root, name, required, &["filter"])?;
         if config
             .as_ref()

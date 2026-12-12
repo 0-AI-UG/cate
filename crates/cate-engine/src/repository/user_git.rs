@@ -2,7 +2,11 @@
 //! with that shell's environment, so it reads their configuration and runs
 //! their filters and hooks. Only a trusted workspace gets one.
 
-use super::{RepositoryRead, branch_mutation::check_ready, error, unverifiable};
+use super::{
+    RepositoryRead,
+    branch_mutation::{check_ready, wait_for_mutation},
+    error, unverifiable,
+};
 use cate_protocol::{RpcError, RpcErrorCode};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,10 +14,13 @@ use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, Mutex, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
+
+/// How long Git's last messages may take to arrive after it ended.
+const LAST_WORDS: Duration = Duration::from_millis(50);
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -25,14 +32,55 @@ const MAX_REASON_CHARS: usize = 300;
 fn reason(stderr: &[u8]) -> Option<String> {
     let stderr = String::from_utf8_lossy(stderr);
     // The fatal line names the file. Errors before it can be less precise.
-    let line = ["fatal: ", "error: "]
+    ["fatal: ", "error: "]
         .iter()
-        .find_map(|kind| stderr.lines().find_map(|line| line.strip_prefix(kind)))?;
-    Some(
-        line.chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_REASON_CHARS)
-            .collect(),
+        .find_map(|kind| stderr.lines().find_map(|line| line.strip_prefix(kind)))
+        .map(shown)
+}
+
+/// The first line a hook wrote.
+fn first_line(stderr: &[u8]) -> Option<String> {
+    let stderr = String::from_utf8_lossy(stderr);
+    let mut lines = stderr.lines().map(shown);
+    lines.find(|line| !line.trim().is_empty())
+}
+
+fn shown(line: &str) -> String {
+    line.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON_CHARS)
+        .collect()
+}
+
+/// A mutation Git did not complete, or whose hook failed.
+pub(super) struct Failed {
+    stderr: Vec<u8>,
+}
+
+impl Failed {
+    pub(super) fn refusal(&self, refusal: &str) -> RpcError {
+        refused(refusal, &self.stderr)
+    }
+
+    /// For an operation that took effect before its hook failed.
+    pub(super) fn hook(&self, done: &str) -> RpcError {
+        error(
+            RpcErrorCode::Conflict,
+            &match first_line(&self.stderr) {
+                Some(line) => format!("{done}, but a hook then failed: {line}"),
+                None => format!("{done}, but a hook then failed."),
+            },
+        )
+    }
+}
+
+fn refused(refusal: &str, stderr: &[u8]) -> RpcError {
+    error(
+        RpcErrorCode::Conflict,
+        &match reason(stderr) {
+            Some(reason) => format!("{refusal} Git: {reason}"),
+            None => refusal.to_owned(),
+        },
     )
 }
 
@@ -142,16 +190,80 @@ impl UserGit {
             ));
         }
         if !status.success() {
-            let reasons = reasons.join().unwrap_or_default();
-            return Err(error(
-                RpcErrorCode::Conflict,
-                &match reason(&reasons) {
-                    Some(reason) => format!("{refusal} Git: {reason}"),
-                    None => refusal.to_owned(),
-                },
-            ));
+            return Err(refused(refusal, &reasons.join().unwrap_or_default()));
         }
         Ok(bytes)
+    }
+
+    /// Let `command` change the repository. Once started, only the deadline
+    /// stops it. Programs its hooks leave behind keep running, also when they
+    /// hold its output open.
+    pub(super) fn mutate(
+        mut command: Command,
+        deadline: Instant,
+        cancelled: &AtomicBool,
+    ) -> Result<Result<(), Failed>, RpcError> {
+        check_ready(deadline, cancelled)?;
+        let mut child = command
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| error(RpcErrorCode::Gone, "Git executable is unavailable"))?;
+        let mut stderr = child.stderr.take().expect("piped Git errors");
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let writing = Arc::clone(&kept);
+        // Reads on for a program left behind, which must not lose its output.
+        let reader = thread::spawn(move || {
+            let mut part = [0; 4096];
+            while let Ok(read @ 1..) = stderr.read(&mut part) {
+                let mut kept = writing.lock().unwrap_or_else(|error| error.into_inner());
+                let room = MAX_REASON_BYTES as usize - kept.len();
+                kept.extend_from_slice(&part[..read.min(room)]);
+            }
+        });
+        if wait_for_mutation(child, deadline)?.success() {
+            return Ok(Ok(()));
+        }
+        let ended = Instant::now();
+        while !reader.is_finished() && ended.elapsed() < LAST_WORDS {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let stderr = kept
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        Ok(Err(Failed { stderr }))
+    }
+
+    /// The fetch mappings of every remote, with includes applied.
+    pub(super) fn fetch_mappings(
+        &self,
+        read: &RepositoryRead<'_>,
+        deadline: Instant,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<FetchMapping>, RpcError> {
+        let mut command = self.command(read);
+        command.args(["config", "--null", "--list"]);
+        let config = Self::output(
+            command,
+            super::MAX_GIT_METADATA_BYTES as usize,
+            deadline,
+            cancelled,
+            "Git could not read its configuration.",
+        )?;
+        Ok(config
+            .split(|byte| *byte == 0)
+            .filter_map(|entry| {
+                let end = entry.iter().position(|byte| *byte == b'\n')?;
+                let remote = entry[..end]
+                    .strip_prefix(b"remote.")?
+                    .strip_suffix(b".fetch")?;
+                Some(FetchMapping {
+                    remote: remote.to_vec(),
+                    spec: entry[end + 1..].to_vec(),
+                })
+            })
+            .collect())
     }
 
     /// The working tree's changes as `git status` reports them, so the user's
@@ -207,6 +319,12 @@ impl UserGit {
         }
         Ok(status)
     }
+}
+
+/// One `remote.<name>.fetch` value.
+pub(super) struct FetchMapping {
+    pub remote: Vec<u8>,
+    pub spec: Vec<u8>,
 }
 
 pub(super) struct WorkingStatus {
