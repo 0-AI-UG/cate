@@ -42,6 +42,31 @@ fn portable_code_round_trips_both_address_families() {
 }
 
 #[test]
+fn both_pairing_links_carry_the_code_and_nothing_else_does() {
+    let invitation = invitation("192.168.1.4:4100", "192.168.1.4:4101");
+    let code = invitation.to_code().unwrap();
+    for prefix in [PAIRING_WEB_LINK, PAIRING_APP_LINK] {
+        let link = format!("{prefix}{}", code.as_str());
+        assert_eq!(pairing_link_code(&link), Some(code.as_str()));
+        let read = DirectInvitation::from_code(&link).unwrap();
+        assert_eq!(read.workspace, invitation.workspace);
+        assert_eq!(read.secret, invitation.secret);
+    }
+    for other in [
+        "https://connect.cate.cero-ai.com/pair?",
+        "https://connect.cate.cero-ai.com.example.com/pair#",
+        "http://connect.cate.cero-ai.com/pair#",
+        "cate://newtab?",
+    ] {
+        let text = format!("{other}{}", code.as_str());
+        assert_eq!(pairing_link_code(&text), None);
+        assert!(DirectInvitation::from_code(&text).is_err());
+    }
+    let nested = format!("{PAIRING_WEB_LINK}{PAIRING_APP_LINK}{}", code.as_str());
+    assert!(DirectInvitation::from_code(&nested).is_err());
+}
+
+#[test]
 fn public_device_code_carries_only_the_canonical_ed25519_key() {
     let key = spki([71; 32]);
     let code = format_direct_device_key(&key).unwrap();

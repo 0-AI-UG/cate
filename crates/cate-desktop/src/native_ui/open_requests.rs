@@ -1,6 +1,6 @@
 //! Paths and links opened with the app (legacy `main/openRequests.ts`): a
 //! folder from Finder or the Dock opens as a local workspace, and a pairing
-//! link (`cate://pair?...`) fills in Join Workspace for the person to confirm,
+//! link (the shared web link or `cate://pair?...`) fills in Join Workspace for the person to confirm,
 //! and a web URL opens in a Browser panel of the shown workspace.
 
 use std::path::{Path, PathBuf};
@@ -18,10 +18,12 @@ pub(super) enum OpenRequest {
 
 /// What `url` asks for; `None` for anything Cate does not open.
 pub(super) fn classify(url: &str) -> Option<OpenRequest> {
+    if cate_protocol::pairing::pairing_link_code(url).is_some() {
+        return Some(OpenRequest::Join(url.to_owned()));
+    }
     let parsed = url::Url::parse(url).ok()?;
     match parsed.scheme() {
         "file" => folder(&parsed.to_file_path().ok()?).map(OpenRequest::Folder),
-        "cate" if parsed.host_str() == Some("pair") => Some(OpenRequest::Join(url.to_owned())),
         "http" | "https" => Some(OpenRequest::Web(parsed.into())),
         _ => None,
     }
@@ -65,6 +67,8 @@ mod tests {
         assert_eq!(classify(&url(&file)), None);
         assert_eq!(classify(&url(&fixture.root().join("missing"))), None);
         let link = "cate://pair?r=aaaabbbbccccdddd&k=eeee";
+        assert_eq!(classify(link), Some(OpenRequest::Join(link.into())));
+        let link = "https://connect.cate.cero-ai.com/pair#code";
         assert_eq!(classify(link), Some(OpenRequest::Join(link.into())));
         assert_eq!(classify("cate://newtab"), None);
         assert_eq!(

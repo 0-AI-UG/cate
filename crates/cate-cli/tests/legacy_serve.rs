@@ -207,7 +207,12 @@ fn legacy_serve_trusts_the_workspace_and_prints_a_json_pairing() {
             .unwrap(),
         fixture.workspace.canonicalize().unwrap()
     );
-    assert!(pairing["uri"].as_str().unwrap().starts_with("cate://pair?"));
+    assert!(
+        pairing["uri"]
+            .as_str()
+            .unwrap()
+            .starts_with(cate_protocol::pairing::PAIRING_WEB_LINK)
+    );
     let trust: serde_json::Value = serde_json::from_slice(&fs::read(trust).unwrap()).unwrap();
     assert_eq!(trust["trusted"], true);
     let network: serde_json::Value =

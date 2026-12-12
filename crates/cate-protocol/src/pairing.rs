@@ -18,6 +18,20 @@ pub const MAX_INVITATION_BYTES: usize = 32 * 3 + 1 + 16 + 4;
 const CODE_PREFIX: &str = "cate-direct-v2.";
 const KEY_PREFIX: &str = "cate-device-v1.";
 
+/// Opens the app where it is installed and a page that leads to it
+/// elsewhere. The code rides in the fragment, which browsers never send, so
+/// the page's server never sees it.
+pub const PAIRING_WEB_LINK: &str = "https://connect.cate.cero-ai.com/pair#";
+/// The app's own scheme, which that page hands the code to.
+pub const PAIRING_APP_LINK: &str = "cate://pair?";
+
+/// The code a pairing link carries, or `None` for any other text.
+pub fn pairing_link_code(text: &str) -> Option<&str> {
+    [PAIRING_WEB_LINK, PAIRING_APP_LINK]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+}
+
 /// The text form of a device's public key, as Direct access lists it.
 pub fn format_direct_device_key(public: &[u8; 44]) -> Option<String> {
     let raw = public.strip_prefix(SPKI)?;
@@ -70,8 +84,10 @@ impl DirectInvitation {
         Ok(code)
     }
 
-    pub fn from_code(code: &str) -> Result<Self, InvalidDirectInvitation> {
-        let encoded = code
+    /// Read a code, alone or in a pairing link.
+    pub fn from_code(text: &str) -> Result<Self, InvalidDirectInvitation> {
+        let encoded = pairing_link_code(text)
+            .unwrap_or(text)
             .strip_prefix(CODE_PREFIX)
             .ok_or(InvalidDirectInvitation)?;
         if encoded.len() > (MAX_INVITATION_BYTES * 4).div_ceil(3) {
