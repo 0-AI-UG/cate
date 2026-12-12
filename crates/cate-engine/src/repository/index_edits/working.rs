@@ -1,4 +1,4 @@
-use cate_foundation::ConfinedDirectory;
+use cate_foundation::{ConfinedDirectory, FileContentVersion};
 use cate_protocol::{RpcError, RpcErrorCode};
 use gix::{
     attrs::{
@@ -32,6 +32,8 @@ pub(super) struct Working {
     pub(super) bytes: Vec<u8>,
     pub(super) mode: Mode,
     pub(super) raw_id: gix::ObjectId,
+    /// The file itself, before any conversion.
+    pub(super) raw: FileContentVersion,
     pub(super) observation: [u8; 32],
     pub(super) identity: (u64, u64),
 }
@@ -64,17 +66,20 @@ pub(super) fn capture(
     }
 }
 
-pub(super) fn capture_unfiltered(
+/// The working file Discard replaces. Without the user's Git it has to be
+/// stored and checked out without any conversion.
+pub(super) fn capture_discarded(
     read: &RepositoryRead<'_>,
     path: &[u8],
+    conversion: Option<&Conversion<'_>>,
 ) -> Result<WorkingCapture, RpcError> {
-    capture_mode(read, path, true, None)?.ok_or_else(unverifiable)
+    capture_mode(read, path, true, conversion)?.ok_or_else(unverifiable)
 }
 
 fn capture_mode(
     read: &RepositoryRead<'_>,
     path: &[u8],
-    unfiltered: bool,
+    discarded: bool,
     conversion: Option<&Conversion<'_>>,
 ) -> Result<Option<WorkingCapture>, RpcError> {
     if !valid_repository_path(path) {
@@ -88,7 +93,7 @@ fn capture_mode(
         return Err(size_limit());
     }
     let checkout = ConfinedDirectory::open(read.root).map_err(capture_error)?;
-    let limit = if unfiltered {
+    let limit = if discarded {
         cate_protocol::repository_rpc::MAX_DIFF_SIDE_BYTES
     } else {
         MAX_WORKING_BYTES
@@ -97,13 +102,13 @@ fn capture_mode(
     let metadata = captured.as_ref().map(|(_, metadata)| metadata);
     let missing_parent = match metadata {
         Some(_) => None,
-        None if unfiltered => Some(absent_parent(&checkout, native)?),
+        None if discarded => Some(absent_parent(&checkout, native)?),
         None => {
             read.verify()?;
             return Ok(None);
         }
     };
-    if unfiltered
+    if discarded
         && metadata.is_some_and(|metadata| metadata.nlink() != 1 || metadata.mode() & 0o7000 != 0)
     {
         return Err(error(
@@ -111,9 +116,24 @@ fn capture_mode(
             "Discard requires a regular file with one link and ordinary permissions",
         ));
     }
-    if let (Some(conversion), Some((raw, metadata))) = (conversion, &captured) {
-        return convert(read, &checkout, path, raw, metadata, conversion)
-            .map(|working| Some(WorkingCapture::Present(working)));
+    if let Some(conversion) = conversion {
+        let Some((raw, metadata)) = &captured else {
+            let parent = missing_parent.ok_or_else(unverifiable)?;
+            read.verify()?;
+            return Ok(Some(WorkingCapture::Missing {
+                parent,
+                observation: Sha256::digest(b"cate-git-missing-file-v1").into(),
+            }));
+        };
+        let mut working = convert(read, &checkout, path, raw, metadata, conversion)?;
+        if discarded {
+            let mut proof = Sha256::new();
+            proof.update(working.observation);
+            proof.update(metadata.ctime().to_le_bytes());
+            proof.update(metadata.ctime_nsec().to_le_bytes());
+            working.observation = proof.finalize().into();
+        }
+        return Ok(Some(WorkingCapture::Present(working)));
     }
     let repo = &read.repo;
     let index = repo.index_or_empty().map_err(|_| unverifiable())?;
@@ -163,7 +183,7 @@ fn capture_mode(
         for value in [metadata.dev(), metadata.ino(), u64::from(metadata.mode())] {
             proof.update(value.to_le_bytes());
         }
-        if unfiltered {
+        if discarded {
             proof.update(metadata.ctime().to_le_bytes());
             proof.update(metadata.ctime_nsec().to_le_bytes());
         }
@@ -201,7 +221,7 @@ fn capture_mode(
     if matches("filter") || matches("working-tree-encoding") {
         return Err(unsupported_clean());
     }
-    if unfiltered
+    if discarded
         && (flag("core.autoCRLF", false).map_err(|_| unsupported_clean())?
             || configuration.string_filter("core.eol", |_| true).is_some()
             || ["text", "crlf", "eol", "ident"].into_iter().any(matches))
@@ -225,7 +245,8 @@ fn capture_mode(
     };
     let raw_id = gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &raw)
         .map_err(|_| unverifiable())?;
-    let cleaned = if unfiltered {
+    let raw_version = FileContentVersion::of(&raw);
+    let cleaned = if discarded {
         raw
     } else {
         let mut options = Pipeline::options(repo).map_err(|_| unsupported_clean())?;
@@ -282,6 +303,7 @@ fn capture_mode(
         bytes: cleaned,
         mode,
         raw_id,
+        raw: raw_version,
         observation: proof.finalize().into(),
         identity: (metadata.dev(), metadata.ino()),
     })))
@@ -336,6 +358,7 @@ fn convert(
         bytes,
         mode,
         raw_id,
+        raw: FileContentVersion::of(raw),
         observation: proof.finalize().into(),
         identity: (metadata.dev(), metadata.ino()),
     })

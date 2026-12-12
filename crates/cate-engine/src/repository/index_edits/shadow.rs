@@ -7,13 +7,14 @@ use super::{
     },
     index::IndexDirectory,
 };
-use cate_foundation::{fill_random, prepare_private_directory};
+use cate_foundation::{ConfinedDirectory, fill_random, prepare_private_directory};
 use cate_protocol::{RpcError, RpcErrorCode, file_rpc::MAX_FILE_PATH_UNITS};
 use gix::{ObjectId, hash::Kind, index::entry::Mode};
 use std::{
+    ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Seek, Write},
-    os::unix::{fs::DirBuilderExt, fs::OpenOptionsExt, process::CommandExt},
+    os::unix::{ffi::OsStrExt, fs::DirBuilderExt, fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -112,19 +113,7 @@ pub(super) fn converted(
         file.rewind()?;
         Ok(file)
     };
-    let command = || {
-        let mut command = git.command(read);
-        command
-            .env("GIT_INDEX_FILE", shadow.path.join("index"))
-            .env("GIT_OBJECT_DIRECTORY", shadow.path.join("objects"))
-            .env(
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                read.layout.common.join("objects"),
-            )
-            // A split index would write its shared half into the repository.
-            .args(["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"]);
-        command
-    };
+    let command = || shadow.user_command(git, read);
     let mut add = command();
     add.env("GIT_LITERAL_PATHSPECS", "1")
         .args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])
@@ -167,6 +156,53 @@ pub(super) fn converted(
             Ok((blob.to_vec(), mode))
         })
         .collect()
+}
+
+/// The indexed file as `git checkout` would write it to the working tree. The
+/// user's Git writes it to the private folder, so their filters and line
+/// endings apply while the checkout stays unchanged.
+pub(super) fn checked_out(
+    git: &UserGit,
+    read: &RepositoryRead<'_>,
+    index: &[u8],
+    path: &[u8],
+    limit: usize,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, RpcError> {
+    let shadow = Shadow::new(&git.storage, read.repo.object_hash())?;
+    shadow.write("index", index).map_err(|_| storage_error())?;
+    let mut selected = shadow
+        .write("paths", &[path, b"\0"].concat())
+        .map_err(|_| storage_error())?;
+    selected.rewind().map_err(|_| storage_error())?;
+    let files = shadow.path.join("files");
+    fs::create_dir(&files).map_err(|_| storage_error())?;
+    let mut prefix = OsString::from("--prefix=");
+    prefix.push(files.join(""));
+    let mut command = shadow.user_command(git, read);
+    command
+        .arg("checkout-index")
+        .arg(prefix)
+        .args(["-z", "--stdin"])
+        .stdin(selected);
+    UserGit::output(
+        command,
+        0,
+        Instant::now() + PREPARE_TIMEOUT,
+        cancelled,
+        "Git could not restore this file. Check its filters and attributes.",
+    )?;
+    ConfinedDirectory::open(&files)
+        .and_then(|files| {
+            files.read_unaliased_with_metadata(Path::new(OsStr::from_bytes(path)), limit)
+        })
+        .map(|(bytes, _)| bytes)
+        .map_err(|_| {
+            error(
+                RpcErrorCode::Conflict,
+                "Git did not restore this file, or it is too large.",
+            )
+        })
 }
 
 struct Shadow {
@@ -255,6 +291,21 @@ impl Shadow {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0);
+        command
+    }
+
+    /// The user's Git in their checkout. It stages into this folder.
+    fn user_command(&self, git: &UserGit, read: &RepositoryRead<'_>) -> Command {
+        let mut command = git.command(read);
+        command
+            .env("GIT_INDEX_FILE", self.path.join("index"))
+            .env("GIT_OBJECT_DIRECTORY", self.path.join("objects"))
+            .env(
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                read.layout.common.join("objects"),
+            )
+            // A split index would write its shared half into the repository.
+            .args(["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"]);
         command
     }
 

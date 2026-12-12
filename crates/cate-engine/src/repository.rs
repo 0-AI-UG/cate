@@ -298,26 +298,34 @@ pub(crate) async fn call(
             })
         }
         Ok(rpc::Call::PrepareDiscard(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::PrepareDiscard>(
                 trust
                     .repository_index_operation(move |root, storage, authority| {
                         index_edits::discard::prepare(
-                            root, storage, authority, &texts, request, &cancelled,
+                            root, storage, authority, &texts, &git, request, &cancelled,
                         )
                     })
                     .await,
             )
         }
         Ok(rpc::Call::ApplyDiscard(plan)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::ApplyDiscard>(
                 trust
                     .repository_index_operation(move |root, storage, authority| {
                         index_edits::discard::apply(
-                            root, storage, authority, &texts, plan, &cancelled,
+                            root, storage, authority, &texts, &git, plan, &cancelled,
                         )
                     })
                     .await,

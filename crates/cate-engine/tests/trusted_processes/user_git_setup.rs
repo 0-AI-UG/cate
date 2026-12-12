@@ -6,9 +6,9 @@ use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
     file_rpc::FilePath,
     repository_rpc::{
-        ApplyIndexEdit, CombinedDiff, CombinedDiffRequest, CombinedStatus, CombinedStatusRequest,
-        Comparison, Diff, DiffLineCounts, DiffRequest, DiffSide, IndexEdit, IndexEditRequest,
-        PrepareIndexEdit, Status,
+        ApplyDiscard, ApplyIndexEdit, CombinedDiff, CombinedDiffRequest, CombinedStatus,
+        CombinedStatusRequest, Comparison, Diff, DiffLineCounts, DiffRequest, DiffSide,
+        DiscardRequest, IndexEdit, IndexEditRequest, PrepareDiscard, PrepareIndexEdit, Status,
     },
 };
 use cate_test_support::TestRun;
@@ -357,6 +357,170 @@ fn a_failing_filter_names_itself_and_never_hides_a_new_file() {
             refused.message.contains("clean filter 'mark' failed"),
             "{refused:?}"
         );
+        workspace.stop().await;
+    });
+}
+
+const CONVERTED: &str = "[core]\n\tautocrlf = true\n[include]\n\tpath = filters\n";
+
+/// A filter that works both ways: the checkout says `work` where Git stores
+/// `stored`.
+fn install_round_trip(workspace: &Workspace, smudge: &str) {
+    fs::write(
+        workspace.home.join("filters"),
+        format!(
+            "[filter \"mark\"]\n\tclean = \"sed 's/^work /stored /'\"\n\tsmudge = {smudge}\n\trequired = true\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        workspace.root.join(".git/info/attributes"),
+        "*.txt filter=mark\n",
+    )
+    .unwrap();
+}
+
+const SMUDGE: &str = "\"sed 's/^stored /work /'\"";
+
+fn discard(path: &str) -> DiscardRequest {
+    DiscardRequest {
+        checkout: None,
+        path: FilePath::Utf8(path.into()),
+    }
+}
+
+async fn refused<M: RpcMethod>(
+    peer: &mut ScreenPeer,
+    params: &M::Params,
+) -> cate_protocol::RpcError {
+    match peer.call::<M>(params).await {
+        Reply::Error(error) => error,
+        Reply::Ok(_) => panic!("{} was not refused", M::SPEC.name),
+    }
+}
+
+#[test]
+fn discard_restores_only_the_confirmed_file_as_the_users_git_checks_it_out() {
+    run(async {
+        let mut workspace = Workspace::start(CONVERTED, true).await;
+        install_round_trip(&workspace, SMUDGE);
+        let (root, home) = (workspace.root.clone(), workspace.home.clone());
+        let read = |name: &str| fs::read(root.join(name)).unwrap();
+        let stored = |name: &str| git(&root, &home, &["cat-file", "blob", &format!(":{name}")]);
+
+        // Every file has staged content that HEAD does not have, and another
+        // edit on top of it.
+        for name in [NOTES, "other.txt"] {
+            fs::write(root.join(name), "work staged\r\n").unwrap();
+            git(&root, &home, &["add", "--", name]);
+            assert_eq!(stored(name), b"stored staged\n");
+            fs::write(root.join(name), "work edited\r\n").unwrap();
+        }
+        fs::write(root.join("new.txt"), "work new\r\n").unwrap();
+        let index = read(".git/index");
+
+        let plan = call::<PrepareDiscard>(&mut workspace.peer, &discard(NOTES)).await;
+        let text = |text: &str| DiffSide::Text { text: text.into() };
+        assert_eq!(plan.diff.old, text("stored staged\n"));
+        assert_eq!(plan.diff.new, text("stored edited\n"));
+
+        // Changes after the confirmation: new content, then one Git would
+        // convert away, so that only the file itself differs.
+        for changed in ["work newer\r\n", "work edited\n", "stored edited\r\n"] {
+            fs::write(root.join(NOTES), changed).unwrap();
+            let error = refused::<ApplyDiscard>(&mut workspace.peer, &plan).await;
+            assert_eq!(error.code, RpcErrorCode::Conflict);
+            assert_eq!(read(NOTES), changed.as_bytes());
+        }
+
+        fs::write(root.join(NOTES), "work edited\r\n").unwrap();
+        let plan = call::<PrepareDiscard>(&mut workspace.peer, &discard(NOTES)).await;
+        call::<ApplyDiscard>(&mut workspace.peer, &plan).await;
+        let restored = read(NOTES);
+        assert_eq!(restored, b"work staged\r\n");
+        // Staged content and every other file stay as they were.
+        assert_eq!(read(".git/index"), index);
+        assert_eq!(stored(NOTES), b"stored staged\n");
+        assert_eq!(stored("other.txt"), b"stored staged\n");
+        assert_eq!(read("other.txt"), b"work edited\r\n");
+        assert_eq!(read("new.txt"), b"work new\r\n");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn discard_recreates_a_deleted_file_as_the_users_git_checks_it_out() {
+    run(async {
+        let mut workspace = Workspace::start(CONVERTED, true).await;
+        install_round_trip(&workspace, SMUDGE);
+        let file = workspace.root.join(NOTES);
+        fs::write(&file, "work staged\r\n").unwrap();
+        git(&workspace.root, &workspace.home, &["add", "--", NOTES]);
+        fs::remove_file(&file).unwrap();
+        let plan = call::<PrepareDiscard>(&mut workspace.peer, &discard(NOTES)).await;
+        call::<ApplyDiscard>(&mut workspace.peer, &plan).await;
+        let restored = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        git(&workspace.root, &workspace.home, &["checkout", "--", NOTES]);
+        assert_eq!(restored, fs::read(&file).unwrap());
+        assert_eq!(restored, b"work staged\r\n");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn discard_uses_attributes_that_only_the_index_still_has() {
+    run(async {
+        let mut workspace = Workspace::start(CONVERTED, true).await;
+        install_round_trip(&workspace, SMUDGE);
+        let root = workspace.root.clone();
+        fs::remove_file(root.join(".git/info/attributes")).unwrap();
+        fs::write(root.join(".gitattributes"), "*.txt filter=mark\n").unwrap();
+        fs::write(root.join(NOTES), "work staged\r\n").unwrap();
+        git(
+            &root,
+            &workspace.home,
+            &["add", "--", ".gitattributes", NOTES],
+        );
+        fs::remove_file(root.join(".gitattributes")).unwrap();
+        fs::write(root.join(NOTES), "work edited\r\n").unwrap();
+        let plan = call::<PrepareDiscard>(&mut workspace.peer, &discard(NOTES)).await;
+        call::<ApplyDiscard>(&mut workspace.peer, &plan).await;
+        assert_eq!(fs::read(root.join(NOTES)).unwrap(), b"work staged\r\n");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn discard_keeps_the_file_when_a_filter_fails() {
+    run(async {
+        let mut workspace = Workspace::start(CONVERTED, true).await;
+        install_round_trip(&workspace, "false");
+        let file = workspace.root.join(NOTES);
+        fs::write(&file, "work edited\r\n").unwrap();
+        let plan = call::<PrepareDiscard>(&mut workspace.peer, &discard(NOTES)).await;
+        let error = refused::<ApplyDiscard>(&mut workspace.peer, &plan).await;
+        assert!(
+            error.message.contains("smudge filter mark failed"),
+            "{error:?}"
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"work edited\r\n");
+        // Nothing of the attempt stays beside the file.
+        let status = git(&workspace.root, &workspace.home, &["status", "--porcelain"]);
+        assert_eq!(status, b" M notes.txt\n");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn an_untrusted_workspace_discards_nothing_and_runs_no_filter() {
+    run(async {
+        let mut workspace = Workspace::start("[include]\n\tpath = filters\n", false).await;
+        install_filter(&workspace);
+        fs::write(workspace.root.join(NOTES), "second\n").unwrap();
+        let error = refused::<PrepareDiscard>(&mut workspace.peer, &discard(NOTES)).await;
+        assert_eq!(error.code, RpcErrorCode::Unauthorized);
+        assert!(!workspace.home.join("filter-ran").exists());
         workspace.stop().await;
     });
 }

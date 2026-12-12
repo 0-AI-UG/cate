@@ -1,4 +1,5 @@
-use super::{Checkout, comparison, decode, error, index, index_path, part, working};
+use super::{Checkout, comparison, decode, error, index, index_path, part, shadow, working};
+use crate::repository::user_git::HostedGit;
 use crate::{TextBufferError, TextBuffers};
 use cate_foundation::{ConfinedFileWriter, FileContentVersion, FileReplacementState};
 use cate_protocol::{
@@ -19,11 +20,15 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+/// Of the file Git checks out, which a filter can make larger.
+const MAX_RESTORED_BYTES: usize = 16 * 1024 * 1024;
+
 pub(in crate::repository) fn prepare(
     root: &Path,
     storage: &Path,
     authority: &TrustCursor,
     texts: &TextBuffers,
+    git: &HostedGit,
     request: DiscardRequest,
     cancelled: &AtomicBool,
 ) -> Result<DiscardPlan, RpcError> {
@@ -31,7 +36,7 @@ pub(in crate::repository) fn prepare(
         return Err(unsupported());
     }
     let checkout = Checkout::open(root, storage, request.checkout.as_ref())?;
-    let observed = observe(&checkout, authority, &request, cancelled)?;
+    let observed = observe(&checkout, authority, git, &request, cancelled)?;
     texts
         .with_unbuffered_file(
             observed.path.strip_prefix(root).unwrap_or(&observed.path),
@@ -51,6 +56,7 @@ pub(in crate::repository) fn apply(
     storage: &Path,
     authority: &TrustCursor,
     texts: &TextBuffers,
+    git: &HostedGit,
     plan: DiscardPlan,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
@@ -59,24 +65,38 @@ pub(in crate::repository) fn apply(
     }
     let checkout =
         Checkout::open(root, storage, plan.request.checkout.as_ref()).map_err(|_| stale())?;
-    let observed = observe(&checkout, authority, &plan.request, cancelled).map_err(|_| stale())?;
+    let observed =
+        observe(&checkout, authority, git, &plan.request, cancelled).map_err(|_| stale())?;
     if observed.observation != plan.observation || observed.diff != plan.diff {
         return Err(stale());
     }
     let relative = Path::new(OsStr::from_bytes(index_path(&plan.request.path)?));
     let writer = ConfinedFileWriter::open(&observed.checkout_root).map_err(|_| stale())?;
-    let DiffSide::Text { text: index } = &observed.diff.old else {
+    let DiffSide::Text { text: stored } = &observed.diff.old else {
         return Err(stale());
     };
-    let content = FileContentVersion::of(index.as_bytes());
+    let restored = match git.as_deref() {
+        Some(git) => shadow::checked_out(
+            git,
+            &checkout.repository().map_err(|_| stale())?,
+            &observed.index_file.bytes,
+            relative.as_os_str().as_bytes(),
+            MAX_RESTORED_BYTES,
+            cancelled,
+        )?,
+        None => stored.as_bytes().to_vec(),
+    };
+    let content = FileContentVersion::of(&restored);
     let replacement = match (&observed.diff.new, observed.target) {
-        (DiffSide::Text { text: working }, Target::Existing(identity)) => {
+        (
+            DiffSide::Text { .. },
+            Target::Existing {
+                identity,
+                content: working,
+            },
+        ) => {
             let plan = writer
-                .prepare(
-                    relative,
-                    FileContentVersion::of(working.as_bytes()),
-                    content,
-                )
+                .prepare(relative, working, content)
                 .map_err(|_| stale())?;
             if identity != plan.previous_identity {
                 return Err(stale());
@@ -102,14 +122,14 @@ pub(in crate::repository) fn apply(
                 observed
                     .index
                     .with_locked_index(&observed.index_file, |verify_index| {
-                        if writer.stage(&replacement, index.as_bytes()).is_err() {
+                        if writer.stage(&replacement, &restored).is_err() {
                             return abandon(&writer, &replacement);
                         }
                         // Staging may change the linked checkout directory's
                         // timestamp. Reopen the original registered selection.
                         let current = Checkout::open(root, storage, plan.request.checkout.as_ref())
                             .and_then(|checkout| {
-                                observe(&checkout, authority, &plan.request, cancelled)
+                                observe(&checkout, authority, git, &plan.request, cancelled)
                             });
                         if !current.is_ok_and(|current| {
                             current.observation == plan.observation && current.diff == plan.diff
@@ -156,7 +176,11 @@ struct Observation {
 
 #[derive(Clone, Copy)]
 enum Target {
-    Existing((u64, u64)),
+    Existing {
+        identity: (u64, u64),
+        /// The file itself. The patch shows what Git would store of it.
+        content: FileContentVersion,
+    },
     Missing {
         parent: (u64, u64),
         executable: bool,
@@ -166,7 +190,7 @@ enum Target {
 impl Target {
     fn identity(self) -> Option<(u64, u64)> {
         match self {
-            Self::Existing(identity) => Some(identity),
+            Self::Existing { identity, .. } => Some(identity),
             Self::Missing { .. } => None,
         }
     }
@@ -175,6 +199,7 @@ impl Target {
 fn observe(
     checkout: &Checkout<'_>,
     authority: &TrustCursor,
+    git: &HostedGit,
     request: &DiscardRequest,
     cancelled: &AtomicBool,
 ) -> Result<Observation, RpcError> {
@@ -198,14 +223,23 @@ fn observe(
     if !matches!(previous, DiffSide::Text { .. }) {
         return Err(unsupported());
     }
-    let (target, current, working_observation) = match working::capture_unfiltered(&read, path)? {
+    let conversion = git.as_deref().map(|git| working::Conversion {
+        git,
+        index: Some(&index_file.bytes),
+        cancelled,
+    });
+    let captured = working::capture_discarded(&read, path, conversion.as_ref())?;
+    let (target, current, working_observation) = match captured {
         working::WorkingCapture::Present(working) if entry.mode == working.mode => {
             let current = comparison::classify(working.bytes);
             if !matches!(current, DiffSide::Text { .. }) || previous == current {
                 return Err(unsupported());
             }
             (
-                Target::Existing(working.identity),
+                Target::Existing {
+                    identity: working.identity,
+                    content: working.raw,
+                },
                 current,
                 working.observation,
             )

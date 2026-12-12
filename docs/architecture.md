@@ -1017,10 +1017,13 @@ editor buffer or publishing a file capture.
 Discard is an explicit, confirmed working-tree action in the raw comparison.
 Preparation binds a regular tracked file to the selected checkout, its index
 entry, and the observed working file and patch. Apply revalidates those inputs
-and restores the index bytes through confined atomic publication. The operation
+and restores the indexed file through confined atomic publication. The user's
+Git writes that file to private runtime storage first, with their filters and
+line endings, so the checkout receives the bytes `git checkout` would write.
+The patch shows what Git stores, while the confirmation binds the exact working
+bytes: a change Git would convert away still invalidates it. The operation
 preserves working permissions, the Git index, unrelated paths, and retained
-editor drafts. Eligible files use their index bytes as their working-tree
-representation. An ambiguous publication retains the displaced file for
+editor drafts. An ambiguous publication retains the displaced file for
 recovery.
 For deleted tracked text, preparation binds the observed absence and the
 identity of its existing parent directory. Apply recreates the indexed file
