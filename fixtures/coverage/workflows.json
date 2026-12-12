@@ -8187,6 +8187,14 @@
           },
           "path": "crates/cate-cli/tests/startup.rs",
           "test": "legacy_caller_cli_identifies_an_unreachable_workspace"
+        },
+        {
+          "source": {
+            "line": 70,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "legacy_cli_socket_reads_terminal_lines_by_panel_prefix"
         }
       ],
       "targets": [
@@ -8235,9 +8243,18 @@
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "cli_socket_reports_the_terminal_method_and_policy_denial"
+        },
+        {
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "every_kind_of_control_command_names_the_control_switch_that_refuses_it"
         }
       ],
-      "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
+      "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios.",
+      "foundation_scope": "The live Unix-socket CLI tests exercise scoped terminal reads and control denials. The legacy CLI stderr assertion for a master-switch denial remains pending."
     },
     {
       "id": "src/client/connections/connection.test.ts",
@@ -11610,6 +11627,22 @@
           },
           "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
           "test": "only_a_declared_opaque_payload_accepts_unregistered_argument_keys"
+        },
+        {
+          "source": {
+            "line": 124,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/caller_api.rs",
+          "test": "the_master_control_and_opt_in_switches_each_refuse_with_their_own_message"
+        },
+        {
+          "source": {
+            "line": 129,
+            "column": 3
+          },
+          "path": "crates/cate-protocol/tests/caller_api.rs",
+          "test": "the_master_control_and_opt_in_switches_each_refuse_with_their_own_message"
         }
       ],
       "targets": [
@@ -11723,8 +11756,17 @@
         {
           "path": "crates/cate-protocol/tests/caller_api.rs",
           "test": "panel_api_pages_and_cli_metadata_are_bounded_ordered_and_scope_checked"
+        },
+        {
+          "path": "crates/cate-protocol/tests/caller_api.rs",
+          "test": "the_master_control_and_opt_in_switches_each_refuse_with_their_own_message"
+        },
+        {
+          "path": "crates/cate-protocol/tests/caller_api.rs",
+          "test": "a_fresh_workspace_allows_the_cli_and_control_but_not_passwords"
         }
-      ]
+      ],
+      "foundation_scope": "The consolidated policy verifies the master and control gates and the Browser password opt-in rule. The legacy Notifications opt-in remains pending."
     },
     {
       "id": "src/kernel/api/runtime/router.test.ts",
@@ -11869,6 +11911,22 @@
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "caller_targeting_uses_actual_placement_presence_and_session_owned_retry_receipts"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "legacy_cli_socket_reads_terminal_lines_by_panel_prefix"
+        },
+        {
+          "source": {
+            "line": 69,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/trusted_processes.rs",
+          "test": "cli_socket_reports_the_terminal_method_and_policy_denial"
         }
       ],
       "targets": [
@@ -12057,7 +12115,8 @@
           "registration": "it"
         }
       ],
-      "foundation_tests": []
+      "foundation_tests": [],
+      "foundation_scope": "Live caller tests verify the consolidated master and control gates. The legacy Notifications opt-in remains pending."
     },
     {
       "id": "src/kernel/interaction/clientUi.contract.test.ts",
@@ -60275,7 +60334,40 @@
       "status": "pending",
       "owner": "cate-engine shared settings and cate-client projection",
       "suite": "integration",
-      "scenarios": [],
+      "scenarios": [
+        {
+          "source": {
+            "line": 46,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "the_same_settings_mirror_follows_peer_changes_after_a_real_attachment_reconnect"
+        },
+        {
+          "source": {
+            "line": 59,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "a_peer_setting_patch_is_pushed_and_both_clients_reject_invalid_updates"
+        },
+        {
+          "source": {
+            "line": 78,
+            "column": 3
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "competing_writes_to_the_same_runtime_setting_converge_at_one_revision"
+        },
+        {
+          "source": {
+            "line": 89,
+            "column": 5
+          },
+          "path": "crates/cate-engine/tests/phase2_shared_settings.rs",
+          "test": "the_same_caller_in_a_terminal_created_by_either_client_follows_the_other_clients_cli_settings"
+        }
+      ],
       "targets": [
         "macOS"
       ],
@@ -60321,7 +60413,7 @@
         }
       ],
       "foundation_tests": [],
-      "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
+      "reason": "The settings scenarios passed on a shared local runtime. Additional transport acceptance remains pending."
     },
     {
       "id": "src/test/shared/slow.test.ts",
