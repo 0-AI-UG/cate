@@ -155,6 +155,10 @@ fn collect_test_declarations(
                                 "closing_a_native_editor_handles_clean_cancel_and_discard"
                             )
                             | (
+                                "crates/cate-desktop/tests/phase4_browser_workspace_upload.rs",
+                                "mounted_browser_upload_sends_the_exact_workspace_file"
+                            )
+                            | (
                                 "crates/cate-browser/tests/phase2_browser_ax_controls.rs",
                                 "native_pointer_activates_a_boxless_checkbox_through_its_wrapping_label"
                                     | "native_pointer_activates_a_transparent_checkbox_through_its_associated_label"

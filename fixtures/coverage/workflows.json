@@ -1374,8 +1374,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/phase4_browser_workspace_upload.rs",
-          "test": "mounted_browser_upload_sends_the_exact_workspace_file",
-          "gap": "browser-native-workspace-upload-exact-bytes"
+          "test": "mounted_browser_upload_sends_the_exact_workspace_file"
         }
       ],
       "targets": [],
@@ -6524,8 +6523,8 @@
             "line": 18,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
-          "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
+          "path": "crates/cate-desktop/src/native_ui/leaving.rs",
+          "test": "closing_the_shown_workspace_shows_its_nearest_neighbour_left"
         },
         {
           "source": {
@@ -42164,8 +42163,8 @@
             "line": 166,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/native_ui/sidebar_menu.rs",
-          "test": "closing_the_shown_workspace_shows_its_nearest_neighbour"
+          "path": "crates/cate-desktop/src/native_ui/leaving.rs",
+          "test": "closing_the_shown_workspace_shows_its_nearest_neighbour_left"
         },
         {
           "source": {
@@ -67762,8 +67761,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/repository_session/tests/phase2_repository_client_flows.rs",
-          "test": "reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review",
-          "gap": "repository-pr-reopen-queues-another-checkout"
+          "test": "reopening_an_inspected_pull_request_reuses_its_ready_checkout_for_review"
         }
       ],
       "targets": [
