@@ -1289,6 +1289,7 @@ mod tests {
             ]
             .map(|(name, value)| (name.into(), value.into()))
             .into(),
+            storage: root.parent().unwrap().into(),
         });
         let cancelled = AtomicBool::new(false);
         let index = fs::read(root.join(".git/index")).unwrap();

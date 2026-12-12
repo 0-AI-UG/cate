@@ -1,4 +1,6 @@
-use super::{RepositoryRead, comparison, error, status, unverifiable, user_git::HostedGit};
+use super::{
+    RepositoryRead, comparison, error, index_edits, status, unverifiable, user_git::HostedGit,
+};
 use cate_foundation::ConfinedDirectory;
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -113,15 +115,38 @@ pub(super) fn read_status(
     {
         return Err(changed());
     }
+    // Counts compare what Git would store. A file its filters refuse keeps
+    // its row and goes without counts.
+    let files: Vec<_> = captured
+        .iter()
+        .filter(|(.., working)| matches!(working.side, comparison::WorkingSide::Bytes(_)))
+        .map(|(_, selection, ..)| selection.working_path.as_path())
+        .collect();
+    let stored = match index_edits::stored(read, &files, MAX_DIFF_SIDE_BYTES, cancelled) {
+        Ok(stored) => stored,
+        Err(cause) if cause.code == RpcErrorCode::Conflict => {
+            captured.clear();
+            None
+        }
+        Err(cause) => return Err(cause),
+    };
+    let mut stored = stored.map(Vec::into_iter);
     let mut hidden = BTreeSet::new();
     for (position, selection, head, working) in captured {
+        let stored = match &working.side {
+            comparison::WorkingSide::Bytes(_) => stored.as_mut().and_then(Iterator::next),
+            _ => None,
+        };
         check_cancellation(cancelled)?;
         if selection.verify_working_source(directory).is_ok()
             && comparison::capture_working_observation(directory, &selection.working_path)
                 .is_ok_and(|current| current == working)
         {
             let row = &mut rows[position];
-            let working = working.side.into_diff_side();
+            let working = match stored {
+                Some(bytes) => comparison::classify(bytes),
+                None => working.side.into_diff_side(),
+            };
             row.net = if ignore_whitespace {
                 whitespace_counts(&head, &working)
             } else {
@@ -239,6 +264,14 @@ impl Selection {
         let head = self.capture_head(read, &snapshot)?;
         let index = comparison::captured_index_side(&read.repo, &snapshot.index, &self.index_path)?;
 
+        let stored = match &working.side {
+            comparison::WorkingSide::Bytes(_) => {
+                index_edits::stored(read, &[&self.working_path], MAX_DIFF_SIDE_BYTES, cancelled)?
+                    .and_then(|mut files| files.pop())
+            }
+            _ => None,
+        };
+
         // HEAD and index describe both area patches. Check mutable inputs again
         // before exposing them, including the source of a working rename.
         self.verify_working_source(directory)?;
@@ -248,7 +281,10 @@ impl Selection {
         verify_snapshot(read, &snapshot, &before_index)?;
         check_cancellation(cancelled)?;
 
-        let working = working.side.into_diff_side();
+        let working = match stored {
+            Some(bytes) => comparison::classify(bytes),
+            None => working.side.into_diff_side(),
+        };
         let net = net_counts(&head, &working);
         Ok(CombinedFileDiff {
             staged: self

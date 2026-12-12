@@ -47,7 +47,6 @@ pub(super) enum WorkingCapture {
 /// Converts a working file the way the user's Git stores it.
 pub(super) struct Conversion<'a> {
     pub(super) git: &'a UserGit,
-    pub(super) storage: &'a Path,
     pub(super) index: Option<&'a [u8]>,
     pub(super) cancelled: &'a AtomicBool,
 }
@@ -299,12 +298,13 @@ fn convert(
     let (bytes, mode) = super::shadow::converted(
         conversion.git,
         read,
-        conversion.storage,
         conversion.index,
-        path,
+        &[path],
         MAX_WORKING_BYTES,
         conversion.cancelled,
-    )?;
+    )?
+    .pop()
+    .ok_or_else(unverifiable)?;
     // Git read the file itself. It has to be the one captured here.
     let stamp = |metadata: &Metadata| {
         (

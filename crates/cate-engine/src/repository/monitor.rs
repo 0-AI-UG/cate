@@ -181,7 +181,7 @@ impl RepositoryMonitor {
         interruption: &status::Interruption,
         checkout: Option<&WorktreeRepositorySelection>,
     ) -> Result<Checked, RpcError> {
-        let git = super::user_git(self.sessions.as_ref()).await?;
+        let git = super::user_git(trust, self.sessions.as_ref()).await?;
         // Waiters share native work instead of taking one workspace-worker permit each.
         let mut cache = self.cache.lock().await;
         let native_paths = cache

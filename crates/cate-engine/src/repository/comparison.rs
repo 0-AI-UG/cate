@@ -1,5 +1,6 @@
 use super::{
-    RepositoryRead, error, history::MAX_COMMIT_BYTES, unverifiable, valid_repository_path,
+    RepositoryRead, error, history::MAX_COMMIT_BYTES, index_edits, unverifiable,
+    user_git::HostedGit, valid_repository_path,
 };
 use cate_foundation::ConfinedDirectory;
 use cate_protocol::{
@@ -21,12 +22,22 @@ use std::{
     io,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
+#[cfg(test)]
 pub(super) fn read(root: &Path, request: DiffRequest) -> Result<FileDiff, RpcError> {
+    read_with(root, None, request)
+}
+
+pub(super) fn read_with(
+    root: &Path,
+    git: HostedGit,
+    request: DiffRequest,
+) -> Result<FileDiff, RpcError> {
     let path = file_path(request.path)?;
     let previous_path = request.previous_path.map(file_path).transpose()?;
-    let repo = RepositoryRead::open(root)?
+    let repo = RepositoryRead::open_with(root, git)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
     read_sides(
         &repo,
@@ -146,8 +157,9 @@ fn capture_sides(
         Comparison::Working => (
             index(old_path)?,
             match directory {
-                Some(directory) => capture_working(directory, path, max_bytes)?,
-                None => capture_working(
+                Some(directory) => capture_stored(repo, directory, path, max_bytes)?,
+                None => capture_stored(
+                    repo,
                     &ConfinedDirectory::open(repo.root).map_err(|_| unverifiable())?,
                     path,
                     max_bytes,
@@ -228,7 +240,7 @@ pub(super) fn patch_sides(
         })
     };
     let working = |path: &Path| {
-        let observed = capture_working(directory, path, MAX_PATCH_SIDE_BYTES)?;
+        let observed = capture_stored(repo, directory, path, MAX_PATCH_SIDE_BYTES)?;
         Ok(PatchSide {
             executable: observed
                 .file_identity
@@ -482,6 +494,30 @@ pub(super) fn capture_working_observation(
     path: &Path,
 ) -> Result<WorkingObservation, RpcError> {
     capture_working(directory, path, MAX_DIFF_SIDE_BYTES)
+}
+
+/// The working file as the user's Git would store it.
+fn capture_stored(
+    repo: &RepositoryRead<'_>,
+    directory: &ConfinedDirectory,
+    path: &Path,
+    max_bytes: usize,
+) -> Result<WorkingObservation, RpcError> {
+    let mut observed = capture_working(directory, path, max_bytes)?;
+    if let WorkingSide::Bytes(_) = observed.side
+        && let Some(mut stored) =
+            index_edits::stored(repo, &[path], max_bytes, &AtomicBool::new(false))?
+    {
+        // Git read the file itself. It has to be the one captured here.
+        if capture_working(directory, path, max_bytes)? != observed {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "The file changed while it was compared. Try again.",
+            ));
+        }
+        observed.side = WorkingSide::Bytes(stored.pop().ok_or_else(unverifiable)?);
+    }
+    Ok(observed)
 }
 
 fn capture_working(

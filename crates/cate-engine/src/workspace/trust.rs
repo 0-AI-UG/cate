@@ -532,6 +532,11 @@ impl TrustHandle {
             .await
     }
 
+    /// The runtime's private folder.
+    pub(crate) fn storage(&self) -> &std::path::Path {
+        self.inner._endpoint.paths().directory()
+    }
+
     pub(crate) async fn read_repository<T: Send + 'static>(
         &self,
         read: impl FnOnce(&std::path::Path) -> Result<T, cate_protocol::RpcError> + Send + 'static,

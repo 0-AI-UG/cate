@@ -47,7 +47,7 @@ pub(super) fn prepare(
 ) -> Result<IndexEditPlan, RpcError> {
     let (observation, diff) = {
         let checkout = Checkout::open(root, storage, request.checkout.as_ref())?;
-        let prepared = observe(&checkout, storage, authority, git, &request, cancelled)?;
+        let prepared = observe(&checkout, authority, git, &request, cancelled)?;
         (prepared.observation, prepared.diff)
     };
     Ok(IndexEditPlan {
@@ -66,7 +66,7 @@ pub(super) fn apply(
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
     let checkout = Checkout::open(root, storage, plan.request.checkout.as_ref())?;
-    let initial = observe(&checkout, storage, authority, git, &plan.request, cancelled)?;
+    let initial = observe(&checkout, authority, git, &plan.request, cancelled)?;
     if initial.observation != plan.observation || initial.diff != plan.diff {
         return Err(stale());
     }
@@ -90,7 +90,7 @@ pub(super) fn apply(
     initial
         .directory
         .publish(initial.bytes.as_deref(), &replacement, || {
-            let fresh = observe(&checkout, storage, authority, git, &plan.request, cancelled)
+            let fresh = observe(&checkout, authority, git, &plan.request, cancelled)
                 .map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?;
             if fresh.observation != plan.observation || fresh.edits != initial.edits {
                 return Err(io::ErrorKind::WouldBlock.into());
@@ -111,6 +111,28 @@ pub(super) fn apply(
             Ok(())
         })
         .map_err(index_error)
+}
+
+/// What the user's Git would store for working files, for comparisons that
+/// show it. None without a login shell: they then show the file itself.
+pub(super) fn stored(
+    read: &RepositoryRead<'_>,
+    paths: &[&Path],
+    limit: usize,
+    cancelled: &AtomicBool,
+) -> Result<Option<Vec<Vec<u8>>>, RpcError> {
+    let Some(git) = read.git.as_deref().filter(|_| !paths.is_empty()) else {
+        return Ok(None);
+    };
+    let index = index::IndexDirectory::open(&read.layout.admin, read.layout.admin_identity)
+        .and_then(|directory| directory.read())
+        .map_err(index_error)?;
+    let paths: Vec<_> = paths
+        .iter()
+        .map(|path| path.as_os_str().as_bytes())
+        .collect();
+    let files = shadow::converted(git, read, index.as_deref(), &paths, limit, cancelled)?;
+    Ok(Some(files.into_iter().map(|(bytes, _)| bytes).collect()))
 }
 
 enum Checkout<'a> {
@@ -159,7 +181,6 @@ struct Observation<'a> {
 
 fn observe<'a>(
     checkout: &'a Checkout<'_>,
-    storage: &Path,
     authority: &TrustCursor,
     git: &HostedGit,
     request: &'a IndexEditRequest,
@@ -256,7 +277,6 @@ fn observe<'a>(
         IndexEdit::Stage => {
             let conversion = git.as_deref().map(|git| working::Conversion {
                 git,
-                storage,
                 index: bytes.as_deref(),
                 cancelled,
             });

@@ -212,7 +212,7 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::Status(())) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -225,7 +225,7 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::PrepareIndexEdit(request)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -240,7 +240,7 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::ApplyIndexEdit(plan)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -324,7 +324,7 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::WorktreeStatus(selection)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -352,20 +352,33 @@ pub(crate) async fn call(
         Ok(rpc::Call::WorktreeWatch(request)) => {
             bounded_reply::<rpc::WorktreeWatch>(monitor.watch_worktree(trust, request).await)
         }
-        Ok(rpc::Call::Diff(request)) => bounded_reply::<rpc::Diff>(
-            trust
-                .read_repository(move |root| comparison::read(root, request))
-                .await,
-        ),
-        Ok(rpc::Call::WorktreeDiff(request)) => bounded_reply::<rpc::WorktreeDiff>(
-            trust
-                .read_worktree_repository(request.checkout, move |repo, directory| {
-                    comparison::read_opened(repo, directory, request.diff)
-                })
-                .await,
-        ),
+        Ok(rpc::Call::Diff(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            bounded_reply::<rpc::Diff>(
+                trust
+                    .read_repository(move |root| comparison::read_with(root, git, request))
+                    .await,
+            )
+        }
+        Ok(rpc::Call::WorktreeDiff(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            bounded_reply::<rpc::WorktreeDiff>(
+                trust
+                    .read_worktree_repository(request.checkout, move |repo, directory| {
+                        repo.git = git;
+                        comparison::read_opened(repo, directory, request.diff)
+                    })
+                    .await,
+            )
+        }
         Ok(rpc::Call::ApplyCommand(request)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -413,7 +426,7 @@ pub(crate) async fn call(
             })
         }
         Ok(rpc::Call::CombinedDiff(request)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -444,7 +457,7 @@ pub(crate) async fn call(
             bounded_reply::<rpc::CombinedDiff>(result)
         }
         Ok(rpc::Call::CombinedStatus(request)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -477,7 +490,7 @@ pub(crate) async fn call(
             bounded_reply::<rpc::CombinedStatus>(result)
         }
         Ok(rpc::Call::ChangedFiles(comparison)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -492,7 +505,7 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::FilteredChangedFiles(comparison)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -507,7 +520,7 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::WorktreeChangedFiles(request)) => {
-            let git = match user_git(sessions).await {
+            let git = match user_git(trust, sessions).await {
                 Ok(git) => git,
                 Err(error) => return Reply::Error(error),
             };
@@ -710,6 +723,7 @@ pub(crate) async fn call(
 
 /// The user's Git, or none on a host whose runtime has no login shell.
 async fn user_git(
+    trust: &crate::TrustHandle,
     sessions: Option<&crate::TerminalSessions>,
 ) -> Result<user_git::HostedGit, RpcError> {
     let Some(sessions) = sessions else {
@@ -725,6 +739,7 @@ async fn user_git(
         Ok(Some((Some(executable), environment))) => Ok(Some(Arc::new(user_git::UserGit {
             executable,
             environment,
+            storage: trust.storage().to_owned(),
         }))),
         Err(crate::TerminalSessionError::Native(crate::TrustedProcessError::Untrusted)) => {
             Err(error(

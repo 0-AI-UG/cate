@@ -549,10 +549,9 @@ in Git history and the sibling checkout.
 
 - Installed Kiro acceptance for Review fragments.
 - Git operations do not follow the user's own Git setup yet, as architecture
-  section 9.5 requires. Only Status and Stage do. Discard, branch switches and
-  Stash ignore the user's global and system configuration, run no hooks, and
-  refuse includes and filters. File diffs compare unconverted working files,
-  so other line endings mark every line. Stage still refuses files over 16 MiB.
+  section 9.5 requires. Status, file diffs and Stage do. Discard, branch
+  switches and Stash ignore the user's global and system configuration, run no
+  hooks, and refuse includes and filters. Stage still refuses files over 16 MiB.
 - Pull Requests leftovers: GitHub settings, the Repository remote picker and
   link, and opening a Review panel and the chosen agents after a checkout,
   where the overlay shows the checkout's Changes instead.

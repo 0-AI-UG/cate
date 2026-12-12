@@ -5,7 +5,11 @@ use cate_engine::{ShellCandidate, TerminalShellProfile};
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
     file_rpc::FilePath,
-    repository_rpc::{ApplyIndexEdit, IndexEdit, IndexEditRequest, PrepareIndexEdit, Status},
+    repository_rpc::{
+        ApplyIndexEdit, CombinedDiff, CombinedDiffRequest, CombinedStatus, CombinedStatusRequest,
+        Comparison, Diff, DiffLineCounts, DiffRequest, DiffSide, IndexEdit, IndexEditRequest,
+        PrepareIndexEdit, Status,
+    },
 };
 use cate_test_support::TestRun;
 use std::{
@@ -263,5 +267,96 @@ fn status_leaves_out_files_the_user_ignores_everywhere() {
         workspace.stop().await;
         let paths: Vec<_> = changes.into_iter().map(|change| change.path).collect();
         assert_eq!(paths, [FilePath::Utf8("new.txt".into())]);
+    });
+}
+
+#[test]
+fn a_diff_compares_what_the_users_git_would_store() {
+    run(async {
+        let mut workspace = Workspace::start("[core]\n\tautocrlf = input\n", true).await;
+        fs::write(workspace.root.join(NOTES), "first\r\nsecond\r\n").unwrap();
+        let diff = call::<Diff>(
+            &mut workspace.peer,
+            &DiffRequest {
+                comparison: Comparison::Working,
+                path: FilePath::Utf8(NOTES.into()),
+                previous_path: None,
+            },
+        )
+        .await;
+        let change = call::<Status>(&mut workspace.peer, &())
+            .await
+            .changes
+            .remove(0);
+        let combined = call::<CombinedDiff>(
+            &mut workspace.peer,
+            &CombinedDiffRequest {
+                checkout: None,
+                staged: None,
+                working: Some(change),
+            },
+        )
+        .await;
+        let counts = call::<CombinedStatus>(
+            &mut workspace.peer,
+            &CombinedStatusRequest {
+                checkout: None,
+                ignore_whitespace: false,
+            },
+        )
+        .await
+        .rows
+        .remove(0)
+        .net;
+        workspace.stop().await;
+        assert_eq!(
+            counts,
+            Some(DiffLineCounts {
+                additions: 1,
+                deletions: 0
+            })
+        );
+        let stored = DiffSide::Text {
+            text: "first\nsecond\n".into(),
+        };
+        assert_eq!(diff.new, stored);
+        assert_eq!(combined.working.unwrap().new, stored);
+    });
+}
+
+#[test]
+fn a_failing_filter_names_itself_and_never_hides_a_new_file() {
+    run(async {
+        let mut workspace = Workspace::start("[include]\n\tpath = filters\n", true).await;
+        fs::write(
+            workspace.home.join("filters"),
+            "[filter \"mark\"]\n\tclean = false\n\trequired = true\n",
+        )
+        .unwrap();
+        let attributes = workspace.root.join(".git/info/attributes");
+        fs::write(&attributes, "new.txt filter=mark\n").unwrap();
+        let request = CombinedStatusRequest {
+            checkout: None,
+            ignore_whitespace: false,
+        };
+        // Git has no reason to convert a file it does not know yet.
+        fs::write(workspace.root.join("new.txt"), "new\n").unwrap();
+        let rows = call::<CombinedStatus>(&mut workspace.peer, &request)
+            .await
+            .rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].net, None);
+
+        // Its comparison of a known file fails, so Cate's does as well.
+        fs::write(&attributes, "*.txt filter=mark\n").unwrap();
+        fs::write(workspace.root.join(NOTES), "second line\n").unwrap();
+        let Reply::Error(refused) = workspace.peer.call::<CombinedStatus>(&request).await else {
+            panic!("compared a file its filter refuses");
+        };
+        assert!(
+            refused.message.contains("clean filter 'mark' failed"),
+            "{refused:?}"
+        );
+        workspace.stop().await;
     });
 }

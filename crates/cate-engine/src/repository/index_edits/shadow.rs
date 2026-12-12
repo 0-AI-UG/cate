@@ -11,10 +11,9 @@ use cate_foundation::{fill_random, prepare_private_directory};
 use cate_protocol::{RpcError, RpcErrorCode, file_rpc::MAX_FILE_PATH_UNITS};
 use gix::{ObjectId, hash::Kind, index::entry::Mode};
 use std::{
-    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{self, Seek, Write},
-    os::unix::{ffi::OsStrExt, fs::DirBuilderExt, fs::OpenOptionsExt, process::CommandExt},
+    os::unix::{fs::DirBuilderExt, fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -88,25 +87,31 @@ pub(super) fn replace(
         .ok_or_else(storage_error)
 }
 
-/// What `git add` would store for `path`: its blob and mode. The user's Git
-/// stages into a private copy of the index and a private object folder, so
-/// their conversions and filters run while the repository stays unchanged.
+/// What `git add` would store for each of `paths`: its blob and mode. The
+/// user's Git stages into a private copy of the index and a private object
+/// folder, so their conversions and filters run while the repository stays
+/// unchanged. `limit` bounds each file.
 pub(super) fn converted(
     git: &UserGit,
     read: &RepositoryRead<'_>,
-    storage: &Path,
     index: Option<&[u8]>,
-    path: &[u8],
+    paths: &[&[u8]],
     limit: usize,
     cancelled: &AtomicBool,
-) -> Result<(Vec<u8>, Mode), RpcError> {
-    const REFUSAL: &str = "Git could not stage this file. Check its filters and attributes.";
+) -> Result<Vec<(Vec<u8>, Mode)>, RpcError> {
+    const REFUSAL: &str = "Git could not convert this file. Check its filters and attributes.";
+    let refused = || error(RpcErrorCode::Conflict, REFUSAL);
     let hash = read.repo.object_hash();
     let deadline = Instant::now() + PREPARE_TIMEOUT;
-    let shadow = Shadow::new(storage, hash)?;
+    let shadow = Shadow::new(&git.storage, hash)?;
     if let Some(bytes) = index {
         shadow.write("index", bytes).map_err(|_| storage_error())?;
     }
+    let input = |name: &str, bytes: &[u8]| {
+        let mut file = shadow.write(name, bytes)?;
+        file.rewind()?;
+        Ok(file)
+    };
     let command = || {
         let mut command = git.command(read);
         command
@@ -122,19 +127,46 @@ pub(super) fn converted(
     };
     let mut add = command();
     add.env("GIT_LITERAL_PATHSPECS", "1")
-        .args(["add", "--"])
-        .arg(OsStr::from_bytes(path));
+        .args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"])
+        .stdin(input("paths", &paths.join(&0)).map_err(|_: io::Error| storage_error())?);
     UserGit::output(add, 0, deadline, cancelled, REFUSAL)?;
     let staged = IndexDirectory::open(&shadow.path, shadow.identity)
         .and_then(|directory| directory.read())
         .map_err(|_| storage_error())?;
     let state = super::decode(staged.as_deref(), hash)?;
-    let (id, mode) =
-        super::selected(&state, path).ok_or_else(|| error(RpcErrorCode::Conflict, REFUSAL))?;
-    let mut blob = command();
-    blob.args(["cat-file", "blob", &id.to_string()]);
-    let bytes = UserGit::output(blob, limit, deadline, cancelled, REFUSAL)?;
-    Ok((bytes, mode))
+    let entries = paths
+        .iter()
+        .map(|path| super::selected(&state, path).ok_or_else(refused))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: String = entries.iter().map(|(id, _)| format!("{id}\n")).collect();
+    let mut blobs = command();
+    blobs
+        .args(["cat-file", "--batch"])
+        .stdin(input("ids", ids.as_bytes()).map_err(|_: io::Error| storage_error())?);
+    // Each blob follows a line of its ID, kind and size.
+    let bound = (limit + 256).saturating_mul(paths.len());
+    let output = UserGit::output(blobs, bound, deadline, cancelled, REFUSAL)?;
+    let mut rest = output.as_slice();
+    entries
+        .into_iter()
+        .map(|(id, mode)| {
+            let end = rest
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .ok_or_else(refused)?;
+            let size: usize = std::str::from_utf8(&rest[..end])
+                .ok()
+                .and_then(|line| line.strip_prefix(&format!("{id} blob ")))
+                .and_then(|size| size.parse().ok())
+                .ok_or_else(refused)?;
+            let blob = rest
+                .get(end + 1..)
+                .and_then(|rest| rest.get(..size))
+                .ok_or_else(refused)?;
+            rest = rest.get(end + 1 + size + 1..).ok_or_else(refused)?;
+            Ok((blob.to_vec(), mode))
+        })
+        .collect()
 }
 
 struct Shadow {

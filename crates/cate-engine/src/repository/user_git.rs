@@ -17,12 +17,33 @@ use std::{
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// Enough for Git's own message, also after some output of a filter.
+const MAX_REASON_BYTES: u64 = 16 * 1024;
+const MAX_REASON_CHARS: usize = 300;
+
+/// The line in which Git says why it stopped.
+fn reason(stderr: &[u8]) -> Option<String> {
+    let stderr = String::from_utf8_lossy(stderr);
+    // The fatal line names the file. Errors before it can be less precise.
+    let line = ["fatal: ", "error: "]
+        .iter()
+        .find_map(|kind| stderr.lines().find_map(|line| line.strip_prefix(kind)))?;
+    Some(
+        line.chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_REASON_CHARS)
+            .collect(),
+    )
+}
+
 /// None on a host whose runtime has no login shell.
 pub(crate) type HostedGit = Option<Arc<UserGit>>;
 
 pub(crate) struct UserGit {
     pub executable: PathBuf,
     pub environment: BTreeMap<String, String>,
+    /// The runtime's private folder, for files Git writes on the way.
+    pub storage: PathBuf,
 }
 
 impl UserGit {
@@ -53,7 +74,8 @@ impl UserGit {
         command
     }
 
-    /// What `command` printed, at most `limit` bytes; `refusal` when it failed.
+    /// What `command` printed, at most `limit` bytes. When it failed, `refusal`
+    /// with the reason Git gave.
     pub(super) fn output(
         mut command: Command,
         limit: usize,
@@ -64,11 +86,24 @@ impl UserGit {
         check_ready(deadline, cancelled)?;
         let mut child = command
             .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| error(RpcErrorCode::Gone, "Git executable is unavailable"))?;
         let group = rustix::process::Pid::from_child(&child);
         let stdout = child.stdout.take().expect("piped Git output");
-        // Ends with the process group, which holds the other end of the pipe.
+        let stderr = child.stderr.take().expect("piped Git errors");
+        // Both end with the process group, which holds the pipes' other ends.
+        let reasons = thread::spawn(move || {
+            let mut kept = Vec::new();
+            let mut stderr = stderr;
+            let _ = stderr
+                .by_ref()
+                .take(MAX_REASON_BYTES)
+                .read_to_end(&mut kept);
+            // Git must not stall on a chatty filter or hook.
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            kept
+        });
         let printed = thread::spawn(move || {
             let mut bytes = Vec::new();
             stdout
@@ -78,7 +113,9 @@ impl UserGit {
         });
         let finished = loop {
             match child.try_wait() {
-                Ok(Some(status)) if printed.is_finished() => break Ok(status),
+                Ok(Some(status)) if printed.is_finished() && reasons.is_finished() => {
+                    break Ok(status);
+                }
                 Ok(_) => {}
                 Err(_) => break Err(error(RpcErrorCode::Gone, "Git operation was interrupted")),
             }
@@ -105,7 +142,14 @@ impl UserGit {
             ));
         }
         if !status.success() {
-            return Err(error(RpcErrorCode::Conflict, refusal));
+            let reasons = reasons.join().unwrap_or_default();
+            return Err(error(
+                RpcErrorCode::Conflict,
+                &match reason(&reasons) {
+                    Some(reason) => format!("{refusal} Git: {reason}"),
+                    None => refusal.to_owned(),
+                },
+            ));
         }
         Ok(bytes)
     }
