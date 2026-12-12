@@ -117,14 +117,6 @@ pub static CATALOG: &[SettingDef] = &[
         v, 8.0, 32.0, true
     )),
     def!("editorFontFamily", Device, ""),
-    def!("filesTreeOnOpen", Device, "off", |v| one_of(
-        v,
-        &["off", "left", "right"]
-    )),
-    def!("filesTreeOpenFileIn", Device, "panel", |v| one_of(
-        v,
-        &["panel", "beside"]
-    )),
     // Browser (device).
     def!("browserProxyUrl", Device, ""),
     def!("linkOpenTarget", Device, "ask", |v| one_of(
@@ -149,11 +141,6 @@ pub static CATALOG: &[SettingDef] = &[
     )),
     def!("snapToGrid", Device, false),
     def!("placementPicker", Device, true),
-    // Sidebar (device).
-    def!("sidebarTintOpacity", Device, 1.0, |v| number_in(
-        v, 0.3, 1.0, false
-    )),
-    def!("showSkillsInWorkspaceOverview", Device, true),
     // Saved SSH machines (device).
     def!("sshMachines", Device, [], |v| every_item(v, ssh_machine)),
     // Notifications (device).

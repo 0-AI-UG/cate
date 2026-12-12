@@ -55,7 +55,6 @@ pub(super) enum SettingsPage {
     Browser,
     Shortcuts,
     Canvas,
-    Sidebar,
 }
 
 /// Opens a settings page from anywhere in the workspace window (legacy
@@ -74,7 +73,7 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 13] = [
+    pub(super) const ALL: [Self; 12] = [
         Self::Providers,
         Self::Skills,
         Self::Cli,
@@ -87,7 +86,6 @@ impl SettingsPage {
         Self::Browser,
         Self::Shortcuts,
         Self::Canvas,
-        Self::Sidebar,
     ];
 
     pub(super) fn title(self) -> &'static str {
@@ -104,7 +102,6 @@ impl SettingsPage {
             Self::Browser => "Browser",
             Self::Shortcuts => "Shortcuts",
             Self::Canvas => "Canvas",
-            Self::Sidebar => "Sidebar",
         }
     }
 
@@ -144,7 +141,6 @@ impl SettingsPage {
             ],
             Self::Shortcuts => &["shortcuts", "keyboard", "keys", "bindings", "hotkeys"],
             Self::Canvas => &["canvas", "snap", "grid"],
-            Self::Sidebar => &["sidebar", "skills", "overview", "opacity", "tint"],
         }
     }
 
@@ -167,8 +163,6 @@ impl SettingsPage {
             // Unique beside the canvas's Editor and Browser tabs.
             Self::Editor => "Editor Settings",
             Self::Browser => "Browser Settings",
-            // Unique beside the Hide Sidebar control.
-            Self::Sidebar => "Sidebar Settings",
             page => page.title(),
         }
     }
@@ -188,7 +182,6 @@ impl SettingsPage {
             Self::Browser => "Hide Browser Settings",
             Self::Shortcuts => "Hide Shortcuts",
             Self::Canvas => "Hide Canvas Settings",
-            Self::Sidebar => "Hide Sidebar Settings",
         }
     }
 
@@ -199,7 +192,7 @@ impl SettingsPage {
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
             Self::Availability => Glyph::Server,
             Self::General | Self::Appearance | Self::Notifications => Glyph::Settings2,
-            Self::Canvas | Self::Sidebar => Glyph::LayoutDashboard,
+            Self::Canvas => Glyph::LayoutDashboard,
         }
     }
 
@@ -238,7 +231,7 @@ impl SettingsPage {
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
             Self::Availability => "Runtime",
             Self::General | Self::Appearance | Self::Notifications => "General",
-            Self::Canvas | Self::Sidebar => "Layout",
+            Self::Canvas => "Layout",
         }
     }
 }
@@ -629,7 +622,6 @@ impl WorkspacesView {
             SettingsPage::Browser => self.browser_page(cx),
             SettingsPage::Shortcuts => self.shortcuts_page(cx),
             SettingsPage::Canvas => self.canvas_page(cx),
-            SettingsPage::Sidebar => Self::sidebar_page(&mut self.sidebar_settings_inputs, cx),
             SettingsPage::Providers
             | SettingsPage::Skills
             | SettingsPage::Cli
@@ -1502,7 +1494,6 @@ mod tests {
                 ("Browser Settings", "Hide Browser Settings"),
                 ("Shortcuts", "Hide Shortcuts"),
                 ("Canvas", "Hide Canvas Settings"),
-                ("Sidebar Settings", "Hide Sidebar Settings"),
             ]
         );
         assert_eq!(SettingsPage::Availability.title(), "Availability");
@@ -1544,21 +1535,16 @@ mod tests {
             ]
         );
         assert!(navigation_rows(SettingsPage::Appearance, "nothing", Scope::Device).is_empty());
-        // Legacy Layout group: Canvas, then Sidebar.
         assert_eq!(
-            navigation_rows(SettingsPage::Sidebar, "", Scope::Device),
+            navigation_rows(SettingsPage::Canvas, "", Scope::Device),
             [
                 group(SettingsPage::General, false),
                 group(SettingsPage::Editor, false),
                 group(SettingsPage::Canvas, true),
                 Page(SettingsPage::Canvas),
-                Page(SettingsPage::Sidebar),
             ]
         );
-        assert_eq!(
-            SettingsPage::Sidebar.group_label(),
-            "Device Layout settings"
-        );
+        assert_eq!(SettingsPage::Canvas.group_label(), "Device Layout settings");
     }
 }
 

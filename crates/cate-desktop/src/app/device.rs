@@ -497,25 +497,6 @@ impl DesktopWorkspaces {
         .map_err(io::Error::other)?
     }
 
-    pub async fn sidebar_preferences(&self) -> io::Result<super::SidebarPreferences> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || super::sidebar_preferences::load(&directory))
-            .await
-            .map_err(io::Error::other)?
-    }
-
-    pub async fn save_sidebar_preferences(
-        &self,
-        preferences: super::SidebarPreferences,
-    ) -> io::Result<()> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || {
-            super::sidebar_preferences::save(&directory, &preferences)
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
-
     /// The shell local runtimes started from now on give their terminals.
     pub fn set_runtime_shell(&self, shell: Option<crate::RuntimeShell>) {
         self.host.set_runtime_shell(shell);

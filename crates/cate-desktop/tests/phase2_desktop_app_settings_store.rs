@@ -26,26 +26,6 @@ async fn open_device(root: &Path) -> (DesktopDevice, DataPaths) {
 }
 
 #[tokio::test]
-async fn saving_the_sidebar_skills_switch_updates_the_installed_device_store() {
-    let fixture = TestRun::new().unwrap();
-    let (mut device, paths) = open_device(fixture.root()).await;
-    let settings = device.workspaces();
-    let mut preferences = settings.sidebar_preferences().await.unwrap();
-    assert!(preferences.show_skills);
-    preferences.show_skills = false;
-    settings
-        .save_sidebar_preferences(preferences.clone())
-        .await
-        .unwrap();
-    assert_eq!(settings.sidebar_preferences().await.unwrap(), preferences);
-    let persisted: serde_json::Value =
-        serde_json::from_slice(&fs::read(paths.device.join("sidebar-settings.json")).unwrap())
-            .unwrap();
-    assert_eq!(persisted["showSkillsInWorkspaceOverview"], false);
-    assert!(device.finish_exit().await.unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn an_existing_desktop_device_reads_canvas_settings_changed_from_outside() {
     let fixture = TestRun::new().unwrap();
     let (mut device, paths) = open_device(fixture.root()).await;

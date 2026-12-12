@@ -52,7 +52,6 @@ mod shortcuts;
 mod sidebar;
 mod sidebar_menu;
 mod sidebar_selection;
-mod sidebar_settings;
 mod skill_catalog;
 mod skill_sources;
 mod ssh_prompt;
@@ -465,9 +464,7 @@ struct WorkspacesView {
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
     editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
-    sidebar_settings_inputs: Option<sidebar_settings::SidebarSettingsInputs>,
     /// Whether this window is translucent behind a tinted sidebar.
-    sidebar_translucent: bool,
     /// Settings › Shortcuts lists every shortcut (legacy "Show all").
     shortcuts_expanded: bool,
     /// The Shortcuts page action recording a chord, with its key intercept.
@@ -733,8 +730,6 @@ impl WorkspacesView {
             workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
             editor_settings_inputs: None,
-            sidebar_settings_inputs: None,
-            sidebar_translucent: false,
             shortcuts_expanded: false,
             recording_shortcut: None,
             sidebar_selection: Vec::new(),
@@ -870,9 +865,6 @@ impl WorkspacesView {
         }
         if let Some(editor) = snapshot.editor_preferences.clone() {
             editor_settings::install(editor, cx);
-        }
-        if let Some(sidebar) = snapshot.sidebar_preferences.clone() {
-            sidebar_settings::install(sidebar, cx);
         }
         self.sync_sidebar_width(snapshot.ui_state.as_ref());
         if let Screen::Workspace {
@@ -1310,12 +1302,6 @@ impl Render for WorkspacesView {
             Some(page) => self.device_settings_content(page, window, cx),
             None => None,
         };
-        let sidebar_translucent = sidebar_settings::sync_window_background(
-            matches!(self.snapshot.screen, Screen::Workspace { .. }) && !self.sidebar_hidden,
-            &mut self.sidebar_translucent,
-            window,
-            cx,
-        );
         let presence = match &self.snapshot.screen {
             Screen::Workspace { presence, .. } if self.snapshot.ssh_prompt.is_none() => {
                 presence.as_deref()
@@ -1438,8 +1424,7 @@ impl Render for WorkspacesView {
                     | shell::SettingsPage::Appearance
                     | shell::SettingsPage::Notifications
                     | shell::SettingsPage::Editor
-                    | shell::SettingsPage::Shortcuts
-                    | shell::SettingsPage::Sidebar => device_settings,
+                    | shell::SettingsPage::Shortcuts => device_settings,
                 },
             };
             agent_settings::watch(
@@ -1721,8 +1706,7 @@ impl Render for WorkspacesView {
                 .size_full()
                 .relative()
                 .flex()
-                // A translucent sidebar shows the window's blur, not this.
-                .when(!sidebar_translucent, |root| root.bg(theme.surface[0]))
+                .bg(theme.surface[0])
                 .text_color(theme.text_primary)
                 .text_size(px(design::metrics::TEXT_MD))
                 .capture_any_mouse_down(

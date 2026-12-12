@@ -187,9 +187,7 @@ async fn run(mode: &str) -> Value {
             assert_eq!(source.repo, "fixture-owner/one");
             None
         }
-        "management" | "tree" | "agent-disclosure" => {
-            Some(install_fixture(&mut client, &workspace).await)
-        }
+        "management" => Some(install_fixture(&mut client, &workspace).await),
         _ => None,
     };
 
@@ -331,42 +329,6 @@ async fn native_skill_sources_validate_additions_and_require_removal_confirmatio
         row["sourcesAfterConfirmation"],
         json!(["fixture-owner/two"])
     );
-}
-
-#[tokio::test]
-#[ignore = "gap: native-workspace-skills-overview-tree"]
-async fn native_workspace_overview_shows_installed_skills_when_its_preference_is_enabled() {
-    let row = run("tree").await;
-    assert_eq!(
-        row["typedInstalledProviders"],
-        json!(["claude-code", "codex"])
-    );
-    assert_eq!(row["persistedDisabled"], true);
-    assert_eq!(row["persistedEnabled"], true);
-    assert_eq!(row["sidebarRemounted"], true);
-    assert_eq!(row["skillRowsWhileDisabled"], json!([]));
-    assert_eq!(
-        row["skillRowsAfterEnablingAndRemounting"],
-        json!(["Skills", "Claude Code", "cate-cli", "Codex", "cate-cli"]),
-        "the enabled workspace overview must render the installed Skills tree: {row}"
-    );
-}
-
-#[tokio::test]
-#[ignore = "gap: native-sidebar-skill-agent-disclosure"]
-async fn native_workspace_skill_agent_starts_expanded_and_toggles_both_ways() {
-    let row = run("agent-disclosure").await;
-    let expanded = json!(["Skills", "Claude Code", "cate-cli", "Codex", "cate-cli"]);
-    assert_eq!(
-        row["typedInstalledProviders"],
-        json!(["claude-code", "codex"])
-    );
-    assert_eq!(row["initial"], expanded);
-    assert_eq!(
-        row["collapsed"],
-        json!(["Skills", "Claude Code", "Codex", "cate-cli"])
-    );
-    assert_eq!(row["reopened"], expanded);
 }
 
 #[tokio::test]

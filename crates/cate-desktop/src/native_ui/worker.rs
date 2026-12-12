@@ -221,8 +221,6 @@ pub(super) enum Request {
     SaveTerminalPreferences(cate_desktop::TerminalPreferences),
     /// Persist this device's editor settings (the view already shows them).
     SaveEditorPreferences(cate_desktop::EditorPreferences),
-    /// Persist this device's sidebar settings (the view already shows them).
-    SaveSidebarPreferences(cate_desktop::SidebarPreferences),
     /// Persist this device's shell state (sidebar width, What's New seen).
     SaveUiState(cate_desktop::DesktopUiState),
     /// Join a shared workspace with a pairing code or link (legacy
@@ -632,8 +630,6 @@ pub(super) struct Snapshot {
     pub terminal_preferences: Option<cate_desktop::TerminalPreferences>,
     /// This device's editor settings, once read.
     pub editor_preferences: Option<cate_desktop::EditorPreferences>,
-    /// This device's sidebar settings, once read.
-    pub sidebar_preferences: Option<cate_desktop::SidebarPreferences>,
     /// This device's shell state, once read.
     pub ui_state: Option<cate_desktop::DesktopUiState>,
     pub notification_feed: Option<notifications::Feed>,
@@ -662,7 +658,6 @@ impl Snapshot {
             shortcuts: None,
             terminal_preferences: None,
             editor_preferences: None,
-            sidebar_preferences: None,
             ui_state: None,
             notification_feed: None,
             historical_usage: Arc::default(),
@@ -1010,11 +1005,6 @@ async fn observe_device_settings(
             workspaces.editor_preferences().await.map(Some),
             |s| &mut s.editor_preferences,
         );
-        publish(
-            &updates,
-            workspaces.sidebar_preferences().await.map(Some),
-            |s| &mut s.sidebar_preferences,
-        );
     }
 }
 
@@ -1129,15 +1119,6 @@ impl Owner {
             Err(error) => {
                 preference_error
                     .get_or_insert_with(|| format!("Could not read editor settings. {error}"));
-            }
-        }
-        match workspaces.sidebar_preferences().await {
-            Ok(sidebar) => self
-                .updates
-                .send_modify(|snapshot| snapshot.sidebar_preferences = Some(sidebar)),
-            Err(error) => {
-                preference_error
-                    .get_or_insert_with(|| format!("Could not read sidebar settings. {error}"));
             }
         }
         match workspaces.terminal_preferences().await {
@@ -1299,15 +1280,6 @@ impl Owner {
                     }
                     Request::SaveEditorPreferences(editor) => {
                         if let Some(notice) = self.save_editor_preferences(workspaces, editor).await
-                        {
-                            self.updates
-                                .send_modify(|snapshot| snapshot.notice = Some(notice));
-                        }
-                        continue;
-                    }
-                    Request::SaveSidebarPreferences(sidebar) => {
-                        if let Some(notice) =
-                            self.save_sidebar_preferences(workspaces, sidebar).await
                         {
                             self.updates
                                 .send_modify(|snapshot| snapshot.notice = Some(notice));
@@ -2886,9 +2858,6 @@ impl Owner {
                 Some(Request::SaveEditorPreferences(editor)) => {
                     notice = self.save_editor_preferences(workspaces, editor).await;
                 }
-                Some(Request::SaveSidebarPreferences(sidebar)) => {
-                    notice = self.save_sidebar_preferences(workspaces, sidebar).await;
-                }
                 Some(Request::SaveUiState(state)) => {
                     notice = self.save_ui_state(workspaces, state).await;
                 }
@@ -4039,21 +4008,6 @@ impl Owner {
                 None
             }
             Err(error) => Some(format!("Could not save editor settings. {error}")),
-        }
-    }
-
-    async fn save_sidebar_preferences(
-        &self,
-        workspaces: &DesktopWorkspaces,
-        sidebar: cate_desktop::SidebarPreferences,
-    ) -> Option<String> {
-        match workspaces.save_sidebar_preferences(sidebar.clone()).await {
-            Ok(()) => {
-                self.updates
-                    .send_modify(|snapshot| snapshot.sidebar_preferences = Some(sidebar));
-                None
-            }
-            Err(error) => Some(format!("Could not save sidebar settings. {error}")),
         }
     }
 

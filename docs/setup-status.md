@@ -339,8 +339,7 @@ in Git history and the sibling checkout.
   updates, Restart to update, Update failed. Click to retry.). Restart to
   update opens the update dialog. The plus button and Command-O
   open the workspace picker over the workspace. Multi-select, reorder, rename, close,
-  resize (220 to 400) and right-click menus. Background opacity and
-  "Show skills" settings.
+  resize (220 to 400) and right-click menus.
 - Settings pages: General, Appearance, Notifications, Canvas, Editor,
   Terminal, Browser, Agents, Skills (skill sources), Availability,
   Shortcuts (20 custom shortcuts) and Sidebar. Skills (Option-Command-S) is its own overlay. Availability
@@ -532,8 +531,8 @@ in Git history and the sibling checkout.
   folder.
 - Electron's Files row menu also has Open, New File and New Folder.
 - A non-live expanded folder misses external changes.
-- Option-drag copy, drag between workspaces, folder copy in Copy N Items
-  and the Editor's tree-only Files options. Legacy Shift-arrow selection
+- Option-drag copy, drag between workspaces and folder copy in Copy N Items.
+  Legacy Shift-arrow selection
   and multi-path copy are intentionally left out.
 - Paired workspaces have no Copy Path and no folder text for terminal
   drops.
@@ -638,7 +637,8 @@ in Git history and the sibling checkout.
 - An unresponsive-window prompt and automatic local relaunch. Electron's
   Updates page (Receive beta builds, Disable GPU rasterization) has no Rust
   implementation, so Settings has no Updates page.
-- Sidebar skills are not listed, so "Show skills" changes nothing.
+- The sidebar is opaque on macOS. Electron draws it on the native `sidebar`
+  material, which GPUI does not offer.
 - In-workspace Retry only redials; a local runtime that exited without a
   stop record needs closing and reopening the workspace.
 - Availability: the page words its choices for a machine that sleeps (the

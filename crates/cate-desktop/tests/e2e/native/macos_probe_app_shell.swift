@@ -73,8 +73,6 @@ extension MacOSProbeInput {
         if !focusRoutingOnly && !welcomeSettingsOnly {
             try await verifyTutorial(pid: pid, report: report, data: data)
             step("Help > Show Tutorial replays the tour; Get started and Skip tour complete it")
-            try await verifySidebarSettings(pid: pid, report: report, data: data)
-            step("Settings › Sidebar saves both settings")
         }
 
         // File > New Window, first in File with Shift-Command-N (legacy).

@@ -93,8 +93,6 @@ struct WorkspaceSkillsOwnerProbe {
         switch mode {
         case "management": return try await management()
         case "sources": return try await sources(root: root)
-        case "tree": return try await workspaceTree(root: root)
-        case "agent-disclosure": return try await workspaceSkillAgentDisclosure()
         case "inline": return try await inlineCatalog()
         case "no-workspace": return try await catalogWithoutWorkspace()
         case "host-header": return try await catalogHostHeader()
@@ -356,67 +354,6 @@ struct WorkspaceSkillsOwnerProbe {
         }
         return ["listedSeed": true, "listedAddition": true, "invalidFeedback": true,
                 "invalidMessage": invalid, "cancelKeptSeed": true]
-    }
-
-    private func workspaceTree(root: URL) async throws -> [String: Any] {
-        let title = "Show skills in workspace overview"
-        let preferences = root.appendingPathComponent("d/device/sidebar-settings.json")
-        func writePreference(_ expected: Bool) async throws {
-            try await showSettingsPage("Sidebar", button: "Sidebar Settings")
-            let toggle = try await wait(.seconds(5), "the mounted sidebar Skills preference switch") {
-                self.control(title, role: kAXCheckBoxRole) ?? self.button(title)
-            }
-            try press(toggle)
-            let _: Bool = try await wait(.seconds(5), "the durable sidebar Skills preference \(expected)") {
-                guard let bytes = try? Data(contentsOf: preferences),
-                      let json = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                      json["showSkillsInWorkspaceOverview"] as? Bool == expected else { return nil }
-                return true
-            }
-            try await press("Hide Sidebar Settings")
-        }
-        try await writePreference(false)
-        let disabled = workspaceSkillRows()
-        try await writePreference(true)
-        try await press("Hide Sidebar")
-        let _: AXUIElement = try await wait(.seconds(4), "the overview leaving the window") {
-            guard self.button("Usage") == nil else { return nil }
-            return self.button("Show Sidebar")
-        }
-        try await press("Show Sidebar")
-        let _: AXUIElement = try await wait(.seconds(4), "the mounted workspace overview after restoration") {
-            self.button("Usage")
-        }
-        return ["persistedDisabled": true, "persistedEnabled": true, "sidebarRemounted": true,
-                "skillRowsWhileDisabled": disabled, "skillRowsAfterEnablingAndRemounting": workspaceSkillRows()]
-    }
-
-    private func workspaceSkillRows() -> [String] {
-        controls().compactMap { element in
-            guard attribute(element, kAXRoleAttribute) as? String == kAXButtonRole else { return nil }
-            return labels(element).first(where: ["Skills", "Claude Code", "Codex", "cate-cli"].contains)
-        }
-    }
-
-    private func workspaceSkillAgentDisclosure() async throws -> [String: Any] {
-        let expanded = ["Skills", "Claude Code", "cate-cli", "Codex", "cate-cli"]
-        func observe(_ expected: [String], _ state: String) async throws -> [String] {
-            do {
-                return try await wait(.seconds(5), state) {
-                    let rows = self.workspaceSkillRows()
-                    return rows == expected ? rows : nil
-                }
-            } catch {
-                throw SkillsProbeError("\(error); mounted Skills rows: \(workspaceSkillRows())")
-            }
-        }
-        let initial = try await observe(expanded, "the fresh workspace with both skill agents expanded")
-        try await press("Claude Code")
-        let collapsed = try await observe(["Skills", "Claude Code", "Codex", "cate-cli"],
-                                          "Claude Code collapsed while Codex remains expanded")
-        try await press("Claude Code")
-        let reopened = try await observe(expanded, "Claude Code expanded again")
-        return ["initial": initial, "collapsed": collapsed, "reopened": reopened]
     }
 
     private var foreground: Bool {

@@ -4,7 +4,7 @@ use serde_json::json;
 use std::{fs, io::Write, os::unix::fs::OpenOptionsExt};
 
 #[test]
-fn native_device_state_keeps_canvas_and_skill_collapse_keys_scoped_by_workspace() {
+fn native_device_state_keeps_canvas_collapse_keys_scoped_by_workspace() {
     let run = TestRun::new().unwrap();
     let root = run.root();
     let original = DesktopUiState {
@@ -14,19 +14,13 @@ fn native_device_state_keeps_canvas_and_skill_collapse_keys_scoped_by_workspace(
     save(root, &original).unwrap();
     assert_eq!(load(root).unwrap(), original);
 
-    let keys = [
-        "w1:canvas:c1",
-        "w2:canvas:c1",
-        "w1:skills:claude-code",
-        "w2:skills:claude-code",
-        "w1:skills",
-    ];
+    let keys = ["w1:canvas:c1", "w2:canvas:c1", "w1:canvas:c2"];
     let mut expected = serde_json::to_value(&original).unwrap();
     expected["sidebarTreeCollapsed"] = json!(keys);
     let state_path = root.join("ui-state.json");
     fs::write(&state_path, serde_json::to_vec(&expected).unwrap()).unwrap();
     let loaded = load(root).unwrap_or_else(|error| panic!(
-        "native device settings must read the same Canvas and agent identities from distinct workspace scopes: {error:?}"
+        "native device settings must read the same Canvas identity from distinct workspace scopes: {error:?}"
     ));
     assert_eq!(loaded.sidebar_width, original.sidebar_width);
     save(root, &loaded).unwrap();
@@ -68,8 +62,8 @@ fn device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scop
     };
 
     for keys in [
-        ["w1:skills", "w2:skills:codex"].as_slice(),
-        ["w2:skills:codex"].as_slice(),
+        ["w1:canvas:c1", "w2:canvas:c1"].as_slice(),
+        ["w2:canvas:c1"].as_slice(),
     ] {
         replace(keys);
         let reopened = load(root).expect("workspace collapse edits must be readable device state");
@@ -77,40 +71,4 @@ fn device_ui_state_reads_external_workspace_collapse_edits_without_crossing_scop
         let state = serde_json::to_value(reopened).unwrap();
         assert_eq!(state["sidebarTreeCollapsed"], json!(keys));
     }
-}
-
-#[test]
-fn device_state_preserves_collapsed_and_cleared_skills_disclosures_after_reopen() {
-    fn round_trip(keys: &[&str]) -> io::Result<serde_json::Value> {
-        let run = TestRun::new()?;
-        let root = run.root();
-        let state = DesktopUiState {
-            sidebar_width: Some(308.0),
-            ..DesktopUiState::default()
-        };
-        save(root, &state)?;
-        assert_eq!(load(root)?, state);
-
-        let mut persisted = serde_json::to_value(state).unwrap();
-        persisted["sidebarTreeCollapsed"] = json!(keys);
-        fs::write(
-            root.join("ui-state.json"),
-            serde_json::to_vec(&persisted).unwrap(),
-        )?;
-        let reopened = load(root)?;
-        save(root, &reopened)?;
-        let saved = serde_json::to_value(load(root)?).unwrap();
-        assert_eq!(saved["sidebarWidth"], json!(308.0));
-        Ok(saved["sidebarTreeCollapsed"].clone())
-    }
-
-    let collapsed = round_trip(&["w1:skills"]);
-    let expanded = round_trip(&[]);
-    assert!(
-        collapsed
-            .as_ref()
-            .is_ok_and(|value| *value == json!(["w1:skills"]))
-            && expanded.as_ref().is_ok_and(|value| *value == json!([])),
-        "device state must reopen and save both states: collapsed={collapsed:?}, expanded={expanded:?}"
-    );
 }

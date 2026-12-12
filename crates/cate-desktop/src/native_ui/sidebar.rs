@@ -683,7 +683,7 @@ impl WorkspacesView {
             .flex()
             .flex_col()
             // Legacy: surface-1 mixed with transparent at the tint.
-            .bg(theme.surface[1].opacity(super::sidebar_settings::current(cx).tint_opacity))
+            .bg(theme.surface[1])
             .border_r_1()
             .border_color(theme.border_subtle)
             .text_color(theme.text_secondary)
