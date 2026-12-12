@@ -113,6 +113,7 @@ struct GitHubRepositoryOwnerProbe {
             row["fixturePullRequestVisible"] = true
             return row
         }
+        if mode == "open" { return try await open(row) }
 
         try await press("Open Pull Request")
         let input = "Public GitHub pull request URL"
@@ -135,6 +136,49 @@ struct GitHubRepositoryOwnerProbe {
         row["workspaceOriginRejected"] = true
         row["workspaceOriginError"] = error
         row["checkoutAdmitted"] = button("Check Out Pull Request") != nil
+        return row
+    }
+
+    /// Opens the pull request twice. The terminal notes its folder in the file
+    /// the runtime's shell writes; the Rust side checks which one it is.
+    private func open(_ found: [String: Any]) async throws -> [String: Any] {
+        var row = found
+        let terminals = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+            .appendingPathComponent("terminals")
+        let title = "#42 Fixture pull request"
+        for again in [false, true] {
+            if again {
+                let tab: AXUIElement = try await wait(.seconds(5), "the Pull Requests view tab again") {
+                    self.accountOverviewButton()
+                }
+                try press(tab)
+            }
+            let open: AXUIElement = try await wait(.seconds(12), "the enabled Open in Cate button") {
+                guard let button = self.button("Open in Cate"), self.enabled(button) else { return nil }
+                return button
+            }
+            try press(open)
+            let _: String = try await wait(.seconds(30), "the opened pull request's title") {
+                self.text(containing: title)
+            }
+            let _: String = try await wait(.seconds(10), "the file the pull request adds") {
+                self.text(containing: "theirs.txt")
+            }
+            if again {
+                // Time for a second terminal, which must not come.
+                try await clock.sleep(for: .seconds(2))
+                row["openedAgain"] = true
+                continue
+            }
+            row["pullRequestTitleShown"] = true
+            row["ownChangeShown"] = true
+            row["foreignChangeShown"] = text(containing: "newer.txt") != nil
+            let _: Bool = try await wait(.seconds(10), "a terminal in the pull request's worktree") {
+                let started = (try? String(contentsOf: terminals, encoding: .utf8)) ?? ""
+                return started.contains("/.cate/worktrees/") ? true : nil
+            }
+            row["terminalStarted"] = true
+        }
         return row
     }
 

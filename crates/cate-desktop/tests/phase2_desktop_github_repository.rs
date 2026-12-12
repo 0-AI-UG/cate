@@ -20,6 +20,7 @@ const OFFLINE: &str = r#"
 (deny network-outbound)
 (allow network-outbound (remote unix-socket (literal (param "socket"))))
 "#;
+const ORIGIN: &str = "https://github.com/cate-test/workspace-origin.git";
 static CONSOLE_PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn fixture_gh(root: &Path) -> PathBuf {
@@ -32,6 +33,8 @@ fn fixture_gh(root: &Path) -> PathBuf {
 case "$1 ${2-}" in
     "--version ") echo "gh version 2.96.0" ;;
     "auth status") exit 0 ;;
+    "pr view") exec /bin/cat "$HOME/pull-request.json" ;;
+    "pr checkout") exec /usr/bin/git checkout --quiet -b "$5" theirs ;;
     "api user") echo cate-fixture ;;
     "api --hostname"|"api graphql")
         for arg in "$@"; do
@@ -76,7 +79,7 @@ fn offline(root: &Path, paths: &WorkspacePaths) -> Command {
     command
 }
 
-fn git(root: &Path, workspace: &Path, args: &[&str]) {
+fn git(root: &Path, workspace: &Path, args: &[&str]) -> String {
     let output = Command::new("/usr/bin/git")
         .env_clear()
         .env("HOME", root)
@@ -84,10 +87,42 @@ fn git(root: &Path, workspace: &Path, args: &[&str]) {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .current_dir(workspace)
+        .args([
+            "-c",
+            "user.name=Repository fixture",
+            "-c",
+            "user.email=fixture@example.test",
+        ])
         .args(args)
         .output()
         .unwrap();
     assert!(output.status.success(), "private Git setup: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// The pull request adds `theirs.txt`; its base has moved on since, and only
+/// the fixture server has that commit. Git reads the server in place of GitHub.
+fn seed_pull_request(root: &Path, workspace: &Path) {
+    let git = |args: &[&str]| git(root, workspace, args);
+    let commit = |name: &str| {
+        fs::write(workspace.join(name), "isolated fixture\n").unwrap();
+        git(&["add", "--", name]);
+        git(&["commit", "--quiet", "-m", name]);
+    };
+    git(&["checkout", "--quiet", "-b", "theirs"]);
+    commit("theirs.txt");
+    git(&["checkout", "--quiet", "-b", "newer", "main"]);
+    commit("newer.txt");
+    let base = git(&["rev-parse", "HEAD"]);
+    let server = root.join("server.git");
+    let server = server.to_str().unwrap();
+    git(&["init", "--quiet", "--bare", server]);
+    git(&["push", "--quiet", server, "newer:main"]);
+    git(&["checkout", "--quiet", "main"]);
+    git(&["branch", "--quiet", "-D", "newer"]);
+    git(&["config", &format!("url.{server}.insteadOf"), ORIGIN]);
+    let context = serde_json::json!({ "headRefName": "fixture/theirs", "baseRefOid": base });
+    fs::write(root.join("pull-request.json"), context.to_string()).unwrap();
 }
 
 async fn run(mode: &str) -> Value {
@@ -133,10 +168,6 @@ async fn run(mode: &str) -> Value {
         root,
         &workspace,
         &[
-            "-c",
-            "user.name=Repository fixture",
-            "-c",
-            "user.email=fixture@example.test",
             "commit",
             "-m",
             "Seed local repository inspection fixture",
@@ -144,16 +175,11 @@ async fn run(mode: &str) -> Value {
             "local-anchor.txt",
         ],
     );
-    git(
-        root,
-        &workspace,
-        &[
-            "remote",
-            "add",
-            "origin",
-            "https://github.com/cate-test/workspace-origin.git",
-        ],
-    );
+    git(root, &workspace, &["remote", "add", "origin", ORIGIN]);
+    let opens = mode == "open";
+    if opens {
+        seed_pull_request(root, &workspace);
+    }
     let engine = env::var_os("CATE_NATIVE_FIXTURE_ENGINE").expect("inject matching engine");
     let mut engine_command = offline(root, &paths);
     engine_command
@@ -164,12 +190,16 @@ async fn run(mode: &str) -> Value {
         .arg(&data.root)
         .args(["--shell", "/bin/sh", "--shell-home"])
         .arg(root)
-        .args(["--shell-arg=-c", "--shell-arg=exec /bin/sleep 120"]);
-    if mode == "overview" {
+        .arg("--shell-arg=-c")
+        // Every terminal notes the folder it started in.
+        .arg("--shell-arg=pwd -P >> \"$HOME/terminals\"; exec /bin/sleep 120");
+    if opens || mode == "overview" {
         let bin = fixture_gh(root);
-        engine_command
-            .arg("--shell-env")
-            .arg(format!("PATH={}", bin.display()));
+        engine_command.arg("--shell-env").arg(if opens {
+            format!("PATH={}:/usr/bin:/bin", bin.display())
+        } else {
+            format!("PATH={}", bin.display())
+        });
     }
     let mut engine = FixtureProcess::spawn(&mut engine_command).unwrap();
     let ready = engine.read_json("").await.unwrap();
@@ -232,7 +262,22 @@ async fn run(mode: &str) -> Value {
         fs::read_to_string(root.join("desktop.log")).unwrap_or_default()
     );
     let result = serde_json::from_slice::<Value>(&native.stdout).unwrap();
-    assert!(!workspace.join(".cate/worktrees").exists());
+    let checkouts = workspace.join(".cate/worktrees");
+    if opens {
+        let found: Vec<_> = fs::read_dir(&checkouts).unwrap().collect();
+        let [Ok(checkout)] = found.as_slice() else {
+            panic!("opening the pull request twice uses one worktree: {found:?}");
+        };
+        let checkout = checkout.path().canonicalize().unwrap();
+        assert!(checkout.join("theirs.txt").exists());
+        let started = fs::read_to_string(root.join("terminals")).unwrap();
+        let there = started
+            .lines()
+            .filter(|folder| Path::new(folder) == checkout);
+        assert_eq!(there.count(), 1, "one terminal in {checkout:?}: {started}");
+    } else {
+        assert!(!checkouts.exists());
+    }
     println!("{result}");
     result
 }
@@ -274,4 +319,15 @@ async fn native_repository_exposes_the_account_scoped_pull_requests_overview() {
         row["fixturePullRequestVisible"], true,
         "the mounted list must show the fixture pull request: {row}"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a signed desktop of protocol 268 or later"]
+async fn open_in_cate_starts_one_terminal_in_the_pull_requests_worktree() {
+    let row = run("open").await;
+    assert_eq!(row["pullRequestTitleShown"], true);
+    assert_eq!(row["ownChangeShown"], true);
+    assert_eq!(row["foreignChangeShown"], false, "the base moved on: {row}");
+    assert_eq!(row["terminalStarted"], true);
+    assert_eq!(row["openedAgain"], true);
 }
