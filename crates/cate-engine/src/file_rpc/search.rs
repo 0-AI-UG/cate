@@ -283,7 +283,11 @@ struct Walk<'a, F> {
 impl<F: Fn() -> Result<(), Halt>> Walk<'_, F> {
     fn scope_allowed(&mut self) -> Result<bool, Halt> {
         let scope = self.scope;
-        if scope
+        // A linked checkout is a repository of its own: the names and ignore
+        // rules of the folders around it do not hide its files.
+        let checkout = self.enclosing_checkout();
+        let local = scope.strip_prefix(&checkout).unwrap_or(scope);
+        if local
             .iter()
             .any(|name| name != "." && excluded_name(name.as_bytes(), self.request))
         {
@@ -294,8 +298,8 @@ impl<F: Fn() -> Result<(), Halt>> Walk<'_, F> {
                 .list_unaliased(scope)
                 .map_err(Halt::Filesystem)?;
         }
-        let mut path = PathBuf::new();
-        for name in scope.iter().filter(|name| *name != ".") {
+        let mut path = checkout;
+        for name in local.iter().filter(|name| *name != ".") {
             if !self.proceed()? || !self.load_ignore(&path) {
                 return Ok(false);
             }
@@ -305,6 +309,22 @@ impl<F: Fn() -> Result<(), Halt>> Walk<'_, F> {
             }
         }
         Ok(true)
+    }
+
+    /// The innermost folder at or above the scope that a Git worktree's
+    /// `.git` file marks, or the workspace itself.
+    fn enclosing_checkout(&self) -> PathBuf {
+        const MAX_GIT_FILE_BYTES: usize = 8 * 1024;
+        self.scope
+            .ancestors()
+            .filter(|folder| !folder.as_os_str().is_empty() && *folder != Path::new("."))
+            .find(|folder| {
+                self.directory
+                    .read_unaliased(&folder.join(".git"), MAX_GIT_FILE_BYTES)
+                    .is_ok_and(|bytes| bytes.starts_with(b"gitdir: "))
+            })
+            .map(Path::to_owned)
+            .unwrap_or_default()
     }
 
     fn load_ignore(&mut self, path: &Path) -> bool {
@@ -1015,6 +1035,55 @@ mod tests {
             || Ok(()),
         );
         assert!(matches!(aliased, Err(Halt::Filesystem(_))));
+    }
+
+    #[test]
+    fn a_search_in_a_linked_checkout_follows_only_that_checkouts_ignore_rules() {
+        let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let workspace = run.root().canonicalize().unwrap();
+        let checkout = ".cate/worktrees/feature";
+        fs::create_dir_all(workspace.join(checkout).join("src")).unwrap();
+        fs::create_dir_all(workspace.join(".cate/other")).unwrap();
+        fs::write(workspace.join(".gitignore"), ".cate/\n").unwrap();
+        for (path, text) in [
+            ("main.txt", "needle\n"),
+            (".cate/other/state.txt", "needle\n"),
+            (".cate/worktrees/feature/.git", "gitdir: /elsewhere\n"),
+            (".cate/worktrees/feature/.gitignore", "local.txt\n"),
+            (".cate/worktrees/feature/local.txt", "needle\n"),
+            (".cate/worktrees/feature/.hidden", "needle\n"),
+            (".cate/worktrees/feature/src/file.txt", "needle\n"),
+        ] {
+            fs::write(workspace.join(path), text).unwrap();
+        }
+        let directory = ConfinedDirectory::open(&workspace).unwrap();
+        let found = |mode, query: &str, scope: Option<&str>| -> Vec<FilePath> {
+            let search = Search {
+                scope: scope.map(|scope| FilePath::Utf8(scope.into())),
+                ..request(mode, query, 8)
+            };
+            let result = scan(&directory, &search, || Ok(())).unwrap();
+            assert!(!result.truncated);
+            result.matches.into_iter().map(|hit| hit.path).collect()
+        };
+        let file = FilePath::UnixBytes(b".cate/worktrees/feature/src/file.txt".to_vec());
+        for scope in [checkout, ".cate/worktrees/feature/src"] {
+            assert_eq!(
+                found(SearchMode::Content, "needle", Some(scope)),
+                std::slice::from_ref(&file)
+            );
+            assert_eq!(
+                found(SearchMode::Path, "file", Some(scope)),
+                std::slice::from_ref(&file)
+            );
+        }
+        // Other hidden folders stay hidden, and so does the checkout from the
+        // workspace itself.
+        assert!(found(SearchMode::Content, "needle", Some(".cate/other")).is_empty());
+        assert_eq!(
+            found(SearchMode::Content, "needle", None),
+            [FilePath::UnixBytes(b"main.txt".to_vec())]
+        );
     }
 
     #[test]

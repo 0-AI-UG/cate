@@ -5,7 +5,7 @@ use cate_model::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 
@@ -99,27 +99,35 @@ impl DocumentGuard for NoSessionState {
 /// edits (removal or retarget) needs explicit discard, which then retires
 /// that draft (legacy `editorCloseGuard`).
 #[derive(Clone, Default)]
-pub(crate) struct EditorFile(Arc<OnceLock<crate::TextBuffers>>);
+pub(crate) struct EditorFile(Arc<OnceLock<(crate::TextBuffers, PathBuf)>>);
 
 impl EditorFile {
-    pub(crate) fn bind(&self, buffers: crate::TextBuffers) {
-        let _ = self.0.set(buffers);
+    /// `workspace` is the folder every buffer path is relative to.
+    pub(crate) fn bind(&self, buffers: crate::TextBuffers, workspace: PathBuf) {
+        let _ = self.0.set((buffers, workspace));
     }
 
     /// The unsaved files this change closes, all named by its discard.
     fn discarded(&self, change: Change<'_>) -> Result<BTreeSet<PathBuf>, DocumentError> {
-        let Some(buffers) = self.0.get() else {
+        let Some((buffers, workspace)) = self.0.get() else {
             return Ok(BTreeSet::new());
         };
-        let path = |panel: &cate_model::Panel| {
-            panel
-                .editor_file_path()
-                .and_then(|path| crate::workspace::native_path(path).ok())
+        let path = |document: &cate_model::Document, panel: &cate_model::Panel| {
+            buffer_path(workspace, document, panel)
         };
-        let kept: BTreeSet<PathBuf> = change.after.panels.values().filter_map(path).collect();
+        let kept: BTreeSet<PathBuf> = change
+            .after
+            .panels
+            .values()
+            .filter_map(|panel| path(change.after, panel))
+            .collect();
         let mut closing = BTreeMap::<PathBuf, bool>::new();
         for id in change.removed.iter().chain(change.replaced) {
-            if let Some(path) = change.before.panels.get(id).and_then(path)
+            if let Some(path) = change
+                .before
+                .panels
+                .get(id)
+                .and_then(|panel| path(change.before, panel))
                 && !kept.contains(&path)
             {
                 *closing.entry(path).or_insert(true) &= change.discard.contains(id);
@@ -143,6 +151,21 @@ impl EditorFile {
         }
         Ok(discarded)
     }
+}
+
+/// The shared buffer an Editor shows. A worktree's Editor names its file
+/// relative to that checkout; buffers are relative to the workspace.
+fn buffer_path(
+    workspace: &Path,
+    document: &cate_model::Document,
+    panel: &cate_model::Panel,
+) -> Option<PathBuf> {
+    let file = crate::workspace::native_path(panel.editor_file_path()?).ok()?;
+    let Some(worktree) = &panel.worktree else {
+        return Some(file);
+    };
+    let checkout = Path::new(&document.worktrees.get(worktree)?.path);
+    Some(checkout.strip_prefix(workspace).ok()?.join(file))
 }
 
 struct DiscardDrafts(crate::TextBuffers, BTreeSet<PathBuf>);
@@ -176,7 +199,7 @@ impl DocumentGuard for EditorFile {
         editor_paths_supported(change)?;
         let discarded = self.discarded(change)?;
         Ok(match self.0.get() {
-            Some(buffers) if !discarded.is_empty() => {
+            Some((buffers, _)) if !discarded.is_empty() => {
                 Box::new(DiscardDrafts(buffers.clone(), discarded))
             }
             _ => Box::new(()),
@@ -282,5 +305,50 @@ impl PanelDocumentGuard {
             }
         }
         Ok(Box::new(Commits(prepared)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::{Document, FilePath, Panel, Worktree, WorktreeId, WorktreeStatus};
+
+    #[test]
+    fn a_worktrees_editor_holds_its_own_buffer_not_the_workspaces() {
+        let id = WorktreeId::new("feature").unwrap();
+        let mut document = Document::default();
+        document.worktrees.insert(
+            id.clone(),
+            Worktree {
+                path: "/repo/.cate/worktrees/feature".into(),
+                color: "#888888".into(),
+                label: None,
+                pr_number: None,
+                status: WorktreeStatus::Ready,
+            },
+        );
+        let editor = |worktree: Option<&WorktreeId>| Panel {
+            kind: PanelKind::Editor,
+            title: "a.rs".into(),
+            canvas: None,
+            worktree: worktree.cloned(),
+            fields: [(
+                "filePath".to_owned(),
+                serde_json::to_value(FilePath::Utf8("a.rs".into())).unwrap(),
+            )]
+            .into(),
+        };
+        let buffer = |workspace: &str, worktree| {
+            buffer_path(Path::new(workspace), &document, &editor(worktree))
+        };
+        assert_eq!(buffer("/repo", None), Some("a.rs".into()));
+        assert_eq!(
+            buffer("/repo", Some(&id)),
+            Some(".cate/worktrees/feature/a.rs".into())
+        );
+        // Neither an outside checkout nor an unknown one guards `a.rs`.
+        assert_eq!(buffer("/elsewhere", Some(&id)), None);
+        let unknown = WorktreeId::new("unknown").unwrap();
+        assert_eq!(buffer("/repo", Some(&unknown)), None);
     }
 }

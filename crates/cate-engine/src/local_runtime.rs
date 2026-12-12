@@ -88,7 +88,10 @@ impl EngineConfig {
             }
         };
         sessions.bind(runtime.trust(), &snapshot.document);
-        editors.bind(runtime.text_buffers());
+        editors.bind(
+            runtime.text_buffers(),
+            runtime.endpoint().paths().workspace().to_owned(),
+        );
         sessions.bind_document_handle(runtime.document.handle.clone());
         runtime.terminals = Some(crate::terminal_sessions::TerminalOwner(sessions));
         runtime.panel_registry = Some(registry);
