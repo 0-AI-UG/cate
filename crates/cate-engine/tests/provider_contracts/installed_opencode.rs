@@ -432,6 +432,7 @@ async fn verify_usage(peer: &mut Peer, terminal: &TerminalResource, generation: 
             days: 2,
             boundaries_ms: None,
             scan: None,
+            refresh_prices: false,
         })
         .await;
     let agent_rpc::HistoricalUsageReply::Complete { buckets, .. } = historical else {

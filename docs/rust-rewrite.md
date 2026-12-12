@@ -4358,7 +4358,8 @@ Pull Requests list:
   thirty-day ranges in the device time zone, including DST days, falling back to
   UTC. Omitted boundaries mean UTC grouping; continuations carry the original
   range. Verified Ready worktrees are in scope. The picker retires progress and
-  totals from the previous selection.
+  totals from the previous selection. Refresh also downloads the public model
+  rates again, unless the table is less than a minute old.
 
 | Provider | Store and admission |
 | --- | --- |

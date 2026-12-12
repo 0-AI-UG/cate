@@ -154,6 +154,7 @@ fn historical_usage_wire_fences_continuations_and_exclusive_day_ranges() {
         days: 7,
         boundaries_ms: None,
         scan: Some(42),
+        refresh_prices: false,
     };
     assert!(request.valid());
     assert!(
@@ -248,6 +249,7 @@ fn historical_usage_calendar_cutoffs_are_bounded_and_allow_a_skipped_date() {
         days: 3,
         boundaries_ms: Some(cutoffs.clone()),
         scan: None,
+        refresh_prices: false,
     };
     assert!(request.valid());
     assert_eq!(request.day_at(DAY * 100 - 1), None);

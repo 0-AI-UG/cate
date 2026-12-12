@@ -160,6 +160,8 @@ pub(super) struct WorkspaceUsage {
     attachment: Option<Attachment>,
     pending: Option<HistoricalUsageRequest>,
     scan: Option<Scan>,
+    /// The person asked to read again, model prices included.
+    refresh_prices: bool,
     prices: PriceController,
 }
 
@@ -204,7 +206,8 @@ impl WorkspaceUsage {
             UsageIntent::Refresh
                 if self.screen.open && !matches!(self.screen.state, State::Scanning(_)) =>
             {
-                self.retire(client)
+                self.retire(client);
+                self.refresh_prices = true;
             }
             UsageIntent::Prices(intent) if self.screen.open => {
                 settings = self.prices.act(&mut self.screen.prices, intent);
@@ -274,7 +277,10 @@ impl WorkspaceUsage {
             };
             self.screen.state = State::Scanning(scan.data());
             self.scan = Some(scan);
-            next = Some(first);
+            next = Some(HistoricalUsageRequest {
+                refresh_prices: std::mem::take(&mut self.refresh_prices),
+                ..first
+            });
         }
         if let Some(request) = next {
             if client.request_historical_usage(request.clone()) {
@@ -328,6 +334,7 @@ impl WorkspaceUsage {
         match result {
             Ok(HistoricalUsageReply::Progress { scan: handle }) => {
                 request.scan = Some(handle);
+                request.refresh_prices = false;
                 return Some(request);
             }
             Ok(HistoricalUsageReply::Complete {
@@ -401,6 +408,7 @@ fn fresh_request(
                     .collect(),
             ),
             scan: None,
+            refresh_prices: false,
         };
         return request.valid().then_some(request);
     }
@@ -424,6 +432,7 @@ fn fresh_request(
         days: period.days(),
         boundaries_ms: Some(boundaries_ms),
         scan: None,
+        refresh_prices: false,
     };
     request.valid().then_some(request)
 }
@@ -1253,6 +1262,7 @@ mod tests {
             days: 7,
             boundaries_ms: None,
             scan: None,
+            refresh_prices: false,
         };
         usage.act(None, UsageIntent::Toggle);
         usage.scan = Some(Scan {
@@ -1283,9 +1293,22 @@ mod tests {
     }
 
     #[test]
+    fn only_refresh_asks_for_the_model_prices_again() {
+        let mut usage = WorkspaceUsage::default();
+        usage.act(None, UsageIntent::Toggle);
+        usage.act(None, UsageIntent::Period(UsagePeriod::Day));
+        assert!(!usage.refresh_prices);
+        usage.act(None, UsageIntent::Refresh);
+        assert!(usage.refresh_prices);
+        assert!(usage.screen().state == State::Connecting);
+    }
+
+    #[test]
     fn overview_reads_every_agent_in_turn_and_continues_paused_scans() {
         let mut usage = WorkspaceUsage::default();
         let first = reading(&mut usage);
+        // Refresh asks for the prices again, with the first request only.
+        usage.pending.as_mut().unwrap().refresh_prices = true;
         // A paused scan continues with the runtime's handle, same agent.
         let next = usage
             .complete(Ok(HistoricalUsageReply::Progress { scan: 41 }))

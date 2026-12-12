@@ -181,6 +181,7 @@ async fn historical_tokens(peer: &mut ActivityPeer) -> (u64, u64) {
         days: 1,
         boundaries_ms: None,
         scan: None,
+        refresh_prices: false,
     };
     loop {
         match peer.request::<agent::HistoricalUsage>(&request).await {

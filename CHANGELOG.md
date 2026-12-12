@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- `cate agent start --panel` runs an agent in an idle terminal, and `--new-worktree` creates a worktree for it first.
+
+- Refresh in the Usage view also downloads current model prices.
+
 - The Rust desktop Repository overlay lists your GitHub pull requests with search, sort, filters and sign-in through the GitHub CLI, and opens one in its own worktree.
 
 - Desktop browser status queries distinguish an answering control process from an available renderer.

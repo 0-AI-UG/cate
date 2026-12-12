@@ -30,6 +30,10 @@ pub struct HistoricalUsageRequest {
     pub boundaries_ms: Option<Vec<i64>>,
     /// Connection-local scan continuation, or None to begin a new scan.
     pub scan: Option<u64>,
+    /// Ask for the model prices again first, unless they are a minute old.
+    /// Only with a new scan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh_prices: bool,
 }
 
 impl HistoricalUsageRequest {
@@ -38,6 +42,7 @@ impl HistoricalUsageRequest {
             && (1..=MAX_HISTORICAL_USAGE_DAYS).contains(&self.days)
             && (i64::from(self.days)..=3_000_000).contains(&self.end_day)
             && self.scan != Some(0)
+            && !(self.refresh_prices && self.scan.is_some())
             && self.boundaries_ms.as_ref().is_none_or(|boundaries| {
                 if self.hourly() {
                     let start = (self.end_day - 1) * MILLIS_PER_DAY;

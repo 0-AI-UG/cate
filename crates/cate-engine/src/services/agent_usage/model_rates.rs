@@ -26,7 +26,8 @@ const FILE_NAME: &str = "agent-usage-rates.json";
 const MAX_DOWNLOAD_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const TTL: Duration = Duration::from_secs(24 * 60 * 60);
-/// Between two attempts when the download fails.
+/// Between two attempts when the download fails, and the least age of a table
+/// that the person refreshes.
 const RETRY: Duration = Duration::from_secs(60);
 /// How long a scan waits when there are no rates at all yet. The download
 /// goes on without it.
@@ -71,13 +72,15 @@ impl ModelRates {
         })
     }
 
-    /// The rates known now, refreshed behind the caller once a day.
-    pub(crate) async fn current(self: &Arc<Self>) -> Option<Arc<RateTable>> {
-        self.current_with(download).await
+    /// The rates known now, refreshed behind the caller once a day. With
+    /// `renew` the person asked for new ones, which are waited for.
+    pub(crate) async fn current(self: &Arc<Self>, renew: bool) -> Option<Arc<RateTable>> {
+        self.current_with(renew, download).await
     }
 
     async fn current_with<F>(
         self: &Arc<Self>,
+        renew: bool,
         fetch: impl FnOnce() -> F + Send + 'static,
     ) -> Option<Arc<RateTable>>
     where
@@ -85,10 +88,10 @@ impl ModelRates {
     {
         let mut known = self.table.subscribe();
         let rates = Arc::clone(self);
-        let refresh = tokio::spawn(async move { rates.refresh(fetch).await });
+        let refresh = tokio::spawn(async move { rates.refresh(renew, fetch).await });
         let _ = timeout(FIRST_WAIT, async {
             tokio::select! {
-                _ = known.wait_for(Option::is_some) => {}
+                _ = known.wait_for(Option::is_some), if !renew => {}
                 _ = refresh => {}
             }
         })
@@ -96,7 +99,7 @@ impl ModelRates {
         self.table.borrow().clone()
     }
 
-    async fn refresh<F>(&self, fetch: impl FnOnce() -> F)
+    async fn refresh<F>(&self, renew: bool, fetch: impl FnOnce() -> F)
     where
         F: Future<Output = Result<Vec<u8>, DownloadError>>,
     {
@@ -110,10 +113,12 @@ impl ModelRates {
             }
         }
         let now = now_ms();
+        let max_age = if renew { RETRY } else { TTL };
         let fresh = attempts
             .fetched_at_ms
-            .is_some_and(|at| at <= now && u128::from(now - at) < TTL.as_millis());
-        if fresh || attempts.tried.is_some_and(|tried| tried.elapsed() < RETRY) {
+            .is_some_and(|at| at <= now && u128::from(now - at) < max_age.as_millis());
+        let waiting = !renew && attempts.tried.is_some_and(|tried| tried.elapsed() < RETRY);
+        if fresh || waiting {
             return;
         }
         attempts.tried = Some(Instant::now());
@@ -244,10 +249,18 @@ mod tests {
     /// Asks for rates, with `answer` as the download. Returns what is known
     /// and how often the download ran.
     async fn ask(rates: &Arc<ModelRates>, answer: Option<Vec<u8>>) -> (usize, usize) {
+        ask_for(rates, false, answer).await
+    }
+
+    async fn ask_for(
+        rates: &Arc<ModelRates>,
+        renew: bool,
+        answer: Option<Vec<u8>>,
+    ) -> (usize, usize) {
         let downloads = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&downloads);
         let table = rates
-            .current_with(move || async move {
+            .current_with(renew, move || async move {
                 count.fetch_add(1, Ordering::SeqCst);
                 answer.ok_or(DownloadError::Unavailable)
             })
@@ -289,13 +302,36 @@ mod tests {
         assert_eq!(ask(&rates, None).await, (0, 1));
         // A failed download waits before the next one.
         assert_eq!(ask(&rates, Some(document())).await, (0, 0));
+        // Unless the person asks.
+        assert_eq!(ask_for(&rates, true, Some(document())).await, (1, 1));
+    }
+
+    #[tokio::test]
+    async fn a_requested_refresh_replaces_a_table_older_than_a_minute() {
+        let run = TestRun::new().unwrap();
+        let age = |ms| {
+            let saved = Saved {
+                format: 1,
+                fetched_at_ms: now_ms() - ms,
+                rates: BTreeMap::new(),
+            };
+            write(&run.root().join(FILE_NAME), &saved);
+            ModelRates::new(run.root())
+        };
+        let recent = age(5_000);
+        assert_eq!(ask_for(&recent, true, Some(document())).await, (0, 0));
+        let older = age(120_000);
+        assert_eq!(ask(&older, Some(document())).await, (0, 0));
+        // The answer already has the new prices.
+        assert_eq!(ask_for(&older, true, Some(document())).await, (1, 1));
+        assert_eq!(ask_for(&older, true, Some(document())).await, (1, 0));
     }
 
     #[tokio::test]
     #[ignore = "downloads the public rate table"]
     async fn the_public_table_prices_current_models() {
         let run = TestRun::new().unwrap();
-        let table = ModelRates::new(run.root()).current().await.unwrap();
+        let table = ModelRates::new(run.root()).current(false).await.unwrap();
         assert!(table.len() > 500, "{} models", table.len());
         assert!(run.root().join(FILE_NAME).exists());
     }

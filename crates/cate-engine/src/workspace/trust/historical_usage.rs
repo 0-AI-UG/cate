@@ -66,6 +66,15 @@ impl TrustHandle {
             .await
     }
 
+    /// Download the model rates again because the person asked.
+    pub(crate) async fn refresh_model_rates(&self) -> Result<(), RpcError> {
+        self.historical_usage_authority().await?;
+        if let Some(rates) = self.inner.model_rates.get() {
+            rates.current(true).await;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn open_configured_historical_usage(
         &self,
         document: &DocumentHandle,
@@ -104,7 +113,7 @@ impl TrustHandle {
         let root_identity = self.inner.root_identity;
         let price_overrides = self.inner.settings.usage_price_overrides();
         let model_rates = match self.inner.model_rates.get() {
-            Some(rates) => rates.current().await,
+            Some(rates) => rates.current(false).await,
             None => None,
         };
         let held = Arc::clone(&reservation);

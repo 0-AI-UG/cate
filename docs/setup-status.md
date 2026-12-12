@@ -589,7 +589,6 @@ in Git history and the sibling checkout.
   native test drives the hover or the sidebar search yet.
 - Usage leaves out a session started outside the workspace that moved into it
   later; Electron counts the part recorded inside.
-- Refreshing model prices on demand.
 - Skills: automated index publication and hosted runs, unsupported filename
   collation in mirror digests and the 2 MiB mirror member limit.
 - Ordinary shell discovery, extension prompt context and tool-detail

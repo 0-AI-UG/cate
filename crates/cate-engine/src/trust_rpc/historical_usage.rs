@@ -84,6 +84,9 @@ impl HistoricalUsage {
         let mut scan = match self.active.take() {
             Some(scan) => scan,
             None => {
+                if request.refresh_prices {
+                    trust.refresh_model_rates().await?;
+                }
                 let reader = trust
                     .open_configured_historical_usage(
                         &self.document,

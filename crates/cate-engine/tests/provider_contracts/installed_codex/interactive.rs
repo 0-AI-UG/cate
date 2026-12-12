@@ -191,6 +191,7 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
             days: 2,
             boundaries_ms: None,
             scan: None,
+            refresh_prices: false,
         };
         let historical = loop {
             match reply::<agent_rpc::HistoricalUsage>(&mut peer, &request).await {

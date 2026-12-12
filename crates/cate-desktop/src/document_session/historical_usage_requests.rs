@@ -94,6 +94,7 @@ mod tests {
             days,
             boundaries_ms: None,
             scan,
+            refresh_prices: false,
         }
     }
 

@@ -853,6 +853,7 @@ async fn run_installed_claude(scenario: Scenario) {
                     days: 2,
                     boundaries_ms: None,
                     scan: None,
+                    refresh_prices: false,
                 },
                 "reading historical usage",
             ).await;

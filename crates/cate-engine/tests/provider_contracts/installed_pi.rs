@@ -607,6 +607,7 @@ async fn verify_historical_usage(peer: &mut Peer) {
         days: 2,
         boundaries_ms: None,
         scan: None,
+        refresh_prices: false,
     };
     let agent_rpc::HistoricalUsageReply::Complete { buckets, .. } =
         peer.call::<agent_rpc::HistoricalUsage>(&request).await

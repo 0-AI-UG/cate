@@ -286,6 +286,7 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
         days: 2,
         boundaries_ms: None,
         scan: None,
+        refresh_prices: false,
     };
     assert_rejected(visitor.call(&request).await, RpcErrorCode::Unauthorized);
     assert_rejected(first.call(&request).await, RpcErrorCode::Unauthorized);
