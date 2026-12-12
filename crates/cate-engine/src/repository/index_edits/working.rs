@@ -17,11 +17,12 @@ use std::{
     io,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::Path,
+    sync::atomic::AtomicBool,
 };
 
 use crate::repository::{
     MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, RepositoryRead, error, unverifiable,
-    valid_repository_path,
+    user_git::UserGit, valid_repository_path,
 };
 
 const MAX_WORKING_BYTES: usize = 16 * 1024 * 1024;
@@ -43,8 +44,22 @@ pub(super) enum WorkingCapture {
     },
 }
 
-pub(super) fn capture(read: &RepositoryRead<'_>, path: &[u8]) -> Result<Option<Working>, RpcError> {
-    match capture_mode(read, path, false)? {
+/// Converts a working file the way the user's Git stores it.
+pub(super) struct Conversion<'a> {
+    pub(super) git: &'a UserGit,
+    pub(super) storage: &'a Path,
+    pub(super) index: Option<&'a [u8]>,
+    pub(super) cancelled: &'a AtomicBool,
+}
+
+/// The working file as Stage stores it: converted by the user's Git, or by
+/// the built-in conversions alone on a host without a login shell.
+pub(super) fn capture(
+    read: &RepositoryRead<'_>,
+    path: &[u8],
+    conversion: Option<&Conversion<'_>>,
+) -> Result<Option<Working>, RpcError> {
+    match capture_mode(read, path, false, conversion)? {
         Some(WorkingCapture::Present(working)) => Ok(Some(working)),
         _ => Ok(None),
     }
@@ -54,13 +69,14 @@ pub(super) fn capture_unfiltered(
     read: &RepositoryRead<'_>,
     path: &[u8],
 ) -> Result<WorkingCapture, RpcError> {
-    capture_mode(read, path, true)?.ok_or_else(unverifiable)
+    capture_mode(read, path, true, None)?.ok_or_else(unverifiable)
 }
 
 fn capture_mode(
     read: &RepositoryRead<'_>,
     path: &[u8],
     unfiltered: bool,
+    conversion: Option<&Conversion<'_>>,
 ) -> Result<Option<WorkingCapture>, RpcError> {
     if !valid_repository_path(path) {
         return Err(error(
@@ -95,6 +111,10 @@ fn capture_mode(
             RpcErrorCode::InvalidRequest,
             "Discard requires a regular file with one link and ordinary permissions",
         ));
+    }
+    if let (Some(conversion), Some((raw, metadata))) = (conversion, &captured) {
+        return convert(read, &checkout, path, raw, metadata, conversion)
+            .map(|working| Some(WorkingCapture::Present(working)));
     }
     let repo = &read.repo;
     let index = repo.index_or_empty().map_err(|_| unverifiable())?;
@@ -266,6 +286,59 @@ fn capture_mode(
         observation: proof.finalize().into(),
         identity: (metadata.dev(), metadata.ino()),
     })))
+}
+
+fn convert(
+    read: &RepositoryRead<'_>,
+    checkout: &ConfinedDirectory,
+    path: &[u8],
+    raw: &[u8],
+    metadata: &Metadata,
+    conversion: &Conversion<'_>,
+) -> Result<Working, RpcError> {
+    let (bytes, mode) = super::shadow::converted(
+        conversion.git,
+        read,
+        conversion.storage,
+        conversion.index,
+        path,
+        MAX_WORKING_BYTES,
+        conversion.cancelled,
+    )?;
+    // Git read the file itself. It has to be the one captured here.
+    let stamp = |metadata: &Metadata| {
+        (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.mode(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+        )
+    };
+    let native = Path::new(OsStr::from_bytes(path));
+    if capture_file(checkout, native, MAX_WORKING_BYTES)?
+        .is_none_or(|(again, after)| again != raw || stamp(&after) != stamp(metadata))
+    {
+        return Err(unverifiable());
+    }
+    read.verify()?;
+    let raw_id = gix::objs::compute_hash(read.repo.object_hash(), gix::objs::Kind::Blob, raw)
+        .map_err(|_| unverifiable())?;
+    let mut proof = Sha256::new();
+    proof.update(b"cate-git-converted-blob-v1");
+    for value in [metadata.dev(), metadata.ino(), u64::from(metadata.mode())] {
+        proof.update(value.to_le_bytes());
+    }
+    proof.update(mode.bits().to_le_bytes());
+    field(&mut proof, raw);
+    field(&mut proof, &bytes);
+    Ok(Working {
+        bytes,
+        mode,
+        raw_id,
+        observation: proof.finalize().into(),
+        identity: (metadata.dev(), metadata.ino()),
+    })
 }
 
 fn absent_parent(checkout: &ConfinedDirectory, path: &Path) -> Result<(u64, u64), RpcError> {
@@ -467,7 +540,7 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
 
         let read = RepositoryRead::open(&root).unwrap().unwrap();
-        let first = capture(&read, b"nested/first.txt").unwrap().unwrap();
+        let first = capture(&read, b"nested/first.txt", None).unwrap().unwrap();
         assert_eq!(first.bytes, bytes);
         assert_eq!(first.mode, Mode::FILE_EXECUTABLE);
 
@@ -477,7 +550,7 @@ mod tests {
         )
         .unwrap();
         let read = RepositoryRead::open(&root).unwrap().unwrap();
-        let second = capture(&read, b"nested/first.txt").unwrap().unwrap();
+        let second = capture(&read, b"nested/first.txt", None).unwrap().unwrap();
         assert_eq!(second.bytes, b"first\n$Id$\n");
         assert_ne!(first.observation, second.observation);
         git(&root, &["add", "--", "nested/first.txt"]);
@@ -506,10 +579,14 @@ mod tests {
         fs::write(root.join("plain.txt"), b"bytes\n").unwrap();
         symlink("plain.txt", root.join("alias.txt")).unwrap();
         let read = RepositoryRead::open(&root).unwrap().unwrap();
-        assert!(capture(&read, b"plain.txt").is_err());
-        assert!(capture(&read, b"alias.txt").is_err());
+        assert!(capture(&read, b"plain.txt", None).is_err());
+        assert!(capture(&read, b"alias.txt", None).is_err());
         assert!(!root.join("should-never-run").exists());
-        assert!(capture(&read, b"removed/sub/file.txt").unwrap().is_none());
+        assert!(
+            capture(&read, b"removed/sub/file.txt", None)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// `git lfs install` puts the driver in the user's global config, which
@@ -528,6 +605,7 @@ mod tests {
                 root,
                 root.parent().unwrap(),
                 &authority,
+                None,
                 cate_protocol::repository_rpc::IndexEditRequest {
                     checkout: None,
                     path: cate_protocol::file_rpc::FilePath::Utf8(path.into()),

@@ -60,6 +60,10 @@ impl GitHubService {
         }
     }
 
+    pub(crate) fn sessions(&self) -> Option<&crate::TerminalSessions> {
+        self.sessions.as_ref()
+    }
+
     pub(crate) async fn call(&self, request: cate_transport::RpcRequest) -> Reply {
         let call = match rpc::Call::decode(request.method, request.params) {
             Ok(call) => call,

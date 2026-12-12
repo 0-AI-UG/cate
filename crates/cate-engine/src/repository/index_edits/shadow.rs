@@ -1,16 +1,20 @@
 //! Prepare an index replacement in private runtime storage using Git's native writer.
 
 use super::{
-    super::{MAX_GIT_METADATA_BYTES, error, real_directory, valid_repository_path},
+    super::{
+        MAX_GIT_METADATA_BYTES, RepositoryRead, error, real_directory, user_git::UserGit,
+        valid_repository_path,
+    },
     index::IndexDirectory,
 };
 use cate_foundation::{fill_random, prepare_private_directory};
 use cate_protocol::{RpcError, RpcErrorCode, file_rpc::MAX_FILE_PATH_UNITS};
 use gix::{ObjectId, hash::Kind, index::entry::Mode};
 use std::{
+    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{self, Seek, Write},
-    os::unix::{fs::DirBuilderExt, fs::OpenOptionsExt, process::CommandExt},
+    os::unix::{ffi::OsStrExt, fs::DirBuilderExt, fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -82,6 +86,55 @@ pub(super) fn replace(
         .and_then(|directory| directory.read())
         .map_err(|_| storage_error())?
         .ok_or_else(storage_error)
+}
+
+/// What `git add` would store for `path`: its blob and mode. The user's Git
+/// stages into a private copy of the index and a private object folder, so
+/// their conversions and filters run while the repository stays unchanged.
+pub(super) fn converted(
+    git: &UserGit,
+    read: &RepositoryRead<'_>,
+    storage: &Path,
+    index: Option<&[u8]>,
+    path: &[u8],
+    limit: usize,
+    cancelled: &AtomicBool,
+) -> Result<(Vec<u8>, Mode), RpcError> {
+    const REFUSAL: &str = "Git could not stage this file. Check its filters and attributes.";
+    let hash = read.repo.object_hash();
+    let deadline = Instant::now() + PREPARE_TIMEOUT;
+    let shadow = Shadow::new(storage, hash)?;
+    if let Some(bytes) = index {
+        shadow.write("index", bytes).map_err(|_| storage_error())?;
+    }
+    let command = || {
+        let mut command = git.command(read);
+        command
+            .env("GIT_INDEX_FILE", shadow.path.join("index"))
+            .env("GIT_OBJECT_DIRECTORY", shadow.path.join("objects"))
+            .env(
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                read.layout.common.join("objects"),
+            )
+            // A split index would write its shared half into the repository.
+            .args(["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"]);
+        command
+    };
+    let mut add = command();
+    add.env("GIT_LITERAL_PATHSPECS", "1")
+        .args(["add", "--"])
+        .arg(OsStr::from_bytes(path));
+    UserGit::output(add, 0, deadline, cancelled, REFUSAL)?;
+    let staged = IndexDirectory::open(&shadow.path, shadow.identity)
+        .and_then(|directory| directory.read())
+        .map_err(|_| storage_error())?;
+    let state = super::decode(staged.as_deref(), hash)?;
+    let (id, mode) =
+        super::selected(&state, path).ok_or_else(|| error(RpcErrorCode::Conflict, REFUSAL))?;
+    let mut blob = command();
+    blob.args(["cat-file", "blob", &id.to_string()]);
+    let bytes = UserGit::output(blob, limit, deadline, cancelled, REFUSAL)?;
+    Ok((bytes, mode))
 }
 
 struct Shadow {

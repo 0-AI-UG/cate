@@ -425,22 +425,38 @@ impl TerminalSessions {
         Ok(setups.into_iter().map(|(_, setup)| setup).collect())
     }
 
-    /// The `gh` on the shell's PATH with the shell's environment, once the
-    /// login PATH is known. Runs it only for a trusted workspace.
+    /// The `gh` of the user's shell, for a trusted workspace only.
     pub(crate) async fn github_cli(
         &self,
     ) -> Result<Option<crate::repository::github::GitHubCli>, TerminalSessionError> {
+        let program = self.shell_program("gh").await?;
+        Ok(program.and_then(|(executable, environment)| {
+            Some(crate::repository::github::GitHubCli {
+                executable: executable?,
+                environment,
+            })
+        }))
+    }
+
+    /// The program `name`, if it is on the shell's PATH, and the shell's
+    /// environment, once the login PATH is known. None without a shell. Only
+    /// a trusted workspace gets one.
+    pub(crate) async fn shell_program(
+        &self,
+        name: &str,
+    ) -> Result<Option<(Option<std::path::PathBuf>, BTreeMap<String, String>)>, TerminalSessionError>
+    {
         self.agent_providers_after_login().await?;
         let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
         if !ready(&state)?.current().trusted {
             return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted));
         }
-        Ok(state.shell.as_ref().and_then(|shell| {
+        Ok(state.shell.as_ref().map(|shell| {
             let environment = shell.environment();
-            Some(crate::repository::github::GitHubCli {
-                executable: agent_discovery::find(environment, "gh")?,
-                environment: environment.clone(),
-            })
+            (
+                agent_discovery::find(environment, name),
+                environment.clone(),
+            )
         }))
     }
 

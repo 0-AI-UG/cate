@@ -46,6 +46,8 @@ mod phase2_agent_api;
 mod terminal_panel_contract;
 #[path = "trusted_processes/terminal_scrollback.rs"]
 mod terminal_scrollback;
+#[path = "trusted_processes/user_git_setup.rs"]
+mod user_git_setup;
 #[path = "trusted_processes/workspace_default_shell.rs"]
 mod workspace_default_shell;
 

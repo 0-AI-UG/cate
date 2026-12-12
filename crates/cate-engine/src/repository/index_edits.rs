@@ -1,6 +1,6 @@
 use super::{
-    RepositoryRead, comparison, error, real_directory, unverifiable, valid_repository_path,
-    worktrees::SelectedIndexCheckout,
+    RepositoryRead, comparison, error, real_directory, unverifiable, user_git::UserGit,
+    valid_repository_path, worktrees::SelectedIndexCheckout,
 };
 use cate_foundation::{ConfinedDirectory, ConfinedFileWriter};
 use cate_protocol::{
@@ -41,12 +41,13 @@ pub(super) fn prepare(
     root: &Path,
     storage: &Path,
     authority: &TrustCursor,
+    git: Option<&UserGit>,
     request: IndexEditRequest,
     cancelled: &AtomicBool,
 ) -> Result<IndexEditPlan, RpcError> {
     let (observation, diff) = {
         let checkout = Checkout::open(root, storage, request.checkout.as_ref())?;
-        let prepared = observe(&checkout, authority, &request, cancelled)?;
+        let prepared = observe(&checkout, storage, authority, git, &request, cancelled)?;
         (prepared.observation, prepared.diff)
     };
     Ok(IndexEditPlan {
@@ -60,11 +61,12 @@ pub(super) fn apply(
     root: &Path,
     storage: &Path,
     authority: &TrustCursor,
+    git: Option<&UserGit>,
     plan: IndexEditPlan,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
     let checkout = Checkout::open(root, storage, plan.request.checkout.as_ref())?;
-    let initial = observe(&checkout, authority, &plan.request, cancelled)?;
+    let initial = observe(&checkout, storage, authority, git, &plan.request, cancelled)?;
     if initial.observation != plan.observation || initial.diff != plan.diff {
         return Err(stale());
     }
@@ -88,7 +90,7 @@ pub(super) fn apply(
     initial
         .directory
         .publish(initial.bytes.as_deref(), &replacement, || {
-            let fresh = observe(&checkout, authority, &plan.request, cancelled)
+            let fresh = observe(&checkout, storage, authority, git, &plan.request, cancelled)
                 .map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?;
             if fresh.observation != plan.observation || fresh.edits != initial.edits {
                 return Err(io::ErrorKind::WouldBlock.into());
@@ -157,7 +159,9 @@ struct Observation<'a> {
 
 fn observe<'a>(
     checkout: &'a Checkout<'_>,
+    storage: &Path,
     authority: &TrustCursor,
+    git: Option<&UserGit>,
     request: &'a IndexEditRequest,
     cancelled: &AtomicBool,
 ) -> Result<Observation<'a>, RpcError> {
@@ -249,13 +253,19 @@ fn observe<'a>(
             }
         }
         IndexEdit::Stage => {
+            let conversion = git.map(|git| working::Conversion {
+                git,
+                storage,
+                index: bytes.as_deref(),
+                cancelled,
+            });
             if let Some(source) = previous {
-                if working::capture(&read, source)?.is_some() {
+                if working::capture(&read, source, None)?.is_some() {
                     return Err(stale());
                 }
                 edits.push((source, None));
             }
-            if let Some(working) = working::capture(&read, path)? {
+            if let Some(working) = working::capture(&read, path, conversion.as_ref())? {
                 if let Some(source) = previous
                     && selected(&state, source) != Some((working.raw_id, working.mode))
                 {

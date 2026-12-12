@@ -807,8 +807,11 @@ impl cate_transport::RpcService for WorkspaceService {
                 &self.project_trust,
                 self.document.handle(),
                 &self.repository,
-                self.github_credential.as_ref(),
-                &self.git_identity,
+                crate::repository::HostGit {
+                    credential: self.github_credential.as_ref(),
+                    identity: &self.git_identity,
+                    sessions: self.github.sessions(),
+                },
                 self.files.text_buffers(),
                 request,
             )

@@ -35,6 +35,7 @@ mod push;
 mod remotes;
 mod stash;
 mod status;
+mod user_git;
 pub(crate) mod worktrees;
 pub(crate) use comparison::{diff_sides, read_images, verify_image_scope};
 pub(crate) use git_identity::GitIdentity;
@@ -78,15 +79,27 @@ pub(crate) async fn open_worktree_text(
         .await
 }
 
+/// What the runtime's host supplies to Git operations.
+pub(crate) struct HostGit<'a> {
+    pub credential: Option<&'a Arc<pull_request::GitHubCredential>>,
+    pub identity: &'a Arc<GitIdentity>,
+    /// Their login shell names the user's Git and its environment.
+    pub sessions: Option<&'a crate::TerminalSessions>,
+}
+
 pub(crate) async fn call(
     trust: &crate::TrustHandle,
     document: &crate::DocumentHandle,
     monitor: &Arc<RepositoryMonitor>,
-    credential: Option<&Arc<pull_request::GitHubCredential>>,
-    git_identity: &Arc<GitIdentity>,
+    host: HostGit<'_>,
     texts: crate::TextBuffers,
     request: cate_transport::RpcRequest,
 ) -> Reply {
+    let HostGit {
+        credential,
+        identity: git_identity,
+        sessions,
+    } = host;
     match rpc::Call::decode(request.method, request.params) {
         Ok(rpc::Call::Worktrees(())) => {
             bounded_reply::<rpc::Worktrees>(trust.repository_worktrees().await)
@@ -208,23 +221,38 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::PrepareIndexEdit(request)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::PrepareIndexEdit>(
                 trust
                     .repository_index_operation(move |root, storage, authority| {
-                        index_edits::prepare(root, storage, authority, request, &cancelled)
+                        index_edits::prepare(
+                            root,
+                            storage,
+                            authority,
+                            git.as_ref(),
+                            request,
+                            &cancelled,
+                        )
                     })
                     .await,
             )
         }
         Ok(rpc::Call::ApplyIndexEdit(plan)) => {
+            let git = match user_git(sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             bounded_reply::<rpc::ApplyIndexEdit>(
                 trust
                     .repository_index_operation(move |root, storage, authority| {
-                        index_edits::apply(root, storage, authority, plan, &cancelled)
+                        index_edits::apply(root, storage, authority, git.as_ref(), plan, &cancelled)
                     })
                     .await,
             )
@@ -646,6 +674,37 @@ pub(crate) async fn call(
             )
         }
         Err(error) => Reply::Error(error),
+    }
+}
+
+/// The user's Git, or none on a host whose runtime has no login shell.
+async fn user_git(
+    sessions: Option<&crate::TerminalSessions>,
+) -> Result<Option<user_git::UserGit>, RpcError> {
+    let Some(sessions) = sessions else {
+        return Ok(None);
+    };
+    match sessions.shell_program("git").await {
+        Ok(None) => Ok(None),
+        // Never convert without the configuration the user's Git would read.
+        Ok(Some((None, _))) => Err(error(
+            RpcErrorCode::Gone,
+            "Git is not on your login shell's PATH.",
+        )),
+        Ok(Some((Some(executable), environment))) => Ok(Some(user_git::UserGit {
+            executable,
+            environment,
+        })),
+        Err(crate::TerminalSessionError::Native(crate::TrustedProcessError::Untrusted)) => {
+            Err(error(
+                RpcErrorCode::Unauthorized,
+                "trusted workspace required for Git repository operations",
+            ))
+        }
+        Err(_) => Err(error(
+            RpcErrorCode::ResourceExhausted,
+            "The login shell is not ready yet. Try again.",
+        )),
     }
 }
 
