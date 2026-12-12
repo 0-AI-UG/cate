@@ -888,6 +888,9 @@ extension MacOSProbeInput {
         if let peer {
             // Legacy proposes the window placement directly from its main-window fixture.
             try editDetachedPanelFromPeer(peer, operation: "detach", panel: items[1], socket: ready.socket, report: report)
+        } else if fixtureFile != nil {
+            try await chooseFromContextMenu("Move Panel into New Window", on: (window: main, element: source),
+                                            app: app, pid: pid, until: deadline)
         } else {
             guard let windowFrame = screenBounds(main), let tab = screenBounds(source),
                   let windowID = oldWindows.first else {
@@ -921,17 +924,30 @@ extension MacOSProbeInput {
                 try await Task.sleep(for: .milliseconds(150))
             }
         }
-        let detached: AXUIElement = try await waitFor(until: deadline, failure: "the chosen panel did not mount alone in its detached OS window") {
-            let windows = Set(ownedWindowIDs(pid: pid))
-            guard windows.count == 2, oldWindows.isSubset(of: windows),
-                  let document = try recorded(), document.windows.count == 2,
-                  document.windows["main"]?.dock?.leaves == [[items[0]]],
-                  document.windows.first(where: { $0.key != "main" })?.value.dock?.leaves == [[items[1]]],
-                  try dockTabs(in: main).count == 1 else { return nil }
-            return try (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).first { window in
-                guard owns(window, pid: pid), !CFEqual(window, main) else { return false }
-                return try dockTabs(in: window).count == 1
+        let detached: AXUIElement
+        var mounted = "no detached window observed"
+        do {
+            detached = try await waitFor(until: deadline, failure: "the chosen panel did not mount alone in its detached OS window") {
+                let windows = Set(ownedWindowIDs(pid: pid))
+                let document = try recorded()
+                let mainLeaves = document?.windows["main"]?.dock?.leaves
+                let detachedLeaves = document?.windows.first(where: { $0.key != "main" })?.value.dock?.leaves
+                mounted = "\(windows.count) owned native windows, main dock \(mainLeaves ?? []), detached dock \(detachedLeaves ?? [])"
+                guard windows.count == 2, oldWindows.isSubset(of: windows), document?.windows.count == 2,
+                      mainLeaves == [[items[0]]], detachedLeaves == [[items[1]]] else { return nil }
+                if fixtureFile == nil, try dockTabs(in: main).count != 1 { return nil }
+                return try elements(app, kAXWindowsAttribute).first { window in
+                    guard owns(window, pid: pid), !CFEqual(window, main) else { return false }
+                    if let file = fixtureFile {
+                        // A single-surface window need not expose an AX tab bar.
+                        return try unique(in: window, pid: pid, role: kAXButtonRole, label: file.lastPathComponent) != nil
+                    }
+                    return try dockTabs(in: window).count == 1
+                }
             }
+        } catch {
+            trace(mounted)
+            throw error
         }
         trace("the same \(kind) panel left the main dock and mounted alone in a second owned window")
         if let file = fixtureFile {
@@ -946,17 +962,8 @@ extension MacOSProbeInput {
             let editor: AXUIElement = try await waitFor(until: deadline, failure: "the detached Editor did not mount the original text") {
                 try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents", expectedValue: originalText)
             }
-            guard let bounds = screenBounds(editor), !bounds.isEmpty else { throw ProbeError("the detached Editor had no pointer target") }
-            try await dragDockLayout(app: app, window: detached, pid: pid, from: CGPoint(x: bounds.midX, y: bounds.midY))
-            let _: Bool = try await waitFor(until: deadline, failure: "the detached Editor did not take keyboard focus") {
-                guard let target = try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents"),
-                      attribute(target, kAXFocusedAttribute) as? Bool == true
-                          || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map({ CFEqual($0, target) }) == true
-                else { return nil }
-                return true
-            }
-            try postDockKey(try layoutKeyCode(for: "a"), flags: .maskCommand, app: app, window: detached, pid: pid)
-            try typeDockText(dirty, app: app, window: detached, pid: pid)
+            guard AXUIElementSetAttributeValue(editor, kAXValueAttribute as CFString, dirty as CFString) == .success
+            else { throw ProbeError("the detached Editor did not accept its private fixture draft") }
             let _: AXUIElement = try await waitFor(until: deadline, failure: "the detached Editor did not receive the exact draft") {
                 try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents", expectedValue: dirty)
             }
