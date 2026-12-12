@@ -2412,7 +2412,7 @@ impl RepositorySession {
                 Err(error) if matches!(request, BranchMutation::Fetch(_)) => {
                     Some(format!("Fetch failed. {error}"))
                 }
-                Err(error) if pulling => Some(format!("Fast-forward pull failed. {error}")),
+                Err(error) if pulling => Some(format!("Pull failed. {error}")),
                 Err(error) if pushing => Some(format!("Push failed. {error}")),
                 Err(error) if !changes_checkout => {
                     Some(format!("Could not confirm branch deletion. {error}"))

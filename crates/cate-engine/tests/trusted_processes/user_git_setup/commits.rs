@@ -9,22 +9,11 @@ use cate_protocol::repository_rpc::{
 const HOOKED: &str =
     "[core]\n\tautocrlf = true\n\thooksPath = ~/hooks\n[include]\n\tpath = filters\n";
 
-fn install_hook(workspace: &Workspace, name: &str, script: &str) {
+pub(super) fn install_hook(workspace: &Workspace, name: &str, script: &str) {
     install_program(&workspace.home.join("hooks"), name, script);
 }
 
-fn install_program(folder: &Path, name: &str, script: &str) {
-    fs::create_dir_all(folder).unwrap();
-    let program = folder.join(name);
-    fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 impl Workspace {
-    fn git(&self, args: &[&str]) -> String {
-        String::from_utf8(git(&self.root, &self.home, args)).unwrap()
-    }
-
     /// Stages `stored staged` and edits the file again on top of it.
     fn stage_an_edit(&self) {
         fs::write(self.root.join(NOTES), "work staged\r\n").unwrap();

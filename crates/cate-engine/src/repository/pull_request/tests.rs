@@ -75,8 +75,12 @@ fn private_git_helper_reads_anonymous_channel_only_for_approved_repository() {
     let path = root.parent().unwrap().join("credential.json");
     credential_fixture(&path);
     let credential = GitHubCredential::from_file(&path, &root).unwrap();
-    const REMOTE: &str = "https://github.com/owner/project.git";
-    for (path, gets_credential) in [("owner/project.git", true), ("owner/other.git", false)] {
+    for (remote, path, gets_credential) in [
+        ("project.git", "owner/project.git", true),
+        ("project.git", "owner/other.git", false),
+        ("project", "owner/project", true),
+    ] {
+        let remote = format!("https://github.com/owner/{remote}");
         let mut command = Command::new("/bin/sh");
         command
             .args([
@@ -92,7 +96,7 @@ fn private_git_helper_reads_anonymous_channel_only_for_approved_repository() {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_TERMINAL_PROMPT", "0");
-        credential.configure_git(&mut command, REMOTE).unwrap();
+        credential.configure_git(&mut command, &remote).unwrap();
         assert!(!format!("{command:?}").contains("fixture_only_token"));
         let output = command.args(["credential", "fill"]).output().unwrap();
         assert_eq!(output.status.success(), gets_credential);

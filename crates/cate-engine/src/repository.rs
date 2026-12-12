@@ -36,6 +36,7 @@ mod remotes;
 mod stash;
 mod status;
 mod user_git;
+mod user_remote;
 pub(crate) mod worktrees;
 pub(crate) use comparison::{diff_sides, read_images, verify_image_scope};
 pub(crate) use git_identity::GitIdentity;
@@ -685,37 +686,63 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::FetchRemote(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             let credential = credential.cloned();
             bounded_reply::<rpc::FetchRemote>(
                 trust
                     .repository_index_operation(move |root, _, _| {
-                        fetch::fetch(root, request, credential.as_deref(), &cancelled)
+                        fetch::fetch(root, &git, request, credential.as_deref(), &cancelled)
                     })
                     .await,
             )
         }
         Ok(rpc::Call::PullFastForward(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             let credential = credential.cloned();
             bounded_reply::<rpc::PullFastForward>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        pull::pull(root, storage, request, credential.as_deref(), &cancelled)
+                        pull::pull(
+                            root,
+                            storage,
+                            &git,
+                            request,
+                            credential.as_deref(),
+                            &cancelled,
+                        )
                     })
                     .await,
             )
         }
         Ok(rpc::Call::PushBranch(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             let credential = credential.cloned();
             bounded_reply::<rpc::PushBranch>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        push::push(root, storage, request, credential.as_deref(), &cancelled)
+                        push::push(
+                            root,
+                            storage,
+                            &git,
+                            request,
+                            credential.as_deref(),
+                            &cancelled,
+                        )
                     })
                     .await,
             )

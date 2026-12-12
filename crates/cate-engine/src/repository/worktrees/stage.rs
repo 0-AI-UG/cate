@@ -454,7 +454,7 @@ fn git(stage: &Stage, step: GitStep<'_>, cancelled: &AtomicBool) -> Result<(), R
         }
     ) {
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", GIT_AUTH_WRAPPER, "cate-git"]);
+        command.args(["-c", GIT_AUTH_WRAPPER, "cate-git", "/usr/bin/git"]);
         command
     } else {
         Command::new("/usr/bin/git")

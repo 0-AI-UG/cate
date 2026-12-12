@@ -79,12 +79,12 @@ impl NativeCommit<'_> {
             .ok_or_else(|| error(RpcErrorCode::Conflict, "The commit message is empty."))
     }
 
-    /// Write the commit object. It is checked against `tree`, `parent` and
+    /// Write the commit object. It is checked against `tree`, `parents` and
     /// `message`, so nothing but these can be published.
     pub(super) fn create(
         &self,
         tree: ObjectId,
-        parent: Option<ObjectId>,
+        parents: &[ObjectId],
         author: &Signature,
         message: &str,
     ) -> Result<(ObjectId, Commit), RpcError> {
@@ -102,7 +102,7 @@ impl NativeCommit<'_> {
         if sign == "true" {
             command.arg("-S");
         }
-        if let Some(parent) = parent {
+        for parent in parents {
             command.arg("-p").arg(parent.to_string());
         }
         command
@@ -128,7 +128,7 @@ impl NativeCommit<'_> {
             .map_err(|_| unverifiable())?;
         let same_message = commit.encoding.is_some()
             || commit.message.trim_ascii_end() == message.as_bytes().trim_ascii_end();
-        if commit.tree != tree || commit.parents.as_slice() != parent.as_slice() || !same_message {
+        if commit.tree != tree || commit.parents.as_slice() != parents || !same_message {
             return Err(unverifiable());
         }
         Ok((id, commit))

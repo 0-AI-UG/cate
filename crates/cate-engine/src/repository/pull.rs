@@ -8,7 +8,10 @@ use super::{
     error,
     fetch::{FETCH_TIMEOUT, FetchPlan},
     pull_request::GitHubCredential,
-    unverifiable, verify_metadata_file,
+    unverifiable,
+    user_git::HostedGit,
+    user_remote::Transfer,
+    verify_metadata_file,
     worktrees::SelectedIndexCheckout,
 };
 use cate_protocol::{
@@ -31,6 +34,7 @@ pub(super) struct Upstream {
 pub(super) fn pull(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: PullFastForwardRequest,
     credential: Option<&GitHubCredential>,
     cancelled: &AtomicBool,
@@ -43,6 +47,15 @@ pub(super) fn pull(
     }
     let deadline = Instant::now() + FETCH_TIMEOUT;
     check_ready(deadline, cancelled)?;
+    if let Some(git) = git {
+        return Transfer {
+            git,
+            credential,
+            deadline,
+            cancelled,
+        }
+        .pull(root, storage, &request);
+    }
     if let Some(selection) = &request.checkout {
         let selected = SelectedIndexCheckout::open(root, storage, selection)?;
         let read = selected.repository()?;

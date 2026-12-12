@@ -6,7 +6,10 @@ use super::{
     },
     consume_metadata_entry, error, metadata_limit,
     pull_request::{GIT_AUTH_WRAPPER, GitHubCredential},
-    real_directory, unverifiable, verify_metadata_file, verify_read_metadata,
+    real_directory, unverifiable,
+    user_git::HostedGit,
+    user_remote::Transfer,
+    verify_metadata_file, verify_read_metadata,
 };
 use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::FetchRemoteRequest};
 use gix::bstr::BStr;
@@ -41,6 +44,7 @@ pub(super) struct FetchPlan {
 
 pub(super) fn fetch(
     root: &Path,
+    git: &HostedGit,
     request: FetchRemoteRequest,
     credential: Option<&GitHubCredential>,
     cancelled: &AtomicBool,
@@ -53,9 +57,18 @@ pub(super) fn fetch(
     }
     let deadline = Instant::now() + FETCH_TIMEOUT;
     check_ready(deadline, cancelled)?;
+    let remote = request.remote.as_deref().unwrap_or(DEFAULT_REMOTE);
+    if let Some(git) = git {
+        return Transfer {
+            git,
+            credential,
+            deadline,
+            cancelled,
+        }
+        .fetch(root, remote);
+    }
     let read = RepositoryRead::open(root)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
-    let remote = request.remote.as_deref().unwrap_or(DEFAULT_REMOTE);
     FetchPlan::prepare(&read, root, remote)?.run(&read, credential, deadline, cancelled)
 }
 
@@ -178,7 +191,7 @@ pub(super) fn transport_command(
     }
     let mut command = if authorization.is_some() {
         let mut wrapper = Command::new("/bin/sh");
-        wrapper.args(["-c", GIT_AUTH_WRAPPER, "cate-git"]);
+        wrapper.args(["-c", GIT_AUTH_WRAPPER, "cate-git", "/usr/bin/git"]);
         configure_git_mutation_command(read, wrapper)
     } else {
         git_mutation_command(read)

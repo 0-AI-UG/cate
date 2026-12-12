@@ -790,7 +790,7 @@ impl RepositoryPane {
             let inventory = Arc::clone(&form.inventory);
             bind_button_action(
                 Button::new("repository-remote-pull-fast-forward")
-                    .label("Pull (Fast-Forward)")
+                    .label("Pull")
                     .disabled(branch_remote_disabled),
                 cx,
                 move |view, _, cx| {

@@ -9,6 +9,8 @@ use super::{
     pull::{configured_upstream, upstream_configs, verify_head},
     pull_request::GitHubCredential,
     unverifiable,
+    user_git::HostedGit,
+    user_remote::Transfer,
     worktrees::SelectedIndexCheckout,
 };
 use cate_protocol::{RpcError, RpcErrorCode, repository_rpc::PushBranchRequest};
@@ -28,6 +30,7 @@ const RECEIVE_PACK: &str = "--receive-pack=/usr/bin/git -c core.hooksPath=/dev/n
 pub(super) fn push(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: PushBranchRequest,
     credential: Option<&GitHubCredential>,
     cancelled: &AtomicBool,
@@ -40,6 +43,15 @@ pub(super) fn push(
     }
     let deadline = Instant::now() + FETCH_TIMEOUT;
     check_ready(deadline, cancelled)?;
+    if let Some(git) = git {
+        return Transfer {
+            git,
+            credential,
+            deadline,
+            cancelled,
+        }
+        .push(root, storage, &request);
+    }
     let selected = request
         .checkout
         .as_ref()

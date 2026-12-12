@@ -5,7 +5,9 @@
 use super::{
     RepositoryRead,
     branch_mutation::{check_ready, wait_for_mutation},
-    error, unverifiable,
+    error,
+    pull_request::GIT_AUTH_WRAPPER,
+    unverifiable,
 };
 use cate_protocol::{RpcError, RpcErrorCode};
 use std::{
@@ -27,6 +29,7 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 /// Enough for Git's own message, also after some output of a filter.
 const MAX_REASON_BYTES: u64 = 16 * 1024;
 const MAX_REASON_CHARS: usize = 300;
+const MAX_TRANSFER_CHARS: usize = 1000;
 
 /// The line in which Git says why it stopped.
 fn reason(stderr: &[u8]) -> Option<String> {
@@ -54,16 +57,42 @@ fn shown(line: &str) -> String {
 
 /// A mutation Git did not complete, or whose hook failed.
 pub(super) struct Failed {
-    stderr: Vec<u8>,
+    output: Vec<u8>,
 }
 
 impl Failed {
     pub(super) fn refusal(&self, refusal: &str) -> RpcError {
-        refused(refusal, &self.stderr)
+        refused(refusal, &self.output)
     }
 
     pub(super) fn first_line(&self) -> Option<String> {
-        first_line(&self.stderr)
+        first_line(&self.output)
+    }
+
+    /// The last lines a transfer wrote, as `refusal` when there are none. The
+    /// cause can come from SSH, a hook, the server or a merge.
+    pub(super) fn everything(&self, refusal: &str) -> RpcError {
+        let output = String::from_utf8_lossy(&self.output);
+        let mut room = MAX_TRANSFER_CHARS;
+        let mut lines: Vec<_> = output
+            .lines()
+            .rev()
+            .filter(|line| !line.starts_with("hint:") && !line.trim().is_empty())
+            .map(shown)
+            .take_while(|line| {
+                let length = line.chars().count() + 1;
+                room = room.saturating_sub(length);
+                room > 0
+            })
+            .collect();
+        lines.reverse();
+        error(
+            RpcErrorCode::Conflict,
+            &match lines.join("\n") {
+                lines if lines.is_empty() => refusal.to_owned(),
+                lines => lines,
+            },
+        )
     }
 
     /// For an operation that took effect before its hook failed.
@@ -102,7 +131,19 @@ impl UserGit {
     /// Git in `read`'s checkout. It never prompts and takes no lock it can do
     /// without. A `GIT_DIR` of the shell cannot point it at another repository.
     pub(super) fn command(&self, read: &RepositoryRead<'_>) -> Command {
-        let mut command = Command::new(&self.executable);
+        self.prepare(Command::new(&self.executable), read)
+    }
+
+    /// The same Git for `GitHubCredential::configure_git`.
+    pub(super) fn authenticated_command(&self, read: &RepositoryRead<'_>) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", GIT_AUTH_WRAPPER, "cate-git"])
+            .arg(&self.executable);
+        self.prepare(command, read)
+    }
+
+    fn prepare(&self, mut command: Command, read: &RepositoryRead<'_>) -> Command {
         command.env_clear().envs(&self.environment);
         for name in [
             "GIT_DIR",
@@ -203,26 +244,58 @@ impl UserGit {
     /// stops it. Programs its hooks leave behind keep running, also when they
     /// hold its output open.
     pub(super) fn mutate(
+        command: Command,
+        deadline: Instant,
+        cancelled: &AtomicBool,
+    ) -> Result<Result<(), Failed>, RpcError> {
+        Self::change(command, false, deadline, cancelled)
+    }
+
+    /// `mutate` for a command that also prints why it stopped.
+    pub(super) fn transfer(
+        command: Command,
+        deadline: Instant,
+        cancelled: &AtomicBool,
+    ) -> Result<Result<(), Failed>, RpcError> {
+        Self::change(command, true, deadline, cancelled)
+    }
+
+    /// `printed` also keeps what the command prints, and the end of a long
+    /// output instead of its start.
+    fn change(
         mut command: Command,
+        printed: bool,
         deadline: Instant,
         cancelled: &AtomicBool,
     ) -> Result<Result<(), Failed>, RpcError> {
         check_ready(deadline, cancelled)?;
-        let mut child = command
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+        let pipe = |_| error(RpcErrorCode::Internal, "could not read Git's output");
+        let (mut output, writer) = std::io::pipe().map_err(pipe)?;
+        if printed {
+            command.stdout(writer.try_clone().map_err(pipe)?);
+        } else {
+            command.stdout(Stdio::null());
+        }
+        let child = command
+            .stderr(writer)
             .spawn()
             .map_err(|_| error(RpcErrorCode::Gone, "Git executable is unavailable"))?;
-        let mut stderr = child.stderr.take().expect("piped Git errors");
+        // It holds this end of the pipe.
+        drop(command);
         let kept = Arc::new(Mutex::new(Vec::new()));
         let writing = Arc::clone(&kept);
         // Reads on for a program left behind, which must not lose its output.
         let reader = thread::spawn(move || {
             let mut part = [0; 4096];
-            while let Ok(read @ 1..) = stderr.read(&mut part) {
+            while let Ok(read @ 1..) = output.read(&mut part) {
                 let mut kept = writing.lock().unwrap_or_else(|error| error.into_inner());
-                let room = MAX_REASON_BYTES as usize - kept.len();
-                kept.extend_from_slice(&part[..read.min(room)]);
+                kept.extend_from_slice(&part[..read]);
+                let excess = kept.len().saturating_sub(MAX_REASON_BYTES as usize);
+                if printed {
+                    kept.drain(..excess);
+                } else {
+                    kept.truncate(MAX_REASON_BYTES as usize);
+                }
             }
         });
         if wait_for_mutation(child, deadline)?.success() {
@@ -232,11 +305,11 @@ impl UserGit {
         while !reader.is_finished() && ended.elapsed() < LAST_WORDS {
             thread::sleep(Duration::from_millis(5));
         }
-        let stderr = kept
+        let output = kept
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        Ok(Err(Failed { stderr }))
+        Ok(Err(Failed { output }))
     }
 
     /// The fetch mappings of every remote, with includes applied.

@@ -233,7 +233,7 @@ in Git history and the sibling checkout.
   Discard. Commits run hooks and can sign with SSH, OpenPGP or X.509 keys
   from host-private files.
 - Branch create, switch, track, delete and merged cleanup. Fetch,
-  fast-forward Pull and Push. The commit card has Electron's Stash changes
+  Pull and Push through the user's own Git. The commit card has Electron's Stash changes
   and Pop latest stash icon buttons.
 - Worktrees is Electron's read-only list: the primary checkout and each
   ready linked checkout, tagged "changes" for the current scope. A row
@@ -552,9 +552,9 @@ in Git history and the sibling checkout.
 ### Repository, Worktrees and Review
 
 - Installed Kiro acceptance for Review fragments.
-- Push, Fetch, Pull and worktree merges do not use the user's own Git setup:
-  SSH remotes and credential helpers are refused. The other Git operations of
-  architecture section 9.5 do. Switching branches, Stash, Pop and Commit stop
+- Worktree merges and updates do not use the user's own Git setup. The other
+  Git operations of architecture section 9.5 do. Files with merge conflicts
+  can only be staged in a terminal. Switching branches, Stash, Pop and Commit stop
   after 30 to 35 seconds, hooks included, and other repository reads wait for
   them. Commit hooks need Git 2.36. Stage still refuses files over 16 MiB.
 - Pull Requests leftovers: GitHub settings, the Repository remote picker and

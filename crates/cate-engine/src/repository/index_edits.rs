@@ -382,17 +382,18 @@ fn decode(bytes: Option<&[u8]>, kind: hash::Kind) -> Result<State, RpcError> {
     )
     .map_err(|_| unverifiable())?;
     state.verify_entries().map_err(|_| unverifiable())?;
-    if state.is_sparse()
-        || state.link().is_some()
-        || state
-            .entries()
-            .iter()
-            .any(|entry| entry.stage() != entry::Stage::Unconflicted)
+    if state
+        .entries()
+        .iter()
+        .any(|entry| entry.stage() != entry::Stage::Unconflicted)
     {
         return Err(error(
             RpcErrorCode::Conflict,
-            "sparse, split, or unmerged Git index",
+            "This checkout has merge conflicts. Resolve them and run `git add` on their files first.",
         ));
+    }
+    if state.is_sparse() || state.link().is_some() {
+        return Err(error(RpcErrorCode::Conflict, "sparse or split Git index"));
     }
     Ok(state)
 }

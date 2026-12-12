@@ -24,6 +24,8 @@ use std::{
 mod branches;
 #[path = "user_git_setup/commits.rs"]
 mod commits;
+#[path = "user_git_setup/remotes.rs"]
+mod remotes;
 
 const NOTES: &str = "notes.txt";
 
@@ -149,10 +151,21 @@ impl Workspace {
         String::from_utf8(blob).unwrap()
     }
 
+    fn git(&self, args: &[&str]) -> String {
+        String::from_utf8(git(&self.root, &self.home, args)).unwrap()
+    }
+
     async fn stop(self) {
         self.shutdown.send(()).unwrap();
         self.serving.await.unwrap().unwrap();
     }
+}
+
+fn install_program(folder: &Path, name: &str, script: &str) {
+    fs::create_dir_all(folder).unwrap();
+    let program = folder.join(name);
+    fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// A clean filter from an included file, found on the shell's PATH. It leaves

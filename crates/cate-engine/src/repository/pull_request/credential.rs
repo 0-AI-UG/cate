@@ -16,7 +16,8 @@ const MAX_FILE_BYTES: u64 = 2048;
 // The entire helper response fits in the minimum Unix atomic pipe write.
 const MAX_TOKEN_BYTES: usize = 448;
 
-pub(crate) const GIT_AUTH_WRAPPER: &str = r#"exec 3<&0; exec </dev/null; exec /usr/bin/git "$@""#;
+/// Runs the Git named by the first argument.
+pub(crate) const GIT_AUTH_WRAPPER: &str = r#"exec 3<&0; exec </dev/null; exec "$@""#;
 const GIT_HELPER: &str = r#"!f() {
     [ "$1" = get ] || return 0;
     protocol= host= path=
@@ -151,12 +152,17 @@ impl GitHubCredential {
         command: &mut Command,
         exact_remote: &str,
     ) -> Result<(), RpcError> {
-        if exact_remote != self.https_remote() {
-            return Err(error(
-                RpcErrorCode::Unauthorized,
-                "GitHub credential does not match the checkout origin",
-            ));
-        }
+        // Git asks for exactly the path this address has.
+        let path = Url::parse(exact_remote)
+            .ok()
+            .filter(|url| self.https_remote_for(url).is_some())
+            .map(|url| url.path().trim_start_matches('/').to_owned())
+            .ok_or_else(|| {
+                error(
+                    RpcErrorCode::Unauthorized,
+                    "GitHub credential does not match the checkout origin",
+                )
+            })?;
         let failed = |_| {
             error(
                 RpcErrorCode::Internal,
@@ -173,7 +179,7 @@ impl GitHubCredential {
         drop(writer);
         command
             .stdin(Stdio::from(reader))
-            .env("CATE_GIT_CREDENTIAL_PATH", format!("{}.git", self.origin.0))
+            .env("CATE_GIT_CREDENTIAL_PATH", path)
             .args(["-c", "credential.useHttpPath=true", "-c"])
             .arg(format!("credential.{exact_remote}.helper={GIT_HELPER}"));
         Ok(())

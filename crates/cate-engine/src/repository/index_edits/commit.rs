@@ -5,8 +5,9 @@ use super::{
     unverifiable, valid_repository_path,
 };
 use crate::repository::{
-    MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, MAX_GIT_METADATA_ENTRIES, error,
-    git_identity::GitIdentity, metadata_limit, status::TreeBudget, user_git::HostedGit,
+    MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, MAX_GIT_METADATA_ENTRIES,
+    comparison::commit_id, error, git_identity::GitIdentity, metadata_limit, status::TreeBudget,
+    user_git::HostedGit, verify_metadata_file,
 };
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -28,6 +29,7 @@ use gix::{
         store::WriteReflog,
         transaction::{PreviousValue, RefEdit},
     },
+    state::InProgress,
     status::tree_index::TrackRenames,
 };
 use sha2::{Digest, Sha256};
@@ -127,7 +129,8 @@ pub(in crate::repository) fn apply(
         };
         verify()?;
         let displayed = write_tree(read, &observed.state, cancelled)?;
-        if displayed == observed.head.tree {
+        let merging = !observed.head.merging.is_empty();
+        if displayed == observed.head.tree && !merging {
             return Err(error(
                 RpcErrorCode::Conflict,
                 "there are no staged changes to commit",
@@ -182,6 +185,8 @@ pub(in crate::repository) fn apply(
             "{}: {}",
             if observed.head.parent.is_none() {
                 "commit (initial)"
+            } else if merging {
+                "commit (merge)"
             } else {
                 "commit"
             },
@@ -190,14 +195,18 @@ pub(in crate::repository) fn apply(
         if !message.ends_with('\n') {
             message.push('\n');
         }
+        let parents: Vec<_> = (observed.head.parent.iter())
+            .chain(&observed.head.merging)
+            .copied()
+            .collect();
         let (commit, committer) = if let Some(native) = &native {
-            let (id, commit) = native.create(tree, observed.head.parent, &signature, &message)?;
+            let (id, commit) = native.create(tree, &parents, &signature, &message)?;
             verify()?;
             (id, commit.committer)
         } else {
             let mut commit = objs::Commit {
                 tree,
-                parents: observed.head.parent.into_iter().collect(),
+                parents: parents.into(),
                 author: signature.clone(),
                 committer: signature.clone(),
                 encoding: None,
@@ -270,6 +279,9 @@ pub(in crate::repository) fn apply(
                 "could not publish the Git commit",
             ));
         }
+        if merging {
+            finish_merge(read);
+        }
         let head_reflog_warning = head_reflog
             .zip(head_line)
             .is_some_and(|(reflog, line)| reflog.append(read, &line).is_err());
@@ -337,6 +349,8 @@ struct ObservedHead {
     name: gix::refs::FullName,
     target: Target,
     parent: Option<ObjectId>,
+    /// The other parents of a merge in progress.
+    merging: Vec<ObjectId>,
     tree: ObjectId,
 }
 
@@ -405,6 +419,9 @@ fn observe<'a>(
     } else {
         part(&mut digest, &[]);
     }
+    for id in &head.merging {
+        part(&mut digest, id.as_slice());
+    }
     if let Some(file) = &index {
         let (device, inode, len, seconds, nanos) = file.stamp();
         digest.update([1]);
@@ -445,7 +462,13 @@ fn observe<'a>(
 fn verify_checkout(checkout: &Checkout<'_>, read: &RepositoryRead<'_>) -> Result<(), RpcError> {
     checkout.verify()?;
     read.verify()?;
-    if read.repo.state().is_some() {
+    let unfinished = match read.repo.state() {
+        None => false,
+        // Its stashed changes must come back, which Git does itself.
+        Some(InProgress::Merge) => read.layout.admin.join("MERGE_AUTOSTASH").exists(),
+        Some(_) => true,
+    };
+    if unfinished {
         return Err(error(
             RpcErrorCode::Conflict,
             "another Git operation is in progress",
@@ -524,8 +547,33 @@ fn read_head(read: &RepositoryRead<'_>) -> Result<ObservedHead, RpcError> {
         name: head.name,
         target: head.target,
         parent,
+        merging: merge_heads(read)?,
         tree,
     })
+}
+
+fn merge_heads(read: &RepositoryRead<'_>) -> Result<Vec<ObjectId>, RpcError> {
+    let path = read.layout.admin.join("MERGE_HEAD");
+    verify_metadata_file(&path)?;
+    let heads = match fs::read_to_string(path) {
+        Ok(heads) => heads,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(unverifiable()),
+    };
+    heads.lines().map(|id| commit_id(&read.repo, id)).collect()
+}
+
+/// The commit exists. Git removes the same files after `git commit`.
+fn finish_merge(read: &RepositoryRead<'_>) {
+    for name in [
+        "MERGE_HEAD",
+        "MERGE_RR",
+        "MERGE_MSG",
+        "MERGE_MODE",
+        "AUTO_MERGE",
+    ] {
+        let _ = fs::remove_file(read.layout.admin.join(name));
+    }
 }
 
 /// Whether two index files stage the same content. Git rewrites an index for

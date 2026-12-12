@@ -812,31 +812,32 @@ The client refreshes the stash and working comparison after the operation.
 The observation precedes Git's own locking. A concurrent external Git
 process can change the shared stash between those steps.
 
-Fetch is an explicit repository-wide operation. The runtime resolves the
-configured remote and checks that its fetch mappings write only to that
-remote's tracking namespace. Native Git updates and prunes those refs
-atomically. This path accepts anonymous HTTPS and bare repositories
-confined to the workspace, and can authenticate to an explicitly
-authorized GitHub HTTPS repository with the runtime-owned credential.
-Preflight rejects repository-provided credential and HTTP overrides
-and URL rewrites. The subprocess disables hooks and
-environment-provided credential helpers. A concurrent external Git
-configuration change can still race preflight.
+Fetch, Pull and Push follow the user's own Git setup too. They run `git fetch
+--prune`, `git pull` and `git push` against the remote `origin`, so Git chooses
+the address, branches, tags and merge or rebase from its configuration. SSH,
+credential helpers and hooks work as in the user's terminal, without a prompt.
+Fetch covers the whole repository. Pull and Push bind the selected checkout, its
+displayed branch and commit, which the runtime rechecks before it starts Git. A
+failure shows the last lines Git wrote, because the cause can come from SSH, a
+hook or the server.
 
-Pull (Fast-Forward) resolves the selected local branch's configured
-upstream, fetches through the same scoped transport, and integrates the
-observed upstream commit using native Git's fast-forward-only rule.
-The runtime rechecks the checkout and HEAD after fetching. A refused
-integration leaves the fetched tracking refs available for inspection.
-Repositories that require configured merge signature verification are
-refused before Fetch so the rule remains in force.
+A runtime that was given a GitHub credential uses it when `origin` is that
+repository's HTTPS address. It then replaces the user's helpers for the
+operation, because Git would hand them the credential to store.
 
-Push verifies the displayed checkout and attached branch tip, then
-publishes that exact commit to its configured upstream branch. Native Git
-applies the non-forcing update. The runtime validates the configured push
-endpoint and accepts a workspace-confined bare repository or an authorized
-GitHub HTTPS repository. Local transfer disables sender and receiving
-hooks. A push publishes no working-tree or index content.
+A Pull that stops with conflicts leaves them in the checkout, as Git does.
+Commit finishes a merge once its conflicts are resolved and staged: it records
+the merged commits as further parents and removes Git's merge files. It refuses
+other unfinished operations, such as a rebase, and a merge holding automatically
+stashed changes.
+
+A host without a login shell has no Git setup of a user. There the runtime
+verifies the remote address and fetch mappings itself and accepts anonymous
+HTTPS, the credential's GitHub repository and bare repositories confined to the
+workspace. Repository-provided credential, HTTP and URL overrides are refused
+and hooks stay off. Fetch writes only to the remote's tracking namespace, Pull
+only fast-forwards to the configured upstream, and Push publishes exactly the
+displayed commit to it.
 
 Merge (Fast-Forward) takes an exact local source branch and commit from the
 selected checkout's branch inventory. The runtime validates that source and
