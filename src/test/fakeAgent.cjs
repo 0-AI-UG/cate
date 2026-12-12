@@ -355,9 +355,14 @@ async function interactive() {
       dialog.trust = () => { fs.writeFileSync(at('codex-trusted'), ''); resolve() }
     })
   }
+  // It reads no input until its start screen is drawn, as a CLI busy starting.
+  process.stdin.pause()
   await cli.open()
+  await pause(50)
   say(`FAKE_AGENT_READY ${agentId}`)
   say('> ')
+  await pause(50)
+  process.stdin.resume()
 }
 
 const probe = args.includes('--version') || args[0] === 'login' || args[0] === 'auth'
