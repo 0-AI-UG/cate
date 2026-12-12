@@ -3,12 +3,12 @@
 //! link (the shared web link or `cate://pair?...`) fills in Join Workspace for the person to confirm,
 //! and a web URL opens in a Browser panel of the shown workspace.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What an opened URL asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum OpenRequest {
-    /// A local folder, resolved like legacy `realPath`.
+    /// A local workspace path, resolved like legacy `realPath`.
     Folder(PathBuf),
     /// A pairing link, shown in Join Workspace without joining.
     Join(String),
@@ -23,7 +23,12 @@ pub(super) fn classify(url: &str) -> Option<OpenRequest> {
     }
     let parsed = url::Url::parse(url).ok()?;
     match parsed.scheme() {
-        "file" => folder(&parsed.to_file_path().ok()?).map(OpenRequest::Folder),
+        "file" => {
+            let path = parsed.to_file_path().ok()?;
+            // The workspace opener reports paths that disappeared or are
+            // not folders. Let it reject them the same way as other opens.
+            Some(OpenRequest::Folder(path.canonicalize().unwrap_or(path)))
+        }
         "http" | "https" => Some(OpenRequest::Web(parsed.into())),
         _ => None,
     }
@@ -39,17 +44,11 @@ pub(super) fn loopback(url: &str) -> bool {
     })
 }
 
-/// The real path of an existing directory: one folder reached two ways is
-/// one workspace.
-fn folder(path: &Path) -> Option<PathBuf> {
-    let path = path.canonicalize().ok()?;
-    path.is_dir().then_some(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use cate_test_support::TestRun;
+    use std::path::Path;
 
     #[test]
     fn opened_folders_pairing_links_and_web_urls_are_the_only_requests() {
@@ -64,8 +63,12 @@ mod tests {
             classify(&url(&folder)),
             Some(OpenRequest::Folder(folder.canonicalize().unwrap()))
         );
-        assert_eq!(classify(&url(&file)), None);
-        assert_eq!(classify(&url(&fixture.root().join("missing"))), None);
+        assert_eq!(
+            classify(&url(&file)),
+            Some(OpenRequest::Folder(file.canonicalize().unwrap()))
+        );
+        let missing = fixture.root().join("missing");
+        assert_eq!(classify(&url(&missing)), Some(OpenRequest::Folder(missing)));
         let link = "cate://pair?r=aaaabbbbccccdddd&k=eeee";
         assert_eq!(classify(link), Some(OpenRequest::Join(link.into())));
         let link = "https://connect.cate.cero-ai.com/pair#code";
