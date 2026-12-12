@@ -2801,7 +2801,8 @@ impl FilesPane {
                 let toggled = group.path.clone();
                 let header = Button::new(format!("workspace-match-group-{id:?}-{group_index}"))
                     .ghost()
-                    .w_full()
+                    .flex_1()
+                    .min_w_0()
                     .accessibility_label(if collapsed {
                         format!("Expand {path}")
                     } else {
@@ -2853,20 +2854,19 @@ impl FilesPane {
                         .items_center()
                         .child(header)
                         .when(hovered, |row| {
-                            row.child(
+                            row.child(super::bind_button_action(
                                 design::icon_button(
-                                    format!("workspace-match-dismiss-file-{id:?}-{group_index}"),
+                                    format!("workspace-match-dismiss-file-{id:?}-{dismissed:?}"),
                                     Glyph::Close,
                                     "Dismiss file",
-                                )
-                                .on_click(cx.listener(
-                                    move |view, _, _, cx| {
-                                        view.search_groups.dismiss_file(dismissed.clone());
-                                        view.hovered_group = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
+                                ),
+                                cx,
+                                move |view, _, cx| {
+                                    view.search_groups.dismiss_file(dismissed.clone());
+                                    view.hovered_group = None;
+                                    cx.notify();
+                                },
+                            ))
                         });
                 let lines = (!collapsed).then(|| {
                     group.lines.iter().map(|line| {
