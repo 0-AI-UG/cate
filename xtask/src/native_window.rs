@@ -976,6 +976,15 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
                         .data,
                 );
             }
+            if matches!(mode, WindowMode::DesktopDock) {
+                probe.env(
+                    "CATE_NATIVE_FIXTURE_DOCK_WORKSPACE",
+                    &workspace
+                        .as_ref()
+                        .ok_or("native Dock verification requires its private workspace fixture")?
+                        .folder,
+                );
+            }
             if let Some((path, digest)) = &pdf_fixture {
                 probe.arg(path).arg(digest);
             }

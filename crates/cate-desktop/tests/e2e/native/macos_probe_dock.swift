@@ -40,7 +40,8 @@ extension MacOSProbeInput {
     /// which becomes the picked type by press or by its one-letter key.
     static func verifyDock(pid: Int32, report: URL) async throws {
         if let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_DOCK_LAYOUT_CASE"] {
-            if ["active-canvas-shortcut", "active-canvas-camera", "canvas-close-move"].contains(mode) {
+            if ["active-canvas-shortcut", "active-canvas-camera", "canvas-close-move",
+                "canvas-close-running", "canvas-close-running-undo"].contains(mode) {
                 try await verifyActiveCanvasShortcut(pid: pid, report: report, mode: mode)
                 return
             }
@@ -261,7 +262,7 @@ extension MacOSProbeInput {
 
     private static func verifyActiveCanvasShortcut(pid: Int32, report: URL, mode: String) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(55))
+        let deadline = clock.now.advanced(by: .seconds(mode.hasPrefix("canvas-close-running") ? 72 : 55))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
         let ready = try JSONDecoder().decode(DockLayoutWitness.Engine.self,
@@ -447,6 +448,68 @@ extension MacOSProbeInput {
             }
             outcomes["cancelPreservedBothCanvases"] = true
             outcomes["closedCanvasMovedSameTerminalInOneEdit"] = true
+        }
+        if mode.hasPrefix("canvas-close-running") {
+            let workspace = try dockFixtureWorkspace()
+            let script = workspace.appendingPathComponent("dockhold")
+            let receipt = workspace.appendingPathComponent("dock-hold.pid")
+            try Data("printf '%s\\n' \"$$\" > dock-hold.pid\nexec /bin/sleep 600\n".utf8)
+                .write(to: script, options: .withoutOverwriting)
+            let focus = try await desktopControl("Focus terminal", role: kAXButtonRole, app: app, pid: pid,
+                                                 until: deadline, activate: true)
+            guard CFEqual(focus.window, window) else { throw ProbeError("the Canvas Terminal was in another window") }
+            try press(focus.element, until: deadline, name: "Focus terminal")
+            try await Task.sleep(for: .seconds(1))
+            try typeDockText("sh dockhold", app: app, window: window, pid: pid)
+            try postDockKey(36, app: app, window: window, pid: pid)
+            let program: Int32 = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(12))),
+                                                   failure: "the Canvas Terminal did not start its receipt-backed sleep") {
+                guard let text = try? String(contentsOf: receipt, encoding: .utf8),
+                      let running = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      running > 1, kill(running, 0) == 0,
+                      try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "sleep") != nil else { return nil }
+                return running
+            }
+            trace("the mounted Canvas Terminal started foreground sleep pid \(program)")
+            let question = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
+            func requestRunningCanvasClose() async throws {
+                guard let close = try unique(in: tabs[1], pid: pid, role: kAXButtonRole, label: "Close panel") else {
+                    throw ProbeError("the selected Canvas tab offered no Close panel button")
+                }
+                try press(close, until: deadline, name: "Close Canvas containing the running program")
+                try await answerDockDialog("Delete All Panels", in: window, pid: pid, titled: "Close this canvas?",
+                                           offering: ["Move to Another Canvas", "Delete All Panels", "Cancel"], until: deadline)
+            }
+            try await requestRunningCanvasClose()
+            try await answerDockDialog("Cancel", in: window, pid: pid, titled: question,
+                                       offering: ["Close", "Cancel"], until: deadline)
+            let _: Bool = try await waitFor(until: deadline, failure: "Cancel lost the Canvas, Terminal, or foreground process") {
+                guard messageDialog(in: window, pid: pid, offering: ["Close", "Cancel"]) == nil,
+                      try snapshot() == placed, kill(program, 0) == 0,
+                      try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "sleep") != nil else { return nil }
+                return true
+            }
+            trace("Cancel preserved the Canvas layout and foreground sleep pid \(program)")
+            try await requestRunningCanvasClose()
+            try await answerDockDialog("Close", in: window, pid: pid, titled: question,
+                                       offering: ["Close", "Cancel"], until: deadline)
+            let _: Bool = try await waitFor(until: deadline, failure: "Close did not remove the Canvas and stop its program") {
+                guard let document = try snapshot(), document.canvases.count == 1, document.canvases[secondary] == nil,
+                      document.windows["main"]?.dock?.leaves.map(\.count) == [1],
+                      kill(program, 0) == -1, errno == ESRCH else { return nil }
+                return true
+            }
+            outcomes["cancelKeptCanvasAndSameForegroundProcess"] = true
+            outcomes["closeRemovedCanvasAndStoppedForegroundProcess"] = true
+            trace("Close removed the Canvas and stopped foreground sleep pid \(program)")
+            if mode.hasSuffix("-undo") {
+                try postDockKey(try layoutKeyCode(for: "z"), flags: .maskCommand, app: app, window: window, pid: pid)
+                let _: Bool = try await waitFor(until: deadline, failure: "one Undo did not restore both Canvas and Terminal") {
+                    guard try snapshot() == placed, kill(program, 0) == -1, errno == ESRCH else { return nil }
+                    return true
+                }
+                outcomes["oneUndoRestoredCanvasAndTerminalAndOldProcessStayedStopped"] = true
+            }
         }
         try MacOSWindowProbe.printJSON(outcomes)
     }
@@ -693,6 +756,18 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(65))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
+        let ready = try JSONDecoder().decode(DockLayoutWitness.Engine.self,
+            from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
+        let durable = URL(fileURLWithPath: ready.socket).deletingLastPathComponent().appendingPathComponent("document.json")
+        let originalText = "CATE detached original\n"
+        let fixtureFile: URL?
+        if ["dirty-editor", "dirty-editor-undo"].contains(kind) {
+            let file = try dockFixtureWorkspace().appendingPathComponent("dock-close-draft.txt")
+            try Data(originalText.utf8).write(to: file, options: .withoutOverwriting)
+            fixtureFile = file
+        } else {
+            fixtureFile = nil
+        }
         let picker = try await desktopControl("Open a surface", role: kAXGroupRole, app: app,
                                               pid: pid, until: deadline, activate: true, maximumWait: .seconds(18))
         let main = picker.window
@@ -710,7 +785,7 @@ extension MacOSProbeInput {
         let label: String? = switch kind {
         case "terminal", "palette": "Terminal"
         case "browser": "Browser"
-        case "editor", "settings", "confirm-editor": "Files"
+        case "editor", "settings", "confirm-editor", "dirty-editor", "dirty-editor-undo": "Files"
         case "canvas": "Canvas"
         case "review": "Review"
         case "surface", "rename-remove": nil
@@ -722,9 +797,6 @@ extension MacOSProbeInput {
             }
             try press(option, until: deadline, name: label)
         }
-        let ready = try JSONDecoder().decode(DockLayoutWitness.Engine.self,
-            from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
-        let durable = URL(fileURLWithPath: ready.socket).deletingLastPathComponent().appendingPathComponent("document.json")
         struct PanelKinds: Decodable {
             struct Document: Decodable {
                 struct Panel: Decodable { let kind: String }
@@ -758,7 +830,7 @@ extension MacOSProbeInput {
                 .sorted { $0.1.minX < $1.1.minX }.map(\.0)
         }
         let expectedKind = switch kind {
-        case "settings", "confirm-editor": "editor"
+        case "settings", "confirm-editor", "dirty-editor", "dirty-editor-undo": "editor"
         case "palette": "terminal"
         case "rename-remove": "surface"
         default: kind
@@ -825,6 +897,87 @@ extension MacOSProbeInput {
             }
         }
         trace("the same \(kind) panel left the main dock and mounted alone in a second owned window")
+        if let file = fixtureFile {
+            let dirty = "catedetacheddraft"
+            _ = AXUIElementPerformAction(detached, kAXRaiseAction as CFString)
+            let row: AXUIElement = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(9))),
+                                                   failure: "the detached Files panel did not show its private fixture file") {
+                guard focusedWindow(app, pid: pid).map({ CFEqual($0, detached) }) == true else { return nil }
+                return try unique(in: detached, pid: pid, role: kAXButtonRole, label: file.lastPathComponent)
+            }
+            try press(row, until: deadline, name: "Open the detached Editor fixture")
+            let editor: AXUIElement = try await waitFor(until: deadline, failure: "the detached Editor did not mount the original text") {
+                try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents", expectedValue: originalText)
+            }
+            guard let bounds = screenBounds(editor), !bounds.isEmpty else { throw ProbeError("the detached Editor had no pointer target") }
+            try await dragDockLayout(app: app, window: detached, pid: pid, from: CGPoint(x: bounds.midX, y: bounds.midY))
+            let _: Bool = try await waitFor(until: deadline, failure: "the detached Editor did not take keyboard focus") {
+                guard let target = try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents"),
+                      attribute(target, kAXFocusedAttribute) as? Bool == true
+                          || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map({ CFEqual($0, target) }) == true
+                else { return nil }
+                return true
+            }
+            try postDockKey(try layoutKeyCode(for: "a"), flags: .maskCommand, app: app, window: detached, pid: pid)
+            try typeDockText(dirty, app: app, window: detached, pid: pid)
+            let _: AXUIElement = try await waitFor(until: deadline, failure: "the detached Editor did not receive the exact draft") {
+                try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents", expectedValue: dirty)
+            }
+            try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
+            let opened = Set(ownedWindowIDs(pid: pid))
+            guard let before = try recorded(), let detachedID = before.windows.keys.first(where: { $0 != "main" }) else {
+                throw ProbeError("the dirty Editor had no durable detached window")
+            }
+            func requestDirtyWindowClose(answer: String) async throws {
+                guard let close = ownedElement(detached, kAXCloseButtonAttribute, pid: pid) else {
+                    throw ProbeError("the detached Editor had no native Close window button")
+                }
+                try press(close, until: deadline, name: "Close detached dirty Editor window")
+                try await answerDockDialog("OK", in: detached, pid: pid, titled: "Close this window and its 1 panel?",
+                                           offering: ["OK", "Cancel"], until: deadline)
+                try await answerDockDialog(answer, in: detached, pid: pid,
+                                           offering: ["Save", "Don't Save", "Cancel"], until: deadline)
+            }
+            try await requestDirtyWindowClose(answer: "Cancel")
+            let _: Bool = try await waitFor(until: deadline, failure: "Cancel lost the detached window, Editor, or draft") {
+                guard Set(ownedWindowIDs(pid: pid)) == opened, try recorded() == before,
+                      messageDialog(in: detached, pid: pid, offering: ["Save", "Don't Save", "Cancel"]) == nil,
+                      try unique(in: detached, pid: pid, role: kAXTextAreaRole, label: "File contents", expectedValue: dirty) != nil,
+                      try Data(contentsOf: file) == Data(originalText.utf8) else { return nil }
+                return true
+            }
+            trace("Cancel preserved the detached Editor's exact draft and original disk bytes")
+            try await requestDirtyWindowClose(answer: "Don't Save")
+            let _: Bool = try await waitFor(until: deadline, failure: "Don't Save did not remove the detached native window and Editor record") {
+                guard Set(ownedWindowIDs(pid: pid)) == oldWindows, try recorded()?.windows[detachedID] == nil else { return nil }
+                let panels = try JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable)).document.panels
+                guard panels[items[1]] == nil, try Data(contentsOf: file) == Data(originalText.utf8) else { return nil }
+                return true
+            }
+            trace("Don't Save removed the detached window and Editor record with the file unchanged")
+            var outcomes = ["cancelKeptDetachedWindowAndDraft": true, "dontSaveRemovedDetachedWindowAndKeptOriginalBytes": true]
+            if kind.hasSuffix("-undo") {
+                _ = AXUIElementPerformAction(main, kAXRaiseAction as CFString)
+                let _: Bool = try await waitFor(until: deadline, failure: "the main window did not take focus for layout Undo") {
+                    focusedWindow(app, pid: pid).map({ CFEqual($0, main) }) == true ? true : nil
+                }
+                try postDockKey(try layoutKeyCode(for: "z"), flags: .maskCommand, app: app, window: main, pid: pid)
+                let _: Bool = try await waitFor(until: deadline, failure: "one Undo did not reopen the detached Editor with its original file") {
+                    let windows = Set(ownedWindowIDs(pid: pid))
+                    guard try recorded() == before, windows.count == 2, oldWindows.isSubset(of: windows),
+                          try Data(contentsOf: file) == Data(originalText.utf8) else { return nil }
+                    for window in elements(app, kAXWindowsAttribute) where !CFEqual(window, main) {
+                        if try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents", expectedValue: originalText) != nil {
+                            return true
+                        }
+                    }
+                    return nil
+                }
+                outcomes["oneUndoRestoredDetachedEditorWithOriginalFile"] = true
+            }
+            try MacOSWindowProbe.printJSON(outcomes)
+            return
+        }
         if kind == "rename-remove" {
             guard let peer else { throw ProbeError("the detached rename fixture requires its isolated document peer") }
             _ = AXUIElementPerformAction(main, kAXRaiseAction as CFString)
@@ -964,6 +1117,52 @@ extension MacOSProbeInput {
             return Set(ownedWindowIDs(pid: pid)) == oldWindows ? true : nil
         }
         try MacOSWindowProbe.printJSON(["panelKind": kind, "additionalWindows": "1", "remainingWindowsAfterReturn": "1"])
+    }
+
+    private static func dockFixtureWorkspace() throws -> URL {
+        guard let path = ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_DOCK_WORKSPACE"],
+              path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else {
+            throw ProbeError("the Dock probe did not receive its private workspace path")
+        }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    private static func answerDockDialog(_ label: String, in window: AXUIElement, pid: Int32,
+                                         titled title: String? = nil, offering buttons: [String],
+                                         until deadline: ContinuousClock.Instant) async throws {
+        let answer: AXUIElement = try await waitFor(
+            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(9))),
+            failure: "the asking Dock window did not show \(title ?? buttons.joined(separator: ", "))"
+        ) {
+            guard let dialog = messageDialog(in: window, pid: pid, titled: title, offering: buttons) else { return nil }
+            return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: label)
+        }
+        try press(answer, until: deadline, name: label)
+    }
+
+    private static func typeDockText(_ text: String, app: AXUIElement, window: AXUIElement, pid: Int32) throws {
+        for character in text {
+            let code: CGKeyCode = character == " " ? 49 : try layoutKeyCode(for: character)
+            try postDockKey(code, character: character.utf16.first, app: app, window: window, pid: pid)
+        }
+    }
+
+    private static func postDockKey(_ code: CGKeyCode, character: UInt16? = nil, flags: CGEventFlags = [],
+                                    app: AXUIElement, window: AXUIElement, pid: Int32) throws {
+        try DisplayState().requireInputSession()
+        guard CGPreflightPostEventAccess(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
+            throw ProbeError("the Dock probe keyboard target lost focus")
+        }
+        down.flags = flags
+        up.flags = flags
+        if var character {
+            down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+        }
+        down.postToPid(pid)
+        up.postToPid(pid)
     }
 
     private static func editDetachedPanelFromPeer(_ executable: String, operation: String, panel: String,
