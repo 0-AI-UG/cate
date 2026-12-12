@@ -1,5 +1,15 @@
-use super::{FilePath, RowMenuItem, clipboard_text, within};
+use super::{FilePath, RowMenuItem, within};
 use crate::native_ui::{editor_preview_resources::image_format, repository::file_path_label};
+
+/// The clipboard text in a tree that shows the workspace folder.
+fn clipboard_text(
+    item: RowMenuItem,
+    root: Option<&str>,
+    parent: &FilePath,
+    name: &FilePath,
+) -> Option<String> {
+    super::clipboard_text(item, root, &FilePath::Utf8(".".into()), parent, name)
+}
 
 #[test]
 fn file_ancestry_matches_whole_segments_in_the_runtime_encoding() {

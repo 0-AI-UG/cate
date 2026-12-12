@@ -4,6 +4,7 @@
 //! A file in one of the workspace's Git worktrees opens in a Files panel bound
 //! to that worktree, which reads it from the worktree's checkout.
 
+use super::{files::below, files_session::FilesRoot};
 use cate_desktop::LocalReconnectSession;
 use cate_model::{Document, FilePath, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
 use cate_protocol::repository_rpc::{
@@ -125,32 +126,53 @@ pub(super) fn worktree_selection(
     })
 }
 
-/// Where a canvas Files panel reads `panel`'s file: the workspace (`None`),
-/// or its bound worktree's checkout; an error when that checkout cannot be
-/// selected, so the panel never shows the workspace file of the same name.
-pub(super) async fn canvas_file_source(
+/// The files a canvas Files panel bound to `worktree` shows: the workspace's
+/// without one, or those of its checkout as the runtime reports it.
+pub(super) async fn files_root(
     client: &mut LocalReconnectSession,
-    panel: &PanelId,
-) -> Result<Option<WorktreeRepositorySelection>, ()> {
-    let worktree = client
-        .session()
-        .core()
-        .projection()
-        .and_then(|projection| projection.confirmed().document.panels.get(panel))
-        .and_then(|panel| panel.worktree.clone());
+    worktree: Option<&WorktreeId>,
+) -> FilesRoot {
     let Some(worktree) = worktree else {
-        return Ok(None);
+        return FilesRoot::Workspace;
     };
-    let inventory = client.repository_worktrees().await.map_err(|_| ())?;
+    let (Ok(inventory), Ok(Some(workspace))) = (
+        client.repository_worktrees().await,
+        client.runtime_workspace_location().await,
+    ) else {
+        return FilesRoot::Unavailable;
+    };
     client
         .session()
         .core()
         .projection()
         .and_then(|projection| {
-            worktree_selection(&projection.confirmed().document, &inventory, &worktree)
+            checkout_root(
+                &projection.confirmed().document,
+                &inventory,
+                worktree,
+                &workspace,
+            )
         })
-        .map(Some)
-        .ok_or(())
+        .unwrap_or(FilesRoot::Unavailable)
+}
+
+fn checkout_root(
+    document: &Document,
+    inventory: &WorktreeInventory,
+    id: &WorktreeId,
+    workspace: &str,
+) -> Option<FilesRoot> {
+    let path = &document.worktrees.get(id)?.path;
+    if path == workspace {
+        return Some(FilesRoot::Workspace);
+    }
+    let checkout = worktree_selection(document, inventory, id)?;
+    // Listings name entries in bytes, so the root does as well.
+    let folder = below(
+        &FilePath::UnixBytes(path.clone().into_bytes()),
+        &FilePath::Utf8(workspace.into()),
+    )?;
+    Some(FilesRoot::Checkout { folder, checkout })
 }
 
 #[cfg(test)]
@@ -216,6 +238,24 @@ mod tests {
                 registration: registration.clone(),
                 observation: "b".repeat(64),
             })
+        );
+        // A bound Files panel shows the checkout's own folder. One outside the
+        // workspace has none, and the workspace's own record is the workspace.
+        let root = |document: &Document, workspace: &str| {
+            checkout_root(document, &inventory, &id, workspace)
+        };
+        assert_eq!(
+            root(&document, "/repo"),
+            Some(FilesRoot::Checkout {
+                folder: FilePath::UnixBytes(b".cate/worktrees/feature".to_vec()),
+                checkout: worktree_selection(&document, &inventory, &id).unwrap(),
+            })
+        );
+        assert_eq!(root(&document, "/rep"), None);
+        assert_eq!(root(&document, "/elsewhere"), None);
+        assert_eq!(
+            root(&document, "/repo/.cate/worktrees/feature"),
+            Some(FilesRoot::Workspace)
         );
         // Unknown registrations, unverified checkouts and checkouts that are
         // not ready name no worktree.

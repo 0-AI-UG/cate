@@ -1,16 +1,21 @@
 use super::{Workspace, advance, file};
 use crate::native_ui::{
+    files::{FilesAction, search_scope},
+    files_session::{FilesRoot, FilesScreen, FilesSession},
     repository::{RepositoryAction, RepositorySnapshot, RepositorySources, file_path_label},
     repository_session::{RepositoryScreen, RepositorySession},
+    terminal_file_link::files_root,
 };
 use cate_desktop::LocalReconnectSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{Batch, Operation, WorktreeStatus};
 use cate_protocol::{
-    file_rpc::FilePath,
+    file_rpc::{
+        FilePath,
+        search::{Search, SearchMode},
+    },
     repository_rpc::{
         CreateWorktreeRequest, LinkedCheckout, LinkedWorktree, WorktreeInventory, WorktreeRecord,
-        WorktreeRepositorySelection,
     },
 };
 use cate_test_support::{FixtureProcess, TestRun};
@@ -112,7 +117,6 @@ fn checkout_path(worktree: &LinkedWorktree) -> &Path {
 }
 
 #[tokio::test]
-#[ignore = "gap: editor-sidebar-does-not-follow-worktree-checkout"]
 async fn files_sidebar_replaces_its_listing_when_mounted_in_a_linked_checkout() {
     let (workspace, head) = workspace().await;
     fs::write(
@@ -138,20 +142,80 @@ async fn files_sidebar_replaces_its_listing_when_mounted_in_a_linked_checkout() 
 
     assert!(files.close(&mut client));
     let mut generation = 0;
-    files.open_canvas(
-        &mut client,
-        None,
-        Some(WorktreeRepositorySelection {
-            registration: linked.registration,
-            observation: linked.observation.unwrap(),
-        }),
-        &mut generation,
-    );
+    let path = checkout_path(&linked).to_owned();
+    let worktree = client
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .document
+        .worktrees
+        .iter()
+        .find(|(_, record)| Path::new(&record.path) == path)
+        .map(|(id, _)| id.clone())
+        .expect("the created worktree has a document record");
+    let root = files_root(&mut client, Some(&worktree)).await;
+    let mut files = FilesSession::rooted(files.view(), root);
+    files.reconcile(&mut client);
+    files.open_canvas(&mut client, None, &mut generation);
     let updated = advance(&mut files, &mut client, |view| {
         !view.listing_pending && view.page.is_some()
     })
     .await;
+    // Search stays inside the checkout, and a picked file opens from it.
+    files.browse_action(
+        &mut client,
+        FilesAction::Search(Search {
+            query: "ts".into(),
+            mode: SearchMode::Path,
+            case_sensitive: false,
+            max_matches: 20,
+            scope: search_scope(&updated.directory).cloned(),
+            excludes: Vec::new(),
+            respect_ignore: true,
+            is_regex: false,
+            whole_word: false,
+            includes: Vec::new(),
+        }),
+        &mut generation,
+    );
+    let searched = advance(&mut files, &mut client, |view| {
+        view.search.as_ref().is_some_and(|search| !search.pending)
+    })
+    .await;
+    let found: Vec<_> = searched
+        .search
+        .as_ref()
+        .unwrap()
+        .matches
+        .iter()
+        .filter_map(|hit| searched.local_path(&hit.path))
+        .collect();
+    files.browse_action(&mut client, FilesAction::CancelSearch, &mut generation);
+    files.browse_action(
+        &mut client,
+        FilesAction::OpenFile(updated.root.join_name(&linked_only).unwrap()),
+        &mut generation,
+    );
+    let opened = files.editor_path().cloned();
+
+    // A checkout that is gone is reported; the workspace's files never stand
+    // in for it.
+    fs::remove_dir_all(&path).unwrap();
+    let root = files_root(&mut client, Some(&worktree)).await;
+    let mut missing = FilesSession::rooted(client.new_files_view(), root.clone());
+    missing.reconcile(&mut client);
+    missing.open_canvas(&mut client, Some(linked_only.clone()), &mut generation);
+    let FilesScreen::Browse(gone) = missing.screen() else {
+        panic!("a missing checkout opened a file");
+    };
     workspace.stop(client).await;
+
+    assert_eq!(found, std::slice::from_ref(&linked_only));
+    assert_eq!(opened, Some(linked_only.clone()));
+    assert_eq!(root, FilesRoot::Unavailable);
+    assert!(gone.page.is_none() && gone.listing_error.is_some());
 
     let displayed = updated.page.as_deref().unwrap();
     assert!(

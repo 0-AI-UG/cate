@@ -8,8 +8,7 @@ use super::{
     file_drop,
     file_export::{self, ExportFile},
     files::{
-        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, is_root, parent_folder,
-        search_scope,
+        CreateKind, FilesAction, FilesSearchSnapshot, FilesSnapshot, parent_folder, search_scope,
     },
     worker::BrowserCanvasDemand,
 };
@@ -115,6 +114,7 @@ pub(super) struct FilesSession {
     search: Option<WorkspaceSearchId>,
     /// A folder opened from search, listed one ancestor at a time.
     reveal: Option<FilePath>,
+    root: FilesRoot,
     browser: Option<Arc<FilesSnapshot>>,
     editor: Option<(u64, EditorSession)>,
     closing_editor: Option<ReadOnlyClose>,
@@ -171,6 +171,30 @@ enum ExportPhase {
         deadline: Instant,
     },
     Reading(FileReadId),
+}
+
+/// Which files a Files panel shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum FilesRoot {
+    Workspace,
+    /// A linked worktree: its folder in the workspace and the checkout its
+    /// files are read from.
+    Checkout {
+        folder: FilePath,
+        checkout: WorktreeRepositorySelection,
+    },
+    /// The bound worktree is missing or outside the workspace. The panel says
+    /// so instead of showing the workspace's files of the same names.
+    Unavailable,
+}
+
+impl FilesRoot {
+    fn source(&self) -> OpenSource {
+        match self {
+            Self::Checkout { checkout, .. } => OpenSource::Worktree(checkout.clone()),
+            Self::Workspace | Self::Unavailable => OpenSource::Workspace(None),
+        }
+    }
 }
 
 enum OpenSource {
@@ -238,9 +262,15 @@ impl ReadOnlyClose {
 }
 
 impl FilesSession {
+    #[cfg(test)]
     pub fn new(view: FilesView) -> Self {
+        Self::rooted(view, FilesRoot::Workspace)
+    }
+
+    pub fn rooted(view: FilesView, root: FilesRoot) -> Self {
         Self {
             view,
+            root,
             epoch: None,
             listing: None,
             page_attachment: None,
@@ -359,7 +389,13 @@ impl FilesSession {
 
     pub fn open(&mut self, client: &mut LocalReconnectSession) {
         if self.browser.is_none() && self.epoch.is_some() {
+            let root = match &self.root {
+                FilesRoot::Checkout { folder, .. } => folder.clone(),
+                FilesRoot::Workspace | FilesRoot::Unavailable => FilesSnapshot::default().root,
+            };
             self.browser = Some(Arc::new(FilesSnapshot {
+                directory: root.clone(),
+                root,
                 content_search_allowed: trusted(client),
                 pdf_preview_available: self.pdf_preview_available,
                 ..FilesSnapshot::default()
@@ -369,33 +405,33 @@ impl FilesSession {
     }
 
     /// Opens Files on `path` scrolled to the 1-based `line`, as a new canvas
-    /// Files panel mounts it (a terminal file link, Repository). `checkout`
-    /// reads it from a worktree the panel is bound to. Unlike a later mount,
-    /// this explicit open hands an Office document or PDF to the default app.
+    /// Files panel mounts it (a terminal file link, Repository). A panel
+    /// bound to a worktree reads it there. Unlike a later mount, this
+    /// explicit open hands an Office document or PDF to the default app.
     pub fn open_canvas_at(
         &mut self,
         client: &mut LocalReconnectSession,
         path: FilePath,
         line: Option<u32>,
-        checkout: Option<WorktreeRepositorySelection>,
         editor_generation: &mut u64,
     ) {
         self.open(client);
-        let source = checkout.map_or(OpenSource::Workspace(None), OpenSource::Worktree);
-        self.open_file(client, path, line, source, editor_generation);
+        if self.root != FilesRoot::Unavailable {
+            self.open_file(client, path, line, self.root.source(), editor_generation);
+        }
     }
 
     pub fn open_canvas(
         &mut self,
         client: &mut LocalReconnectSession,
         path: Option<FilePath>,
-        checkout: Option<WorktreeRepositorySelection>,
         editor_generation: &mut u64,
     ) {
         self.open(client);
-        if let Some(path) = path.filter(|path| file_export::extension(path).is_none()) {
-            let source = checkout.map_or(OpenSource::Workspace(None), OpenSource::Worktree);
-            self.open_file(client, path, None, source, editor_generation);
+        if self.root != FilesRoot::Unavailable
+            && let Some(path) = path.filter(|path| file_export::extension(path).is_none())
+        {
+            self.open_file(client, path, None, self.root.source(), editor_generation);
         }
     }
 
@@ -556,7 +592,7 @@ impl FilesSession {
                 return;
             }
             if self.finish_file(client) {
-                self.open_file(client, path, None, OpenSource::Workspace(None), next_editor);
+                self.open_file(client, path, None, self.root.source(), next_editor);
             }
             return;
         }
@@ -1003,7 +1039,7 @@ impl FilesSession {
         action: FilesAction,
         editor_generation: &mut u64,
     ) {
-        if self.epoch.is_none() || self.has_file_view() {
+        if self.epoch.is_none() || self.has_file_view() || self.root == FilesRoot::Unavailable {
             return;
         }
         let Some(browser) = self.browser.as_mut() else {
@@ -1056,7 +1092,7 @@ impl FilesSession {
                 self.saved_search = browser
                     .root_path
                     .clone()
-                    .filter(|_| request.scope.is_none())
+                    .filter(|_| request.scope.as_ref() == search_scope(&browser.root))
                     .map(|root| (root, request.clone()));
                 let (id, error) = match client.start_workspace_search(self.view, request) {
                     Ok(id) => (Some(id), None),
@@ -1122,14 +1158,18 @@ impl FilesSession {
                     }
                     _ => return,
                 };
+                // A worktree's file opens as its panel record names it.
+                let (path, source) = match (&self.root, observed) {
+                    (FilesRoot::Checkout { .. }, None) => {
+                        let Some(local) = browser.local_path(&path) else {
+                            return;
+                        };
+                        (local, self.root.source())
+                    }
+                    (_, observed) => (path, OpenSource::Workspace(observed)),
+                };
                 let opened = *editor_generation;
-                self.open_file(
-                    client,
-                    path,
-                    line,
-                    OpenSource::Workspace(observed),
-                    editor_generation,
-                );
+                self.open_file(client, path, line, source, editor_generation);
                 // Only an editor this open just created takes the column.
                 if let Some(column) = column.filter(|_| *editor_generation != opened)
                     && let Some((id, editor)) = self.editor.take()
@@ -1570,6 +1610,12 @@ impl FilesSession {
         let browser = Arc::make_mut(browser);
         browser.page = None;
         self.page_attachment = None;
+        if self.root == FilesRoot::Unavailable {
+            self.listing = None;
+            browser.listing_pending = false;
+            browser.listing_error = Some("This panel's worktree is not available here.".into());
+            return;
+        }
         browser.listing_error = None;
         self.listing = match client.open_directory(self.view, browser.directory.clone()) {
             Ok(listing) => Some(listing),
@@ -1715,11 +1761,12 @@ fn listed_live(browser: &FilesSnapshot, path: &FilePath, kind: FileEntryKind) ->
 /// Expands every folder from the root to `target` and starts listing the
 /// first one whose entries Cate has not seen. Returns the pending target.
 fn reveal_folder(browser: &mut FilesSnapshot, target: FilePath) -> Option<FilePath> {
+    browser.local_path(&target)?;
     let mut chain = vec![target.clone()];
     while let Some(parent) = chain
         .last()
         .map(parent_folder)
-        .filter(|parent| !is_root(parent))
+        .filter(|parent| *parent != browser.root)
     {
         chain.push(parent);
     }
@@ -1747,7 +1794,7 @@ fn next_reveal(browser: &FilesSnapshot, target: &FilePath) -> Option<FilePath> {
         if parent == browser.directory {
             return browser.expanded.contains_key(&folder).then_some(folder);
         }
-        if is_root(&parent) {
+        if parent == browser.root || parent == folder {
             return None;
         }
         folder = parent;

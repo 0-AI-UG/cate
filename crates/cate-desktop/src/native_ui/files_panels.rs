@@ -5,14 +5,16 @@
 //! one closes.
 
 use super::{
-    files_session::{FileClipboard, FilesScreen, FilesSession, PdfFilesSnapshot},
+    files_session::{FileClipboard, FilesRoot, FilesScreen, FilesSession, PdfFilesSnapshot},
     layout_session::editable_epoch,
-    terminal_file_link::canvas_file_source,
+    terminal_file_link::files_root,
     worker::admitted_epoch,
 };
 use cate_client::{DocumentConnectionIssue, FileAttachment, LocalEditId};
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
-use cate_model::{Batch, EpochId, Operation, PanelId, PanelKind};
+use cate_model::{
+    Batch, Document, EpochId, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus,
+};
 use cate_protocol::file_rpc::{FileHandoff, FilePath, MAX_FILE_VIEWS};
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
@@ -21,8 +23,12 @@ use tokio::time::{Instant, sleep_until, timeout};
 /// How long leaving a workspace waits for editors to finish their actions.
 const SETTLE_DEADLINE: Duration = Duration::from_secs(2);
 
+/// The worktree a panel is bound to and where its record says it is.
+type Binding = Option<(WorktreeId, Option<(String, WorktreeStatus)>)>;
+
 struct FilesPanel {
     session: FilesSession,
+    binding: Binding,
     /// The file the panel record named when its session opened.
     path: Option<FilePath>,
 }
@@ -79,11 +85,10 @@ impl FilesPanels {
         if editable_epoch(client).is_none() {
             return Ok(None);
         }
-        let Some(path) = self
-            .panels
-            .get(panel)
-            .and_then(|files| files.session.editor_path())
-        else {
+        let Some((path, worktree)) = self.panels.get(panel).and_then(|files| {
+            let worktree = files.binding.as_ref().map(|(worktree, _)| worktree);
+            Some((files.session.editor_path()?, worktree))
+        }) else {
             return Ok(None);
         };
         let Some(record) = client
@@ -93,7 +98,7 @@ impl FilesPanels {
             .and_then(|projection| projection.visible().panels.get(panel))
             .filter(|record| {
                 record.kind == PanelKind::Editor
-                    && record.worktree.is_none()
+                    && record.worktree.as_ref() == worktree
                     && record.editor_file_path().is_none()
             })
         else {
@@ -316,8 +321,9 @@ impl FilesPanels {
             .panels
             .iter_mut()
             .filter_map(|(panel, files)| match wanted.get(panel) {
-                Some(path) if path == &files.path => None,
-                Some(Some(path)) if files.session.editor_path() == Some(path) => {
+                Some((_, binding)) if binding != &files.binding => Some(panel.clone()),
+                Some((path, _)) if path == &files.path => None,
+                Some((Some(path), _)) if files.session.editor_path() == Some(path) => {
                     files.path = Some(path.clone());
                     None
                 }
@@ -327,34 +333,33 @@ impl FilesPanels {
         for panel in stale {
             self.close(client, &panel);
         }
-        for (panel, path) in wanted {
+        for (panel, (path, binding)) in wanted {
             if self.panels.len() >= MAX_FILE_VIEWS {
                 break;
             }
             if self.panels.contains_key(&panel) {
                 continue;
             }
-            let checkout = canvas_file_source(client, &panel).await;
-            let mut session = self.session(client);
+            let root = files_root(client, binding.as_ref().map(|(id, _)| id)).await;
+            let in_workspace = root == FilesRoot::Workspace;
+            let mut session = self.session(client, root);
             match handoff.take() {
-                Some(proof)
-                    if matches!(checkout, Ok(None)) && Some(&proof.path) == path.as_ref() =>
-                {
+                Some(proof) if in_workspace && Some(&proof.path) == path.as_ref() => {
                     session.open_handoff(client, proof, editor_generation);
                 }
                 proof => {
                     *handoff = proof;
-                    // A worktree panel whose checkout is unavailable shows
-                    // Files without the workspace file of the same name.
-                    session.open_canvas(
-                        client,
-                        path.clone().filter(|_| checkout.is_ok()),
-                        checkout.ok().flatten(),
-                        editor_generation,
-                    );
+                    session.open_canvas(client, path.clone(), editor_generation);
                 }
             }
-            self.panels.insert(panel, FilesPanel { session, path });
+            self.panels.insert(
+                panel,
+                FilesPanel {
+                    session,
+                    binding,
+                    path,
+                },
+            );
         }
         self.reconcile_editor_reveals(client);
     }
@@ -382,27 +387,28 @@ impl FilesPanels {
         if self.panels.len() >= MAX_FILE_VIEWS {
             return false;
         }
-        let checkout = canvas_file_source(client, &panel).await;
-        let mut session = self.session(client);
+        let binding = client
+            .session()
+            .core()
+            .projection()
+            .and_then(|projection| binding(&projection.confirmed().document, &panel));
+        let root = files_root(client, binding.as_ref().map(|(id, _)| id)).await;
+        let in_workspace = root == FilesRoot::Workspace;
+        let mut session = self.session(client, root);
         match handoff.take() {
-            Some(proof) if matches!(checkout, Ok(None)) && proof.path == path => {
+            Some(proof) if in_workspace && proof.path == path => {
                 session.open_handoff(client, proof, editor_generation);
             }
             proof => {
                 *handoff = proof;
-                session.open_canvas_at(
-                    client,
-                    path.clone(),
-                    line,
-                    checkout.ok().flatten(),
-                    editor_generation,
-                );
+                session.open_canvas_at(client, path.clone(), line, editor_generation);
             }
         }
         self.panels.insert(
             panel,
             FilesPanel {
                 session,
+                binding,
                 path: Some(path),
             },
         );
@@ -428,28 +434,40 @@ impl FilesPanels {
         true
     }
 
-    fn session(&mut self, client: &mut LocalReconnectSession) -> FilesSession {
-        let mut session = FilesSession::new(client.new_files_view());
+    fn session(&mut self, client: &mut LocalReconnectSession, root: FilesRoot) -> FilesSession {
+        let mut session = FilesSession::rooted(client.new_files_view(), root);
         session.set_pdf_preview_available(self.pdf_preview_available);
         session.reconcile(client);
         session
     }
 }
 
-/// The confirmed document's Files panels and the file each names, once the
-/// workspace is admitted.
-fn files_panels(client: &LocalReconnectSession) -> Option<BTreeMap<PanelId, Option<FilePath>>> {
+fn binding(document: &Document, panel: &PanelId) -> Binding {
+    let id = document.panels.get(panel)?.worktree.clone()?;
+    let place = document
+        .worktrees
+        .get(&id)
+        .map(|worktree| (worktree.path.clone(), worktree.status));
+    Some((id, place))
+}
+
+/// The confirmed document's Files panels with the file each names and the
+/// worktree it is bound to, once the workspace is admitted.
+fn files_panels(
+    client: &LocalReconnectSession,
+) -> Option<BTreeMap<PanelId, (Option<FilePath>, Binding)>> {
     admitted_epoch(client)?;
     client.session().files().attachment()?;
-    let projection = client.session().core().projection()?;
+    let document = &client.session().core().projection()?.confirmed().document;
     Some(
-        projection
-            .confirmed()
-            .document
+        document
             .panels
             .iter()
             .filter(|(_, record)| record.kind == PanelKind::Editor)
-            .map(|(panel, record)| (panel.clone(), record.editor_file_path()))
+            .map(|(panel, record)| {
+                let file = record.editor_file_path();
+                (panel.clone(), (file, binding(document, panel)))
+            })
             .collect(),
     )
 }

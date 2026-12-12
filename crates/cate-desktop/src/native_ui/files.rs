@@ -189,6 +189,10 @@ fn tree_nav(
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct FilesSnapshot {
+    /// The folder the tree shows, relative to the workspace: `.`, or the
+    /// checkout of the worktree the panel is bound to. Listed and searched
+    /// paths stay relative to the workspace.
+    pub root: FilePath,
     pub directory: FilePath,
     pub page: Option<Arc<ListedDirectory>>,
     pub listing_pending: bool,
@@ -214,6 +218,7 @@ pub(super) struct FilesSnapshot {
 impl Default for FilesSnapshot {
     fn default() -> Self {
         Self {
+            root: FilePath::Utf8(".".into()),
             directory: FilePath::Utf8(".".into()),
             page: None,
             listing_pending: true,
@@ -259,7 +264,12 @@ impl FilesSnapshot {
     }
 
     pub(super) fn is_expanded(&self, folder: &FilePath) -> bool {
-        is_root(folder) || self.expanded.contains_key(folder)
+        folder == &self.root || self.expanded.contains_key(folder)
+    }
+
+    /// `path` relative to the tree's root.
+    pub(super) fn local_path(&self, path: &FilePath) -> Option<FilePath> {
+        below(path, &self.root)
     }
 
     /// The shown folder that lists `path` as an entry of `kind`.
@@ -267,9 +277,8 @@ impl FilesSnapshot {
         if self.search.is_some() {
             return None;
         }
-        let root = FilePath::Utf8(".".into());
         std::iter::once(&self.directory)
-            .chain(std::iter::once(&root))
+            .chain(std::iter::once(&self.root))
             .chain(self.expanded.keys())
             .find(|folder| {
                 self.folder_page(folder).is_some_and(|page| {
@@ -315,7 +324,7 @@ impl FilesSnapshot {
             }
         }
         let mut rows = Vec::new();
-        walk(self, &FilePath::Utf8(".".into()), 0, &mut rows);
+        walk(self, &self.root, 0, &mut rows);
         rows
     }
 
@@ -801,19 +810,19 @@ impl RowMenuItem {
 /// The exact text legacy "Copy Path"/"Copy Relative Path"/"Copy Name" put on
 /// the clipboard. Native names that are not valid Unicode have no exact text
 /// form, so they offer none of them; Copy Path also needs the workspace folder.
+/// `root` is the workspace folder; Copy Relative Path is relative to the
+/// `tree` the panel shows.
 fn clipboard_text(
     item: RowMenuItem,
     root: Option<&str>,
+    tree: &FilePath,
     parent: &FilePath,
     name: &FilePath,
 ) -> Option<String> {
     match item {
         RowMenuItem::CopyName => path_text(name),
-        RowMenuItem::CopyRelativePath | RowMenuItem::CopyPath => copy_path_text(
-            &parent.join_name(name)?,
-            root,
-            item == RowMenuItem::CopyRelativePath,
-        ),
+        RowMenuItem::CopyRelativePath => path_text(&below(&parent.join_name(name)?, tree)?),
+        RowMenuItem::CopyPath => copy_path_text(&parent.join_name(name)?, root, false),
         _ => None,
     }
 }
@@ -1282,7 +1291,7 @@ impl FilesPane {
     /// load failure, "Loading files" or "No files found".
     fn status_kind(&self) -> Option<FilesStatus<'_>> {
         let snapshot = &self.snapshot;
-        let root_page = snapshot.folder_page(&FilePath::Utf8(".".into()));
+        let root_page = snapshot.folder_page(&snapshot.root);
         if let Some(error) = snapshot
             .entry_error
             .as_ref()
@@ -1348,7 +1357,7 @@ impl FilesPane {
         self.selection_drag = (self.anchor.is_some() && self.selection.len() > 1)
             .then(|| self.files_drag(self.selection_targets(), cx.entity_id()));
         let mut tree = Vec::new();
-        self.tree_rows(&FilePath::Utf8(".".into()), 0, &mut tree, cx);
+        self.tree_rows(&self.snapshot.root, 0, &mut tree, cx);
         if std::mem::take(&mut self.reveal_cursor)
             && let Some(index) = tree
                 .iter()
@@ -1381,7 +1390,8 @@ impl FilesPane {
             .on_action(cx.listener(|view, _: &OpenEntry, _, cx| view.navigate(TreeKey::Open, cx)))
             .on_action(cx.listener(|view, _: &DeleteEntry, _, cx| view.delete_cursor(cx)))
             .on_drop(cx.listener(|view, drag: &FilesDrag, _, cx| {
-                view.move_dropped(drag, &FilePath::Utf8(".".into()), cx);
+                let root = view.snapshot.root.clone();
+                view.move_dropped(drag, &root, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -1873,10 +1883,13 @@ impl FilesPane {
     }
 
     fn files_drag(&self, entries: Vec<EntryTarget>, source: EntityId) -> FilesDrag {
-        let root = self.snapshot.root_path.as_deref();
+        let (root, tree) = (self.snapshot.root_path.as_deref(), &self.snapshot.root);
         let paths = entries
             .iter()
-            .map(|target| clipboard_text(RowMenuItem::CopyPath, root, &target.parent, &target.name))
+            .map(|target| {
+                let (parent, name) = (&target.parent, &target.name);
+                clipboard_text(RowMenuItem::CopyPath, root, tree, parent, name)
+            })
             .collect();
         FilesDrag {
             source,
@@ -2124,7 +2137,7 @@ impl FilesPane {
             RowMenuItem::CopyRelativePath,
             RowMenuItem::CopyName,
         ] {
-            if clipboard_text(item, root, &menu.parent, &menu.name).is_some() {
+            if clipboard_text(item, root, &self.snapshot.root, &menu.parent, &menu.name).is_some() {
                 items.push(item);
             }
         }
@@ -2148,6 +2161,7 @@ impl FilesPane {
         if let Some(text) = clipboard_text(
             item,
             self.snapshot.root_path.as_deref(),
+            &self.snapshot.root,
             &menu.parent,
             &menu.name,
         ) {
@@ -2172,7 +2186,14 @@ impl FilesPane {
                     } else {
                         FilesPlacement::Canvas
                     };
-                    open(files, placement, window, cx);
+                    // A new panel names its file relative to its checkout.
+                    let files: Option<Vec<_>> = files
+                        .iter()
+                        .map(|file| self.snapshot.local_path(file))
+                        .collect();
+                    if let Some(files) = files {
+                        open(files, placement, window, cx);
+                    }
                 }
                 return;
             }
@@ -2232,8 +2253,8 @@ impl FilesPane {
             return;
         }
         cx.stop_propagation();
-        let root = FilePath::Utf8(".".into());
-        if !is_root(&self.snapshot.directory) {
+        let root = self.snapshot.root.clone();
+        if self.snapshot.directory != root {
             // New File/Folder bind to the live root listing.
             (self.on_action)(FilesAction::Focus(root));
         }
@@ -2248,7 +2269,10 @@ impl FilesPane {
         self.snapshot
             .page
             .as_ref()
-            .filter(|page| is_root(directory) && self.snapshot.observes_entry_page(directory, page))
+            .filter(|page| {
+                directory == &self.snapshot.root
+                    && self.snapshot.observes_entry_page(directory, page)
+            })
             .cloned()
     }
 
@@ -2299,8 +2323,11 @@ impl FilesPane {
                 return;
             }
             RowMenuItem::CopyPath => {
-                if let Some(root) = &self.snapshot.root_path {
-                    cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
+                let snapshot = &self.snapshot;
+                if let Some(text) =
+                    copy_path_text(&snapshot.root, snapshot.root_path.as_deref(), false)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
                 return;
             }
@@ -2425,6 +2452,11 @@ impl FilesPane {
 
     /// One result button: opens the match (or a local copy of an external
     /// document) at its line.
+    /// A search result's path as this tree names it.
+    fn result_label(&self, path: &FilePath) -> String {
+        file_path_label(self.snapshot.local_path(path).as_ref().unwrap_or(path))
+    }
+
     fn search_match(
         &self,
         id: WorkspaceSearchId,
@@ -2434,7 +2466,7 @@ impl FilesPane {
     ) -> Button {
         let muted = cx.theme().muted_foreground;
         let highlight = cx.theme().primary.opacity(0.3);
-        let path = file_path_label(&result.path);
+        let path = self.result_label(&result.path);
         let external = result.kind == FileEntryKind::File
             && super::file_export::extension(&result.path).is_some();
         let label = match &result.content {
@@ -2491,7 +2523,7 @@ impl FilesPane {
             .into_iter()
             .enumerate()
             .map(|(group_index, group)| {
-                let path = file_path_label(&group.path);
+                let path = self.result_label(&group.path);
                 let hovered = self.hovered_group.as_ref() == Some(&group.path);
                 let collapsed = group.collapsed;
                 let (name, folder) = match path.rsplit_once('/') {
@@ -2905,6 +2937,30 @@ fn entry_name(noun: &str, name: String) -> Result<FilePath, String> {
     Ok(name)
 }
 
+/// `path` relative to `folder`, when it lies below it.
+pub(super) fn below(path: &FilePath, folder: &FilePath) -> Option<FilePath> {
+    if is_root(folder) {
+        return Some(path.clone());
+    }
+    let (FilePath::Utf8(_) | FilePath::UnixBytes(_), Some(folder)) = (path, unix_bytes(folder))
+    else {
+        return None;
+    };
+    let rest = unix_bytes(path)?.strip_prefix(folder)?.strip_prefix(b"/")?;
+    (!rest.is_empty()).then(|| match path {
+        FilePath::Utf8(path) => FilePath::Utf8(path[path.len() - rest.len()..].into()),
+        _ => FilePath::UnixBytes(rest.to_vec()),
+    })
+}
+
+fn unix_bytes(path: &FilePath) -> Option<&[u8]> {
+    match path {
+        FilePath::Utf8(path) => Some(path.as_bytes()),
+        FilePath::UnixBytes(path) => Some(path),
+        FilePath::WindowsUtf16(_) => None,
+    }
+}
+
 pub(super) fn is_root(path: &FilePath) -> bool {
     match path {
         FilePath::Utf8(path) => path == ".",
@@ -3162,8 +3218,9 @@ mod tests {
     #[test]
     fn copy_path_items_give_exact_utf8_text_and_skip_opaque_encodings() {
         let utf8 = |text: &str| FilePath::Utf8(text.into());
-        let copy =
-            |item, parent: &FilePath, name: &FilePath| clipboard_text(item, None, parent, name);
+        let copy = |item, parent: &FilePath, name: &FilePath| {
+            clipboard_text(item, None, &utf8("."), parent, name)
+        };
         let relative = RowMenuItem::CopyRelativePath;
         assert_eq!(
             copy(relative, &utf8("."), &utf8("a.md")),
@@ -3188,7 +3245,7 @@ mod tests {
         assert_eq!(copy(RowMenuItem::Rename, &utf8("."), &utf8("a")), None);
         assert_eq!(copy(RowMenuItem::CopyPath, &utf8("."), &utf8("a")), None);
         let absolute = |root, parent: &FilePath, name: &FilePath| {
-            clipboard_text(RowMenuItem::CopyPath, Some(root), parent, name)
+            clipboard_text(RowMenuItem::CopyPath, Some(root), &utf8("."), parent, name)
         };
         assert_eq!(
             absolute("/w/p", &utf8("src"), &utf8("b c.rs")),
@@ -3197,6 +3254,18 @@ mod tests {
         assert_eq!(absolute("/", &utf8("."), &utf8("a")), Some("/a".into()));
         assert_eq!(absolute("/w", &utf8("."), &opaque), None);
         assert_eq!(absolute_path("/w/p", "."), "/w/p");
+
+        // In a worktree's tree, relative means relative to its checkout.
+        let tree = FilePath::UnixBytes(b".cate/worktrees/x".to_vec());
+        let parent = FilePath::UnixBytes(b".cate/worktrees/x/src".to_vec());
+        let bound = |item| clipboard_text(item, Some("/w"), &tree, &parent, &utf8("a.rs"));
+        assert_eq!(bound(relative), Some("src/a.rs".into()));
+        assert_eq!(
+            bound(RowMenuItem::CopyPath),
+            Some("/w/.cate/worktrees/x/src/a.rs".into())
+        );
+        assert_eq!(below(&utf8(".cate/worktrees/xy/a.rs"), &tree), None);
+        assert_eq!(below(&tree, &tree), None);
     }
 
     #[test]
