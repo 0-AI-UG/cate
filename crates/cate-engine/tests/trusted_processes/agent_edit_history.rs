@@ -77,6 +77,16 @@ fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
 printf '\033[?2004h'
 IFS= read -r input
 case "$input" in
+    *'Review only the recorded agent edits below'*)
+        {
+            printf '%s\n' "$input"
+            while IFS= read -r line; do
+                printf '%s\n' "$line"
+                case "$line" in *'Report actionable findings in your response'*) break;; esac
+            done
+        } > existing-review-prompt.pending
+        /bin/mv existing-review-prompt.pending existing-review-prompt.received
+        exec /bin/cat;;
     *'Review one.txt')
         IFS= read -r rest
         printf '%s\n%s\n%s\n%s' "$#" "$PWD" "$input" "$rest" > review-prompt.pending

@@ -204,6 +204,12 @@ extension MacOSProbeInput {
             return
         }
 
+        if ProcessInfo.processInfo.environment["CATE_NATIVE_REVIEW_EXISTING_TERMINAL"] == "1" {
+            try await verifyReviewInExistingTerminal(app: app, pid: pid, workspace: workspace,
+                                                     report: report, until: deadline)
+            return
+        }
+
         func fixtureCommit(_ marker: String) async throws -> String {
             try await waitFor(until: deadline, failure: "the Review fixture did not publish \(marker)") {
                 guard let hash = try? String(contentsOf: workspace.appendingPathComponent(marker), encoding: .utf8),

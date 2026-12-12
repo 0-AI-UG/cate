@@ -1744,7 +1744,7 @@ import Vision
         try await indexOutput(["show", ":\(path)"], checkout: checkout, until: deadline)
     }
 
-    private static func indexOutput(_ arguments: [String], checkout: URL,
+    static func indexOutput(_ arguments: [String], checkout: URL,
                                     until deadline: ContinuousClock.Instant) async throws -> Data {
         let clock = ContinuousClock()
         let commandDeadline = min(deadline, clock.now.advanced(by: .seconds(2)))

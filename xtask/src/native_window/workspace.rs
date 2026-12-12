@@ -147,6 +147,7 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             | FixtureKind::EmptyDock
             | FixtureKind::Files
             | FixtureKind::Review
+            | FixtureKind::WorktreeIntegration
             | FixtureKind::BrowserDrag
             | FixtureKind::TerminalLink
     ) {
@@ -929,6 +930,13 @@ exit 7
     }
 
     fn seed_worktree_integration(&self) -> Result {
+        let mode = std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE").unwrap_or_default();
+        if mode.starts_with("repository-") {
+            self.seed_round6_gh()?;
+        }
+        if mode == "repository-init" {
+            return Ok(());
+        }
         let git = |args: &[&str]| fixture_git(&self.folder, args);
         git(&["init", "--quiet", "--template=", "-b", "fixture-main"])?;
         git(&["config", "user.name", "Cate Fixture"])?;
@@ -979,7 +987,69 @@ exit 7
             "--no-gpg-sign",
             "-m",
             "Fixture primary change",
-        ])
+        ])?;
+        if mode.starts_with("repository-") {
+            self.seed_round6_repository(&mode)?;
+        }
+        Ok(())
+    }
+
+    fn seed_round6_repository(&self, mode: &str) -> Result {
+        let git = |args: &[&str]| fixture_git(&self.folder, args);
+        let remote = self.root.join("fixture-origin.git");
+        let remote = remote.to_str().ok_or("non-UTF-8 fixture remote")?;
+        git(&["init", "--quiet", "--bare", remote])?;
+        git(&["remote", "add", "origin", remote])?;
+        let source = if mode == "repository-conflict" {
+            "fixture-conflicting:refs/heads/fixture-main"
+        } else {
+            "fixture-main:refs/heads/fixture-main"
+        };
+        git(&["push", "--quiet", "origin", source])?;
+        git(&["config", "branch.fixture-main.remote", "origin"])?;
+        git(&[
+            "config",
+            "branch.fixture-main.merge",
+            "refs/heads/fixture-main",
+        ])?;
+        git(&["config", "pull.rebase", "false"])?;
+        if mode == "repository-discard" {
+            fs::write(
+                self.folder.join("shared.txt"),
+                "DISCARD TRACKED
+",
+            )?;
+            fs::write(
+                self.folder.join("untracked.txt"),
+                "DISCARD UNTRACKED
+",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn seed_round6_gh(&self) -> Result {
+        let bin = self.root.join("fixture-bin");
+        fs::create_dir(&bin)?;
+        let gh = bin.join("gh");
+        fs::write(
+            &gh,
+            br#"#!/bin/sh
+set -eu
+case "$1 ${2-}" in
+  '--version ') echo 'gh version 2.96.0' ;;
+  'auth status') exit 0 ;;
+  'pr list') echo '[{"number":42,"title":"Fixture pull request","headRefName":"fixture-pr","author":{"login":"cate-fixture"},"isCrossRepository":false}]' ;;
+  'pr checkout')
+    [ "$3" = 42 ] && [ "$4" = --branch ] && [ "$#" = 5 ]
+    exec /usr/bin/git switch -c "$5" fixture-topic ;;
+  'pr view') echo '{"number":42,"state":"OPEN","url":"https://example.invalid/fixture/pull/42","isDraft":false}' ;;
+  *) exit 99 ;;
+esac
+"#,
+        )?;
+        fs::set_permissions(gh, fs::Permissions::from_mode(0o700))?;
+        Ok(())
     }
 
     /// Once the probe has shown the mismatch, stop the mismatched runtime and
@@ -1282,6 +1352,37 @@ int main(void) {
                 .args(["--shell", "/bin/sh", "--shell-home"])
                 .arg(&self.root)
                 .args(["--shell-arg=-c", script]);
+        } else if self.kind == FixtureKind::WorktreeIntegration
+            && std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE")
+                .is_ok_and(|mode| mode.starts_with("repository-"))
+        {
+            let bin = self.root.join("fixture-bin");
+            let path = format!("{}:/usr/bin:/bin", bin.display());
+            command
+                .env_clear()
+                .env("HOME", &self.root)
+                .env("PATH", &path)
+                .env("GIT_ALLOW_PROTOCOL", "file")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(["--shell", "/bin/sh", "--shell-home"])
+                .arg(&self.root)
+                .arg(format!("--shell-env=PATH={path}"))
+                .args([
+                    "--shell-env=GIT_ALLOW_PROTOCOL=file",
+                    "--shell-env=GIT_CONFIG_NOSYSTEM=1",
+                    "--shell-env=GIT_CONFIG_GLOBAL=/dev/null",
+                ]);
+        } else if self.kind == FixtureKind::Review
+            && std::env::var("CATE_NATIVE_REVIEW_EXISTING_TERMINAL").as_deref() == Ok("1")
+        {
+            command
+                .env_clear()
+                .env("HOME", &self.root)
+                .env("PATH", "/usr/bin:/bin")
+                .args(["--shell", "/bin/sh", "--shell-home"])
+                .arg(&self.root)
+                .arg("--shell-env=PATH=/usr/bin:/bin");
         } else if self.kind == FixtureKind::Canvas {
             // A runtime without a shell profile refuses every terminal launch
             // (ShellUnavailable), so a new terminal never goes live.
