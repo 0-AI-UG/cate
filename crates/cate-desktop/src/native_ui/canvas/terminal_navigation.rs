@@ -5,7 +5,7 @@ use super::{
 };
 use crate::native_ui::{terminal_session::TerminalPanes, terminal_settings, worker::Request};
 use cate_desktop::LinkOpenTarget;
-use cate_model::{Document, PanelId, PanelKind, PanelOpen, Placement, WorktreeId};
+use cate_model::{Document, PanelId, PanelKind, PanelOpen, WorktreeId};
 use cate_protocol::{external_api::TerminalResource, terminal_rpc::TerminalLinkRequest};
 use gpui_kit::{Context, PromptLevel, Task, Window};
 use std::rc::Rc;
@@ -176,18 +176,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let stack = match self
-            .document
-            .placements()
-            .ok()
-            .and_then(|mut all| all.remove(panel))
-        {
-            Some(Placement::Canvas { stack, .. } | Placement::Window { stack, .. }) => stack,
-            None => return,
-        };
-        self.show_tab(&stack, panel);
         self.reveal_panel(panel, window, cx);
-        cx.notify();
     }
 
     pub(super) fn retire_terminal_link_if_replaced(&mut self) {

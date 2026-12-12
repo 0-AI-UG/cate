@@ -487,57 +487,6 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Brings `panel` on screen (sidebar panel tree, command palette): shows
-    /// its tab, and the canvas tab for a panel on a canvas, selects and fits
-    /// its node, raises a detached window holding it and gives a terminal
-    /// the keyboard.
-    pub(super) fn reveal_panel(
-        &mut self,
-        panel: &PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(plan) = reveal::reveal_plan(&self.document, panel) else {
-            return;
-        };
-        // What a peek showed stays.
-        self.dock_state.peek = None;
-        // Outermost first: the canvas tab selects its canvas.
-        for (stack, panel) in plan.tabs.iter().rev() {
-            self.show_tab(stack, panel);
-        }
-        if let Some((canvas, node, rect)) = plan.node {
-            self.select_canvas(Some(canvas));
-            self.select_node(Some(node.clone()));
-            // Like legacy, the revealed panel takes the keyboard: Close
-            // Panel and the other panel commands act on it.
-            self.terminal_focus = None;
-            self.dock_state.surface_focus = None;
-            self.terminal_keys.observe(None);
-            self.terminal_ime.observe(None);
-            self.dock_state.revealed = Some((node, panel.clone()));
-            self.fit_rect(window, rect);
-        }
-        if plan.focus_terminal {
-            let node = self
-                .dock_state
-                .revealed
-                .as_ref()
-                .map(|(node, _)| node.clone());
-            self.focus_terminal(panel, &node, window, cx);
-        }
-        if let Some(Some(handle)) = plan
-            .window
-            .filter(|target| *target != cate_model::WindowId::main())
-            .and_then(|target| self.dock_state.detached.get(&target).copied())
-        {
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.activate_window());
-            });
-        }
-        cx.notify();
-    }
-
     /// Selects `node` alone and brings it to the front, like legacy focus.
     fn select_node(&mut self, node: Option<NodeId>) {
         self.dock_state.revealed = None;

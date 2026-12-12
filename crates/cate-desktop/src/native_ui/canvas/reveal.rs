@@ -3,9 +3,11 @@
 //! the node; show its window; a terminal in the main window takes the
 //! keyboard.
 
+use super::WorkspaceCanvas;
 use cate_model::{
     CanvasId, DockId, Document, NodeId, PanelId, PanelKind, Placement, Rect, WindowId,
 };
+use gpui_kit::{Context, Window};
 
 #[derive(Debug, PartialEq)]
 pub(super) struct RevealPlan {
@@ -62,6 +64,112 @@ pub(super) fn reveal_plan(document: &Document, panel: &PanelId) -> Option<Reveal
         window,
         focus_terminal,
     })
+}
+
+enum Presentation {
+    Reveal,
+    Peek,
+}
+
+impl WorkspaceCanvas {
+    /// Shows a panel for the moment, preserving the previous tabs.
+    pub(in crate::native_ui) fn peek_panel(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .dock_state
+            .peek
+            .as_ref()
+            .is_some_and(|peek| peek.panel == *panel)
+        {
+            return;
+        }
+        self.present_panel(panel, Presentation::Peek, window, cx);
+    }
+
+    /// Shows a panel and gives it focus.
+    pub(in crate::native_ui) fn reveal_panel(
+        &mut self,
+        panel: &PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.present_panel(panel, Presentation::Reveal, window, cx);
+    }
+
+    fn present_panel(
+        &mut self,
+        panel: &PanelId,
+        mode: Presentation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(plan) = reveal_plan(&self.document, panel) else {
+            if let Presentation::Peek = mode {
+                self.end_peek(cx);
+            }
+            return;
+        };
+        let target = plan.window.clone();
+        match mode {
+            Presentation::Peek => self.peek_with_plan(panel, plan, window),
+            Presentation::Reveal => self.reveal_with_plan(panel, plan, window, cx),
+        }
+        if let Some(target) = target.filter(|id| *id != WindowId::main()) {
+            // The first presentation can precede this canvas's first render.
+            self.reconcile_detached_windows(cx);
+            let canvas = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let Some(canvas) = canvas.upgrade() else {
+                    return;
+                };
+                if let Some(Some(handle)) =
+                    canvas.read(cx).dock_state.detached.get(&target).copied()
+                {
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    fn reveal_with_plan(
+        &mut self,
+        panel: &PanelId,
+        plan: RevealPlan,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // What a peek showed stays.
+        self.dock_state.peek = None;
+        // Outermost first: the canvas tab selects its canvas.
+        for (stack, panel) in plan.tabs.iter().rev() {
+            self.show_tab(stack, panel);
+        }
+        if let Some((canvas, node, rect)) = plan.node {
+            self.select_canvas(Some(canvas));
+            self.select_node(Some(node.clone()));
+            // Like legacy, the revealed panel takes the keyboard: Close
+            // Panel and the other panel commands act on it.
+            self.terminal_focus = None;
+            self.dock_state.surface_focus = None;
+            self.terminal_keys.observe(None);
+            self.terminal_ime.observe(None);
+            self.dock_state.revealed = Some((node, panel.clone()));
+            self.fit_rect(window, rect);
+        }
+        if plan.focus_terminal {
+            let node = self
+                .dock_state
+                .revealed
+                .as_ref()
+                .map(|(node, _)| node.clone());
+            self.focus_terminal(panel, &node, window, cx);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -174,6 +282,36 @@ mod tests {
             })
         );
         assert_eq!(reveal_plan(&document, &id("gone")), None);
+    }
+
+    #[test]
+    fn a_panel_on_a_detached_canvas_shows_that_window() {
+        let mut document = document();
+        document
+            .apply_batch(
+                &Batch {
+                    operations: vec![Operation::MovePanel {
+                        id: id("canvas"),
+                        target: PlacementTarget::Tab {
+                            stack: dock("away-stack"),
+                            index: 1,
+                        },
+                    }],
+                    discard: Default::default(),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        let plan = reveal_plan(&document, &id("noded")).unwrap();
+        assert_eq!(
+            plan.tabs,
+            vec![
+                (dock("node-stack"), id("noded")),
+                (dock("away-stack"), id("canvas")),
+            ]
+        );
+        assert_eq!(plan.window, Some(WindowId::new("detached").unwrap()));
+        assert!(!plan.focus_terminal);
     }
 
     #[test]

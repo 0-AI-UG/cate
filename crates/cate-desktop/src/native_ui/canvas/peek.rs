@@ -3,7 +3,7 @@
 //! without selecting it or taking the keyboard. Ending the peek puts all of
 //! it back; a reveal meanwhile keeps it.
 
-use super::{WorkspaceCanvas, reveal};
+use super::{WorkspaceCanvas, reveal::RevealPlan};
 use cate_model::{CanvasId, DockId, NodeId, PanelId, Point};
 use gpui_kit::{Context, Window};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 type Tabs = BTreeMap<DockId, PanelId>;
 
 pub(super) struct Peek {
-    panel: PanelId,
+    pub(super) panel: PanelId,
     pub node: Option<NodeId>,
     /// What the changed stacks showed, in the order they changed.
     tabs: Vec<(DockId, Option<PanelId>)>,
@@ -57,25 +57,7 @@ fn restore_tabs(active: &mut Tabs, changed: &[(DockId, Option<PanelId>)]) {
 }
 
 impl WorkspaceCanvas {
-    /// Shows `panel` for the moment; replaces a peek in progress.
-    pub(in crate::native_ui) fn peek_panel(
-        &mut self,
-        panel: &PanelId,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .dock_state
-            .peek
-            .as_ref()
-            .is_some_and(|peek| peek.panel == *panel)
-        {
-            return;
-        }
-        let Some(plan) = reveal::reveal_plan(&self.document, panel) else {
-            self.end_peek(cx);
-            return;
-        };
+    pub(super) fn peek_with_plan(&mut self, panel: &PanelId, plan: RevealPlan, window: &Window) {
         let target = plan.node.as_ref().map(|(canvas, ..)| canvas);
         let (before, camera) = match self.dock_state.peek.take() {
             // The next node of the same canvas: straight there.
@@ -126,7 +108,6 @@ impl WorkspaceCanvas {
             }
         }
         self.dock_state.peek = Some(peek);
-        cx.notify();
     }
 
     pub(in crate::native_ui) fn end_peek(&mut self, cx: &mut Context<Self>) {
