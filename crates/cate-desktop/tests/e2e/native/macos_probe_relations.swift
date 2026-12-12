@@ -126,6 +126,7 @@ extension MacOSProbeInput {
         try await pressLeftRelationGrip(app: app, pid: pid, until: deadline)
         try await visible("No panels available to connect", role: kAXMenuItemRole)
         try await pressShortcut(53, flags: [], app: app, pid: pid, until: deadline) // Escape
+        try await verifyMidpointBend(app: app, pid: pid, until: deadline)
 
         try await pressDesktopControl("Connection options", app: app, pid: pid, until: deadline, activate: true)
         let remove = try await desktopControl("Remove connection", role: kAXMenuItemRole, app: app, pid: pid,
@@ -189,8 +190,109 @@ extension MacOSProbeInput {
         }
         try MacOSWindowProbe.printJSON([
             "createdConnection": true, "refusedDuplicatePair": true, "undidAndRedidRemoval": true,
-            "toggledMinimapByShortcut": true, "createdTerminalFromCanvasMenu": true,
+            "bentConnectionInOneEdit": true, "toggledMinimapByShortcut": true,
+            "createdTerminalFromCanvasMenu": true,
         ])
+    }
+
+    private static func verifyMidpointBend(app: AXUIElement, pid: Int32,
+                                           until deadline: ContinuousClock.Instant) async throws {
+        struct FixtureEngine: Decodable { let socket: String }
+        struct Snapshot: Decodable {
+            struct Document: Decodable {
+                struct Edge: Decodable {
+                    struct Point: Decodable { let x: Double; let y: Double }
+                    let from: String
+                    let to: String
+                    let waypoint: Point?
+                }
+                let relations: [String: Edge]
+            }
+            let sequence: UInt64
+            let document: Document
+        }
+        let report = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
+        let ready = try JSONDecoder().decode(FixtureEngine.self,
+            from: Data(contentsOf: report.appendingPathComponent("engine-ready.json")))
+        let documentURL = URL(fileURLWithPath: ready.socket).deletingLastPathComponent()
+            .appendingPathComponent("document.json")
+        func snapshot() throws -> Snapshot {
+            try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: documentURL))
+        }
+        let before: Snapshot = try await waitFor(until: deadline, failure: "the relation was not saved before bending") {
+            let value = try snapshot()
+            return value.document.relations.count == 1 ? value : nil
+        }
+        guard let (relationID, relation) = before.document.relations.first, relation.waypoint == nil else {
+            throw ProbeError("the connection fixture did not start with one natural midpoint")
+        }
+        let label = "Connection options"
+        let control = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        guard let bounds = screenBounds(control.element), let window = screenBounds(control.window),
+              let previous = CGEvent(source: nil)?.location else {
+            throw ProbeError("the relation midpoint did not expose a pointer target")
+        }
+        let start = CGPoint(x: bounds.midX, y: bounds.midY)
+        let direction: CGFloat = start.y - window.minY > 115 ? -1 : 1
+        let destination = CGPoint(x: start.x, y: start.y + direction * 48)
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        func post(_ type: CGEventType, at point: CGPoint) throws {
+            try DisplayState().requireInputSession()
+            var hit: AXUIElement?
+            guard CGPreflightPostEventAccess(), window.contains(point),
+                  focusedWindow(app, pid: pid).map({ CFEqual($0, control.window) }) == true,
+                  AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                  let hit, owns(hit, pid: pid), type != .leftMouseDown || hasLabel(hit, label),
+                  let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                      mouseCursorPosition: point, mouseButton: .left) else {
+                throw ProbeError("the bend pointer left the owned Canvas or missed the midpoint")
+            }
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.post(tap: .cghidEventTap)
+        }
+        guard CGWarpMouseCursorPosition(start) == .success else {
+            throw ProbeError("could not move the pointer to the midpoint")
+        }
+        var pointer = start
+        var held = false
+        defer {
+            if CGEvent(source: nil).map({ hypot($0.location.x - pointer.x, $0.location.y - pointer.y) < 3 }) == true {
+                if held { try? post(.leftMouseUp, at: pointer) }
+                _ = CGWarpMouseCursorPosition(previous)
+            }
+        }
+        try post(.mouseMoved, at: start)
+        try await Task.sleep(for: .milliseconds(50))
+        try post(.leftMouseDown, at: start)
+        held = true
+        for step in 1...4 {
+            pointer = CGPoint(x: start.x, y: start.y + direction * CGFloat(step * 12))
+            try post(.leftMouseDragged, at: pointer)
+            try await Task.sleep(for: .milliseconds(35))
+        }
+        func midpointFollowsPointer() throws -> Bool {
+            guard let element = try unique(in: control.window, pid: pid, role: kAXButtonRole, label: label),
+                  let bounds = screenBounds(element) else { return false }
+            return hypot(bounds.midX - destination.x, bounds.midY - destination.y) < 3
+        }
+        let previewDeadline = min(deadline, ContinuousClock().now.advanced(by: .seconds(4)))
+        let _: Bool = try await waitFor(until: previewDeadline, failure: "the held connection did not preview its new midpoint") {
+            try midpointFollowsPointer() ? true : nil
+        }
+        guard try snapshot().sequence == before.sequence else {
+            throw ProbeError("the relation preview wrote to the workspace before pointer release")
+        }
+        try post(.leftMouseUp, at: destination)
+        held = false
+        let _: Bool = try await waitFor(until: deadline, failure: "release did not save exactly one bend at the moved midpoint") {
+            let after = try snapshot()
+            guard after.sequence == before.sequence + 1, after.document.relations.count == 1,
+                  let edge = after.document.relations[relationID], edge.from == relation.from, edge.to == relation.to,
+                  let waypoint = edge.waypoint, waypoint.x.isFinite, waypoint.y.isFinite else { return nil }
+            return try midpointFollowsPointer() ? true : nil
+        }
     }
 
     private static func verifyDisabledRelationsHideConnections(pid: Int32) async throws {
