@@ -295,6 +295,7 @@ impl WorkspacesView {
 
     /// Opens another workspace: back to the workspace list, then open it.
     pub(super) fn switch_workspace(&mut self, workspace: DesktopWorkspace, cx: &mut Context<Self>) {
+        self.thread_switch = None;
         self.request(Request::Back, cx);
         self.request(
             Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
@@ -656,20 +657,24 @@ impl WorkspacesView {
             .child(design::section_label("Projects", cx))
             .children(workspaces)
             .into_any_element();
-        // Threads of the shown workspace (legacy `ThreadList`), above
+        // Threads of every open workspace (legacy `ThreadList`), above
         // the projects.
         let content = match &self.snapshot.screen {
             Screen::Workspace {
                 document: Some(_), ..
             } => {
                 let entity = cx.entity().downgrade();
-                let folder = folder.clone();
+                let open: Vec<_> = self
+                    .threads
+                    .in_order(&self.snapshot.history.listed)
+                    .map(|(workspace, read)| agent_threads::OpenThreads {
+                        workspace,
+                        name: self.snapshot.history.name(workspace).into(),
+                        read,
+                    })
+                    .collect();
                 agent_threads::render(
-                    &[agent_threads::OpenThreads {
-                        workspace: &folder,
-                        name: self.snapshot.history.name(&folder).into(),
-                        read: &self.threads,
-                    }],
+                    &open,
                     self.snapshot.ui_state.as_ref().is_some_and(|state| {
                         state
                             .sidebar_tree_collapsed
@@ -840,7 +845,12 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use agent_threads::ThreadAction;
+        use agent_threads::{ThreadAction, ThreadSwitch};
+        if let Some(switch) = ThreadSwitch::needed(&action, &self.snapshot.screen) {
+            self.switch_workspace(switch.workspace().clone(), cx);
+            self.thread_switch = self.input_error.is_none().then_some(switch);
+            return;
+        }
         match action {
             ThreadAction::Reveal(workspace, panel) => {
                 self.reveal_panel(&workspace, &panel, window, cx);
@@ -850,6 +860,23 @@ impl WorkspacesView {
             }
             ThreadAction::ToggleAttention => {
                 self.toggle_tree_collapsed(ATTENTION_KEY, cx);
+            }
+        }
+    }
+
+    /// Does what a thread of another workspace asked once that one shows.
+    pub(super) fn finish_thread_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use agent_threads::SwitchProgress;
+        let Some(switch) = &self.thread_switch else {
+            return;
+        };
+        match switch.progress(&self.snapshot.screen) {
+            SwitchProgress::Waiting => {}
+            SwitchProgress::Elsewhere => self.thread_switch = None,
+            SwitchProgress::Shown => {
+                if let Some(switch) = self.thread_switch.take() {
+                    self.thread_action(switch.action, window, cx);
+                }
             }
         }
     }
@@ -867,29 +894,31 @@ impl WorkspacesView {
 
     /// The keep-awake toggle (legacy toolbar `KeepAwakeButton`): filled
     /// while the runtime's machine is kept awake, with the time left.
-    /// Reads the shown workspace's threads, and again when the next agent's
-    /// wait has lasted long enough to show.
+    /// Reads the threads of every open workspace, and again when the next
+    /// agent's wait has lasted long enough to show.
     pub(super) fn watch_threads(&mut self, cx: &mut Context<Self>) {
         let now = self.thread_clock.elapsed();
-        let (threads, next) = match &self.snapshot.screen {
+        let agents = &self.snapshot.agents;
+        let hook_mode = |provider| agents.hook_mode(provider);
+        let shown = match &self.snapshot.screen {
             Screen::Workspace {
+                folder,
                 document: Some(document),
                 ..
-            } => {
-                let agents = &self.snapshot.agents;
-                self.thread_watch.read(
-                    &agent_threads::ThreadSources {
-                        document: &document.document,
-                        activity: self.snapshot.agent_activity.as_deref(),
-                        hook_mode: &|provider| agents.hook_mode(provider),
-                        needs_approval: &agents.hooks_need_approval,
-                    },
-                    now,
-                )
-            }
-            _ => Default::default(),
+            } => Some((
+                folder,
+                agent_threads::ThreadSources {
+                    document: &document.document,
+                    activity: self.snapshot.agent_activity.as_deref(),
+                    hook_mode: &hook_mode,
+                    needs_approval: &agents.hooks_need_approval,
+                },
+            )),
+            _ => None,
         };
-        self.threads = threads;
+        // The window snapshot does not carry the kept workspaces yet.
+        let kept = std::collections::BTreeMap::new();
+        let next = self.threads.read(shown, &kept, now);
         if self.thread_wake.as_ref().map(|(at, _)| *at) == next {
             return;
         }

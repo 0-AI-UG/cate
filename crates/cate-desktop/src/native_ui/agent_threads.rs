@@ -8,10 +8,11 @@
 use super::{
     agent_spawn::agent_logo,
     design::{self, ActiveCateTheme, Glyph, metrics},
+    worker::Screen,
 };
 use crate::native_ui::design::ui_px;
 use cate_client::AGENT_WAIT_SETTLE;
-use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace};
+use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace};
 use cate_model::{AgentHookMode, AgentProvider, AgentStatus, Document, PanelId};
 use cate_protocol::{agent_rpc::ActivityEntry, external_api::TerminalResource};
 use gpui_kit::{
@@ -41,6 +42,19 @@ pub(super) struct ThreadSources<'a> {
     pub activity: Option<&'a AgentNotificationSnapshot>,
     pub hook_mode: &'a dyn Fn(AgentProvider) -> Option<AgentHookMode>,
     pub needs_approval: &'a [TerminalResource],
+}
+
+impl<'a> ThreadSources<'a> {
+    /// A workspace the window keeps open but does not show. Its hook modes
+    /// and approvals are not read, so its silent agents are not counted.
+    fn kept(open: &'a OpenWorkspace) -> Option<Self> {
+        Some(Self {
+            document: open.document.as_deref()?,
+            activity: open.activity.as_deref(),
+            hook_mode: &|_| None,
+            needs_approval: &[],
+        })
+    }
 }
 
 /// Why a live agent's status does not reach Cate (Electron
@@ -128,6 +142,64 @@ impl ThreadWatch {
     }
 }
 
+/// The threads of every open workspace, each under its own watch, so showing
+/// another workspace holds back none of the waits already listed.
+#[derive(Default)]
+pub(super) struct ThreadWatches(Vec<Watched>);
+
+struct Watched {
+    workspace: DesktopWorkspace,
+    watch: ThreadWatch,
+    read: WorkspaceThreads,
+}
+
+impl ThreadWatches {
+    /// Reads the `shown` workspace and the `kept` ones at `now`, forgets
+    /// every other, and returns when the next held wait is due.
+    pub(super) fn read(
+        &mut self,
+        shown: Option<(&DesktopWorkspace, ThreadSources<'_>)>,
+        kept: &BTreeMap<u64, OpenWorkspace>,
+        now: Duration,
+    ) -> Option<Duration> {
+        let mut held = std::mem::take(&mut self.0);
+        let mut next = None;
+        let kept = kept
+            .values()
+            .filter_map(|open| Some((&open.workspace, ThreadSources::kept(open)?)));
+        for (workspace, sources) in shown.into_iter().chain(kept) {
+            // Both sides hold a workspace for a moment while it is switched.
+            if self.0.iter().any(|read| read.workspace == *workspace) {
+                continue;
+            }
+            let mut watch = held
+                .iter()
+                .position(|held| held.workspace == *workspace)
+                .map(|index| held.swap_remove(index).watch)
+                .unwrap_or_default();
+            let (read, due) = watch.read(&sources, now);
+            next = next.into_iter().chain(due).min();
+            self.0.push(Watched {
+                workspace: workspace.clone(),
+                watch,
+                read,
+            });
+        }
+        next
+    }
+
+    /// Every open workspace's threads in the sidebar's order; a workspace it
+    /// does not list comes first, like its row.
+    pub(super) fn in_order(
+        &self,
+        listed: &[DesktopWorkspace],
+    ) -> impl Iterator<Item = (&DesktopWorkspace, &WorkspaceThreads)> {
+        let mut open: Vec<_> = self.0.iter().collect();
+        open.sort_by_key(|read| listed.iter().position(|listed| *listed == read.workspace));
+        open.into_iter().map(|read| (&read.workspace, &read.read))
+    }
+}
+
 /// The agent in the current terminal of `panel`.
 fn agent<'a>(
     activity: &'a AgentNotificationSnapshot,
@@ -150,6 +222,72 @@ pub(super) enum ThreadAction {
     ToggleAttention,
 }
 
+/// An action on a workspace the window switches to first.
+pub(super) struct ThreadSwitch {
+    pub action: ThreadAction,
+    to: DesktopWorkspace,
+    from: Option<DesktopWorkspace>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SwitchProgress {
+    Waiting,
+    Shown,
+    /// It failed to open, or the person went to another workspace.
+    Elsewhere,
+}
+
+impl ThreadSwitch {
+    /// The switch `action` needs before it can run on `screen`, if any.
+    pub(super) fn needed(action: &ThreadAction, screen: &Screen) -> Option<Self> {
+        let (ThreadAction::Reveal(to, _) | ThreadAction::AgentSettings(to)) = action else {
+            return None;
+        };
+        let from = match screen {
+            Screen::Workspace { folder, .. } => Some(folder.clone()),
+            _ => None,
+        };
+        (from.as_ref() != Some(to)).then(|| Self {
+            action: action.clone(),
+            to: to.clone(),
+            from,
+        })
+    }
+
+    pub(super) fn workspace(&self) -> &DesktopWorkspace {
+        &self.to
+    }
+
+    pub(super) fn progress(&self, screen: &Screen) -> SwitchProgress {
+        match screen {
+            Screen::Workspace {
+                folder, document, ..
+            } => self.progress_in(folder, document.is_some()),
+            Screen::OpeningFailed { .. } | Screen::RuntimeStopped { .. } | Screen::Unavailable => {
+                SwitchProgress::Elsewhere
+            }
+            _ => SwitchProgress::Waiting,
+        }
+    }
+
+    /// The progress while the window shows `workspace`, its document `read`
+    /// or not.
+    fn progress_in(&self, workspace: &DesktopWorkspace, read: bool) -> SwitchProgress {
+        if *workspace == self.to {
+            if read {
+                SwitchProgress::Shown
+            } else {
+                SwitchProgress::Waiting
+            }
+        } else if self.from.as_ref() == Some(workspace) {
+            // The worker has not left the previous workspace yet.
+            SwitchProgress::Waiting
+        } else {
+            SwitchProgress::Elsewhere
+        }
+    }
+}
+
 /// An open workspace's threads as the list takes them.
 pub(super) struct OpenThreads<'a> {
     pub workspace: &'a DesktopWorkspace,
@@ -165,8 +303,8 @@ fn unreported<'a>(open: &[OpenThreads<'a>]) -> Option<(usize, &'a DesktopWorkspa
     Some((count, first.workspace))
 }
 
-/// The one warning, the threads of every `open` workspace under "Needs attention", then `projects`
-/// (Electron `ThreadList`).
+/// The one warning, the threads of every `open` workspace under "Needs
+/// attention", then `projects` (Electron `ThreadList`).
 pub(super) fn render(
     open: &[OpenThreads<'_>],
     collapsed: bool,

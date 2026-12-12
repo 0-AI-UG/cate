@@ -197,3 +197,116 @@ fn one_warning_counts_every_open_workspace_and_names_the_first() {
     assert_eq!(unreported(&open), Some((3, &workspaces[1])));
     assert_eq!(unreported(&open[..1]), None);
 }
+
+fn local(path: &str) -> DesktopWorkspace {
+    DesktopWorkspace::Local(path.into())
+}
+
+/// `fixture` as a workspace the window keeps open but does not show.
+fn kept(path: &str, fixture: &Fixture) -> OpenWorkspace {
+    OpenWorkspace {
+        workspace: local(path),
+        connection: cate_desktop::OpenConnection::Connected,
+        document: Some(fixture.document.clone().into()),
+        activity: fixture.activity.as_ref().map(|activity| {
+            AgentNotificationSnapshot {
+                activity: activity.activity.clone(),
+                sessions: activity.sessions.clone(),
+            }
+            .into()
+        }),
+        terminals: None,
+    }
+}
+
+fn listed(watches: &ThreadWatches, order: &[&str]) -> Vec<(DesktopWorkspace, Vec<String>)> {
+    let order: Vec<_> = order.iter().map(|path| local(path)).collect();
+    watches
+        .in_order(&order)
+        .map(|(workspace, read)| {
+            let titles = read.threads.iter().map(|thread| thread.title.clone());
+            (workspace.clone(), titles.collect())
+        })
+        .collect()
+}
+
+#[test]
+fn threads_of_every_open_workspace_list_in_sidebar_order() {
+    let mut first = Fixture::new(&["a"]);
+    first.agents(&[("a", AgentStatus::Idle)]);
+    let mut second = Fixture::new(&["b"]);
+    second.agents(&[("b", AgentStatus::AwaitingApproval)]);
+    let mut watches = ThreadWatches::default();
+    let open = BTreeMap::from([(0, kept("/second", &second)), (1, kept("/first", &first))]);
+    assert_eq!(watches.read(None, &open, MS(0)), None);
+    assert_eq!(
+        listed(&watches, &["/first", "/second"]),
+        [
+            (local("/first"), vec!["a".into()]),
+            (local("/second"), vec!["b".into()])
+        ]
+    );
+
+    // A workspace that is disconnected lists nothing; a closed one is gone.
+    let mut gone = kept("/second", &second);
+    gone.activity = None;
+    watches.read(None, &BTreeMap::from([(0, gone)]), MS(10));
+    assert_eq!(
+        listed(&watches, &["/first", "/second"]),
+        [(local("/second"), vec![])]
+    );
+}
+
+#[test]
+fn showing_another_workspace_keeps_a_held_wait_running() {
+    let mut fixture = Fixture::new(&["a"]);
+    fixture.agents(&[("a", AgentStatus::Running)]);
+    let mut watches = ThreadWatches::default();
+    let shown = local("/one");
+    fn sources(fixture: &Fixture) -> ThreadSources<'_> {
+        ThreadSources {
+            document: &fixture.document,
+            activity: fixture.activity.as_ref(),
+            hook_mode: &|_| Some(AgentHookMode::Auto),
+            needs_approval: &[],
+        }
+    }
+    watches.read(Some((&shown, sources(&fixture))), &BTreeMap::new(), MS(0));
+    fixture.agents(&[("a", AgentStatus::Idle)]);
+    let due = watches.read(Some((&shown, sources(&fixture))), &BTreeMap::new(), MS(100));
+    assert_eq!(due, Some(MS(1_600)));
+
+    let open = BTreeMap::from([(0, kept("/one", &fixture))]);
+    assert_eq!(watches.read(None, &open, MS(900)), Some(MS(1_600)));
+    assert_eq!(listed(&watches, &[]), [(shown.clone(), vec![])]);
+    assert_eq!(watches.read(None, &open, MS(1_600)), None);
+    assert_eq!(listed(&watches, &[]), [(shown, vec!["a".into()])]);
+}
+
+#[test]
+fn an_action_waits_until_its_workspace_shows() {
+    let action = ThreadAction::Reveal(local("/other"), panel("a"));
+    assert!(ThreadSwitch::needed(&ThreadAction::ToggleAttention, &Screen::Welcome).is_none());
+    let switch = ThreadSwitch::needed(&action, &Screen::Welcome).unwrap();
+    assert_eq!(switch.workspace(), &local("/other"));
+    assert_eq!(switch.progress(&Screen::Welcome), SwitchProgress::Waiting);
+    assert_eq!(switch.progress(&Screen::Opening), SwitchProgress::Waiting);
+    assert_eq!(
+        switch.progress(&Screen::Unavailable),
+        SwitchProgress::Elsewhere
+    );
+
+    let switch = ThreadSwitch {
+        action,
+        to: local("/other"),
+        from: Some(local("/shown")),
+    };
+    for (workspace, read, progress) in [
+        ("/shown", true, SwitchProgress::Waiting),
+        ("/other", false, SwitchProgress::Waiting),
+        ("/other", true, SwitchProgress::Shown),
+        ("/third", true, SwitchProgress::Elsewhere),
+    ] {
+        assert_eq!(switch.progress_in(&local(workspace), read), progress);
+    }
+}
