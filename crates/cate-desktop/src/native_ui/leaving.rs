@@ -122,7 +122,7 @@ pub(super) async fn confirm(
     let asked = view.update_in(cx, |view, window, cx| {
         let (message, detail) = warning(stopping, &view.snapshot.history, Leaving::Close)?;
         Some(window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Critical,
             &message,
             Some(&detail),
             &["Stop and Close", "Cancel"],

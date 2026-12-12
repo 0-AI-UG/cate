@@ -1657,6 +1657,12 @@ state. Link actions honor user policy, except workspace loopback always stays in
 a workspace browser. Opening a file reuses its view when appropriate, otherwise
 creates a panel using the origin's placement and checkout.
 
+A question or message is drawn in the window that asks, over its content, and
+takes every key until it is answered. Escape answers Cancel and nothing else. A
+question that would stop running work starts on Cancel. Closing the window leaves
+it unanswered, which counts as Cancel. Only a window that cannot draw gets a
+native alert.
+
 ### 12.5 Opening, joining and sharing
 
 Open chooses a folder on this machine, SSH or WSL. Join accepts an invitation

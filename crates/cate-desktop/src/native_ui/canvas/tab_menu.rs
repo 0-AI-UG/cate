@@ -337,7 +337,7 @@ impl WorkspaceCanvas {
             return;
         };
         let answer = window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Critical,
             &message,
             Some(detail),
             &["Close", "Cancel"],

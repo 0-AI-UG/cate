@@ -20,8 +20,9 @@ use super::{
 use cate_desktop::DesktopWorkspace;
 use cate_model::interaction::CanvasAction;
 use gpui_kit::{
-    AnyWindowHandle, App, Context, Global, InteractiveElement, KeyBinding, KeyDownEvent, Menu,
-    MenuItem, OsAction, PromptLevel, SystemMenuType, WeakEntity, Window, actions, base::input,
+    AnyWindowHandle, App, AsyncApp, Context, Global, InteractiveElement, KeyBinding, KeyDownEvent,
+    Menu, MenuItem, OsAction, PromptLevel, SystemMenuType, WeakEntity, Window, actions,
+    base::input,
 };
 use std::time::Duration;
 
@@ -498,7 +499,7 @@ impl WorkspacesView {
                 let prompt = quit_prompt(view.snapshot.warn_before_quit, &blockers, warning)?;
                 window.activate_window();
                 Some(window.prompt(
-                    PromptLevel::Warning,
+                    PromptLevel::Critical,
                     &prompt.message,
                     prompt.detail.as_deref(),
                     &[prompt.confirm, "Cancel"],
@@ -510,7 +511,10 @@ impl WorkspacesView {
                 // Nothing to ask, or no window left to ask in.
                 Ok(None) | Err(_) => true,
             };
-            let _ = cx.update(|_, cx| {
+            // Through the app: the window that asked may be closed by now,
+            // which counts as Cancel, and the next quit must ask again.
+            let app: &mut AsyncApp = cx;
+            app.update(|cx| {
                 if quit {
                     quit_without_asking(cx);
                 } else {

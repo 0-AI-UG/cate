@@ -380,7 +380,7 @@ impl WorkspacesView {
                 let detail = stop_detail(&work);
                 let answer = view.update_in(cx, |_, window, cx| {
                     window.prompt(
-                        PromptLevel::Warning,
+                        PromptLevel::Critical,
                         &format!("Stop {name}?"),
                         Some(&detail),
                         &["Stop", "Cancel"],

@@ -542,18 +542,10 @@ extension MacOSProbeInput {
                                               until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
         func promptButton() throws -> AXUIElement? {
-            let children = elements(window, kAXChildrenAttribute)
-            let sheets = elements(window, "AXSheets")
-                + children.filter { attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
-            for sheet in sheets where owns(sheet, pid: pid) {
-                guard try unique(in: sheet, pid: pid, role: kAXStaticTextRole, label: "Open link") != nil,
-                      try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "In System Browser") != nil,
-                      try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "Cancel") != nil else { continue }
-                if let button = try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "In Cate") {
-                    return button
-                }
-            }
-            return nil
+            guard let dialog = messageDialog(in: window, pid: pid,
+                                             offering: ["In Cate", "In System Browser", "Cancel"]),
+                  hasLabel(dialog, "Open link") else { return nil }
+            return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: "In Cate")
         }
         let button: AXUIElement = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(8))),

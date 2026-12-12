@@ -46,7 +46,7 @@ impl WorkspaceCanvas {
         };
         let (message, detail) = close_question(program);
         let answer = window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Critical,
             &message,
             Some(detail),
             &["Close", "Cancel"],

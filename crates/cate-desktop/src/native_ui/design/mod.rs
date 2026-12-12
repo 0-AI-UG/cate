@@ -4,6 +4,7 @@
 
 mod controls;
 mod icons;
+pub(super) mod list_nav;
 mod theme;
 
 pub(super) use controls::{
@@ -11,6 +12,7 @@ pub(super) use controls::{
     primary_button, section_label, setting_row,
 };
 pub(super) use icons::{Assets, Glyph};
+pub(super) use list_nav::digit_of;
 #[cfg(test)]
 pub(super) use theme::catalog;
 pub(super) use theme::{

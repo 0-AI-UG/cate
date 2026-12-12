@@ -29,6 +29,7 @@ mod image_viewer;
 mod layout_session;
 mod leaving;
 mod machine_folder;
+mod message_dialog;
 mod notifications;
 mod onboarding;
 mod open_requests;
@@ -250,6 +251,7 @@ pub(super) fn run() -> io::Result<()> {
         editor::bind_keys(cx);
         files::bind_keys(cx);
         palette::bind_keys(cx);
+        message_dialog::install(cx);
         cx.set_global(quit_blockers);
         app_menu::install(cx);
         canvas::bind_browser_keys(cx);

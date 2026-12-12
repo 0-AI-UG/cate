@@ -1188,17 +1188,9 @@ import Vision
             }
             trace("Command-clicked the external terminal link at \(point)")
         }
-        // The prompt is an AppKit sheet on the Cate window.
         func promptButton(_ label: String) throws -> AXUIElement? {
-            let children = attribute(window, kAXChildrenAttribute) as? [AXUIElement] ?? []
-            let sheets = elements(window, "AXSheets")
-                + children.filter { attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
-            for sheet in sheets where owns(sheet, pid: pid) {
-                if let button = try unique(in: sheet, pid: pid, role: kAXButtonRole, label: label) {
-                    return button
-                }
-            }
-            return nil
+            guard let dialog = messageDialog(in: window, pid: pid, offering: [label]) else { return nil }
+            return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: label)
         }
         func answerPrompt(_ label: String) async throws {
             let button: AXUIElement = try await waitFor(
@@ -3227,17 +3219,9 @@ import Vision
                 until: min(deadline, clock.now.advanced(by: .seconds(8))),
                 failure: "the dirty Editor did not ask Save, Don't Save or Cancel"
             ) {
-                let children = elements(window, kAXChildrenAttribute)
-                let sheets = elements(window, "AXSheets")
-                    + children.filter { attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
-                for sheet in sheets where owns(sheet, pid: pid) {
-                    guard try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "Save") != nil,
-                          try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "Don't Save") != nil,
-                          try unique(in: sheet, pid: pid, role: kAXButtonRole, label: "Cancel") != nil
-                    else { continue }
-                    return try unique(in: sheet, pid: pid, role: kAXButtonRole, label: label)
-                }
-                return nil
+                guard let dialog = messageDialog(in: window, pid: pid,
+                                                 offering: ["Save", "Don't Save", "Cancel"]) else { return nil }
+                return try unique(in: dialog, pid: pid, role: kAXButtonRole, label: label)
             }
             try press(button, until: deadline, name: label)
         }
@@ -4445,6 +4429,23 @@ import Vision
             pending.append(contentsOf: children)
         }
         return matched
+    }
+
+    /// The message dialog Cate draws in `window` whose buttons include every
+    /// one of `labels`.
+    static func messageDialog(in window: AXUIElement, pid: Int32, offering labels: [String]) -> AXUIElement? {
+        var pending = [window]
+        var visited = 0
+        while let element = pending.popLast(), visited < 8192 {
+            visited += 1
+            guard owns(element, pid: pid) else { continue }
+            if attribute(element, kAXSubroleAttribute) as? String == kAXDialogSubrole,
+               labels.allSatisfy({ (try? unique(in: element, pid: pid, role: kAXButtonRole, label: $0)) ?? nil != nil }) {
+                return element
+            }
+            pending.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+        }
+        return nil
     }
 
     static func hasLabel(_ element: AXUIElement, _ label: String) -> Bool {

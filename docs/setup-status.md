@@ -314,6 +314,9 @@ in Git history and the sibling checkout.
 
 ### App shell, windows and settings
 
+- Questions and notices are drawn in the window instead of as native alerts.
+  VoiceOver reading them and a question over a live Browser panel are not
+  checked on screen. There is no prompt for a window that keeps crashing.
 - The legacy shell: theme tokens, sidebar, toasts, settings overlay and
   Welcome. No header bar: Show Sidebar sits beside the window controls, and
   a workspace that cannot be used shows Electron's ConnectionBlocker card
