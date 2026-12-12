@@ -995,6 +995,11 @@ separate answer, the pull request `gh` finds for its branch or recorded number.
 Publishing a branch pushes it to `origin` by name with the user's Git. Creating a
 pull request publishes the branch with an upstream, then asks `gh` to create one;
 without `gh` the answer is GitHub's page for opening it by hand.
+The status answer also says whether the folder is a Git repository and names the
+Ready records whose checkout Git does not list. Cleaning up runs `git worktree
+prune` and retires those records with their panels, after checking that no
+panel would lose a program or an edit. It names none while a registration cannot
+be verified. Starting a repository is `git init` with the user's Git.
 
 Discarding a worktree deletes its checkout and its branch, as legacy
 `discardWorktrees`. The client first reads a summary of the checkout: its branch

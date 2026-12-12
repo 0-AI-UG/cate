@@ -7,7 +7,7 @@ use super::{
     WorkspaceCanvas,
     node_dock::NodeEmphasis,
     worktree_menu::RowKey,
-    worktree_tint::{panel_checkout, worktree_choices},
+    worktree_tint::{checkout_rows, panel_checkout},
 };
 use cate_model::PanelId;
 use gpui_kit::{App, Context};
@@ -53,7 +53,7 @@ impl ActiveLens {
 impl WorkspaceCanvas {
     pub(super) fn focused_checkout(&self) -> Option<RowKey> {
         let focused = self.dock_state.worktree_lens.focused.as_ref()?;
-        worktree_choices(&self.document, self.workspace_root())
+        checkout_rows(&self.document, self.workspace_root())
             .into_iter()
             .map(|(key, _)| key)
             .find(|key| key == focused)

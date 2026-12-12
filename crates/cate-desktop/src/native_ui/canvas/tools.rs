@@ -6,7 +6,7 @@
 //! another corner. Ported from the legacy useCanvasInteraction marquee and
 //! hand-tool pan, CanvasToolbar's SpawnButton and the minimap handle.
 
-use super::WorkspaceCanvas;
+use super::{WorkspaceCanvas, worktree_menu::RowKey};
 use cate_model::{NodeId, Point, Rect};
 use gpui_kit::{
     AnyElement, Context, CursorStyle, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
@@ -93,6 +93,8 @@ pub(super) enum BackgroundDrag {
     /// scene coordinates once it moved.
     Spawn {
         kind: SpawnKind,
+        /// The checkout it works in, when the button names one.
+        worktree: Option<RowKey>,
         press: gpui_kit::Point<Pixels>,
         at: Option<Point>,
     },
@@ -337,7 +339,7 @@ impl WorkspaceCanvas {
     /// Starts following a toolbar control pressed for a possible drag.
     pub(super) fn begin_toolbar_drag(
         &mut self,
-        spawn: Option<SpawnKind>,
+        spawn: Option<(SpawnKind, Option<RowKey>)>,
         event: &MouseDownEvent,
         cx: &mut Context<Self>,
     ) {
@@ -345,8 +347,9 @@ impl WorkspaceCanvas {
             return;
         }
         self.dock_state.background = Some(match spawn {
-            Some(kind) => BackgroundDrag::Spawn {
+            Some((kind, worktree)) => BackgroundDrag::Spawn {
                 kind,
+                worktree,
                 press: event.position,
                 at: None,
             },
@@ -393,9 +396,13 @@ impl WorkspaceCanvas {
         }
         match &drag {
             BackgroundDrag::Corner { moved: true, .. } => self.dock_state.corner_dragged = true,
-            &BackgroundDrag::Spawn {
-                kind, at: Some(at), ..
+            BackgroundDrag::Spawn {
+                kind,
+                worktree,
+                at: Some(at),
+                ..
             } => {
+                let at = *at;
                 self.dock_state.suppress_spawn_click = true;
                 let (width, height) = self.scene_dimensions(window);
                 let inside = at.x >= 0.0 && at.y >= 0.0 && at.x <= width && at.y <= height;
@@ -405,7 +412,13 @@ impl WorkspaceCanvas {
                     .filter(|_| inside)
                 {
                     self.dock_state.place_at = Some(center);
-                    self.spawn(kind, window, cx);
+                    match worktree.clone() {
+                        Some(worktree) => {
+                            self.close_worktree_menu();
+                            self.in_checkout(Some(worktree), |view| view.spawn(*kind, window, cx));
+                        }
+                        None => self.spawn(*kind, window, cx),
+                    }
                     self.dock_state.place_at = None;
                 }
             }

@@ -18,10 +18,11 @@ use cate_protocol::{
     RpcError,
     file_rpc::FilePath,
     repository_rpc::{
-        Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest, LinkedCheckout,
-        MergeWorktreeRequest, PushBranchRequest, StartWorktreeRequest, UpdateWorktreeOutcome,
-        UpdateWorktreeRequest, WorktreeBases, WorktreeInventory, WorktreePullRequest,
-        WorktreePullRequestsRequest, WorktreeReport, WorktreeRepositorySelection,
+        Branch, BranchInventory, CheckoutSummary, DiscardWorktreeRequest,
+        ForgetMissingWorktreesRequest, LinkedCheckout, MergeWorktreeRequest, PushBranchRequest,
+        StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases,
+        WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest, WorktreeReports,
+        WorktreeRepositorySelection,
     },
     runtime_rpc::WorkspaceSettingsFeed,
 };
@@ -59,6 +60,13 @@ pub(super) enum WorktreeIntent {
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
     PrepareDiscard(DiscardTargets),
+    /// Drop the entries of these worktrees, which Git no longer lists, or of
+    /// every such one.
+    ForgetMissing {
+        targets: DiscardTargets,
+        all: bool,
+    },
+    Initialize,
     Confirm(Arc<WorktreeConfirmation>),
     Cancel(Arc<WorktreeConfirmation>),
     ShowError(String),
@@ -69,6 +77,8 @@ pub(super) enum WorktreeIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WorktreeBusy {
     Creating,
+    /// The repository itself, not one checkout.
+    Repository,
     Primary,
     Worktree(WorktreeId),
 }
@@ -92,11 +102,18 @@ pub(super) struct WorktreeLifecycleScreen {
 pub(super) struct Reports {
     pub summaries: BTreeMap<Option<String>, CheckoutSummary>,
     pub pull_requests: BTreeMap<String, WorktreePullRequest>,
+    /// Worktrees whose checkout Git no longer lists.
+    pub missing: BTreeSet<WorktreeId>,
+    /// The folder is known not to be a Git repository.
+    pub plain_folder: bool,
 }
 
 impl Reports {
-    fn summarize(&mut self, reports: Vec<WorktreeReport>) {
+    fn summarize(&mut self, reports: WorktreeReports) {
+        self.missing = reports.missing;
+        self.plain_folder = !reports.repository_present;
         self.summaries = reports
+            .checkouts
             .into_iter()
             .filter_map(|report| match report.path {
                 None => Some((None, report.summary)),
@@ -167,6 +184,8 @@ enum Job {
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
     PrepareDiscard(DiscardTargets),
+    ForgetMissing { targets: DiscardTargets, all: bool },
+    Initialize,
     Apply(Arc<WorktreeConfirmation>),
 }
 
@@ -340,6 +359,20 @@ fn warnings(
     lines
 }
 
+fn nothing_asks(
+    document: &Document,
+    targets: &DiscardTargets,
+    id: &WorktreeId,
+) -> Result<(), String> {
+    if bound_panels(document, id).any(|panel| targets.asking.contains(panel)) {
+        return Err(format!(
+            "Close the running programs and unsaved files in “{}” first.",
+            worktree_label(document, id)
+        ));
+    }
+    Ok(())
+}
+
 /// One confirmation for every worktree in `targets`, whose `checkouts` were
 /// read in the same order.
 fn discard_confirmation(
@@ -351,12 +384,7 @@ fn discard_confirmation(
     let mut entries = Vec::new();
     let mut lost = Vec::new();
     for (id, checkout) in targets.worktrees.iter().zip(checkouts) {
-        if bound_panels(document, id).any(|panel| targets.asking.contains(panel)) {
-            return Err(format!(
-                "Close the running programs and unsaved files in “{}” first.",
-                worktree_label(document, id)
-            ));
-        }
+        nothing_asks(document, targets, id)?;
         lost.push(warnings(document, id, &checkout, close_panels));
         let shown = match checkout {
             Checkout::Known(summary) => Some(summary),
@@ -531,6 +559,11 @@ impl WorktreeLifecycle {
                     first.map(WorktreeBusy::Worktree),
                 )
             }
+            WorktreeIntent::ForgetMissing { targets, all } => (
+                Job::ForgetMissing { targets, all },
+                Some(WorktreeBusy::Repository),
+            ),
+            WorktreeIntent::Initialize => (Job::Initialize, Some(WorktreeBusy::Repository)),
         };
         self.screen.error = None;
         self.screen.busy = busy;
@@ -652,6 +685,13 @@ impl WorktreeLifecycle {
                     .await
                     .map(|confirmation| self.screen.confirmation = Some(Arc::new(confirmation)))
             }
+            (Job::ForgetMissing { targets, all }, Some(document)) => {
+                forget_missing(client, &document, &targets, all).await
+            }
+            (Job::Initialize, Some(_)) => client
+                .repository_initialize()
+                .await
+                .map_err(|error| format!("Couldn’t initialize git: {error}")),
             (Job::Apply(confirmation), Some(_)) => apply(client, &confirmation).await,
         };
         // The row stays busy only while its confirmation is open.
@@ -740,6 +780,35 @@ async fn create_pull_request(
         .await
         .map(|created| created.url)
         .map_err(|error| failed("Creating the pull request", &error))
+}
+
+/// Drops the entries at once, as legacy `pruneWorktrees` and
+/// `removeOrphanWorktree`. One refusal keeps them all.
+async fn forget_missing(
+    client: &mut LocalReconnectSession,
+    document: &Document,
+    targets: &DiscardTargets,
+    all: bool,
+) -> Result<(), String> {
+    for id in &targets.worktrees {
+        nothing_asks(document, targets, id)?;
+    }
+    let request = ForgetMissingWorktreesRequest {
+        worktree: targets.worktrees.first().filter(|_| !all).cloned(),
+    };
+    if !all && request.worktree.is_none() {
+        return Ok(());
+    }
+    client
+        .repository_forget_missing_worktrees(&request)
+        .await
+        .map_err(|error| {
+            if all {
+                format!("Cleanup failed: {error}")
+            } else {
+                format!("Couldn’t remove this entry: {error}")
+            }
+        })
 }
 
 async fn update(

@@ -15,7 +15,9 @@ crate::rpc::methods! {
     ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 120000;
     StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 150000;
     WorktreeSummary, WORKTREE_SUMMARY, "repository.worktreeSummary", WorktreeRepositorySelection => CheckoutSummary, Workspace, 15000;
-    WorktreeSummaries, WORKTREE_SUMMARIES, "repository.worktreeSummaries", () => Vec<WorktreeReport>, Workspace, 60000;
+    WorktreeSummaries, WORKTREE_SUMMARIES, "repository.worktreeSummaries", () => WorktreeReports, Workspace, 60000;
+    ForgetMissingWorktrees, FORGET_MISSING_WORKTREES, "repository.forgetMissingWorktrees", ForgetMissingWorktreesRequest => (), Workspace, 60000;
+    InitializeRepository, INITIALIZE_REPOSITORY, "repository.initialize", () => (), Workspace, 30000;
     WorktreePullRequests, WORKTREE_PULL_REQUESTS, "repository.worktreePullRequests", WorktreePullRequestsRequest => Vec<WorktreePullRequest>, Workspace, 120000;
     PublishBranch, PUBLISH_BRANCH, "repository.publishBranch", PushBranchRequest => (), Workspace, 120000;
     CreatePullRequest, CREATE_PULL_REQUEST, "repository.createPullRequest", PushBranchRequest => CreatedPullRequest, Workspace, 200000;
@@ -245,6 +247,23 @@ impl CheckoutSummary {
             && self.unshared >= now.unshared
             && (self.dirty() || !now.dirty())
     }
+}
+
+/// What the runtime knows of the workspace's checkouts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeReports {
+    pub repository_present: bool,
+    pub checkouts: Vec<WorktreeReport>,
+    /// Ready records whose checkout Git does not list.
+    pub missing: std::collections::BTreeSet<cate_model::WorktreeId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ForgetMissingWorktreesRequest {
+    /// Only this one; absent for every record Git lists no checkout for.
+    pub worktree: Option<cate_model::WorktreeId>,
 }
 
 /// The status of one ready checkout.

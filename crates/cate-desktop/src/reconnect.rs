@@ -574,7 +574,7 @@ impl LocalReconnectSession {
     }
     pub fn take_worktree_summaries(
         &mut self,
-    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreeReport>> {
+    ) -> Option<cate_protocol::repository_rpc::WorktreeReports> {
         self.session.take_worktree_summaries()
     }
     pub fn take_worktree_pull_requests(
@@ -1697,6 +1697,21 @@ impl LocalReconnectSession {
     ) -> Result<(), DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::repository_rpc::PublishBranch>(request)
+            .await
+    }
+
+    pub async fn repository_forget_missing_worktrees(
+        &mut self,
+        request: &cate_protocol::repository_rpc::ForgetMissingWorktreesRequest,
+    ) -> Result<(), DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::ForgetMissingWorktrees>(request)
+            .await
+    }
+
+    pub async fn repository_initialize(&mut self) -> Result<(), DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::InitializeRepository>(&())
             .await
     }
 

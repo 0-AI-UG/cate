@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::{Panel, PanelId, PanelKind, Worktree, WorktreeStatus};
-use cate_protocol::repository_rpc::LinkedWorktree;
+use cate_protocol::repository_rpc::{LinkedWorktree, WorktreeReport};
 
 const PRIMARY_TIP: &str = "1111111111111111111111111111111111111111";
 const LINKED_TIP: &str = "2222222222222222222222222222222222222222";
@@ -69,7 +69,13 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
     assert!(!session.pending() && session.reports_wanted.is_some());
     let mut reports = Reports::default();
     let path = FilePath::Utf8("/w/topic".into());
-    reports.summarize(vec![
+    let missing = WorktreeId::new("gone").unwrap();
+    let answer = |checkouts| WorktreeReports {
+        repository_present: true,
+        checkouts,
+        missing: BTreeSet::from([missing.clone()]),
+    };
+    reports.summarize(answer(vec![
         WorktreeReport {
             path: None,
             summary: CheckoutSummary::default(),
@@ -81,7 +87,8 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
                 ..CheckoutSummary::default()
             },
         },
-    ]);
+    ]));
+    assert!(reports.missing.contains(&missing) && !reports.plain_folder);
     let pull = WorktreePullRequest {
         path,
         number: 7,
@@ -94,8 +101,13 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
     assert!(reports.summaries.contains_key(&None));
     assert_eq!(reports.pull_requests["/w/topic"].number, 7);
     // A later answer replaces the earlier one.
-    reports.summarize(Vec::new());
+    reports.summarize(WorktreeReports {
+        repository_present: false,
+        checkouts: Vec::new(),
+        missing: BTreeSet::new(),
+    });
     assert!(reports.summaries.is_empty() && reports.pull_requests.len() == 1);
+    assert!(reports.missing.is_empty() && reports.plain_folder);
 
     session.act(WorktreeIntent::ShowError("no".into()));
     assert_eq!(session.screen().error.as_deref(), Some("no"));
@@ -108,6 +120,43 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
         matches!(session.job, Some(Job::Publish(None))),
         "one at a time"
     );
+}
+
+/// Legacy `prepareWorktreeClose`: one panel that asks keeps every entry.
+#[test]
+fn cleaning_up_runs_alone_and_stops_at_a_panel_that_asks() {
+    let mut session = WorktreeLifecycle::default();
+    session.act(WorktreeIntent::ForgetMissing {
+        targets: DiscardTargets::default(),
+        all: true,
+    });
+    assert_eq!(session.screen().busy, Some(WorktreeBusy::Repository));
+    session.act(WorktreeIntent::Initialize);
+    assert!(matches!(
+        session.job,
+        Some(Job::ForgetMissing { all: true, .. })
+    ));
+
+    let gone = WorktreeId::new("gone").unwrap();
+    let shell = PanelId::new("shell").unwrap();
+    let mut document = Document::default();
+    document.panels.insert(
+        shell.clone(),
+        Panel {
+            kind: PanelKind::Terminal,
+            title: "Terminal".into(),
+            canvas: None,
+            worktree: Some(gone.clone()),
+            fields: Default::default(),
+        },
+    );
+    let mut targets = DiscardTargets {
+        worktrees: vec![gone.clone()],
+        asking: BTreeSet::new(),
+    };
+    assert!(nothing_asks(&document, &targets, &gone).is_ok());
+    targets.asking.insert(shell);
+    assert!(nothing_asks(&document, &targets, &gone).is_err());
 }
 
 /// The form shows the bases as they arrive, next to whatever else runs.

@@ -1,5 +1,5 @@
 use super::*;
-use cate_model::{Panel, PanelId, WorktreeStatus};
+use cate_model::{Panel, PanelId, PanelKind, WorktreeStatus};
 
 fn worktree(path: &str, color: &str, label: Option<&str>) -> Worktree {
     Worktree {
@@ -61,20 +61,27 @@ fn rows_list_the_primary_first_with_open_terminal_counts() {
                 row.key.clone(),
                 row.name.as_str(),
                 row.color.as_str(),
-                row.terminals
+                row.open.clone()
             ))
             .collect::<Vec<_>>(),
         [
-            (None, "repo (primary)", PRIMARY_WORKTREE_COLOR, 0),
-            (Some(feature.clone()), "Feature A", "cyan", 2),
-            (Some(hotfix.clone()), "hotfix", "magenta", 0),
+            (None, "repo (primary)", PRIMARY_WORKTREE_COLOR, vec![]),
+            (
+                Some(feature.clone()),
+                "Feature A",
+                "cyan",
+                vec![(SpawnKind::Terminal, 2)]
+            ),
+            (Some(hotfix.clone()), "hotfix", "magenta", vec![]),
         ]
     );
     assert!(rows[0].primary && rows[0].record.is_none());
     assert_eq!(rows[0].label, "repo");
     assert_eq!(rows[1].record, Some(feature));
     assert_eq!(
-        rows.iter().map(launch_label).collect::<Vec<_>>(),
+        rows.iter()
+            .map(|row| launch::launch_label(row, SpawnKind::Terminal))
+            .collect::<Vec<_>>(),
         [
             "New Terminal in repo (primary)",
             "New Terminal in Feature A (2 open panels)",
@@ -98,9 +105,9 @@ fn a_primary_with_a_record_is_editable_and_counts_its_bound_terminals() {
     assert_eq!(rows[0].name, "trunk (primary)");
     assert_eq!(rows[0].label, "trunk");
     assert_eq!(rows[0].color, "blue");
-    assert_eq!(rows[0].terminals, 1);
+    assert_eq!(rows[0].open, [(SpawnKind::Terminal, 1)]);
     assert_eq!(
-        launch_label(&rows[0]),
+        launch::launch_label(&rows[0], SpawnKind::Terminal),
         "New Terminal in trunk (primary) (1 open panel)"
     );
 }
@@ -231,4 +238,32 @@ fn discard_takes_the_selected_linked_rows_or_the_row_itself() {
 
     menu.select(&keys, Some(feature.clone()), false);
     assert_eq!(lifecycle::discard_targets(&menu, &rows, &rows[2]), [hotfix]);
+}
+
+#[test]
+fn a_single_checkout_still_has_its_row_and_starts_every_kind_of_work() {
+    let document = Document::default();
+    let rows = menu_rows(&document, Some("/work/repo"));
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].primary);
+    let labels: Vec<_> = launch::launch_kinds()
+        .map(|kind| launch::launch_label(&rows[0], kind))
+        .collect();
+    assert_eq!(labels.len(), 3);
+    for panel in ["Files", "Terminal", "Review"] {
+        assert!(labels.contains(&format!("New {panel} in repo (primary)")));
+    }
+}
+
+#[test]
+fn missing_worktrees_are_named_until_their_record_is_gone() {
+    let (mut document, feature, hotfix) = fixture();
+    let missing = BTreeSet::from([feature.clone(), hotfix.clone()]);
+    let mut names = missing::missing_records(&document, &missing);
+    assert_eq!(names.remove(0), (feature.clone(), "Feature A".into()));
+    assert_eq!(names.len(), 1);
+    document.worktrees.remove(&hotfix);
+    assert_eq!(missing::missing_records(&document, &missing).len(), 1);
+    assert_eq!(missing::missing_title(1), "Couldn’t find 1 branch");
+    assert_eq!(missing::missing_title(2), "Couldn’t find 2 branches");
 }

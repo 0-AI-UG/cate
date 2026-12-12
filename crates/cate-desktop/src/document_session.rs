@@ -772,7 +772,7 @@ impl LocalDocumentSession {
     }
     pub(crate) fn take_worktree_summaries(
         &mut self,
-    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreeReport>> {
+    ) -> Option<cate_protocol::repository_rpc::WorktreeReports> {
         self.agent_notification_connection()?;
         self.github_requests.take_summaries()
     }

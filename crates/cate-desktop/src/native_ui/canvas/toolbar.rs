@@ -4,9 +4,8 @@
 //! with the zoom controls and the minimap. Dragging the minimap toggle moves
 //! the card to another corner; dragging a new-panel button onto the canvas
 //! places the panel there. Resting on New terminal opens the agents it can
-//! start as, like the legacy spawn flyout. With several ready worktrees a
-//! worktree button lists them, primary first; a pick opens a terminal in
-//! that checkout (the creation part of legacy `WorktreeToolbarMenu`).
+//! start as, like the legacy spawn flyout. The worktree button opens the
+//! Worktrees menu (see `worktree_menu`).
 
 use super::{
     WorkspaceCanvas,
@@ -39,7 +38,7 @@ use gpui_kit::{
 };
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
-fn toolbar_spawns() -> impl Iterator<Item = SpawnKind> {
+pub(super) fn toolbar_spawns() -> impl Iterator<Item = SpawnKind> {
     creatable_surfaces(true, true)
         .into_iter()
         .filter(|definition| definition.toolbar)
@@ -228,7 +227,7 @@ impl WorkspaceCanvas {
                 cx.listener(move |view, event: &MouseDownEvent, _, cx| {
                     view.dock_state.suppress_spawn_click = false;
                     if enabled {
-                        view.begin_toolbar_drag(Some(kind), event, cx);
+                        view.begin_toolbar_drag(Some((kind, None)), event, cx);
                     }
                 }),
             )
@@ -333,7 +332,7 @@ impl WorkspaceCanvas {
                 cx,
             ),
         });
-        let worktrees = self.worktree_menu(editable, horizontal, cx);
+        let worktrees = Some(self.worktree_menu(editable, horizontal, cx));
         // Keep Awake ends the horizontal bar and starts the compact column.
         let keep_awake = self.keep_awake_button(horizontal, cx);
         let mut items = [select.into_any_element(), hand.into_any_element()]
@@ -573,19 +572,9 @@ impl WorkspaceCanvas {
         }));
     }
 
-    /// The toolbar's worktree button and its list, while two or more
-    /// worktrees are ready: above the button on the horizontal toolbar, to
-    /// its left on the compact column.
-    fn worktree_menu(
-        &self,
-        editable: bool,
-        horizontal: bool,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let worktrees = self.worktree_choices(&TERMINAL_DEFINITION);
-        if worktrees.is_empty() {
-            return None;
-        }
+    /// The toolbar's worktree button and its list: above the button on the
+    /// horizontal toolbar, to its left on the compact column.
+    fn worktree_menu(&self, editable: bool, horizontal: bool, cx: &Context<Self>) -> AnyElement {
         let open = self.dock_state.toolbar_worktrees && editable;
         let button = bind_button_action(
             tool_button(
@@ -630,15 +619,13 @@ impl WorkspaceCanvas {
                     .child(card)
             }
         });
-        Some(
-            div()
-                .id("canvas-worktree-button")
-                .relative()
-                .flex_none()
-                .child(button)
-                .children(list)
-                .into_any_element(),
-        )
+        div()
+            .id("canvas-worktree-button")
+            .relative()
+            .flex_none()
+            .child(button)
+            .children(list)
+            .into_any_element()
     }
 
     /// The palette's "New … in …": a new panel of `kind` in `worktree` (`None`

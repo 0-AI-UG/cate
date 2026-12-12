@@ -517,6 +517,87 @@ impl TrustHandle {
         })?
     }
 
+    /// Let Git forget the checkouts that are gone, then retire every record it
+    /// lists none for, or only `only`, with its panels.
+    pub(crate) async fn forget_missing_worktrees(
+        &self,
+        document: &crate::DocumentHandle,
+        only: Option<cate_model::WorktreeId>,
+        git: crate::repository::HostedGit,
+        close_panels: bool,
+    ) -> Result<(), cate_protocol::RpcError> {
+        use crate::repository::worktrees::{discard, overview};
+        use cate_protocol::{RpcError, RpcErrorCode};
+        let conflict = |message: &str| RpcError {
+            code: RpcErrorCode::Conflict,
+            message: message.into(),
+        };
+        let trust = self.clone();
+        let document = document.clone();
+        tokio::spawn(async move {
+            let (operation, reservation) = trust.worktree_binding_reservation(&document).await?;
+            let user_git = git.clone();
+            let mut missing = trust
+                .worktree_operation(move |root, _, _| {
+                    overview::prune(root, &user_git)?;
+                    overview::missing(root, reservation.document())
+                })
+                .await?;
+            drop(operation);
+            if let Some(only) = only {
+                if !missing.contains(&only) {
+                    return Err(conflict(
+                        "Git lists this worktree, or could not say. Its entry was kept.",
+                    ));
+                }
+                missing = [only].into();
+            }
+            // One refusal keeps them all.
+            for worktree in &missing {
+                document
+                    .check_worktree_panels(worktree.clone(), close_panels, Default::default())
+                    .await
+                    .map_err(|_| {
+                        conflict("A program or unsaved edit is still open in one of them.")
+                    })?;
+            }
+            for worktree in missing {
+                let (_operation, reservation) =
+                    trust.worktree_binding_reservation(&document).await?;
+                let observed = reservation.clone();
+                let (git, id) = (git.clone(), worktree.clone());
+                let retirement = trust
+                    .worktree_operation(move |root, storage, _| {
+                        // It can have come back since.
+                        if !overview::missing(root, observed.document())?.contains(&id) {
+                            return Ok(None);
+                        }
+                        let running = AtomicBool::new(false);
+                        discard::retire(root, storage, &git, &id, observed.document(), &running)
+                    })
+                    .await?;
+                let Some(retirement) = retirement else {
+                    continue;
+                };
+                let kept = |_| conflict("An entry could not be removed. Clean up again.");
+                document
+                    .release_worktree_panels(worktree, close_panels)
+                    .await
+                    .map_err(kept)?;
+                document
+                    .publish_worktree(reservation, retirement)
+                    .await
+                    .map_err(kept)?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| RpcError {
+            code: RpcErrorCode::Gone,
+            message: "Git worktree worker stopped".into(),
+        })?
+    }
+
     pub(crate) async fn verify_worktree_archive(
         &self,
         request: cate_protocol::repository_rpc::VerifyWorktreeArchiveRequest,

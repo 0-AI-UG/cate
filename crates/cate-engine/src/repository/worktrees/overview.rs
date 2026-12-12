@@ -1,16 +1,27 @@
-//! What the worktree menu shows of every ready checkout.
+//! What the worktree menu shows of every ready checkout, and starting over:
+//! records without a checkout, and a folder without a repository.
 
-use super::{super::user_git::HostedGit, discard, list, read_selected};
-use crate::repository::{RepositoryRead, branch_mutation::read_head};
+use super::{
+    super::user_git::{HostedGit, UserGit},
+    discard, error, inventory, list, read_selected,
+};
+use crate::repository::{RepositoryRead, branch_mutation::read_head, common_git_dir};
+use cate_model::{Document, WorktreeId, WorktreeStatus};
 use cate_protocol::{
-    RpcError,
+    RpcError, RpcErrorCode,
     file_rpc::FilePath,
-    repository_rpc::{LinkedCheckout, WorktreeReport, WorktreeRepositorySelection},
+    repository_rpc::{
+        LinkedCheckout, WorktreeReport, WorktreeReports, WorktreeRepositorySelection,
+    },
 };
 use std::{
-    path::Path,
+    collections::BTreeSet,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
+
+const CHANGE_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// The linked checkouts that are there, by path.
 fn ready(
@@ -32,21 +43,92 @@ fn ready(
         .collect())
 }
 
+/// The Ready records whose checkout Git does not list. None are named while one
+/// registration cannot be verified, since it may belong to any of them.
+pub(crate) fn missing(root: &Path, document: &Document) -> Result<BTreeSet<WorktreeId>, RpcError> {
+    let inventory = inventory(root)?;
+    let mut listed = vec![root.to_owned()];
+    // The main checkout of a workspace that is itself a linked one.
+    if let Ok(Some(common)) = common_git_dir(root) {
+        listed.extend(common.parent().map(Path::to_owned));
+    }
+    for linked in inventory.linked {
+        let (LinkedCheckout::Ready { path } | LinkedCheckout::Missing { path }) = linked.checkout
+        else {
+            return Ok(BTreeSet::new());
+        };
+        listed.extend(crate::workspace::native_path(path).ok());
+    }
+    if !inventory.repository_present {
+        return Ok(BTreeSet::new());
+    }
+    let unlisted = |path: &str| {
+        let path = PathBuf::from(path);
+        !listed.contains(&path)
+            && path
+                .canonicalize()
+                .map_or(true, |actual| !listed.contains(&actual))
+    };
+    Ok(document
+        .worktrees
+        .iter()
+        .filter(|(_, record)| record.status == WorktreeStatus::Ready && unlisted(&record.path))
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+/// `git worktree prune`.
+pub(crate) fn prune(root: &Path, git: &HostedGit) -> Result<(), RpcError> {
+    let hosted = git.as_deref().ok_or_else(discard::needs_git)?;
+    let read = RepositoryRead::open(root)?
+        .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
+    let mut command = hosted.command(&read);
+    command.args(["worktree", "prune"]);
+    UserGit::mutate(
+        command,
+        Instant::now() + CHANGE_TIMEOUT,
+        &AtomicBool::new(false),
+    )?
+    .map_err(|failed| failed.everything("Git could not clean up its worktrees."))
+}
+
+/// `git init` in a folder without a repository of its own.
+pub(crate) fn initialize(root: &Path, git: &HostedGit) -> Result<(), RpcError> {
+    let hosted = git.as_deref().ok_or_else(discard::needs_git)?;
+    if inventory(root)?.repository_present {
+        return Ok(());
+    }
+    let mut command = hosted.command_in(root);
+    command.arg("init");
+    UserGit::mutate(
+        command,
+        Instant::now() + CHANGE_TIMEOUT,
+        &AtomicBool::new(false),
+    )?
+    .map_err(|failed| failed.everything("Git could not create a repository here."))
+}
+
 /// The status of the primary and every linked checkout. One that Git cannot
 /// read is left out.
 pub(crate) fn summaries(
     root: &Path,
     storage: &Path,
     git: &HostedGit,
+    document: &Document,
     cancelled: &AtomicBool,
-) -> Result<Vec<WorktreeReport>, RpcError> {
+) -> Result<WorktreeReports, RpcError> {
     if git.is_none() {
         return Err(discard::needs_git());
     }
+    let Some(read) = RepositoryRead::open_with(root, git.clone())? else {
+        return Ok(WorktreeReports {
+            repository_present: false,
+            checkouts: Vec::new(),
+            missing: BTreeSet::new(),
+        });
+    };
     let mut reports = Vec::new();
-    if let Some(read) = RepositoryRead::open_with(root, git.clone())?
-        && let Ok(summary) = discard::summary(&read, cancelled)
-    {
+    if let Ok(summary) = discard::summary(&read, cancelled) {
         reports.push(WorktreeReport {
             path: None,
             summary,
@@ -67,7 +149,11 @@ pub(crate) fn summaries(
             });
         }
     }
-    Ok(reports)
+    Ok(WorktreeReports {
+        repository_present: true,
+        checkouts: reports,
+        missing: missing(root, document)?,
+    })
 }
 
 /// The linked checkouts and the branches they are on.

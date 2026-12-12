@@ -3,19 +3,22 @@
 //! click selects that checkout and puts the canvas lens on it (Shift extends
 //! the selection from the last clicked row; a second click clears both). Each
 //! row has a color dot that opens the palette, its name (double-click renames
-//! it in place), "base" on the primary, the number of open terminals, a New
-//! Terminal button and "More actions" (Update from and Merge into the
-//! primary, Rename…, Change color…, Discard). "Create new worktree…" below the
-//! rows opens its form. Rename and recolor write the worktree's document
-//! record with a conditional `CompareWorktree`, so a peer's newer edit wins.
-//! The primary checkout has no record unless the runtime published one, and
-//! then it cannot be renamed or recolored. Create, update, merge and discard
-//! go to the workspace's worktree lifecycle session (see `lifecycle`).
+//! it in place), "base" on the primary, its status and open panels (see
+//! `report`), buttons that start a panel there, also by dragging (see
+//! `launch`), and "More actions". "Create new worktree…" below the rows opens
+//! its form. Worktrees whose checkout is gone are listed last, and a folder
+//! without a repository offers to create one (see `missing`). Rename and
+//! recolor write the worktree's document record with a conditional
+//! `CompareWorktree`, so a peer's newer edit wins. The primary checkout has no
+//! record unless the runtime published one, and then it cannot be renamed or
+//! recolored. Create, update, merge and discard go to the workspace's worktree
+//! lifecycle session (see `lifecycle`).
 
 use super::{
     WorkspaceCanvas,
+    tools::SpawnKind,
     worktree_lens::LensSource,
-    worktree_tint::{is_root, worktree_choices},
+    worktree_tint::{checkout_rows, is_root},
 };
 use crate::native_ui::{
     bind_button_action,
@@ -24,7 +27,7 @@ use crate::native_ui::{
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycleScreen},
 };
 use cate_model::{
-    Document, Operation, PRIMARY_WORKTREE_COLOR, PanelKind, WORKTREE_COLORS, Worktree, WorktreeId,
+    Document, Operation, PRIMARY_WORKTREE_COLOR, WORKTREE_COLORS, Worktree, WorktreeId,
 };
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Entity, Hsla, KeyDownEvent, MouseButton, Role, Subscription,
@@ -42,7 +45,9 @@ use report::PullRequestItem;
 use std::{collections::BTreeSet, sync::Arc};
 
 mod create_form;
+mod launch;
 mod lifecycle;
+mod missing;
 mod report;
 #[cfg(test)]
 mod tests;
@@ -89,9 +94,10 @@ pub(super) struct MenuRow {
     pub label: String,
     pub primary: bool,
     pub color: String,
-    /// Open terminals bound to this checkout's record (legacy counts only
-    /// bound panels, so unbound primary terminals are not counted).
-    pub terminals: usize,
+    /// How many panels of each launchable kind are bound to this checkout's
+    /// record (legacy counts only bound panels, so unbound ones in the primary
+    /// are not counted).
+    pub open: Vec<(SpawnKind, usize)>,
 }
 
 /// The menu's rows: the checkouts a new terminal can start in, primary
@@ -104,7 +110,7 @@ pub(super) fn menu_rows(document: &Document, root: Option<&str>) -> Vec<MenuRow>
             .find(|(_, worktree)| is_root(&worktree.path, Some(root)))
             .map(|(id, _)| id.clone())
     });
-    worktree_choices(document, root)
+    checkout_rows(document, root)
         .into_iter()
         .map(|(key, name)| {
             let primary = key.is_none();
@@ -115,15 +121,7 @@ pub(super) fn menu_rows(document: &Document, root: Option<&str>) -> Vec<MenuRow>
                 .filter(|_| primary)
                 .unwrap_or(&name)
                 .to_owned();
-            let terminals = document
-                .panels
-                .values()
-                .filter(|panel| {
-                    panel.kind == PanelKind::Terminal
-                        && panel.worktree.is_some()
-                        && panel.worktree == record
-                })
-                .count();
+            let open = launch::open_panels(document, record.as_ref());
             MenuRow {
                 color: worktree.map_or_else(
                     || PRIMARY_WORKTREE_COLOR.to_owned(),
@@ -134,20 +132,10 @@ pub(super) fn menu_rows(document: &Document, root: Option<&str>) -> Vec<MenuRow>
                 name,
                 label,
                 primary,
-                terminals,
+                open,
             }
         })
         .collect()
-}
-
-/// The accessible name of a row's New Terminal button, with its open panel
-/// count.
-pub(super) fn launch_label(row: &MenuRow) -> String {
-    match row.terminals {
-        0 => format!("New Terminal in {}", row.name),
-        1 => format!("New Terminal in {} (1 open panel)", row.name),
-        count => format!("New Terminal in {} ({count} open panels)", row.name),
-    }
 }
 
 /// The edit renaming worktree `id` from `seed` to `label` (trimmed; empty
@@ -273,7 +261,13 @@ impl WorkspaceCanvas {
         &self,
         cx: &Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let rows = menu_rows(&self.document, self.workspace_root());
+        let missing = self.missing_worktrees();
+        let mut rows = menu_rows(&self.document, self.workspace_root());
+        rows.retain(|row| {
+            row.key
+                .as_ref()
+                .is_none_or(|id| missing.iter().all(|(gone, _)| gone != id))
+        });
         let keys: Vec<RowKey> = rows.iter().map(|row| row.key.clone()).collect();
         let theme = &cx.cate().app;
         let muted = theme.text_muted;
@@ -301,6 +295,9 @@ impl WorkspaceCanvas {
             .flex()
             .flex_col()
             .children(notices);
+        if self.dock_state.worktree_menu.lifecycle.reports.plain_folder {
+            return card.child(self.plain_folder_notice(cx));
+        }
         if let Some(form) = self.render_worktree_create(cx) {
             return card.child(form);
         }
@@ -313,6 +310,7 @@ impl WorkspaceCanvas {
             .children(items)
             .child(div().my_1().mx_2().h(ui_px(1.0)).bg(theme.border_subtle))
             .child(self.create_worktree_button(cx))
+            .children(self.missing_worktree_list(&missing, cx))
     }
 
     fn worktree_row(
@@ -410,25 +408,6 @@ impl WorkspaceCanvas {
                     .into_any_element()
             }
         };
-        let launch = {
-            let key = row.key.clone();
-            bind_button_action(
-                Button::new(format!("canvas-worktree-launch-{index}"))
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::default().path("icons/square-terminal.svg"))
-                    .tooltip("New Terminal")
-                    .accessibility_label(launch_label(&row))
-                    .role(Role::MenuItem),
-                cx,
-                move |view, window, cx| {
-                    cx.stop_propagation();
-                    view.close_worktree_menu();
-                    view.new_panel_in(PanelKind::Terminal, key.clone(), window, cx);
-                    cx.notify();
-                },
-            )
-        };
         let more = {
             let key = row.key.clone();
             bind_button_action(
@@ -468,7 +447,8 @@ impl WorkspaceCanvas {
                 line.child(div().flex_none().text_color(muted).child("Working…"))
             })
             .when(renaming.is_none() && !busy, |line| {
-                line.child(launch).child(more)
+                line.children(self.launch_buttons(index, &row, cx))
+                    .child(more)
             });
         let report = renaming
             .is_none()

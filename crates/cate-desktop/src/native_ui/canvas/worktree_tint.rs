@@ -112,6 +112,18 @@ pub(super) fn worktree_choices(
     document: &Document,
     root: Option<&str>,
 ) -> Vec<(Option<WorktreeId>, String)> {
+    let mut choices = checkout_rows(document, root);
+    if choices.len() < 2 {
+        choices.clear();
+    }
+    choices
+}
+
+/// The same checkouts, also when there is only one.
+pub(super) fn checkout_rows(
+    document: &Document,
+    root: Option<&str>,
+) -> Vec<(Option<WorktreeId>, String)> {
     let mut choices: Vec<_> = root
         .map(|root| {
             let name = document
@@ -133,9 +145,6 @@ pub(super) fn worktree_choices(
             .unwrap_or_else(|| folder_name(&worktree.path));
         (Some(id.clone()), name)
     }));
-    if choices.len() < 2 {
-        choices.clear();
-    }
     choices
 }
 

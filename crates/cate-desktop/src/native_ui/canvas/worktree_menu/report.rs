@@ -1,7 +1,7 @@
 //! A row's second line (legacy `worktreeStatuses`): how the checkout stands,
 //! its pull request and what is open in it; and the menu's items for both.
 
-use super::{super::WorkspaceCanvas, MenuRow};
+use super::{super::WorkspaceCanvas, MenuRow, launch::launch_icon};
 use crate::native_ui::{
     design::{self, ActiveCateTheme, Glyph, ui_px},
     worktree_lifecycle::WorktreeIntent,
@@ -176,20 +176,16 @@ impl WorkspaceCanvas {
                     cx.open_url(&page);
                 }))
         });
-        let terminals = (row.terminals > 0).then(|| {
+        let open = row.open.iter().map(|(kind, count)| {
             div()
                 .flex()
                 .items_center()
                 .gap(ui_px(2.0))
                 .text_color(theme.text_muted)
-                .child(
-                    Icon::default()
-                        .path("icons/square-terminal.svg")
-                        .size(ui_px(10.0)),
-                )
-                .child(row.terminals.to_string())
+                .child(Icon::default().path(launch_icon(*kind)).size(ui_px(10.0)))
+                .child(count.to_string())
         });
-        if status.is_none() && pull.is_none() && terminals.is_none() {
+        if status.is_none() && pull.is_none() && row.open.is_empty() {
             return None;
         }
         Some(
@@ -201,7 +197,7 @@ impl WorkspaceCanvas {
                 .children(status)
                 .children(pull)
                 .child(div().flex_1())
-                .children(terminals)
+                .children(open)
                 .into_any_element(),
         )
     }

@@ -14,7 +14,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
     os::unix::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex, atomic::AtomicBool},
     thread,
@@ -131,7 +131,12 @@ impl UserGit {
     /// Git in `read`'s checkout. It never prompts and takes no lock it can do
     /// without. A `GIT_DIR` of the shell cannot point it at another repository.
     pub(super) fn command(&self, read: &RepositoryRead<'_>) -> Command {
-        self.prepare(Command::new(&self.executable), read)
+        self.prepare(Command::new(&self.executable), read.root)
+    }
+
+    /// Git in a folder that is not a repository yet.
+    pub(super) fn command_in(&self, folder: &Path) -> Command {
+        self.prepare(Command::new(&self.executable), folder)
     }
 
     /// The same Git for `GitHubCredential::configure_git`.
@@ -140,10 +145,10 @@ impl UserGit {
         command
             .args(["-c", GIT_AUTH_WRAPPER, "cate-git"])
             .arg(&self.executable);
-        self.prepare(command, read)
+        self.prepare(command, read.root)
     }
 
-    fn prepare(&self, mut command: Command, read: &RepositoryRead<'_>) -> Command {
+    fn prepare(&self, mut command: Command, folder: &Path) -> Command {
         command.env_clear().envs(&self.environment);
         for name in [
             "GIT_DIR",
@@ -160,7 +165,7 @@ impl UserGit {
         command
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
-            .current_dir(read.root)
+            .current_dir(folder)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0);

@@ -266,10 +266,51 @@ pub(crate) async fn call(
             };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
+            let Ok(snapshot) = document.snapshot().await else {
+                return Reply::Error(error(
+                    RpcErrorCode::Gone,
+                    "The workspace document is unavailable",
+                ));
+            };
             bounded_reply::<rpc::WorktreeSummaries>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        worktrees::overview::summaries(root, storage, &git, &cancelled)
+                        worktrees::overview::summaries(
+                            root,
+                            storage,
+                            &git,
+                            &snapshot.document,
+                            &cancelled,
+                        )
+                    })
+                    .await,
+            )
+        }
+        Ok(rpc::Call::ForgetMissingWorktrees(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            bounded_reply::<rpc::ForgetMissingWorktrees>(
+                trust
+                    .forget_missing_worktrees(
+                        document,
+                        request.worktree,
+                        git,
+                        close_worktree_panels,
+                    )
+                    .await,
+            )
+        }
+        Ok(rpc::Call::InitializeRepository(())) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            bounded_reply::<rpc::InitializeRepository>(
+                trust
+                    .repository_index_operation(move |root, _, _| {
+                        worktrees::overview::initialize(root, &git)
                     })
                     .await,
             )

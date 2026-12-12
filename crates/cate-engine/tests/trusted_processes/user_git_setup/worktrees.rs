@@ -13,8 +13,9 @@ use cate_protocol::{
     file_rpc::FilePath,
     repository_rpc::{
         AdoptWorktree, AdoptWorktreeRequest, CheckoutSummary, CreateWorktree,
-        CreateWorktreeRequest, DiscardWorktree, DiscardWorktreeRequest,
-        WorktreeRepositorySelection, WorktreeSummary, Worktrees,
+        CreateWorktreeRequest, DiscardWorktree, DiscardWorktreeRequest, ForgetMissingWorktrees,
+        ForgetMissingWorktreesRequest, InitializeRepository, WorktreeRepositorySelection,
+        WorktreeSummaries, WorktreeSummary, Worktrees,
     },
     runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
     terminal_rpc as terminal,
@@ -406,6 +407,90 @@ fn an_untrusted_workspace_discards_no_worktree() {
         let error = refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
         assert_eq!(error.code, RpcErrorCode::Unauthorized);
         workspace.stop().await;
+    });
+}
+
+async fn missing(workspace: &mut Workspace) -> Vec<WorktreeId> {
+    let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
+    reports.missing.into_iter().collect()
+}
+
+#[test]
+fn records_git_lists_no_checkout_for_are_cleaned_up_with_their_panels() {
+    run_with(async |workspace| {
+        let kept = checkout(workspace, "kept").await;
+        let moved = checkout(workspace, "moved").await;
+        let gone = checkout(workspace, "gone").await;
+        let panel = open(workspace, 1, "notes", PanelKind::Editor, Some(&gone.id)).await;
+
+        // Git still lists a checkout whose folder is gone.
+        fs::remove_dir_all(&gone.path).unwrap();
+        assert!(missing(workspace).await.is_empty());
+        workspace.git(&["worktree", "prune"]);
+        assert_eq!(missing(workspace).await, std::slice::from_ref(&gone.id));
+
+        let only = |worktree: &Checkout| ForgetMissingWorktreesRequest {
+            worktree: Some(worktree.id.clone()),
+        };
+        let error = refused::<ForgetMissingWorktrees>(&mut workspace.peer, &only(&kept)).await;
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        call::<ForgetMissingWorktrees>(&mut workspace.peer, &only(&gone)).await;
+        let now = document(workspace).await;
+        assert!(!now.worktrees.contains_key(&gone.id) && !now.panels.contains_key(&panel));
+        assert_eq!(now.worktrees.len(), 2);
+
+        // A folder that lost its registration keeps its files.
+        fs::write(moved.path.join("mine.txt"), "mine\n").unwrap();
+        fs::remove_file(moved.path.join(".git")).unwrap();
+        let all = ForgetMissingWorktreesRequest { worktree: None };
+        call::<ForgetMissingWorktrees>(&mut workspace.peer, &all).await;
+        let now = document(workspace).await;
+        assert_eq!(now.worktrees.keys().collect::<Vec<_>>(), [&kept.id]);
+        assert!(moved.path.join("mine.txt").exists() && kept.path.exists());
+        assert_eq!(branches(workspace), "gone\nkept\nmain\nmoved\n");
+    });
+}
+
+#[test]
+fn one_running_program_keeps_every_missing_record() {
+    run_with(async |workspace| {
+        let busy = checkout(workspace, "busy").await;
+        let idle = checkout(workspace, "idle").await;
+        let shell = open(workspace, 1, "shell", PanelKind::Terminal, Some(&busy.id)).await;
+        start_program(workspace, &shell).await;
+        fs::remove_dir_all(&busy.path).unwrap();
+        fs::remove_dir_all(&idle.path).unwrap();
+        let all = ForgetMissingWorktreesRequest { worktree: None };
+        let error = refused::<ForgetMissingWorktrees>(&mut workspace.peer, &all).await;
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        let now = document(workspace).await;
+        assert!(now.worktrees.contains_key(&busy.id) && now.worktrees.contains_key(&idle.id));
+        assert!(now.panels.contains_key(&shell));
+    });
+}
+
+#[test]
+fn a_plain_folder_becomes_a_repository_with_the_users_settings() {
+    super::run(async {
+        let settings = "[init]\n\tdefaultBranch = trunk\n";
+        let mut workspace = Workspace::start(settings, true).await;
+        // Existing history is left alone.
+        call::<InitializeRepository>(&mut workspace.peer, &()).await;
+        assert_eq!(branches(&workspace), "main\n");
+        fs::remove_dir_all(workspace.root.join(".git")).unwrap();
+        let plain = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
+        assert!(!plain.repository_present && plain.missing.is_empty());
+        call::<InitializeRepository>(&mut workspace.peer, &()).await;
+        let head = workspace.git(&["symbolic-ref", "HEAD"]);
+        assert_eq!(head.trim(), "refs/heads/trunk");
+        let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
+        assert!(reports.repository_present);
+        workspace.stop().await;
+
+        let mut untrusted = Workspace::start("", false).await;
+        let error = refused::<InitializeRepository>(&mut untrusted.peer, &()).await;
+        assert_eq!(error.code, RpcErrorCode::Unauthorized);
+        untrusted.stop().await;
     });
 }
 

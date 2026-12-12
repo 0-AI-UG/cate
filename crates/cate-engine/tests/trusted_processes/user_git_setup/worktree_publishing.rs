@@ -69,6 +69,8 @@ fn every_ready_checkout_reports_its_status() {
         fs::write(PathBuf::from(path(&topic)).join(NOTES), "changed\n").unwrap();
         fs::write(PathBuf::from(path(&topic)).join("new.txt"), "new\n").unwrap();
         let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
+        assert!(reports.repository_present && reports.missing.is_empty());
+        let reports = reports.checkouts;
         assert_eq!(reports.len(), 3);
         let of = |path: Option<String>| {
             let path = path.map(FilePath::Utf8);
@@ -85,7 +87,11 @@ fn every_ready_checkout_reports_its_status() {
 
         fs::remove_dir_all(path(&other)).unwrap();
         let reports = call::<WorktreeSummaries>(&mut workspace.peer, &()).await;
-        assert_eq!(reports.len(), 2, "a missing checkout has no status");
+        assert_eq!(
+            reports.checkouts.len(),
+            2,
+            "a missing checkout has no status"
+        );
         workspace.stop().await;
     });
 }

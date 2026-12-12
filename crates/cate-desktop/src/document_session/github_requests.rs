@@ -9,7 +9,7 @@ use cate_protocol::{
     },
     repository_rpc::{
         ReadWorktreeBases, Remotes, RepositoryRemote, WorktreeBases, WorktreeBasesRequest,
-        WorktreePullRequest, WorktreePullRequests, WorktreePullRequestsRequest, WorktreeReport,
+        WorktreePullRequest, WorktreePullRequests, WorktreePullRequestsRequest, WorktreeReports,
         WorktreeSummaries,
     },
 };
@@ -26,7 +26,7 @@ pub(super) struct GitHubRequests {
     bases: Option<u64>,
     bases_result: Option<Result<WorktreeBases, RpcError>>,
     summaries: Option<u64>,
-    summaries_result: Option<Vec<WorktreeReport>>,
+    summaries_result: Option<WorktreeReports>,
     worktree_pulls: Option<u64>,
     worktree_pulls_result: Option<Vec<WorktreePullRequest>>,
     login: Option<u64>,
@@ -98,7 +98,7 @@ impl GitHubRequests {
         self.summaries.is_some() && self.worktree_pulls.is_some()
     }
 
-    pub(super) fn take_summaries(&mut self) -> Option<Vec<WorktreeReport>> {
+    pub(super) fn take_summaries(&mut self) -> Option<WorktreeReports> {
         self.summaries_result.take()
     }
 
@@ -266,8 +266,13 @@ mod tests {
         let ask = WorktreePullRequestsRequest::default();
         assert!(requests.reports(&ask));
         let (summaries, pulls) = (id(requests.take_request()), id(requests.take_request()));
-        requests.receive(summaries, WorktreeSummaries::reply(&Vec::new()).unwrap());
-        assert_eq!(requests.take_summaries(), Some(Vec::new()));
+        let plain = WorktreeReports {
+            repository_present: false,
+            checkouts: Vec::new(),
+            missing: Default::default(),
+        };
+        requests.receive(summaries, WorktreeSummaries::reply(&plain).unwrap());
+        assert_eq!(requests.take_summaries(), Some(plain));
         // `gh` has not answered yet.
         assert_eq!(requests.take_worktree_pulls(), None);
         assert!(requests.reports(&ask));

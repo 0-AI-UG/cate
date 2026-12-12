@@ -6,7 +6,7 @@
 
 use super::{
     WorkspaceCanvas, terminal_close::close_asks, worktree_lens::LensSource,
-    worktree_menu::menu_rows,
+    worktree_menu::menu_rows, worktree_tint::worktree_choices,
 };
 use crate::native_ui::{
     design::{ActiveCateTheme, ui_px},
@@ -43,7 +43,7 @@ pub(super) fn current_checkout(
 ) -> Option<Option<WorktreeId>> {
     let record = document.panels.get(panel)?;
     if !matches!(record.kind, PanelKind::Terminal | PanelKind::Review)
-        || menu_rows(document, root).is_empty()
+        || worktree_choices(document, root).is_empty()
     {
         return None;
     }
