@@ -997,6 +997,18 @@ impl WorkspacesView {
         if let Some((previous, pane)) = &self.repository
             && previous == folder
         {
+            let opened = snapshot
+                .opened_pull_request
+                .as_ref()
+                .filter(|opened| pane.read(cx).opened_pull_request() != Some(opened));
+            if let Some(opened) = opened
+                && let Some((shown, canvas)) = &self.canvas
+                && shown == folder
+            {
+                canvas.update(cx, |canvas, cx| {
+                    canvas.want_checkout_terminal(opened.worktree.clone(), cx);
+                });
+            }
             pane.update(cx, |view, cx| {
                 view.update_snapshot(Arc::clone(snapshot), cx)
             });

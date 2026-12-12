@@ -646,7 +646,7 @@ impl WorkspaceCanvas {
         self.in_checkout(Some(worktree), |view| view.spawn(spawn, window, cx));
     }
 
-    fn create_terminal(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn create_terminal(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(epoch) = self.editable_epoch().cloned() else {
             return;
         };

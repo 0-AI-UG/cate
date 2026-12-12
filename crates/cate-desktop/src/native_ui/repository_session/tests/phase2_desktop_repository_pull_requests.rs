@@ -11,7 +11,7 @@ use cate_model::ClientId;
 use cate_protocol::{
     ClientDeclaration,
     github_rpc::{GitHubLoginStatus, PullRequestsResult},
-    repository_rpc::PullRequestHead,
+    repository_rpc::{BranchComparisonSelection, OpenedPullRequest},
 };
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration};
@@ -82,26 +82,6 @@ fn request() -> InspectPullRequestRequest {
 }
 
 #[test]
-fn open_in_cate_shows_the_checkout_a_pull_request_already_has() {
-    let existing = checkout("pr-42-abc");
-    let mut session = overlay(
-        Some("Org/Repo"),
-        vec![
-            checkout("pr-4-abc"),
-            checkout("pr-421-abc"),
-            existing.clone(),
-        ],
-    );
-    session.act(RepositoryAction::OpenPullRequest(request()));
-    assert!(session.worktree_request.is_none());
-    assert_eq!(
-        session.checkout().map(|checkout| &checkout.registration),
-        Some(&existing.registration)
-    );
-    assert!(snapshot(&session).sources.is_none());
-}
-
-#[test]
 fn open_in_cate_refuses_a_pull_request_of_another_repository() {
     let mut session = overlay(Some("org/other"), vec![checkout("pr-42-abc")]);
     session.act(RepositoryAction::OpenPullRequest(request()));
@@ -114,66 +94,76 @@ fn open_in_cate_refuses_a_pull_request_of_another_repository() {
     );
 }
 
-/// Until the origin is known, a checkout of the same number may belong to
-/// another repository, so the runtime has to verify the pull request.
+fn opened(name: &str) -> OpenedPullRequest {
+    OpenedPullRequest {
+        record: cate_model::WorktreeId::new("worktree").unwrap(),
+        worktree: checkout(name),
+        changes: BranchComparisonSelection {
+            old: "b".repeat(40),
+            new: "c".repeat(40),
+        },
+    }
+}
+
 #[test]
-fn open_in_cate_verifies_the_pull_request_while_the_origin_is_unknown() {
+fn open_in_cate_shows_the_pull_requests_own_changes_in_its_checkout() {
+    // Also while the origin is unknown: the runtime checks it.
     let mut session = overlay(None, vec![checkout("pr-42-abc")]);
-    session.act(RepositoryAction::OpenPullRequest(request()));
-    assert!(matches!(&session.worktree_request,
-        Some(WorktreeRequest::InspectPullRequest(queued)) if queued == &request()));
-    assert_eq!(snapshot(&session).opening_pull_request, Some(request()));
-}
+    for count in 1..=2 {
+        // The second time shows the same changes again.
+        session.worktree_request = None;
+        if let RepositoryScreen::Open(snapshot) = &mut session.screen {
+            Arc::make_mut(snapshot).sources = Some(RepositorySources::Worktrees(WorktreeView {
+                inventory: Some(Arc::new(inventory(vec![checkout("pr-42-abc")]))),
+                ..WorktreeView::default()
+            }));
+        }
+        session.act(RepositoryAction::OpenPullRequest(request()));
+        assert!(matches!(&session.worktree_request,
+            Some(WorktreeRequest::OpenPullRequest(queued)) if queued == &request()));
+        assert_eq!(snapshot(&session).opening_pull_request, Some(request()));
+        // The view stays until the pull request is there.
+        session.act(RepositoryAction::CompareCombined);
+        assert!(session.mutating_worktree());
 
-/// Inspecting answered `head` for the pull request being opened.
-fn inspected(session: &mut RepositorySession, head: &str) {
-    session.worktree_request = None;
-    session.finish_pull_request_inspection(
-        &request(),
-        Ok(PullRequestHead {
-            repository: "org/repo".into(),
-            number: 42,
-            head: head.into(),
-        }),
-    );
+        session.finish_opening_pull_request(&request(), Ok(opened("pr-42-abc")));
+        assert!(session.worktree_request.is_none());
+        let shown = snapshot(&session);
+        assert_eq!(
+            shown.comparison,
+            Comparison::Commits {
+                old: "b".repeat(40),
+                new: "c".repeat(40),
+            }
+        );
+        assert!(shown.combined.is_none() && shown.sources.is_none());
+        assert_eq!(
+            shown.checkout.as_ref().unwrap().registration,
+            checkout("pr-42-abc").registration
+        );
+        let view = shown.opened_pull_request.as_ref().unwrap();
+        assert_eq!((view.count, view.title.as_str()), (count, "#42"));
+        assert_eq!(shown.opening_pull_request, None);
+    }
+    // Other changes are not the pull request's.
+    session.act(RepositoryAction::CompareCombined);
+    assert!(snapshot(&session).opened_pull_request.is_none());
 }
 
 #[test]
-fn open_in_cate_checks_the_inspected_head_out_and_shows_it() {
+fn a_pull_request_that_does_not_open_changes_no_view() {
     let mut session = overlay(Some("org/repo"), vec![]);
     session.act(RepositoryAction::OpenPullRequest(request()));
-    let head = "b".repeat(40);
-    inspected(&mut session, &head);
-    let Some(WorktreeRequest::CheckoutPullRequest(checked_out)) = session.worktree_request.clone()
-    else {
-        panic!("the inspected head was not checked out")
+    let mut changed = opened("pr-42-abc");
+    changed.worktree.observation = None;
+    session.finish_opening_pull_request(&request(), Ok(changed));
+    let Some(WorktreeRequest::List(Some(status))) = &session.worktree_request else {
+        panic!("the worktrees were not read again")
     };
-    assert_eq!(checked_out.expected_head, head);
-    let linked = checkout(&checked_out.name);
-    session.finish_pull_request_checkout(&checked_out, Ok(linked.clone()));
-    assert!(matches!(
-        session.worktree_request,
-        Some(WorktreeRequest::List(_))
-    ));
-    session.worktree_request = None;
-    session.observe_worktrees(Ok(inventory(vec![linked.clone()])), None);
-    assert_eq!(
-        session.checkout().map(|checkout| &checkout.registration),
-        Some(&linked.registration)
-    );
-    assert_eq!(snapshot(&session).opening_pull_request, None);
-}
-
-/// A person who moves on keeps their view, and the next inspection by URL
-/// still asks before it checks anything out.
-#[test]
-fn another_action_ends_open_in_cate() {
-    let mut session = overlay(Some("org/repo"), vec![]);
-    session.act(RepositoryAction::OpenPullRequest(request()));
-    session.act(RepositoryAction::Worktrees);
-    assert_eq!(snapshot(&session).opening_pull_request, None);
-    inspected(&mut session, &"b".repeat(40));
-    assert!(session.worktree_request.is_none());
+    assert!(status.starts_with("Could not open the pull request."));
+    let shown = snapshot(&session);
+    assert!(shown.checkout.is_none() && shown.opened_pull_request.is_none());
+    assert_eq!(shown.opening_pull_request, None);
 }
 
 const GH: &str = r#"#!/bin/sh
@@ -188,6 +178,8 @@ case "$1 $2" in
   *) echo alice ;;
   esac ;;
 "api graphql") /bin/cat "$HOME/payload" ;;
+"pr view") /bin/cat "$HOME/pull-request" ;;
+"pr checkout") git checkout --quiet -b "$5" theirs ;;
 *) exit 9 ;;
 esac
 "#;
@@ -198,6 +190,25 @@ const PAYLOAD: &str = r#"{"data":{"viewer":{"login":"alice"},
 "isDraft":false,"repository":{"nameWithOwner":"Org/Repo"},"author":{"login":"alice"},
 "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}]},
 "review":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}"#;
+
+fn git(workspace: &Path, home: &Path, args: &[&str]) -> String {
+    let output = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", home)
+        .current_dir(workspace)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=f@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
 
 struct Live {
     run: TestRun,
@@ -229,15 +240,7 @@ impl Live {
                 "https://person:secret@github.com/org/repo.git",
             ],
         ] {
-            let output = Command::new("/usr/bin/git")
-                .env_clear()
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .current_dir(&workspace)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
+            git(&workspace, &home, args);
         }
         let data = DataPaths::new(&run.root().join("d")).unwrap();
         let paths = WorkspacePaths::new(&workspace, &data).unwrap();
@@ -254,7 +257,7 @@ impl Live {
                 .args(["--shell", "/bin/sh", "--shell-home"])
                 .arg(&home)
                 .arg("--shell-env")
-                .arg(format!("PATH={}", bin.display())),
+                .arg(format!("PATH={}:/usr/bin:/bin", bin.display())),
         )
         .unwrap();
         assert_eq!(
@@ -291,6 +294,29 @@ impl Live {
             client,
             session,
         }
+    }
+
+    /// Runs the session's requests until the overlay is `done`.
+    async fn drive(&mut self, done: impl Fn(&RepositorySnapshot) -> bool) {
+        let mut tick = tokio::time::interval(Duration::from_millis(25));
+        let reached = tokio::time::timeout(Duration::from_secs(60), async {
+            while !done(snapshot(&self.session)) {
+                self.session.step(&mut self.client).await;
+                tokio::select! {
+                    result = self.client.step() => { result.unwrap(); }
+                    _ = tick.tick() => {}
+                }
+                self.session.reconcile(Some(&self.client));
+            }
+        })
+        .await;
+        let shown = snapshot(&self.session);
+        assert!(
+            reached.is_ok(),
+            "the overlay stayed at {:?}, {:?}",
+            status(&self.session),
+            shown.error
+        );
     }
 
     async fn until(&mut self, done: impl Fn(&RepositorySnapshot) -> bool) {
@@ -419,4 +445,55 @@ async fn the_settings_page_shows_the_account_after_signing_in() {
     let shown = screen.connection.as_ref().unwrap();
     assert_eq!(shown.account.as_deref(), Some("alice"));
     assert!(shown.version.is_some());
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires CATE_TEST_ENGINE"]
+async fn open_in_cate_lists_only_what_the_pull_request_changed() {
+    let mut live = Live::start().await;
+    let (workspace, home) = (live.run.root().join("p"), live.run.root().join("h"));
+    let git = |args: &[&str]| git(&workspace, &home, args);
+    let commit = |name: &str| {
+        fs::write(workspace.join(name), name).unwrap();
+        git(&["add", "--", name]);
+        git(&["commit", "--quiet", "-m", name]);
+        git(&["rev-parse", "HEAD"])
+    };
+    let first = commit("first.txt");
+    git(&["checkout", "--quiet", "-b", "theirs"]);
+    commit("theirs.txt");
+    git(&["checkout", "--quiet", "fixture"]);
+    // The target branch moved on, on the server only.
+    let server = live.run.root().join("server.git");
+    let server = server.to_str().unwrap();
+    git(&["init", "--quiet", "--bare", server]);
+    let base = commit("newer.txt");
+    git(&["push", "--quiet", server, "fixture"]);
+    git(&["reset", "--quiet", "--hard", &first]);
+    let origin = git(&["remote", "get-url", "origin"]);
+    git(&["config", &format!("url.{server}.insteadOf"), &origin]);
+    fs::write(
+        home.join("pull-request"),
+        format!(r#"{{"headRefName":"fix/it","baseRefOid":"{base}"}}"#),
+    )
+    .unwrap();
+
+    live.session.act(RepositoryAction::Worktrees);
+    live.drive(|snapshot| {
+        matches!(&snapshot.sources, Some(RepositorySources::Worktrees(worktrees))
+            if !worktrees.busy && worktrees.inventory.is_some())
+    })
+    .await;
+    live.session
+        .act(RepositoryAction::OpenPullRequest(request()));
+    live.drive(|snapshot| {
+        snapshot.opened_pull_request.is_some()
+            && snapshot.inventory_ready
+            && !snapshot.files.is_empty()
+    })
+    .await;
+    let shown = snapshot(&live.session);
+    let files: Vec<_> = shown.files.iter().map(|file| &file.path).collect();
+    assert_eq!(files, [&FilePath::Utf8("theirs.txt".into())]);
+    assert!(shown.checkout.is_some());
 }

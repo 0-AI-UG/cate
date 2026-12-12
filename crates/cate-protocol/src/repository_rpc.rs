@@ -11,6 +11,7 @@ crate::rpc::methods! {
     UpdateWorktree, UPDATE_WORKTREE, "repository.updateWorktree", UpdateWorktreeRequest => UpdateWorktreeOutcome, Workspace, 45000;
     InspectPullRequest, INSPECT_PULL_REQUEST, "repository.inspectPullRequest", InspectPullRequestRequest => PullRequestHead, Workspace, 12000;
     CheckoutPullRequest, CHECKOUT_PULL_REQUEST, "repository.checkoutPullRequest", CheckoutPullRequestRequest => LinkedWorktree, Workspace, 45000;
+    OpenPullRequestWorktree, OPEN_PULL_REQUEST, "repository.openPullRequest", InspectPullRequestRequest => OpenedPullRequest, Workspace, 270000;
     RemoveWorktree, REMOVE_WORKTREE, "repository.removeWorktree", RemoveWorktreeRequest => WorktreeArchive, Workspace, 30000;
     ReadWorktreeBases, READ_WORKTREE_BASES, "repository.worktreeBases", WorktreeBasesRequest => WorktreeBases, Workspace, 120000;
     StartWorktree, START_WORKTREE, "repository.startWorktree", StartWorktreeRequest => StartedWorktree, Workspace, 150000;
@@ -479,6 +480,17 @@ pub struct StartedWorktree {
     /// What a hook reported after the worktree was finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+}
+
+/// A pull request in its own worktree, new or already there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenedPullRequest {
+    /// The worktree's document record.
+    pub record: cate_model::WorktreeId,
+    pub worktree: LinkedWorktree,
+    /// From where it left its target branch to the checkout's commit.
+    pub changes: BranchComparisonSelection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

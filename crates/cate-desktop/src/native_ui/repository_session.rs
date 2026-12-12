@@ -1,15 +1,13 @@
 use super::pull_requests::PullRequests;
 use super::repository::{
-    ApplyCommandCopy, ExpandedRepositoryFile, RepositoryAction, RepositoryBranchCleanup,
-    RepositoryBranchDeletion, RepositoryDiscard, RepositoryIndexEdit, RepositorySnapshot,
-    RepositorySources, WorkingFileAction, attached_branch, branch_cleanup_candidates,
+    ApplyCommandCopy, ExpandedRepositoryFile, OpenedPullRequestView, RepositoryAction,
+    RepositoryBranchCleanup, RepositoryBranchDeletion, RepositoryDiscard, RepositoryIndexEdit,
+    RepositorySnapshot, RepositorySources, WorkingFileAction, attached_branch,
+    branch_cleanup_candidates,
     combined::{CombinedExpansions, CombinedRepository},
     file_path_label,
     images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages},
-    worktrees::{
-        PullRequestForm, WorktreeView, can_adopt, can_review, pull_request_checkout,
-        pull_request_intent,
-    },
+    worktrees::{PullRequestForm, WorktreeView, can_adopt, can_review, pull_request_intent},
 };
 use cate_client::{DocumentConnectionId, DocumentConnectionIssue, RepositoryReview};
 use cate_desktop::{DocumentTransportError, LocalReconnectSession};
@@ -24,12 +22,12 @@ use cate_protocol::{
         CombinedStatusRequest, Comparison, CreateBranchRequest, DeleteBranchRequest, DiffRequest,
         DiffSide, DiscardPlan, DiscardRequest, FetchRemoteRequest, FileDiff, HistoryPage,
         HistoryRequest, IndexEdit, IndexEditPlan, IndexEditRequest, InspectPullRequestRequest,
-        LinkedCheckout, LinkedWorktree, PullFastForwardRequest, PullRequestHead, PushBranchRequest,
-        RepositoryRevision, RepositoryWatch, RepositoryWatchResult, StashOperation, StashRequest,
-        StashStateRequest, SwitchBranchRequest, WorktreeBranchComparisonRequest,
-        WorktreeHistoryRequest, WorktreeInventory, WorktreeRepositorySelection,
-        WorktreeWatchCursor, WorktreeWatchRequest, WorktreeWatchResult, is_repository_image,
-        valid_branch_name,
+        LinkedCheckout, LinkedWorktree, OpenedPullRequest, PullFastForwardRequest, PullRequestHead,
+        PushBranchRequest, RepositoryRevision, RepositoryWatch, RepositoryWatchResult,
+        StashOperation, StashRequest, StashStateRequest, SwitchBranchRequest,
+        WorktreeBranchComparisonRequest, WorktreeHistoryRequest, WorktreeInventory,
+        WorktreeRepositorySelection, WorktreeWatchCursor, WorktreeWatchRequest,
+        WorktreeWatchResult, is_repository_image, valid_branch_name,
     },
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -69,6 +67,7 @@ pub(super) struct RepositorySession {
     worktree_request: Option<WorktreeRequest>,
     pull_request_intent: Option<CheckoutPullRequestRequest>,
     pull_requests: PullRequests,
+    opened_pull_requests: u64,
     /// The last primary review a person closed, shown again on reopen while
     /// its inventory and expanded diffs refresh.
     warm: Option<Arc<RepositorySnapshot>>,
@@ -91,6 +90,8 @@ enum WorktreeRequest {
     Adopt(Box<LinkedWorktree>),
     InspectPullRequest(InspectPullRequestRequest),
     CheckoutPullRequest(CheckoutPullRequestRequest),
+    /// "Open in Cate" of the pull request list.
+    OpenPullRequest(InspectPullRequestRequest),
 }
 
 fn apply_command_request(snapshot: &RepositorySnapshot) -> ApplyCommandRequest {
@@ -388,7 +389,11 @@ impl RepositorySession {
     pub fn mutating_worktree(&self) -> bool {
         matches!(
             self.worktree_request,
-            Some(WorktreeRequest::Adopt(_) | WorktreeRequest::CheckoutPullRequest(_))
+            Some(
+                WorktreeRequest::Adopt(_)
+                    | WorktreeRequest::CheckoutPullRequest(_)
+                    | WorktreeRequest::OpenPullRequest(_)
+            )
         )
     }
 
@@ -416,14 +421,6 @@ impl RepositorySession {
             && matches!(snapshot.apply_command, ApplyCommandCopy::Failed(_))
         {
             Arc::make_mut(snapshot).apply_command = ApplyCommandCopy::Idle;
-        }
-        // Anything else a person does ends "Open in Cate": the pull request
-        // may still be checked out, but no longer takes the view over.
-        if !matches!(action, RepositoryAction::PullRequests(_))
-            && let RepositoryScreen::Open(snapshot) = &mut self.screen
-            && snapshot.opening_pull_request.is_some()
-        {
-            Arc::make_mut(snapshot).opening_pull_request = None;
         }
         match action {
             RepositoryAction::CommitDraft { checkout, value } => {
@@ -813,15 +810,10 @@ impl RepositorySession {
                         {
                             worktrees.status = Some(status);
                         }
-                    } else if let Some(linked) = pull_request_checkout(inventory, request.number)
-                        .filter(|_| origin == Some(true))
-                        .cloned()
-                    {
-                        self.act(RepositoryAction::ReviewWorktree(Box::new(linked)));
                     } else {
                         Arc::make_mut(snapshot).opening_pull_request = Some(request.clone());
                         self.request_worktrees(
-                            WorktreeRequest::InspectPullRequest(request),
+                            WorktreeRequest::OpenPullRequest(request),
                             "Opening pull request…",
                         );
                     }
@@ -1160,30 +1152,74 @@ impl RepositorySession {
                 }),
             };
         }
-        self.finish_opening_pull_request();
     }
 
-    /// Shows the checkout "Open in Cate" made, unless it failed.
-    fn finish_opening_pull_request(&mut self) {
-        let RepositoryScreen::Open(snapshot) = &mut self.screen else {
+    /// Shows the changes of the opened pull request, in its own checkout.
+    async fn open_pull_request(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        request: &InspectPullRequestRequest,
+    ) {
+        let result = client.repository_open_pull_request(request).await;
+        if matches!(&result, Err(error) if access_withdrawn(error)) {
+            self.retire();
+            client.refresh_trust();
             return;
-        };
-        let Some(opening) = snapshot.opening_pull_request.clone() else {
-            return;
-        };
-        let checkout = match &snapshot.sources {
-            Some(RepositorySources::Worktrees(WorktreeView {
-                inventory: Some(inventory),
-                ..
-            })) if self.pull_request_intent.is_none() => {
-                pull_request_checkout(inventory, opening.number).cloned()
-            }
-            _ => None,
-        };
-        match checkout {
-            Some(linked) => self.act(RepositoryAction::ReviewWorktree(Box::new(linked))),
-            None => Arc::make_mut(snapshot).opening_pull_request = None,
         }
+        self.finish_opening_pull_request(request, result);
+    }
+
+    fn finish_opening_pull_request(
+        &mut self,
+        request: &InspectPullRequestRequest,
+        result: Result<OpenedPullRequest, DocumentTransportError>,
+    ) {
+        let opened = result
+            .map_err(|error| error.to_string())
+            .and_then(|opened| {
+                let checkout = WorktreeRepositorySelection {
+                    registration: opened.worktree.registration,
+                    observation: opened
+                        .worktree
+                        .observation
+                        .ok_or("The worktree changed. Try again.")?,
+                };
+                Ok((checkout, opened.changes, opened.record))
+            });
+        let (checkout, changes, worktree) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                if let RepositoryScreen::Open(snapshot) = &mut self.screen {
+                    Arc::make_mut(snapshot).opening_pull_request = None;
+                }
+                // It may have been checked out all the same.
+                let status = format!("Could not open the pull request. {error}");
+                self.request_worktrees(
+                    WorktreeRequest::List(Some(status)),
+                    "Refreshing worktrees…",
+                );
+                return;
+            }
+        };
+        let title = self.pull_requests.screen().title(request);
+        self.worktree_request = None;
+        self.select_checkout(Some(checkout));
+        self.compare(Comparison::Commits {
+            old: changes.old,
+            new: changes.new,
+        });
+        self.opened_pull_requests += 1;
+        if let RepositoryScreen::Open(snapshot) = &mut self.screen {
+            let snapshot = Arc::make_mut(snapshot);
+            snapshot.sources = None;
+            snapshot.opening_pull_request = None;
+            snapshot.opened_pull_request = Some(Arc::new(OpenedPullRequestView {
+                count: self.opened_pull_requests,
+                title,
+                worktree,
+            }));
+        }
+        self.show_pull_requests();
     }
 
     /// Shows the Changes of a checkout Cate does not own yet, adopting it
@@ -1252,11 +1288,6 @@ impl RepositorySession {
         request: &InspectPullRequestRequest,
         result: Result<PullRequestHead, DocumentTransportError>,
     ) {
-        let mut opening = None;
-        let mut checkout = None;
-        if let RepositoryScreen::Open(snapshot) = &mut self.screen {
-            opening = Arc::make_mut(snapshot).opening_pull_request.take();
-        }
         if let RepositoryScreen::Open(snapshot) = &mut self.screen
             && let Some(RepositorySources::Worktrees(worktrees)) =
                 &mut Arc::make_mut(snapshot).sources
@@ -1265,7 +1296,6 @@ impl RepositorySession {
             worktrees.status = match result {
                 Ok(observed) => match pull_request_intent(request, observed) {
                     Some(intent) => {
-                        checkout = opening.is_some().then(|| intent.clone());
                         worktrees.pull_request = Some(PullRequestForm::Review(Box::new(intent)));
                         None
                     }
@@ -1276,12 +1306,6 @@ impl RepositorySession {
                 },
                 Err(error) => Some(format!("Inspecting the pull request failed. {error}")),
             };
-        }
-        if let Some(intent) = checkout {
-            self.act(RepositoryAction::CheckoutPullRequest(intent));
-            if let RepositoryScreen::Open(snapshot) = &mut self.screen {
-                Arc::make_mut(snapshot).opening_pull_request = opening;
-            }
         }
     }
 
@@ -2115,6 +2139,9 @@ impl RepositorySession {
                 WorktreeRequest::Adopt(selected) => self.adopt_worktree(client, &selected).await,
                 WorktreeRequest::InspectPullRequest(request) => {
                     self.inspect_pull_request(client, &request).await
+                }
+                WorktreeRequest::OpenPullRequest(request) => {
+                    self.open_pull_request(client, &request).await;
                 }
                 WorktreeRequest::CheckoutPullRequest(request) => {
                     self.checkout_pull_request(client, &request).await

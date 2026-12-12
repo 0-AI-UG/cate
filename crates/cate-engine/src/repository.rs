@@ -29,6 +29,7 @@ mod history;
 mod index_edits;
 mod merge;
 mod monitor;
+mod open_pull_request;
 mod pull;
 pub(crate) mod pull_request;
 mod push;
@@ -241,6 +242,17 @@ pub(crate) async fn call(
             };
             bounded_reply::<rpc::StartWorktree>(
                 trust.start_worktree(document, request, git, github).await,
+            )
+        }
+        Ok(rpc::Call::OpenPullRequestWorktree(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            let github = github_cli(sessions).await;
+            let credential = credential.cloned();
+            bounded_reply::<rpc::OpenPullRequestWorktree>(
+                open_pull_request::open(trust, document, git, github, credential, request).await,
             )
         }
         Ok(rpc::Call::WorktreeSummary(selection)) => {
@@ -994,26 +1006,9 @@ pub(crate) async fn start_agent_worktree(
         from: rpc::WorktreeBase::Head,
     };
     let started = trust.start_worktree(document, request, git, None).await?;
-    let gone = || {
-        error(
-            RpcErrorCode::Gone,
-            "The new worktree is not in this workspace.",
-        )
-    };
-    let rpc::LinkedCheckout::Ready { path, .. } = started.worktree.checkout else {
-        return Err(gone());
-    };
-    let path = crate::workspace::native_path(path).map_err(|_| gone())?;
-    document
-        .snapshot()
-        .await
-        .map_err(|_| gone())?
-        .document
-        .worktrees
-        .iter()
-        .find(|(_, record)| std::path::Path::new(&record.path) == path)
-        .map(|(id, _)| id.clone())
-        .ok_or_else(gone)
+    let gone = open_pull_request::gone;
+    let snapshot = document.snapshot().await.map_err(|_| gone())?;
+    open_pull_request::recorded(&snapshot.document, &started.worktree).ok_or_else(gone)
 }
 
 /// Remove a worktree that was made for an agent that then could not start.

@@ -12,7 +12,7 @@ use cate_protocol::{
         GitHubConnection, GitHubLoginOperation, GitHubLoginState, PullRequestInvolvement,
         PullRequestItem, PullRequestsResult,
     },
-    repository_rpc::RepositoryRemote,
+    repository_rpc::{InspectPullRequestRequest, RepositoryRemote},
 };
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::time::Instant;
@@ -40,6 +40,24 @@ impl PullRequestsScreen {
     /// The GitHub repository the list starts on: the shown remote's.
     pub fn workspace_repository(&self, picked: Option<&FilePath>) -> Option<&str> {
         self.remote(picked)?.github.as_deref()
+    }
+
+    /// The pull request's number and, when it is listed, its title.
+    pub fn title(&self, pull_request: &InspectPullRequestRequest) -> String {
+        let listed = match &self.result {
+            Some(PullRequestsResult::Ready { items, .. }) => items.as_slice(),
+            _ => &[],
+        };
+        let item = listed.iter().find(|item| {
+            item.number == u64::from(pull_request.number)
+                && item
+                    .repository
+                    .eq_ignore_ascii_case(&pull_request.repository)
+        });
+        match item {
+            Some(item) => format!("#{} {}", item.number, item.title),
+            None => format!("#{}", pull_request.number),
+        }
     }
 
     /// Whether the checkout's origin is `repository`, once that is known.

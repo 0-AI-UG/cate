@@ -1761,6 +1761,16 @@ impl LocalReconnectSession {
             .await
     }
 
+    /// The pull request's worktree, made when there is none, and its changes.
+    pub async fn repository_open_pull_request(
+        &mut self,
+        request: &cate_protocol::repository_rpc::InspectPullRequestRequest,
+    ) -> Result<cate_protocol::repository_rpc::OpenedPullRequest, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::repository_rpc::OpenPullRequestWorktree>(request)
+            .await
+    }
+
     /// Deletes a worktree's checkout, branch, panels and record.
     pub async fn repository_discard_worktree(
         &mut self,

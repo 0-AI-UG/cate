@@ -28,6 +28,8 @@ mod commits;
 mod discards;
 #[path = "user_git_setup/editor_moves.rs"]
 mod editor_moves;
+#[path = "user_git_setup/pull_request_opening.rs"]
+mod pull_request_opening;
 #[path = "user_git_setup/remotes.rs"]
 mod remotes;
 #[path = "user_git_setup/worktree_publishing.rs"]

@@ -34,6 +34,20 @@ impl Transfer<'_> {
         self.run(command, "Git could not fetch.")
     }
 
+    /// Fetch one commit, without moving any branch.
+    pub(super) fn fetch_commit(
+        &self,
+        root: &Path,
+        remote: &str,
+        commit: &str,
+    ) -> Result<(), RpcError> {
+        let read = open(root)?;
+        let mut command = self.command(&read, &["get-url", remote])?;
+        command.args(["fetch", remote, commit]);
+        read.verify()?;
+        self.run(command, "Git could not fetch.")
+    }
+
     pub(super) fn pull(
         &self,
         root: &Path,

@@ -204,6 +204,13 @@ pub(crate) fn start(
     Ok((StartedWorktree { worktree, warning }, publication))
 }
 
+pub(in crate::repository) fn needs_gh() -> RpcError {
+    error(
+        RpcErrorCode::Gone,
+        "GitHub CLI (gh) is required to check out pull requests.",
+    )
+}
+
 /// The checkout being made at `path`.
 struct Checkout<'a> {
     git: &'a UserGit,
@@ -251,12 +258,7 @@ impl Checkout<'_> {
     }
 
     fn pull_request(&self, number: u32, github: Option<&GitHubCli>) -> Result<(), RpcError> {
-        let github = github.ok_or_else(|| {
-            error(
-                RpcErrorCode::Gone,
-                "GitHub CLI (gh) is required to check out pull requests.",
-            )
-        })?;
+        let github = github.ok_or_else(needs_gh)?;
         let branch = self.free_branch(number)?;
         let mut command = self.git.command(self.read);
         command

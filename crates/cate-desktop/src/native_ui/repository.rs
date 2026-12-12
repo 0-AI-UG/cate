@@ -84,6 +84,16 @@ pub(super) struct RepositorySnapshot {
     pub pull_requests: Arc<PullRequestsScreen>,
     /// The list row whose "Open in Cate" is running.
     pub opening_pull_request: Option<InspectPullRequestRequest>,
+    /// The pull request whose changes show.
+    pub opened_pull_request: Option<Arc<OpenedPullRequestView>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OpenedPullRequestView {
+    /// Counts every opening, so that the same one again is a new one.
+    pub count: u64,
+    pub title: String,
+    pub worktree: cate_model::WorktreeId,
 }
 
 /// The Display menu's "Copy apply command". The session reads the command and
@@ -208,6 +218,7 @@ impl Default for RepositorySnapshot {
             sources: None,
             pull_requests: Arc::default(),
             opening_pull_request: None,
+            opened_pull_request: None,
         }
     }
 }
@@ -560,6 +571,10 @@ impl RepositoryPane {
             commit_input: None,
             branch_input: None,
         }
+    }
+
+    pub fn opened_pull_request(&self) -> Option<&Arc<OpenedPullRequestView>> {
+        self.snapshot.opened_pull_request.as_ref()
     }
 
     /// Shows `tab`, asking for what it lists.
@@ -2508,6 +2523,28 @@ impl Render for RepositoryPane {
             .flex_col()
             .child(header)
             .child(toolbar)
+            .when_some(
+                self.snapshot
+                    .opened_pull_request
+                    .as_ref()
+                    .filter(|_| self.snapshot.sources.is_none()),
+                |pane, opened| {
+                    pane.child(
+                        div()
+                            .id("repository-pull-request-title")
+                            .role(Role::Heading)
+                            .aria_label(opened.title.clone())
+                            .flex_none()
+                            .truncate()
+                            .px_4()
+                            .py_2()
+                            .border_b_1()
+                            .border_color(border)
+                            .text_sm()
+                            .child(opened.title.clone()),
+                    )
+                },
+            )
             .when_some(self.commit_form(cx), |pane, form| pane.child(form))
             .when_some(self.branch_form(cx), |pane, form| pane.child(form))
             .when_some(self.branch_deletion_confirmation(cx), |pane, prompt| {

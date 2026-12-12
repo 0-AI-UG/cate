@@ -4112,6 +4112,10 @@ inventory afterward.
   repository's open pull requests, after a fetch when asked.
   `repository.startWorktree` creates a branch and worktree from one of them with
   the user's Git and `gh`, and publishes it under the typed name.
+- `repository.openPullRequest` opens a pull request of the workspace's origin:
+  it asks `gh` for the branch and base commit, fetches that commit, reuses the
+  pull request's worktree or creates one as `startWorktree` does, and returns
+  it with the comparison from the merge base to the checkout's commit.
 - `repository.worktreeSummaries` and `repository.worktreePullRequests` report on
   every ready checkout by path. `repository.forgetMissingWorktrees` prunes Git's
   list and retires the records it no longer names, or one of them, and

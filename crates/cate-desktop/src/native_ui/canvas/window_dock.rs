@@ -61,6 +61,8 @@ pub(super) struct DockState {
     /// The checkout picked for a terminal created from a menu (`Some(None)`
     /// is the primary checkout, which binds no worktree).
     pub spawn_worktree: Option<Option<cate_model::WorktreeId>>,
+    /// A checkout to open a terminal in once its record is here.
+    pub checkout_terminal: Option<cate_model::WorktreeId>,
     /// The toolbar's worktree menu is open, and its rows' state.
     pub toolbar_worktrees: bool,
     pub worktree_menu: super::worktree_menu::WorktreeMenu,

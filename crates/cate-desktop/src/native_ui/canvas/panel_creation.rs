@@ -1,10 +1,18 @@
 use super::{WorkspaceCanvas, dropped_files::DroppedAt, placement_picker::Spot};
 use cate_model::{
     Dock, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId, PanelKind,
-    PlacementTarget, Point, Rect, WindowId, WorktreeId, WorktreeStatus, canvas::PlacementPlan,
+    PlacementTarget, Point, Rect, TERMINAL_DEFINITION, WindowId, WorktreeId, WorktreeStatus,
+    canvas::PlacementPlan,
 };
 use gpui_kit::{Context, Window};
 use std::collections::BTreeMap;
+
+fn has_terminal(document: &Document, worktree: &WorktreeId) -> bool {
+    document
+        .panels
+        .values()
+        .any(|panel| panel.kind == PanelKind::Terminal && panel.worktree.as_ref() == Some(worktree))
+}
 
 impl WorkspaceCanvas {
     /// Runs `create` for a new panel in the picked `worktree` (`Some(None)` is
@@ -18,6 +26,50 @@ impl WorkspaceCanvas {
         let created = create(self);
         self.dock_state.spawn_worktree = None;
         created
+    }
+
+    /// Opens a terminal in `worktree` unless one is there, once its record
+    /// arrives.
+    pub(in crate::native_ui) fn want_checkout_terminal(
+        &mut self,
+        worktree: WorktreeId,
+        cx: &mut Context<Self>,
+    ) {
+        self.dock_state.checkout_terminal = Some(worktree);
+        cx.notify();
+    }
+
+    pub(super) fn apply_checkout_terminal(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(worktree) = &self.dock_state.checkout_terminal else {
+            return;
+        };
+        if self.editable_epoch().is_none() || !self.document.worktrees.contains_key(worktree) {
+            return;
+        }
+        let Some(worktree) = self.dock_state.checkout_terminal.take() else {
+            return;
+        };
+        if has_terminal(&self.document, &worktree) {
+            return;
+        }
+        // The Repository overlay covers the canvas, so nobody could pick a
+        // spot there.
+        let picker = std::mem::replace(&mut self.placement_picker, false);
+        let plan = self.plan_new_node(&TERMINAL_DEFINITION, window);
+        self.placement_picker = picker;
+        self.dock_state.place_at = match plan {
+            Some(PlacementPlan::Place(rect)) => Some(rect),
+            Some(PlacementPlan::Pick(spots)) => spots.first().copied(),
+            None => None,
+        }
+        .map(|rect| Point {
+            x: rect.x + rect.width / 2.0,
+            y: rect.y + rect.height / 2.0,
+        });
+        self.in_checkout(Some(Some(worktree)), |view| {
+            view.create_terminal(window, cx);
+        });
+        self.dock_state.place_at = None;
     }
 
     /// Creates a panel of `definition`: on the shown canvas where a
