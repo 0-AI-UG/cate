@@ -94,6 +94,60 @@ extension MacOSProbeInput {
                                                              tintOpacity: after.tintOpacity, steps: steps))
     }
 
+    static func verifyCliSettings(app: AXUIElement, pid: Int32,
+                                  until deadline: ContinuousClock.Instant) async throws {
+        let master = "Command-line control (cate CLI)"
+        let control = "Allow control"
+        let skill = "Install cate CLI skill"
+        let passwords = "Browser passwords"
+        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
+        try await sidebarWaitLabel("Hide Appearance", present: true, app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("Agents settings", app: app, pid: pid, until: deadline)
+        try await pressDesktopControl("CLI", app: app, pid: pid, until: deadline)
+        try await sidebarWaitLabel("Hide CLI", present: true, app: app, pid: pid, until: deadline)
+
+        func check(_ label: String, on: Bool, enabled: Bool) async throws -> AXUIElement {
+            try await waitFor(until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
+                              failure: "CLI Settings \(label) did not show on=\(on), enabled=\(enabled)") {
+                guard let element = try sidebarLabelledNow(label, app: app, pid: pid),
+                      sidebarSwitchValue(element) == on,
+                      attribute(element, kAXEnabledAttribute) as? Bool == enabled else { return nil }
+                return element
+            }
+        }
+
+        let masterSwitch = try await check(master, on: true, enabled: true)
+        _ = try await check(control, on: true, enabled: true)
+        _ = try await check(skill, on: true, enabled: true)
+        let passwordsVisible = try sidebarLabelledNow(passwords, app: app, pid: pid) != nil
+        if passwordsVisible {
+            _ = try await check(passwords, on: false, enabled: true)
+        }
+        try press(masterSwitch, until: deadline, name: master)
+        _ = try await check(control, on: true, enabled: false)
+        _ = try await check(skill, on: true, enabled: true)
+        if passwordsVisible {
+            _ = try await check(passwords, on: false, enabled: false)
+        }
+        let masterOff = try await check(master, on: false, enabled: true)
+        try press(masterOff, until: deadline, name: master)
+        let controlSwitch = try await check(control, on: true, enabled: true)
+        try press(controlSwitch, until: deadline, name: control)
+        let controlOff = try await check(control, on: false, enabled: true)
+        _ = try await check(master, on: true, enabled: true)
+        if passwordsVisible {
+            _ = try await check(passwords, on: false, enabled: false)
+        }
+        try press(controlOff, until: deadline, name: control)
+        _ = try await check(control, on: true, enabled: true)
+        try await pressDesktopControl("Hide CLI", app: app, pid: pid, until: deadline)
+        try MacOSWindowProbe.printJSON([
+            "cliMasterAndControlSwitches": true,
+            "skillSwitchIndependent": true,
+            "browserPasswordsOptInVisible": passwordsVisible
+        ])
+    }
+
     /// A switch's on state, as Accessibility reports it.
     private static func sidebarSwitchValue(_ element: AXUIElement) -> Bool? {
         let value = attribute(element, kAXValueAttribute)

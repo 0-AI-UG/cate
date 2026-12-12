@@ -33,6 +33,10 @@ extension MacOSProbeInput {
                                      until: deadline, activate: true, maximumWait: .seconds(30))
 
         let environment = ProcessInfo.processInfo.environment
+        if environment["CATE_NATIVE_APP_SHELL_CLI_SETTINGS"] == "1" {
+            try await verifyCliSettings(app: app, pid: pid, until: deadline)
+            return
+        }
         if environment["CATE_NATIVE_APP_SHELL_WORKSPACE_POPOVER"] == "1" {
             try await verifyWorkspacePopover(app: app, pid: pid)
             try await quitUnwarnedAppShell(app: app, pid: pid, until: deadline)
