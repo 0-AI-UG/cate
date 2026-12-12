@@ -752,13 +752,26 @@ service owns branches, commits, staging/discard, comparisons, GitHub operations,
 PRs and worktree lifecycle. Shared progress is observable, concurrent identical
 worktree operations coalesce, and interrupted creates/removals reconcile on start.
 
+In a trusted workspace, Stage, Discard, branch creation and switching, Stash,
+Pop and Commit follow the user's own Git setup, as Git does in the user's
+terminal. They use the `git` on the login shell's `PATH` with that shell's
+environment, and the system, global and repository configuration: includes,
+attributes, line endings, filters and hooks. Status and working comparisons
+apply the same conversions, so a file they call unchanged is one Git calls
+unchanged. The runtime leaves conversions to native Git instead of
+reimplementing them. Each Git process runs in its own process group under a
+deadline and never prompts. Following the user's setup does not relax the
+checks below: an operation still binds what the client displayed, stays inside
+the checkout, and preserves staged changes. An untrusted workspace runs no Git
+program, filter or hook.
+
 Create and switch branch is an explicit operation on the selected checkout.
 The request carries the displayed HEAD and the exact start commit. The trusted
 repository worker verifies checkout ownership and the displayed HEAD before
 starting a non-forcing native Git switch. Git owns its index and ref locks
 and carries compatible staged and working edits into the new branch.
-The operation disables hooks and submodule recursion and refuses Git config
-includes and external filters. It protects ignored files from overwrite.
+The operation disables submodule recursion and protects ignored files from
+overwrite.
 A detached checkout can create a branch from its displayed commit. An
 unborn checkout can change its symbolic HEAD while retaining the staged
 files for the first commit. After Git starts, cancellation of the request
@@ -790,8 +803,7 @@ settles.
 
 Stash and Pop Stash operate on the selected checkout and the displayed
 HEAD and shared stash tip. The runtime verifies that observation before
-launching native Git with repository hooks, external filters, and network
-access disabled. Save includes tracked staged and working edits. Pop uses
+launching native Git. Save includes tracked staged and working edits. Pop uses
 Git's default index behavior and preserves the entry when apply conflicts.
 The client refreshes the stash and working comparison after the operation.
 The observation precedes Git's own locking. A concurrent external Git
@@ -860,8 +872,8 @@ recorded generation and live reciprocal Git registration. Stage observes
 the working bytes, mode and
 effective clean conversion. Review enables the action after the runtime's
 prepared comparison matches the displayed diff. The owner rechecks the
-inputs under Git's index lock before atomic publication. Built-in clean
-conversion runs without repository-supplied programs. Git builds an index
+inputs under Git's index lock before atomic publication. Native Git converts
+the working bytes, running the configured filters. Git builds an index
 replacement in private storage. Only the repository owner publishes it
 to the live index.
 A staged commit prepares an observation of the selected checkout, HEAD,
@@ -889,8 +901,8 @@ private `device/git-x509` keyring in batch mode with interactive
 authorization and network certificate lookups disabled. Repository
 settings cannot substitute the approved executable or certificate.
 An explicit commit can execute the selected checkout's Git hooks under
-workspace trust. Git resolves the hooks with repository configuration
-and a scrubbed host environment. The runtime gives pre-publication hooks
+workspace trust. Git resolves the hooks with the user's configuration and
+login shell environment. The runtime gives pre-publication hooks
 a private copy of the staged index and a private message file. Message
 hooks can edit the message. An index change in the copy invalidates the
 operation. The runtime rechecks the live index, checkout and reference

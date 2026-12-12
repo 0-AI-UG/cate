@@ -548,6 +548,10 @@ in Git history and the sibling checkout.
 ### Repository, Worktrees and Review
 
 - Installed Kiro acceptance for Review fragments.
+- Git operations do not follow the user's own Git setup yet, as architecture
+  section 9.5 requires. Stage, Discard, branch switches and Stash ignore the
+  user's global and system configuration, run no hooks, and refuse includes
+  and filters. Status and comparisons ignore global line-ending settings.
 - Pull Requests leftovers: GitHub settings, the Repository remote picker and
   link, and opening a Review panel and the chosen agents after a checkout,
   where the overlay shows the checkout's Changes instead.
