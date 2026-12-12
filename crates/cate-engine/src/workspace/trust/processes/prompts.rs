@@ -959,7 +959,9 @@ impl TrustHandle {
         request: PromptChange,
         terminal: Option<u64>,
     ) -> Result<PromptQueue, RpcError> {
-        self.process_work(move |inner, state| {
+        // A poll or the reaper may hold the worker; a change someone asked for
+        // waits for it instead of failing as busy.
+        self.process_work_with_capacity(true, move |inner, state| {
             if terminal.is_none() && matches!(request.action, PromptAction::EnqueueWithFiles { .. })
             {
                 return Err(error(Code::InvalidRequest));
