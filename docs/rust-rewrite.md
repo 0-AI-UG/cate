@@ -2444,7 +2444,7 @@ answered with the new colors.
 Legacy saved the shell's last cwd in `sessions/<panelId>.json`. The runtime
 keeps the same per-panel state privately; no client or wire field carries a path.
 
-- Recording: the listening-port scan reads the shell's cwd at most every 5 s
+- Recording: a scan reads the shell's cwd at most every 5 s
   while a catalog is observed (`/proc/<pid>/cwd` on Linux, one `lsof -d cwd` on
   macOS). For a document-panel shell, the owner makes it relative to the launch
   root (workspace root or bound checkout). Outside the root, non-UTF-8 or the
@@ -2459,16 +2459,12 @@ keeps the same per-panel state privately; no client or wire field carries a path
   missing, replaced or escaping directory falls back to the root. Agent and
   command launches always use the launch root.
 
-### Idle suspend of hidden terminals (out of scope)
+### Hidden terminals keep running
 
-Legacy sent SIGSTOP to a terminal's process group when no client showed it and
-it had been silent for two minutes, resuming on input or display. The rewrite
-does not. Silent processes are often servers, watchers or agents waiting on the
-network, and stopping them breaks other panels and the Browser. The runtime
-parses output without a client, so hidden terminals cost no rendering, and an
-idle prompt uses no CPU. Suspension would also need per-viewer visibility on
-every feed and a shared rule across clients. Reconsider only if measurements show
-real CPU or battery cost.
+Cate never stops a terminal's processes because no client shows it, as in
+Electron. Silent processes are often servers, watchers or agents waiting on the
+network. The runtime parses output without a client, so hidden terminals cost no
+rendering, and an idle prompt uses no CPU. Listening ports are not scanned.
 
 ### Terminal parser dependency review, 2026-11-19
 
@@ -5210,7 +5206,7 @@ browser/protocol implementation technologies are replaced.
 | workspace/skills | engine/workspace/skills + client/features/skills | Sources/registry, install/mirrors, trust, atomic publish, edited-copy protection |
 | workspace/relations | model/relations + engine/workspace/relations + client/features | Duplicate-pair guards, context modes, connected drafts/autosave/prompt flush |
 | workspace/notifications | engine/workspace/notifications + client/features | Retained warnings, focus/settings gate, cancellation and banners |
-| services/terminal | engine/services/terminal + desktop/panels/terminal | Real PTY, screen protocol, shell/env, cwd/ports, idle suspend, continuation |
+| services/terminal | engine/services/terminal + desktop/panels/terminal | Real PTY, screen protocol, shell/env, cwd, continuation |
 | services/browser | engine/services/browser + browser + desktop/browser | Data/passwords, page operations, focus, routing, uploads/downloads, passkeys |
 | services/agents | engine/services/agents + client/features/agents | All seven provider adapters, setup/auth/hooks, queue, reset, resume, usage, edits |
 | client/core, client/connections | client/core + client/connections | Injected boot, feature declarations, subscribe/release, liveness and updates |

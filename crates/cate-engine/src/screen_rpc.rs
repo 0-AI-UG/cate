@@ -132,7 +132,6 @@ struct Slot {
     busy: AtomicBool,
     closed: watch::Sender<bool>,
     state: Mutex<State>,
-    viewer: Mutex<crate::workspace::TerminalViewer>,
     _count: Count,
 }
 impl Slot {
@@ -275,18 +274,13 @@ impl Failure {
 }
 impl ScreenService {
     /// The view's slot, and whether the request just made it visible.
-    fn admit(&self, request: &rpc::ScreenNext) -> Result<(Arc<Slot>, bool), Failure> {
+    fn admit(&self, request: &rpc::ScreenNext) -> Result<Arc<Slot>, Failure> {
         let mut views = self.views.try_lock().map_err(|_| Failure::Busy)?;
         if let Some(slot) = views.entries.get(&request.view) {
             return if slot.terminal == request.terminal
                 && slot.history_offset == request.history_offset
             {
-                let shown = slot
-                    .viewer
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .set_visible(!request.hidden);
-                Ok((slot.clone(), shown))
+                Ok(slot.clone())
             } else {
                 Err(Failure::Conflict)
             };
@@ -315,15 +309,11 @@ impl ScreenService {
                     bytes: 0,
                 },
             }),
-            viewer: Mutex::new(self.feeds.trust.terminal_viewer(
-                TrustedProcessId::from_number(request.terminal),
-                !request.hidden,
-            )),
             _count: count,
         });
         views.high_water = request.view;
         views.entries.insert(request.view, slot.clone());
-        Ok((slot, !request.hidden))
+        Ok(slot)
     }
     fn close(&self, view: u64) -> Result<bool, Failure> {
         let mut views = self.views.try_lock().map_err(|_| Failure::Busy)?;
@@ -351,15 +341,7 @@ impl ScreenService {
             return Err(Failure::Invalid);
         }
         let bulk = self.bulk.as_ref().ok_or(Failure::Unauthorized)?;
-        let (slot, shown) = self.admit(&request)?;
-        if shown {
-            // A terminal suspended while hidden continues for its viewer.
-            let _ = self
-                .feeds
-                .trust
-                .resume_terminal(TrustedProcessId::from_number(request.terminal))
-                .await;
-        }
+        let slot = self.admit(&request)?;
         let busy = slot.lease()?;
         let result = self.next_owned(&request, bulk, slot.clone(), busy).await;
         if matches!(result, Err(Failure::Gone | Failure::Internal)) {

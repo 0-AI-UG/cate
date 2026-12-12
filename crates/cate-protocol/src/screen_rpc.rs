@@ -12,8 +12,8 @@ pub struct ScreenNext {
     pub terminal: u64,
     pub history_offset: u16,
     pub after: Option<Cursor>,
-    /// The viewer does not show this view now (culled, offscreen or in the
-    /// background). A terminal no viewer shows may be suspended when idle.
+    /// The viewer does not show this view now (the app is in
+    /// the background).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
 }

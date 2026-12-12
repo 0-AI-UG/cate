@@ -337,10 +337,6 @@ impl WorkspacesView {
             let toggled = canvas_collapse_key(&folder, &row.panel);
             let panel = row.panel.clone();
             let menu_panel = row.panel.clone();
-            // Legacy marked a terminal listening on a port with a faint dot.
-            let listening = terminals
-                .get(&row.panel)
-                .is_some_and(|pane| !pane.ports.is_empty());
             let rename = self.render_panel_rename(&row.panel, cx);
             div()
                 .id(ElementId::Name(SharedString::from(format!(
@@ -412,19 +408,6 @@ impl WorkspacesView {
                         .child(row.title)
                         .into_any_element()
                 }))
-                .when(listening, |row| {
-                    row.child(
-                        div()
-                            .id("sidebar-listening-port")
-                            .role(gpui_kit::Role::Label)
-                            .flex_none()
-                            .size(ui_px(6.0))
-                            .rounded_full()
-                            .bg(theme.text_muted)
-                            .opacity(0.5)
-                            .aria_label("Listening on a port"),
-                    )
-                })
                 .into_any_element()
         };
         let mut rows: Vec<AnyElement> = disclosed_rows(tree.main, collapsed)

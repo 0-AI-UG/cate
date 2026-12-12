@@ -4138,7 +4138,6 @@ fn terminal_catalog_fixture() -> cate_protocol::terminal_rpc::TerminalCatalog {
             exit: None,
             foreground: None,
             clipboard: None,
-            ports: Vec::new(),
         }],
     }
 }

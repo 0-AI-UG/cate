@@ -277,7 +277,6 @@ fn one_mobile_terminal_view_tracks_two_frames_and_refuses_input_after_close() {
                         exit: None,
                         foreground: None,
                         clipboard: None,
-                        ports: Vec::new(),
                     }],
                 },
             );

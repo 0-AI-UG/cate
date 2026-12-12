@@ -82,9 +82,6 @@ pub(super) struct TerminalPane {
     pub foreground: Option<ForegroundProgram>,
     /// The latest clipboard text a program set (OSC 52).
     pub clipboard: Option<TerminalClipboard>,
-    /// Listening TCP ports in the terminal's process tree, from the
-    /// runtime's catalog.
-    pub ports: Vec<u16>,
     /// How the terminal's program ended, from the runtime's catalog.
     pub exit: Option<ScreenExit>,
     /// This client's start of the shell failed before the runtime launched it.
@@ -106,7 +103,6 @@ impl TerminalPane {
             // Tracked so showing the terminal later does not replay it.
             clipboard: entry.and_then(|entry| entry.clipboard.clone()),
             exit: entry.and_then(|entry| entry.exit),
-            ports: entry.map(|entry| entry.ports.clone()).unwrap_or_default(),
             session,
             frame: None,
             writable: false,
@@ -424,7 +420,6 @@ impl TerminalViews {
                 foreground: None,
                 clipboard: None,
                 exit: None,
-                ports: Vec::new(),
                 launch_failed: false,
                 pending: false,
             };
@@ -437,7 +432,6 @@ impl TerminalViews {
                     .filter(|_| pane.session.state == SessionState::Running);
                 pane.clipboard.clone_from(&entry.clipboard);
                 pane.exit = entry.exit;
-                pane.ports.clone_from(&entry.ports);
             }
             if let Some(view) = self.views.get_mut(&panel) {
                 let session = client.session();
@@ -1364,7 +1358,6 @@ pub(super) mod busy_start_tests {
             foreground: None,
             clipboard: None,
             exit: None,
-            ports: Vec::new(),
             launch_failed,
             pending: false,
         }

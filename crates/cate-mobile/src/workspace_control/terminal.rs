@@ -245,8 +245,7 @@ impl MobileTerminal {
             .map(|selected| (&selected.panel, &selected.epoch))
     }
 
-    /// Report whether the app shows the selected terminal, so the runtime
-    /// may suspend it when idle while the app is in the background.
+    /// Report whether the app shows the selected terminal.
     pub(super) fn set_visible(&mut self, id: u64, visible: bool) -> bool {
         let Some(selection) = self
             .selected

@@ -354,7 +354,6 @@ mod tests {
                     exit: None,
                     foreground: None,
                     clipboard: None,
-                    ports: Vec::new(),
                 }],
             })
             .unwrap(),

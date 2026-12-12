@@ -167,9 +167,6 @@ in Git history and the sibling checkout.
   restart, and shells can bind to a Ready worktree.
 - Continue in Shell (iOS) moves a finished command's grid into the
   configured shell.
-- Idle terminals with no viewer or output for two minutes are suspended
-  and resumed on demand. Listening TCP ports are scanned and marked in
-  the sidebar.
 - Input encoding is shared with iOS: xterm modes, Kitty keyboard
   enhancements, legacy CSI u, bracketed paste, focus reporting and
   line-editing chords. Mouse reporting supports the common encodings.

@@ -894,12 +894,6 @@ async fn retire_screen(client: &mut LocalReconnectSession, view: ScreenViewId) {
 #[tokio::test]
 async fn two_owned_ptys_keep_mixed_output_history_and_heartbeat_across_screen_remounts() {
     let mut fixture = SharedTerminal::start().await;
-    set_terminal_setting(
-        &mut fixture.a,
-        "autoSuspendIdleTerminals",
-        serde_json::json!(false),
-    )
-    .await;
     let second = PanelId::new("second-history-terminal").unwrap();
     fixture
         .b
@@ -1009,12 +1003,6 @@ while (1) {
 "#,
     )
     .unwrap();
-    set_terminal_setting(
-        &mut fixture.a,
-        "autoSuspendIdleTerminals",
-        serde_json::json!(false),
-    )
-    .await;
     let panels: Vec<_> = (1..=2)
         .map(|index| PanelId::new(format!("alternate-terminal-{index}")).unwrap())
         .collect();
@@ -1386,12 +1374,6 @@ async fn set_terminal_setting(
 #[ignore = "gap: canvas-forty-eight-pty-capacity"]
 async fn forty_eight_canvas_terminal_jobs_can_enter_alternate_screen_concurrently() {
     let mut fixture = SharedTerminal::start().await;
-    set_terminal_setting(
-        &mut fixture.a,
-        "autoSuspendIdleTerminals",
-        serde_json::json!(false),
-    )
-    .await;
     retire_screen(&mut fixture.a, fixture.a_screen).await;
     retire_screen(&mut fixture.b, fixture.b_screen).await;
     let ids: Vec<_> = (1..48)
@@ -1600,12 +1582,6 @@ async fn live_pty_link_frames_keep_every_hyperlink_cell_and_resolve_the_local_pa
 #[tokio::test]
 async fn five_filled_pty_screen_feeds_release_offscreen_and_keep_history_until_closed() {
     let mut fixture = SharedTerminal::start().await;
-    set_terminal_setting(
-        &mut fixture.a,
-        "autoSuspendIdleTerminals",
-        serde_json::json!(false),
-    )
-    .await;
     retire_screen(&mut fixture.b, fixture.b_screen).await;
     let additional: Vec<_> = (1..5)
         .map(|index| PanelId::new(format!("graphics-pty-{index}")).unwrap())

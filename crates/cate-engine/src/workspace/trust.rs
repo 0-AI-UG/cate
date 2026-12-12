@@ -14,7 +14,6 @@ pub(crate) use processes::CallerScope;
 pub(crate) use processes::CallerTargetError;
 pub(crate) use processes::ConversationFeeds;
 pub(crate) use processes::TerminalLaunchScope;
-pub(crate) use processes::TerminalViewer;
 pub(crate) use processes::cleanup_prompt_attachment_stages;
 pub(crate) use processes::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
@@ -98,7 +97,6 @@ struct Inner {
     agent_changes: watch::Sender<()>,
     agent_edit_changes: watch::Sender<()>,
     cleanup_requested: Arc<AtomicBool>,
-    terminal_viewers: processes::TerminalViewers,
     root_identity: (u64, u64),
     /// The workspace settings: the `cli*` caller policy, the terminal
     /// scrollback and the usage price overrides.
@@ -783,7 +781,6 @@ impl RuntimeEndpoint {
                 agent_changes: watch::channel(()).0,
                 agent_edit_changes: watch::channel(()).0,
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
-                terminal_viewers: Default::default(),
                 root_identity,
                 settings,
                 _endpoint: self,

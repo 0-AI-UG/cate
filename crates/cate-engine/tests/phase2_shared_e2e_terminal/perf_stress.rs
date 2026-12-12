@@ -6,12 +6,6 @@ const TERMINALS: usize = 9;
 const FLOODS: usize = 4;
 
 async fn nine_canvas_shell_feeds(fixture: &mut SharedTerminal) -> Vec<(u64, ScreenViewId)> {
-    set_terminal_setting(
-        &mut fixture.a,
-        "autoSuspendIdleTerminals",
-        serde_json::json!(false),
-    )
-    .await;
     retire_screen(&mut fixture.b, fixture.b_screen).await;
     let ids = (1..TERMINALS)
         .map(|index| PanelId::new(format!("stress-terminal-{index}")).unwrap())
@@ -245,7 +239,7 @@ async fn observe_attention(fixture: &mut SharedTerminal, attention: Attention) {
 }
 
 // Directory persistence is an observable result of the same production
-// catalog scan that refreshes listening ports. Unique paths distinguish actual
+// catalog scan that reads shell directories. Unique paths distinguish actual
 // new scans from repeated replies containing previously cached terminal data.
 async fn observe_catalog_directory(fixture: &mut SharedTerminal, saved: &Path, path: &str) {
     let panel = terminal_panel();

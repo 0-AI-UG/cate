@@ -575,7 +575,6 @@ impl LocalRuntime {
                         result = watched_settings.drive_disk() => { idle_failure = result.err(); },
                         result = idle => { idle_failure = result.err(); },
                         result = reaper_trust.drive_processes() => { idle_failure = result.err().map(io::Error::other); },
-                        result = reaper_trust.drive_idle_suspend() => { idle_failure = result.err().map(io::Error::other); },
                         () = caption_trust.drive_agent_captions(caption_document) => {},
                         result = &mut task => { owner_finished = Some(result); },
                     }

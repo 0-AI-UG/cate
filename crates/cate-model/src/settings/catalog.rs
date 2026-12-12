@@ -192,7 +192,6 @@ pub static CATALOG: &[SettingDef] = &[
     def!("terminalScrollback", Workspace, 2000, |v| number_in(
         v, 100.0, 10_000.0, true
     )),
-    def!("autoSuspendIdleTerminals", Workspace, true),
     // Relations and repository (workspace).
     def!("panelRelationsEnabled", Workspace, true),
     def!("closeWorktreePanelsOnDelete", Workspace, true),

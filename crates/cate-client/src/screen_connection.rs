@@ -308,8 +308,7 @@ impl ScreenConnection {
         }
     }
     /// Report whether the viewer shows this view. A view that becomes
-    /// visible asks again at once, so the runtime continues a terminal it
-    /// suspended without waiting for the outstanding poll.
+    /// visible asks again at once instead of waiting for the outstanding poll.
     pub fn set_visible(&mut self, id: ScreenViewId, visible: bool) -> bool {
         let Some(view) = self.views.get_mut(&id) else {
             return false;

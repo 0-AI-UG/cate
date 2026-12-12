@@ -24,17 +24,15 @@ mod caller;
 mod capture;
 mod conversation;
 mod directories;
-mod idle;
 pub(crate) use conversation::ConversationFeeds;
-pub(crate) use idle::{Viewer as TerminalViewer, Viewers as TerminalViewers};
 mod interrupt;
 mod links;
-mod ports;
 mod programs;
 mod prompt_attachments;
 pub(crate) use prompt_attachments::cleanup_prompt_attachment_stages;
 mod prompts;
 mod resume;
+mod shell_directories;
 mod terminal_read;
 pub(crate) use caller::CallerScope;
 use caller::Credential;
@@ -284,7 +282,6 @@ struct Entry {
     status: TrustedProcessStatus,
     stop: Arc<AtomicBool>,
     leased: Arc<AtomicBool>,
-    idle: idle::Idle,
 }
 struct AgentEntry {
     session: cate_protocol::terminal_rpc::SessionId,
@@ -378,7 +375,6 @@ impl Entry {
                 io::ErrorKind::WouldBlock,
             )));
         }
-        self.resume();
         let pty = self.pty.as_mut().ok_or(TrustedProcessError::Unknown)?;
         if let Some(screen) = &mut self.screen
             && !screen.pending_reply().is_empty()
@@ -518,7 +514,6 @@ impl Entry {
                     return Ok(());
                 }
                 Ok(count) => {
-                    self.idle.output();
                     screen
                         .feed(&bytes[..count])
                         .map_err(TrustedProcessError::Screen)?;
@@ -586,7 +581,7 @@ pub(super) struct Processes {
     next: u64,
     entries: BTreeMap<TrustedProcessId, Entry>,
     programs: programs::ForegroundNames,
-    ports: ports::ListeningPorts,
+    shell_directories: shell_directories::ShellDirectories,
 }
 
 /// Running work before its title is read from the document.
@@ -667,8 +662,8 @@ impl Entry {
         }
     }
 
-    /// The process whose tree a terminal's listening ports are read from.
-    fn listening_root(&self) -> Option<u32> {
+    /// The shell process whose working directory a restart reopens.
+    fn shell_process(&self) -> Option<u32> {
         (self.screen.is_some() && self.child.is_some() && !self.finished && self.status.pid != 0)
             .then_some(self.status.pid)
     }
@@ -1718,17 +1713,17 @@ impl TrustHandle {
                     .get(id)
                     .is_some_and(|entry| entry.foreground_group().is_some())
             });
-            processes.ports.refresh(
+            processes.shell_directories.refresh(
                 &processes
                     .entries
                     .values()
-                    .filter_map(Entry::listening_root)
+                    .filter_map(Entry::shell_process)
                     .collect(),
             );
             let private = inner._endpoint.paths().directory();
             for entry in processes.entries.values_mut() {
-                if let Some(root) = entry.listening_root()
-                    && let Some(current) = processes.ports.directory(root)
+                if let Some(shell) = entry.shell_process()
+                    && let Some(current) = processes.shell_directories.of(shell)
                     && let Some(directory) = entry.directory.as_mut()
                 {
                     directory.observe(private, &current);
@@ -1743,10 +1738,6 @@ impl TrustHandle {
                         info.foreground = entry
                             .foreground_group()
                             .map(|group| processes.programs.program(*id, group));
-                        info.ports = entry
-                            .listening_root()
-                            .map(|root| processes.ports.of(root))
-                            .unwrap_or_default();
                         if entry.finished {
                             info.exit = entry.status.exit.map(|exit| {
                                 cate_protocol::screen_rpc::ScreenExit {
@@ -1999,7 +1990,6 @@ impl TrustHandle {
                         status: TrustedProcessStatus { pid: 0, exit: None },
                         stop: stop.clone(),
                         leased: leased.clone(),
-                        idle: idle::Idle::default(),
                     },
                 );
                 state.processes.next = next;
@@ -2614,7 +2604,6 @@ impl TrustHandle {
                         status,
                         stop: stop.clone(),
                         leased: leased.clone(),
-                        idle: idle::Idle::default(),
                     },
                 );
                 state.processes.next = id.0;

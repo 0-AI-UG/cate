@@ -1126,8 +1126,8 @@ schedule tasks automatically.
 
 ### 10.1 Terminal
 
-The terminal service owns PTYs, shell resolution, login environment, cwd, ports,
-activity, screen/history, logs, restore and idle suspension. Input from all
+The terminal service owns PTYs, shell resolution, login environment, cwd,
+activity, screen/history, logs and restore. Input from all
 viewers reaches the same PTY. Parse output once; clients receive a screen
 snapshot followed by changes. The engine answers terminal-generated queries.
 Desktop requests the session and input catalogs after it observes a successful
