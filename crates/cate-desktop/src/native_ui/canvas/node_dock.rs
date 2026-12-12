@@ -69,6 +69,8 @@ pub(super) const WINDOW_TAB_BAR: f64 = 36.0;
 pub(super) enum NodeEmphasis {
     Active,
     Selected,
+    /// Shown for the moment from the sidebar.
+    Peeked,
     Idle,
 }
 
@@ -107,6 +109,10 @@ impl NodeEmphasis {
             Self::Selected => {
                 shadows.extend([shadow(0.0, 0.0, 2.0, focus), shadow(0.0, 14.0, -2.0, focus)])
             }
+            Self::Peeked => shadows.extend([
+                shadow(0.0, 0.0, 1.0, white(0.4)),
+                shadow(0.0, 26.0, -2.0, white(0.22)),
+            ]),
             Self::Idle => {}
         }
         shadows

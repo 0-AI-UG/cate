@@ -8,7 +8,7 @@
 use super::{
     agent_spawn::agent_logo,
     design::{self, ActiveCateTheme, Glyph, metrics},
-    worker::Screen,
+    worker::{Screen, Snapshot},
 };
 use crate::native_ui::design::ui_px;
 use cate_client::AGENT_WAIT_SETTLE;
@@ -19,7 +19,8 @@ use cate_protocol::{
     external_api::TerminalResource,
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, SharedString, Window, div, img, prelude::*,
+    AnyElement, App, ElementId, IntoElement, SharedString, Window, component::tooltip::Tooltip,
+    div, img, prelude::*,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -159,6 +160,27 @@ struct Watched {
 }
 
 impl ThreadWatches {
+    /// Reads every workspace the window has open.
+    pub(super) fn read_snapshot(&mut self, snapshot: &Snapshot, now: Duration) -> Option<Duration> {
+        let shown = match &snapshot.screen {
+            Screen::Workspace {
+                folder,
+                document: Some(document),
+                ..
+            } => Some((
+                folder,
+                ThreadSources {
+                    document: &document.document,
+                    activity: snapshot.agent_activity.as_deref(),
+                    hooks: snapshot.agents.hooks.as_ref(),
+                    needs_approval: &snapshot.agents.hooks_need_approval,
+                },
+            )),
+            _ => None,
+        };
+        self.read(shown, &snapshot.kept, now)
+    }
+
     /// Reads the `shown` workspace and the `kept` ones at `now`, forgets
     /// every other, and returns when the next held wait is due.
     pub(super) fn read(
@@ -193,6 +215,15 @@ impl ThreadWatches {
         next
     }
 
+    pub(super) fn lists(&self, panel: &PanelId) -> bool {
+        self.0.iter().any(|open| {
+            open.read
+                .threads
+                .iter()
+                .any(|thread| thread.panel == *panel)
+        })
+    }
+
     /// Every open workspace's threads in the sidebar's order; a workspace it
     /// does not list comes first, like its row.
     pub(super) fn in_order(
@@ -222,6 +253,9 @@ fn agent<'a>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ThreadAction {
     Reveal(DesktopWorkspace, PanelId),
+    /// The pointer rests on a thread, or left it.
+    Peek(DesktopWorkspace, PanelId),
+    EndPeek,
     AgentSettings(DesktopWorkspace),
     /// Fold or unfold "Needs attention".
     ToggleAttention,
@@ -306,11 +340,23 @@ pub(super) struct OpenThreads<'a> {
     pub workspace: &'a DesktopWorkspace,
     pub name: SharedString,
     pub read: &'a WorkspaceThreads,
+    /// The focused panel, in the workspace this window shows.
+    pub focused: Option<PanelId>,
+}
+
+/// Whether any of `texts` contains the search `query`, ignoring case and
+/// surrounding spaces (Electron `matchesSearch`). An empty one matches all.
+pub(super) fn matches_search(query: &str, texts: &[&str]) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || texts
+            .iter()
+            .any(|text| text.to_lowercase().contains(&query))
 }
 
 /// The agents without a status across `open`, and the first workspace with
 /// one: where the warning opens the agent settings (Electron `mergeThreads`).
-fn unreported<'a>(open: &[OpenThreads<'a>]) -> Option<(usize, &'a DesktopWorkspace)> {
+pub(super) fn unreported<'a>(open: &[OpenThreads<'a>]) -> Option<(usize, &'a DesktopWorkspace)> {
     let first = open.iter().find(|entry| entry.read.unreported > 0)?;
     let count = open.iter().map(|entry| entry.read.unreported).sum();
     Some((count, first.workspace))
@@ -320,6 +366,7 @@ fn unreported<'a>(open: &[OpenThreads<'a>]) -> Option<(usize, &'a DesktopWorkspa
 /// attention", then `projects` (Electron `ThreadList`).
 pub(super) fn render(
     open: &[OpenThreads<'_>],
+    query: &str,
     collapsed: bool,
     projects: AnyElement,
     act: impl Fn(ThreadAction, &mut Window, &mut App) + Clone + 'static,
@@ -348,6 +395,7 @@ pub(super) fn render(
             .text_size(ui_px(13.0))
             .text_color(theme.text_secondary)
             .hover(|row| row.bg(theme.surface[2]).text_color(theme.text_primary))
+            .tooltip(|window, cx| Tooltip::new("Open agent settings").build(window, cx))
             .on_click(move |_, window, cx| {
                 act(ThreadAction::AgentSettings(workspace.clone()), window, cx);
             })
@@ -363,6 +411,9 @@ pub(super) fn render(
         let workspace = entry.workspace.clone();
         let reveal = act.clone();
         let panel = thread.panel.clone();
+        let hover = act.clone();
+        let (peeked, peeked_in) = (panel.clone(), workspace.clone());
+        let focused = entry.focused.as_ref() == Some(&panel);
         div()
             .id(ElementId::Name(
                 format!("agent-thread-{index}-{}", thread.panel.as_str()).into(),
@@ -372,8 +423,16 @@ pub(super) fn render(
             .my_1()
             .p(ui_px(10.0))
             .rounded(ui_px(8.0))
-            .bg(theme.surface[2])
+            .bg(theme.surface[if focused { 3 } else { 2 }])
             .hover(|card| card.bg(theme.surface[3]))
+            .on_hover(move |over, window, cx| {
+                let action = if *over {
+                    ThreadAction::Peek(peeked_in.clone(), peeked.clone())
+                } else {
+                    ThreadAction::EndPeek
+                };
+                hover(action, window, cx);
+            })
             .cursor_pointer()
             .on_click(move |_, window, cx| {
                 reveal(
@@ -412,7 +471,24 @@ pub(super) fn render(
                     .child(name),
             )
     };
-    let count: usize = open.iter().map(|entry| entry.read.threads.len()).sum();
+    let listed: Vec<_> = open
+        .iter()
+        .enumerate()
+        .flat_map(|(index, entry)| {
+            let threads = entry.read.threads.iter();
+            threads.map(move |thread| (index, entry, thread))
+        })
+        .filter(|(_, entry, thread)| matches_search(query, &[&thread.title, &entry.name]))
+        .collect();
+    let count = listed.len();
+    let unmatched = (count == 0 && !query.trim().is_empty()).then(|| {
+        div()
+            .px_1()
+            .pt_4()
+            .text_size(ui_px(metrics::TEXT_XS))
+            .text_color(theme.text_secondary)
+            .child("No matching threads")
+    });
     let attention = (count > 0).then(|| {
         let act = act.clone();
         div()
@@ -449,18 +525,7 @@ pub(super) fn render(
                     ),
             )
             .when(!collapsed, |section| {
-                section.children(
-                    open.iter()
-                        .enumerate()
-                        .flat_map(|(index, entry)| {
-                            entry
-                                .read
-                                .threads
-                                .iter()
-                                .map(move |thread| (index, entry, thread))
-                        })
-                        .map(card),
-                )
+                section.children(listed.into_iter().map(card))
             })
     });
     div()
@@ -468,6 +533,7 @@ pub(super) fn render(
         .flex_col()
         .children(warning)
         .children(attention)
+        .children(unmatched)
         .child(projects)
         .into_any_element()
 }

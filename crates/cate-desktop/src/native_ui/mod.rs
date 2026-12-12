@@ -463,6 +463,10 @@ struct WorkspacesView {
     thread_clock: std::time::Instant,
     /// Shows the next agent wait once it has lasted long enough.
     thread_wake: Option<(Duration, Task<()>)>,
+    /// The thread the pointer rests on, and the wait before its peek ends.
+    thread_peek: Option<cate_model::PanelId>,
+    thread_peek_end: Option<Task<()>>,
+    sidebar_search: Option<Entity<InputState>>,
     usage_price_editor: Option<workspace_usage::PriceEditor>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     terminal_settings_inputs: Option<terminal_settings::TerminalSettingsInputs>,
@@ -728,6 +732,9 @@ impl WorkspacesView {
             thread_switch: None,
             thread_clock: std::time::Instant::now(),
             thread_wake: None,
+            thread_peek: None,
+            thread_peek_end: None,
+            sidebar_search: None,
             usage_price_editor: None,
             workspace_settings_inputs: Default::default(),
             terminal_settings_inputs: None,
@@ -1299,6 +1306,7 @@ impl Render for WorkspacesView {
             self.window_title = title;
         }
         self.watch_threads(cx);
+        self.ensure_sidebar_search(window, cx);
         self.finish_thread_switch(window, cx);
         let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
             Some(page) => self.device_settings_content(page, window, cx),

@@ -4,6 +4,7 @@
 
 use super::{
     WorkspacesView,
+    agent_threads::matches_search,
     design::{self, ActiveCateTheme, At, Glyph, metrics::TEXT_XS, ui_px},
     leaving::work_summary,
     sidebar_menu::MenuTarget,
@@ -257,7 +258,7 @@ impl WorkspacesView {
 
     /// Workspaces running on this machine that the sidebar does not list:
     /// closed here while their work goes on, or started elsewhere.
-    pub(super) fn background_section(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn background_section(&self, query: &str, cx: &Context<Self>) -> Option<AnyElement> {
         let history = &self.snapshot.history;
         let shown = self.shown_workspace();
         let mut rows: Vec<_> = self
@@ -269,6 +270,7 @@ impl WorkspacesView {
                 (!history.listed.contains(&workspace) && shown != Some(&workspace))
                     .then(|| (history.name(&workspace), root.clone()))
             })
+            .filter(|(name, _)| matches_search(query, &[name]))
             .collect();
         if rows.is_empty() {
             return None;

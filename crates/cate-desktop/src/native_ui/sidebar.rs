@@ -24,14 +24,22 @@ use cate_desktop::DesktopWorkspace;
 use cate_model::{Document, PanelId, PanelKind, Placement, WindowId, WorktreeStatus};
 use cate_protocol::terminal_rpc::ForegroundProgram;
 use gpui_kit::{
-    AnyElement, Bounds, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window, canvas,
-    component::{ActiveTheme, Disableable, Selectable, Sizable},
+    AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window,
+    canvas,
+    component::{
+        ActiveTheme, Disableable, Selectable, Sizable,
+        input::{Input, InputEvent, InputState},
+    },
     div,
     prelude::*,
     px,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+/// How long a peek outlasts the pointer leaving a thread, for it to reach the
+/// next one (Electron `PEEK_LEAVE_MS`).
+const PEEK_LEAVE: Duration = Duration::from_millis(150);
 
 fn row_group(index: usize) -> SharedString {
     format!("sidebar-workspace-{index}").into()
@@ -670,9 +678,13 @@ impl WorkspacesView {
         );
         let update = self.update_button(unread, cx);
         let listed = &self.snapshot.history.listed;
+        let query = self.sidebar_query(cx);
         let mut workspaces: Vec<AnyElement> = Vec::new();
         let mut share = share;
-        if !listed.contains(folder) {
+        let matches = |workspace: &DesktopWorkspace| {
+            agent_threads::matches_search(&query, &[&self.snapshot.history.name(workspace)])
+        };
+        if !listed.contains(folder) && matches(folder) {
             workspaces.push(self.workspace_row(listed.len(), folder, true, true, share.take(), cx));
             workspaces.push(self.expanded(folder, cx));
         }
@@ -683,6 +695,10 @@ impl WorkspacesView {
             &self.snapshot.kept,
             tokio::time::Instant::now(),
         ) {
+            let entries: Vec<_> = entries
+                .into_iter()
+                .filter(|index| matches(&listed[*index]))
+                .collect();
             if entries.is_empty() {
                 continue;
             }
@@ -701,7 +717,7 @@ impl WorkspacesView {
             }
             workspaces.push(self.section(section, rows, cx));
         }
-        workspaces.extend(self.background_section(cx));
+        workspaces.extend(self.background_section(&query, cx));
         let projects = div()
             .flex()
             .flex_col()
@@ -721,10 +737,14 @@ impl WorkspacesView {
                         workspace,
                         name: self.snapshot.history.name(workspace).into(),
                         read,
+                        focused: (workspace == folder)
+                            .then(|| self.canvas.as_ref()?.1.read(cx).focused_panel())
+                            .flatten(),
                     })
                     .collect();
                 agent_threads::render(
                     &open,
+                    &query,
                     self.snapshot.ui_state.as_ref().is_some_and(|state| {
                         state
                             .sidebar_tree_collapsed
@@ -813,6 +833,15 @@ impl WorkspacesView {
                             .children(self.workspace_picker_popover(cx)),
                     ),
             )
+            .children(self.sidebar_search.as_ref().map(|search| {
+                div().flex_none().px_2().pt_1().pb_1().child(
+                    Input::new(search)
+                        .small()
+                        .appearance(false)
+                        .prefix(design::icon(Glyph::Search).size(ui_px(14.0)))
+                        .aria_label("Search"),
+                )
+            }))
             .child(
                 div()
                     .id("sidebar-workspaces")
@@ -895,6 +924,10 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         use agent_threads::{ThreadAction, ThreadSwitch};
+        match &action {
+            ThreadAction::Peek(..) | ThreadAction::EndPeek => {}
+            _ => self.thread_peek_end = None,
+        }
         if let Some(switch) = ThreadSwitch::needed(&action, &self.snapshot.screen) {
             self.switch_workspace(switch.workspace().clone(), cx);
             self.thread_switch = self.input_error.is_none().then_some(switch);
@@ -902,7 +935,27 @@ impl WorkspacesView {
         }
         match action {
             ThreadAction::Reveal(workspace, panel) => {
+                self.thread_peek = None;
                 self.reveal_panel(&workspace, &panel, window, cx);
+            }
+            ThreadAction::Peek(workspace, panel) => {
+                self.thread_peek_end = None;
+                if self.shown_workspace() == Some(&workspace) {
+                    if let Some((_, canvas)) = &self.canvas {
+                        canvas.update(cx, |canvas, cx| canvas.peek_panel(&panel, window, cx));
+                    }
+                    self.thread_peek = Some(panel);
+                } else {
+                    self.end_thread_peek(cx);
+                }
+            }
+            // The pointer may be on its way to the next thread.
+            ThreadAction::EndPeek => {
+                let leave = cx.background_executor().timer(PEEK_LEAVE);
+                self.thread_peek_end = Some(cx.spawn(async move |view, cx| {
+                    leave.await;
+                    let _ = view.update(cx, |view, cx| view.end_thread_peek(cx));
+                }));
             }
             ThreadAction::AgentSettings(workspace) => {
                 self.show_settings(&workspace, Some(SettingsPage::Providers), cx);
@@ -910,6 +963,32 @@ impl WorkspacesView {
             ThreadAction::ToggleAttention => {
                 self.toggle_tree_collapsed(ATTENTION_KEY, cx);
             }
+        }
+    }
+
+    fn end_thread_peek(&mut self, cx: &mut Context<Self>) {
+        self.thread_peek_end = None;
+        if self.thread_peek.take().is_some()
+            && let Some((_, canvas)) = &self.canvas
+        {
+            canvas.update(cx, |canvas, cx| canvas.end_peek(cx));
+        }
+    }
+
+    /// What the sidebar's search field holds.
+    fn sidebar_query(&self, cx: &App) -> SharedString {
+        self.sidebar_search
+            .as_ref()
+            .map(|search| search.read(cx).value())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn ensure_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_search.is_none() {
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())
+                .detach();
+            self.sidebar_search = Some(search);
         }
     }
 
@@ -947,24 +1026,13 @@ impl WorkspacesView {
     /// agent's wait has lasted long enough to show.
     pub(super) fn watch_threads(&mut self, cx: &mut Context<Self>) {
         let now = self.thread_clock.elapsed();
-        let agents = &self.snapshot.agents;
-        let shown = match &self.snapshot.screen {
-            Screen::Workspace {
-                folder,
-                document: Some(document),
-                ..
-            } => Some((
-                folder,
-                agent_threads::ThreadSources {
-                    document: &document.document,
-                    activity: self.snapshot.agent_activity.as_deref(),
-                    hooks: agents.hooks.as_ref(),
-                    needs_approval: &agents.hooks_need_approval,
-                },
-            )),
-            _ => None,
-        };
-        let next = self.threads.read(shown, &self.snapshot.kept, now);
+        let next = self.threads.read_snapshot(&self.snapshot, now);
+        // A thread that is answered meanwhile leaves the list under the pointer.
+        if let Some(peeked) = &self.thread_peek
+            && !self.threads.lists(peeked)
+        {
+            self.end_thread_peek(cx);
+        }
         if self.thread_wake.as_ref().map(|(at, _)| *at) == next {
             return;
         }

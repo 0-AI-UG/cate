@@ -202,14 +202,14 @@ impl WorkspaceCanvas {
         );
     }
 
-    fn center_on(&mut self, rect: Rect, window: &Window) {
+    pub(super) fn center_on(&mut self, rect: Rect, window: &Window) {
         if let Some(origin) = self.centered_origin(rect, window) {
             self.origin = origin;
         }
     }
 
     /// Glides the camera to centre `rect` (legacy `navigateSelect`).
-    fn glide_on(&mut self, rect: Rect, window: &Window) {
+    pub(super) fn glide_on(&mut self, rect: Rect, window: &Window) {
         if let Some(origin) = self.centered_origin(rect, window) {
             self.glide_to(origin);
         }

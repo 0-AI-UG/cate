@@ -69,6 +69,8 @@ pub(super) struct DockState {
     /// The panel the sidebar or palette revealed, with its node; Close
     /// Panel acts on it while that node stays the one selected.
     pub revealed: Option<(NodeId, PanelId)>,
+    /// The panel a sidebar thread shows for the moment.
+    pub peek: Option<super::peek::Peek>,
     /// Where the next created panel goes for a file drop.
     pub dropped_at: Option<super::dropped_files::DroppedAt>,
     /// This client's node locks and stacking order, and the open grab-strip

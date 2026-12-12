@@ -263,8 +263,8 @@ in Git history and the sibling checkout.
   opens install or sign-in terminals.
 - Pinned installed-provider gates run Claude Code, Codex, Grok, OpenCode
   and Pi against loopback fixtures in confined sandboxes.
-- Permission and needs-input alerts, sidebar threads with Snooze and
-  Settle, and a Usage view (cost, tokens, price overrides and Claude Code
+- Permission and needs-input alerts, sidebar threads of every open
+  workspace, and a Usage view (cost, tokens, price overrides and Claude Code
   and Codex limits).
 - Skills: bundled, curated and registered GitHub skills can be previewed,
   installed, updated and removed; mirrors follow linked worktrees.
@@ -336,9 +336,10 @@ in Git history and the sibling checkout.
 - Several main windows, each with its own navigation and runtime
   connection; two windows can show one workspace. Detached windows,
   window frame restore and "Other windows" in the panel tree.
-- Sidebar: workspaces, panel tree grouped by worktree, agent threads as
-  Electron's cards (workspace, Working or Needs you, hover Snooze and Settle)
-  with projects between attention and work, collaborator avatars on the shown
+- Sidebar: workspaces, panel tree grouped by worktree, a search field,
+  agents that need attention in every open workspace as Electron's cards
+  (resting the pointer on one of the shown workspace shows its panel for the
+  moment), collaborator avatars on the shown
   workspace's row, the collapsible sections Workspaces, Shared with you, Not
   open (after a minute without a connection) and Running in background (open or
   stop what still runs on this machine), What's New and Electron's update icon button (Check for
@@ -490,7 +491,7 @@ in Git history and the sibling checkout.
   context needs an agent-context RPC.
 - Dragging a connection's midpoint control to bend its curve, as in
   Electron.
-- Legacy 85% node scale-in, worktree wash setting, sidebar peek,
+- Legacy 85% node scale-in, worktree wash setting,
   screenshot toolbar item, grid style setting, New Canvas.
 - Electron's worktree switch on a panel tab (`WorktreeTabSwitch`: fork
   glyph and worktree name, hover highlight, focus and move menu).
@@ -583,8 +584,9 @@ in Git history and the sibling checkout.
 - Prompt files: no composer offers them, and a new agent's first prompt
   cannot carry them. Delivery to Cursor, Kiro and Grok is not checked against
   their installed CLIs.
-- Threads from every open workspace, hover peek, completion age and a
-  Snooze custom date picker.
+- Hovering an agent thread does not show its panel when it belongs to another
+  workspace, and does not raise a detached window. Electron does both. No
+  native test drives the hover or the sidebar search yet.
 - Refreshing model prices on demand, and Grok production billing.
 - Skills: automated index publication and hosted runs, unsupported filename
   collation in mirror digests and the 2 MiB mirror member limit.

@@ -202,6 +202,7 @@ fn one_warning_counts_every_open_workspace_and_names_the_first() {
             workspace,
             name: "workspace".into(),
             read,
+            focused: None,
         })
         .collect();
     assert_eq!(unreported(&open), Some((3, &workspaces[1])));
@@ -343,4 +344,13 @@ fn an_action_waits_until_its_workspace_shows() {
     ] {
         assert_eq!(switch.progress_in(&local(workspace), read), progress);
     }
+}
+
+#[test]
+fn the_search_matches_thread_titles_and_workspace_names() {
+    let texts = ["Fix login", "Cate Rust"];
+    assert!(matches_search("", &texts));
+    assert!(matches_search(" LOGIN ", &texts));
+    assert!(matches_search("rust", &texts));
+    assert!(!matches_search("review", &texts));
 }

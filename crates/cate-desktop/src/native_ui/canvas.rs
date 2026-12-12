@@ -58,6 +58,7 @@ mod node_menu;
 mod node_motion;
 mod panel_creation;
 mod panel_drag;
+mod peek;
 mod placement_picker;
 mod relation_drop;
 mod relations;
@@ -498,6 +499,8 @@ impl WorkspaceCanvas {
         let Some(plan) = reveal::reveal_plan(&self.document, panel) else {
             return;
         };
+        // What a peek showed stays.
+        self.dock_state.peek = None;
         // Outermost first: the canvas tab selects its canvas.
         for (stack, panel) in plan.tabs.iter().rev() {
             self.show_tab(stack, panel);
@@ -1541,6 +1544,17 @@ impl WorkspaceCanvas {
                 let rect = scene_rect(viewport, layout_rect, width, height)?;
                 let emphasis =
                     node_dock::NodeEmphasis::of(self.selection.contains(id), self.selection.len());
+                let dimmed = emphasis != node_dock::NodeEmphasis::Active;
+                let peeked = self
+                    .dock_state
+                    .peek
+                    .as_ref()
+                    .and_then(|peek| peek.node.as_ref());
+                let emphasis = if peeked == Some(id) {
+                    node_dock::NodeEmphasis::Peeked
+                } else {
+                    emphasis
+                };
                 let mut titles = Vec::new();
                 let rows = ((rect.height.min(height) / 25.0) as usize).max(1);
                 panel_titles(&self.document, &node.dock, rows, &mut titles);
@@ -1611,7 +1625,7 @@ impl WorkspaceCanvas {
                             cx.notify();
                         }))
                         .children(self.render_node_dock(id, node, rect, &bodies, cx))
-                        .when(emphasis != node_dock::NodeEmphasis::Active, |frame| {
+                        .when(dimmed, |frame| {
                             frame.child(node_dock::dim_overlay(
                                 matches!(node.dock, Dock::Split { .. }),
                                 node_dim,
