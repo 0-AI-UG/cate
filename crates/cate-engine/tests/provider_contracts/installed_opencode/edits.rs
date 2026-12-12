@@ -158,7 +158,7 @@ pub(super) async fn verify_record(
     };
     assert_eq!(history.next, None);
     assert_eq!(record.source, resource.session);
-    assert_eq!(record.provider, AgentProvider::OpenCode);
+    assert_eq!(record.provider, AgentProvider::OpenCode.into());
     assert_eq!(record.conversation, session);
     let [file] = record.files.as_slice() else {
         panic!("expected a single Review file: {:?}", record.files);

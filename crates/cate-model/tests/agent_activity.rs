@@ -11,69 +11,6 @@ fn codex(activity: &mut AgentActivity, name: &str, session: &str, turn: Option<&
     )
 }
 
-fn kiro(activity: &mut AgentActivity, name: &str, session: &str) -> Option<bool> {
-    let payload = json!({"hook_event_name":name,"session_id":session});
-    normalize_agent_hook(AgentProvider::Kiro, &payload)
-        .and_then(|event| activity.observe_hook(event, AgentApprovalMode::Unknown))
-}
-
-#[test]
-fn kiro_unkeyed_tool_reports_do_not_reopen_a_completed_turn() {
-    let mut activity = AgentActivity::new(AgentProvider::Kiro);
-    assert_eq!(kiro(&mut activity, "UserPromptSubmit", "chat"), Some(false));
-    assert_eq!(kiro(&mut activity, "postToolUse", "chat"), Some(false));
-    assert!(activity.is_running());
-    assert_eq!(kiro(&mut activity, "Stop", "chat"), Some(false));
-    assert_eq!(activity.waiting_completion(), Some(1));
-    for name in ["PostToolUse", "postToolUse"] {
-        assert_eq!(kiro(&mut activity, name, "chat"), Some(false));
-        assert_eq!(activity.waiting_completion(), Some(1));
-        assert!(activity.can_receive_prompt());
-    }
-    assert_eq!(kiro(&mut activity, "UserPromptSubmit", "chat"), Some(false));
-    assert!(activity.is_running());
-    assert_eq!(activity.waiting_completion(), None);
-}
-
-#[test]
-fn kiro_session_end_fences_prompts_until_a_distinct_authenticated_start() {
-    let mut activity = AgentActivity::new(AgentProvider::Kiro);
-    assert_eq!(kiro(&mut activity, "SessionEnd", "chat-a"), None);
-    assert_eq!(activity.status(), AgentStatus::Unknown);
-    assert_eq!(kiro(&mut activity, "SessionStart", "chat-a"), Some(false));
-    let turn =
-        json!({"hook_event_name":"UserPromptSubmit","session_id":"chat-a","turn_id":"live-turn"});
-    let event = normalize_agent_hook(AgentProvider::Kiro, &turn).unwrap();
-    assert_eq!(
-        activity.observe_hook(event, AgentApprovalMode::Unknown),
-        Some(false)
-    );
-    for session in ["", "../chat-a", "chat-b"] {
-        assert_eq!(kiro(&mut activity, "SessionEnd", session), None);
-        assert!(activity.is_running());
-    }
-    assert_eq!(kiro(&mut activity, "Stop", "../chat-a"), None);
-    assert!(activity.is_running());
-    let end = json!({"hook_event_name":"SessionEnd","session_id":"chat-a","turn_id":"older-turn"});
-    let event = normalize_agent_hook(AgentProvider::Kiro, &end).unwrap();
-    assert_eq!(
-        activity.observe_hook(event, AgentApprovalMode::Unknown),
-        Some(false)
-    );
-    assert_eq!(activity.status(), AgentStatus::Idle);
-    assert!(!activity.can_receive_prompt());
-    assert_eq!(activity.waiting_completion(), None);
-    assert_eq!(kiro(&mut activity, "SessionStart", "chat-a"), None);
-    assert_eq!(kiro(&mut activity, "SessionStart", "../chat-b"), None);
-    assert_eq!(kiro(&mut activity, "Stop", "chat-a"), None);
-    assert_eq!(kiro(&mut activity, "UserPromptSubmit", "chat-b"), None);
-    assert!(!activity.can_receive_prompt());
-    assert_eq!(kiro(&mut activity, "SessionStart", "chat-b"), Some(true));
-    assert!(activity.can_receive_prompt());
-    assert_eq!(kiro(&mut activity, "SessionEnd", "chat-a"), None);
-    assert!(activity.can_receive_prompt());
-}
-
 #[test]
 fn claude_session_end_fences_prompt_delivery_and_clear_has_an_exact_reopen() {
     let mut activity = AgentActivity::new(AgentProvider::ClaudeCode);

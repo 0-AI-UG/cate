@@ -30,12 +30,9 @@ pub use login::{
     LoginCaptureFailure, LoginCaptureOutcome, LoginCaptureRequest, LoginCaptureSummary,
 };
 pub const MAX_TERMINAL_SESSIONS: usize = cate_protocol::terminal_rpc::MAX_SESSIONS;
-pub(crate) const RESUME_PROVIDERS: [AgentProvider; 7] = [
+pub(crate) const RESUME_PROVIDERS: [AgentProvider; 4] = [
     AgentProvider::ClaudeCode,
     AgentProvider::Codex,
-    AgentProvider::Cursor,
-    AgentProvider::Grok,
-    AgentProvider::Kiro,
     AgentProvider::OpenCode,
     AgentProvider::Pi,
 ];

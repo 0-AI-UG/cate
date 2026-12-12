@@ -101,8 +101,6 @@ struct UsageData {
     summary: Summary,
     /// Agents whose history could not be read.
     unavailable: Vec<AgentProvider>,
-    /// Kiro's credits and the sessions that spent them, once Kiro was read.
-    kiro_credits: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -135,7 +133,6 @@ struct Scan {
     buckets: Vec<(AgentProvider, HistoricalUsageBucket)>,
     sessions: Vec<(AgentProvider, u64)>,
     unavailable: Vec<AgentProvider>,
-    kiro_credits: Option<(u64, u64)>,
 }
 
 impl Scan {
@@ -153,7 +150,6 @@ impl Scan {
                 &self.sessions,
             ),
             unavailable: self.unavailable.clone(),
-            kiro_credits: self.kiro_credits,
         })
     }
 }
@@ -275,7 +271,6 @@ impl WorkspaceUsage {
                 buckets: Vec::new(),
                 sessions: Vec::new(),
                 unavailable: Vec::new(),
-                kiro_credits: None,
             };
             self.screen.state = State::Scanning(scan.data());
             self.scan = Some(scan);
@@ -335,14 +330,6 @@ impl WorkspaceUsage {
                 request.scan = Some(handle);
                 return Some(request);
             }
-            // Kiro records credits, not tokens.
-            Ok(HistoricalUsageReply::Complete {
-                sessions,
-                credit_micros,
-                ..
-            }) if request.provider == AgentProvider::Kiro => {
-                scan.kiro_credits = Some((credit_micros, sessions));
-            }
             Ok(HistoricalUsageReply::Complete {
                 buckets, sessions, ..
             }) => {
@@ -376,18 +363,6 @@ impl WorkspaceUsage {
             }
         }
     }
-}
-
-/// The legacy Kiro store note.
-fn kiro_note(credit_micros: u64, sessions: u64) -> String {
-    if sessions == 0 {
-        return "Kiro records credits, not tokens.".to_owned();
-    }
-    format!(
-        "Kiro records credits, not tokens: {:.2} credits across {}.",
-        credit_micros as f64 / 1_000_000.0,
-        format_sessions(sessions)
-    )
 }
 
 fn limits_state(
@@ -898,9 +873,6 @@ fn overview(
             .collect();
         notes.push(format!("{} could not report usage.", names.join(", ")));
     }
-    if let Some((credit_micros, sessions)) = data.kiro_credits {
-        notes.push(kiro_note(credit_micros, sessions));
-    }
     if summary.unpriced_records > 0 || summary.unpriced_buckets > 0 {
         notes.push(
             "Some models have no known price and are left out of the cost. Set them in Model prices."
@@ -1289,7 +1261,6 @@ mod tests {
             buckets: Vec::new(),
             sessions: Vec::new(),
             unavailable: Vec::new(),
-            kiro_credits: None,
         });
         usage.pending = Some(first.clone());
         first
@@ -1331,7 +1302,6 @@ mod tests {
         let mut next = usage.complete(Ok(HistoricalUsageReply::Complete {
             buckets: vec![bucket(19_995, "gpt")],
             sessions: 1,
-            credit_micros: 0,
         }));
         assert!(matches!(usage.screen().state, State::Scanning(_)));
         assert_eq!(usage.screen().data().unwrap().summary.agents.len(), 1);
@@ -1341,17 +1311,6 @@ mod tests {
             Ok(HistoricalUsageReply::Complete {
                 buckets: vec![bucket(19_999, "glm")],
                 sessions: 1,
-                credit_micros: 0,
-            }),
-            Ok(HistoricalUsageReply::Complete {
-                buckets: vec![],
-                sessions: 0,
-                credit_micros: 0,
-            }),
-            Ok(HistoricalUsageReply::Complete {
-                buckets: vec![],
-                sessions: 1,
-                credit_micros: 500_000,
             }),
         ]
         .into_iter();
@@ -1374,14 +1333,8 @@ mod tests {
             .iter()
             .map(|(agent, _)| *agent)
             .collect();
-        assert_eq!(agents, [AgentProvider::Codex, AgentProvider::Grok]);
+        assert_eq!(agents, [AgentProvider::Codex, AgentProvider::Pi]);
         assert_eq!(data.summary.unpriced_buckets, 2);
-        assert_eq!(data.kiro_credits, Some((500_000, 1)));
-        assert_eq!(
-            kiro_note(500_000, 1),
-            "Kiro records credits, not tokens: 0.50 credits across 1 session."
-        );
-        assert_eq!(kiro_note(0, 0), "Kiro records credits, not tokens.");
     }
 
     #[test]
@@ -1450,7 +1403,6 @@ mod tests {
             usage.complete(Ok(HistoricalUsageReply::Complete {
                 buckets: vec![bucket(19_999, "gpt")],
                 sessions: 1,
-                credit_micros: 0,
             })),
             None
         );

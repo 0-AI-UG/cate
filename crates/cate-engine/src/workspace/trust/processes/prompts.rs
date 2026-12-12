@@ -40,12 +40,7 @@ impl FileRoute {
         match provider {
             AgentProvider::OpenCode if hook_bridge => Self::Plugin,
             AgentProvider::OpenCode => Self::None,
-            AgentProvider::Grok => Self::Typed,
-            AgentProvider::ClaudeCode
-            | AgentProvider::Codex
-            | AgentProvider::Cursor
-            | AgentProvider::Kiro
-            | AgentProvider::Pi => {
+            AgentProvider::ClaudeCode | AgentProvider::Codex | AgentProvider::Pi => {
                 if hook_bridge {
                     Self::SubmitHook
                 } else {
@@ -334,13 +329,7 @@ impl Queue {
             } else if attachments.is_some()
                 || (provider == AgentProvider::Pi && head.state == PromptState::Failed)
             {
-                match provider {
-                    // These may report a turn without its prompt.
-                    AgentProvider::Cursor | AgentProvider::Kiro => {
-                        submitted.is_none_or(|prompt| matches_submitted(&head.text, prompt))
-                    }
-                    _ => submitted.is_some_and(|prompt| matches_submitted(&head.text, prompt)),
-                }
+                submitted.is_some_and(|prompt| matches_submitted(&head.text, prompt))
             } else {
                 true
             };
@@ -1071,13 +1060,12 @@ mod tests {
     #[test]
     fn only_agents_without_a_submit_hook_get_file_paths_typed() {
         use AgentProvider::*;
-        for provider in [ClaudeCode, Codex, Cursor, Kiro, Pi] {
+        for provider in [ClaudeCode, Codex, Pi] {
             assert!(FileRoute::of(provider, true) == FileRoute::SubmitHook);
             assert!(FileRoute::of(provider, false) == FileRoute::Typed);
         }
         assert!(FileRoute::of(OpenCode, true) == FileRoute::Plugin);
         assert!(FileRoute::of(OpenCode, false) == FileRoute::None);
-        assert!(FileRoute::of(Grok, true) == FileRoute::Typed);
     }
 
     fn attach(queue: &mut Queue, text: &str, files: &[&str]) -> Result<PromptQueue, RpcError> {
@@ -1099,7 +1087,7 @@ mod tests {
         let mut queue = Queue::new(
             watch::channel(()).0,
             Some(&checkout),
-            FileRoute::of(AgentProvider::Grok, true),
+            FileRoute::of(AgentProvider::Codex, false),
         );
         assert!(attach(&mut queue, "No such file", &["missing.txt"]).is_err());
         let queued = attach(&mut queue, "  ", &["photo.png"]).unwrap();
@@ -1111,7 +1099,7 @@ mod tests {
         queue.delivery = Some(Delivery::Submitted {
             deadline: Instant::now() + Duration::from_secs(1),
         });
-        assert!(queue.started_turn(AgentProvider::Grok, None).is_none());
+        assert!(queue.started_turn(AgentProvider::Codex, None).is_none());
         assert!(queue.items.is_empty() && queue.files.is_empty());
     }
 

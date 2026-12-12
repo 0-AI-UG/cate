@@ -615,7 +615,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         )
         try secrets.write(JSONEncoder().encode(context), account: FixtureContext.account)
         let worktreeResult = worktreeMode ? " filtered panels by an admitted Git worktree and retired stale worktree selections," : ""
-        return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Kiro conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, reconnected on scene activation without reviving a retired scene, registered a fixture push target with the runtime, read an Editor file read only, and opened agent edit Review"
+        return "UIKit restored Direct, set and canceled a runtime keep-awake request,\(worktreeResult) created, followed and removed the confirmed shared terminal relation, preserved the displayed Terminal and its draft when following again, verified terminal input including Tab, Escape, and navigation keys, panned wide PTY rows, canceled Find, continued an exited command in a shell, paged a Claude conversation, queued, edited and withdrew exact prompts, requested the exact interrupt and sent the next queued prompt, resumed the authenticated Codex terminal, reconnected after a scoped network change, reconnected on scene activation without reviving a retired scene, registered a fixture push target with the runtime, read an Editor file read only, and opened agent edit Review"
     }
 
     /// A synthetic APNs target in an isolated Keychain service. The runtime
@@ -1341,7 +1341,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         let panelID = "direct-panel-fixture-mobile-conversation"
         let ready = try cacheFile("direct-app-conversation-ready")
         try Data().write(to: cacheFile("direct-app-conversation-start"), options: .atomic)
-        try await wait(until: deadline, "display the confirmed Kiro Terminal panel before launching its PTY") {
+        try await wait(until: deadline, "display the confirmed Claude Terminal panel before launching its PTY") {
             self.find(panelID, in: view) is UITableViewCell
         }
         guard let panel = find(panelID, in: view) as? UITableViewCell,
@@ -1359,8 +1359,8 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
               let promptStatus = find("direct-conversation-prompt-status", in: view) as? UILabel,
               let queuePrompt = find("direct-conversation-prompt-submit", in: view) as? UIButton,
               let queue = find("direct-conversation-queue", in: view) as? UIStackView
-        else { throw FixtureFailure.requirement("find the Kiro terminal and conversation controls") }
-        try require(controls.isHidden && panel.accessibilityActivate(), "open the exact Kiro Terminal first")
+        else { throw FixtureFailure.requirement("find the Claude terminal and conversation controls") }
+        try require(controls.isHidden && panel.accessibilityActivate(), "open the exact Claude Terminal first")
         func waitingForLaunch() -> Bool {
             !terminal.isHidden && terminal.text.isEmpty
                 && terminalStatus.text == "Waiting for terminal output…"
@@ -1373,17 +1373,17 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         try require(waitingForLaunch(),
                     "keep the same terminal view loading after idle discovery [status=\(terminalStatus.text ?? "missing")]")
         try Data().write(to: cacheFile("direct-app-conversation-launch"), options: .atomic)
-        try await wait(until: deadline, "confirm the launched Kiro hook and its real transcript") {
+        try await wait(until: deadline, "confirm the launched Claude hook and its real transcript") {
             FileManager.default.fileExists(atPath: ready.path)
         }
-        func waitForKiroTerminal(_ requirement: String) async throws {
+        func waitForClaudeTerminal(_ requirement: String) async throws {
             do {
                 try await wait(until: deadline, requirement) {
-                    !terminal.isHidden && terminal.text.contains("MOBILE-KIRO-READY")
+                    !terminal.isHidden && terminal.text.contains("MOBILE-CLAUDE-READY")
                 }
             } catch {
                 let text = terminal.text ?? ""
-                let markers = ["running 1 test", "MOBILE-KIRO-READY", "panicked", "Permission denied"]
+                let markers = ["running 1 test", "MOBILE-CLAUDE-READY", "panicked", "Permission denied"]
                     .filter { text.contains($0) }
                 let status = (find("direct-terminal-status", in: view) as? UILabel)?.text ?? "missing"
                 throw FixtureFailure.requirement(
@@ -1391,7 +1391,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
                 )
             }
         }
-        try await waitForKiroTerminal("observe the authenticated Kiro hook in the terminal")
+        try await waitForClaudeTerminal("observe the authenticated Claude hook in the terminal")
         try await wait(until: deadline, "enable live input and Conversation on the original selection") {
             textEntry.isEnabled && openConversation.isEnabled
         }
@@ -1402,12 +1402,12 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             do {
                 try await wait(until: deadline, requirement) {
                     let loaded = messages.numberOfRows(inSection: 0)
-                    return !controls.isHidden && title.text == "Mobile Kiro conversation"
+                    return !controls.isHidden && title.text == "Mobile Claude conversation"
                         && (isChatScrollingProbe ? loaded > 0 : loaded == 32)
                 }
             } catch {
                 let safeTitle = title.text.map { value in
-                    ["Mobile Kiro conversation", "Kiro", "Conversation"].contains(value)
+                    ["Mobile Claude conversation", "Claude Code", "Conversation"].contains(value)
                         ? value : "<unexpected title, \(value.utf8.count) bytes>"
                 } ?? "missing"
                 throw FixtureFailure.requirement(
@@ -1487,7 +1487,7 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
             controls.isHidden && title.text == nil && messages.numberOfRows(inSection: 0) == 0
                 && latest.isHidden && prompt.text.isEmpty
         }
-        try await waitForKiroTerminal("restore freshly discovered Kiro terminal output")
+        try await waitForClaudeTerminal("restore freshly discovered Claude terminal output")
         try await press("direct-conversation-open", in: view, until: deadline)
         try await waitForRecentConversation("open a fresh Conversation without its retired page")
         try await wait(until: deadline, "reopen at the latest message", condition: showsLatestMessage)
@@ -1597,23 +1597,23 @@ private final class DirectAppScene: UIResponder, UIWindowSceneDelegate {
         guard let interrupt = find("direct-conversation-interrupt", in: view) as? UIButton,
               let interruptStatus = find("direct-conversation-interrupt-status", in: view) as? UILabel
         else { throw FixtureFailure.requirement("find the native Interrupt controls") }
-        try await wait(until: deadline, "enable Interrupt for the active Kiro terminal") {
+        try await wait(until: deadline, "enable Interrupt for the active Claude terminal") {
             !interrupt.isHidden && interrupt.isEnabled
         }
         interrupt.sendActions(for: .touchUpInside)
         try require(!interrupt.isEnabled && interruptStatus.text == "Requesting interrupt…" && prompt.text == unsent,
                     "show one pending interrupt while preserving the composer draft")
         interrupt.sendActions(for: .touchUpInside)
-        try await wait(until: deadline, "show the acknowledged Kiro interrupt while preserving the composer draft") {
+        try await wait(until: deadline, "show the acknowledged Claude interrupt while preserving the composer draft") {
             interruptStatus.text == "Interrupt requested." && prompt.text == unsent
         }
-        // Ctrl-C ends the Kiro turn, so the runtime types the queued sibling next.
+        // The interrupt ends the Claude turn, so the runtime types the queued sibling next.
         let interruptChecked = try cacheFile("direct-app-conversation-interrupt-checked")
         try Data().write(to: cacheFile("direct-app-conversation-interrupt-check"), options: .atomic)
-        try await wait(until: deadline, "verify one Ctrl-C and then the queued sibling reached the authenticated Kiro PTY") {
+        try await wait(until: deadline, "verify one Escape and then the queued sibling reached the authenticated Claude PTY") {
             FileManager.default.fileExists(atPath: interruptChecked.path)
         }
-        try await wait(until: deadline, "retire the sibling row once the next Kiro turn takes it") {
+        try await wait(until: deadline, "retire the sibling row once the next Claude turn takes it") {
             queue.arrangedSubviews.isEmpty && prompt.text == unsent
         }
         try Data().write(to: cacheFile("direct-app-conversation-remove"), options: .atomic)

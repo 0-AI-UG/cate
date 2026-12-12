@@ -281,7 +281,7 @@ async fn relaunched_desktop_review_preserves_the_original_agent_session_filter()
     let original = screen.page.as_ref().unwrap();
     let selected = original.records[0].clone();
     let other = original.records[1].clone();
-    assert_eq!(selected.provider, cate_model::AgentProvider::Codex);
+    assert_eq!(selected.provider, cate_model::AgentProvider::Codex.into());
     assert_eq!(other.provider, selected.provider);
     assert_ne!(selected.source, other.source);
     assert!(

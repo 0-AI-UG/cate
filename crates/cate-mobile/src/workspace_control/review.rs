@@ -33,7 +33,7 @@ pub struct MobileReviewFile {
 pub struct MobileReviewRecord {
     pub id: u64,
     pub panel: PanelId,
-    pub agent: &'static str,
+    pub agent: String,
     pub commit: Option<String>,
     pub files: Vec<MobileReviewFile>,
 }
@@ -175,7 +175,7 @@ impl MobileReview {
             .map(|record| MobileReviewRecord {
                 id: record.id,
                 panel: record.source.panel.clone(),
-                agent: record.provider.definition().display_name,
+                agent: record.provider.display_name().to_owned(),
                 commit: record.matching_commit.clone(),
                 files: record
                     .files
@@ -482,7 +482,7 @@ mod tests {
                 panel: PanelId::new("agent").unwrap(),
                 generation: 1,
             },
-            provider: AgentProvider::Codex,
+            provider: AgentProvider::Codex.into(),
             conversation: "conversation".into(),
             turn: None,
             pull_request: None,

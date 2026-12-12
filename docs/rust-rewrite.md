@@ -1692,8 +1692,8 @@ is unchanged and unused. The patch also:
   so Rust's private exec-error pipe survives until exec succeeds and a missing or
   non-executable program fails to spawn. No program-existence precheck replaces
   the actual exec result;
-- provides the macOS process identity edge for detached Claude Code, Codex and
-  Grok hooks. It ties the peer's kernel audit token to a current process
+- provides the macOS process identity edge for detached Claude Code and Codex
+  hooks. It ties the peer's kernel audit token to a current process
   incarnation. The runtime checks live ancestry to the owned PTY child and
   revalidates the chain immediately before admission. The installed Codex gate
   (reviewed hook, confined account-free CLI, isolated Responses service) and the
@@ -2625,15 +2625,13 @@ only complete records appended to the pinned transcript. A top-level record of
 the same session with no prompt source and that marker ends the turn as
 interrupted and advances the queue. A replaced or truncated file is never a
 witness. Escape before any answer restores the draft and writes no marker; the
-turn and queue stay held until the next authenticated event. Kiro reports
-neither hook nor marker for Ctrl-C, so the runtime ends a hook-proven Kiro turn
-on the Ctrl-C written to its PTY. Enter written to an agent PTY resumes a turn
-waiting for approval.
+turn and queue stay held until the next authenticated event. Enter written to an
+agent PTY resumes a turn waiting for approval.
 
 ### Agent hooks, activity and resume
 
-- The agent model has the seven-provider registry, direct launch and resume
-  arguments, process-name hints and hook normalization. Hook data is event
+- The agent model has the provider registry (Claude Code, Codex, OpenCode and
+  Pi), direct launch and resume arguments, process-name hints and hook normalization. Hook data is event
   evidence only; ingress must establish provider, process and terminal scope
   independently before changing session or turn state. The pure activity model
   orders events for one verified process, separates confirmed approval waits from
@@ -2646,9 +2644,8 @@ waiting for approval.
   bounded JSON object from stdin and prints nothing on success. A running turn
   contributes to retention and power.
 - The hook settings port takes an injected bridge path and explicit provider. It
-  edits Cate entries in shared Claude Code, Codex and Cursor workspace files,
-  writes dedicated JSON hook files for Grok and Kiro, and installs OpenCode and Pi
-  workspace extensions relaying events through the CLI bridge. Publication is
+  edits Cate entries in shared Claude Code and Codex workspace files and installs
+  OpenCode and Pi workspace extensions relaying events through the CLI bridge. Publication is
   confined to the trusted workspace, user commands and unrelated settings are kept,
   and only owned dedicated files are removed. Durable preferences (epoch and
   revision): Auto (default, installs when a bridge exists), On (requires a bridge),
@@ -2663,11 +2660,9 @@ waiting for approval.
   executable, optional `environment` strings and `hook_bridge`, for example
   `{"codex":{"executable":"/opt/cate-tools/codex","hook_bridge":"/opt/cate/cate"}}`.
   Retries use the terminal's ordered launch receipt.
-- Conversation snapshots may carry a provider title. Kiro reads a bounded one-line
-  title from exact session metadata bound to the authenticated session and
-  canonical workspace (or a unique verified bucket) even before a transcript
-  exists. Title-only updates keep generation, messages and cursor.
-- An owner-only terminal caption operation lets a verified Kiro observation update
+- Conversation snapshots may carry a provider title. Title-only updates keep
+  generation, messages and cursor.
+- An owner-only terminal caption operation lets a verified title observation update
   the terminal panel without a Conversation client, fenced on trust revision,
   terminal incarnation and generation. Explicit caption edits record
   `titleUserOverridden` durably; older custom captions without an author keep
@@ -4327,10 +4322,8 @@ Pull Requests list:
 - `agent.liveUsage`: a trusted client names the exact live agent terminal and
   reads token totals by model. The connection retains scan progress, so partial
   reads continue. Claude Code counts repeated content blocks once per assistant
-  message and request identity and includes thinking tokens in output. Grok
-  live usage binds checkout, provider session and transcript to the terminal via
-  authenticated Stop, deduplicates completed prompt and model pairs and rejects
-  transcript replacement. History and live usage share token normalization.
+  message and request identity and includes thinking tokens in output.
+  History and live usage share token normalization.
 - `agent.historicalUsage`: a trusted connection starts or continues a bounded
   scan for a selected provider. Requests carry explicit timestamp boundaries
   (exclusive civil end day and range length). Desktop derives seven- and
@@ -4343,19 +4336,12 @@ Pull Requests list:
 | --- | --- |
 | Codex | Configured store; optional USD microdollar cost estimates from the workspace price file snapshot taken at scan start, distinguishing zero rates, missing prices and partial totals |
 | Claude Code | Configured store; deduplicates stable responses across sessions after applying the date range |
-| Grok | Configured store; only session directories from the workspace's exact checkout buckets; per-model tokens and provider-reported costs from completed turns |
 | Pi | Explicit `PI_CODING_AGENT_DIR`; checkout bucket and session header must agree; continuations recheck file identity and header and keep the original day and pricing scope; skips inherited fork entries, deduplicates responses |
-| Kiro | Explicit `KIRO_HOME`; only sessions in the checkout's canonical bucket naming that checkout; reports `creditMicros` and session count with no token buckets |
 
 - `agent.usagePriceSettings` / `agent.setUsagePrice` (trusted): apply one
   override against the observed revision of all rates in the private price file,
   preserving other rates. A stale revision requires reload. The price file format
   is in [Development](development.md).
-- Grok resume uses the terminal resume operation. Authenticated Stop binds
-  checkout and provider session to the confined updates file and a digest of its
-  bounded companion chat history; a later Stop refreshes the proof. The private
-  terminal stamp binds evidence to terminal incarnation, trust grant and
-  workspace, rechecked before relaunching with the same session ID.
 - `skill.catalogInstallations` returns verified managed targets for one skill,
   with bundled and external ownership.
 

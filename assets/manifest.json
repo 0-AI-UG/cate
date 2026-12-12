@@ -18,30 +18,6 @@
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
     },
     {
-      "path": "assets/agents/cursor.svg",
-      "sha256": "75086510bf6b88f84d9555b47e5a3fdac17e58a4d1b919e3b3cd155ab2e696d5",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/4ccb5120f4e92b869bfad79887470033a30c3a4b/src/shells/desktop/ui/services/agents/logos/cursor.svg",
-      "license": "MIT",
-      "license_file": "assets/licenses/cate-cli-MIT.txt",
-      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
-    },
-    {
-      "path": "assets/agents/grok.svg",
-      "sha256": "986c5af775f7b550d41cf44e20d981407b30e7f24fa231e8434c5ec3db9c5307",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/4ccb5120f4e92b869bfad79887470033a30c3a4b/src/shells/desktop/ui/services/agents/logos/grok.svg",
-      "license": "MIT",
-      "license_file": "assets/licenses/cate-cli-MIT.txt",
-      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
-    },
-    {
-      "path": "assets/agents/kiro.svg",
-      "sha256": "681b573136f4c41144430114d521f5d951bca680caeec96d528322a4a80f9412",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/4ccb5120f4e92b869bfad79887470033a30c3a4b/src/shells/desktop/ui/services/agents/logos/kiro.svg",
-      "license": "MIT",
-      "license_file": "assets/licenses/cate-cli-MIT.txt",
-      "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
-    },
-    {
       "path": "assets/agents/opencode.svg",
       "sha256": "cec42184c38ea61a059eb99141f357e70260465016ba4346a2e8ff8100ca51db",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/4ccb5120f4e92b869bfad79887470033a30c3a4b/src/shells/desktop/ui/services/agents/logos/opencode.svg",

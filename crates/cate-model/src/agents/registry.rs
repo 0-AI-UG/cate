@@ -23,12 +23,48 @@ pub enum AgentHookMode {
 pub enum AgentProvider {
     ClaudeCode,
     Codex,
-    Cursor,
-    Grok,
-    Kiro,
     #[serde(rename = "opencode")]
     OpenCode,
     Pi,
+}
+
+/// The agent a stored record names. One that Cate no longer supports keeps
+/// the name it was stored with, so the record stays readable.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RecordedAgent {
+    Supported(AgentProvider),
+    Former(String),
+}
+
+impl RecordedAgent {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Supported(provider) => provider.as_str(),
+            Self::Former(name) => name,
+        }
+    }
+
+    /// A former agent shows its stored name (legacy `agentDisplayName`).
+    pub fn display_name(&self) -> &str {
+        match self {
+            Self::Supported(provider) => provider.definition().display_name,
+            Self::Former(name) => name,
+        }
+    }
+
+    pub fn supported(&self) -> Option<AgentProvider> {
+        match self {
+            Self::Supported(provider) => Some(*provider),
+            Self::Former(_) => None,
+        }
+    }
+}
+
+impl From<AgentProvider> for RecordedAgent {
+    fn from(provider: AgentProvider) -> Self {
+        Self::Supported(provider)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +77,6 @@ pub struct AgentProviderDefinition {
     pub interrupt_keys: &'static [u8],
     pub project_skills: &'static str,
     pub skill_name_matches_directory: bool,
-    start: &'static [&'static str],
     prompt_flag: Option<&'static str>,
     resume: &'static [&'static str],
 }
@@ -62,47 +97,29 @@ impl AgentProvider {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
-            Self::Cursor => "cursor",
-            Self::Grok => "grok",
-            Self::Kiro => "kiro",
             Self::OpenCode => "opencode",
             Self::Pi => "pi",
         }
     }
 
-    pub const ALL: [Self; 7] = [
-        Self::ClaudeCode,
-        Self::Codex,
-        Self::Cursor,
-        Self::Grok,
-        Self::OpenCode,
-        Self::Pi,
-        Self::Kiro,
-    ];
+    pub const ALL: [Self; 4] = [Self::ClaudeCode, Self::Codex, Self::OpenCode, Self::Pi];
 
     pub const fn definition(self) -> AgentProviderDefinition {
         let (display_name, executable, resumable_at_session_start, resume): (_, _, _, &[_]) =
             match self {
                 Self::ClaudeCode => ("Claude Code", "claude", false, &["--resume"]),
                 Self::Codex => ("Codex", "codex", true, &["resume"]),
-                Self::Cursor => ("Cursor", "cursor-agent", true, &["--resume"]),
-                Self::Grok => ("Grok", "grok", true, &["--resume"]),
                 Self::OpenCode => ("OpenCode", "opencode", true, &["--session"]),
                 Self::Pi => ("Pi", "pi", false, &["--session"]),
-                Self::Kiro => ("Kiro", "kiro-cli", false, &["chat", "--v3", "--resume-id"]),
             };
-        let start: &[_] = match self {
-            Self::Kiro => &["chat", "--v3"],
-            _ => &[],
-        };
         let prompt_flag = match self {
             Self::OpenCode => Some("--prompt"),
             _ => None,
         };
         let interrupt_keys: &[_] = match self {
-            Self::Codex | Self::Grok | Self::Kiro => b"\x03",
+            Self::Codex => b"\x03",
             Self::OpenCode => b"\x1b\x1b",
-            Self::ClaudeCode | Self::Cursor | Self::Pi => b"\x1b",
+            Self::ClaudeCode | Self::Pi => b"\x1b",
         };
         AgentProviderDefinition {
             display_name,
@@ -112,14 +129,10 @@ impl AgentProvider {
             project_skills: match self {
                 Self::ClaudeCode => ".claude/skills",
                 Self::Codex => ".codex/skills",
-                Self::Cursor => ".cursor/skills",
-                Self::Grok => ".grok/skills",
                 Self::OpenCode => ".opencode/skills",
                 Self::Pi => ".pi/skills",
-                Self::Kiro => ".kiro/skills",
             },
-            skill_name_matches_directory: matches!(self, Self::ClaudeCode | Self::Kiro),
-            start,
+            skill_name_matches_directory: matches!(self, Self::ClaudeCode),
             prompt_flag,
             resume,
         }
@@ -128,28 +141,14 @@ impl AgentProvider {
     /// Process-name hint for an already observed native process.
     pub fn matches_process_name(self, name: &str) -> bool {
         name.eq_ignore_ascii_case(self.definition().executable)
-            || match self {
-                Self::ClaudeCode => name.eq_ignore_ascii_case("claude-code"),
-                Self::Cursor => name.eq_ignore_ascii_case("cursor"),
-                Self::Grok => {
-                    let name = name.as_bytes();
-                    name.get(..5)
-                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"grok-"))
-                        && name.get(5).is_some_and(u8::is_ascii_digit)
-                }
-                _ => false,
-            }
+            || (self == Self::ClaudeCode && name.eq_ignore_ascii_case("claude-code"))
     }
 }
 
 impl AgentProviderDefinition {
     /// Arguments after the registry executable, intended for direct process launch.
     pub fn launch_args(&self, prompt: Option<&str>) -> Result<Vec<String>, InvalidAgentPrompt> {
-        let mut args = self
-            .start
-            .iter()
-            .map(|arg| (*arg).to_owned())
-            .collect::<Vec<_>>();
+        let mut args = Vec::new();
         if let Some(prompt) = prompt {
             let prompt = prompt.trim();
             if prompt.is_empty() || prompt.contains('\0') {
@@ -181,6 +180,20 @@ impl AgentProviderDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_of_a_former_agent_keeps_its_name() {
+        for (stored, shown, supported) in [
+            ("\"codex\"", "Codex", Some(AgentProvider::Codex)),
+            ("\"grok\"", "grok", None),
+        ] {
+            let agent: RecordedAgent = serde_json::from_str(stored).unwrap();
+            assert_eq!(agent.display_name(), shown);
+            assert_eq!(agent.supported(), supported);
+            assert_eq!(serde_json::to_string(&agent).unwrap(), stored);
+        }
+        assert!(serde_json::from_str::<AgentProvider>("\"grok\"").is_err());
+    }
 
     #[test]
     fn native_provider_matching_does_not_infer_agents_from_compound_shell_text() {

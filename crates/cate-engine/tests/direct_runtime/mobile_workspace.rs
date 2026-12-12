@@ -271,55 +271,73 @@ while [ ! -f "$CATE_MOBILE_TERMINAL_EXIT" ]; do /bin/sleep 0.05; done"#
     ));
 }
 
-fn swift_fixture_kiro_directory(home: &Path, workspace: &Path) -> std::path::PathBuf {
-    let bucket = cate_foundation::sha256_hex(workspace.as_os_str().as_encoded_bytes());
-    home.join("sessions")
-        .join(&bucket[..16])
-        .join("mobile-kiro")
+const SWIFT_FIXTURE_CLAUDE_SESSION: &str = "01234567-89ab-4cde-8123-456789abcdef";
+
+fn swift_fixture_claude_transcript(home: &Path) -> std::path::PathBuf {
+    home.join("projects/mobile")
+        .join(format!("{SWIFT_FIXTURE_CLAUDE_SESSION}.jsonl"))
 }
 
-fn swift_fixture_kiro_profile(root: &Path, workspace: &Path) -> cate_engine::AgentLaunchProfile {
+/// One record of the fixture conversation, after the record `parent`.
+fn swift_fixture_claude_record(
+    uuid: &str,
+    parent: Option<&str>,
+    kind: &str,
+    message: serde_json::Value,
+) -> String {
+    let record = serde_json::json!({
+        "type": kind, "sessionId": SWIFT_FIXTURE_CLAUDE_SESSION, "uuid": uuid,
+        "parentUuid": parent, "message": message,
+    });
+    format!("{record}\n")
+}
+
+fn swift_fixture_claude_profile(root: &Path) -> cate_engine::AgentLaunchProfile {
     use std::{io::Write, os::unix::fs::PermissionsExt};
 
-    let executable = root.join("kiro-cli");
+    let executable = root.join("claude");
     fs::write(
         &executable,
-        b"#!/bin/sh\n/bin/stty -echo -icanon -isig -icrnl -inlcr -igncr min 1 time 0 || exit 1\nexec \"$CATE_TEST_MOBILE_CONVERSATION_EXECUTABLE\" --ignored --exact mobile_workspace::swift_kiro_conversation_fixture --nocapture\n",
+        b"#!/bin/sh\n/bin/stty -echo -icanon -isig -icrnl -inlcr -igncr min 1 time 0 || exit 1\nexec \"$CATE_TEST_MOBILE_CONVERSATION_EXECUTABLE\" --ignored --exact mobile_workspace::swift_claude_conversation_fixture --nocapture\n",
     )
     .unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    let home = root.join("kiro-data");
-    let directory = swift_fixture_kiro_directory(&home, workspace);
-    fs::create_dir_all(&directory).unwrap();
-    fs::write(
-        directory.join("session.json"),
-        serde_json::json!({
-            "schemaVersion": "1.0.0",
-            "dataModelVersion": 1,
-            "id": "mobile-kiro",
-            "workspacePaths": [workspace],
-            "title": "Mobile Kiro conversation",
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let mut transcript = fs::File::create(directory.join("messages.jsonl")).unwrap();
+    let home = root.join("claude-data");
+    let path = swift_fixture_claude_transcript(&home);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut transcript = fs::File::create(path).unwrap();
+    let mut parent = None;
     for index in 1..=18 {
-        for entry in [
-            serde_json::json!({"type": "user", "content": format!("Fixture prompt {index:02}")}),
-            serde_json::json!({
-                "type": "assistant", "operationType": "Say", "executionId": format!("reply-{index:02}"),
-                "content": format!("Fixture reply {index:02}"),
-            }),
+        let (prompt, reply) = (format!("prompt-{index:02}"), format!("reply-{index:02}"));
+        for (uuid, kind, message) in [
+            (
+                &prompt,
+                "user",
+                serde_json::json!({"content": format!("Fixture prompt {index:02}")}),
+            ),
+            (
+                &reply,
+                "assistant",
+                serde_json::json!({"id": reply, "content": [
+                    {"type": "text", "text": format!("Fixture reply {index:02}")}
+                ]}),
+            ),
         ] {
-            writeln!(transcript, "{}", serde_json::json!({"payload": entry})).unwrap();
+            let record = swift_fixture_claude_record(uuid, parent.as_deref(), kind, message);
+            transcript.write_all(record.as_bytes()).unwrap();
+            parent = Some(uuid.clone());
         }
     }
+    let title = serde_json::json!({
+        "type": "ai-title", "aiTitle": "Mobile Claude conversation",
+        "sessionId": SWIFT_FIXTURE_CLAUDE_SESSION,
+    });
+    writeln!(transcript, "{title}").unwrap();
     cate_engine::AgentLaunchProfile {
         executable,
         environment: [
             (
-                "KIRO_HOME".into(),
+                "CLAUDE_CONFIG_DIR".into(),
                 fs::canonicalize(home).unwrap().to_str().unwrap().into(),
             ),
             (
@@ -440,18 +458,23 @@ async fn swift_fixture_call_retry_capacity<M: RpcMethod>(
 }
 
 #[tokio::test]
-#[ignore = "spawned in the private Kiro terminal used by the installed Swift fixture"]
-async fn swift_kiro_conversation_fixture() {
+#[ignore = "spawned in the private Claude terminal used by the installed Swift fixture"]
+async fn swift_claude_conversation_fixture() {
     use cate_protocol::external_api as api;
     use std::io::{Read, Write};
 
-    fs::write("mobile-kiro-hook-stage", "connecting private PTY caller").unwrap();
+    fs::write("mobile-claude-hook-stage", "connecting private PTY caller").unwrap();
     let mut peer = swift_fixture_terminal_caller().await;
+    let path =
+        swift_fixture_claude_transcript(Path::new(&std::env::var_os("CLAUDE_CONFIG_DIR").unwrap()));
+    let cwd = std::env::current_dir().unwrap();
     for event in ["SessionStart", "UserPromptSubmit"] {
-        fs::write("mobile-kiro-hook-stage", event).unwrap();
+        fs::write("mobile-claude-hook-stage", event).unwrap();
         let payload = serde_json::json!({
             "hook_event_name": event,
-            "session_id": "mobile-kiro",
+            "session_id": SWIFT_FIXTURE_CLAUDE_SESSION,
+            "transcript_path": path,
+            "cwd": cwd,
             "prompt": "Fixture turn already running",
         });
         let result = swift_fixture_call_retry_capacity::<api::ReportAgentHook>(
@@ -462,20 +485,21 @@ async fn swift_kiro_conversation_fixture() {
         )
         .await;
         if let Err(failure) = result {
-            fs::write("mobile-kiro-hook-error", format!("{event}: {failure}")).unwrap();
-            panic!("fixture Kiro hook {event} failed: {failure}");
+            fs::write("mobile-claude-hook-error", format!("{event}: {failure}")).unwrap();
+            panic!("fixture Claude hook {event} failed: {failure}");
         }
     }
-    fs::write("mobile-kiro-hook-stage", "writing PTY readiness").unwrap();
+    fs::write("mobile-claude-hook-stage", "writing PTY readiness").unwrap();
     let mut output = io::stdout().lock();
-    output.write_all(b"\r\nMOBILE-KIRO-READY\r\n").unwrap();
+    output.write_all(b"\r\nMOBILE-CLAUDE-READY\r\n").unwrap();
     output.flush().unwrap();
     drop(output);
-    fs::write("mobile-kiro-hook-ready", []).unwrap();
-    // Kiro reports no hook on Ctrl-C, so the runtime ends the turn on the
-    // Ctrl-C it writes and then types the next queued prompt (legacy parity).
-    // Record every byte up to that prompt's Enter.
-    let typed = tokio::task::spawn_blocking(|| {
+    fs::write("mobile-claude-hook-ready", []).unwrap();
+    // Claude Code answers an interrupt with a transcript marker, not a hook.
+    // The runtime then types the next queued prompt. Record every byte up to
+    // that prompt's Enter.
+    let transcript = path.clone();
+    let typed = tokio::task::spawn_blocking(move || {
         let mut input = io::stdin().lock();
         let mut observed = Vec::new();
         while observed.len() < 4096 {
@@ -484,8 +508,27 @@ async fn swift_kiro_conversation_fixture() {
                 break;
             }
             observed.push(byte[0]);
-            fs::write("mobile-kiro-input-pending", &observed).unwrap();
-            fs::rename("mobile-kiro-input-pending", "mobile-kiro-interrupt-input").unwrap();
+            fs::write("mobile-claude-input-pending", &observed).unwrap();
+            fs::rename(
+                "mobile-claude-input-pending",
+                "mobile-claude-interrupt-input",
+            )
+            .unwrap();
+            if observed == [0x1b] {
+                let marker = swift_fixture_claude_record(
+                    "interrupt",
+                    Some("reply-18"),
+                    "user",
+                    serde_json::json!({"content": [
+                        {"type": "text", "text": "[Request interrupted by user]"}
+                    ]}),
+                );
+                let mut file = fs::OpenOptions::new()
+                    .append(true)
+                    .open(&transcript)
+                    .unwrap();
+                file.write_all(marker.as_bytes()).unwrap();
+            }
             if observed.len() > 1 && byte[0] == b'\r' {
                 break;
             }
@@ -494,11 +537,13 @@ async fn swift_kiro_conversation_fixture() {
     })
     .await
     .unwrap();
-    if let [3, prompt @ .., b'\r'] = typed.as_slice() {
-        // The typed prompt starts the next Kiro turn, which takes it.
+    if let [0x1b, prompt @ .., b'\r'] = typed.as_slice() {
+        // The typed prompt starts the next Claude turn, which takes it.
         let payload = serde_json::json!({
             "hook_event_name": "UserPromptSubmit",
-            "session_id": "mobile-kiro",
+            "session_id": SWIFT_FIXTURE_CLAUDE_SESSION,
+            "transcript_path": path,
+            "cwd": cwd,
             "prompt": String::from_utf8_lossy(prompt),
         });
         swift_fixture_call_retry_capacity::<api::ReportAgentHook>(
@@ -508,7 +553,7 @@ async fn swift_kiro_conversation_fixture() {
             },
         )
         .await
-        .expect("report the Kiro turn started by the typed queued prompt");
+        .expect("report the Claude turn started by the typed queued prompt");
     }
     // Keep running until the panel is removed; a closed PTY may read EIO.
     let _ = tokio::task::spawn_blocking(|| io::copy(&mut io::stdin().lock(), &mut io::sink()))
@@ -611,36 +656,36 @@ async fn verify_swift_fixture_conversation(
         },
     )
     .await
-    .expect("read the fixture Kiro conversation");
+    .expect("read the fixture Claude conversation");
     let agent::ConversationUpdate::Snapshot { snapshot, .. } = update else {
-        panic!("fixture Kiro conversation did not return an initial snapshot");
+        panic!("fixture Claude conversation did not return an initial snapshot");
     };
     assert_eq!(snapshot.terminal, terminal);
-    assert_eq!(snapshot.provider, cate_model::AgentProvider::Kiro);
+    assert_eq!(snapshot.provider, cate_model::AgentProvider::ClaudeCode);
     assert_eq!(
         snapshot.state,
         cate_model::AgentStatus::Running,
-        "fixture Kiro must hold the queue without consuming its next prompt"
+        "fixture Claude must hold the queue without consuming its next prompt"
     );
     assert!(
-        snapshot.provider_title.as_deref() == Some("Mobile Kiro conversation"),
-        "fixture Kiro conversation did not return its verified title"
+        snapshot.provider_title.as_deref() == Some("Mobile Claude conversation"),
+        "fixture Claude conversation did not return its verified title"
     );
     let page = snapshot
         .page
-        .expect("fixture Kiro conversation has no page");
-    assert_eq!(page.messages.len(), 32, "fixture Kiro recent page length");
+        .expect("fixture Claude conversation has no page");
+    assert_eq!(page.messages.len(), 32, "fixture Claude recent page length");
     assert!(
         page.older.is_some(),
-        "fixture Kiro page has no older cursor"
+        "fixture Claude page has no older cursor"
     );
     let queue = swift_fixture_call_retry_capacity::<agent::TerminalPrompts>(writer, &terminal)
         .await
-        .expect("read the fixture Kiro queue before submission");
+        .expect("read the fixture Claude queue before submission");
     assert_eq!(queue.terminal, terminal);
     assert!(
         queue.prompts.is_empty(),
-        "fixture Kiro queue was not empty before mobile submission"
+        "fixture Claude queue was not empty before mobile submission"
     );
 }
 
@@ -652,11 +697,11 @@ async fn verify_swift_fixture_prompts(
 
     let queue = swift_fixture_call_retry_capacity::<agent::TerminalPrompts>(writer, terminal)
         .await
-        .expect("read the fixture Kiro queue after submission");
+        .expect("read the fixture Claude queue after submission");
     assert_eq!(&queue.terminal, terminal);
     let [prompt, sibling] = queue.prompts.as_slice() else {
         panic!(
-            "fixture Kiro expected two queued prompts, got {}",
+            "fixture Claude expected two queued prompts, got {}",
             queue.prompts.len()
         );
     };
@@ -667,11 +712,11 @@ async fn verify_swift_fixture_prompts(
     assert_eq!(sibling.files, 0);
     assert!(
         prompt.text == "  Mobile café λ\nQueued follow-up\twith spaces  ",
-        "fixture Kiro prompt did not retain the submitted UTF-8 bytes"
+        "fixture Claude prompt did not retain the submitted UTF-8 bytes"
     );
     assert!(
         sibling.text == "Keep this sibling prompt ✓",
-        "fixture Kiro sibling prompt did not retain its submitted UTF-8 bytes"
+        "fixture Claude sibling prompt did not retain its submitted UTF-8 bytes"
     );
     queue
 }
@@ -685,12 +730,12 @@ async fn verify_swift_fixture_withdrawal(
         &before.terminal,
     )
     .await
-    .expect("read the fixture Kiro queue after withdrawal");
+    .expect("read the fixture Claude queue after withdrawal");
     assert_eq!(queue.terminal, before.terminal);
     assert_eq!(queue.revision, before.revision.checked_add(1).unwrap());
     assert!(
         queue.prompts.as_slice() == &before.prompts[1..],
-        "fixture Kiro withdrawal must preserve exactly the original sibling prompt"
+        "fixture Claude withdrawal must preserve exactly the original sibling prompt"
     );
 }
 
@@ -702,7 +747,7 @@ async fn verify_swift_fixture_prompt_edit(
 
     let queue = swift_fixture_call_retry_capacity::<TerminalPrompts>(writer, &before.terminal)
         .await
-        .expect("read the fixture Kiro queue after editing");
+        .expect("read the fixture Claude queue after editing");
     let mut expected = before.clone();
     expected.revision += 1;
     expected.prompts[0].text = "  Revised café λ\nEdited follow-up\twith spaces  ".into();
@@ -806,8 +851,8 @@ async fn serve_mobile_swift_direct_fixture() {
         .configure_agent_launches(
             [
                 (
-                    cate_model::AgentProvider::Kiro,
-                    swift_fixture_kiro_profile(fixture.root(), config.runtime.workspace()),
+                    cate_model::AgentProvider::ClaudeCode,
+                    swift_fixture_claude_profile(fixture.root()),
                 ),
                 (
                     cate_model::AgentProvider::Codex,
@@ -856,12 +901,12 @@ async fn serve_mobile_swift_direct_fixture() {
     let terminal_next = workspace.join("mobile-fixture-release-output");
     let terminal_history = workspace.join("mobile-fixture-fill-history");
     let terminal_exit = workspace.join("mobile-fixture-exit-command");
-    let kiro_hook_ready = workspace.join("mobile-kiro-hook-ready");
-    let kiro_hook_stage = workspace.join("mobile-kiro-hook-stage");
-    let kiro_hook_error = workspace.join("mobile-kiro-hook-error");
-    let kiro_interrupt_input = workspace.join("mobile-kiro-interrupt-input");
-    let kiro_input_after_interrupt =
-        [&[3][..], "Keep this sibling prompt ✓".as_bytes(), b"\r"].concat();
+    let claude_hook_ready = workspace.join("mobile-claude-hook-ready");
+    let claude_hook_stage = workspace.join("mobile-claude-hook-stage");
+    let claude_hook_error = workspace.join("mobile-claude-hook-error");
+    let claude_interrupt_input = workspace.join("mobile-claude-interrupt-input");
+    let claude_input_after_interrupt =
+        [&[0x1b][..], "Keep this sibling prompt ✓".as_bytes(), b"\r"].concat();
     runtime
         .serve(async move {
             timeout(Duration::from_secs(180), async move {
@@ -882,11 +927,9 @@ async fn serve_mobile_swift_direct_fixture() {
                 let mut agent_withdrawn = false;
                 let mut agent_terminal = None;
                 let mut next_scroll_chunk = 1;
-                let scroll_transcript = swift_fixture_kiro_directory(
-                    &fixture.root().join("kiro-data"),
-                    config.runtime.workspace(),
-                )
-                .join("messages.jsonl");
+                let scroll_transcript =
+                    swift_fixture_claude_transcript(&fixture.root().join("claude-data"));
+                let mut scroll_parent = "reply-18".to_owned();
                 let mut original_prompt_queue = None;
                 let mut edited_prompt_queue = None;
                 let mut agent_interrupted = false;
@@ -1242,16 +1285,16 @@ async fn serve_mobile_swift_direct_fixture() {
                             let terminal = launch_swift_fixture_agent(
                                 peer,
                                 &agent_panel,
-                                cate_model::AgentProvider::Kiro,
+                                cate_model::AgentProvider::ClaudeCode,
                             )
                             .await;
                             let ready = timeout(Duration::from_secs(16), async {
-                                while !kiro_hook_ready.is_file() {
-                                    if let Ok(error) = fs::read_to_string(&kiro_hook_error)
+                                while !claude_hook_ready.is_file() {
+                                    if let Ok(error) = fs::read_to_string(&claude_hook_error)
                                         && !error.is_empty()
                                     {
                                         panic!(
-                                            "fixture Kiro hook failed before readiness: {error}"
+                                            "fixture Claude hook failed before readiness: {error}"
                                         );
                                     }
                                     tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1260,8 +1303,8 @@ async fn serve_mobile_swift_direct_fixture() {
                             .await;
                             assert!(
                                 ready.is_ok(),
-                                "fixture Kiro PTY did not acknowledge its hooks (stage: {})",
-                                fs::read_to_string(&kiro_hook_stage)
+                                "fixture Claude PTY did not acknowledge its hooks (stage: {})",
+                                fs::read_to_string(&claude_hook_stage)
                                     .unwrap_or_else(|_| "child did not start".into()),
                             );
                             verify_swift_fixture_conversation(peer, terminal.clone()).await;
@@ -1275,20 +1318,26 @@ async fn serve_mobile_swift_direct_fixture() {
                                 .join(format!("direct-app-conversation-append-{next_scroll_chunk}"))
                                 .is_file()
                         {
-                            let (execution, separator) = if next_scroll_chunk == 4 {
-                                ("reply-19", "")
+                            let reply = if next_scroll_chunk == 4 {
+                                "reply-19"
                             } else {
-                                ("reply-18", "\n")
+                                "reply-18"
                             };
-                            let entry = serde_json::json!({"payload": {
-                                "type": "assistant", "operationType": "Say", "executionId": execution,
-                                "content": format!("{separator}Stream chunk {next_scroll_chunk}."),
-                            }});
+                            let uuid = format!("chunk-{next_scroll_chunk}");
+                            let entry = swift_fixture_claude_record(
+                                &uuid,
+                                Some(&scroll_parent),
+                                "assistant",
+                                serde_json::json!({"id": reply, "content": [
+                                    {"type": "text", "text": format!("Stream chunk {next_scroll_chunk}.")}
+                                ]}),
+                            );
+                            scroll_parent = uuid;
                             let mut transcript = fs::OpenOptions::new()
                                 .append(true)
                                 .open(&scroll_transcript)
                                 .unwrap();
-                            transcript.write_all(format!("{entry}\n").as_bytes()).unwrap();
+                            transcript.write_all(entry.as_bytes()).unwrap();
                             next_scroll_chunk += 1;
                         }
                         if !agent_removed
@@ -1331,8 +1380,8 @@ async fn serve_mobile_swift_direct_fixture() {
                                 "verify the exact PTY interrupt before removing its terminal"
                             );
                             assert_eq!(
-                                fs::read(&kiro_interrupt_input).unwrap(),
-                                kiro_input_after_interrupt
+                                fs::read(&claude_interrupt_input).unwrap(),
+                                claude_input_after_interrupt
                             );
                             mutate_swift_fixture_panel(
                                 peer,
@@ -1351,34 +1400,34 @@ async fn serve_mobile_swift_direct_fixture() {
                                 .is_file()
                         {
                             assert!(agent_withdrawn, "verify the withdrawal before the interrupt");
-                            // Ctrl-C ends the Kiro turn, so the runtime then
+                            // The interrupt ends the turn, so the runtime then
                             // types the queued sibling and its Enter.
                             let input = timeout(Duration::from_secs(8), async {
                                 loop {
-                                    match fs::read(&kiro_interrupt_input) {
+                                    match fs::read(&claude_interrupt_input) {
                                         Ok(bytes)
-                                            if !kiro_input_after_interrupt
+                                            if !claude_input_after_interrupt
                                                 .starts_with(&bytes) =>
                                         {
                                             break bytes;
                                         }
-                                        Ok(bytes) if bytes == kiro_input_after_interrupt => {
+                                        Ok(bytes) if bytes == claude_input_after_interrupt => {
                                             break bytes;
                                         }
                                         Ok(_) => {}
                                         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                                         Err(error) => panic!(
-                                            "cannot read the Kiro PTY input witness: {error}"
+                                            "cannot read the Claude PTY input witness: {error}"
                                         ),
                                     }
                                     tokio::time::sleep(Duration::from_millis(25)).await;
                                 }
                             })
                             .await
-                            .expect("the Kiro PTY did not receive the interrupt and next prompt");
+                            .expect("the Claude PTY did not receive the interrupt and next prompt");
                             assert_eq!(
-                                input, kiro_input_after_interrupt,
-                                "one Ctrl-C, then only the queued sibling and Enter, may reach the PTY"
+                                input, claude_input_after_interrupt,
+                                "one Escape, then only the queued sibling and Enter, may reach the PTY"
                             );
                             let terminal = agent_terminal.as_ref().unwrap();
                             timeout(Duration::from_secs(5), async {
@@ -1387,7 +1436,7 @@ async fn serve_mobile_swift_direct_fixture() {
                                         cate_protocol::agent_rpc::TerminalPrompts,
                                     >(peer, terminal)
                                     .await
-                                    .expect("read the Kiro queue after the interrupt");
+                                    .expect("read the Claude queue after the interrupt");
                                     if queue.prompts.is_empty() {
                                         break;
                                     }
@@ -1395,9 +1444,9 @@ async fn serve_mobile_swift_direct_fixture() {
                                 }
                             })
                             .await
-                            .expect("the next Kiro turn did not take the typed sibling prompt");
+                            .expect("the next Claude turn did not take the typed sibling prompt");
                             println!(
-                                "the authenticated Kiro PTY received exactly one Ctrl-C, then the queued sibling"
+                                "the authenticated Claude PTY received exactly one Escape, then the queued sibling"
                             );
                             fs::write(output.join("direct-app-conversation-interrupt-checked"), [])
                                 .unwrap();

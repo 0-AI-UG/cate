@@ -573,8 +573,8 @@ async fn a_connected_claude_terminal_with_hooks_off_receives_plain_prompts() {
 }
 
 #[tokio::test]
-async fn connected_cursor_receives_the_exact_typed_prompt_without_workspace_context() {
-    connected_prompt_context(AgentProvider::Cursor, AgentHookMode::Off, false).await;
+async fn connected_codex_with_hooks_off_receives_the_exact_typed_prompt() {
+    connected_prompt_context(AgentProvider::Codex, AgentHookMode::Off, false).await;
 }
 
 #[tokio::test]

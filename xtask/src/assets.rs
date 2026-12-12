@@ -248,12 +248,6 @@ fn collect_test_declarations(
                             "crates/cate-engine/tests/provider_contracts/installed_opencode/edits.rs",
                             "installed_opencode_records_its_native_edit"
                         ) | (
-                            "crates/cate-engine/tests/provider_contracts/installed_grok.rs",
-                            "installed_grok_resumes_across_a_runtime_restart"
-                        ) | (
-                            "crates/cate-engine/tests/provider_contracts/installed_grok/edits.rs",
-                            "installed_grok_records_its_native_edits"
-                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_pi.rs",
                             "installed_pi_authenticates_its_native_session_hook"
                         ) | (
@@ -759,14 +753,6 @@ mod tests {
             .map(|(_, name)| format!("#[test]\n#[ignore]\nfn {name}() {{}}\n"))
             .collect::<String>();
         let additional_installed_tests = [
-            (
-                "crates/cate-engine/tests/provider_contracts/installed_grok.rs",
-                "installed_grok_resumes_across_a_runtime_restart",
-            ),
-            (
-                "crates/cate-engine/tests/provider_contracts/installed_grok/edits.rs",
-                "installed_grok_records_its_native_edits",
-            ),
             (
                 "crates/cate-engine/tests/provider_contracts/installed_codex/interactive.rs",
                 "installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session",

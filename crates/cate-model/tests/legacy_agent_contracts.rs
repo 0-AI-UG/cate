@@ -8,9 +8,6 @@ fn provider_registry_owns_unique_relative_skills_roots_and_stable_ids() {
     let expected = [
         (ClaudeCode, "claude-code"),
         (Codex, "codex"),
-        (Cursor, "cursor"),
-        (Grok, "grok"),
-        (Kiro, "kiro"),
         (OpenCode, "opencode"),
         (Pi, "pi"),
     ];
@@ -41,9 +38,9 @@ fn process_matching_is_case_insensitive_and_requires_the_provider_command() {
         ("claude-foo", None),
         ("claudette", None),
         ("Codex", Some(Codex)),
-        ("cursor-agent", Some(Cursor)),
-        ("cursor", Some(Cursor)),
-        ("kiro-cli", Some(Kiro)),
+        ("cursor-agent", None),
+        ("grok", None),
+        ("kiro-cli", None),
         ("node", None),
     ] {
         let actual: Vec<_> = AgentProvider::ALL
@@ -155,74 +152,6 @@ fn claude_and_codex_track_tool_resume_and_drop_subagent_stop_reports() {
 }
 
 #[test]
-fn cursor_normalizes_edits_and_session_fallback_without_guessing_approval() {
-    use AgentHookKind::*;
-    assert_events(
-        AgentProvider::Cursor,
-        "hook_event_name",
-        json!({"conversation_id":"session","workspace_roots":["/fixture"]}),
-        &[
-            ("sessionStart", Some(SessionStart)),
-            ("beforeSubmitPrompt", Some(TurnStart)),
-            ("afterFileEdit", Some(TurnResume)),
-            ("postToolUse", Some(TurnResume)),
-            ("stop", Some(TurnEnd)),
-            ("sessionEnd", Some(SessionEnd)),
-            ("beforeShellExecution", None),
-            ("preToolUse", None),
-        ],
-    );
-    let payload = json!({
-        "hook_event_name":"stop", "session_id":"native", "conversation_id":"fallback",
-        "status":"aborted"
-    });
-    let event = normalize_agent_hook(AgentProvider::Cursor, &payload).unwrap();
-    assert_eq!(event.session_id, Some("native"));
-    assert!(event.interrupted);
-}
-
-#[test]
-fn grok_tracks_native_lifecycle_without_requiring_a_transcript() {
-    use AgentHookKind::*;
-    let provider = AgentProvider::Grok;
-    assert_events(
-        provider,
-        "hookEventName",
-        json!({"sessionId":"session"}),
-        &[
-            ("session_start", Some(SessionStart)),
-            ("user_prompt_submit", Some(TurnStart)),
-            ("post_tool_use", Some(TurnResume)),
-            ("stop", Some(TurnEnd)),
-            ("stop_failure", Some(TurnEnd)),
-            ("stop_cancelled", Some(TurnEnd)),
-            ("session_end", Some(SessionEnd)),
-            ("SessionStart", None),
-            ("pre_tool_use", None),
-            ("permission_denied", None),
-        ],
-    );
-    for (notification, expected) in [
-        ("permission_prompt", Some(PermissionWait)),
-        ("turn_complete", None),
-    ] {
-        let payload = json!({
-            "hookEventName":"notification", "sessionId":"session","notificationType":notification
-        });
-        assert_eq!(
-            normalize_agent_hook(provider, &payload).map(|event| event.kind),
-            expected
-        );
-    }
-    for payload in [
-        json!({"hook_event_name":"SessionStart","session_id":"session"}),
-        json!({"hookEventName":"stop_cancelled","sessionId":"session","subagentType":"explorer"}),
-    ] {
-        assert!(normalize_agent_hook(provider, &payload).is_none());
-    }
-}
-
-#[test]
 fn opencode_uses_busy_idle_and_permission_events_for_the_same_session() {
     use AgentHookKind::*;
     assert_events(
@@ -242,28 +171,5 @@ fn opencode_uses_busy_idle_and_permission_events_for_the_same_session() {
         "type",
         json!({"sessionID":"session","status":{"type":"idle"}}),
         &[("session.status", Some(TurnEnd))],
-    );
-}
-
-#[test]
-fn kiro_maps_documented_hook_aliases_without_treating_pre_tool_as_approval() {
-    use AgentHookKind::*;
-    assert_events(
-        AgentProvider::Kiro,
-        "hook_event_name",
-        json!({"session_id":"session"}),
-        &[
-            ("agentSpawn", Some(SessionStart)),
-            ("sessionStart", Some(SessionStart)),
-            ("SessionStart", Some(SessionStart)),
-            ("userPromptSubmit", Some(TurnStart)),
-            ("UserPromptSubmit", Some(TurnStart)),
-            ("postToolUse", Some(TurnResume)),
-            ("PostToolUse", Some(TurnResume)),
-            ("stop", Some(TurnEnd)),
-            ("Stop", Some(TurnEnd)),
-            ("preToolUse", None),
-            ("PreToolUse", None),
-        ],
     );
 }

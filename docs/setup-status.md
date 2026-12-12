@@ -252,19 +252,18 @@ in Git history and the sibling checkout.
 
 ### Agents and providers
 
-- Claude Code, Codex, Cursor, Grok, Kiro, OpenCode and Pi have launch and
-  resume arguments, an activity model and hooks with Auto, On and Off
-  modes.
+- Claude Code, Codex, OpenCode and Pi have launch and resume arguments, an
+  activity model and hooks with Auto, On and Off modes.
 - On iOS, agent terminals open a Conversation with transcript, tool
   steps, queued and failed prompts, and a composer. Conversations page
   from each provider's own store, and session titles become captions.
 - The prompt queue delivers text when idle and confirms through hooks.
-  All seven accept up to 20 files with a queued prompt. Interrupt
+  All of them accept up to 20 files with a queued prompt. Interrupt
   and Resume Agent work on iOS, including after a runtime restart.
 - Settings > Providers shows each CLI, version, sign-in and hook mode and
   opens install or sign-in terminals.
-- Pinned installed-provider gates run Claude Code, Codex, Grok, OpenCode
-  and Pi against loopback fixtures in confined sandboxes.
+- Pinned installed-provider gates run Claude Code, Codex, OpenCode and Pi
+  against loopback fixtures in confined sandboxes.
 - Permission and needs-input alerts, sidebar threads of every open
   workspace, and a Usage view (cost, tokens, price overrides and Claude Code
   and Codex limits).
@@ -555,7 +554,6 @@ in Git history and the sibling checkout.
 
 ### Repository, Worktrees and Review
 
-- Installed Kiro acceptance for Review fragments.
 - Worktree merges and updates do not use the user's own Git setup. The other
   Git operations of architecture section 9.5 do. Files with merge conflicts
   can only be staged in a terminal. Switching branches, Stash, Pop and Commit stop
@@ -579,19 +577,16 @@ in Git history and the sibling checkout.
   suites. More provider versions and live-account
   suites; Codex 0.170.0 exits before the turn under the restricted
   profile.
-- Cursor, Grok and Kiro are still offered. Electron dropped them, so their
-  open gaps stay open until `AgentProvider` drops them too.
 - Escape before any streamed Claude answer fires no hook, so the queue
   stays held until the next turn.
 - Prompt files: no composer offers them, and a new agent's first prompt
-  cannot carry them. Delivery to Cursor, Kiro and Grok is not checked against
-  their installed CLIs.
+  cannot carry them.
 - Hovering an agent thread does not show its panel when it belongs to another
   workspace, and does not raise a detached window. Electron does both. No
   native test drives the hover or the sidebar search yet.
 - Usage leaves out a session started outside the workspace that moved into it
   later; Electron counts the part recorded inside.
-- Refreshing model prices on demand, and Grok production billing.
+- Refreshing model prices on demand.
 - Skills: automated index publication and hosted runs, unsupported filename
   collation in mirror digests and the 2 MiB mirror member limit.
 - Ordinary shell discovery, extension prompt context and tool-detail

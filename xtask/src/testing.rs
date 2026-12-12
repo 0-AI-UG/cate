@@ -151,12 +151,6 @@ pub(crate) fn terminal_performance(args: &[String]) -> Result {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) fn installed_agents(args: &[String]) -> Result {
-    if let [agent_flag, agent, rest @ ..] = args
-        && agent_flag == "--agent"
-        && agent == "grok"
-    {
-        return installed_grok(rest);
-    }
     let (tests, fixture_paths) = installed_agent_fixture(args)?;
 
     let mut build_cli = cargo();
@@ -221,56 +215,6 @@ fn engine_library_harness() -> Result<PathBuf> {
     crate::building::executables(build, None, "lib", &["cate_engine"])?
         .remove("cate_engine")
         .ok_or_else(|| "Cargo did not report the engine library test executable".into())
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn installed_grok(args: &[String]) -> Result {
-    let [release_flag, release, archive_flag, archive] = args else {
-        return Err("expected Grok --release <version> --archive <absolute path>".into());
-    };
-    let archive = Path::new(archive);
-    if release_flag != "--release"
-        || release != "1.0.83"
-        || archive_flag != "--archive"
-        || !archive.is_absolute()
-        || !archive.is_file()
-    {
-        return Err("supply the pinned Grok release 1.0.83 and its absolute archive path".into());
-    }
-    let harness = engine_library_harness()?;
-    let mut build_cli = cargo();
-    build_cli.arg("build");
-    let cli = binaries(build_cli, None, &["cate-cli"], &["cate"])?
-        .remove("cate")
-        .ok_or("Cargo did not report the Cate hook bridge executable")?;
-    let mut build_live = cargo();
-    build_live.args([
-        "test",
-        "--no-run",
-        "-p",
-        "cate-engine",
-        "--test",
-        "provider_contracts",
-    ]);
-    let live = crate::building::executables(build_live, None, "test", &["provider_contracts"])?
-        .remove("provider_contracts")
-        .ok_or("Cargo did not report the Grok provider contract executable")?;
-    let probe = || {
-        let mut command = std::process::Command::new("python3");
-        command
-            .current_dir(root())
-            .args(["-B", "fixtures/agents/probe-installed-grok.py", "--archive"])
-            .arg(archive)
-            .arg("--cate-live-test")
-            .arg(&live)
-            .arg("--cate-cli")
-            .arg(&cli);
-        command
-    };
-    crate::run(probe().arg("--history-test").arg(&harness))?;
-    crate::run(probe().args(["--interactive", "--reported-cost", "--resume"]))?;
-    crate::run(probe().args(["--interactive", "--interrupt"]))?;
-    crate::run(probe().args(["--interactive", "--edit"]))
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

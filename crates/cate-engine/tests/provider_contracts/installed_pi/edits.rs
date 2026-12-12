@@ -255,7 +255,7 @@ async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &
         (write, &written, ChangeKind::Added),
     ] {
         assert_eq!(record.source, resource.session);
-        assert_eq!(record.provider, AgentProvider::Pi);
+        assert_eq!(record.provider, AgentProvider::Pi.into());
         assert_eq!(record.conversation, session);
         let [file] = record.files.as_slice() else {
             panic!("expected one Review file per Pi call: {:?}", record.files);

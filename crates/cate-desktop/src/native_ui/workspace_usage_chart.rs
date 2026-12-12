@@ -19,11 +19,8 @@ pub(super) fn agent_color(provider: AgentProvider, cx: &App) -> Hsla {
     match provider {
         AgentProvider::Codex => theme.text_primary,
         AgentProvider::ClaudeCode => rgb(0xd97757).into(),
-        AgentProvider::Grok => theme.canvas.blend(theme.text_primary.opacity(0.72)),
         AgentProvider::OpenCode => rgb(0x5b9cf5).into(),
-        AgentProvider::Kiro => rgb(0x9046ff).into(),
         AgentProvider::Pi => rgb(0xe8a33d).into(),
-        AgentProvider::Cursor => theme.text_secondary,
     }
 }
 

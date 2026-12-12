@@ -51,18 +51,6 @@ fn shared_provider_hook_files_register_the_exact_native_events_and_commands() {
                 "Interrupt",
             ][..],
         ),
-        (
-            AgentProvider::Cursor,
-            ".cursor/hooks.json",
-            &[
-                "sessionStart",
-                "beforeSubmitPrompt",
-                "postToolUse",
-                "afterFileEdit",
-                "stop",
-                "sessionEnd",
-            ][..],
-        ),
     ] {
         assert!(configure(&root, provider, Some(Path::new(BRIDGE))).unwrap());
         let installed = fs::read(root.join(path)).unwrap();
@@ -70,9 +58,6 @@ fn shared_provider_hook_files_register_the_exact_native_events_and_commands() {
         let hooks = document["hooks"].as_object().unwrap();
         assert_eq!(hooks.len(), events.len());
         let command = command_for(provider);
-        if provider == AgentProvider::Cursor {
-            assert_eq!(document["version"], 1);
-        }
         for event in events {
             let handler = match provider {
                 AgentProvider::ClaudeCode => {
@@ -82,7 +67,6 @@ fn shared_provider_hook_files_register_the_exact_native_events_and_commands() {
                     let timeout = if *event == "Interrupt" { 3 } else { 60 };
                     json!([{"hooks":[{"type":"command","command":command,"timeout":timeout}]}])
                 }
-                AgentProvider::Cursor => json!([{"command":command}]),
                 _ => unreachable!(),
             };
             assert_eq!(hooks.get(*event), Some(&handler), "{provider:?}: {event}");
@@ -133,53 +117,11 @@ fn codex_replaces_only_its_own_stale_commands_in_shared_hook_settings() {
 }
 
 #[test]
-fn cursor_replaces_its_stale_hook_and_keeps_untracked_user_events() {
-    let (_run, root) = fixture();
-    let path = root.join(".cursor/hooks.json");
-    fs::create_dir(path.parent().unwrap()).unwrap();
-    let old = "CATE_HOOK_PROVIDER=cursor '/fixture/old-cate' agent-hook";
-    let user = json!({"command":"/fixture/user-hook"});
-    let untracked = json!([{"command":"/fixture/user-event"}]);
-    fs::write(
-        &path,
-        serde_json::to_vec(&json!({
-            "version": 1,
-            "hooks": {
-                "stop": [user, {"command":old}],
-                "beforeShellExecution": untracked,
-            }
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(configure(&root, AgentProvider::Cursor, Some(Path::new(BRIDGE))).unwrap());
-    let installed: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    let command = command_for(AgentProvider::Cursor);
-    assert_eq!(installed["version"], 1);
-    assert_eq!(
-        installed["hooks"]["stop"],
-        json!([user, {"command":command}])
-    );
-    assert_eq!(installed["hooks"]["beforeShellExecution"], untracked);
-    assert_eq!(installed["hooks"]["sessionStart"][0]["command"], command);
-}
-
-#[test]
 fn empty_hook_arrays_are_replaced_with_native_event_maps() {
     let mut failures = Vec::new();
-    for (provider, path, event, shape) in [
-        (
-            AgentProvider::Codex,
-            ".codex/hooks.json",
-            "SessionStart",
-            "/0/hooks/0/command",
-        ),
-        (
-            AgentProvider::Cursor,
-            ".cursor/hooks.json",
-            "sessionStart",
-            "/0/command",
-        ),
+    for (provider, path) in [
+        (AgentProvider::Codex, ".codex/hooks.json"),
+        (AgentProvider::ClaudeCode, ".claude/settings.local.json"),
     ] {
         let (_run, root) = fixture();
         let path = root.join(path);
@@ -190,8 +132,8 @@ fn empty_hook_arrays_are_replaced_with_native_event_maps() {
                 let installed: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
                 assert!(installed["hooks"].is_object());
                 assert_eq!(
-                    installed["hooks"][event]
-                        .pointer(shape)
+                    installed["hooks"]["SessionStart"]
+                        .pointer("/0/hooks/0/command")
                         .and_then(Value::as_str),
                     Some(command_for(provider).as_str())
                 );
@@ -203,60 +145,6 @@ fn empty_hook_arrays_are_replaced_with_native_event_maps() {
         failures.is_empty(),
         "hook arrays were left unchanged: {failures:?}"
     );
-}
-
-#[test]
-fn dedicated_grok_and_kiro_hooks_have_their_native_event_shapes() {
-    let (_run, root) = fixture();
-    assert!(configure(&root, AgentProvider::Grok, Some(Path::new(BRIDGE))).unwrap());
-    let grok: Value =
-        serde_json::from_slice(&fs::read(root.join(".grok/hooks/cate-hook.json")).unwrap())
-            .unwrap();
-    let grok = grok["hooks"].as_object().unwrap();
-    let events = [
-        "Notification",
-        "PostToolUse",
-        "SessionEnd",
-        "SessionStart",
-        "Stop",
-        "StopCancelled",
-        "StopFailure",
-        "UserPromptSubmit",
-    ];
-    assert_eq!(grok.len(), events.len());
-    let command = command_for(AgentProvider::Grok);
-    for event in events {
-        assert_eq!(
-            grok[event],
-            json!([{"hooks":[{"type":"command","command":command,"timeout":60}]}])
-        );
-    }
-
-    assert!(configure(&root, AgentProvider::Kiro, Some(Path::new(BRIDGE))).unwrap());
-    let kiro: Value =
-        serde_json::from_slice(&fs::read(root.join(".kiro/hooks/cate-hook.json")).unwrap())
-            .unwrap();
-    assert_eq!(kiro["version"], "v1");
-    let triggers = [
-        "SessionStart",
-        "UserPromptSubmit",
-        "PostToolUse",
-        "Stop",
-        "SessionEnd",
-    ];
-    let hooks = kiro["hooks"].as_array().unwrap();
-    assert_eq!(hooks.len(), triggers.len());
-    let command = command_for(AgentProvider::Kiro);
-    for (hook, trigger) in hooks.iter().zip(triggers) {
-        assert_eq!(
-            hook,
-            &json!({
-                "name":format!("cate-hook-{trigger}"),
-                "trigger":trigger,
-                "action":{"type":"command","command":command}
-            })
-        );
-    }
 }
 
 #[test]

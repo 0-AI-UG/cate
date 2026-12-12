@@ -2,10 +2,7 @@ use super::{TrustError, TrustHandle};
 use crate::{
     AgentLaunchProfile, DocumentHandle, HistoricalCodexUsage, HistoricalUsageIncrement,
     TerminalSessions, UsagePrices,
-    agent_usage::{
-        HistoricalClaudeUsage, HistoricalGrokUsage, HistoricalKiroUsage, HistoricalOpenCodeUsage,
-        HistoricalPiUsage,
-    },
+    agent_usage::{HistoricalClaudeUsage, HistoricalOpenCodeUsage, HistoricalPiUsage},
 };
 use cate_foundation::ConfinedDirectory;
 use cate_model::{AgentProvider, Document, WorktreeId, WorktreeStatus};
@@ -56,9 +53,7 @@ enum Reader {
     Codex(HistoricalCodexUsage),
     Claude(HistoricalClaudeUsage),
     OpenCode(HistoricalOpenCodeUsage),
-    Grok(HistoricalGrokUsage),
     Pi(HistoricalPiUsage),
-    Kiro(HistoricalKiroUsage),
 }
 
 impl TrustHandle {
@@ -131,20 +126,8 @@ impl TrustHandle {
                     HistoricalOpenCodeUsage::discover_scoped(&profile, &root, linked)
                         .map(Reader::OpenCode)
                 }
-                AgentProvider::Grok => {
-                    HistoricalGrokUsage::discover_scoped(&profile, &root, linked).map(Reader::Grok)
-                }
                 AgentProvider::Pi => {
                     HistoricalPiUsage::discover_scoped(&profile, &root, linked).map(Reader::Pi)
-                }
-                AgentProvider::Kiro => {
-                    HistoricalKiroUsage::discover_scoped(&profile, &root, linked).map(Reader::Kiro)
-                }
-                _ => {
-                    return Err(error(
-                        RpcErrorCode::InvalidRequest,
-                        "unsupported historical usage provider",
-                    ));
                 }
             }
             .map_err(usage_io)?;
@@ -201,25 +184,19 @@ impl TrustedHistoricalUsage {
 
     /// Session identifiers from the verified discovery snapshot.
     pub fn sessions(&self) -> impl Iterator<Item = &str> {
-        let (codex, claude, opencode, grok, pi, kiro) = match &self.reader {
-            Some(Reader::Codex(reader)) => (Some(reader.sessions()), None, None, None, None, None),
-            Some(Reader::Claude(reader)) => (None, Some(reader.sessions()), None, None, None, None),
-            Some(Reader::OpenCode(reader)) => {
-                (None, None, Some(reader.sessions()), None, None, None)
-            }
-            Some(Reader::Grok(reader)) => (None, None, None, Some(reader.sessions()), None, None),
-            Some(Reader::Pi(reader)) => (None, None, None, None, Some(reader.sessions()), None),
-            Some(Reader::Kiro(reader)) => (None, None, None, None, None, Some(reader.sessions())),
-            None => (None, None, None, None, None, None),
+        let (codex, claude, opencode, pi) = match &self.reader {
+            Some(Reader::Codex(reader)) => (Some(reader.sessions()), None, None, None),
+            Some(Reader::Claude(reader)) => (None, Some(reader.sessions()), None, None),
+            Some(Reader::OpenCode(reader)) => (None, None, Some(reader.sessions()), None),
+            Some(Reader::Pi(reader)) => (None, None, None, Some(reader.sessions())),
+            None => (None, None, None, None),
         };
         codex
             .into_iter()
             .flatten()
             .chain(claude.into_iter().flatten())
             .chain(opencode.into_iter().flatten())
-            .chain(grok.into_iter().flatten())
             .chain(pi.into_iter().flatten())
-            .chain(kiro.into_iter().flatten())
     }
 
     /// The finished report may include previously read checkouts. Check the
@@ -297,9 +274,7 @@ impl TrustedHistoricalUsage {
                 Reader::Codex(reader) => reader.session_workspace(session),
                 Reader::Claude(reader) => reader.session_workspace(session),
                 Reader::OpenCode(reader) => reader.session_workspace(session),
-                Reader::Grok(reader) => reader.session_workspace(session),
                 Reader::Pi(reader) => reader.session_workspace(session),
-                Reader::Kiro(reader) => reader.session_workspace(session),
             })
             .ok_or_else(unavailable)?
             .to_owned();
@@ -316,9 +291,7 @@ impl TrustedHistoricalUsage {
                 Reader::Codex(reader) => reader.read(&session),
                 Reader::Claude(reader) => reader.read(&session),
                 Reader::OpenCode(reader) => reader.read(&session),
-                Reader::Grok(reader) => reader.read(&session),
                 Reader::Pi(reader) => reader.read(&session),
-                Reader::Kiro(reader) => reader.read(&session),
             }
             .map_err(usage_io)?;
             scope.verify(&storage, document, &path)?;

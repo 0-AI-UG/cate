@@ -1237,7 +1237,7 @@ mod tests {
         let edit = |id, source: SessionId| RecordedEdit {
             id,
             source,
-            provider: AgentProvider::Codex,
+            provider: AgentProvider::Codex.into(),
             conversation: "Implement authentication".into(),
             turn: None,
             pull_request: None,
@@ -1348,7 +1348,7 @@ mod tests {
                 panel: PanelId::new("source").unwrap(),
                 generation: 1,
             },
-            provider: AgentProvider::Codex,
+            provider: AgentProvider::Codex.into(),
             conversation: "first".into(),
             turn: None,
             pull_request: Some(42),
@@ -1393,7 +1393,7 @@ mod tests {
         let uncommitted = RecordedEdit {
             id: 1,
             source,
-            provider: AgentProvider::Codex,
+            provider: AgentProvider::Codex.into(),
             conversation: "first conversation".into(),
             turn: None,
             pull_request: None,

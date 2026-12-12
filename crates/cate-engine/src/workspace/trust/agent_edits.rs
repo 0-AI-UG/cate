@@ -1,7 +1,9 @@
 use super::{Inner, TrustError, TrustHandle};
 use crate::repository::agent_attribution::{self, Baseline, Observation};
 use cate_foundation::{JsonStore, StoreError};
-use cate_model::{AgentHookEvent, AgentProvider, EpochId, WorktreeId, WorktreeStatus};
+use cate_model::{
+    AgentHookEvent, AgentProvider, EpochId, RecordedAgent, WorktreeId, WorktreeStatus,
+};
 use cate_protocol::{
     DocumentSnapshot, RpcError, RpcErrorCode as Code,
     agent_rpc::{
@@ -68,7 +70,7 @@ impl Default for History {
 struct Edit {
     id: u64,
     source: SessionId,
-    provider: AgentProvider,
+    provider: RecordedAgent,
     conversation: String,
     turn: Option<String>,
     tool: String,
@@ -350,7 +352,7 @@ impl Edit {
         RecordedEdit {
             id: self.id,
             source: self.source.clone(),
-            provider: self.provider,
+            provider: self.provider.clone(),
             conversation: self.conversation.clone(),
             turn: self.turn.clone(),
             pull_request: self.pull_request,
@@ -373,7 +375,7 @@ impl Edit {
             && !self.files.is_empty()
             && self.files.len() <= MAX_FILES_PER_EDIT
             && self.attribution.as_ref().is_none_or(|attribution| {
-                self.provider == AgentProvider::Codex
+                self.provider.supported() == Some(AgentProvider::Codex)
                     && additions(&self.files).is_some()
                     && match attribution {
                         Attribution::Candidate(baseline) => baseline.valid(),
@@ -509,7 +511,7 @@ pub(super) fn record(
         .last_id
         .checked_add(1)
         .ok_or(TrustError::Exhausted)?;
-    // A provider edit without an operation ID (Cursor's afterFileEdit) is
+    // A provider edit without an operation ID is
     // never deduplicated: a repeated edit may be a genuine second change.
     let tool = report
         .tool
@@ -541,7 +543,7 @@ pub(super) fn record(
     history.records.push_back(Edit {
         id,
         source: source.clone(),
-        provider: event.provider,
+        provider: event.provider.into(),
         conversation: conversation.into(),
         turn: turn.map(str::to_owned),
         tool,
@@ -805,7 +807,7 @@ mod tests {
         Edit {
             id,
             source,
-            provider: AgentProvider::ClaudeCode,
+            provider: AgentProvider::ClaudeCode.into(),
             conversation: "conversation".into(),
             turn: None,
             tool: format!("tool-{id}"),
@@ -861,6 +863,52 @@ mod tests {
         };
         assert_eq!(history.lines(&filtered).len(), 1);
         assert_eq!(history.lines(&filtered)[0].source, second);
+    }
+
+    #[test]
+    fn the_recorded_edits_of_a_former_agent_stay_readable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let run = cate_test_support::TestRun::new().unwrap();
+        let directory = run.root().canonicalize().unwrap();
+        let mut history = History {
+            last_id: 2,
+            records: VecDeque::from([
+                edit(1, source("agent-one"), &[(0, 1, 0, 1)]),
+                edit(2, source("agent-two"), &[(0, 2, 0, 3)]),
+            ]),
+            ..History::default()
+        };
+        for record in &mut history.records {
+            record.files.truncate(1);
+        }
+        // The file as a runtime that still supported Grok left it.
+        let mut saved = serde_json::to_value(&history).unwrap();
+        saved["records"][1]["provider"] = serde_json::json!("grok");
+        let path = directory.join("agent-edits.json");
+        std::fs::write(&path, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let mut store = store(&directory).unwrap();
+        let restored = store.load_strict().unwrap().unwrap();
+        let request = EditHistoryRequest {
+            checkout: None,
+            source: None,
+            before: None,
+            limit: 8,
+        };
+        let page = restored.page(request, EpochId::new("fixture-epoch").unwrap());
+        let [former, supported] = page.records.as_slice() else {
+            panic!("both recorded edits stay in Review");
+        };
+        assert_eq!(former.provider.as_str(), "grok");
+        assert_eq!(former.provider.supported(), None);
+        assert_eq!(former.files.len(), 1);
+        assert_eq!(supported.provider, AgentProvider::ClaudeCode.into());
+        // A later edit rewrites the file without losing the name.
+        store.save(&restored).unwrap();
+        let rewritten: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(rewritten, saved);
     }
 
     #[test]

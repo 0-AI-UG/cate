@@ -187,36 +187,6 @@ pub fn agent_step_of_hook(
                 false,
             )
         }
-        AgentProvider::Kiro => {
-            matches!(
-                payload["hook_event_name"].as_str(),
-                Some("PostToolUse" | "postToolUse")
-            )
-            .then_some(())?;
-            let name = payload["tool_name"].as_str()?;
-            (
-                name,
-                &payload["tool_input"],
-                &payload["tool_response"],
-                false,
-            )
-        }
-        AgentProvider::Cursor => match payload["hook_event_name"].as_str()? {
-            // The edit hook carries the file on the payload itself.
-            "afterFileEdit" => ("Edit", payload, &null, false),
-            // Cursor also reports a generic Write for the same edit;
-            // afterFileEdit is authoritative.
-            "postToolUse" if payload["tool_name"] != "Write" => {
-                let name = payload["tool_name"].as_str()?;
-                (name, &payload["tool_input"], &payload["tool_output"], false)
-            }
-            _ => return None,
-        },
-        AgentProvider::Grok => {
-            (payload["hookEventName"] == "post_tool_use").then_some(())?;
-            let name = payload["toolName"].as_str()?;
-            (name, &payload["toolInput"], &payload["toolResponse"], false)
-        }
         AgentProvider::OpenCode => {
             let part = &payload["part"];
             let failed = match part["state"]["status"].as_str() {
@@ -305,16 +275,12 @@ mod tests {
         assert_eq!(step(AgentProvider::ClaudeCode, pre), None);
         // Another CLI's field names are not this CLI's tool call.
         let post = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {}});
-        assert_eq!(step(AgentProvider::Pi, post.clone()), None);
-        assert_eq!(step(AgentProvider::Grok, post), None);
+        assert_eq!(step(AgentProvider::Pi, post), None);
         let running = json!({"type": "message.part.updated",
             "part": {"type": "tool", "tool": "bash", "state": {"status": "running", "input": {}}}});
         assert_eq!(step(AgentProvider::OpenCode, running), None);
         let skipped = json!({"type": "tool_execution_end", "toolName": "bash", "executed": false});
         assert_eq!(step(AgentProvider::Pi, skipped), None);
-        let write = json!({"hook_event_name": "postToolUse", "tool_name": "Write",
-            "tool_input": {"file_path": "a.rs"}});
-        assert_eq!(step(AgentProvider::Cursor, write), None);
     }
 
     #[test]
@@ -325,40 +291,6 @@ mod tests {
             (step.tool, step.subject)
         };
         let expect = |tool: &str, subject: &str| (tool.to_owned(), Some(subject.to_owned()));
-        assert_eq!(
-            named(
-                AgentProvider::Cursor,
-                json!({"hook_event_name": "postToolUse",
-                "tool_name": "Shell", "tool_input": {"command": "ls -la"}})
-            ),
-            expect("Shell", "ls -la")
-        );
-        assert_eq!(
-            named(
-                AgentProvider::Cursor,
-                json!({"hook_event_name": "afterFileEdit",
-                "file_path": "/repo/src/main.rs", "edits": []})
-            ),
-            expect("Edit", "src/main.rs")
-        );
-        for event in ["PostToolUse", "postToolUse"] {
-            assert_eq!(
-                named(
-                    AgentProvider::Kiro,
-                    json!({"hook_event_name": event,
-                    "tool_name": "fs_read", "tool_input": {"path": "README.md"}})
-                ),
-                expect("fs_read", "README.md")
-            );
-        }
-        assert_eq!(
-            named(
-                AgentProvider::Grok,
-                json!({"hookEventName": "post_tool_use",
-                "toolName": "run_terminal_cmd", "toolInput": {"command": "cargo build"}})
-            ),
-            expect("run_terminal_cmd", "cargo build")
-        );
         assert_eq!(
             named(
                 AgentProvider::OpenCode,
@@ -438,21 +370,6 @@ mod tests {
             AgentProvider::Codex,
             json!({"hook_event_name": "PostToolUse", "tool_name": "apply_patch",
                    "tool_input": {}, "tool_response": {"success": false}})
-        ));
-        assert!(failed(
-            AgentProvider::Kiro,
-            json!({"hook_event_name": "postToolUse", "tool_name": "fs_write",
-                   "tool_input": {}, "tool_response": {"is_error": true}})
-        ));
-        assert!(failed(
-            AgentProvider::Cursor,
-            json!({"hook_event_name": "postToolUse", "tool_name": "Shell",
-                   "tool_input": {}, "tool_output": {"status": "error"}})
-        ));
-        assert!(failed(
-            AgentProvider::Grok,
-            json!({"hookEventName": "post_tool_use", "toolName": "edit",
-                   "toolInput": {}, "error_type": "tool_error"})
         ));
         assert!(failed(
             AgentProvider::OpenCode,

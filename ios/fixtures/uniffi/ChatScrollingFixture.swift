@@ -29,7 +29,7 @@ struct ChatScrollingFixture {
         var label = "Assistant, Fixture reply 18"
         for chunk in 1...3 {
             try append(chunk)
-            label += "\nStream chunk \(chunk)."
+            label += "\n\nStream chunk \(chunk)."
             try await wait("follow incoming reply chunk \(chunk) to its visible end") {
                 rowEndIsVisible(tail, label: label)
             }

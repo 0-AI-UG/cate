@@ -421,6 +421,23 @@ mod caller {
         )
     }
 
+    /// Cate leaves the hook files of an agent it no longer supports in the
+    /// repository; that agent still runs them in a plain terminal.
+    #[test]
+    fn a_leftover_hook_of_a_former_agent_reports_nothing_and_succeeds() {
+        let output = Command::new(env!("CARGO_BIN_EXE_cate"))
+            .arg("agent-hook")
+            .env_clear()
+            .env("CATE_SOCKET", "/nonexistent/cate.sock")
+            .env("CATE_TOKEN", CallerToken::from_bytes([32; 32]).as_str())
+            .env("CATE_HOOK_PROVIDER", "kiro")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    }
+
     #[test]
     fn claude_and_codex_prompt_hooks_emit_the_exact_additional_context_envelope() {
         for provider in ["claude-code", "codex"] {
@@ -437,14 +454,6 @@ mod caller {
                 })
             );
         }
-    }
-
-    #[test]
-    fn kiro_prompt_hook_emits_the_exact_plain_text_context() {
-        let output = prompt_hook_output("kiro");
-        assert!(output.status.success(), "{}", stderr(&output));
-        assert!(output.stderr.is_empty());
-        assert_eq!(stdout(&output), "Read the linked panel before answering.");
     }
 
     #[test]

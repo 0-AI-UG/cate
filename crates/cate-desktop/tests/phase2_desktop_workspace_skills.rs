@@ -298,15 +298,7 @@ async fn native_skill_management_reports_real_installations_in_provider_order() 
     );
     assert_eq!(
         row["renderedProviderOrder"],
-        json!([
-            "Claude Code",
-            "Codex",
-            "Cursor",
-            "Grok",
-            "OpenCode",
-            "Pi",
-            "Kiro"
-        ])
+        json!(["Claude Code", "Codex", "OpenCode", "Pi"])
     );
     assert_eq!(
         row["renderedInstalledProviders"],

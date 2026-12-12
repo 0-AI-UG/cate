@@ -247,21 +247,6 @@ fn lifecycle(provider: AgentProvider, session: &str) -> [Value; 3] {
             json!({"hook_event_name":"UserPromptSubmit","session_id":session}),
             json!({"hook_event_name":"Stop","session_id":session}),
         ],
-        AgentProvider::Cursor => [
-            json!({"hook_event_name":"sessionStart","session_id":session}),
-            json!({"hook_event_name":"beforeSubmitPrompt","session_id":session}),
-            json!({"hook_event_name":"stop","session_id":session}),
-        ],
-        AgentProvider::Grok => [
-            json!({"hookEventName":"session_start","sessionId":session}),
-            json!({"hookEventName":"user_prompt_submit","sessionId":session}),
-            json!({"hookEventName":"stop","sessionId":session}),
-        ],
-        AgentProvider::Kiro => [
-            json!({"hook_event_name":"agentSpawn","session_id":session}),
-            json!({"hook_event_name":"userPromptSubmit","session_id":session}),
-            json!({"hook_event_name":"stop","session_id":session}),
-        ],
         AgentProvider::Pi => [
             json!({"type":"session_start","sessionId":session}),
             json!({"type":"before_agent_start","sessionId":session}),
@@ -406,24 +391,10 @@ async fn a_different_provider_session_cannot_settle_the_current_turn() {
 
 #[tokio::test]
 async fn ordinary_provider_tool_checks_do_not_publish_a_human_wait() {
-    for (provider, tool) in [
-        (
-            AgentProvider::Cursor,
-            json!({"hook_event_name":"beforeShellExecution","command":"echo ok"}),
-        ),
-        (
-            AgentProvider::Kiro,
-            json!({"hook_event_name":"PreToolUse","tool_name":"execute_bash"}),
-        ),
-        (
-            AgentProvider::Grok,
-            json!({"hookEventName":"pre_tool_use","toolName":"run_terminal_command"}),
-        ),
-        (
-            AgentProvider::OpenCode,
-            json!({"type":"tool.execute.before"}),
-        ),
-    ] {
+    for (provider, tool) in [(
+        AgentProvider::OpenCode,
+        json!({"type":"tool.execute.before"}),
+    )] {
         let [_, start, _] = lifecycle(provider, SESSION);
         check(provider, [step(start, Running), step(tool, Running)]).await;
     }
@@ -438,14 +409,6 @@ async fn a_terminal_permission_answer_resumes_the_active_turn_before_any_further
             Running,
         ),
         (AgentProvider::Codex, bash("PermissionRequest"), Running),
-        (
-            AgentProvider::Grok,
-            json!({
-                "hookEventName":"notification", "notificationType":"permission_prompt",
-                "sessionId":SESSION,
-            }),
-            AwaitingApproval,
-        ),
         (
             AgentProvider::OpenCode,
             json!({

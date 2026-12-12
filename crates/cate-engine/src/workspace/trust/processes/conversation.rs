@@ -2,8 +2,7 @@ use super::{Entry, TrustHandle, prompts};
 use crate::{
     CodexUsageScan, UsageScanBatch,
     agent_usage::{
-        ClaudeUsageScan, CodexUsageSource, GrokUsageScan, LiveUsageScan, OpenCodeUsageScan,
-        codex_session_header, grok_session_prefix, grok_transcript_path,
+        ClaudeUsageScan, CodexUsageSource, LiveUsageScan, OpenCodeUsageScan, codex_session_header,
     },
     terminal_sessions::CallerTerminalBinding,
 };
@@ -38,9 +37,6 @@ const PAGE_BYTES: usize = rpc::MAX_CONVERSATION_PAGE_BYTES;
 mod captions;
 mod claude;
 mod codex;
-mod cursor;
-mod grok;
-mod kiro;
 mod live;
 mod opencode;
 #[cfg(test)]
@@ -64,7 +60,6 @@ pub(super) struct Transcript {
     open_rollout_asked: Option<std::time::Instant>,
     resume: Option<Arc<TranscriptProof>>,
     codex_archive: Option<codex::ArchiveProof>,
-    grok_usage: Option<Arc<TranscriptProof>>,
     interrupt_watch: Option<claude::InterruptWatch>,
     /// Until when a verified Claude Code source may still supply its proof.
     resume_pending: Option<std::time::Instant>,
@@ -140,9 +135,6 @@ impl Transcript {
         let (variable, store) = match provider {
             AgentProvider::Codex => ("CODEX_HOME", "sessions"),
             AgentProvider::ClaudeCode => ("CLAUDE_CONFIG_DIR", "projects"),
-            AgentProvider::Cursor => ("CURSOR_DATA_DIR", "projects"),
-            AgentProvider::Grok => ("GROK_HOME", "sessions"),
-            AgentProvider::Kiro => ("KIRO_HOME", "sessions"),
             AgentProvider::OpenCode => ("OPENCODE_DB", ""),
             AgentProvider::Pi => ("PI_CODING_AGENT_DIR", "sessions"),
         };
@@ -176,7 +168,6 @@ impl Transcript {
             open_rollout_asked: None,
             resume: None,
             codex_archive: None,
-            grok_usage: None,
             interrupt_watch: None,
             resume_pending: None,
             cursor_key,
@@ -235,7 +226,6 @@ impl Transcript {
             self.open_rollout = None;
             self.resume = None;
             self.codex_archive = None;
-            self.grok_usage = None;
             self.interrupt_watch = None;
             self.resume_pending = None;
             self.generation = self.generation.saturating_add(1);
@@ -249,16 +239,12 @@ impl Transcript {
         }) else {
             return reset;
         };
-        let (session_field, path_field) =
-            if matches!(self.provider, AgentProvider::Grok | AgentProvider::Pi) {
-                ("sessionId", "transcriptPath")
-            } else {
-                ("session_id", "transcript_path")
-            };
+        let (session_field, path_field) = if self.provider == AgentProvider::Pi {
+            ("sessionId", "transcriptPath")
+        } else {
+            ("session_id", "transcript_path")
+        };
         let reported_session = match self.provider {
-            AgentProvider::Cursor => payload[session_field]
-                .as_str()
-                .or(payload["conversation_id"].as_str()),
             AgentProvider::OpenCode => payload["sessionID"].as_str(),
             _ => payload[session_field].as_str(),
         };
@@ -277,25 +263,22 @@ impl Transcript {
                 source.pi_leaf = leaf;
                 changed = true;
             }
-            return self.observe_proof(kind, session, payload) || changed || reset;
+            return self.observe_resume(kind, session, payload) || changed || reset;
         }
-        if !matches!(self.provider, AgentProvider::Pi | AgentProvider::Grok)
+        if self.provider != AgentProvider::Pi
             && !matches!(kind, AgentHookKind::SessionStart | AgentHookKind::TurnStart)
         {
             return reset;
         }
-        let configured_path = match self.provider {
-            AgentProvider::Kiro => Some(kiro::transcript_path(&self.workspace, session)),
-            AgentProvider::OpenCode => self.database.clone(),
-            _ => None,
-        };
-        if let Some(relative) = configured_path {
+        if self.provider == AgentProvider::OpenCode
+            && let Some(relative) = self.database.clone()
+        {
             self.source = Some(Source {
                 relative,
                 session: session.to_owned(),
                 pi_leaf: pi::Leaf::Latest,
             });
-            self.observe_proof(kind, session, payload);
+            self.observe_resume(kind, session, payload);
             return true;
         }
         let Some(relative) = payload[path_field]
@@ -305,16 +288,8 @@ impl Transcript {
         else {
             // Without a reported rollout, Codex's own stores name it by
             // session ID (legacy `locateRollout`).
-            if payload[path_field].is_null() {
-                match self.provider {
-                    AgentProvider::Codex => {
-                        return self.discover_codex_rollout(kind, session, payload) || reset;
-                    }
-                    AgentProvider::Cursor => {
-                        return self.discover_cursor_transcript(kind, session, payload) || reset;
-                    }
-                    _ => {}
-                }
+            if self.provider == AgentProvider::Codex && payload[path_field].is_null() {
+                return self.discover_codex_rollout(kind, session, payload) || reset;
             }
             return reset;
         };
@@ -349,16 +324,6 @@ impl Transcript {
             AgentProvider::ClaudeCode => {
                 relative.components().count() == 2 && name == format!("{session}.jsonl")
             }
-            AgentProvider::Cursor => {
-                let parent = relative.parent();
-                name == format!("{session}.jsonl")
-                    && relative.components().count() == 4
-                    && parent.and_then(Path::file_name) == Some(std::ffi::OsStr::new(session))
-                    && parent.and_then(Path::parent).and_then(Path::file_name)
-                        == Some(std::ffi::OsStr::new("agent-transcripts"))
-            }
-            AgentProvider::Grok => grok_transcript_path(&self.workspace, session)
-                .is_some_and(|expected| expected == relative),
             _ => false,
         } {
             return reset;
@@ -368,7 +333,7 @@ impl Transcript {
             session: session.to_owned(),
             pi_leaf: leaf.unwrap_or(pi::Leaf::Latest),
         });
-        self.observe_proof(kind, session, payload);
+        self.observe_resume(kind, session, payload);
         true
     }
 
@@ -386,7 +351,7 @@ impl Transcript {
                 session: session.to_owned(),
                 pi_leaf: pi::Leaf::Latest,
             });
-            self.observe_proof(kind, session, payload);
+            self.observe_resume(kind, session, payload);
             return true;
         }
         let Some((source, proof)) =
@@ -396,38 +361,6 @@ impl Transcript {
         };
         self.source = Some(source);
         self.codex_archive = Some(proof);
-        true
-    }
-
-    /// A Cursor session's transcript found by its ID: in the bucket of the
-    /// hook's cwd, then of the workspace (legacy `locateTranscript`).
-    fn discover_cursor_transcript(
-        &mut self,
-        kind: AgentHookKind,
-        session: &str,
-        payload: &Value,
-    ) -> bool {
-        let cwd = payload["cwd"]
-            .as_str()
-            .filter(|cwd| cwd.len() <= 4096)
-            .map(Path::new)
-            .filter(|cwd| cwd.is_absolute());
-        let Some(relative) = cwd
-            .into_iter()
-            .chain([self.workspace.as_path()])
-            .filter_map(|bucket| cursor::transcript_path(bucket, session))
-            .find(|relative| {
-                std::fs::symlink_metadata(self.root.join(relative)).is_ok_and(|meta| meta.is_file())
-            })
-        else {
-            return false;
-        };
-        self.source = Some(Source {
-            relative,
-            session: session.to_owned(),
-            pi_leaf: pi::Leaf::Latest,
-        });
-        self.observe_proof(kind, session, payload);
         true
     }
 
@@ -466,74 +399,6 @@ impl Transcript {
 
     pub(super) fn retire_caption(&self) {
         self.caption_current.store(false, Ordering::Release);
-    }
-
-    fn observe_proof(&mut self, kind: AgentHookKind, session: &str, payload: &Value) -> bool {
-        if self.provider != AgentProvider::Grok {
-            return self.observe_resume(kind, session, payload);
-        }
-        if kind != AgentHookKind::TurnEnd
-            || payload["hookEventName"] != "stop"
-            || !payload["cwd"]
-                .as_str()
-                .is_some_and(|cwd| Path::new(cwd) == self.workspace)
-            || self.root.starts_with(&self.workspace)
-            || self.workspace.starts_with(&self.root)
-        {
-            return false;
-        }
-        let gained_usage = if self.grok_usage.is_none() {
-            self.grok_usage = self.grok_proof(session, payload, false).map(Arc::new);
-            self.grok_usage.is_some()
-        } else {
-            false
-        };
-        if !payload["workspaceRoot"]
-            .as_str()
-            .is_some_and(|root| Path::new(root) == self.workspace)
-        {
-            return gained_usage;
-        }
-        let previous = self.resume.take();
-        self.resume = self.grok_proof(session, payload, true).map(Arc::new);
-        gained_usage || previous.is_some() || self.resume.is_some()
-    }
-
-    fn grok_proof(
-        &self,
-        session: &str,
-        payload: &Value,
-        for_resume: bool,
-    ) -> Option<TranscriptProof> {
-        let source = self
-            .source
-            .as_ref()
-            .filter(|source| source.session == session)?;
-        let reported = Path::new(payload["transcriptPath"].as_str()?);
-        if reported.strip_prefix(&self.root).ok()? != source.relative {
-            return None;
-        }
-        let directory = ConfinedDirectory::open(&self.root).ok()?;
-        let guard = directory
-            .list_unaliased(source.relative.parent()?)
-            .ok()?
-            .observation();
-        let (header, file) = directory
-            .pin_append_header(&source.relative, HEADER_BYTES)
-            .ok()?;
-        let digest = if for_resume {
-            grok_resume_digest(&directory, &header, source, &self.workspace)?
-        } else {
-            sha256_hex(grok_session_prefix(&header, session)?)
-        };
-        if !guard.unchanged().ok()? {
-            return None;
-        }
-        Some(TranscriptProof {
-            directory,
-            file,
-            digest,
-        })
     }
 
     fn observe_resume(&mut self, kind: AgentHookKind, session: &str, payload: &Value) -> bool {
@@ -588,26 +453,6 @@ impl Transcript {
                 ) =>
             {
                 Some("transcriptPath")
-            }
-            // Cursor Agent reports its transcript on turn hooks; the opening
-            // prompt is on disk by the end of the first turn.
-            AgentProvider::Cursor
-                if matches!(
-                    kind,
-                    AgentHookKind::TurnStart
-                        | AgentHookKind::TurnResume
-                        | AgentHookKind::TurnEnd
-                        | AgentHookKind::SessionEnd
-                ) =>
-            {
-                Some("transcript_path")
-            }
-            // Kiro saves a session on each turn and reports no transcript
-            // path; its source is derived from the workspace and session.
-            AgentProvider::Kiro
-                if matches!(kind, AgentHookKind::TurnResume | AgentHookKind::TurnEnd) =>
-            {
-                None
             }
             _ => return false,
         };
@@ -675,9 +520,7 @@ impl Transcript {
         {
             return false;
         }
-        let Some(digest) =
-            resume_digest(self.provider, &directory, &header, source, &self.workspace)
-        else {
+        let Some(digest) = resume_digest(self.provider, &header, source, &self.workspace) else {
             return false;
         };
         let archive_parent = codex_parent.filter(|expected| {
@@ -781,18 +624,13 @@ impl Transcript {
         let variable = match self.provider {
             AgentProvider::ClaudeCode => "CLAUDE_CONFIG_DIR",
             AgentProvider::Codex => "CODEX_HOME",
-            AgentProvider::Cursor => "CURSOR_DATA_DIR",
-            AgentProvider::Grok => "GROK_HOME",
-            AgentProvider::Kiro => "KIRO_HOME",
             AgentProvider::Pi => "PI_CODING_AGENT_DIR",
             AgentProvider::OpenCode => "OPENCODE_DB",
         };
         let configured = Path::new(spec.environment.get(std::ffi::OsStr::new(variable))?);
         let matches_profile = match self.provider {
             AgentProvider::OpenCode => configured == self.root.join(&source.relative),
-            AgentProvider::ClaudeCode | AgentProvider::Cursor => {
-                configured.join("projects") == self.root
-            }
+            AgentProvider::ClaudeCode => configured.join("projects") == self.root,
             _ => configured.join("sessions") == self.root,
         };
         if !matches_profile {
@@ -825,7 +663,7 @@ impl TranscriptProof {
         workspace: &Path,
     ) -> bool {
         self.file.matches(window.stamp)
-            && resume_digest(provider, &self.directory, &window.head, source, workspace).as_ref()
+            && resume_digest(provider, &window.head, source, workspace).as_ref()
                 == Some(&self.digest)
             && (provider != AgentProvider::Pi || pi::resume_leaf_matches(window, &source.pi_leaf))
     }
@@ -846,13 +684,6 @@ impl AgentResumeEvidence {
                 .all(|part| matches!(part, Component::Normal(_)))
             || !match provider {
                 AgentProvider::OpenCode => true,
-                AgentProvider::Grok => grok_transcript_path(workspace, &self.session)
-                    .is_some_and(|expected| expected == self.relative),
-                AgentProvider::Cursor => cursor::transcript_path(workspace, &self.session)
-                    .is_some_and(|expected| expected == self.relative),
-                AgentProvider::Kiro => {
-                    kiro::transcript_path(workspace, &self.session) == self.relative
-                }
                 _ => self
                     .relative
                     .file_name()
@@ -891,7 +722,7 @@ impl AgentResumeEvidence {
             .ok()?;
         if directory.durable_identity().ok()? != self.directory
             || file.durable_identity().ok()? != self.file
-            || resume_digest(provider, &directory, &header, &source, workspace)? != self.digest
+            || resume_digest(provider, &header, &source, workspace)? != self.digest
         {
             return None;
         }
@@ -933,7 +764,6 @@ fn resume_tail_bytes(provider: AgentProvider) -> usize {
 
 fn resume_digest(
     provider: AgentProvider,
-    directory: &ConfinedDirectory,
     header: &[u8],
     source: &Source,
     workspace: &Path,
@@ -943,15 +773,6 @@ fn resume_digest(
     }
     if provider == AgentProvider::ClaudeCode {
         return claude::resume_prefix(header, &source.session, workspace).map(sha256_hex);
-    }
-    if provider == AgentProvider::Grok {
-        return grok_resume_digest(directory, header, source, workspace);
-    }
-    if provider == AgentProvider::Cursor {
-        return cursor::resume_digest(header, source, workspace);
-    }
-    if provider == AgentProvider::Kiro {
-        return kiro::resume_digest(directory, header, source, workspace);
     }
     let first = first_record(header)?;
     let payload = match provider {
@@ -967,26 +788,6 @@ fn resume_digest(
     }
     let end = header.iter().position(|byte| *byte == b'\n')?;
     Some(sha256_hex(&header[..end]))
-}
-
-fn grok_resume_digest(
-    directory: &ConfinedDirectory,
-    header: &[u8],
-    source: &Source,
-    workspace: &Path,
-) -> Option<String> {
-    if grok_transcript_path(workspace, &source.session)? != source.relative {
-        return None;
-    }
-    let prefix = sha256_hex(grok_session_prefix(header, &source.session)?);
-    // Grok can replay chat history even when the append-only update log is absent.
-    let history = source.relative.with_file_name("chat_history.jsonl");
-    let history = directory.read_unaliased(&history, 16 * 1024 * 1024).ok()?;
-    if history.is_empty() {
-        return None;
-    }
-    let history = sha256_hex(&history);
-    Some(sha256_hex(format!("{prefix}{history}").as_bytes()))
 }
 
 fn plan(entry: &Entry, target: api::TerminalResource) -> Result<(ReadPlan, AgentStatus), RpcError> {
@@ -1160,15 +961,6 @@ fn transcript_stamp(
     Ok(TranscriptStamp { primary, wal: None })
 }
 
-fn resolve_kiro(
-    directory: &ConfinedDirectory,
-    plan: &ReadPlan,
-) -> Result<Option<kiro::Selection>, RpcError> {
-    (plan.provider == AgentProvider::Kiro)
-        .then(|| kiro::resolve_source(directory, &plan.root, &plan.source, &plan.workspace))
-        .transpose()
-}
-
 fn transcript_directory(plan: &ReadPlan) -> Result<ConfinedDirectory, RpcError> {
     ConfinedDirectory::open(&plan.root)
         .map_err(|_| error(Code::Gone, "transcript directory is unavailable"))
@@ -1220,13 +1012,11 @@ fn read_page(
         return Err(error(Code::Conflict, "conversation cursor is stale"));
     }
     read_with_archive_retry(plan, |directory, selected, archived| {
-        let kiro = resolve_kiro(directory, selected)?;
         let lineage = codex::resolve_lineage(selected);
         let page = read_page_from(
             directory,
             selected,
             older.clone(),
-            kiro.as_ref(),
             lineage.as_ref(),
             archived,
         )?;
@@ -1245,7 +1035,6 @@ fn read_page_from(
     directory: &ConfinedDirectory,
     plan: &ReadPlan,
     older: Option<rpc::ConversationCursor>,
-    kiro: Option<&kiro::Selection>,
     lineage: Option<&codex::Lineage>,
     archived: bool,
 ) -> Result<PageData, RpcError> {
@@ -1265,36 +1054,14 @@ fn read_page_from(
         page.provider_title = provider_title;
         return Ok(page);
     }
-    let mut resolved;
-    let plan = if let Some(kiro) = kiro {
-        if kiro.stamp.is_none() {
-            return Err(error(Code::Gone, "transcript file is unavailable"));
-        }
-        resolved = plan.clone();
-        resolved.source.relative.clone_from(&kiro.relative);
-        &resolved
-    } else {
-        plan
-    };
     let window = transcript_window(directory, plan, older.as_ref().map(|cursor| cursor.before))?;
     codex::verify_selected_window(plan, &window, archived)?;
-    if kiro
-        .and_then(|kiro| kiro.stamp)
-        .is_some_and(|stamp| stamp.identity != window.stamp.identity)
-    {
-        return Err(error(Code::Conflict, "conversation file was replaced"));
-    }
     let file_id = cursor_file(plan, window.stamp, older.as_ref())?;
     let newest = older.is_none();
     let traversal = older.and_then(|cursor| cursor.traversal);
     let (messages, next) = match plan.provider {
         AgentProvider::Codex if traversal.is_none() => read_codex(&window, &plan.source.session)?,
         AgentProvider::ClaudeCode => claude::read_window(&window, &plan.source.session, traversal)?,
-        AgentProvider::Cursor if traversal.is_none() => {
-            cursor::read_windows(directory, plan, &window)?
-        }
-        AgentProvider::Grok if traversal.is_none() => grok::read_windows(directory, plan, &window)?,
-        AgentProvider::Kiro if traversal.is_none() => kiro::read_windows(directory, plan, &window)?,
         AgentProvider::Pi => read_pi(directory, plan, &window, traversal)?,
         _ => return Err(error(Code::InvalidRequest, "invalid transcript traversal")),
     };
@@ -1307,13 +1074,10 @@ fn read_page_from(
         file_id,
         (messages, next),
     );
-    if let Some(kiro) = kiro {
-        data.provider_title = kiro.verify(directory, &plan.source.session, &plan.workspace)?;
-    } else if newest {
+    if newest {
         data.provider_title = match plan.provider {
             AgentProvider::Pi => pi::title(directory, plan, &window).ok().flatten(),
             AgentProvider::ClaudeCode => claude::title(directory, plan, &window).ok().flatten(),
-            AgentProvider::Cursor => cursor::title(plan),
             _ => None,
         };
     }
@@ -1577,16 +1341,6 @@ impl TrustHandle {
                         .map_err(usage_scan_failure)?;
                     Ok((batch, LiveUsageScan::Claude(next)))
                 }
-                AgentProvider::Grok => {
-                    let mut next = match cursor {
-                        LiveUsageScan::Grok(cursor) => cursor,
-                        _ => GrokUsageScan::default(),
-                    };
-                    let batch = next
-                        .scan(plan.target.clone(), plan.generation, source)
-                        .map_err(usage_scan_failure)?;
-                    Ok((batch, LiveUsageScan::Grok(next)))
-                }
                 AgentProvider::OpenCode => {
                     let mut next = match cursor {
                         LiveUsageScan::OpenCode(cursor) => cursor,
@@ -1680,13 +1434,7 @@ impl TrustHandle {
                 .agent
                 .as_ref()
                 .and_then(|agent| agent.transcript.as_ref())
-                .and_then(|transcript| {
-                    if plan.provider == AgentProvider::Grok {
-                        transcript.grok_usage.clone()
-                    } else {
-                        transcript.resume.clone()
-                    }
-                })
+                .and_then(|transcript| transcript.resume.clone())
                 .ok_or_else(|| error(Code::Gone, "no verified agent transcript is available"))?;
             Ok((plan, proof))
         })

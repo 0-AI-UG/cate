@@ -591,8 +591,8 @@ mod tests {
         assert_eq!(runtime.block_on(probe(AgentProvider::Codex, None)), None);
         assert_eq!(
             runtime.block_on(probe(
-                AgentProvider::Grok,
-                Some(fake_cli(root, "grok", "#!/bin/sh\n"))
+                AgentProvider::Pi,
+                Some(fake_cli(root, "pi", "#!/bin/sh\n"))
             )),
             None
         );

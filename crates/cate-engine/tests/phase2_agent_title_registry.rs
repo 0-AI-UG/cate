@@ -2,7 +2,6 @@ use cate_model::AgentProvider;
 use std::collections::BTreeSet;
 
 const NATIVE_TITLES: &str = include_str!("trusted_processes.rs");
-const TITLE_GAPS: &str = include_str!("phase2_agent_hooks.rs");
 
 #[test]
 fn native_title_fixtures_cover_the_exact_provider_registry() {
@@ -16,21 +15,6 @@ fn native_title_fixtures_cover_the_exact_provider_registry() {
             AgentProvider::Codex,
             NATIVE_TITLES,
             "codex_conversation_titles_use_the_verified_rollout_and_native_index",
-        ),
-        (
-            AgentProvider::Cursor,
-            TITLE_GAPS,
-            "the_cursor_submit_hook_publishes_the_native_chat_title",
-        ),
-        (
-            AgentProvider::Grok,
-            NATIVE_TITLES,
-            "grok_conversation_groups_streamed_chunks_and_paginates_completed_messages",
-        ),
-        (
-            AgentProvider::Kiro,
-            NATIVE_TITLES,
-            "kiro_applies_verified_panel_titles_without_a_conversation_client",
         ),
         (
             AgentProvider::OpenCode,

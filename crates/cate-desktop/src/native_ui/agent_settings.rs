@@ -92,9 +92,6 @@ pub(super) fn download_url(provider: AgentProvider) -> &'static str {
     match provider {
         AgentProvider::ClaudeCode => "https://code.claude.com/docs/en/setup",
         AgentProvider::Codex => "https://developers.openai.com/codex/cli/",
-        AgentProvider::Cursor => "https://cursor.com/cli",
-        AgentProvider::Grok => "https://docs.x.ai/build/cli",
-        AgentProvider::Kiro => "https://kiro.dev/downloads/",
         AgentProvider::OpenCode => "https://opencode.ai/docs/",
         AgentProvider::Pi => "https://pi.dev",
     }
@@ -105,12 +102,12 @@ pub(super) fn download_url(provider: AgentProvider) -> &'static str {
 /// detail behind it. Codex's mode is Unknown until the workspace's
 /// configuration read answers (`approval_summary`).
 pub(super) fn approval_detection(provider: AgentProvider) -> (&'static str, &'static str) {
-    const PROMPT: &str = "Uses the CLI's human permission-prompt notification.";
-    const SILENT: &str =
-        "This CLI does not report permission waits. Turns stay Running until completion.";
     match provider {
         AgentProvider::Codex => ("Unknown", "Configuration has not been read."),
-        AgentProvider::ClaudeCode | AgentProvider::Grok => ("Unknown", PROMPT),
+        AgentProvider::ClaudeCode => (
+            "Unknown",
+            "Uses the CLI's human permission-prompt notification.",
+        ),
         AgentProvider::OpenCode => (
             "Unknown",
             "Uses the CLI's permission request and response events.",
@@ -119,7 +116,6 @@ pub(super) fn approval_detection(provider: AgentProvider) -> (&'static str, &'st
             "Automatic",
             "Pi runs tools without built-in approvals; extension UI prompt events report human waits.",
         ),
-        AgentProvider::Cursor | AgentProvider::Kiro => ("Unknown", SILENT),
     }
 }
 

@@ -71,10 +71,7 @@ pub const MAX_LIVE_USAGE_MODELS: usize = 64;
 pub fn supports_live_usage(provider: AgentProvider) -> bool {
     matches!(
         provider,
-        AgentProvider::Codex
-            | AgentProvider::ClaudeCode
-            | AgentProvider::Grok
-            | AgentProvider::OpenCode
+        AgentProvider::Codex | AgentProvider::ClaudeCode | AgentProvider::OpenCode
     )
 }
 

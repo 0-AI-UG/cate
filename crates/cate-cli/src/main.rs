@@ -1970,26 +1970,16 @@ fn relay_agent_hook() -> std::io::Result<()> {
         unreachable!("hook requests return hook replies");
     };
     if let Some(context) = reply.prompt_context {
-        // Each CLI reads prompt context in its own shape (legacy
-        // `promptContextHook`): Kiro plain text, Cursor a snake-case field,
-        // the others Claude's additional-context envelope.
         let mut stdout = io::stdout().lock();
-        match std::env::var("CATE_AGENT_PROVIDER").as_deref() {
-            Ok("kiro") => stdout.write_all(context.as_bytes())?,
-            Ok("cursor") => serde_json::to_writer(
-                &mut stdout,
-                &serde_json::json!({ "additional_context": context }),
-            )?,
-            _ => serde_json::to_writer(
-                &mut stdout,
-                &serde_json::json!({
-                    "hookSpecificOutput": {
-                        "hookEventName": "UserPromptSubmit",
-                        "additionalContext": context
-                    }
-                }),
-            )?,
-        }
+        serde_json::to_writer(
+            &mut stdout,
+            &serde_json::json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": context
+                }
+            }),
+        )?;
         stdout.flush()?;
     }
     Ok(())

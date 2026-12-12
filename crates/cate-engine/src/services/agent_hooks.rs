@@ -10,11 +10,10 @@ const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
 struct HookSettings {
     path: &'static str,
     events: &'static [&'static str],
-    grouped: bool,
 }
 
 fn settings(provider: AgentProvider) -> io::Result<HookSettings> {
-    let (path, events, grouped): (_, &[_], _) = match provider {
+    let (path, events): (_, &[_]) = match provider {
         AgentProvider::ClaudeCode => (
             ".claude/settings.local.json",
             &[
@@ -30,7 +29,6 @@ fn settings(provider: AgentProvider) -> io::Result<HookSettings> {
                 "StopFailure",
                 "SessionEnd",
             ],
-            true,
         ),
         AgentProvider::Codex => (
             ".codex/hooks.json",
@@ -43,19 +41,6 @@ fn settings(provider: AgentProvider) -> io::Result<HookSettings> {
                 "Stop",
                 "Interrupt",
             ],
-            true,
-        ),
-        AgentProvider::Cursor => (
-            ".cursor/hooks.json",
-            &[
-                "sessionStart",
-                "beforeSubmitPrompt",
-                "postToolUse",
-                "afterFileEdit",
-                "stop",
-                "sessionEnd",
-            ],
-            false,
         ),
         _ => {
             return Err(io::Error::new(
@@ -64,11 +49,7 @@ fn settings(provider: AgentProvider) -> io::Result<HookSettings> {
             ));
         }
     };
-    Ok(HookSettings {
-        path,
-        events,
-        grouped,
-    })
+    Ok(HookSettings { path, events })
 }
 
 fn invalid() -> io::Error {
@@ -106,10 +87,7 @@ fn configure_in(
         Some(identity) => ConfinedFileWriter::open_matching(root, identity),
         None => ConfinedFileWriter::open(root),
     }?;
-    if matches!(
-        provider,
-        AgentProvider::Grok | AgentProvider::Kiro | AgentProvider::OpenCode | AgentProvider::Pi
-    ) {
+    if matches!(provider, AgentProvider::OpenCode | AgentProvider::Pi) {
         return dedicated::configure(&writer, provider, bridge);
     }
     let settings = settings(provider)?;
@@ -232,38 +210,29 @@ fn edit(
             .as_array_mut()
             .ok_or_else(invalid)?;
         let before = entries.len();
-        if settings.grouped {
-            entries.retain_mut(|group| {
-                let only_hooks = group.as_object().is_some_and(|group| group.len() == 1);
-                let Some(commands) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
-                    return true;
-                };
-                let count = commands.len();
-                commands.retain(|entry| !owned(entry));
-                !(only_hooks && count > 0 && commands.is_empty())
-            });
-        } else {
-            entries.retain(|entry| !owned(entry));
-        }
+        entries.retain_mut(|group| {
+            let only_hooks = group.as_object().is_some_and(|group| group.len() == 1);
+            let Some(commands) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let count = commands.len();
+            commands.retain(|entry| !owned(entry));
+            !(only_hooks && count > 0 && commands.is_empty())
+        });
         if let Some(command) = command {
             let entry = match provider {
                 AgentProvider::Codex => {
                     json!({"type":"command","command":command,"timeout":if *event == "Interrupt" { 3 } else { 60 }})
                 }
                 AgentProvider::ClaudeCode => json!({"type":"command","command":command}),
-                _ => json!({"command":command}),
+                AgentProvider::OpenCode | AgentProvider::Pi => {
+                    unreachable!("extension provider")
+                }
             };
-            entries.push(if settings.grouped {
-                json!({"hooks":[entry]})
-            } else {
-                entry
-            });
+            entries.push(json!({"hooks":[entry]}));
         } else if before > 0 && entries.is_empty() {
             hooks.remove(*event);
         }
-    }
-    if command.is_some() && provider == AgentProvider::Cursor {
-        document.entry("version").or_insert_with(|| json!(1));
     }
     Ok(())
 }
@@ -308,6 +277,15 @@ mod tests {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         for (provider, path, event, existing) in [
             (
+                AgentProvider::Codex,
+                ".codex/hooks.json",
+                "Stop",
+                json!({"hooks":{
+                    "Stop":[{"hooks":[{"type":"command","command":"local task"}]}],
+                    "Other":[{"hooks":[{"command":"untouched"}]}]
+                }}),
+            ),
+            (
                 AgentProvider::ClaudeCode,
                 ".claude/settings.local.json",
                 "Stop",
@@ -315,12 +293,6 @@ mod tests {
                     "Stop":[{"matcher":"custom","hooks":[{"type":"command","command":"local task"}]}],
                     "Other":[{"hooks":[{"command":"untouched"}]}]
                 }}),
-            ),
-            (
-                AgentProvider::Cursor,
-                ".cursor/hooks.json",
-                "stop",
-                json!({"version":1,"hooks":{"stop":[{"command":"local task"}]}}),
             ),
         ] {
             let root = &fs::canonicalize(fixture.root()).unwrap();
@@ -378,16 +350,6 @@ mod tests {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fs::canonicalize(fixture.root()).unwrap();
         for (provider, name, marker) in [
-            (
-                AgentProvider::Grok,
-                ".grok/hooks/cate-hook.json",
-                "StopCancelled",
-            ),
-            (
-                AgentProvider::Kiro,
-                ".kiro/hooks/cate-hook.json",
-                "cate-hook-UserPromptSubmit",
-            ),
             (
                 AgentProvider::OpenCode,
                 ".opencode/plugin/cate-hook.js",

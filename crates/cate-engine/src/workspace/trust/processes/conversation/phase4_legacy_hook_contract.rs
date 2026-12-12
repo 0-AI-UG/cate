@@ -1,4 +1,4 @@
-use super::{Transcript, grok_transcript_path, kiro};
+use super::Transcript;
 use crate::TrustedProcessSpec;
 use cate_model::{AgentHookKind, AgentProvider, normalize_agent_hook};
 use cate_test_support::TestRun;
@@ -78,106 +78,10 @@ fn claude_and_codex_bind_the_reported_transcript_to_the_configured_provider_stor
 }
 
 #[test]
-fn cursor_accepts_a_late_transcript_and_preserves_its_binding_on_a_file_edit() {
-    let run = TestRun::new().unwrap();
-    let workspace = run.root().join("workspace");
-    let home = run.root().join("cursor");
-    let mut transcript = transcript(AgentProvider::Cursor, "CURSOR_DATA_DIR", &home, &workspace);
-    let mut report = json!({
-        "hook_event_name": "sessionStart",
-        "session_id": SESSION,
-        "conversation_id": SESSION,
-        "cwd": "",
-        "workspace_roots": [workspace],
-        "transcript_path": null,
-    });
-    assert!(!observe(
-        &mut transcript,
-        AgentHookKind::SessionStart,
-        &report
-    ));
-    assert!(transcript.source.is_none());
-
-    let relative = format!("bucket/agent-transcripts/{SESSION}/{SESSION}.jsonl");
-    report["hook_event_name"] = json!("beforeSubmitPrompt");
-    report["transcript_path"] = json!(transcript.root.join(&relative));
-    assert!(observe(&mut transcript, AgentHookKind::TurnStart, &report));
-    let source = transcript.source.clone().unwrap();
-    assert_eq!(source.session, SESSION);
-    assert_eq!(source.relative, Path::new(&relative));
-
-    report["hook_event_name"] = json!("afterFileEdit");
-    report["file_path"] = json!(workspace.join("a.ts"));
-    report["edits"] = json!([{"old_string":"a", "new_string":"b"}]);
-    observe(&mut transcript, AgentHookKind::TurnResume, &report);
-    assert!(transcript.source.as_ref() == Some(&source));
-}
-
-#[test]
-fn grok_binds_a_transcript_only_in_the_authenticated_workspace_bucket() {
-    let run = TestRun::new().unwrap();
-    let root = run.root().canonicalize().unwrap();
-    let workspace = root.join("workspace");
-    let unrelated = root.join("unrelated");
-    let mut transcript = transcript(
-        AgentProvider::Grok,
-        "GROK_HOME",
-        &root.join("grok"),
-        &workspace,
-    );
-    let relative = grok_transcript_path(&workspace, SESSION).unwrap();
-    let mut report = json!({
-        "hookEventName": "session_start",
-        "sessionId": SESSION,
-        "cwd": unrelated,
-        "transcriptPath": transcript.root.join(grok_transcript_path(&unrelated, SESSION).unwrap()),
-    });
-    assert!(!observe(
-        &mut transcript,
-        AgentHookKind::SessionStart,
-        &report
-    ));
-    assert!(transcript.source.is_none());
-    report["cwd"] = json!(workspace);
-    report["transcriptPath"] = json!(transcript.root.join(&relative));
-    assert!(observe(
-        &mut transcript,
-        AgentHookKind::SessionStart,
-        &report
-    ));
-    let source = transcript.source.unwrap();
-    assert_eq!(source.session, SESSION);
-    assert_eq!(source.relative, relative);
-}
-
-#[test]
-fn kiro_and_opencode_keep_conversation_access_scoped_to_the_runtime_checkout() {
+fn opencode_keeps_conversation_access_scoped_to_the_runtime_checkout() {
     let run = TestRun::new().unwrap();
     let workspace = run.root().join("workspace");
     let unrelated = run.root().join("unrelated");
-    let mut kiro = transcript(
-        AgentProvider::Kiro,
-        "KIRO_HOME",
-        &run.root().join("kiro"),
-        &workspace,
-    );
-    let spawn = json!({
-        "hook_event_name": "agentSpawn",
-        "session_id": SESSION,
-        "cwd": unrelated,
-    });
-    assert!(observe(&mut kiro, AgentHookKind::SessionStart, &spawn));
-    let candidate = kiro.source.unwrap();
-    assert_eq!(candidate.session, SESSION);
-    assert_eq!(
-        candidate.relative,
-        kiro::transcript_path(&workspace, SESSION)
-    );
-    assert_ne!(
-        candidate.relative,
-        kiro::transcript_path(&unrelated, SESSION)
-    );
-
     let database = run.root().join("opencode").join("opencode.db");
     let mut opencode = transcript(
         AgentProvider::OpenCode,

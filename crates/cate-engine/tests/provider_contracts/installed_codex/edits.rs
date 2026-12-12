@@ -145,7 +145,7 @@ async fn verify_native_patch(multi_file: bool) {
             );
         };
         assert_eq!(record.source, terminal.session);
-        assert_eq!(record.provider, AgentProvider::Codex);
+        assert_eq!(record.provider, AgentProvider::Codex.into());
         assert_eq!(record.conversation, page.provider_session);
         assert!(record.turn.is_some());
         let details = verify_captured_files(&mut peer, record, multi_file).await;

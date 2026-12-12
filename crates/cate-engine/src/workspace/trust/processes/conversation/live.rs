@@ -1,7 +1,7 @@
 use super::{
     Code, ConfinedAppendStamp, ConfinedDirectory, ReadPlan, RpcError, TranscriptStamp, TrustHandle,
-    api, codex, error, grok, prompts, read_page_from, read_with_archive_retry, resolve_kiro, rpc,
-    shown_plan, transcript_stamp,
+    api, codex, error, prompts, read_page_from, read_with_archive_retry, rpc, shown_plan,
+    transcript_stamp,
 };
 use cate_model::{AgentProvider, AgentStatus};
 use std::sync::{Arc, Mutex};
@@ -482,14 +482,6 @@ fn read_recent(
     cached: Option<&ObservedContent>,
     state: AgentStatus,
 ) -> Result<ObservedContent, RpcError> {
-    let mut kiro = resolve_kiro(directory, selected)?;
-    let provider_title = kiro.as_mut().and_then(|source| source.title.take());
-    if kiro.as_ref().is_some_and(|source| source.stamp.is_none()) {
-        return Ok(ObservedContent {
-            provider_title,
-            ..ObservedContent::default()
-        });
-    }
     let codex_index = (read.provider == AgentProvider::Codex)
         .then(|| codex::TitleIndex::open(directory, selected))
         .flatten();
@@ -498,20 +490,10 @@ fn read_recent(
     if let Some(cached) = cached
         && let Some(file) = &cached.file
     {
-        let stamp = if let Some(source) = &kiro {
-            source
-                .stamp
-                .map(|primary| TranscriptStamp { primary, wal: None })
-        } else {
-            transcript_stamp(directory, selected).ok()
-        };
+        let stamp = transcript_stamp(directory, selected).ok();
         if stamp == Some(file.stamp) && file.codex_lineage.as_deref() == lineage_identity {
             let mut cached = cached.clone();
-            if kiro.is_some() {
-                cached.provider_title = provider_title;
-            } else if read.provider == AgentProvider::Grok {
-                cached.provider_title = grok::title(directory, selected, Some(file.stamp.primary));
-            } else if read.provider == AgentProvider::Codex
+            if read.provider == AgentProvider::Codex
                 && cached.codex_index != codex_index.as_ref().map(|index| index.stamp)
             {
                 (cached.provider_title, cached.codex_index) = read_codex_title(
@@ -531,24 +513,13 @@ fn read_recent(
             return Ok(cached);
         }
     }
-    let data = read_page_from(
-        directory,
-        selected,
-        None,
-        kiro.as_ref(),
-        lineage.as_ref(),
-        archived,
-    )?;
+    let data = read_page_from(directory, selected, None, lineage.as_ref(), archived)?;
     let (provider_title, codex_index) = match read.provider {
         AgentProvider::Codex => read_codex_title(
             codex_index.as_ref(),
             directory,
             selected,
             data.stamp.primary,
-        ),
-        AgentProvider::Grok => (
-            grok::title(directory, selected, Some(data.stamp.primary)),
-            None,
         ),
         _ => (data.provider_title, None),
     };

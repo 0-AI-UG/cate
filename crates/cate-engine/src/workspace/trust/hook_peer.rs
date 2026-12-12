@@ -25,9 +25,7 @@ impl HookPeer {
             || getsid(Some(peer)).ok() == Some(owner)
             || (matches!(
                 provider,
-                cate_model::AgentProvider::ClaudeCode
-                    | cate_model::AgentProvider::Codex
-                    | cate_model::AgentProvider::Grok
+                cate_model::AgentProvider::ClaudeCode | cate_model::AgentProvider::Codex
             ) && self.descends_from(owner))
     }
 

@@ -10,18 +10,12 @@ mod agent_status;
 mod claude_interrupt;
 #[path = "phase2_agent_hooks/conversation_feed.rs"]
 mod conversation_feed;
-#[path = "phase2_agent_hooks/cursor_attachment.rs"]
-mod cursor_attachment;
-#[path = "phase2_agent_hooks/edit_cursor.rs"]
-mod edit_cursor;
 #[path = "phase2_agent_hooks/edit_store.rs"]
 mod edit_store;
 #[path = "phase2_agent_hooks/edit_turn.rs"]
 mod edit_turn;
 #[path = "phase2_agent_hooks/hook_receipts.rs"]
 mod hook_receipts;
-#[path = "phase2_agent_hooks/kiro_interrupt.rs"]
-mod kiro_interrupt;
 #[path = "phase2_agent_hooks/pi_auto_compaction.rs"]
 mod pi_auto_compaction;
 #[path = "phase2_agent_hooks/pi_automatic_work.rs"]
@@ -38,8 +32,6 @@ mod prompt_delivery;
 mod review_source;
 #[path = "phase2_agent_hooks/review_virtualization.rs"]
 mod review_virtualization;
-#[path = "phase2_agent_hooks/stamp_kiro.rs"]
-mod stamp_kiro;
 #[path = "phase2_agent_hooks/stamp_pi.rs"]
 mod stamp_pi;
 #[path = "phase2_agent_hooks/status_integration.rs"]
@@ -745,207 +737,6 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
     .expect("hook acknowledgment, retirement or deferred title exceeded its deadline");
 }
 
-const CURSOR_TITLE_SESSION: &str = "12345678-1234-4123-8123-123456789abc";
-const CURSOR_NATIVE_TITLE: &str = "A native Cursor project";
-
-fn cursor_transcript(cursor_home: &Path) -> std::path::PathBuf {
-    cursor_home
-        .join("projects/project/agent-transcripts")
-        .join(CURSOR_TITLE_SESSION)
-        .join(format!("{CURSOR_TITLE_SESSION}.jsonl"))
-}
-
-#[tokio::test]
-#[ignore = "spawned only inside a disposable Cursor fixture PTY"]
-async fn cursor_title_hook_fixture() {
-    if !hook_fixture_child_requested() {
-        return;
-    }
-    timeout(Duration::from_secs(8), async {
-        let home = std::path::PathBuf::from(std::env::var_os("CURSOR_DATA_DIR").unwrap());
-        let (mut read, mut write) = hook_peer().await;
-        let payload = serde_json::json!({
-            "hook_event_name": "beforeSubmitPrompt",
-            "conversation_id": CURSOR_TITLE_SESSION,
-            "workspace_roots": [std::env::current_dir().unwrap()],
-            "transcript_path": cursor_transcript(&home),
-        });
-        call::<api::ReportAgentHook>(
-            &mut read,
-            &mut write,
-            1,
-            &api::AgentHookReport {
-                payload: payload.as_object().unwrap().clone(),
-            },
-        )
-        .await;
-        fs::write("cursor-title-hook-acknowledged", b"").unwrap();
-        wait_for_file(Path::new("cursor-title-fixture-done")).await;
-    })
-    .await
-    .expect("disposable Cursor fixture did not finish");
-}
-
-enum CursorObservation {
-    NativeTitle,
-    IgnoredInterruptMarker,
-}
-
-async fn observe_cursor_hook(observation: CursorObservation) -> bool {
-    timeout(Duration::from_secs(15), async {
-        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let root = fixture.root().canonicalize().unwrap();
-        let workspace = root.join("p");
-        let home = root.join("home");
-        fs::create_dir(&workspace).unwrap();
-        fs::create_dir(&home).unwrap();
-        let cursor_home = home.join(".cursor");
-        let transcript = cursor_transcript(&cursor_home);
-        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-        let message = serde_json::json!({
-            "role": "user",
-            "message": { "content": "Cursor title fixture prompt" },
-        });
-        fs::write(&transcript, format!("{message}\n")).unwrap();
-        let metadata = cursor_home
-            .join("chats/0123456789abcdef0123456789abcdef")
-            .join(CURSOR_TITLE_SESSION)
-            .join("meta.json");
-        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
-        fs::write(
-            metadata,
-            serde_json::json!({
-                "schemaVersion": 1,
-                "hasConversation": true,
-                "title": CURSOR_NATIVE_TITLE,
-                "cwd": workspace,
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        let executable = root.join("cursor-agent");
-        script(
-            &executable,
-            r#"CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact cursor_title_hook_fixture --nocapture"#,
-        );
-        let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
-        let mut runtime = config
-            .start_local_terminals_with_shell(shell(home))
-            .await
-            .unwrap();
-        runtime
-            .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Cursor,
-                AgentLaunchProfile {
-                    executable,
-                    environment: BTreeMap::from([
-                        (
-                            "CURSOR_DATA_DIR".into(),
-                            cursor_home.to_str().unwrap().into(),
-                        ),
-                        (
-                            "CATE_AGENT_FIXTURE".into(),
-                            std::env::current_exe().unwrap().to_str().unwrap().into(),
-                        ),
-                    ]),
-                    hook_bridge: None,
-                },
-            )]))
-            .unwrap();
-        let trust = runtime.trust();
-        trust
-            .change(TrustChange {
-                expected: trust.current().cursor,
-                trusted: true,
-            })
-            .await
-            .unwrap();
-        let doc = runtime.document_handle().clone();
-        let panel_id = PanelId::new("cursor-title").unwrap();
-        add_terminal(&doc, &panel_id, 1, None).await;
-
-        let (shutdown, stopped) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let (mut read, mut write) = owner_peer(&config).await;
-        let target =
-            launch_terminal(&mut read, &mut write, 1, &panel_id, AgentProvider::Cursor).await;
-        wait_for_file(&workspace.join("cursor-title-hook-acknowledged")).await;
-        let mut conversation = cate_client::AgentConversationFeed::new(target.clone());
-        let update =
-            call::<agent::PollConversation>(&mut read, &mut write, 3, &conversation.request())
-                .await;
-        conversation.apply(update).unwrap();
-        let page = conversation.snapshot().unwrap().page.as_ref().unwrap();
-        assert_eq!(page.provider, AgentProvider::Cursor);
-        assert_eq!(page.provider_session, CURSOR_TITLE_SESSION);
-        assert_eq!(page.messages[0].text, "Cursor title fixture prompt");
-
-        let mut peer = ActivityPeer {
-            read,
-            write,
-            next_request: 4,
-        };
-        let observed = match observation {
-            CursorObservation::NativeTitle => timeout(Duration::from_secs(3), async {
-                loop {
-                    let snapshot = doc.snapshot().await.unwrap();
-                    if snapshot.document.panels[&panel_id].title == CURSOR_NATIVE_TITLE
-                        && snapshot.sequence == snapshot.durable_through
-                    {
-                        break;
-                    }
-                    sleep(Duration::from_millis(20)).await;
-                }
-            })
-            .await
-            .is_ok(),
-            CursorObservation::IgnoredInterruptMarker => {
-                use std::io::Write;
-                let running = peer.request::<agent::Activity>(&()).await;
-                let entry = running.entries.iter().find(|entry| entry.terminal == target.terminal).unwrap();
-                assert_eq!(entry.provider, AgentProvider::Cursor);
-                assert_eq!(entry.status, cate_model::AgentStatus::Running);
-                let mut file = fs::OpenOptions::new().append(true).open(transcript).unwrap();
-                writeln!(file, "{}", serde_json::json!({
-                    "type": "user",
-                    "sessionId": CURSOR_TITLE_SESSION,
-                    "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]},
-                })).unwrap();
-                drop(file);
-                sleep(Duration::from_millis(650)).await;
-                peer.request::<agent::Activity>(&()).await == running
-            }
-        };
-        fs::write(workspace.join("cursor-title-fixture-done"), b"").unwrap();
-        drop(peer);
-        shutdown.send(()).unwrap();
-        serving.await.unwrap().unwrap();
-        observed
-    })
-    .await
-    .expect("disposable Cursor runtime did not finish its hook observation")
-}
-
-#[tokio::test]
-async fn the_cursor_submit_hook_does_not_watch_for_claude_transcript_interrupts() {
-    assert!(
-        observe_cursor_hook(CursorObservation::IgnoredInterruptMarker).await,
-        "an ordinary Cursor transcript append must not finish the running Cursor turn"
-    );
-}
-
-#[tokio::test]
-#[ignore = "gap: legacy-cursor-native-title-not-projected"]
-async fn the_cursor_submit_hook_publishes_the_native_chat_title() {
-    assert!(
-        observe_cursor_hook(CursorObservation::NativeTitle).await,
-        "an authenticated Cursor prompt admitted the matching transcript but did not project its native chat title"
-    );
-}
-
 async fn codex_shell_continuation(user_url: Option<&str>) {
     timeout(Duration::from_secs(15), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
@@ -1309,7 +1100,7 @@ exec /bin/cat
                 "absent"
             }
         );
-        for unrelated in [".claude", ".codex", ".cursor", ".kiro"] {
+        for unrelated in [".claude", ".codex"] {
             if hook_relative.parent() != Some(Path::new(unrelated)) {
                 assert!(!linked_path.join(unrelated).exists());
             }

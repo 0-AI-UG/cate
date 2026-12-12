@@ -193,7 +193,7 @@ pub(super) async fn verify_sub_agent_record(
         );
     };
     assert_eq!(record.source, resource.session);
-    assert_eq!(record.provider, AgentProvider::ClaudeCode);
+    assert_eq!(record.provider, AgentProvider::ClaudeCode.into());
     assert_eq!(record.conversation, session);
     let path = FilePath::Utf8(FILE.into());
     let [file] = record.files.as_slice() else {
@@ -315,7 +315,7 @@ pub(super) async fn verify_record(
     );
     assert_eq!(history.next, None);
     assert_eq!(record.source, resource.session);
-    assert_eq!(record.provider, AgentProvider::ClaudeCode);
+    assert_eq!(record.provider, AgentProvider::ClaudeCode.into());
     assert_eq!(record.conversation, session);
     let [file] = record.files.as_slice() else {
         panic!("expected one Claude native Review file: {:?}", record.files);

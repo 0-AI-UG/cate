@@ -439,11 +439,8 @@ async fn all_registered_provider_setup_actions_start_and_cancel_only_their_nativ
         let providers = [
             (AgentProvider::ClaudeCode, "auth login"),
             (AgentProvider::Codex, "login --device-auth"),
-            (AgentProvider::Cursor, "login"),
-            (AgentProvider::Grok, "login --device-auth"),
             (AgentProvider::OpenCode, "auth login"),
             (AgentProvider::Pi, ""),
-            (AgentProvider::Kiro, "login --use-device-flow"),
         ];
         let mut still_running = Vec::new();
         for (provider, argv) in providers {
@@ -480,7 +477,7 @@ async fn all_registered_provider_setup_actions_start_and_cancel_only_their_nativ
         assert!(still_running.is_empty(), "Providers Cancel received DiscardRequired and kept these synthetic login terminals running: {still_running:?}");
     })
     .await
-    .expect("seven local native setup terminals deadline");
+    .expect("local native setup terminals deadline");
 }
 
 #[tokio::test]
@@ -562,7 +559,7 @@ async fn the_workspace_setup_rows_show_safe_plan_without_disclosing_identity_fie
     tokio::time::timeout(Duration::from_secs(15), async {
         let workspace = SetupWorkspace::open(&[AgentProvider::Codex], None).await;
         let setup = workspace.owner.screen().setups.as_ref().unwrap();
-        assert_eq!(setup.len(), 7);
+        assert_eq!(setup.len(), AgentProvider::ALL.len());
         assert!(
             AgentProvider::ALL
                 .iter()

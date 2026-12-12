@@ -339,7 +339,7 @@ mod tests {
                 revision,
                 snapshot: rpc::ConversationSnapshot {
                     terminal: target.clone(),
-                    provider: AgentProvider::Kiro,
+                    provider: AgentProvider::Codex,
                     state,
                     generation,
                     provider_title: None,

@@ -128,11 +128,8 @@ impl AgentActivity {
             .session_id()
             .zip(event.session_id)
             .is_some_and(|(current, incoming)| current != incoming);
-        let exact_session_end = event.kind == Hook::SessionEnd
-            && matches!(
-                self.provider,
-                AgentProvider::Kiro | AgentProvider::ClaudeCode
-            );
+        let exact_session_end =
+            event.kind == Hook::SessionEnd && self.provider == AgentProvider::ClaudeCode;
         if exact_session_end
             && (event.session_id.is_none_or(str::is_empty) || self.session_id() != event.session_id)
         {
@@ -175,15 +172,6 @@ impl AgentActivity {
             && !self.accepts_turn(event)
         {
             return None;
-        }
-        if self.provider == AgentProvider::Kiro
-            && event.kind == Hook::TurnResume
-            && event.turn_id.is_none()
-            && self.waiting_after_completion
-        {
-            // The tool report can still capture an edit. Without a turn ID it
-            // cannot reopen activity after Kiro has completed the turn.
-            return Some(false);
         }
         if event.kind == Hook::SessionStart {
             self.session_fence = None;

@@ -17,16 +17,14 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_OUTPUT_BYTES: u64 = 256 * 1024;
 
 /// The CLI's own account status command (legacy `AGENT_SETUP_ADAPTERS`).
-/// Grok and Pi have no machine-readable one; Cate does not infer sign-in
-/// from their config or token files.
+/// Pi has no machine-readable one; Cate does not infer sign-in from its config
+/// or token files.
 fn status_args(provider: AgentProvider) -> Option<&'static [&'static str]> {
     Some(match provider {
         AgentProvider::ClaudeCode => &["auth", "status", "--json"],
         AgentProvider::Codex => &["login", "status"],
-        AgentProvider::Cursor => &["status", "--format", "json"],
-        AgentProvider::Kiro => &["whoami", "--format", "json"],
         AgentProvider::OpenCode => &["auth", "list"],
-        AgentProvider::Grok | AgentProvider::Pi => return None,
+        AgentProvider::Pi => return None,
     })
 }
 
@@ -35,9 +33,7 @@ fn status_args(provider: AgentProvider) -> Option<&'static [&'static str]> {
 pub(super) fn sign_in_args(provider: AgentProvider) -> &'static [&'static str] {
     match provider {
         AgentProvider::ClaudeCode | AgentProvider::OpenCode => &["auth", "login"],
-        AgentProvider::Codex | AgentProvider::Grok => &["login", "--device-auth"],
-        AgentProvider::Cursor => &["login"],
-        AgentProvider::Kiro => &["login", "--use-device-flow"],
+        AgentProvider::Codex => &["login", "--device-auth"],
         AgentProvider::Pi => &[],
     }
 }
@@ -51,15 +47,6 @@ pub(super) fn install_script(provider: AgentProvider) -> &'static str {
             "curl --fail --show-error --silent --location 'https://claude.ai/install.sh' | bash"
         }
         AgentProvider::Codex => "npm install -g @openai/codex",
-        AgentProvider::Cursor => {
-            "curl --fail --show-error --silent --location 'https://cursor.com/install' | bash"
-        }
-        AgentProvider::Grok => {
-            "curl --fail --show-error --silent --location 'https://x.ai/cli/install.sh' | bash"
-        }
-        AgentProvider::Kiro => {
-            "curl --fail --show-error --silent --location 'https://cli.kiro.dev/install' | bash"
-        }
         AgentProvider::OpenCode => "npm install -g opencode-ai",
         AgentProvider::Pi => "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
     }
@@ -193,18 +180,6 @@ fn sign_in(provider: AgentProvider, output: &Output) -> AgentSignIn {
                 method = Some("api_key".into());
             }
         }
-        AgentProvider::Kiro => {
-            if ["not logged in", "not signed in", "not authenticated"]
-                .iter()
-                .any(|phrase| text.contains(phrase))
-                || parsed.get("account").is_some_and(Value::is_null)
-            {
-                signed_in = Some(false);
-            }
-            if parsed["accountType"] == "ApiKey" && output.success {
-                signed_in = Some(true);
-            }
-        }
         AgentProvider::OpenCode => {
             // `N credentials` in its listing.
             let words: Vec<&str> = text.split_whitespace().collect();
@@ -240,27 +215,12 @@ pub(super) async fn inspect(
     };
     let installation = installation(provider, run(&profile, &["--version"]).await);
     let installed = matches!(installation, AgentInstallation::Installed { .. });
-    let mut sign_in = match status_args(provider).filter(|_| installed) {
+    let sign_in = match status_args(provider).filter(|_| installed) {
         Some(args) => run(&profile, args)
             .await
             .map_or(AgentSignIn::Unknown, |output| sign_in(provider, &output)),
         None => AgentSignIn::Unknown,
     };
-    // Cursor's status describes its subscription login even when the CLI
-    // uses an API key from its launch environment. Configured does not mean
-    // Cursor verified the key (legacy setup service).
-    if provider == AgentProvider::Cursor
-        && installed
-        && profile
-            .environment
-            .get("CURSOR_API_KEY")
-            .is_some_and(|key| !key.trim().is_empty())
-    {
-        sign_in = AgentSignIn::SignedIn {
-            plan: None,
-            method: Some("api_key".into()),
-        };
-    }
     AgentSetup {
         provider,
         installation,
@@ -318,10 +278,6 @@ mod tests {
             }
         );
         assert_eq!(
-            sign_in(AgentProvider::Kiro, &output(r#"{"account":null}"#, true)),
-            AgentSignIn::SignedOut
-        );
-        assert_eq!(
             sign_in(AgentProvider::OpenCode, &output("0 credentials", true)),
             AgentSignIn::SignedOut
         );
@@ -332,10 +288,6 @@ mod tests {
             ),
             AgentSignIn::SignedIn { .. }
         ));
-        assert_eq!(
-            sign_in(AgentProvider::Cursor, &output("unreadable", true)),
-            AgentSignIn::Unknown
-        );
     }
 
     /// The legacy `native authentication status parsing` table.
@@ -382,42 +334,9 @@ mod tests {
             ),
             (Codex, "API key configured", false, Status::Unknown),
             (Codex, "Not logged in", false, Status::Out),
-            (
-                Cursor,
-                r#"{"status":"unauthenticated","isAuthenticated":false}"#,
-                true,
-                Status::Out,
-            ),
-            (
-                Cursor,
-                r#"{"status":"authenticated","isAuthenticated":true,"email":"user@example.test"}"#,
-                true,
-                Status::In,
-            ),
-            (Kiro, r#"{"account":null}"#, false, Status::Out),
-            (
-                Kiro,
-                r#"{"accountType":"ApiKey","email":null}"#,
-                true,
-                Status::In,
-            ),
-            (
-                Kiro,
-                r#"{"accountType":"ApiKey","email":null}"#,
-                false,
-                Status::Unknown,
-            ),
-            (
-                Kiro,
-                r#"{"email":"user@example.test","accountType":"BuilderId"}"#,
-                true,
-                Status::In,
-            ),
             (OpenCode, "└  0 credentials", true, Status::Out),
             (OpenCode, "└  2 credentials", true, Status::In),
-            (Grok, "", true, Status::Unknown),
             (ClaudeCode, "upstream unavailable", false, Status::Unknown),
-            (Cursor, "{invalid json", false, Status::Unknown),
         ];
         for (provider, text, success, expected) in cases {
             let status = match sign_in(provider, &output(text, success)) {
@@ -443,11 +362,6 @@ mod tests {
                 serde_json::json!({"status":"signedIn","method":"oauth"}),
             ),
             (
-                AgentProvider::Cursor,
-                r#"{"isAuthenticated":false,"accessToken":"fixture-only"}"#,
-                serde_json::json!({"status":"signedOut"}),
-            ),
-            (
                 AgentProvider::Codex,
                 "Not logged in",
                 serde_json::json!({"status":"signedOut"}),
@@ -465,7 +379,7 @@ mod tests {
     #[test]
     fn setup_commands_select_native_login_and_install_for_every_provider() {
         use AgentProvider::*;
-        let cases: [(AgentProvider, &[&str], &str); 7] = [
+        let cases: [(AgentProvider, &[&str], &str); 4] = [
             (
                 ClaudeCode,
                 &["auth", "login"],
@@ -476,22 +390,11 @@ mod tests {
                 &["login", "--device-auth"],
                 "npm install -g @openai/codex",
             ),
-            (Cursor, &["login"], "https://cursor.com/install"),
-            (
-                Grok,
-                &["login", "--device-auth"],
-                "https://x.ai/cli/install.sh",
-            ),
             (OpenCode, &["auth", "login"], "npm install -g opencode-ai"),
             (
                 Pi,
                 &[],
                 "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
-            ),
-            (
-                Kiro,
-                &["login", "--use-device-flow"],
-                "https://cli.kiro.dev/install",
             ),
         ];
         assert_eq!(cases.map(|(provider, _, _)| provider), AgentProvider::ALL);
@@ -552,7 +455,7 @@ mod tests {
             .build()
             .unwrap();
         let setup = runtime.block_on(inspect(AgentProvider::ClaudeCode, Some(profile)));
-        let missing = runtime.block_on(inspect(AgentProvider::Grok, None));
+        let missing = runtime.block_on(inspect(AgentProvider::Pi, None));
         assert_eq!(
             setup,
             AgentSetup {
@@ -569,53 +472,5 @@ mod tests {
         );
         assert!(setup.valid());
         assert_eq!(missing.installation, AgentInstallation::Missing);
-    }
-
-    #[test]
-    fn cursor_reports_an_api_key_from_its_launch_environment() {
-        let fixture = cate_test_support::TestRun::new_in(std::path::Path::new("/tmp")).unwrap();
-        let executable = fixture.root().join("cursor-agent");
-        std::fs::write(
-            &executable,
-            "#!/bin/sh
-case \"$1\" in\n\
-             --version) echo \"2026.09.02-c22c1a3\";;\n\
-             status) echo '{\"isAuthenticated\":false}';;\n\
-             esac\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let inspect_with = |key: Option<&str>| {
-            runtime.block_on(inspect(
-                AgentProvider::Cursor,
-                Some(AgentLaunchProfile {
-                    executable: executable.clone(),
-                    environment: key
-                        .into_iter()
-                        .map(|key| ("CURSOR_API_KEY".into(), key.into()))
-                        .collect(),
-                    hook_bridge: None,
-                }),
-            ))
-        };
-        let with_key = inspect_with(Some("cursor-fixture-key"));
-        assert_eq!(
-            with_key.sign_in,
-            AgentSignIn::SignedIn {
-                plan: None,
-                method: Some("api_key".into()),
-            }
-        );
-        assert!(
-            !serde_json::to_string(&with_key)
-                .unwrap()
-                .contains("cursor-fixture-key")
-        );
-        assert_eq!(inspect_with(None).sign_in, AgentSignIn::SignedOut);
-        assert_eq!(inspect_with(Some("  ")).sign_in, AgentSignIn::SignedOut);
     }
 }

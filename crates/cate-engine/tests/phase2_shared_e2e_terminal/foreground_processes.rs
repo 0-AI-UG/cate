@@ -79,10 +79,10 @@ async fn assert_generic_foreground(fixture: &mut SharedTerminal, expected: &str)
 #[tokio::test]
 async fn foreground_launchers_keep_their_own_names_when_descendants_resemble_providers() {
     let mut fixture = SharedTerminal::start().await;
-    for name in ["npm exec grok", "npm run dev", "Electron"] {
+    for name in ["npm exec codex", "npm run dev", "Electron"] {
         executable_alias(&fixture.workspace, "/bin/zsh", name);
     }
-    for name in ["grok-0.1.2", "claude", "codex", "opencode"] {
+    for name in ["codex-0.1.2", "claude", "codex", "opencode"] {
         executable_alias(&fixture.workspace, "/bin/sleep", name);
     }
     fs::write(
@@ -97,10 +97,13 @@ wait
 "#,
     )
     .unwrap();
-    let grok = br#"./'npm exec grok' -f -c './grok-0.1.2 60 & printf "%s %s\n" "$$" "$!" > processes; wait'"#;
+    let launcher = br#"./'npm exec codex' -f -c './codex-0.1.2 60 & printf "%s %s\n" "$$" "$!" > processes; wait'"#;
     let probes = br#"./'npm run dev' -f -c './Electron -f ./probe-launcher "$$"; wait'"#;
     for (command, processes) in [
-        (grok.as_slice(), ["npm exec grok", "grok-0.1.2"].as_slice()),
+        (
+            launcher.as_slice(),
+            ["npm exec codex", "codex-0.1.2"].as_slice(),
+        ),
         (
             probes.as_slice(),
             [
@@ -139,10 +142,10 @@ async fn bare_and_absolute_agent_commands_resolve_from_the_native_foreground_nam
     for name in ["claude", "codex"] {
         executable_alias(&fixture.workspace, "/bin/sleep", name);
     }
-    let cursor_path = fixture.workspace.join("Cursor tools");
-    fs::create_dir(&cursor_path).unwrap();
-    executable_alias(&cursor_path, "/bin/sleep", "cursor-agent");
-    executable_alias(&fixture.workspace, "/bin/zsh", "kiro-cli");
+    let tools = fixture.workspace.join("Agent tools");
+    fs::create_dir(&tools).unwrap();
+    executable_alias(&tools, "/bin/sleep", "opencode");
+    executable_alias(&fixture.workspace, "/bin/zsh", "pi");
     fs::write(fixture.workspace.join("chat"), "/bin/sleep 60\nexit 0\n").unwrap();
     raw_input(
         &mut fixture.a,
@@ -156,11 +159,11 @@ async fn bare_and_absolute_agent_commands_resolve_from_the_native_foreground_nam
         ("claude 60", "claude", AgentProvider::ClaudeCode),
         (r#""$PWD/codex" 60"#, "codex", AgentProvider::Codex),
         (
-            r#""$PWD/Cursor tools/cursor-agent" 60"#,
-            "cursor-agent",
-            AgentProvider::Cursor,
+            r#""$PWD/Agent tools/opencode" 60"#,
+            "opencode",
+            AgentProvider::OpenCode,
         ),
-        (r#""$PWD/kiro-cli" chat"#, "kiro-cli", AgentProvider::Kiro),
+        (r#""$PWD/pi" chat"#, "pi", AgentProvider::Pi),
     ] {
         raw_input(
             &mut fixture.a,

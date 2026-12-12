@@ -6,14 +6,11 @@ use cate_model::AgentProvider;
 use cate_protocol::agent_rpc::HistoricalUsageBucket;
 
 /// The legacy reading order of every chart and table.
-pub(super) const AGENT_ORDER: [AgentProvider; 7] = [
+pub(super) const AGENT_ORDER: [AgentProvider; 4] = [
     AgentProvider::Codex,
     AgentProvider::ClaudeCode,
-    AgentProvider::Grok,
     AgentProvider::OpenCode,
-    AgentProvider::Kiro,
     AgentProvider::Pi,
-    AgentProvider::Cursor,
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

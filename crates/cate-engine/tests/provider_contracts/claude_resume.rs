@@ -1,4 +1,5 @@
 use super::*;
+use cate_engine::{ShellCandidate, TerminalShellProfile};
 
 #[path = "stamp_rotation.rs"]
 mod stamp_rotation;
@@ -96,14 +97,22 @@ async fn claude_resume_requires_authenticated_turn_evidence_and_preserves_transc
             Some("UserPromptSubmit"),
             Some("Notification"),
         ] {
-            check_resume(event).await;
+            check_resume(event, false).await;
         }
     })
     .await
     .expect("Claude resume fixture deadline");
 }
 
-async fn check_resume(event: Option<&str>) {
+/// An older runtime kept such a file for Cursor, Grok and Kiro.
+#[tokio::test]
+async fn a_terminal_saved_with_a_former_agent_opens_as_a_plain_terminal() {
+    timeout(Duration::from_secs(30), check_resume(Some("Stop"), true))
+        .await
+        .expect("former agent terminal fixture deadline");
+}
+
+async fn check_resume(event: Option<&str>, former: bool) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let root = fixture.root().canonicalize().unwrap();
     let workspace = root.join("p");
@@ -157,7 +166,27 @@ async fn check_resume(event: Option<&str>) {
     stop.send(()).unwrap();
     serving.await.unwrap().unwrap();
 
-    let mut runtime = config.start_local_terminals().await.unwrap();
+    if former {
+        let directory = config.runtime.directory();
+        fs::rename(
+            directory.join("claude-resume.json"),
+            directory.join("grok-resume.json"),
+        )
+        .unwrap();
+    }
+    let mut runtime = config
+        .start_local_terminals_with_shell(TerminalShellProfile {
+            preferred: Some(ShellCandidate {
+                program: "/bin/sh".into(),
+                args: vec![],
+            }),
+            fallbacks: vec![],
+            home: root.clone(),
+            terminal_type: "xterm-256color".into(),
+            environment: BTreeMap::new(),
+        })
+        .await
+        .unwrap();
     runtime
         .configure_agent_launches(BTreeMap::from([(provider, profile)]))
         .unwrap();
@@ -169,9 +198,16 @@ async fn check_resume(event: Option<&str>) {
     let restored = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0);
     assert_eq!(restored.id.panel, session.panel);
     assert_ne!(restored.id.epoch, session.epoch);
-    assert_eq!(restored.can_resume_agent, event.is_some(), "{event:?}");
-    if event.is_none() {
+    let resumable = event.is_some() && !former;
+    assert_eq!(restored.can_resume_agent, resumable, "{event:?}");
+    if !resumable {
         assert_eq!(restored.state, rpc::SessionState::Idle);
+        let shell = launch(provider, restored.id).terminal;
+        let launched = peer.call::<rpc::Shell>(&shell).await;
+        assert!(
+            matches!(launched.launch.outcome, rpc::LaunchOutcome::Started { .. }),
+            "{launched:?}"
+        );
     } else {
         assert_eq!(restored.state, rpc::SessionState::Exited);
         let mut request = rpc::ResumeAgentRequest {

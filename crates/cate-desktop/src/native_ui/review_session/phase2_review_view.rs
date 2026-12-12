@@ -48,13 +48,13 @@ async fn recorded_review_mounts_lazily_and_keeps_source_identity_while_filters_l
     let records = &initial.page.as_ref().unwrap().records;
     let contributors = records
         .iter()
-        .map(|record| (record.source.panel.as_str(), record.provider))
+        .map(|record| (record.source.panel.as_str(), record.provider.clone()))
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
         contributors,
         [
-            ("one", cate_model::AgentProvider::Codex),
-            ("two", cate_model::AgentProvider::Codex),
+            ("one", cate_model::AgentProvider::Codex.into()),
+            ("two", cate_model::AgentProvider::Codex.into()),
         ]
         .into()
     );

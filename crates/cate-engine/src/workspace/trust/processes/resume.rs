@@ -127,9 +127,6 @@ impl Stamps {
         let name = match provider {
             AgentProvider::ClaudeCode => "claude-resume.json",
             AgentProvider::Codex => "codex-resume.json",
-            AgentProvider::Cursor => "cursor-resume.json",
-            AgentProvider::Grok => "grok-resume.json",
-            AgentProvider::Kiro => "kiro-resume.json",
             AgentProvider::OpenCode => "opencode-resume.json",
             AgentProvider::Pi => "pi-resume.json",
         };

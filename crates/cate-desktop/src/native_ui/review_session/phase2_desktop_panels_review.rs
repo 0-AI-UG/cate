@@ -32,7 +32,7 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
             panel: PanelId::new("terminal").unwrap(),
             generation: 1,
         },
-        provider: AgentProvider::Codex,
+        provider: AgentProvider::Codex.into(),
         conversation: "fixture".into(),
         turn: None,
         pull_request: None,

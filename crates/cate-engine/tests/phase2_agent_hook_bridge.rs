@@ -608,7 +608,7 @@ async fn refreshing_native_agent_activity_reports_when_context_was_delivered() {
 }
 
 #[tokio::test]
-#[ignore = "spawned only inside a disposable Grok or Claude fixture PTY"]
+#[ignore = "spawned only inside a disposable Codex or Claude fixture PTY"]
 async fn cross_provider_hook_child() {
     if !hook_fixture_child_requested() {
         return;
@@ -616,17 +616,15 @@ async fn cross_provider_hook_child() {
     timeout(Duration::from_secs(12), async {
         let own = std::env::var("CATE_AGENT_PROVIDER").unwrap();
         let claude = ".claude/settings.local.json";
-        let grok = ".grok/hooks/cate-hook.json";
+        let codex = ".codex/hooks.json";
         let wrong_settings = match own.as_str() {
-            "grok" => claude,
-            "claude-code" => grok,
+            "codex" => claude,
+            "claude-code" => codex,
             _ => panic!("unexpected fixture provider {own:?}"),
         };
         let payload = json!({
             "hook_event_name": "SessionStart",
-            "hookEventName": "session_start",
             "session_id": SESSION,
-            "sessionId": SESSION,
             "cwd": std::env::current_dir().unwrap(),
         });
         fs::write(format!("{own}-ready"), b"").unwrap();
@@ -634,11 +632,11 @@ async fn cross_provider_hook_child() {
         let wrong: Value = serde_json::from_slice(&fs::read(wrong_settings).unwrap()).unwrap();
         generated_hook(&wrong, "SessionStart", &payload);
         fs::write(format!("{own}-mismatch-replied"), b"").unwrap();
-        if own == "grok" {
+        if own == "codex" {
             wait_for_file(Path::new("exercise-provider-match")).await;
-            let own: Value = serde_json::from_slice(&fs::read(grok).unwrap()).unwrap();
+            let own: Value = serde_json::from_slice(&fs::read(codex).unwrap()).unwrap();
             generated_hook(&own, "SessionStart", &payload);
-            fs::write("grok-match-replied", b"").unwrap();
+            fs::write("codex-match-replied", b"").unwrap();
         }
         wait_for_file(Path::new("retire-provider-fixtures")).await;
     })
@@ -661,7 +659,7 @@ async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() 
             &bridge,
         )
         .unwrap();
-        let profiles = [AgentProvider::ClaudeCode, AgentProvider::Grok]
+        let profiles = [AgentProvider::ClaudeCode, AgentProvider::Codex]
             .into_iter()
             .map(|provider| {
                 let executable = root.join(provider.definition().executable);
@@ -671,13 +669,10 @@ async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() 
                 )
                 .unwrap();
                 fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-                let mut environment = BTreeMap::from([(
+                let environment = BTreeMap::from([(
                     "CATE_AGENT_FIXTURE".into(),
                     std::env::current_exe().unwrap().to_str().unwrap().into(),
                 )]);
-                if provider == AgentProvider::Grok {
-                    environment.insert("GROK_HOOK_EVENT".into(), "session_start".into());
-                }
                 (provider, AgentLaunchProfile {
                     executable,
                     environment,
@@ -707,33 +702,33 @@ async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() 
             .unwrap();
         let doc = runtime.document_handle();
         let claude = PanelId::new("claude-provider-fixture").unwrap();
-        let grok = PanelId::new("grok-provider-fixture").unwrap();
+        let codex = PanelId::new("codex-provider-fixture").unwrap();
         add_terminal(doc, &claude, 1).await;
-        add_terminal(doc, &grok, 2).await;
+        add_terminal(doc, &codex, 2).await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
         let mut peer = connect_owner(&config).await;
         let claude = launch_agent(&mut peer, &claude, AgentProvider::ClaudeCode).await;
-        let grok = launch_agent(&mut peer, &grok, AgentProvider::Grok).await;
+        let codex = launch_agent(&mut peer, &codex, AgentProvider::Codex).await;
         wait_for_file(&workspace.join("claude-code-ready")).await;
-        wait_for_file(&workspace.join("grok-ready")).await;
+        wait_for_file(&workspace.join("codex-ready")).await;
         let baseline = peer.call::<agent::Activity>(&()).await;
         assert_eq!(baseline.entries.len(), 2);
         assert!(baseline.entries.iter().all(|entry| entry.status == AgentStatus::Unknown));
 
         fs::write(workspace.join("exercise-provider-mismatch"), b"").unwrap();
         wait_for_file(&workspace.join("claude-code-mismatch-replied")).await;
-        wait_for_file(&workspace.join("grok-mismatch-replied")).await;
+        wait_for_file(&workspace.join("codex-mismatch-replied")).await;
         assert_eq!(peer.call::<agent::Activity>(&()).await, baseline);
 
         fs::write(workspace.join("exercise-provider-match"), b"").unwrap();
-        wait_for_file(&workspace.join("grok-match-replied")).await;
+        wait_for_file(&workspace.join("codex-match-replied")).await;
         let matching = peer.call::<agent::Activity>(&()).await;
-        let grok_actual = matching.entries.iter().find(|entry| entry.terminal == grok.terminal).unwrap();
+        let codex_actual = matching.entries.iter().find(|entry| entry.terminal == codex.terminal).unwrap();
         let claude_actual = matching.entries.iter().find(|entry| entry.terminal == claude.terminal).unwrap();
-        assert_eq!(grok_actual.session, grok.session);
-        assert_eq!(grok_actual.provider, AgentProvider::Grok);
-        assert_eq!(grok_actual.status, AgentStatus::Idle);
+        assert_eq!(codex_actual.session, codex.session);
+        assert_eq!(codex_actual.provider, AgentProvider::Codex);
+        assert_eq!(codex_actual.status, AgentStatus::Idle);
         assert_eq!(claude_actual.session, claude.session);
         assert_eq!(claude_actual.provider, AgentProvider::ClaudeCode);
         assert_eq!(claude_actual.status, AgentStatus::Unknown);

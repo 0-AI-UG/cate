@@ -1030,7 +1030,7 @@ fn authorize_caller<'a>(
 }
 
 /// The parent session of a sub-agent's hook payload. Claude Code and Codex
-/// mark a sub-agent with `agent_id`, Grok with `subagentType`.
+/// mark a sub-agent with `agent_id`.
 fn child_agent_session(provider: AgentProvider, payload: &serde_json::Value) -> Option<&str> {
     match provider {
         AgentProvider::ClaudeCode | AgentProvider::Codex
@@ -1040,7 +1040,6 @@ fn child_agent_session(provider: AgentProvider, payload: &serde_json::Value) -> 
         {
             payload["session_id"].as_str()
         }
-        AgentProvider::Grok if !payload["subagentType"].is_null() => payload["sessionId"].as_str(),
         _ => None,
     }
 }
@@ -1483,7 +1482,6 @@ impl TrustHandle {
                         && agent.activity.is_running()
                     {
                         let submitted = (pi_submit
-                            || matches!(provider, AgentProvider::Cursor | AgentProvider::Kiro)
                             || (matches!(
                                 provider,
                                 AgentProvider::Codex | AgentProvider::ClaudeCode

@@ -1,6 +1,6 @@
 use super::{
-    ConfinedAppendStamp, ReadPlan, TrustHandle, api, claude, codex, grok, kiro, opencode, pi, plan,
-    prompts, transcript_directory, transcript_window,
+    ConfinedAppendStamp, ReadPlan, TrustHandle, api, claude, codex, opencode, pi, plan, prompts,
+    transcript_directory, transcript_window,
 };
 use crate::{DocumentHandle, TrustError, workspace::document::AgentCaptionScope};
 use cate_model::AgentProvider;
@@ -55,15 +55,7 @@ impl TrustHandle {
                             let credential = entry.credential.as_ref()?;
                             let incarnation = credential.scope.durable_incarnation?;
                             let transcript = entry.agent.as_ref()?.transcript.as_ref()?;
-                            if !matches!(
-                                transcript.provider,
-                                AgentProvider::Kiro
-                                    | AgentProvider::OpenCode
-                                    | AgentProvider::Pi
-                                    | AgentProvider::ClaudeCode
-                                    | AgentProvider::Codex
-                                    | AgentProvider::Grok
-                            ) || entry.child.is_none()
+                            if entry.child.is_none()
                                 || entry.stop.load(Ordering::Acquire)
                                 || transcript
                                     .codex_archive
@@ -150,17 +142,11 @@ impl TrustHandle {
 fn read_title(read: &ReadPlan, previous_append: Option<AppendStamp>) -> Option<TitleObservation> {
     let directory = transcript_directory(read).ok()?;
     let title = match read.provider {
-        AgentProvider::Kiro => {
-            kiro::resolve_source(&directory, &read.root, &read.source, &read.workspace)
-                .ok()?
-                .title
-        }
         AgentProvider::OpenCode => {
             opencode::title(&directory, &read.root, &read.source, &read.workspace)
                 .ok()
                 .flatten()
         }
-        AgentProvider::Grok => grok::title(&directory, read, None),
         AgentProvider::Codex => {
             let index = codex::TitleIndex::open(&directory, read)?;
             let transcript = directory.append_stamp(&read.source.relative).ok()?;
@@ -200,7 +186,6 @@ fn read_title(read: &ReadPlan, previous_append: Option<AppendStamp>) -> Option<T
                 }),
             });
         }
-        _ => return None,
     };
     Some(TitleObservation {
         title,

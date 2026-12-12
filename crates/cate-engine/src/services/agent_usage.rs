@@ -10,12 +10,6 @@ mod claude;
 #[path = "agent_usage/codex.rs"]
 mod codex;
 #[cfg(unix)]
-#[path = "agent_usage/grok.rs"]
-mod grok;
-#[cfg(unix)]
-#[path = "agent_usage/kiro.rs"]
-mod kiro;
-#[cfg(unix)]
 #[path = "agent_usage/opencode.rs"]
 mod opencode;
 #[cfg(unix)]
@@ -32,12 +26,6 @@ pub(crate) use claude::{ClaudeUsageScan, claude_resume_prefix};
 pub use codex::{CodexUsageScan, HistoricalCodexUsage, HistoricalUsageIncrement, UsageScanBatch};
 #[cfg(unix)]
 pub(crate) use codex::{CodexUsageSource, codex_session_header};
-#[cfg(unix)]
-pub(crate) use grok::{
-    GrokUsageScan, HistoricalGrokUsage, grok_session_prefix, grok_transcript_path,
-};
-#[cfg(unix)]
-pub(crate) use kiro::HistoricalKiroUsage;
 #[cfg(unix)]
 pub(crate) use opencode::{
     HistoricalOpenCodeUsage, OpenCodeUsageScan, database as opencode_database,
@@ -60,7 +48,6 @@ pub(crate) enum LiveUsageScan {
     Empty,
     Codex(CodexUsageScan),
     Claude(ClaudeUsageScan),
-    Grok(GrokUsageScan),
     OpenCode(OpenCodeUsageScan),
 }
 

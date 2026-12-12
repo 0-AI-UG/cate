@@ -50,21 +50,19 @@ fn report(cwd: &Path, patch: &str, tool: &str, exit: u8) -> api::AgentHookReport
     }
 }
 
-fn kiro_replacement_report(
+fn claude_replacement_report(
     cwd: &Path,
     target: &Path,
     tool: &str,
-    response: Value,
+    event: &str,
 ) -> api::AgentHookReport {
     let payload = json!({
-        "hook_event_name": "PostToolUse",
-        "session_id": "kiro-conversation",
-        "turn_id": "kiro-turn",
+        "hook_event_name": event,
+        "session_id": "claude-conversation",
         "cwd": cwd,
-        "tool_name": "str_replace",
+        "tool_name": "Edit",
         "tool_use_id": tool,
-        "tool_input": { "path": target, "oldStr": "first\n\nlast\n", "newStr": "" },
-        "tool_response": response,
+        "tool_input": { "file_path": target, "old_string": "first\n\nlast\n", "new_string": "" },
     });
     api::AgentHookReport {
         payload: payload.as_object().unwrap().clone(),
@@ -270,56 +268,42 @@ fn reports_agent_edit_fixture() {
             return;
         }
 
-        if source == "kiro" {
+        if source == "claude" {
             let target = cwd.join("café.txt");
             assert_eq!(fs::read_to_string(&target).unwrap(), "first\n\nlast\n");
             fs::write(&target, "").unwrap();
-            let replaced = kiro_replacement_report(
+            let replaced =
+                claude_replacement_report(&cwd, &target, "claude-replace", "PostToolUse");
+            let failed = claude_replacement_report(
                 &cwd,
                 &target,
-                "kiro-replace",
-                json!(format!("Replaced text in {}", target.display())),
+                "claude-failed-replace",
+                "PostToolUseFailure",
             );
-            let failed = [
-                ("kiro-failed-replace", json!({"success": false})),
-                (
-                    "kiro-tool-error",
-                    json!({"success": true, "is_error": true}),
-                ),
-                (
-                    "kiro-tool-failed",
-                    json!({"success": true, "status": "failed"}),
-                ),
-                (
-                    "kiro-tool-declined",
-                    json!({"success": true, "status": "declined"}),
-                ),
-            ]
-            .map(|(tool, response)| kiro_replacement_report(&cwd, &target, tool, response));
-            let outside = kiro_replacement_report(
+            let outside = claude_replacement_report(
                 &cwd,
                 &cwd.join("../outside.txt"),
-                "kiro-outside-replace",
-                json!({"success": true}),
+                "claude-outside-replace",
+                "PostToolUse",
             );
-            let mut sessionless = kiro_replacement_report(
+            let mut sessionless = claude_replacement_report(
                 &cwd,
                 &target,
-                "kiro-sessionless-replace",
-                json!({"success": true}),
+                "claude-sessionless-replace",
+                "PostToolUse",
             );
             sessionless.payload.insert("session_id".into(), json!(""));
             let alias = cwd.join("alias.txt");
-            let aliased = kiro_replacement_report(
-                &cwd,
-                &alias,
-                "kiro-aliased-replace",
-                json!(format!("Replaced text in {}", alias.display())),
-            );
-            for report in [&replaced, &replaced, &aliased, &outside, &sessionless]
-                .into_iter()
-                .chain(&failed)
-            {
+            let aliased =
+                claude_replacement_report(&cwd, &alias, "claude-aliased-replace", "PostToolUse");
+            for report in [
+                &replaced,
+                &replaced,
+                &aliased,
+                &outside,
+                &sessionless,
+                &failed,
+            ] {
                 assert!(matches!(
                     caller_terminal::<api::ReportAgentHook>(&mut peer, report).await,
                     Reply::Ok(_)
@@ -1382,7 +1366,7 @@ fn start_native_desktop_review_source() {
 }
 
 #[test]
-fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
+fn authenticated_claude_replacement_is_confined_and_survives_runtime_restart() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
@@ -1391,7 +1375,7 @@ fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
         let outside = fixture.root().join("outside.txt");
         fs::write(&outside, "outside\n").unwrap();
         symlink(&outside, cwd.join("alias.txt")).unwrap();
-        let executable = fixture.root().join("kiro-cli");
+        let executable = fixture.root().join("claude");
         fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_TEST_BINARY\" --ignored --exact agent_edit_history::reports_agent_edit_fixture --nocapture\n").unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -1400,11 +1384,11 @@ fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
         grant(&runtime.trust()).await;
         runtime
             .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Kiro,
+                AgentProvider::ClaudeCode,
                 AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::from([
-                        ("CATE_TEST_EDIT_SOURCE".into(), "kiro".into()),
+                        ("CATE_TEST_EDIT_SOURCE".into(), "claude".into()),
                         (
                             "CATE_TEST_BINARY".into(),
                             std::env::current_exe()
@@ -1423,12 +1407,12 @@ fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
             let _ = stop.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(175), false).await;
-        create_caller_panels(&mut peer, &epoch, &["kiro-review"]).await;
+        create_caller_panels(&mut peer, &epoch, &["claude-review"]).await;
         let source = session_catalog(&mut peer).await.sessions.remove(0).id;
         let launched = read::<terminal::LaunchAgent>(
             &mut peer,
             &terminal::AgentLaunchRequest {
-                provider: AgentProvider::Kiro,
+                provider: AgentProvider::ClaudeCode,
                 setup: None,
                 prompt: None,
                 terminal: terminal::ShellLaunchRequest {
@@ -1450,7 +1434,7 @@ fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
             launched.outcome,
             terminal::LaunchOutcome::Started { .. }
         ));
-        let marker = cwd.join("ready-kiro");
+        let marker = cwd.join("ready-claude");
         let data = timeout(Duration::from_secs(5), ready(&marker))
             .await
             .unwrap();
@@ -1468,7 +1452,7 @@ fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
         let token = CallerToken::parse(data["token"].as_str().unwrap().into()).unwrap();
         let mut outsider = caller_peer(&config, token, false).await;
         let forged =
-            kiro_replacement_report(cwd, &target, "kiro-forged-replace", json!({"success":true}));
+            claude_replacement_report(cwd, &target, "claude-forged-replace", "PostToolUse");
         assert!(matches!(
             caller_terminal::<api::ReportAgentHook>(&mut outsider, &forged).await,
             Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
@@ -1483,12 +1467,12 @@ fn authenticated_kiro_replacement_is_confined_and_survives_runtime_restart() {
         };
         let page = read::<agent::EditHistory>(&mut peer, &history).await;
         let [record] = page.records.as_slice() else {
-            panic!("only the authenticated successful Kiro replacement should be recorded");
+            panic!("only the authenticated successful Claude replacement should be recorded");
         };
         assert_eq!(record.source, source);
-        assert_eq!(record.provider, AgentProvider::Kiro);
-        assert_eq!(record.conversation, "kiro-conversation");
-        assert_eq!(record.turn.as_deref(), Some("kiro-turn"));
+        assert_eq!(record.provider, AgentProvider::ClaudeCode.into());
+        assert_eq!(record.conversation, "claude-conversation");
+        assert_eq!(record.turn.as_deref(), Some("turn-0"));
         let selected = EditDiffRequest {
             record: record.id,
             path: path("café.txt"),

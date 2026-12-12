@@ -667,14 +667,7 @@ mod tests {
             if !in_archive {
                 fs::rename(&active, &archived).unwrap();
             }
-            read_page_from(
-                directory,
-                selected,
-                Some(cursor.clone()),
-                None,
-                None,
-                in_archive,
-            )
+            read_page_from(directory, selected, Some(cursor.clone()), None, in_archive)
         })
         .unwrap();
         assert_eq!(sources, [false, true]);

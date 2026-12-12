@@ -216,11 +216,8 @@ fn the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits() {
     for (provider, name) in [
         (AgentProvider::ClaudeCode, "Claude Code"),
         (AgentProvider::Codex, "Codex"),
-        (AgentProvider::Cursor, "Cursor"),
-        (AgentProvider::Grok, "Grok"),
         (AgentProvider::OpenCode, "OpenCode"),
         (AgentProvider::Pi, "Pi"),
-        (AgentProvider::Kiro, "Kiro"),
     ] {
         let mut reported = AgentNotificationSnapshot {
             activity: ActivitySnapshot {

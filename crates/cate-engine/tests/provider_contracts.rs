@@ -9,8 +9,6 @@ mod installed_claude;
 #[path = "provider_contracts/installed_codex.rs"]
 mod installed_codex;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[path = "provider_contracts/installed_grok.rs"]
-mod installed_grok;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "provider_contracts/installed_opencode.rs"]
 mod installed_opencode;
@@ -27,8 +25,6 @@ mod prompt_context_capability;
 mod responses;
 #[path = "provider_contracts/resume.rs"]
 mod resume;
-#[path = "provider_contracts/stamp_cursor.rs"]
-mod stamp_cursor;
 
 use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_model::{
@@ -357,7 +353,7 @@ async fn provider_matrix() {
         );
         if matches!(
             contract.provider,
-            AgentProvider::ClaudeCode | AgentProvider::Codex | AgentProvider::Cursor
+            AgentProvider::ClaudeCode | AgentProvider::Codex
         ) {
             let remaining: Value = serde_json::from_slice(&fs::read(&hook_path).unwrap()).unwrap();
             assert!(remaining["hooks"].as_object().unwrap().is_empty());

@@ -281,7 +281,7 @@ async fn unavailable_catalog_source_can_install_from_another_provider_copy() {
         .owner
         .install_catalog_with(
             &workspace.runtime.trust(),
-            target(AgentProvider::Grok),
+            target(AgentProvider::Codex),
             false,
             |source, _| async move {
                 assert!(source.path.is_some());
@@ -296,7 +296,7 @@ async fn unavailable_catalog_source_can_install_from_another_provider_copy() {
         fs::read(workspace.root.join(claude.entry)).unwrap(),
         MARKDOWN
     );
-    let installed = fs::read(workspace.root.join(".grok/skills/cate-cli/SKILL.md")).ok();
+    let installed = fs::read(workspace.root.join(".codex/skills/cate-cli/SKILL.md")).ok();
     workspace.stop().await;
     assert!(
         attempted.is_ok() && installed.as_deref() == Some(MARKDOWN),

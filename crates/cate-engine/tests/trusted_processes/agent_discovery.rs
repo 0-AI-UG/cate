@@ -751,7 +751,7 @@ fi
 }
 
 #[test]
-fn all_seven_native_setup_logins_run_one_owned_pty_and_reinspect_after_exit() {
+fn all_native_setup_logins_run_one_owned_pty_and_reinspect_after_exit() {
     run(async {
         let (fixture, config) = config();
         let root = fixture.root();
@@ -759,11 +759,8 @@ fn all_seven_native_setup_logins_run_one_owned_pty_and_reinspect_after_exit() {
         let cases = [
             (AgentProvider::ClaudeCode, "auth login", true),
             (AgentProvider::Codex, "login --device-auth", true),
-            (AgentProvider::Cursor, "login", true),
-            (AgentProvider::Grok, "login --device-auth", false),
             (AgentProvider::OpenCode, "auth login", true),
             (AgentProvider::Pi, "", false),
-            (AgentProvider::Kiro, "login --use-device-flow", true),
         ];
         assert_eq!(cases.map(|(provider, _, _)| provider), AgentProvider::ALL);
         for (provider, _, _) in cases {
@@ -774,7 +771,7 @@ name=${0##*/}
 root=${FIXTURE_SETUP_ROOT:?}
 case "$*" in
     '--version') printf '%s 2.4.0\n' "$name"; exit 0 ;;
-    'auth status --json'|'login status'|'status --format json'|'whoami --format json'|'auth list')
+    'auth status --json'|'login status'|'auth list')
         if [ -f "$root/finished-$name" ]; then
             printf '%s\n' '{"loggedIn":true,"plan":"fixture-plan","authMethod":"fixture-method"}'
         else

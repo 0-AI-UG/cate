@@ -1332,8 +1332,11 @@ Loopback links always open inside their workspace, including links from terminal
 
 One provider registry declares commands, launch/resume arguments, hook formats,
 process identity, transcript stores, interrupt sequences, skills and setup.
-Support the registered Claude Code, Codex, Cursor, Grok, Kiro, OpenCode and Pi
-workflows. Unsupported provider operations report an explicit reason.
+Support the registered Claude Code, Codex, OpenCode and Pi workflows.
+Unsupported provider operations report an explicit reason. Cursor, Grok and Kiro
+were supported before. Their recorded edits stay readable in Review under the
+stored name; their saved hook choices and resume stamps are ignored, so a saved
+Terminal opens as a plain one. Hook files they left in a repository stay there.
 
 The service owns one availability snapshot for installation, authentication,
 hooks and readiness. Inspections coalesce; explicit refresh and setup completion
@@ -1344,17 +1347,12 @@ require trust, and the provider CLI remains writer of its account files.
 Hooks, verified process identity and provider transcript events drive status,
 approvals, tool steps and conversation identity. Do not scrape terminal screens
 or guess a session by cwd or transcript recency. Hook identity takes precedence
-over unambiguous process-bound transcript discovery. When Kiro's canonical
-session directory is absent, the transcript reader can examine a bounded set
-of unaliased buckets in the configured provider store outside the workspace.
-A candidate must be the unique transcript with metadata matching both the
-canonical workspace and the authenticated session ID. Store provider resume stamps
+over unambiguous process-bound transcript discovery. Store provider resume stamps
 only from authoritative resumable events. Conversation resets advance a generation,
 invalidate reads and clear client pagination even for identical or empty chats;
 replayed starts and title changes do not reset a conversation.
 An authenticated provider title can label the Conversation view before there
-are messages. Kiro can use exact canonical metadata or a unique verified
-metadata-only bucket. Display titles are bounded to one line. A title-only
+are messages. Display titles are bounded to one line. A title-only
 update preserves loaded messages and their history cursor.
 The runtime publishes an authenticated title to the current terminal panel
 through the document owner. The owner checks the terminal incarnation and
@@ -1367,9 +1365,6 @@ alone under that binding.
 Claude reads complete native `ai-title` records from the authenticated
 session's transcript after verifying its workspace prefix. A title-only
 append preserves that conversation's message history.
-Grok reads the bounded, unaliased `summary.json` next to the authenticated
-updates stream. Its `generated_title` is accepted only for the verified
-workspace and session.
 Codex uses the fixed native session index under the configured provider
 home. A name applies only after the authenticated rollout proves the same
 session and canonical workspace.
@@ -1418,12 +1413,12 @@ itself, as in Electron: the runtime copies nothing, so an edit made before the
 turn is what the agent sees. A path is one in the verified checkout or an
 absolute one, and must name a file when it is queued. Paths too long together
 for the hook context are refused, never cut.
-Codex, Claude Code, Cursor, Kiro and Pi receive the paths from the
+Codex, Claude Code and Pi receive the paths from the
 authenticated submit hook that matches the queued prompt. OpenCode takes files
 after its authenticated message hook confirms the current session; its plugin
 adds the paths to the system prompt of that turn. The native busy event
-consumes the queue head, keeping later prompts behind it until then. Grok, and
-any agent without the hook bridge, gets the paths typed after the prompt.
+consumes the queue head, keeping later prompts behind it until then. Any
+agent without the hook bridge gets the paths typed after the prompt.
 Relation context uses the same channels.
 [OpenCode 1.19.3 hooks](https://github.com/anomalyco/opencode/blob/v1.19.3/packages/plugin/src/index.ts)
 An exact terminal queue can return its verified checkout path to the trusted
@@ -1436,7 +1431,7 @@ reads only workspace-associated sessions, incrementally scans stores, deduplicat
 records, applies price overrides/reported costs/rates and reports subscription
 limits when the provider exposes them.
 
-Live usage for Codex, Claude Code, Grok, and OpenCode is queried by exact terminal resource
+Live usage for Codex, Claude Code and OpenCode is queried by exact terminal resource
 over the admitted workspace connection. A bounded read returns per-model
 token totals and the generation of the currently authenticated conversation.
 The connection owns incremental progress. A changed conversation resets that
@@ -1446,10 +1441,6 @@ transaction. Step completion records preserve separate model calls in one
 assistant message. An older message without step records supplies its own totals.
 Database or WAL changes restart the bounded scan so updates and deletions of
 existing rows replace previously observed totals.
-Grok binds live usage to an authenticated Stop for the exact checkout and
-session. The Stop identifies the transcript in the checkout's encoded Grok
-store directory. The runtime pins its file identity and initial session
-record and deduplicates completed prompt and model pairs across refreshes.
 Historical discovery uses the configured provider store and the trusted
 primary workspace plus Ready worktrees with verified native Git identities.
 An open reader rechecks that authority and checkout identity around each
@@ -1468,9 +1459,6 @@ OpenCode usage reads projected assistant steps for a session that has no
 conventional messages. A projected step supplies its completion time,
 model, and token totals. Sessions with both layouts use conventional
 messages, which prevents mirrored steps from being counted twice.
-Grok history reads completed turns from the configured provider store
-scoped to the exact checkout directories. It retains per-model attribution
-and recorded provider charges when the transcript supplies them.
 Pi history reads bounded JSONL from an explicitly configured separate store.
 The bucket and the session header must name the same native folder in an admitted
 checkout. Inherited entries in a fork are skipped using the recorded creation

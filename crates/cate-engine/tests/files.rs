@@ -1181,10 +1181,10 @@ fn bundled_skill_install_is_atomic_trust_gated_and_preserves_edits() {
 
         let outside = fixture.root().join("outside");
         fs::create_dir(&outside).unwrap();
-        symlink(&outside, workspace.join(".grok")).unwrap();
+        symlink(&outside, workspace.join(".opencode")).unwrap();
         rejected(
             peer.call::<skill::InstallBundled>(&skill::BundledSkillTarget {
-                provider: AgentProvider::Grok,
+                provider: AgentProvider::OpenCode,
                 ..request.clone()
             })
             .await,
@@ -1963,7 +1963,6 @@ fn bundled_skill_seeding_respects_opt_in_edits_and_removal_across_restarts() {
             assert_eq!(&fs::read(bundle.join("SKILL.md")).unwrap(), skill_entry);
         }
         assert!(!pi.exists());
-        assert!(!workspace.join(".kiro").exists());
         assert_eq!(
             fs::read(cursor.join("SKILL.md")).unwrap(),
             b"local cursor skill"

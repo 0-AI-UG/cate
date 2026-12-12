@@ -1,6 +1,5 @@
 use super::{Entry, ProcessKind, TrustHandle, TrustedProcessError, prompts};
 use crate::terminal_sessions::CallerTerminalBinding;
-use cate_model::AgentProvider;
 use cate_protocol::{CallerToken, RpcError, RpcErrorCode as Code, external_api as api};
 use std::{
     io,
@@ -87,34 +86,13 @@ impl Entry {
     }
 
     /// Applies the turn edges that PTY input itself proves. Enter can answer
-    /// a pending approval, which Claude Code, Codex and Grok do not hook.
-    /// Kiro reports neither a hook nor a transcript marker when Ctrl-C
-    /// interrupts its turn, so the Ctrl-C edge ends that turn.
+    /// a pending approval, which Claude Code and Codex do not hook.
     pub(super) fn note_agent_input(&mut self, written: &[u8]) {
-        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, &mut self.agent) else {
+        let (ProcessKind::Agent(_), Some(agent)) = (self.kind, &mut self.agent) else {
             return;
         };
         if written.contains(&b'\r') {
             agent.activity.input_submitted();
-        }
-        if provider == AgentProvider::Kiro && written.contains(&0x03) && agent.activity.in_turn() {
-            let session = agent.activity.session_id().map(str::to_owned);
-            agent.activity.observe_hook(
-                cate_model::AgentHookEvent {
-                    provider,
-                    kind: cate_model::AgentHookKind::TurnEnd,
-                    session_id: session.as_deref(),
-                    turn_id: None,
-                    conversation_reset: false,
-                    reopens_cleared_session: false,
-                    interrupted: true,
-                    permission: None,
-                },
-                cate_model::AgentApprovalMode::Unknown,
-            );
-            if !agent.activity.in_turn() {
-                agent.confirm_interrupt = None;
-            }
         }
     }
 

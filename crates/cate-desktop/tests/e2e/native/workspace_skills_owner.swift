@@ -265,7 +265,7 @@ struct WorkspaceSkillsOwnerProbe {
         try await type("cate-cli", into: "Search skills")
         // Electron's per-skill Install opens its "Install for" checklist.
         try await press("Install cate-cli")
-        let expected = ["Claude Code", "Codex", "Cursor", "Grok", "OpenCode", "Pi", "Kiro"]
+        let expected = ["Claude Code", "Codex", "OpenCode", "Pi"]
         func targets() -> [(name: String, installed: Bool)] {
             controls().compactMap { element in
                 let role = attribute(element, kAXRoleAttribute) as? String

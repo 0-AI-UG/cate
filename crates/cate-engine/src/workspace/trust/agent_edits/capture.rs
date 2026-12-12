@@ -1,6 +1,5 @@
 use super::{MAX_FILES_PER_EDIT, MAX_FRAGMENT_BYTES, MAX_PATH_BYTES};
 
-mod grok;
 use cate_model::AgentProvider;
 use cate_protocol::{
     agent_rpc::{EditCoverage, EditDiff, EditFile},
@@ -32,11 +31,8 @@ pub(in crate::workspace::trust) fn reports_edit(payload: &Value) -> bool {
         (
             Some("PostToolUse"),
             Some("Edit" | "MultiEdit" | "Write" | "apply_patch" | "fileChange")
-        ) | (Some("PostToolUse" | "postToolUse"), Some("str_replace"))
-            | (Some("afterFileEdit"), _)
-    ) || (payload["hook_event_name"] == "postToolUse" && payload["tool_input"]["patch"].is_string())
-        || (payload["type"] == "tool_execution_end" && payload["edit"].is_object())
-        || grok::reports_edit(payload)
+        )
+    ) || (payload["type"] == "tool_execution_end" && payload["edit"].is_object())
         || opencode_edit_part(payload).is_some()
 }
 
@@ -63,10 +59,8 @@ pub(super) fn capture<'a>(
 ) -> Option<Report<'a>> {
     match provider {
         AgentProvider::OpenCode => return opencode(root, payload),
-        AgentProvider::Cursor => return cursor(root, payload),
         AgentProvider::Pi => return pi(root, payload),
-        AgentProvider::Grok => return grok::capture(root, payload),
-        AgentProvider::ClaudeCode | AgentProvider::Codex | AgentProvider::Kiro => {}
+        AgentProvider::ClaudeCode | AgentProvider::Codex => {}
     }
     let tool = payload["tool_use_id"]
         .as_str()
@@ -156,33 +150,6 @@ pub(super) fn capture<'a>(
             let command = input["command"].as_str().or_else(|| input.as_str())?;
             patch(root, cwd, command)?
         }
-        (AgentProvider::Kiro, "PostToolUse" | "postToolUse", "str_replace") => {
-            let path = relative(root, cwd, input["path"].as_str()?)?;
-            let response = &payload["tool_response"];
-            let successful = response["success"] == true
-                || response.as_str().is_some_and(|text| {
-                    text.trim_end_matches(['\r', '\n'])
-                        .strip_prefix("Replaced text in ")
-                        .and_then(|reported| relative(root, cwd, reported))
-                        .as_ref()
-                        == Some(&path)
-                });
-            if !successful
-                || payload["success"] == false
-                || !payload["error_type"].is_null()
-                || response["is_error"] == true
-                || [&response["status"], &payload["status"]]
-                    .into_iter()
-                    .any(|status| matches!(status.as_str(), Some("error" | "failed" | "declined")))
-            {
-                return None;
-            }
-            vec![replacement(
-                path,
-                input["oldStr"].as_str()?,
-                input["newStr"].as_str()?,
-            )?]
-        }
         _ => return None,
     };
     (!files.is_empty()).then_some(Report {
@@ -236,58 +203,6 @@ fn opencode<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
     })
 }
 
-/// Cursor's afterFileEdit is its authoritative edit report; its generic
-/// postToolUse Write carries only the new contents of the same edit. The
-/// event names no operation, so each delivery is its own record. Other
-/// generic tools count when their input is a patch (legacy `edits.ts`).
-fn cursor<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
-    let cwd = Path::new(payload["workspace_roots"][0].as_str()?);
-    if !inside(root, cwd) {
-        return None;
-    }
-    match payload["hook_event_name"].as_str()? {
-        "afterFileEdit" => {}
-        "postToolUse" if payload["tool_name"] != "Write" => {
-            let tool = payload["tool_use_id"]
-                .as_str()
-                .filter(|id| super::valid_id(id))?;
-            let failed = payload["tool_output"]
-                .as_str()
-                .and_then(|output| serde_json::from_str::<Value>(output).ok())
-                .is_some_and(|output| output["success"] == false);
-            if failed {
-                return None;
-            }
-            let files = patch(root, cwd, payload["tool_input"]["patch"].as_str()?)?;
-            return (!files.is_empty()).then_some(Report {
-                tool: Some(tool),
-                cwd,
-                files,
-            });
-        }
-        _ => return None,
-    }
-    let tool = match &payload["tool_use_id"] {
-        Value::Null => None,
-        id => Some(id.as_str().filter(|id| super::valid_id(id))?),
-    };
-    let path = relative(root, cwd, payload["file_path"].as_str()?)?;
-    let file = replacements(
-        path,
-        payload["edits"].as_array()?,
-        "old_string",
-        "new_string",
-    )?;
-    Some(Report {
-        tool,
-        cwd,
-        files: vec![file],
-    })
-}
-
-/// Cate's Pi extension forwards the arguments of a successful built-in
-/// `edit` or `write` call, and whether a written file existed when the call
-/// started. Oversized arguments arrive as the path alone.
 fn pi<'a>(root: &Path, payload: &'a Value) -> Option<Report<'a>> {
     if payload["type"] != "tool_execution_end"
         || payload["executed"] == false
@@ -927,7 +842,7 @@ mod tests {
                 text: "after\nsecond\n".into()
             }
         );
-        assert!(capture(AgentProvider::Kiro, root, &payload).is_none());
+        assert!(capture(AgentProvider::Pi, root, &payload).is_none());
 
         for status in ["pending", "running", "error"] {
             payload["part"]["state"]["status"] = json!(status);
@@ -946,99 +861,6 @@ mod tests {
         payload["part"]["state"]["input"]["oldString"] = json!("before\n");
         payload["part"]["state"]["input"]["filePath"] = json!("/work/foreign.txt");
         assert!(capture(AgentProvider::OpenCode, root, &payload).is_none());
-    }
-
-    #[test]
-    fn kiro_str_replace_requires_success_and_retains_the_reported_fragment() {
-        let root = Path::new("/work/project");
-        let mut payload = json!({
-            "hook_event_name": "PostToolUse",
-            "tool_name": "str_replace",
-            "tool_use_id": "kiro-edit-1",
-            "cwd": "/work/project/nested",
-            "tool_input": {"path": "café.txt", "oldStr": "first\n\nlast\n", "newStr": ""},
-            "tool_response": "Replaced text in /work/project/nested/café.txt\n",
-        });
-        let report = capture(AgentProvider::Kiro, root, &payload).unwrap();
-        assert_eq!(report.tool, Some("kiro-edit-1"));
-        let captured = &report.files[0];
-        assert_eq!(
-            captured.file.changed.path,
-            FilePath::Utf8("nested/café.txt".into())
-        );
-        assert_eq!(captured.file.changed.kind, ChangeKind::Modified);
-        assert_eq!(captured.file.coverage, EditCoverage::Fragment);
-        let diff = captured.fragment.as_ref().unwrap();
-        assert_eq!(
-            diff.old,
-            DiffSide::Text {
-                text: "first\n\nlast\n".into()
-            }
-        );
-        assert_eq!(
-            diff.new,
-            DiffSide::Text {
-                text: String::new()
-            }
-        );
-        let [hunk] = diff.hunks.as_deref().unwrap() else {
-            panic!("the multiline fragment should have one hunk");
-        };
-        assert_eq!((hunk.old_start, hunk.old_end), (0, 3));
-        assert_eq!((hunk.new_start, hunk.new_end), (0, 0));
-        assert!(capture(AgentProvider::ClaudeCode, root, &payload).is_none());
-
-        payload["hook_event_name"] = json!("postToolUse");
-        payload["tool_response"] = json!({"success":true, "result":[]});
-        assert!(capture(AgentProvider::Kiro, root, &payload).is_some());
-        for response in [
-            Value::Null,
-            json!("Replaced text in another.txt"),
-            json!({"success":false}),
-            json!({"success":true, "is_error":true}),
-        ] {
-            payload["tool_response"] = response;
-            assert!(capture(AgentProvider::Kiro, root, &payload).is_none());
-        }
-        payload["tool_response"] = json!({"success":true});
-        payload["status"] = json!("failed");
-        assert!(capture(AgentProvider::Kiro, root, &payload).is_none());
-        payload["status"] = Value::Null;
-        payload["tool_use_id"] = Value::Null;
-        assert!(capture(AgentProvider::Kiro, root, &payload).is_none());
-        payload["tool_use_id"] = json!("kiro-edit-1");
-        payload["tool_input"]["path"] = json!("../escape.txt");
-        assert!(capture(AgentProvider::Kiro, root, &payload).is_none());
-
-        payload["tool_input"] = json!({
-            "path": "/work/project/target.txt",
-            "oldStr": "before\n",
-            "newStr": "after\n",
-            "replace_all": false,
-        });
-        payload["tool_response"] = json!("Replaced text in /work/project/target.txt");
-        let report = capture(AgentProvider::Kiro, root, &payload).unwrap();
-        let file = &report.files[0];
-        assert_eq!(file.file.changed.path, FilePath::Utf8("target.txt".into()));
-        assert_eq!(file.file.coverage, EditCoverage::Fragment);
-        let diff = file.fragment.as_ref().unwrap();
-        assert_eq!(
-            diff.old,
-            DiffSide::Text {
-                text: "before\n".into()
-            }
-        );
-        assert_eq!(
-            diff.new,
-            DiffSide::Text {
-                text: "after\n".into()
-            }
-        );
-        let [hunk] = diff.hunks.as_deref().unwrap() else {
-            panic!("the single-line replacement should have one hunk");
-        };
-        assert_eq!((hunk.old_start, hunk.old_end), (0, 1));
-        assert_eq!((hunk.new_start, hunk.new_end), (0, 1));
     }
 
     #[test]
@@ -1111,46 +933,6 @@ mod tests {
             payload["tool_input"]["edits"] = edits;
             assert!(capture(AgentProvider::ClaudeCode, root, &payload).is_none());
         }
-    }
-
-    #[test]
-    fn cursor_records_each_after_file_edit_without_an_operation_id() {
-        let root = Path::new("/work/project");
-        let mut payload = json!({
-            "hook_event_name": "afterFileEdit", "conversation_id": "cursor-session",
-            "workspace_roots": ["/work/project"], "file_path": "/work/project/target.txt",
-            "edits": [{"old_string": "before", "new_string": "after"}],
-        });
-        assert!(reports_edit(&payload));
-        let report = capture(AgentProvider::Cursor, root, &payload).unwrap();
-        assert_eq!(report.tool, None);
-        assert_eq!(report.files[0].file.coverage, EditCoverage::Fragment);
-        assert_eq!(texts(&report), (text("before\n"), text("after\n")));
-        // The generic Write completion repeats the same edit.
-        let write = json!({
-            "hook_event_name": "postToolUse", "tool_name": "Write", "tool_use_id": "call",
-            "conversation_id": "cursor-session", "workspace_roots": ["/work/project"],
-            "tool_input": {"file_path": "/work/project/target.txt", "content": "after\n"},
-        });
-        assert!(capture(AgentProvider::Cursor, root, &write).is_none());
-        // A different generic tool's successful patch is its own edit.
-        let mut generic = json!({
-            "hook_event_name": "postToolUse", "tool_name": "apply_patch", "tool_use_id": "patch",
-            "conversation_id": "cursor-session", "workspace_roots": ["/work/project"],
-            "tool_input": {"patch": "*** Begin Patch\n*** Add File: other.txt\n+added\n*** End Patch\n"},
-            "tool_output": "{\"success\":true}",
-        });
-        assert!(reports_edit(&generic));
-        let report = capture(AgentProvider::Cursor, root, &generic).unwrap();
-        assert_eq!(report.tool, Some("patch"));
-        assert_eq!(report.files.len(), 1);
-        generic["tool_output"] = json!("{\"success\":false}");
-        assert!(capture(AgentProvider::Cursor, root, &generic).is_none());
-        payload["workspace_roots"] = json!(["/work/elsewhere"]);
-        assert!(capture(AgentProvider::Cursor, root, &payload).is_none());
-        payload["workspace_roots"] = json!(["/work/project"]);
-        payload["file_path"] = json!("/work/elsewhere/target.txt");
-        assert!(capture(AgentProvider::Cursor, root, &payload).is_none());
     }
 
     #[test]

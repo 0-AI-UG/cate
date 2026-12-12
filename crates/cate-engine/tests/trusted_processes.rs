@@ -32,10 +32,6 @@ mod browser_ax;
 mod browser_drive;
 #[path = "trusted_processes/browser_tabs.rs"]
 mod browser_tabs;
-#[path = "trusted_processes/cursor_kiro_resume.rs"]
-mod cursor_kiro_resume;
-#[path = "trusted_processes/kiro_lifecycle.rs"]
-mod kiro_lifecycle;
 #[path = "trusted_processes/legacy_api_router.rs"]
 mod legacy_api_router;
 #[path = "trusted_processes/legacy_terminal_session.rs"]
@@ -7338,471 +7334,6 @@ fn pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks() {
 }
 
 #[test]
-#[ignore = "spawned in an owned Grok Build PTY"]
-fn grok_transcript_fixture() {
-    use cate_protocol::{Reply, external_api as api};
-
-    run(async {
-        let mut peer = transcript_fixture_peer().await;
-        let path = PathBuf::from(std::env::var_os("CATE_GROK_FIXTURE_TRANSCRIPT").unwrap());
-        for (kind, marker, gate, cwd) in [
-            ("session_start", "grok-ready", "grok-start", None),
-            ("user_prompt_submit", "grok-running", "grok-wrong", None),
-            ("stop", "grok-wrong-reported", "grok-stop", Some("/other")),
-            ("stop", "grok-stopped", "grok-close", None),
-        ] {
-            let mut payload = serde_json::json!({
-                "hookEventName": kind, "sessionId": "grok-session",
-            });
-            if kind != "session_start" {
-                payload["transcriptPath"] = serde_json::json!(path);
-            }
-            if kind == "stop" {
-                payload["cwd"] = cwd.map_or_else(
-                    || serde_json::json!(std::env::current_dir().unwrap()),
-                    |cwd| serde_json::json!(cwd),
-                );
-            }
-            assert!(matches!(
-                caller_terminal::<api::ReportAgentHook>(
-                    &mut peer,
-                    &api::AgentHookReport {
-                        payload: payload.as_object().unwrap().clone(),
-                    }
-                )
-                .await,
-                Reply::Ok(_)
-            ));
-            fs::write(marker, b"true").unwrap();
-            while !Path::new(gate).exists() {
-                sleep(Duration::from_millis(10)).await;
-            }
-        }
-    });
-}
-
-#[test]
-fn grok_conversation_groups_streamed_chunks_and_paginates_completed_messages() {
-    use cate_engine::AgentLaunchProfile;
-    use cate_model::{AgentProvider, AgentStatus, Operation, PanelId, TERMINAL_DEFINITION};
-    use cate_protocol::{
-        DocumentRpcResult, Reply, RpcMethod, agent_rpc as agent, external_api as api,
-        terminal_rpc as terminal,
-    };
-    use std::{
-        io::Write,
-        os::unix::fs::{PermissionsExt, symlink},
-    };
-
-    fn update(
-        session: &str,
-        kind: &str,
-        text: &str,
-        prompt: &str,
-        millis: u64,
-    ) -> serde_json::Value {
-        serde_json::json!({
-            "timestamp": 1788790183, "method": "session/update",
-            "params": {
-                "sessionId": session,
-                "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}},
-                "_meta": {"promptId": prompt, "agentTimestampMs": millis},
-            }
-        })
-    }
-
-    run(async {
-        let (fixture, config) = config();
-        let workspace = config.runtime.workspace();
-        let executable = fixture.root().join("grok");
-        fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact grok_transcript_fixture --nocapture\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let root = fixture.root().join("grok-config");
-        let bucket = workspace.to_str().unwrap().replace('/', "%2F");
-        let session_dir = PathBuf::from("sessions").join(bucket).join("grok-session");
-        fs::create_dir_all(root.join(&session_dir)).unwrap();
-        let root = fs::canonicalize(root).unwrap();
-        let transcript = root.join(session_dir).join("updates.jsonl");
-        let summary = transcript.with_file_name("summary.json");
-        let write_summary = |metadata: serde_json::Value| {
-            let staged = summary.with_extension("next");
-            fs::write(&staged, metadata.to_string()).unwrap();
-            fs::rename(staged, &summary).unwrap();
-        };
-        write_summary(serde_json::json!({"generated_title": "Before authentication"}));
-        let mut writer = fs::File::create(&transcript).unwrap();
-        for index in 0..34 {
-            writeln!(
-                writer,
-                "{}",
-                update(
-                    "grok-session",
-                    "user_message_chunk",
-                    &format!("prompt {index}"),
-                    &format!("p{index}"),
-                    1788790183651
-                )
-            )
-            .unwrap();
-        }
-        for event in [
-            update(
-                "grok-session",
-                "agent_thought_chunk",
-                "private reasoning",
-                "p33",
-                1788790186480,
-            ),
-            update(
-                "grok-session",
-                "agent_message_chunk",
-                "I'll read ",
-                "p33",
-                1788790186486,
-            ),
-        ] {
-            writeln!(writer, "{event}").unwrap();
-        }
-        // Unrelated complete records push the start of the reply out of the latest read window.
-        let metadata = serde_json::json!({"method":"fixture/internal", "data":"x".repeat(1024)});
-        for _ in 0..2200 {
-            writeln!(writer, "{metadata}").unwrap();
-        }
-        for event in [
-            update(
-                "other-session",
-                "agent_message_chunk",
-                "foreign session",
-                "p33",
-                1788790186490,
-            ),
-            update(
-                "other-session",
-                "tool_call",
-                "foreign tool parameters",
-                "p33",
-                1788790186491,
-            ),
-            update(
-                "grok-session",
-                "agent_message_chunk",
-                "it first.",
-                "p33",
-                1788790186500,
-            ),
-            update(
-                "grok-session",
-                "tool_call",
-                "private tool parameters",
-                "p33",
-                1788790186501,
-            ),
-            update(
-                "grok-session",
-                "agent_message_chunk",
-                "It says hello.",
-                "p33",
-                1788790190000,
-            ),
-        ] {
-            writeln!(writer, "{event}").unwrap();
-        }
-        drop(writer);
-
-        let mut runtime = config.start_local_terminals().await.unwrap();
-        grant(&runtime.trust()).await;
-        let epoch = runtime.endpoint().epoch().clone();
-        runtime
-            .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Grok,
-                AgentLaunchProfile {
-                    executable,
-                    environment: BTreeMap::from([
-                        ("GROK_HOME".into(), root.to_str().unwrap().to_owned()),
-                        (
-                            "CATE_GROK_FIXTURE_TRANSCRIPT".into(),
-                            transcript.to_str().unwrap().to_owned(),
-                        ),
-                        (
-                            "CATE_AGENT_FIXTURE".into(),
-                            std::env::current_exe()
-                                .unwrap()
-                                .to_str()
-                                .unwrap()
-                                .to_owned(),
-                        ),
-                    ]),
-                    hook_bridge: None,
-                },
-            )]))
-            .unwrap();
-        let (shutdown, stopping) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopping.await;
-        }));
-        let mut peer = ScreenPeer::open(&config, Some(82), false).await;
-        let panel = PanelId::new("grok-agent").unwrap();
-        let mut create = terminal_panel_batch(&panel);
-        if let Operation::CreatePanel { panel, .. } = &mut create.operations[0] {
-            panel.title = TERMINAL_DEFINITION.default_title.into();
-        }
-        assert!(matches!(
-            panel_change(&mut peer, &epoch, 1, 0, create).await,
-            DocumentRpcResult::Value(_)
-        ));
-        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
-        let launch = terminal::AgentLaunchRequest {
-            provider: AgentProvider::Grok,
-            setup: None,
-            prompt: None,
-            terminal: terminal::ShellLaunchRequest {
-                session: session.clone(),
-                operation: 1,
-                size: cate_protocol::terminal_screen::Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
-                history_lines: 0,
-                palette: terminal_options().palette,
-            },
-        };
-        let Reply::Ok(value) = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
-        else {
-            panic!("Grok fixture launch refused");
-        };
-        let terminal::LaunchOutcome::Started { terminal } =
-            terminal::LaunchAgent::decode_output(value).unwrap().outcome
-        else {
-            panic!("Grok fixture did not start");
-        };
-        timeout(Duration::from_secs(3), ready(&workspace.join("grok-ready")))
-            .await
-            .unwrap();
-        let target = api::TerminalResource { session, terminal };
-        let mut feed = cate_client::AgentConversationFeed::new(target.clone());
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        assert!(feed.snapshot().unwrap().page.is_none());
-        assert!(feed.snapshot().unwrap().provider_title.is_none());
-
-        write_summary(serde_json::json!({
-            "session_summary": "Decoy summary",
-            "generated_title": null,
-        }));
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        fs::write(workspace.join("grok-start"), b"true").unwrap();
-        timeout(
-            Duration::from_secs(3),
-            ready(&workspace.join("grok-running")),
-        )
-        .await
-        .unwrap();
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        assert!(feed.snapshot().unwrap().provider_title.is_none());
-        let current = feed.snapshot().unwrap().page.clone().unwrap();
-        assert_eq!(current.provider, AgentProvider::Grok);
-        assert_eq!(current.state, AgentStatus::Running);
-        assert_eq!(current.messages.len(), 32);
-        assert_eq!(current.messages[0].text, "prompt 4");
-        assert_eq!(current.messages[30].text, "I'll read it first.");
-        assert_eq!(
-            current.messages[30].timestamp.as_deref(),
-            Some("2026-09-07T14:09:46.486Z")
-        );
-        assert!(!current.messages[30].truncated);
-        assert_eq!(current.messages[31].text, "It says hello.");
-
-        let older_request = agent::ConversationRequest {
-            terminal: target.clone(),
-            older_than: current.older.clone(),
-        };
-        let Reply::Ok(value) =
-            caller_terminal::<agent::Conversation>(&mut peer, &older_request).await
-        else {
-            panic!("Older Grok page unavailable");
-        };
-        let older = agent::Conversation::decode_output(value).unwrap();
-        assert_eq!(
-            older
-                .messages
-                .iter()
-                .map(|message| message.text.as_str())
-                .collect::<Vec<_>>(),
-            ["prompt 0", "prompt 1", "prompt 2", "prompt 3"]
-        );
-        assert!(older.older.is_none());
-
-        for (manual, title) in [(false, "Generated Grok title"), (true, "Renamed in Grok")] {
-            let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-            write_summary(serde_json::json!({
-                "info": {"session_id": "grok-session", "cwd": workspace},
-                "session_summary": "Decoy summary",
-                "generated_title": title,
-                "title_is_manual": manual,
-            }));
-            let change = receive_conversation_update(&mut peer, pending).await;
-            let agent::ConversationUpdate::Snapshot { snapshot, .. } = &change else {
-                panic!("a Grok title change must publish a snapshot");
-            };
-            assert_eq!(snapshot.provider_title.as_deref(), Some(title));
-            assert!(snapshot.page.as_ref() == Some(&current));
-            feed.apply(change).unwrap();
-            wait_for_panel_caption(&mut peer, &panel, title).await;
-        }
-        let Reply::Ok(value) =
-            caller_terminal::<agent::Conversation>(&mut peer, &older_request).await
-        else {
-            panic!("Grok title rename invalidated the older cursor");
-        };
-        assert!(agent::Conversation::decode_output(value).unwrap() == older);
-
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        let outside = fixture.root().join("other-summary.json");
-        fs::rename(&summary, &outside).unwrap();
-        symlink(outside, &summary).unwrap();
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        assert!(feed.snapshot().unwrap().provider_title.is_none());
-        assert!(feed.snapshot().unwrap().page.as_ref() == Some(&current));
-        fs::remove_file(&summary).unwrap();
-
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        let mut writer = fs::OpenOptions::new()
-            .append(true)
-            .open(&transcript)
-            .unwrap();
-        // A writer can append an incomplete record between polls.
-        let event = update(
-            "grok-session",
-            "agent_message_chunk",
-            " Done.",
-            "p33",
-            1788790190500,
-        )
-        .to_string();
-        writer.write_all(event.as_bytes()).unwrap();
-        assert!(
-            timeout(Duration::from_millis(650), peer.receive(pending))
-                .await
-                .is_err()
-        );
-        writeln!(writer).unwrap();
-        let change = receive_conversation_update(&mut peer, pending).await;
-        let agent::ConversationUpdate::Patch { delta, .. } = &change else {
-            panic!("expected one updated Grok reply");
-        };
-        assert_eq!(delta.retain, 31);
-        assert_eq!(delta.append.len(), 1);
-        feed.apply(change).unwrap();
-        assert_eq!(
-            feed.snapshot().unwrap().page.as_ref().unwrap().messages[31].text,
-            "It says hello. Done."
-        );
-        let unbound_completion = serde_json::json!({
-            "method":"_x.ai/session/update",
-            "params":{"update":{"sessionUpdate":"turn_completed","prompt_id":"p33"}}
-        });
-        let next_chunk = update(
-            "grok-session",
-            "agent_message_chunk",
-            "A new reply segment.",
-            "p33",
-            1788790191000,
-        );
-        writeln!(writer, "{unbound_completion}\n{next_chunk}").unwrap();
-        drop(writer);
-        let latest = agent::ConversationRequest {
-            terminal: target.clone(),
-            older_than: None,
-        };
-        let Reply::Ok(value) = caller_terminal::<agent::Conversation>(&mut peer, &latest).await
-        else {
-            panic!("Latest Grok page unavailable");
-        };
-        let latest = agent::Conversation::decode_output(value).unwrap();
-        let last = &latest.messages[latest.messages.len() - 2..];
-        assert_eq!(last[0].text, "It says hello. Done.");
-        assert_eq!(last[1].text, "A new reply segment.");
-
-        let unavailable = |reply| matches!(reply, Reply::Error(error) if error.code == cate_protocol::RpcErrorCode::Gone);
-        assert!(unavailable(peer.call::<agent::LiveUsage>(&target).await));
-        let first_turn = serde_json::json!({
-            "timestamp":1788790191,
-            "params":{
-                "sessionId":"grok-session",
-                "update":{
-                    "sessionUpdate":"turn_completed",
-                    "prompt_id":"p33",
-                    "usage":{"modelUsage":{"grok-fixture":{"inputTokens":19,"outputTokens":7}}}
-                }
-            }
-        });
-        let mut writer = fs::OpenOptions::new()
-            .append(true)
-            .open(&transcript)
-            .unwrap();
-        writeln!(writer, "{first_turn}").unwrap();
-        fs::write(workspace.join("grok-wrong"), b"true").unwrap();
-        timeout(
-            Duration::from_secs(3),
-            ready(&workspace.join("grok-wrong-reported")),
-        )
-        .await
-        .unwrap();
-        assert!(unavailable(peer.call::<agent::LiveUsage>(&target).await));
-        fs::write(workspace.join("grok-stop"), b"true").unwrap();
-        timeout(
-            Duration::from_secs(3),
-            ready(&workspace.join("grok-stopped")),
-        )
-        .await
-        .unwrap();
-        let Reply::Ok(value) = peer.call::<agent::LiveUsage>(&target).await else {
-            panic!("authenticated Grok live usage unavailable");
-        };
-        let usage = agent::LiveUsage::decode_output(value).unwrap();
-        assert_eq!(usage.models.len(), 1);
-        assert_eq!(usage.models[0].model, "grok-fixture");
-        assert_eq!(usage.models[0].uncached_input, 19);
-        assert_eq!(usage.models[0].output, 7);
-        let mut visitor = ScreenPeer::open(&config, None, false).await;
-        assert!(matches!(
-            visitor.call::<agent::LiveUsage>(&target).await,
-            Reply::Error(error) if error.code == cate_protocol::RpcErrorCode::Unauthorized
-        ));
-        drop(visitor);
-        writeln!(writer, "{first_turn}").unwrap();
-        let mut next_turn = first_turn;
-        next_turn["params"]["update"]["prompt_id"] = "p34".into();
-        writeln!(writer, "{next_turn}").unwrap();
-        drop(writer);
-        let Reply::Ok(value) = peer.call::<agent::LiveUsage>(&target).await else {
-            panic!("Grok live usage did not refresh");
-        };
-        let refreshed = agent::LiveUsage::decode_output(value).unwrap();
-        assert_eq!(refreshed.generation, usage.generation);
-        assert_eq!(refreshed.models[0].uncached_input, 38);
-        assert_eq!(refreshed.models[0].output, 14);
-        fs::rename(&transcript, transcript.with_extension("retired")).unwrap();
-        fs::write(&transcript, format!("{next_turn}\n")).unwrap();
-        assert!(unavailable(peer.call::<agent::LiveUsage>(&target).await));
-
-        fs::write(workspace.join("grok-close"), b"true").unwrap();
-        drop(peer);
-        shutdown.send(()).unwrap();
-        timeout(Duration::from_secs(3), serving)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-    });
-}
-
-#[test]
 #[ignore = "spawned in an owned Cursor Agent PTY"]
 fn cursor_transcript_fixture() {
     use cate_protocol::{Reply, external_api as api};
@@ -7851,281 +7382,20 @@ fn cursor_transcript_fixture() {
 }
 
 #[test]
-fn cursor_conversation_preserves_visible_turns_across_pages_and_live_updates() {
-    use cate_engine::AgentLaunchProfile;
-    use cate_model::{AgentProvider, AgentStatus};
-    use cate_protocol::{
-        Reply, RpcMethod, agent_rpc as agent, external_api as api, terminal_rpc as terminal,
-    };
-    use serde_json::json;
-    use std::{io::Write, os::unix::fs::PermissionsExt};
-
-    run(async {
-        let (fixture, config) = config();
-        let executable = fixture.root().join("cursor-agent");
-        fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact cursor_transcript_fixture --nocapture\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let root = fixture.root().join("cursor-data");
-        let directory = "projects/project/agent-transcripts";
-        fs::create_dir_all(root.join(directory).join("cursor-session")).unwrap();
-        fs::create_dir_all(root.join(directory).join("another-session")).unwrap();
-        let root = fs::canonicalize(root).unwrap();
-        fs::write(
-            root.join(directory)
-                .join("another-session/another-session.jsonl"),
-            b"{\"role\":\"user\",\"message\":{\"content\":\"foreign conversation\"}}\n",
-        )
-        .unwrap();
-        let transcript = root
-            .join(directory)
-            .join("cursor-session/cursor-session.jsonl");
-        let mut writer = fs::File::create(&transcript).unwrap();
-        for index in 0..34 {
-            let content = match index {
-                0 => {
-                    json!("<timestamp>Sunday, Sep 27, 2026, 12:36 PM (UTC+2)</timestamp>\nprompt 0")
-                }
-                1 => json!("Explain the opening <user_query> tag"),
-                2 => json!("Explain the opening <timestamp> tag"),
-                3 => json!(
-                    "<timestamp>Monday, Jan 5, 2026, 12:05 AM (UTC-5:30)</timestamp>\nprompt 3"
-                ),
-                4 => json!("<timestamp>not a date</timestamp>\nprompt 4"),
-                32 => json!(
-                    "<timestamp>Sunday, Sep 27, 2026, 12:36 PM (UTC+05:30)</timestamp>\nExplain the opening <user_query> tag again"
-                ),
-                33 => json!([
-                    {"type":"text","text":"<timestamp>Sunday, Sep 27, 2026, 12:36 PM (UTC+05:30)</timestamp>\n<user_query>\nvisible question\n</user_query>"},
-                    {"type":"text","text":"private prompt context"}
-                ]),
-                _ => json!(format!("prompt {index}")),
-            };
-            writeln!(
-                writer,
-                "{}",
-                json!({"role":"user","message":{"content":content}})
-            )
-            .unwrap();
-        }
-        writeln!(
-            writer,
-            "{}",
-            serde_json::json!({"role":"assistant","message":{"content":[
-                {"type":"text","text":"first step"},{"type":"tool_use","name":"private tool call"}
-            ]}})
-        )
-        .unwrap();
-        let metadata = serde_json::json!({"type":"fixture/internal", "data":"x".repeat(1024)});
-        for _ in 0..2200 {
-            writeln!(writer, "{metadata}").unwrap();
-        }
-        for record in [
-            serde_json::json!({"role":"tool","message":{"content":"private tool response"}}),
-            serde_json::json!({"role":"assistant","message":{"content":"second step [REDACTED]"}}),
-            serde_json::json!({"type":"turn_ended"}),
-            serde_json::json!({"role":"assistant","message":{"content":"separate reply"}}),
-            json!({"role":"assistant","message":{"content":[{"type":"tool_use","name":"private tool-only step"}]}}),
-        ] {
-            writeln!(writer, "{record}").unwrap();
-        }
-        writer
-            .write_all(b"{\"role\":\"assistant\",\"message\":{\"content\":\"parti\n")
-            .unwrap();
-        drop(writer);
-
-        let workspace = config.runtime.workspace();
-        let mut runtime = config.start_local_terminals().await.unwrap();
-        grant(&runtime.trust()).await;
-        let epoch = runtime.endpoint().epoch().clone();
-        runtime
-            .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Cursor,
-                AgentLaunchProfile {
-                    executable,
-                    environment: BTreeMap::from([
-                        ("CURSOR_DATA_DIR".into(), root.to_str().unwrap().to_owned()),
-                        (
-                            "CATE_AGENT_FIXTURE".into(),
-                            std::env::current_exe()
-                                .unwrap()
-                                .to_str()
-                                .unwrap()
-                                .to_owned(),
-                        ),
-                    ]),
-                    hook_bridge: None,
-                },
-            )]))
-            .unwrap();
-        let (shutdown, stopping) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopping.await;
-        }));
-        let mut peer = ScreenPeer::open(&config, Some(83), false).await;
-        create_caller_panels(&mut peer, &epoch, &["cursor-agent"]).await;
-        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
-        let launch = terminal::AgentLaunchRequest {
-            provider: AgentProvider::Cursor,
-            setup: None,
-            prompt: None,
-            terminal: terminal::ShellLaunchRequest {
-                session: session.clone(),
-                operation: 1,
-                size: cate_protocol::terminal_screen::Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
-                history_lines: 0,
-                palette: terminal_options().palette,
-            },
-        };
-        let Reply::Ok(value) = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
-        else {
-            panic!("Cursor fixture launch refused");
-        };
-        let terminal::LaunchOutcome::Started { terminal } =
-            terminal::LaunchAgent::decode_output(value).unwrap().outcome
-        else {
-            panic!("Cursor fixture did not start");
-        };
-        timeout(
-            Duration::from_secs(3),
-            ready(&workspace.join("cursor-ready")),
-        )
-        .await
-        .unwrap();
-        let target = api::TerminalResource { session, terminal };
-        let mut feed = cate_client::AgentConversationFeed::new(target.clone());
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        assert!(feed.snapshot().unwrap().page.is_none());
-
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        fs::write(workspace.join("cursor-start"), b"true").unwrap();
-        timeout(
-            Duration::from_secs(3),
-            ready(&workspace.join("cursor-running")),
-        )
-        .await
-        .unwrap();
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        let page = feed.snapshot().unwrap().page.as_ref().unwrap();
-        assert_eq!(page.provider, AgentProvider::Cursor);
-        assert_eq!(page.state, AgentStatus::Running);
-        assert_eq!(page.messages.len(), 32);
-        assert_eq!(page.messages[0].text, "prompt 4");
-        assert!(page.messages[0].timestamp.is_none());
-        assert_eq!(
-            page.messages[28].text,
-            "Explain the opening <user_query> tag again"
-        );
-        assert_eq!(page.messages[29].text, "visible question");
-        assert_eq!(page.messages[30].text, "first step\n\nsecond step");
-        assert_eq!(page.messages[31].text, "separate reply");
-        for message in &page.messages[28..] {
-            assert_eq!(
-                message.timestamp.as_deref(),
-                Some("2026-09-27T07:06:00.000Z")
-            );
-        }
-
-        let older = agent::ConversationRequest {
-            terminal: target.clone(),
-            older_than: page.older.clone(),
-        };
-        let Reply::Ok(value) = caller_terminal::<agent::Conversation>(&mut peer, &older).await
-        else {
-            panic!("Older Cursor Agent page unavailable");
-        };
-        let older = agent::Conversation::decode_output(value).unwrap();
-        assert_eq!(
-            older
-                .messages
-                .iter()
-                .map(|message| message.text.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "prompt 0",
-                "Explain the opening <user_query> tag",
-                "Explain the opening <timestamp> tag",
-                "prompt 3"
-            ]
-        );
-        assert_eq!(
-            older.messages[0].timestamp.as_deref(),
-            Some("2026-09-27T10:36:00.000Z")
-        );
-        assert_eq!(
-            older.messages[3].timestamp.as_deref(),
-            Some("2026-01-05T05:35:00.000Z")
-        );
-        assert!(older.older.is_none());
-
-        let mut writer = fs::OpenOptions::new()
-            .append(true)
-            .open(transcript)
-            .unwrap();
-        write!(
-            writer,
-            "{}",
-            json!({"role":"assistant","message":{"content":"continued"}})
-        )
-        .unwrap();
-        let latest = agent::ConversationRequest {
-            terminal: target,
-            older_than: None,
-        };
-        let Reply::Ok(value) = caller_terminal::<agent::Conversation>(&mut peer, &latest).await
-        else {
-            panic!("Latest Cursor Agent page unavailable");
-        };
-        let latest = agent::Conversation::decode_output(value).unwrap();
-        assert!(
-            latest.messages == page.messages,
-            "unterminated Cursor record became visible"
-        );
-
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        writeln!(writer).unwrap();
-        let change = receive_conversation_update(&mut peer, pending).await;
-        let agent::ConversationUpdate::Patch { delta, .. } = &change else {
-            panic!("expected one updated Cursor reply");
-        };
-        assert_eq!((delta.retain, delta.append.len()), (31, 1));
-        feed.apply(change).unwrap();
-        assert_eq!(
-            feed.snapshot().unwrap().page.as_ref().unwrap().messages[31].text,
-            "separate reply\n\ncontinued"
-        );
-        drop(writer);
-
-        fs::write(workspace.join("cursor-close"), b"true").unwrap();
-        drop(peer);
-        shutdown.send(()).unwrap();
-        timeout(Duration::from_secs(3), serving)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-    });
-}
-
-#[test]
-#[ignore = "spawned in an owned Kiro PTY"]
-fn kiro_transcript_fixture() {
+#[ignore = "spawned in an owned Claude Code PTY"]
+fn claude_caption_fixture() {
     use cate_protocol::{Reply, external_api as api};
 
     run(async {
         let mut peer = transcript_fixture_peer().await;
+        let transcript = PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR").unwrap())
+            .join("projects/project")
+            .join(format!("{CLAUDE_TRANSCRIPT_SESSION}.jsonl"));
         let payload = serde_json::json!({
             "hook_event_name": "SessionStart",
-            "session_id": "kiro-session",
-            "cwd": "/another-workspace",
-            "transcript_path": "/another-transcript.jsonl",
+            "session_id": CLAUDE_TRANSCRIPT_SESSION,
+            "cwd": std::env::current_dir().unwrap(),
+            "transcript_path": transcript,
         });
         assert!(matches!(
             caller_terminal::<api::ReportAgentHook>(
@@ -8137,414 +7407,8 @@ fn kiro_transcript_fixture() {
             .await,
             Reply::Ok(_)
         ));
-        fs::write("kiro-ready", b"true").unwrap();
-        ready(Path::new("kiro-close")).await;
-    });
-}
-
-#[test]
-fn kiro_conversation_binds_workspace_metadata_and_streams_visible_replies() {
-    use cate_engine::AgentLaunchProfile;
-    use cate_model::AgentProvider;
-    use cate_protocol::RpcErrorCode::{Conflict, Gone};
-    use cate_protocol::{
-        Reply, RpcMethod, agent_rpc as agent, external_api as api, terminal_rpc as terminal,
-    };
-    use serde_json::json;
-    use std::{
-        io::Write,
-        os::unix::fs::{PermissionsExt, symlink},
-    };
-
-    async fn rejected_conversation(
-        peer: &mut ScreenPeer,
-        request: &agent::ConversationRequest,
-        code: cate_protocol::RpcErrorCode,
-    ) {
-        let reply = caller_terminal::<agent::Conversation>(peer, request).await;
-        assert!(
-            matches!(&reply, Reply::Error(error) if error.code == code),
-            "{reply:?}"
-        );
-    }
-
-    run(async {
-        let (fixture, config) = config();
-        let workspace = config.runtime.workspace();
-        let executable = fixture.root().join("kiro-cli");
-        fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact kiro_transcript_fixture --nocapture\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let root = fixture.root().join("kiro-data");
-        let bucket = cate_foundation::sha256_hex(workspace.as_os_str().as_encoded_bytes());
-        let directory = root
-            .join("sessions")
-            .join(&bucket[..16])
-            .join("kiro-session");
-        fs::create_dir_all(&directory).unwrap();
-        let root = fs::canonicalize(root).unwrap();
-        let transcript = directory.join("messages.jsonl");
-        let staged_transcript = transcript.with_extension("next");
-        let metadata = directory.join("session.json");
-        let write_metadata = |id: &str, path: &Path, title: &str| {
-            let replacement = metadata.with_extension("next");
-            fs::write(
-                &replacement,
-                json!({"schemaVersion":"1.0.0","dataModelVersion":1,"id":id,"workspacePaths":[path],"title":title}).to_string(),
-            )
-            .unwrap();
-            fs::rename(&replacement, &metadata).unwrap();
-        };
-        write_metadata(
-            "kiro-session",
-            Path::new("/another-workspace"),
-            "Foreign title",
-        );
-        let foreign = root.join("sessions/aaaaaaaaaaaaaaaa/kiro-session");
-        fs::create_dir_all(&foreign).unwrap();
-        fs::write(
-            foreign.join("session.json"),
-            json!({"id":"kiro-session","workspacePaths":["/another-workspace"],"title":"Foreign fallback title"}).to_string(),
-        )
-        .unwrap();
-        fs::write(
-            foreign.join("messages.jsonl"),
-            b"{\"payload\":{\"type\":\"user\",\"content\":\"foreign prompt\"}}\n",
-        )
-        .unwrap();
-
-        let mut writer = fs::File::create(&staged_transcript).unwrap();
-        for index in 0..34 {
-            let timestamp = match index {
-                0 => json!(1_700_000_000.125),
-                1 => json!(1_700_000_000_456_i64),
-                2 => json!("not a timestamp"),
-                3 => json!(i64::MAX),
-                33 => json!("2026-11-22T11:12:45+02:00"),
-                _ => serde_json::Value::Null,
-            };
-            writeln!(
-                writer,
-                "{}",
-                json!({"timestamp":timestamp,"payload":{"type":"user","content":format!("prompt {index}")}})
-            )
-            .unwrap();
-        }
-        let say = |id, text, timestamp| {
-            json!({"timestamp":timestamp,"payload":{
-                "type":"assistant","operationType":"Say","executionId":id,"content":text
-            }})
-        };
-        let first_timestamp = "2026-11-22T09:12:45.000Z";
-        let later_timestamp = "2026-11-22T09:12:44.000Z";
-        writeln!(writer, "{}", say("run-1", "  first ", first_timestamp)).unwrap();
-        let reasoning = json!({"payload":{"type":"assistant","operationType":"Think","content":"x".repeat(1024)}});
-        for _ in 0..2200 {
-            writeln!(writer, "{reasoning}").unwrap();
-        }
-        for record in [
-            json!({"payload":{"type":"tool","content":"private tool response"}}),
-            say("run-1", "reply\n", later_timestamp),
-            say("run-2", "separate", later_timestamp),
-        ] {
-            writeln!(writer, "{record}").unwrap();
-        }
-        drop(writer);
-
-        let mut runtime = config.start_local_terminals().await.unwrap();
-        grant(&runtime.trust()).await;
-        let epoch = runtime.endpoint().epoch().clone();
-        runtime
-            .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Kiro,
-                AgentLaunchProfile {
-                    executable,
-                    environment: BTreeMap::from([
-                        ("KIRO_HOME".into(), root.to_str().unwrap().to_owned()),
-                        (
-                            "CATE_AGENT_FIXTURE".into(),
-                            std::env::current_exe()
-                                .unwrap()
-                                .to_str()
-                                .unwrap()
-                                .to_owned(),
-                        ),
-                    ]),
-                    hook_bridge: None,
-                },
-            )]))
-            .unwrap();
-        let (shutdown, stopping) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopping.await;
-        }));
-        let mut peer = ScreenPeer::open(&config, Some(84), false).await;
-        create_caller_panels(&mut peer, &epoch, &["kiro"]).await;
-        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
-        let launch = terminal::AgentLaunchRequest {
-            provider: AgentProvider::Kiro,
-            setup: None,
-            prompt: None,
-            terminal: terminal::ShellLaunchRequest {
-                session: session.clone(),
-                operation: 1,
-                size: cate_protocol::terminal_screen::Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
-                history_lines: 0,
-                palette: terminal_options().palette,
-            },
-        };
-        let Reply::Ok(value) = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
-        else {
-            panic!("Kiro fixture launch refused");
-        };
-        let terminal::LaunchOutcome::Started { terminal } =
-            terminal::LaunchAgent::decode_output(value).unwrap().outcome
-        else {
-            panic!("Kiro fixture did not start");
-        };
-        timeout(Duration::from_secs(3), ready(&workspace.join("kiro-ready")))
-            .await
-            .unwrap();
-        let target = api::TerminalResource { session, terminal };
-        let mut feed = cate_client::AgentConversationFeed::new(target.clone());
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        assert!(feed.snapshot().unwrap().page.is_none());
-        assert!(feed.snapshot().unwrap().provider_title.is_none());
-
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        write_metadata("kiro-session", workspace, "  Initial Kiro\n\t title  ");
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        let title_only = feed.snapshot().unwrap();
-        assert_eq!(
-            title_only.provider_title.as_deref(),
-            Some("Initial Kiro title")
-        );
-        assert!(title_only.page.is_none());
-
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        fs::rename(&staged_transcript, &transcript).unwrap();
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        let page = feed.snapshot().unwrap().page.as_ref().unwrap();
-        assert_eq!(page.provider, AgentProvider::Kiro);
-        assert_eq!(page.provider_session, "kiro-session");
-        let mut expected: Vec<_> = (4..34).map(|index| format!("prompt {index}")).collect();
-        expected.extend(["  first reply\n".to_owned(), "separate".to_owned()]);
-        assert_eq!(
-            page.messages
-                .iter()
-                .map(|message| &message.text)
-                .collect::<Vec<_>>(),
-            expected.iter().collect::<Vec<_>>()
-        );
-        assert!(
-            page.messages[..30]
-                .iter()
-                .all(|message| message.role == agent::ConversationRole::User)
-        );
-        assert!(
-            page.messages[30..]
-                .iter()
-                .all(|message| message.role == agent::ConversationRole::Assistant)
-        );
-        assert_eq!(
-            page.messages[29].timestamp.as_deref(),
-            Some(first_timestamp)
-        );
-        assert_eq!(
-            page.messages[30].timestamp.as_deref(),
-            Some(first_timestamp)
-        );
-        assert!(!page.messages[30].truncated);
-        let older = agent::ConversationRequest {
-            terminal: target.clone(),
-            older_than: Some(page.older.clone().unwrap()),
-        };
-        let canonical_page = page.clone();
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        write_metadata("kiro-session", workspace, "Renamed in Kiro");
-        let update = receive_conversation_update(&mut peer, pending).await;
-        let agent::ConversationUpdate::Snapshot { snapshot, .. } = &update else {
-            panic!("Kiro title rename must publish a snapshot");
-        };
-        assert_eq!(snapshot.provider_title.as_deref(), Some("Renamed in Kiro"));
-        assert_eq!(snapshot.generation, canonical_page.generation);
-        assert!(snapshot.page.as_ref() == Some(&canonical_page));
-        feed.apply(update).unwrap();
-        let Reply::Ok(value) = caller_terminal::<agent::Conversation>(&mut peer, &older).await
-        else {
-            panic!("Older Kiro page unavailable");
-        };
-        let older = agent::Conversation::decode_output(value).unwrap();
-        assert_eq!(
-            older
-                .messages
-                .iter()
-                .map(|message| message.text.as_str())
-                .collect::<Vec<_>>(),
-            ["prompt 0", "prompt 1", "prompt 2", "prompt 3"]
-        );
-        assert_eq!(
-            older
-                .messages
-                .iter()
-                .map(|message| message.timestamp.as_deref())
-                .collect::<Vec<_>>(),
-            [
-                Some("2023-11-14T22:13:20.125Z"),
-                Some("2023-11-14T22:13:20.456Z"),
-                None,
-                None,
-            ]
-        );
-        assert!(older.older.is_none());
-
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        let mut writer = fs::OpenOptions::new()
-            .append(true)
-            .open(&transcript)
-            .unwrap();
-        writeln!(
-            writer,
-            "{}",
-            say("run-2", " and continued", later_timestamp)
-        )
-        .unwrap();
-        let change = receive_conversation_update(&mut peer, pending).await;
-        let agent::ConversationUpdate::Patch { delta, .. } = &change else {
-            panic!("expected one updated Kiro reply");
-        };
-        assert_eq!((delta.retain, delta.append.len()), (31, 1));
-        feed.apply(change).unwrap();
-        assert_eq!(
-            feed.snapshot().unwrap().page.as_ref().unwrap().messages[31].text,
-            "separate and continued"
-        );
-
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        write_metadata("another-session", workspace, "Unrelated title");
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        assert!(feed.snapshot().unwrap().page.is_none());
-        assert!(feed.snapshot().unwrap().provider_title.is_none());
-
-        let verified = root.join("sessions/bbbbbbbbbbbbbbbb/kiro-session");
-        fs::create_dir_all(&verified).unwrap();
-        fs::copy(&transcript, verified.join("messages.jsonl")).unwrap();
-        let verified_metadata = verified.join("session.json");
-        let title = "界".repeat(agent::MAX_CONVERSATION_TITLE_CHARS + 1);
-        let proof = json!({"schemaVersion":"1.0.0","dataModelVersion":1,"id":"kiro-session","workspacePaths":[workspace],"title":title}).to_string();
-        fs::write(&verified_metadata, &proof).unwrap();
-        let current = agent::ConversationRequest {
-            terminal: target.clone(),
-            older_than: None,
-        };
-        // The canonical directory still exists and its proof is invalid.
-        rejected_conversation(&mut peer, &current, Gone).await;
-
-        fs::rename(&directory, root.join("retired-kiro-session")).unwrap();
-        // A regular transcript alone, a foreign workspace, or an aliased
-        // session cannot supply the fallback proof.
-        fs::remove_file(&verified_metadata).unwrap();
-        let alias = root.join("sessions/cccccccccccccccc");
-        fs::create_dir(&alias).unwrap();
-        let unlisted = root.join("sessions/non-bucket");
-        fs::create_dir(&unlisted).unwrap();
-        fs::write(unlisted.join("session.json"), &proof).unwrap();
-        fs::write(unlisted.join("messages.jsonl"), b"{}\n").unwrap();
-        symlink("../non-bucket", alias.join("kiro-session")).unwrap();
-        rejected_conversation(&mut peer, &current, Gone).await;
-        let pending = peer
-            .send::<agent::PollConversation>(&agent::ConversationPoll {
-                terminal: target.clone(),
-                after: None,
-            })
-            .await;
-        let agent::ConversationUpdate::Snapshot { snapshot, .. } =
-            receive_conversation_update(&mut peer, pending).await
-        else {
-            panic!("Kiro observation must honor a snapshot request");
-        };
-        assert!(snapshot.provider_title.is_none());
-        assert!(snapshot.page.is_none());
-
-        let selected_file = verified.join("messages.jsonl");
-        let unpublished_file = verified.join("pending.jsonl");
-        fs::rename(&selected_file, &unpublished_file).unwrap();
-        fs::write(&verified_metadata, &proof).unwrap();
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        let expected_title = format!("{}…", "界".repeat(agent::MAX_CONVERSATION_TITLE_CHARS - 1));
-        let title_only = feed.snapshot().unwrap();
-        assert_eq!(
-            title_only.provider_title.as_deref(),
-            Some(expected_title.as_str())
-        );
-        assert!(title_only.page.is_none());
-        rejected_conversation(&mut peer, &current, Gone).await;
-
-        let additional = root.join("sessions/dddddddddddddddd/kiro-session");
-        fs::create_dir_all(&additional).unwrap();
-        fs::write(
-            additional.join("session.json"),
-            json!({"id":"kiro-session","workspacePaths":[workspace],"title":"Competing title"})
-                .to_string(),
-        )
-        .unwrap();
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        let ambiguous = feed.snapshot().unwrap();
-        assert!(ambiguous.provider_title.is_none());
-        assert!(ambiguous.page.is_none());
-
-        fs::rename(&unpublished_file, &selected_file).unwrap();
-        let pending = peer.send::<agent::PollConversation>(&feed.request()).await;
-        feed.apply(receive_conversation_update(&mut peer, pending).await)
-            .unwrap();
-        let snapshot = feed.snapshot().unwrap();
-        assert_eq!(
-            snapshot.provider_title.as_deref(),
-            Some(expected_title.as_str())
-        );
-        let fallback = snapshot.page.as_ref().unwrap();
-        assert_eq!(fallback.messages[31].text, "separate and continued");
-        let stale = agent::ConversationRequest {
-            terminal: target,
-            older_than: fallback.older.clone(),
-        };
-        assert!(stale.older_than.is_some());
-
-        let duplicate = foreign.join("session.json");
-        fs::write(&duplicate, &proof).unwrap();
-        rejected_conversation(&mut peer, &current, Gone).await;
-        fs::remove_file(&duplicate).unwrap();
-        let replacement = verified.join("next.jsonl");
-        fs::copy(&selected_file, &replacement).unwrap();
-        fs::rename(&replacement, &selected_file).unwrap();
-        rejected_conversation(&mut peer, &stale, Conflict).await;
-
-        for index in 0..=128 {
-            fs::create_dir(root.join(format!("sessions/{index:016x}"))).unwrap();
-        }
-        rejected_conversation(&mut peer, &current, Gone).await;
-
-        fs::write(workspace.join("kiro-close"), b"true").unwrap();
-        drop(peer);
-        shutdown.send(()).unwrap();
-        timeout(Duration::from_secs(3), serving)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
+        fs::write("claude-ready", b"true").unwrap();
+        ready(Path::new("claude-close")).await;
     });
 }
 
@@ -8582,41 +7446,51 @@ async fn wait_for_panel_caption(
 }
 
 #[test]
-fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
+fn verified_provider_titles_reach_panels_without_a_conversation_client() {
     use cate_engine::AgentLaunchProfile;
     use cate_model::{AgentProvider, Batch, Operation, PanelId};
     use cate_protocol::{DocumentRpcResult, Reply, RpcMethod, terminal_rpc as terminal};
-    use std::os::unix::fs::PermissionsExt;
+    use std::{io::Write, os::unix::fs::PermissionsExt};
 
     run(async {
         let (fixture, config) = config();
         let workspace = config.runtime.workspace();
-        let executable = fixture.root().join("kiro-cli");
-        fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact kiro_transcript_fixture --nocapture\n").unwrap();
+        let executable = fixture.root().join("claude");
+        fs::write(&executable, b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact claude_caption_fixture --nocapture\n").unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let home = fixture.root().join("kiro-data");
-        let bucket = cate_foundation::sha256_hex(workspace.as_os_str().as_encoded_bytes());
-        let directory = home
-            .join("sessions")
-            .join(&bucket[..16])
-            .join("kiro-session");
-        fs::create_dir_all(&directory).unwrap();
+        let home = fixture.root().join("claude-config");
+        fs::create_dir_all(home.join("projects/project")).unwrap();
         let home = fs::canonicalize(home).unwrap();
+        let transcript = home
+            .join("projects/project")
+            .join(format!("{CLAUDE_TRANSCRIPT_SESSION}.jsonl"));
+        let record = |record: serde_json::Value| {
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&transcript)
+                .unwrap();
+            writeln!(file, "{record}").unwrap();
+        };
+        record(serde_json::json!({
+            "type": "user", "sessionId": CLAUDE_TRANSCRIPT_SESSION, "uuid": "prompt",
+            "parentUuid": null, "cwd": workspace, "message": {"content": "Name this panel"}
+        }));
         let write_title = |title: &str| {
-            let next = directory.join("session.next");
-            fs::write(&next, serde_json::json!({ "id":"kiro-session", "workspacePaths":[workspace], "title":title }).to_string()).unwrap();
-            fs::rename(next, directory.join("session.json")).unwrap();
+            record(serde_json::json!({
+                "type": "ai-title", "aiTitle": title, "sessionId": CLAUDE_TRANSCRIPT_SESSION,
+            }));
         };
         let mut runtime = config.start_local_terminals().await.unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         runtime
             .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Kiro,
+                AgentProvider::ClaudeCode,
                 AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::from([
-                        ("KIRO_HOME".into(), home.to_str().unwrap().into()),
+                        ("CLAUDE_CONFIG_DIR".into(), home.to_str().unwrap().into()),
                         (
                             "CATE_AGENT_FIXTURE".into(),
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
@@ -8631,7 +7505,7 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
             let _ = stopping.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(84), false).await;
-        let panel = PanelId::new("kiro-caption").unwrap();
+        let panel = PanelId::new("claude-caption").unwrap();
         let mut create = terminal_panel_batch(&panel);
         if let Operation::CreatePanel { panel, .. } = &mut create.operations[0] {
             panel.title = cate_model::TERMINAL_DEFINITION.default_title.into();
@@ -8653,7 +7527,7 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
         ));
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let launch = terminal::AgentLaunchRequest {
-            provider: AgentProvider::Kiro,
+            provider: AgentProvider::ClaudeCode,
             setup: None,
             prompt: None,
             terminal: terminal::ShellLaunchRequest {
@@ -8671,15 +7545,18 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
         };
         let Reply::Ok(value) = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
         else {
-            panic!("Kiro fixture launch refused");
+            panic!("Claude fixture launch refused");
         };
         assert!(matches!(
             terminal::LaunchAgent::decode_output(value).unwrap().outcome,
             terminal::LaunchOutcome::Started { .. }
         ));
-        timeout(Duration::from_secs(3), ready(&workspace.join("kiro-ready")))
-            .await
-            .unwrap();
+        timeout(
+            Duration::from_secs(3),
+            ready(&workspace.join("claude-ready")),
+        )
+        .await
+        .unwrap();
         let before_metadata = caption_snapshot(&mut peer).await;
         assert_eq!(before_metadata.document.panels[&panel].title, "Terminal");
         sleep(Duration::from_millis(850)).await;
@@ -8687,15 +7564,15 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
             caption_snapshot(&mut peer).await.sequence,
             before_metadata.sequence
         );
-        write_title("Native Kiro title");
-        let initial = wait_for_panel_caption(&mut peer, &panel, "Native Kiro title").await;
+        write_title("Native Claude title");
+        let initial = wait_for_panel_caption(&mut peer, &panel, "Native Claude title").await;
         assert_eq!(initial.sequence, before_metadata.sequence + 1);
         assert!(initial.document.panels[&panel].allows_automatic_terminal_title());
-        write_title("Native Kiro title");
+        write_title("Native Claude title");
         sleep(Duration::from_millis(850)).await;
         assert_eq!(caption_snapshot(&mut peer).await.sequence, initial.sequence);
 
-        let second = PanelId::new("kiro-caption-shared").unwrap();
+        let second = PanelId::new("claude-caption-shared").unwrap();
         let mut create = terminal_panel_batch(&second);
         if let Operation::CreatePanel { panel, target, .. } = &mut create.operations[0] {
             panel.title = cate_model::TERMINAL_DEFINITION.default_title.into();
@@ -8716,7 +7593,7 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
             .expect("a separate terminal session for the shared native title")
             .id;
         assert_ne!(second_session, session);
-        fs::remove_file(workspace.join("kiro-ready")).unwrap();
+        fs::remove_file(workspace.join("claude-ready")).unwrap();
         let launch_second = terminal::AgentLaunchRequest {
             terminal: terminal::ShellLaunchRequest {
                 session: second_session.clone(),
@@ -8727,24 +7604,27 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
         let Reply::Ok(value) =
             caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch_second).await
         else {
-            panic!("the second private Kiro PTY was refused");
+            panic!("the second private Claude PTY was refused");
         };
         assert!(matches!(
             terminal::LaunchAgent::decode_output(value).unwrap().outcome,
             terminal::LaunchOutcome::Started { .. }
         ));
-        timeout(Duration::from_secs(3), ready(&workspace.join("kiro-ready")))
-            .await
-            .unwrap();
-        let shared = wait_for_panel_caption(&mut peer, &second, "Native Kiro title").await;
-        assert_eq!(shared.document.panels[&panel].title, "Native Kiro title");
+        timeout(
+            Duration::from_secs(3),
+            ready(&workspace.join("claude-ready")),
+        )
+        .await
+        .unwrap();
+        let shared = wait_for_panel_caption(&mut peer, &second, "Native Claude title").await;
+        assert_eq!(shared.document.panels[&panel].title, "Native Claude title");
         assert_eq!(shared.sequence, initial.sequence + 2);
-        write_title("Renamed in Kiro");
-        wait_for_panel_caption(&mut peer, &panel, "Renamed in Kiro").await;
-        let both_renamed = wait_for_panel_caption(&mut peer, &second, "Renamed in Kiro").await;
+        write_title("Renamed in Claude");
+        wait_for_panel_caption(&mut peer, &panel, "Renamed in Claude").await;
+        let both_renamed = wait_for_panel_caption(&mut peer, &second, "Renamed in Claude").await;
         assert_eq!(
             both_renamed.document.panels[&panel].title,
-            "Renamed in Kiro"
+            "Renamed in Claude"
         );
         assert_eq!(both_renamed.sequence, shared.sequence + 2);
         let sessions = session_catalog(&mut peer).await;
@@ -8774,7 +7654,7 @@ fn kiro_applies_verified_panel_titles_without_a_conversation_client() {
         assert_eq!(second_changed.sequence, pinned.sequence + 1);
         assert_eq!(second_changed.document.panels[&panel].title, "Terminal");
 
-        fs::write(workspace.join("kiro-close"), b"true").unwrap();
+        fs::write(workspace.join("claude-close"), b"true").unwrap();
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -9131,7 +8011,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
                 "expected the completed creation and replacement in the active OpenCode session"
             );
         };
-        assert_eq!(edit.provider, AgentProvider::OpenCode);
+        assert_eq!(edit.provider, AgentProvider::OpenCode.into());
         assert_eq!(edit.conversation, "ses_legacy");
         let path = cate_protocol::file_rpc::FilePath::Utf8("opencode-edit.txt".into());
         assert_eq!(edit.files[0].changed.path, path);
@@ -9162,7 +8042,7 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
             }
         );
         let path = cate_protocol::file_rpc::FilePath::Utf8("opencode-created.txt".into());
-        assert_eq!(creation.provider, AgentProvider::OpenCode);
+        assert_eq!(creation.provider, AgentProvider::OpenCode.into());
         assert_eq!(creation.conversation, "ses_legacy");
         assert_eq!(creation.files[0].changed.path, path);
         assert_eq!(

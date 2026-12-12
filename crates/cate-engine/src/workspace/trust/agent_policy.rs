@@ -2,7 +2,7 @@ use super::{TrustError, TrustHandle};
 use cate_foundation::{JsonStore, StoreError};
 use cate_model::{AgentHookMode, AgentProvider, EpochId};
 use cate_protocol::agent_rpc::{HookModeChange, HookPolicyCursor, HookPolicySnapshot};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,8 +10,20 @@ use std::{collections::BTreeMap, path::Path};
 struct Stored {
     format: u32,
     /// Catalog `agentHookInjection`; a missing provider is `auto`.
-    #[serde(rename = "agentHookInjection")]
+    #[serde(rename = "agentHookInjection", deserialize_with = "known_agents")]
     overrides: BTreeMap<AgentProvider, AgentHookMode>,
+}
+
+/// The entry of an agent Cate no longer supports is left out; the choices for
+/// the others stay.
+fn known_agents<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<AgentProvider, AgentHookMode>, D::Error> {
+    let stored = BTreeMap::<String, AgentHookMode>::deserialize(deserializer)?;
+    Ok(AgentProvider::ALL
+        .into_iter()
+        .filter_map(|provider| Some((provider, *stored.get(provider.as_str())?)))
+        .collect())
 }
 
 pub(super) struct Preferences {
@@ -138,6 +150,42 @@ impl TrustHandle {
 mod tests {
     use super::*;
     use cate_test_support::TestRun;
+
+    #[test]
+    fn a_choice_for_a_former_agent_does_not_lose_the_others() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let path = fixture.root().join("agent-hook-policy.json");
+        std::fs::write(
+            &path,
+            br#"{"format":1,"agentHookInjection":{"codex":"off","grok":"on","kiro":"off"}}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let mut preferences = Preferences::load(&path).unwrap();
+        assert_eq!(
+            preferences.mode(AgentProvider::Codex).unwrap(),
+            AgentHookMode::Off
+        );
+        let epoch = EpochId::new("epoch-a").unwrap();
+        let change = HookModeChange {
+            expected: HookPolicyCursor {
+                epoch: epoch.clone(),
+                revision: 0,
+            },
+            provider: AgentProvider::Pi,
+            mode: AgentHookMode::Off,
+        };
+        let saved = preferences.set(epoch, change).unwrap();
+        assert_eq!(
+            saved.overrides,
+            BTreeMap::from([
+                (AgentProvider::Codex, AgentHookMode::Off),
+                (AgentProvider::Pi, AgentHookMode::Off),
+            ])
+        );
+    }
 
     #[test]
     fn hook_injection_is_stored_under_its_catalog_key() {

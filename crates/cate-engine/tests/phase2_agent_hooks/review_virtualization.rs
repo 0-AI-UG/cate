@@ -121,12 +121,12 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
         let initial = peer.request::<agent::EditHistory>(&default).await;
         let codex_record = initial.records.iter().find(|record| record.source == source.session);
         let claude_record = initial.records.iter().find(|record| record.source == other.session).unwrap();
-        assert_eq!(claude_record.provider, AgentProvider::ClaudeCode);
+        assert_eq!(claude_record.provider, AgentProvider::ClaudeCode.into());
         assert_eq!(initial.records.len(), 1 + usize::from(codex_record.is_some()));
         let filtered_request = agent::EditHistoryRequest { source: Some(source.session.clone()), ..default };
         let filtered = peer.request::<agent::EditHistory>(&filtered_request).await;
         let captured = if let Some(record) = codex_record {
-            assert_eq!(record.provider, AgentProvider::Codex);
+            assert_eq!(record.provider, AgentProvider::Codex.into());
             assert_eq!(filtered.records, [record.clone()]);
             let path = FilePath::Utf8("large.ts".into());
             assert_eq!(record.files.len(), 1);

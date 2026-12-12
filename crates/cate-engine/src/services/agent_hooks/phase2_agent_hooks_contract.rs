@@ -107,9 +107,6 @@ fn published_workspace_hook_files_are_excluded_from_git_exactly_once() {
     let providers = [
         (AgentProvider::ClaudeCode, ".claude/settings.local.json"),
         (AgentProvider::Codex, ".codex/hooks.json"),
-        (AgentProvider::Cursor, ".cursor/hooks.json"),
-        (AgentProvider::Grok, ".grok/hooks/cate-hook.json"),
-        (AgentProvider::Kiro, ".kiro/hooks/cate-hook.json"),
         (AgentProvider::OpenCode, ".opencode/plugin/cate-hook.js"),
         (AgentProvider::Pi, ".pi/extensions/cate-hook.ts"),
     ];

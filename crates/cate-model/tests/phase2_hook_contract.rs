@@ -61,58 +61,6 @@ fn codex_lifecycle_binds_turn_for_permission_checks_and_interrupts() {
 }
 
 #[test]
-fn cursor_lifecycle_keeps_missing_transcript_and_abort_distinct() {
-    use AgentHookKind::*;
-    for (name, status, kind, interrupted) in [
-        ("sessionStart", "", SessionStart, false),
-        ("beforeSubmitPrompt", "", TurnStart, false),
-        ("postToolUse", "", TurnResume, false),
-        ("stop", "completed", TurnEnd, false),
-        ("stop", "aborted", TurnEnd, true),
-        ("sessionEnd", "completed", SessionEnd, false),
-    ] {
-        let payload = json!({"hook_event_name":name, "session_id":SESSION,
-            "workspace_roots":["/workspace"], "cwd":"", "status":status,
-            "transcript_path": (name != "sessionStart").then_some("/private/cursor/session.jsonl")});
-        let event = evidence(AgentProvider::Cursor, &payload, kind, SESSION);
-        assert_eq!(event.interrupted, interrupted);
-    }
-}
-
-#[test]
-fn cursor_after_file_edit_resumes_its_provider_conversation() {
-    let payload = json!({"hook_event_name":"afterFileEdit", "session_id":SESSION,
-        "conversation_id":SESSION, "workspace_roots":["/workspace"], "file_path":"/workspace/a.ts",
-        "edits":[{"old_string":"a", "new_string":"b"}]});
-    evidence(
-        AgentProvider::Cursor,
-        &payload,
-        AgentHookKind::TurnResume,
-        SESSION,
-    );
-}
-
-#[test]
-fn grok_lifecycle_identifies_the_prompt_and_marks_cancelled_stop() {
-    use AgentHookKind::*;
-    for (name, kind, prompt, interrupted) in [
-        ("session_start", SessionStart, None, false),
-        ("user_prompt_submit", TurnStart, Some("prompt-1"), false),
-        ("stop", TurnEnd, None, false),
-        ("stop_failure", TurnEnd, None, false),
-        ("stop_cancelled", TurnEnd, Some("prompt-1"), true),
-        ("session_end", SessionEnd, None, false),
-        ("post_tool_use", TurnResume, None, false),
-    ] {
-        let payload = json!({"hookEventName":name, "sessionId":SESSION, "promptId":prompt,
-            "cwd":"/workspace", "transcriptPath":"/private/grok/session.jsonl"});
-        let event = evidence(AgentProvider::Grok, &payload, kind, SESSION);
-        assert_eq!(event.turn_id, prompt);
-        assert_eq!(event.interrupted, interrupted);
-    }
-}
-
-#[test]
 fn opencode_normalizes_canonical_busy_idle_and_permission_reply() {
     use AgentHookKind::*;
     let session = "ses_1";
@@ -132,40 +80,13 @@ fn opencode_normalizes_canonical_busy_idle_and_permission_reply() {
 }
 
 #[test]
-fn kiro_compatibility_spellings_keep_one_lifecycle_and_do_not_guess_approval() {
-    use AgentHookKind::*;
-    let session = "abc123-def456-789";
-    for (name, kind) in [
-        ("agentSpawn", SessionStart),
-        ("sessionStart", SessionStart),
-        ("SessionStart", SessionStart),
-        ("UserPromptSubmit", TurnStart),
-        ("userPromptSubmit", TurnStart),
-        ("PostToolUse", TurnResume),
-        ("postToolUse", TurnResume),
-        ("Stop", TurnEnd),
-        ("stop", TurnEnd),
-    ] {
-        let payload = json!({"hook_event_name":name,"session_id":session,"cwd":"/workspace"});
-        evidence(AgentProvider::Kiro, &payload, kind, session);
-    }
-    for name in ["PreToolUse", "preToolUse"] {
-        let payload = json!({"hook_event_name":name,"session_id":session,"cwd":"/workspace"});
-        assert!(normalize_agent_hook(AgentProvider::Kiro, &payload).is_none());
-    }
-}
-
-#[test]
 fn every_provider_declares_its_native_interrupt_keys() {
     use AgentProvider::*;
-    let expected: [(AgentProvider, &[u8]); 7] = [
+    let expected: [(AgentProvider, &[u8]); 4] = [
         (ClaudeCode, &[27]),
         (Codex, &[3]),
-        (Cursor, &[27]),
-        (Grok, &[3]),
         (OpenCode, &[27, 27]),
         (Pi, &[27]),
-        (Kiro, &[3]),
     ];
     assert_eq!(
         AgentProvider::ALL.map(|provider| (provider, provider.definition().interrupt_keys)),
@@ -180,14 +101,6 @@ fn provider_hook_interrupts_settle_their_turns_without_guessing_other_interrupt_
         (
             Codex,
             json!({"hook_event_name":"Interrupt","session_id":SESSION,"turn_id":TURN}),
-        ),
-        (
-            Cursor,
-            json!({"hook_event_name":"stop","session_id":SESSION,"status":"aborted"}),
-        ),
-        (
-            Grok,
-            json!({"hookEventName":"stop_cancelled","sessionId":SESSION,"promptId":TURN}),
         ),
         (
             OpenCode,
@@ -211,5 +124,4 @@ fn provider_hook_interrupts_settle_their_turns_without_guessing_other_interrupt_
     }
     let unsupported = json!({"hook_event_name":"Interrupt","session_id":SESSION});
     assert!(normalize_agent_hook(ClaudeCode, &unsupported).is_none());
-    assert!(normalize_agent_hook(Kiro, &unsupported).is_none());
 }

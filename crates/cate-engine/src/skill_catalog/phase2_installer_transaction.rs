@@ -349,7 +349,7 @@ async fn different_catalog_skill_cannot_claim_an_installed_codex_destination() {
 
 #[tokio::test]
 #[ignore = "gap: skill-install-keeps-unknown-legacy-manifest-target"]
-async fn grok_install_prunes_unknown_targets_from_legacy_manifest() {
+async fn codex_install_prunes_unknown_targets_from_legacy_manifest() {
     let workspace = Workspace::start().await;
     let manifest = workspace.root.join(".cate/skills.json");
     fs::create_dir_all(manifest.parent().unwrap()).unwrap();
@@ -357,13 +357,13 @@ async fn grok_install_prunes_unknown_targets_from_legacy_manifest() {
         {"skillId": "owner/repo/demo", "name": "Demo Skill", "targetId": "antigravity", "path": "/x", "origin": "local"},
         {"skillId": "owner/repo/demo", "name": "Demo Skill", "targetId": "claude-code", "path": "/claude", "origin": "local"},
     ]})).unwrap()).unwrap();
-    let provider = AgentProvider::Grok;
+    let provider = AgentProvider::Codex;
     let reply = workspace
         .call::<rpc::InstallBundled>(&bundled("body").await, &target(provider))
         .await;
     assert!(
         matches!(reply, Reply::Ok(_)),
-        "Grok installation: {reply:?}"
+        "Codex installation: {reply:?}"
     );
     let (body, ownership) = snapshot(
         &bundle_path(&workspace.root, provider, "owned"),
@@ -381,8 +381,8 @@ async fn grok_install_prunes_unknown_targets_from_legacy_manifest() {
         .collect();
     assert_eq!(
         targets,
-        ["claude-code", "grok"],
-        "successful Grok installation should preserve Claude and remove the unknown legacy target"
+        ["claude-code", "codex"],
+        "successful Codex installation should preserve Claude and remove the unknown legacy target"
     );
 }
 

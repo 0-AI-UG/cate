@@ -131,7 +131,6 @@ impl HistoricalOpenCodeUsage {
                 restarted,
                 more: false,
                 records: Vec::new(),
-                credits: Vec::new(),
             });
         }
         let after = prior.map(|prior| prior.after.clone());
@@ -156,7 +155,6 @@ impl HistoricalOpenCodeUsage {
             restarted,
             more: page.more,
             records: page.records,
-            credits: Vec::new(),
         })
     }
 }

@@ -26,7 +26,7 @@ fn review_panels_keep_independent_diff_pages_and_collapse_state_without_republis
             panel: PanelId::new("agent").unwrap(),
             generation: 1,
         },
-        provider: AgentProvider::Codex,
+        provider: AgentProvider::Codex.into(),
         conversation: "fixture".into(),
         turn: None,
         pull_request: Some(19),

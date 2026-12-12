@@ -129,9 +129,6 @@ impl StepFixture {
         let (transcript_variable, transcript_path) = match provider {
             AgentProvider::Codex => ("CODEX_HOME", transcript_root),
             AgentProvider::ClaudeCode => ("CLAUDE_CONFIG_DIR", transcript_root),
-            AgentProvider::Cursor => ("CURSOR_DATA_DIR", transcript_root),
-            AgentProvider::Grok => ("GROK_HOME", transcript_root),
-            AgentProvider::Kiro => ("KIRO_HOME", transcript_root),
             AgentProvider::OpenCode => ("OPENCODE_DB", transcript_root.join("opencode.db")),
             AgentProvider::Pi => ("PI_CODING_AGENT_DIR", transcript_root),
         };
@@ -236,26 +233,21 @@ fn claude_prompt() -> Value {
 }
 
 #[tokio::test]
-async fn failed_claude_and_kiro_tool_reports_remain_visible_without_recording_edits() {
+async fn a_failed_claude_tool_report_remains_visible_without_recording_edits() {
     timeout(Duration::from_secs(20), async {
-        let failures = [
-            (AgentProvider::ClaudeCode, claude_prompt(), json!({
+        let failures = [(
+            AgentProvider::ClaudeCode,
+            claude_prompt(),
+            json!({
                 "hook_event_name":"PostToolUseFailure", "session_id":"sess-1",
                 "tool_use_id":"e", "tool_name":"Write",
                 "tool_input":{"file_path":"failed.txt", "content":"after\n"},
                 "tool_response":{"type":"create"}, "error":"denied by the file system",
-            })),
-            (AgentProvider::Kiro, json!({
-                "hook_event_name":"UserPromptSubmit", "session_id":"sess-1", "prompt":"Tool step"
-            }), json!({
-                "hook_event_name":"PostToolUse", "session_id":"sess-1",
-                "tool_use_id":"e", "tool_name":"fs_write",
-                "tool_input":{"path":"failed.txt","text":"after\n"},
-                "tool_response":{"is_error":true},
-            })),
-        ];
+            }),
+        )];
         for (provider, prompt, failure) in failures {
-            let mut run = StepFixture::start(provider, |_| vec![prompt, failure], ChildAction::Report).await;
+            let mut run =
+                StepFixture::start(provider, |_| vec![prompt, failure], ChildAction::Report).await;
             let mut feed = cate_client::AgentConversationFeed::new(run.target.clone());
             run.update(&mut feed).await;
             assert!(feed.snapshot().unwrap().steps.is_empty());
@@ -266,14 +258,21 @@ async fn failed_claude_and_kiro_tool_reports_remain_visible_without_recording_ed
             };
             assert_eq!(step.subject.as_deref(), Some("failed.txt"));
             assert!(step.failed);
-            let history = run.peer.request::<agent::EditHistory>(&agent::EditHistoryRequest {
-                checkout: None,
-                source: Some(run.target.session.clone()), before: None, limit: 1,
-            }).await;
+            let history = run
+                .peer
+                .request::<agent::EditHistory>(&agent::EditHistoryRequest {
+                    checkout: None,
+                    source: Some(run.target.session.clone()),
+                    before: None,
+                    limit: 1,
+                })
+                .await;
             assert!(history.records.is_empty());
             run.retire().await;
         }
-    }).await.expect("private Claude/Kiro failed edit deadline");
+    })
+    .await
+    .expect("private Claude failed edit deadline");
 }
 
 #[tokio::test]
@@ -343,24 +342,6 @@ fn tool_reports(provider: AgentProvider, workspace: &Path) -> Vec<Value> {
             json!({"hook_event_name":"PostToolUse", "session_id":"s", "turn_id":"t", "tool_use_id":"b", "tool_name":"Bash",
                 "tool_input":{"command":command}, "tool_response":""}),
         ),
-        AgentProvider::Cursor => (
-            json!({"hook_event_name":"afterFileEdit", "conversation_id":"s", "file_path":path,
-                "edits":[{"old_string":"", "new_string":"after\n"}]}),
-            json!({"hook_event_name":"postToolUse", "conversation_id":"s", "tool_use_id":"b", "tool_name":"Shell",
-                "tool_input":{"command":command}, "tool_output":"{\"exitCode\":0}"}),
-        ),
-        AgentProvider::Grok => (
-            json!({"hookEventName":"post_tool_use", "sessionId":"s", "toolUseId":"e", "toolName":"write",
-                "toolInput":{"file_path":path, "content":"after\n"}, "toolResponse":{}}),
-            json!({"hookEventName":"post_tool_use", "sessionId":"s", "toolUseId":"b", "toolName":"run_terminal_command",
-                "toolInput":{"command":command, "description":"Run it"}, "toolResponse":{}}),
-        ),
-        AgentProvider::Kiro => (
-            json!({"hook_event_name":"PostToolUse", "session_id":"s", "tool_use_id":"e", "tool_name":"fs_write",
-                "tool_input":{"path":path, "text":"after\n"}, "tool_response":{}}),
-            json!({"hook_event_name":"PostToolUse", "session_id":"s", "tool_use_id":"b", "tool_name":"execute_bash",
-                "tool_input":{"command":command}, "tool_response":{}}),
-        ),
         AgentProvider::Pi => (
             json!({"type":"tool_execution_end", "sessionId":"s", "toolCallId":"e", "toolName":"write",
                 "input":{"path":path, "content":"after\n"}, "result":{}}),
@@ -429,13 +410,10 @@ async fn assert_edit_and_command_step_names(provider: AgentProvider) {
 }
 
 #[tokio::test]
-async fn six_owned_providers_name_completed_edits_and_first_command_lines_as_panel_steps() {
+async fn owned_providers_name_completed_edits_and_first_command_lines_as_panel_steps() {
     timeout(Duration::from_secs(30), async {
         for provider in [
             AgentProvider::ClaudeCode,
-            AgentProvider::Cursor,
-            AgentProvider::Grok,
-            AgentProvider::Kiro,
             AgentProvider::Pi,
             AgentProvider::OpenCode,
         ] {
@@ -529,14 +507,6 @@ async fn each_native_provider_keeps_its_active_turn_running_after_terminal_retur
                 Running,
             ),
             (
-                AgentProvider::Grok,
-                json!({"hookEventName":"user_prompt_submit"}),
-                Some(
-                    json!({"hookEventName":"notification", "notificationType":"permission_prompt"}),
-                ),
-                AwaitingApproval,
-            ),
-            (
                 AgentProvider::OpenCode,
                 json!({"type":"session.status", "status":{"type":"busy"}}),
                 Some(json!({"type":"permission.asked"})),
@@ -547,18 +517,6 @@ async fn each_native_provider_keeps_its_active_turn_running_after_terminal_retur
                 json!({"type":"before_agent_start"}),
                 Some(json!({"type":"ui_prompt_start", "title":"Allow command?"})),
                 AwaitingApproval,
-            ),
-            (
-                AgentProvider::Cursor,
-                json!({"hook_event_name":"beforeSubmitPrompt"}),
-                None,
-                Running,
-            ),
-            (
-                AgentProvider::Kiro,
-                json!({"hook_event_name":"UserPromptSubmit"}),
-                None,
-                Running,
             ),
         ];
         for (provider, start, wait, before_return) in cases {

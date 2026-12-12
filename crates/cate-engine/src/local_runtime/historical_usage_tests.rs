@@ -71,18 +71,10 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
     let opencode_database = opencode_store.join("opencode.db");
     let opencode_executable = fixture_root.join("opencode");
     fs::copy(&claude_executable, &opencode_executable).unwrap();
-    let grok_home = fixture_root.join("grok-home");
-    fs::create_dir_all(grok_home.join("sessions")).unwrap();
-    let grok_executable = fixture_root.join("grok");
-    fs::copy(&claude_executable, &grok_executable).unwrap();
     let pi_home = fixture_root.join("pi-home");
     fs::create_dir(&pi_home).unwrap();
     let pi_executable = fixture_root.join("pi");
     fs::copy(&claude_executable, &pi_executable).unwrap();
-    let kiro_home = fixture_root.join("kiro-home");
-    fs::create_dir(&kiro_home).unwrap();
-    let kiro_executable = fixture_root.join("kiro-cli");
-    fs::copy(&claude_executable, &kiro_executable).unwrap();
     let config = EngineConfig::new(&root, &fixture_root.join("d")).unwrap();
     let mut runtime = config.start_local_terminals().await.unwrap();
     runtime
@@ -121,34 +113,12 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
                 },
             ),
             (
-                AgentProvider::Grok,
-                crate::AgentLaunchProfile {
-                    executable: grok_executable,
-                    environment: BTreeMap::from([(
-                        "GROK_HOME".into(),
-                        grok_home.to_str().unwrap().into(),
-                    )]),
-                    hook_bridge: None,
-                },
-            ),
-            (
                 AgentProvider::Pi,
                 crate::AgentLaunchProfile {
                     executable: pi_executable,
                     environment: BTreeMap::from([(
                         "PI_CODING_AGENT_DIR".into(),
                         pi_home.to_str().unwrap().into(),
-                    )]),
-                    hook_bridge: None,
-                },
-            ),
-            (
-                AgentProvider::Kiro,
-                crate::AgentLaunchProfile {
-                    executable: kiro_executable,
-                    environment: BTreeMap::from([(
-                        "KIRO_HOME".into(),
-                        kiro_home.to_str().unwrap().into(),
                     )]),
                     hook_bridge: None,
                 },
@@ -590,48 +560,6 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
         );
     }
 
-    let grok_turn = |workspace: &Path, session: &str, at: i64, input: u64| {
-        let bucket = workspace.to_str().unwrap().replace('/', "%2F");
-        let directory = grok_home.join("sessions").join(bucket).join(session);
-        fs::create_dir_all(&directory).unwrap();
-        let turn = json!({
-            "timestamp": at / 1000,
-            "params": {
-                "sessionId": session,
-                "update": {
-                    "sessionUpdate": "turn_completed",
-                    "prompt_id": "fixture-turn",
-                    "usage": {"inputTokens": input, "outputTokens": 4, "costUsdTicks": 120000}
-                }
-            }
-        });
-        fs::write(directory.join("updates.jsonl"), format!("{turn}\n")).unwrap();
-    };
-    grok_turn(&root, "primary", start, 40);
-    grok_turn(&checkout, "linked", start + day, 11);
-    grok_turn(&unowned, "foreign", start, 100);
-    grok_turn(&root, "end", start + 2 * day, 100);
-    let grok = HistoricalUsageRequest {
-        provider: AgentProvider::Grok,
-        ..request.clone()
-    };
-    assert_rejected(visitor.call(&grok).await, RpcErrorCode::Unauthorized);
-    let HistoricalUsageReply::Complete { buckets, .. } = usage_reply(first.call(&grok).await)
-    else {
-        panic!("expected completed Grok usage scan");
-    };
-    assert_eq!(buckets.len(), 2);
-    for (bucket, (day, input)) in buckets
-        .into_iter()
-        .zip([(OCTOBER_FIRST, 40), (OCTOBER_FIRST + 1, 11)])
-    {
-        assert_eq!(bucket.day, day);
-        assert_eq!(bucket.tokens.model, "grok");
-        assert_eq!(bucket.tokens.uncached_input, input);
-        assert_eq!(bucket.tokens.output, 4);
-        assert_eq!(bucket.cost.unwrap().usd_micros, 12);
-    }
-
     let pi_header = |session: &str, cwd: &Path| {
         json!({
             "type": "session", "version": 3, "id": session, "cwd": cwd,
@@ -759,60 +687,6 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
         assert_eq!(cost.usd_micros, micros);
         assert_eq!(cost.unpriced_records, unpriced);
     }
-
-    // Kiro records credits, not tokens: its scan totals the turn summaries'
-    // credits of sessions whose metadata names an admitted checkout.
-    let kiro_session = |bucket: &Path, named: &Path, session: &str, spent: &[(&str, f64)]| {
-        let key = cate_foundation::sha256_hex(bucket.as_os_str().as_encoded_bytes());
-        let directory = kiro_home.join("sessions").join(&key[..16]).join(session);
-        fs::create_dir_all(&directory).unwrap();
-        let metadata = json!({"id": session, "workspacePaths": [named]});
-        fs::write(directory.join("session.json"), metadata.to_string()).unwrap();
-        let mut body = json!({"timestamp": midnight, "payload": {"type": "user", "content": "go"}})
-            .to_string();
-        for (at, usage) in spent {
-            let summary = json!({"timestamp": at, "payload": {"type": "usage_summary",
-                "promptTurnSummaries": [{"unit": "credit", "usage": usage}]}});
-            body.push_str(&format!("\n{summary}"));
-        }
-        body.push('\n');
-        fs::write(directory.join("messages.jsonl"), body).unwrap();
-    };
-    kiro_session(
-        &root,
-        &root,
-        "kiro-primary",
-        &[("2026-10-01T10:00:00Z", 0.5), ("2026-10-03T00:00:00Z", 4.0)],
-    );
-    kiro_session(
-        &checkout,
-        &checkout,
-        "kiro-linked",
-        &[("2026-10-02T10:00:00Z", 0.25)],
-    );
-    kiro_session(&unowned, &unowned, "kiro-foreign", &[(midnight, 8.0)]);
-    kiro_session(&root, &unowned, "kiro-wrong-metadata", &[(midnight, 16.0)]);
-    kiro_session(
-        &root,
-        &root,
-        "kiro-earlier",
-        &[("2026-09-30T10:00:00Z", 32.0)],
-    );
-    let kiro = HistoricalUsageRequest {
-        provider: AgentProvider::Kiro,
-        ..request.clone()
-    };
-    assert_rejected(visitor.call(&kiro).await, RpcErrorCode::Unauthorized);
-    let reply = usage_reply(first.call(&kiro).await);
-    assert!(reply.valid_for(&kiro));
-    assert_eq!(
-        reply,
-        HistoricalUsageReply::Complete {
-            buckets: Vec::new(),
-            sessions: 2,
-            credit_micros: 750_000,
-        }
-    );
 
     let price_file = config.runtime.directory().join("agent-usage-prices.json");
     let mut prices =

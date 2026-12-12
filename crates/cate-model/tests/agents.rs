@@ -4,7 +4,7 @@ use serde_json::json;
 #[test]
 fn every_provider_builds_the_legacy_launch_and_resume_arguments() {
     use AgentProvider::*;
-    let cases: [(_, _, _, _, &[_], &[_]); 7] = [
+    let cases: [(_, _, _, _, &[_], &[_]); 4] = [
         (
             ClaudeCode,
             "claude-code",
@@ -14,18 +14,8 @@ fn every_provider_builds_the_legacy_launch_and_resume_arguments() {
             &["--resume"],
         ),
         (Codex, "codex", "codex", true, &[], &["resume"]),
-        (Cursor, "cursor", "cursor-agent", true, &[], &["--resume"]),
-        (Grok, "grok", "grok", true, &[], &["--resume"]),
         (OpenCode, "opencode", "opencode", true, &[], &["--session"]),
         (Pi, "pi", "pi", false, &[], &["--session"]),
-        (
-            Kiro,
-            "kiro",
-            "kiro-cli",
-            false,
-            &["chat", "--v3"],
-            &["chat", "--v3", "--resume-id"],
-        ),
     ];
     let prompt = "--flag; echo 'still one argument'";
     assert_eq!(cases.map(|case| case.0), AgentProvider::ALL);
@@ -61,9 +51,6 @@ fn every_provider_builds_the_legacy_launch_and_resume_arguments() {
     }
     assert!(ClaudeCode.matches_process_name("Claude-Code"));
     assert!(!ClaudeCode.matches_process_name("claudette"));
-    assert!(Cursor.matches_process_name("cursor"));
-    assert!(Grok.matches_process_name("Grok-2.1"));
-    assert!(!Grok.matches_process_name("grok-helper"));
 }
 
 #[test]
@@ -82,24 +69,6 @@ fn all_provider_lifecycle_adapters_preserve_session_and_turn_identity() {
             json!({"hook_event_name":"UserPromptSubmit","session_id":"session","turn_id":"turn"}),
             json!({"hook_event_name":"Interrupt","session_id":"session","turn_id":"turn"}),
             true,
-        ),
-        (
-            Cursor,
-            json!({"hook_event_name":"beforeSubmitPrompt","conversation_id":"session","turnId":"turn"}),
-            json!({"hook_event_name":"stop","session_id":"session","turnId":"turn","status":"aborted"}),
-            true,
-        ),
-        (
-            Grok,
-            json!({"hookEventName":"user_prompt_submit","sessionId":"session","promptId":"turn"}),
-            json!({"hookEventName":"stop_cancelled","sessionId":"session","promptId":"turn"}),
-            true,
-        ),
-        (
-            Kiro,
-            json!({"hook_event_name":"userPromptSubmit","session_id":"session","turn_id":"turn"}),
-            json!({"hook_event_name":"Stop","session_id":"session","turn_id":"turn"}),
-            false,
         ),
         (
             OpenCode,
@@ -155,11 +124,6 @@ fn lifecycle_adapters_distinguish_approval_evidence_resets_and_unrelated_events(
         (
             Codex,
             json!({"hook_event_name":"Stop","agent_id":"child"}),
-            None,
-        ),
-        (
-            Grok,
-            json!({"hookEventName":"stop","subagentType":"tool"}),
             None,
         ),
         (

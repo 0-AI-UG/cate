@@ -22,26 +22,6 @@ fn edit_hooks(provider: AgentProvider, cwd: &Path, file: &str, session: &str) ->
                 "tool_input": {"command": patch},
                 "tool_response": "Exit code: 0\nOutput:\nSuccess. Updated the following files:\n"}),
         ),
-        AgentProvider::Cursor => (
-            json!({"hook_event_name": "sessionStart", "conversation_id": session}),
-            json!({"hook_event_name": "afterFileEdit", "conversation_id": session,
-                "workspace_roots": [cwd], "file_path": file, "tool_use_id": "edit",
-                "edits": [{"old_string": "before", "new_string": "after"}]}),
-        ),
-        AgentProvider::Grok => (
-            json!({"hookEventName": "session_start", "sessionId": session}),
-            json!({"hookEventName": "post_tool_use", "sessionId": session, "cwd": cwd,
-                "toolName": "search_replace", "toolUseId": "edit", "toolInput": {"file_path": file},
-                "toolResult": {"type": "SearchReplace", "EditsApplied": {
-                    "absolute_path": cwd.join(file), "old_string": "before", "new_string": "after",
-                    "tool_output_for_prompt": format!("The file {file} has been updated successfully.")}}}),
-        ),
-        AgentProvider::Kiro => (
-            json!({"hook_event_name": "SessionStart", "session_id": session}),
-            json!({"hook_event_name": "PostToolUse", "session_id": session, "cwd": cwd,
-                "tool_name": "str_replace", "tool_use_id": "edit", "tool_response": {"success": true},
-                "tool_input": {"path": file, "oldStr": "before", "newStr": "after"}}),
-        ),
         AgentProvider::OpenCode => (
             json!({"type": "session.created", "sessionID": session, "directory": cwd}),
             json!({"type": "message.part.updated", "sessionID": session, "directory": cwd, "part": {
@@ -49,7 +29,7 @@ fn edit_hooks(provider: AgentProvider, cwd: &Path, file: &str, session: &str) ->
                 "state": {"status": "completed", "input": {
                     "filePath": file, "oldString": "before", "newString": "after"}}}}),
         ),
-        AgentProvider::Pi => unreachable!("the legacy matrix had six providers"),
+        AgentProvider::Pi => unreachable!("Pi reports its edits through its extension"),
     }
 }
 
@@ -211,8 +191,12 @@ async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
         assert_eq!(scoped.records.len(), 1);
         let edit = &scoped.records[0];
         assert_eq!(
-            (&edit.source, edit.provider, edit.conversation.as_str()),
-            (source, provider, conversation)
+            (
+                &edit.source,
+                edit.provider.clone(),
+                edit.conversation.as_str()
+            ),
+            (source, provider.into(), conversation)
         );
         assert_eq!(edit.files.len(), 1);
         let changed = &edit.files[0].changed;
@@ -244,13 +228,10 @@ async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
 }
 
 #[tokio::test]
-async fn authenticated_review_history_isolates_all_six_native_agent_sources() {
+async fn authenticated_review_history_isolates_each_native_agent_source() {
     for provider in [
         AgentProvider::ClaudeCode,
         AgentProvider::Codex,
-        AgentProvider::Cursor,
-        AgentProvider::Grok,
-        AgentProvider::Kiro,
         AgentProvider::OpenCode,
     ] {
         timeout(
@@ -266,7 +247,7 @@ async fn authenticated_review_history_isolates_all_six_native_agent_sources() {
 async fn filtering_native_review_preserves_two_different_provider_sources() {
     timeout(
         Duration::from_secs(12),
-        verify_provider_review_scope([AgentProvider::Codex, AgentProvider::Grok]),
+        verify_provider_review_scope([AgentProvider::Codex, AgentProvider::ClaudeCode]),
     )
     .await
     .expect("mixed-provider native Review fixture timed out");
@@ -391,7 +372,7 @@ async fn generated_claude_stdin_edit_bridge_retains_review_and_names_the_convers
         let [record] = history.records.as_slice() else {
             panic!("generated bridge must retain exactly one authenticated edit");
         };
-        assert_eq!(record.provider, AgentProvider::ClaudeCode);
+        assert_eq!(record.provider, AgentProvider::ClaudeCode.into());
         assert_eq!(record.source, target.session);
         assert_eq!(record.conversation, SESSION);
         assert_eq!(record.files.len(), 1);

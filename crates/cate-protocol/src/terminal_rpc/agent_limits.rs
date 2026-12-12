@@ -146,9 +146,9 @@ mod tests {
         let mut both = codex.clone();
         both.windows.push(window("primary", 1));
         assert!(!valid_agent_limits(&[both]));
-        let mut grok = codex;
-        grok.provider = AgentProvider::Grok;
-        assert!(!valid_agent_limits(&[grok]));
+        let mut pi = codex;
+        pi.provider = AgentProvider::Pi;
+        assert!(!valid_agent_limits(&[pi]));
         let json = serde_json::to_value(&claude).unwrap();
         assert_eq!(json["windows"][0]["usedPercent"], 5);
         assert_eq!(json["windows"][0]["kind"], "session");

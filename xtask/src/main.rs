@@ -255,7 +255,6 @@ fn help() {
   test-installed-agents --agent codex --release <version> --executable <path>  Run the pinned Codex fixture on arm64 macOS\n\
   test-installed-agents --agent pi --release <version> --node <path> --package-root <path>  Run the pinned Pi fixture on arm64 macOS\n\
   test-installed-agents --agent opencode --release <version> --executable <path>  Run the pinned OpenCode fixture on arm64 macOS\n\
-  test-installed-agents --agent grok --release <version> --archive <path>  Run the pinned Grok provider fixtures on arm64 macOS\n\
   test                          Build engine fixture and run workspace tests; no graphical runners\n\
   test --package <name> (--test <target> | --bin <name>) [--features <list>] [-- <filter>]  Run one test target with the same fixture engines\n\
   coverage [--package <name>]   Run instrumented headless tests and report LLVM coverage\n\

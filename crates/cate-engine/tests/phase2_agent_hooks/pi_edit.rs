@@ -155,7 +155,7 @@ async fn a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history()
             panic!("expected only the successfully applied Pi edit: {:?}", history.records);
         };
         assert_eq!(record.source, target.session);
-        assert_eq!(record.provider, AgentProvider::Pi);
+        assert_eq!(record.provider, AgentProvider::Pi.into());
         assert_eq!(record.conversation, SESSION);
         assert_eq!(record.turn.as_deref(), Some(TURN));
         assert_eq!(record.files[0].changed.path, FilePath::Utf8("a.txt".into()));

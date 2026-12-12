@@ -554,7 +554,7 @@ mod tests {
             records: vec![RecordedEdit {
                 id: 42,
                 source: session(2),
-                provider: AgentProvider::Codex,
+                provider: AgentProvider::Codex.into(),
                 conversation: "fixture".into(),
                 turn: None,
                 pull_request: None,

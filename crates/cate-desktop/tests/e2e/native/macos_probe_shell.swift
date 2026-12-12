@@ -998,7 +998,7 @@ extension MacOSProbeInput {
         let deadline = clock.now.advanced(by: .seconds(32))
         let app = AXUIElementCreateApplication(pid)
         try boundMessaging(app)
-        let names = ["Claude Code", "Codex", "Cursor", "Grok", "Kiro", "OpenCode", "Pi"]
+        let names = ["Claude Code", "Codex", "OpenCode", "Pi"]
         if ProcessInfo.processInfo.environment["CATE_NATIVE_FIXTURE_PROVIDER_CONTROLS"] == "1" {
             _ = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                          until: deadline, activate: true)
@@ -1037,7 +1037,7 @@ extension MacOSProbeInput {
         ])
     }
 
-    /// The Providers card gives each of the seven existing agent rows an
+    /// The Providers card gives each of the agent rows an
     /// adjacent Auto/On/Off control with no repeated identity inside it.
     private static func verifyCompactProviderControls(_ providers: [String], app: AXUIElement, pid: Int32,
                                                       report: URL, until deadline: ContinuousClock.Instant) async throws {
@@ -1048,7 +1048,7 @@ extension MacOSProbeInput {
         let columns: [[CGRect]]
         do {
             columns = try await waitFor(
-                until: deadline, failure: "Providers did not expose seven groups of hook mode controls"
+                until: deadline, failure: "Providers did not expose the groups of hook mode controls"
             ) {
                 guard let window = focusedWindow(app, pid: pid) else { return nil }
                 var pending = [window]

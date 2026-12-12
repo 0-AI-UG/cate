@@ -3,7 +3,7 @@ use crate::{
     repository_rpc::{ChangedFile, FileDiff},
     terminal_rpc::SessionId,
 };
-use cate_model::{AgentProvider, EpochId, WorktreeId};
+use cate_model::{EpochId, RecordedAgent, WorktreeId};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_EDIT_HISTORY_PAGE: u16 = 8;
@@ -100,7 +100,7 @@ pub struct EditHistoryPoll {
 pub struct RecordedEdit {
     pub id: u64,
     pub source: SessionId,
-    pub provider: AgentProvider,
+    pub provider: RecordedAgent,
     pub conversation: String,
     pub turn: Option<String>,
     /// Pull request associated with the verified checkout when the edit was captured.

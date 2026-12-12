@@ -380,10 +380,6 @@ second Pi process and verifies the follow-up request includes the prior
 exchange. The sandbox permits only that model port and socket. The fixture
 uses no provider credentials.
 
-The arm64 macOS Grok gate checks the signed CLI, a loopback turn and Cate's
-read of the original provider transcript. Its prerequisites are in the
-[Grok gate](../fixtures/agents/installed-grok-macos-arm64.md).
-
 ### iOS bindings
 
 On Apple Silicon, `ios/fixtures/uniffi/run.sh` builds the pinned UniFFI

@@ -717,9 +717,6 @@ macro_rules! logo {
 
 static CLAUDE: LazyLock<Arc<Image>> = logo!("claude.svg");
 static CODEX: LazyLock<Arc<Image>> = logo!("codex.svg");
-static CURSOR: LazyLock<Arc<Image>> = logo!("cursor.svg");
-static GROK: LazyLock<Arc<Image>> = logo!("grok.svg");
-static KIRO: LazyLock<Arc<Image>> = logo!("kiro.svg");
 static OPENCODE: LazyLock<Arc<Image>> = logo!("opencode.svg");
 static PI: LazyLock<Arc<Image>> = logo!("pi.svg");
 
@@ -729,9 +726,6 @@ pub(super) fn agent_logo(provider: AgentProvider) -> Arc<Image> {
     Arc::clone(match provider {
         AgentProvider::ClaudeCode => &CLAUDE,
         AgentProvider::Codex => &CODEX,
-        AgentProvider::Cursor => &CURSOR,
-        AgentProvider::Grok => &GROK,
-        AgentProvider::Kiro => &KIRO,
         AgentProvider::OpenCode => &OPENCODE,
         AgentProvider::Pi => &PI,
     })

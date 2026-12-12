@@ -284,6 +284,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **Rust local endpoints**: validate the final native socket address before staging so an overlong publication path cannot be announced as ready.
 
+### Removed
+
+- Cursor, Grok and Kiro are no longer detected as agents. They still run as ordinary programs in a terminal, without status, threads, chat, context or prompts from Cate. A terminal with a saved session of one of them comes back as a plain shell. Edits they recorded stay in Review under the agent's id.
+
 ## [2.1.0] - Unreleased
 
 Draft. Cate 2.1 is the native app: the desktop, workspace runtime and browser are rewritten in Rust, with the same workspaces, canvas and agents as 2.0. Set the date when the release is tagged.
