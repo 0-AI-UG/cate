@@ -233,6 +233,25 @@ while [ ! -e "$HOME/finish" ]; do sleep 0.05; done"#);
     assert_eq!(fixture.calls(), ["auth login"]);
 }
 
+/// `gh` waits for an answer nobody can give, except to sign in, which asks.
+#[tokio::test]
+async fn only_sign_in_may_prompt() {
+    let fixture = gh(
+        r#"echo "$1 $GH_PROMPT_DISABLED $GIT_TERMINAL_PROMPT $GIT_OPTIONAL_LOCKS" >> "$HOME/settings""#,
+    );
+    let settings =
+        || fs::read_to_string(fixture.run.root().join("home/settings")).unwrap_or_default();
+    assert!(fixture.cli.signed_in().await);
+    assert_eq!(settings(), "auth 1 0 0\n");
+    let mut sign_in = fixture
+        .cli
+        .command(&["auth", "login", "--web"])
+        .spawn()
+        .unwrap();
+    assert!(sign_in.wait().await.unwrap().success());
+    assert_eq!(settings(), "auth 1 0 0\nauth   \n");
+}
+
 #[tokio::test]
 async fn cancelling_ends_only_that_connections_sign_in() {
     let fixture = gh(r#"echo $$ > "$HOME/pid"

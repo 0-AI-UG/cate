@@ -141,7 +141,13 @@ impl GitHubCli {
     /// What `gh` printed; `None` when it failed, ran too long or printed too
     /// much.
     async fn run(&self, args: &[&str]) -> Option<String> {
-        let mut child = self.command(args).spawn().ok()?;
+        let mut child = self
+            .command(args)
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .spawn()
+            .ok()?;
         let mut stdout = child.stdout.take()?.take(MAX_OUTPUT_BYTES + 1);
         tokio::time::timeout(COMMAND_TIMEOUT, async {
             let mut output = Vec::new();
