@@ -182,6 +182,8 @@ pub(super) struct AgentSpawn {
     opening: Option<Opening>,
     /// The runtime is still reading the login PATH; ask again then.
     retry_providers: Option<tokio::time::Instant>,
+    /// The runtime was busy or not connected yet; read the hook modes then.
+    retry_hooks: Option<tokio::time::Instant>,
     /// Another client's probe is running; probe again then.
     retry_setups: Option<tokio::time::Instant>,
     /// Probe again then, while Providers settings are open.
@@ -213,6 +215,7 @@ impl AgentSpawn {
     pub fn retry_deadline(&self) -> Option<tokio::time::Instant> {
         self.retry_providers
             .into_iter()
+            .chain(self.retry_hooks)
             .chain(self.retry_setups)
             .chain(self.refresh_setups)
             .chain(self.retry_lines)
@@ -245,6 +248,12 @@ impl AgentSpawn {
         client.request_agent_providers();
         client.request_agent_hooks(None);
         client.request_agent_setups();
+    }
+
+    /// Read the saved hook modes; again later when that cannot go out.
+    fn request_hooks(&mut self, client: &mut LocalReconnectSession) {
+        self.retry_hooks = (!client.request_agent_hooks(None))
+            .then(|| tokio::time::Instant::now() + PROVIDER_RETRY);
     }
 
     /// Save one provider's hook mode against the policy on screen.
@@ -394,6 +403,7 @@ impl AgentSpawn {
             self.screen.hooks = None;
             self.screen.hooks_changing = false;
             self.retry_providers = None;
+            self.retry_hooks = None;
             self.retry_setups = None;
             self.retry_lines = None;
             self.screen.setups = None;
@@ -403,7 +413,7 @@ impl AgentSpawn {
             self.forget_hook_trust();
             if epoch.is_some() {
                 client.request_agent_providers();
-                client.request_agent_hooks(None);
+                self.request_hooks(client);
             }
         }
         match client.take_agent_providers() {
@@ -447,11 +457,6 @@ impl AgentSpawn {
             self.refresh_setups = Some(now + SETUP_REFRESH);
         }
         self.reconcile_changed_lines(client, epoch.is_some(), now);
-        self.hook_trust
-            .reconcile(client, activity, self.screen.hooks.as_ref(), now);
-        if self.screen.hooks_need_approval != self.hook_trust.need_approval() {
-            self.screen.hooks_need_approval = self.hook_trust.need_approval().to_vec();
-        }
         self.reconcile_setup(client, terminals);
         let mut notice = None;
         match client.take_agent_hooks() {
@@ -462,12 +467,22 @@ impl AgentSpawn {
             Some(Err(_)) => {
                 if self.screen.hooks_changing {
                     notice = Some("The agent hook setting was not saved.".into());
-                    // Show the runtime's current policy again.
-                    client.request_agent_hooks(None);
                 }
                 self.screen.hooks_changing = false;
+                // Show the runtime's current policy, also after a busy one
+                // refused to say.
+                self.retry_hooks = Some(tokio::time::Instant::now() + PROVIDER_RETRY);
             }
             None => {}
+        }
+        if self.retry_hooks.is_some_and(|at| at <= now) {
+            self.request_hooks(client);
+        }
+        // After the hook modes: an idle workspace has no later turn to see them.
+        self.hook_trust
+            .reconcile(client, activity, self.screen.hooks.as_ref(), now);
+        if self.screen.hooks_need_approval != self.hook_trust.need_approval() {
+            self.screen.hooks_need_approval = self.hook_trust.need_approval().to_vec();
         }
         if self.launched.as_ref().is_some_and(|panel| {
             terminals
