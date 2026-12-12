@@ -104,7 +104,18 @@ struct GitHubRepositoryOwnerProbe {
             "directPullRequestFormAvailable": true,
             "accountOverviewFound": initialOverview != nil || accountOverviewButton() != nil,
         ]
-        if mode == "overview" { return row }
+        if mode == "overview" {
+            let overview: AXUIElement = try await wait(.seconds(5), "the Pull Requests toolbar control") {
+                self.accountOverviewButton()
+            }
+            row["accountOverviewFound"] = true
+            try press(overview)
+            let _: String = try await wait(.seconds(8), "the fixture pull request in the mounted list") {
+                self.text(containing: "Fixture pull request #42")
+            }
+            row["fixturePullRequestVisible"] = true
+            return row
+        }
 
         try await press("Open Pull Request")
         let input = "Public GitHub pull request URL"

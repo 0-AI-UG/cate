@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::{
     env, fs,
     net::{Ipv4Addr, TcpListener},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -20,6 +21,45 @@ const OFFLINE: &str = r#"
 (allow network-outbound (remote unix-socket (literal (param "socket"))))
 "#;
 static CONSOLE_PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn fixture_gh(root: &Path) -> PathBuf {
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let executable = bin.join("gh");
+    fs::write(
+        &executable,
+        r#"#!/bin/sh
+case "$1 ${2-}" in
+    "--version ") echo "gh version 2.96.0" ;;
+    "auth status") exit 0 ;;
+    "api user") echo cate-fixture ;;
+    "api --hostname"|"api graphql")
+        for arg in "$@"; do
+            if [ "$arg" = graphql ]; then
+                exec /bin/cat "$HOME/pull-requests.json"
+            fi
+        done
+        echo cate-fixture ;;
+    *) exit 9 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let payload = serde_json::json!({ "data": {
+        "viewer": { "login": "cate-fixture" },
+        "authored": { "pageInfo": { "hasNextPage": false }, "nodes": [{
+            "id": "fixture-pr-42", "number": 42, "title": "Fixture pull request",
+            "url": "https://github.com/cate-test/workspace-origin/pull/42",
+            "updatedAt": "2026-12-11T12:00:00Z", "additions": 2, "deletions": 1,
+            "isDraft": false, "repository": { "nameWithOwner": "cate-test/workspace-origin" },
+            "author": { "login": "cate-fixture" }, "commits": { "nodes": [] }
+        }] },
+        "review": { "pageInfo": { "hasNextPage": false }, "nodes": [] }
+    } });
+    fs::write(root.join("pull-requests.json"), payload.to_string()).unwrap();
+    bin
+}
 
 fn offline(root: &Path, paths: &WorkspacePaths) -> Command {
     let mut command = Command::new("/usr/bin/sandbox-exec");
@@ -115,18 +155,23 @@ async fn run(mode: &str) -> Value {
         ],
     );
     let engine = env::var_os("CATE_NATIVE_FIXTURE_ENGINE").expect("inject matching engine");
-    let mut engine = FixtureProcess::spawn(
-        offline(root, &paths)
-            .arg(engine)
-            .arg("serve")
-            .arg(&workspace)
-            .arg("--data-root")
-            .arg(&data.root)
-            .args(["--shell", "/bin/sh", "--shell-home"])
-            .arg(root)
-            .args(["--shell-arg=-c", "--shell-arg=exec /bin/sleep 120"]),
-    )
-    .unwrap();
+    let mut engine_command = offline(root, &paths);
+    engine_command
+        .arg(engine)
+        .arg("serve")
+        .arg(&workspace)
+        .arg("--data-root")
+        .arg(&data.root)
+        .args(["--shell", "/bin/sh", "--shell-home"])
+        .arg(root)
+        .args(["--shell-arg=-c", "--shell-arg=exec /bin/sleep 120"]);
+    if mode == "overview" {
+        let bin = fixture_gh(root);
+        engine_command
+            .arg("--shell-env")
+            .arg(format!("PATH={}", bin.display()));
+    }
+    let mut engine = FixtureProcess::spawn(&mut engine_command).unwrap();
     let ready = engine.read_json("").await.unwrap();
     assert_eq!(ready["runtime_id"], paths.runtime_id());
     assert_eq!(ready["socket"].as_str(), paths.socket().to_str());
@@ -224,5 +269,9 @@ async fn native_repository_exposes_the_account_scoped_pull_requests_overview() {
     assert_eq!(
         row["accountOverviewFound"], true,
         "native Repository must provide an account-scoped Pull Requests overview: {row}"
+    );
+    assert_eq!(
+        row["fixturePullRequestVisible"], true,
+        "the mounted list must show the fixture pull request: {row}"
     );
 }
