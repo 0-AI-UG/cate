@@ -580,6 +580,13 @@ impl WorkspacesView {
                                 });
                             }
                         }
+                        worker::BrowserUpdate::Autofill { demand, offer } => {
+                            if let Some((_, canvas)) = &view.canvas {
+                                canvas.update(cx, |canvas, cx| {
+                                    canvas.browser_autofill_offer(demand, offer, cx);
+                                });
+                            }
+                        }
                         worker::BrowserUpdate::PdfInteraction { demand, outcome } => {
                             if view.owns_focused_pdf(&demand, window, cx) {
                                 match outcome {

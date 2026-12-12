@@ -19,6 +19,7 @@ use cate_protocol::{
         MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, PageHistoryDirection, PageHistoryState,
         PageKey, page_zoom_millis, valid_page_key_text,
     },
+    browser_password_rpc::SavedLogin,
     file_rpc::{FilePath, FileSourcePage},
 };
 use std::{
@@ -38,6 +39,9 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
+pub(in crate::native_ui) use login_form::AutofillOffer;
+
+const PASSWORD_RPC_DEADLINE: Duration = Duration::from_secs(2);
 const COPY_DEADLINE: Duration = Duration::from_secs(5);
 const FRAME_INTERVAL: Duration = Duration::from_millis(60);
 const AUTOMATION_DRAW_GRACE: Duration = Duration::from_secs(120);
@@ -116,6 +120,10 @@ pub(in crate::native_ui) enum BrowserUpdate {
         demand: BrowserCanvasDemand,
         outcome: PdfInteractionOutcome,
     },
+    Autofill {
+        demand: BrowserCanvasDemand,
+        offer: AutofillOffer,
+    },
     Unavailable {
         demand: BrowserCanvasDemand,
         retained_pdf: bool,
@@ -162,6 +170,8 @@ struct PageWork {
     refresh: RefreshSchedule,
     wheel: Option<Wheel>,
     click: Option<Click>,
+    autofill_offer: Option<AutofillOffer>,
+    autofill: Option<PendingFill>,
     keys: VecDeque<QueuedKey>,
     pdf_actions: VecDeque<(BrowserCanvasDemand, PdfPageAction)>,
     reload: Option<QueuedReload>,
@@ -187,6 +197,7 @@ pub(super) enum JobOutcome {
     Pulled(PullOutcome, Option<(PagePull, Option<String>)>),
     Navigation(PagePull, String),
     Input(PageScrollOutcome),
+    Focused(Option<(String, login_form::ObservedForm)>),
     Reload(PageScrollOutcome),
     PdfInteraction(PdfInteractionOutcome),
     /// A runtime page operation: its ID, host outcome and whether it was a
@@ -348,6 +359,12 @@ struct Click {
     url: String,
     x: u16,
     y: u16,
+}
+
+struct PendingFill {
+    offer: AutofillOffer,
+    login: SavedLogin,
+    password: Option<zeroize::Zeroizing<String>>,
 }
 
 struct QueuedKey {
@@ -513,6 +530,8 @@ impl PageWork {
     fn observe(&mut self, active: Option<(&BrowserCanvasDemand, &str)>, now: Instant) {
         if self.refresh.demand.as_ref() != active.map(|(demand, _)| demand) {
             self.automation_draw_until = None;
+            self.autofill_offer = None;
+            self.autofill = None;
         }
         self.refresh.observe(active.map(|(demand, _)| demand), now);
         let Some((demand, url)) = active else {
@@ -551,6 +570,8 @@ impl PageWork {
         self.click = None;
         self.keys.clear();
         self.pdf_actions.clear();
+        self.autofill_offer = None;
+        self.autofill = None;
         self.reload = None;
         self.reload_visit = None;
         self.title = None;
@@ -617,14 +638,36 @@ impl PageWork {
             });
         }
         if let Some(click) = self.click.take() {
+            let autofill_enabled = login_form::enabled() && pdf.is_none();
             let frame = click.demand.frame(generation);
             return Some(Job {
                 demand: Some(click.demand),
                 task: tokio::spawn(async move {
-                    source
-                        .click(&launch, &frame, click.x, click.y)
-                        .await
-                        .map(JobOutcome::Input)
+                    let result = source.click(&launch, &frame, click.x, click.y).await?;
+                    if result == PageScrollOutcome::Applied && autofill_enabled {
+                        return Ok(JobOutcome::Focused(
+                            login_form::observe(&source, &launch, &frame, &click.url).await,
+                        ));
+                    }
+                    Ok(JobOutcome::Input(result))
+                }),
+            });
+        }
+        if let Some(fill) = self.autofill.take() {
+            let frame = current.frame(generation);
+            return Some(Job {
+                demand: Some(current.clone()),
+                task: tokio::spawn(async move {
+                    let filled = fill
+                        .offer
+                        .fill(&source, &launch, &frame, &fill.login, fill.password)
+                        .await;
+                    let result = if filled.is_some() {
+                        PageScrollOutcome::Applied
+                    } else {
+                        PageScrollOutcome::Stale
+                    };
+                    Ok(JobOutcome::Input(result))
                 }),
             });
         }
@@ -944,7 +987,70 @@ impl BrowserPages {
         if let Some(work) = self.pages.get_mut(&demand.panel)
             && work.click.is_none()
         {
+            work.autofill_offer = None;
+            work.autofill = None;
             work.click = Some(Click { demand, url, x, y });
+        }
+    }
+
+    pub(super) async fn autofill(
+        &mut self,
+        connection: &mut DesktopWorkspaceConnection,
+        current: Option<&BrowserCanvasDemand>,
+        demand: BrowserCanvasDemand,
+        token: String,
+        login: SavedLogin,
+    ) {
+        if self.pdf.is_some()
+            || !login_form::enabled()
+            || !matches!(connection, DesktopWorkspaceConnection::Local(_))
+            || self
+                .input_url(connection, current, &demand)
+                .as_deref()
+                .and_then(login_form::fixture_origin)
+                != Some(login.origin.clone())
+        {
+            return;
+        }
+        let Some(work) = self.pages.get_mut(&demand.panel) else {
+            return;
+        };
+        let Some(offer) = work
+            .autofill_offer
+            .take_if(|offer| offer.token == token && offer.logins.contains(&login))
+        else {
+            return;
+        };
+        let owner = document_owner(connection);
+        let password = if offer.form.needs_password {
+            let Some(client) = connection.client_mut() else {
+                return;
+            };
+            let Ok(Ok(Some(password))) = timeout(
+                PASSWORD_RPC_DEADLINE,
+                client.browser_password_for_fill(&login),
+            )
+            .await
+            else {
+                return;
+            };
+            Some(zeroize::Zeroizing::new(password.password))
+        } else {
+            None
+        };
+        if document_owner(connection) == owner
+            && self
+                .input_url(connection, current, &demand)
+                .as_deref()
+                .and_then(login_form::fixture_origin)
+                == Some(login.origin.clone())
+            && let Some(work) = self.pages.get_mut(&demand.panel)
+        {
+            work.autofill = Some(PendingFill {
+                offer,
+                login,
+                password,
+            });
         }
     }
 
@@ -1398,6 +1504,17 @@ impl BrowserPages {
                             ));
                         }
                     }
+                    Ok(JobOutcome::Focused(form)) => {
+                        if let Some(demand) = demand {
+                            if let Some(work) = self.pages.get_mut(&demand.panel) {
+                                work.refresh.due = Some(Instant::now());
+                            }
+                            if let (Some((origin, form)), Some(updates)) = (form, updates) {
+                                self.publish_autofill(connection, demand, origin, form, updates)
+                                    .await;
+                            }
+                        }
+                    }
                     Ok(JobOutcome::Input(PageScrollOutcome::Applied)) => {
                         if let Some(demand) = demand
                             && let Some(work) = self.pages.get_mut(&demand.panel)
@@ -1492,6 +1609,57 @@ impl BrowserPages {
                 .pages
                 .get(&demand.panel)
                 .is_some_and(|work| work.refresh.demand.as_ref() == Some(demand))
+    }
+
+    async fn publish_autofill(
+        &mut self,
+        connection: &mut DesktopWorkspaceConnection,
+        demand: &BrowserCanvasDemand,
+        origin: String,
+        form: login_form::ObservedForm,
+        updates: &mpsc::Sender<BrowserUpdate>,
+    ) {
+        if self.pdf.is_some()
+            || !matches!(connection, DesktopWorkspaceConnection::Local(_))
+            || self
+                .pages
+                .get(&demand.panel)
+                .is_none_or(|work| work.click.is_some())
+        {
+            return;
+        }
+        let Some(url) = self.input_url(connection, Some(demand), demand) else {
+            return;
+        };
+        let owner = document_owner(connection);
+        let Some(client) = connection.client_mut() else {
+            return;
+        };
+        let Ok(Ok(logins)) =
+            timeout(PASSWORD_RPC_DEADLINE, client.browser_password_lookup(url)).await
+        else {
+            return;
+        };
+        if document_owner(connection) != owner
+            || self
+                .input_url(connection, Some(demand), demand)
+                .as_deref()
+                .and_then(login_form::fixture_origin)
+                != Some(origin.clone())
+        {
+            return;
+        }
+        if let Some(offer) = AutofillOffer::admitted(origin, form, logins)
+            && let Some(work) = self.pages.get_mut(&demand.panel)
+        {
+            work.autofill_offer = Some(offer.clone());
+            let _ = updates
+                .send(BrowserUpdate::Autofill {
+                    demand: demand.clone(),
+                    offer,
+                })
+                .await;
+        }
     }
 
     fn finish_refresh(&mut self, demand: &BrowserCanvasDemand, outcome: PullOutcome) -> bool {
@@ -1615,6 +1783,7 @@ mod phase2_browser_url_errors;
 mod phase2_surface_registry;
 
 mod driven;
+mod login_form;
 mod semantic;
 
 fn selected_url<'a>(state: &'a BrowserPanelState, demand: &BrowserCanvasDemand) -> Option<&'a str> {

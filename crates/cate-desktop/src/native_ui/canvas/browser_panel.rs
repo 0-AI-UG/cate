@@ -7,7 +7,8 @@ use crate::native_ui::{
     shell::{OpenSettingsPage, SettingsPage},
     shortcuts,
     worker::{
-        BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserPageSource, Request,
+        AutofillOffer, BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus,
+        BrowserPageSource, Request,
     },
 };
 use cate_desktop::MacosPageFrameCopy;
@@ -222,6 +223,8 @@ struct BrowserVisual {
     keyboard_focus: Option<Arc<BrowserKeyboardFocus>>,
     ime: ime::BrowserIme,
     ime_anchor: Option<Point<Pixels>>,
+    autofill_offer: Option<AutofillOffer>,
+    page_bounds: Option<Bounds<Pixels>>,
 }
 
 struct BrowserFrame {
@@ -247,6 +250,8 @@ impl BrowserVisual {
     fn select(&mut self, target: Option<BrowserTarget>) {
         if self.target != target {
             self.target = target;
+            self.autofill_offer = None;
+            self.page_bounds = None;
             self.demand = None;
             self.frame = None;
             self.history = None;
@@ -294,6 +299,7 @@ impl BrowserVisual {
                 .filter(|_| keep_focus)
                 .map(|demand| demand.generation);
             self.frame = None;
+            self.autofill_offer = None;
             self.unavailable = false;
             self.pressed_generation = None;
             self.retire_keyboard_focus();
@@ -962,6 +968,22 @@ impl WorkspaceCanvas {
         }
     }
 
+    pub fn browser_autofill_offer(
+        &mut self,
+        demand: BrowserCanvasDemand,
+        offer: AutofillOffer,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(surface) = self.browser_surface.0.get(&demand.panel) else {
+            return;
+        };
+        let mut visual = surface.visual.borrow_mut();
+        if visual.demand.as_ref() == Some(&demand) && surface.in_viewport {
+            visual.autofill_offer = Some(offer);
+            cx.notify();
+        }
+    }
+
     pub fn browser_history_state(
         &mut self,
         demand: BrowserCanvasDemand,
@@ -1062,7 +1084,7 @@ impl WorkspaceCanvas {
         let clicked = Rc::clone(&painted);
         let scrolled = Rc::clone(&painted);
         let keyed = Rc::clone(&painted);
-        let (has_frame, keyboard_input, failed) = {
+        let (has_frame, keyboard_input, failed, autofill) = {
             let visual = measuring.borrow();
             let current = visual.target.as_ref() == Some(&target);
             let frame = visual.frame.as_ref().filter(|_| current);
@@ -1073,6 +1095,15 @@ impl WorkspaceCanvas {
                     .demand
                     .clone()
                     .filter(|_| current && visual.unavailable),
+                visual
+                    .autofill_offer
+                    .as_ref()
+                    .zip(visual.page_bounds)
+                    .zip(visual.demand.as_ref())
+                    .filter(|_| frame.is_some())
+                    .map(|((offer, bounds), demand)| {
+                        self.render_autofill(offer, bounds, demand, cx)
+                    }),
             )
         };
         let had_failure = failed.is_some();
@@ -1128,6 +1159,7 @@ impl WorkspaceCanvas {
                 {
                     let mut visual = click_visual.borrow_mut();
                     visual.retire_keyboard_focus();
+                    visual.autofill_offer = None;
                     visual.focused_generation = Some(page.generation);
                     visual.ime_anchor = Some(event.position());
                 }
@@ -1166,6 +1198,13 @@ impl WorkspaceCanvas {
                     return;
                 };
                 let stroke = &event.keystroke;
+                if key_visual.borrow_mut().autofill_offer.take().is_some() {
+                    cx.notify();
+                    if stroke.key == "escape" && !stroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 if key_visual.borrow().ime.composing()
                     && !stroke.modifiers.control
                     && !stroke.modifiers.platform
@@ -1317,6 +1356,16 @@ impl WorkspaceCanvas {
                             return None;
                         }
                         let demand = visual.measure(&target, dimensions);
+                        visual.page_bounds = dimensions.map(|(width, height)| {
+                            let page = PageGeometry::fitted(bounds, size(width, height)).bounds;
+                            Bounds::new(
+                                Point::new(
+                                    page.origin.x - bounds.origin.x,
+                                    page.origin.y - bounds.origin.y,
+                                ),
+                                page.size,
+                            )
+                        });
                         if (has_frame && visual.frame.is_none())
                             || (had_failure && !visual.unavailable)
                         {
@@ -1401,6 +1450,69 @@ impl WorkspaceCanvas {
                 .absolute()
                 .inset_0(),
             )
+            .children(autofill)
+            .into_any_element()
+    }
+
+    fn render_autofill(
+        &self,
+        offer: &AutofillOffer,
+        bounds: Bounds<Pixels>,
+        demand: &BrowserCanvasDemand,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let x = f64::from(f32::from(bounds.size.width)) * offer.form.x / offer.form.viewport_width;
+        let y = f64::from(f32::from(bounds.size.height)) * (offer.form.bottom + 6.0)
+            / offer.form.viewport_height;
+        let candidates = offer.logins.iter().enumerate().map(|(index, login)| {
+            let demand = demand.clone();
+            let token = offer.token.clone();
+            let login = login.clone();
+            let label = if login.username.is_empty() {
+                "Saved password".to_owned()
+            } else {
+                login.username.clone()
+            };
+            bind_button_action(
+                button(("browser-saved-login", index), label),
+                cx,
+                move |view, window, cx| {
+                    cx.stop_propagation();
+                    if window.is_window_active()
+                        && view
+                            .visible_browser_demand(&demand.panel, demand.generation, window)
+                            .as_ref()
+                            == Some(&demand)
+                        && let Some(surface) = view.browser_surface.in_window(&demand.panel, window)
+                        && surface
+                            .visual
+                            .borrow_mut()
+                            .autofill_offer
+                            .take_if(|offer| offer.token == token)
+                            .is_some()
+                    {
+                        let _ = view.requests.try_send(Request::BrowserAutofill {
+                            folder: view.folder.clone(),
+                            demand: demand.clone(),
+                            token: token.clone(),
+                            login: login.clone(),
+                        });
+                        cx.notify();
+                    }
+                },
+            )
+        });
+        div()
+            .absolute()
+            .left(bounds.origin.x + px(x as f32))
+            .top(bounds.origin.y + px(y as f32))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .rounded_md()
+            .bg(cx.cate().app.surface[2])
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(candidates)
             .into_any_element()
     }
 

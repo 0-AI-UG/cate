@@ -127,6 +127,8 @@ mod worktree_files_test;
 use cate_desktop::DesktopDevice;
 pub(super) use windows::{WindowOpener, WindowPorts};
 
+pub(in crate::native_ui) use browser_page::AutofillOffer;
+
 const WINDOW: NonZeroU64 = NonZeroU64::MIN;
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -300,6 +302,12 @@ pub(super) enum Request {
         demand: BrowserCanvasDemand,
         x: u16,
         y: u16,
+    },
+    BrowserAutofill {
+        folder: DesktopWorkspace,
+        demand: BrowserCanvasDemand,
+        token: String,
+        login: cate_protocol::browser_password_rpc::SavedLogin,
     },
     BrowserPageKey {
         folder: DesktopWorkspace,
@@ -3326,6 +3334,26 @@ impl Owner {
                         &demand,
                     );
                     browser_pages.click(connection, current, demand, x, y);
+                }
+                Some(Request::BrowserAutofill {
+                    folder: requested,
+                    demand,
+                    token,
+                    login,
+                }) if requested == folder => {
+                    let current = self
+                        .demanded_canvas
+                        .borrow()
+                        .active_browser_input(
+                            &folder,
+                            presence.screen().map(|screen| screen.attachment),
+                            files.pdf(),
+                            &demand,
+                        )
+                        .cloned();
+                    browser_pages
+                        .autofill(connection, current.as_ref(), demand, token, login)
+                        .await;
                 }
                 Some(Request::BrowserPageKey {
                     folder: requested,

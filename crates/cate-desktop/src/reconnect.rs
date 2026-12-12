@@ -1269,6 +1269,25 @@ impl LocalReconnectSession {
     ) -> Result<Vec<(String, Vec<u8>)>, DocumentTransportError> {
         self.session.read_browser_upload_files(paths).await
     }
+    pub async fn browser_password_lookup(
+        &mut self,
+        url: String,
+    ) -> Result<Vec<cate_protocol::browser_password_rpc::SavedLogin>, DocumentTransportError> {
+        use cate_protocol::browser_password_rpc::{LoginPage, Lookup};
+        self.session
+            .runtime_request::<Lookup>(&LoginPage { url })
+            .await
+    }
+
+    pub async fn browser_password_for_fill(
+        &mut self,
+        login: &cate_protocol::browser_password_rpc::SavedLogin,
+    ) -> Result<Option<cate_protocol::browser_password_rpc::RevealedPassword>, DocumentTransportError>
+    {
+        use cate_protocol::browser_password_rpc::Reveal;
+        self.session.runtime_request::<Reveal>(login).await
+    }
+
     pub fn query_browser_history(
         &mut self,
         query: cate_protocol::browser_history_rpc::HistoryQuery,
