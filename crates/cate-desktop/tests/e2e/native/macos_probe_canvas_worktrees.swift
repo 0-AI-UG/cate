@@ -666,7 +666,7 @@ extension MacOSProbeInput {
             _ = try await desktopControl(pull ? "reviewing #42 fixture-pr" : "based on fixture-topic",
                                          role: kAXButtonRole, app: app, pid: pid, until: deadline)
             try await choose(pull ? "Check out pull request" : "Start", role: kAXButtonRole, keyboard: keyboard)
-            let expected = pull ? "fixture-pr" : name
+            let expected = pull ? "pr-42-fixture-pr" : name
             let key: String = try await waitFor(until: deadline, failure: "no persisted checkout for \(expected)") {
                 if let window = focusedWindow(app, pid: pid),
                    let dialog = messageDialog(in: window, pid: pid, offering: ["OK"]) {
