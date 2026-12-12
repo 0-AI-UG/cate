@@ -425,33 +425,7 @@ extension MacOSProbeInput {
         try Data("\(query) control\n".utf8)
             .write(to: workspace.appendingPathComponent(second), options: .withoutOverwriting)
 
-        // Honor placement, then use the sidebar's Reveal action to focus the new panel.
-        try await addFilesPanel(app: app, pid: pid, until: deadline)
-        let reveal = try await desktopControl("Reveal Untitled", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try press(reveal.element, until: deadline, name: "Reveal the Files panel")
-        let panel: AXUIElement = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(6))),
-            failure: "the revealed Files panel did not mount its tree and claim Find in Files"
-        ) {
-            let panels = try filesPanels(in: reveal.window, pid: pid)
-            guard focusedWindow(app, pid: pid).map({ CFEqual($0, reveal.window) }) == true,
-                  let command = appShellMenuItem("Edit", "Find in Files", app: app),
-                  attribute(command, kAXEnabledAttribute) as? Bool == true,
-                  panels.count == 1, let panel = panels.first?.panel,
-                  try unique(in: panel, pid: pid, role: kAXButtonRole, label: first) != nil
-            else { return nil }
-            return panel
-        }
-        trace("Files tree mounted and Find in Files is enabled for the revealed panel")
-        try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
-                                app: app, pid: pid, until: deadline)
-        let _: AXUIElement = try await waitFor(
-            until: min(deadline, clock.now.advanced(by: .seconds(6))),
-            failure: "Shift-Command-F did not show Search in the focused Files panel"
-        ) {
-            try unique(in: panel, pid: pid, role: kAXTextFieldRole, label: "Search")
-        }
-        trace("Find in Files opened Search in the same Files panel")
+        _ = try await showFocusedFilesSearch(containing: first, app: app, pid: pid, until: deadline)
         try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: query,
                                      app: app, pid: pid, until: deadline)
         let firstLine = "\(first), line 1"
@@ -494,6 +468,40 @@ extension MacOSProbeInput {
             }
             return removed && sibling == !file && control && groupRemoved ? true : nil
         }
+    }
+
+    private static func showFocusedFilesSearch(containing name: String, app: AXUIElement, pid: Int32,
+                                               until deadline: ContinuousClock.Instant) async throws
+        -> (window: AXUIElement, panel: AXUIElement) {
+        let clock = ContinuousClock()
+        // Honor placement, then use the sidebar's Reveal action to focus the new panel.
+        try await addFilesPanel(app: app, pid: pid, until: deadline)
+        let reveal = try await desktopControl("Reveal Untitled", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try press(reveal.element, until: deadline, name: "Reveal the Files panel")
+        let panel: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(6))),
+            failure: "the revealed Files panel did not mount its tree and claim Find in Files"
+        ) {
+            let panels = try filesPanels(in: reveal.window, pid: pid)
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, reveal.window) }) == true,
+                  let command = appShellMenuItem("Edit", "Find in Files", app: app),
+                  attribute(command, kAXEnabledAttribute) as? Bool == true,
+                  panels.count == 1, let panel = panels.first?.panel,
+                  try unique(in: panel, pid: pid, role: kAXButtonRole, label: name) != nil
+            else { return nil }
+            return panel
+        }
+        trace("Files tree mounted and Find in Files is enabled for the revealed panel")
+        try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
+                                app: app, pid: pid, until: deadline)
+        let _: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(6))),
+            failure: "Shift-Command-F did not show Search in the focused Files panel"
+        ) {
+            try unique(in: panel, pid: pid, role: kAXTextFieldRole, label: "Search")
+        }
+        trace("Find in Files opened Search in the same Files panel")
+        return (reveal.window, panel)
     }
 
     private static func verifyMainWindowFocusRouting(first: AXUIElement, second: AXUIElement,
@@ -722,11 +730,30 @@ extension MacOSProbeInput {
     private static func verifyMessageDialog(app: AXUIElement, pid: Int32, report: URL, workspace: URL,
                                              until deadline: ContinuousClock.Instant) async throws {
         let clock = ContinuousClock()
+        let panelClaims = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_PANEL_CLAIMS"] == "1"
         try await enableQuitWarning(app: app, pid: pid, until: deadline)
+        if panelClaims {
+            try await verifyFilesAndEditorClaims(workspace: workspace, app: app, pid: pid, until: deadline)
+        }
         let first = try await desktopControl("Hide Sidebar", role: kAXButtonRole, app: app, pid: pid,
                                              until: deadline).window
         let terminalsBefore = try appShellCount(in: first, pid: pid, role: kAXButtonRole, label: "Focus terminal")
         try await openRunningTerminal(in: first, after: terminalsBefore, app: app, pid: pid, until: deadline)
+        if panelClaims {
+            let before = try revealedPanelCount(in: first, pid: pid)
+            let log = report.appendingPathComponent("probe.log")
+            try postAppShellKey(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
+                                to: first, app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(6))),
+                failure: "the focused terminal did not log its Shift-Command-F event"
+            ) {
+                (try? String(contentsOf: log, encoding: .utf8))?
+                    .contains("Focused terminal received Shift-Command-F") == true ? true : nil
+            }
+            try await clock.sleep(for: .milliseconds(300))
+            try requireNoFilesPanel(in: first, count: before, pid: pid)
+        }
         let sharedMenu = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_SHARED_MENU"] == "1"
         if sharedMenu {
             try await verifySharedContextMenu(in: first, workspace: workspace, app: app, pid: pid, until: deadline)
@@ -790,7 +817,7 @@ extension MacOSProbeInput {
             try appShellCount(in: first, pid: pid, role: kAXButtonRole, label: "Focus terminal") == terminalsBefore
         }
 
-        let origin = try AppShellBrowserOrigin()
+        let origin = try AppShellBrowserOrigin(panelClaims: panelClaims)
         defer { origin.stop() }
         let port: NWEndpoint.Port = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the private Browser origin did not open"
@@ -800,6 +827,9 @@ extension MacOSProbeInput {
         }
         let address = "http://127.0.0.1:\(port.rawValue)\(origin.page)"
         let browserWindow = try await openAppShellBrowser(address, app: app, pid: pid, until: deadline)
+        if panelClaims {
+            try await verifyBrowserClaims(origin: origin, in: browserWindow, app: app, pid: pid, until: deadline)
+        }
         try await captureAppShellPage("dialog-browser-before.png", window: browserWindow, address: address,
                                       changed: false, origin: origin, pid: pid, report: report,
                                       until: min(deadline, clock.now.advanced(by: .seconds(20))))
@@ -841,7 +871,141 @@ extension MacOSProbeInput {
             "dialogVisibleAboveBrowser": true,
         ]
         if sharedMenu { result["sharedContextMenuAccepted"] = true }
+        if panelClaims {
+            result["focusedFilesOpenedSearch"] = true
+            result["terminalAndBrowserReceivedUnclaimedShortcut"] = true
+            result["browserZoomKeptCanvasZoom"] = true
+            result["commandSSavedMainAndDetachedEditors"] = true
+        }
         try MacOSWindowProbe.printJSON(result)
+    }
+
+    private static func verifyFilesAndEditorClaims(workspace: URL, app: AXUIElement, pid: Int32,
+                                                   until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let name = "claims-shortcut.txt"
+        let file = workspace.appendingPathComponent(name)
+        let before = "CATECLAIMSORIGINAL\n"
+        let mainEdit = "CATECLAIMSMAIN\n"
+        let detachedEdit = "CATECLAIMSDETACHED\n"
+        try Data(before.utf8).write(to: file, options: .withoutOverwriting)
+        let files = try await showFocusedFilesSearch(containing: name, app: app, pid: pid, until: deadline)
+        guard let tree = try unique(in: files.panel, pid: pid, role: kAXButtonRole, label: "Files sidebar") else {
+            throw ProbeError("the Files panel with Search had no explorer toggle")
+        }
+        try press(tree, until: deadline, name: "Files sidebar")
+        try await pressDesktopControl(name, app: app, pid: pid, until: deadline)
+
+        func save(from original: String, to edited: String, in window: AXUIElement) async throws {
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true else {
+                throw ProbeError("the requested Editor window was not focused before editing")
+            }
+            try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: original, to: edited,
+                                         app: app, pid: pid, until: deadline)
+            try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
+            guard let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents"),
+                  AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+                  try Data(contentsOf: file) == Data(original.utf8) else {
+                throw ProbeError("the Editor did not hold an unsaved draft before Command-S")
+            }
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the Editor did not take keyboard focus"
+            ) {
+                let focused = attribute(editor, kAXFocusedAttribute) as? Bool == true
+                    || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, editor) } == true
+                return focused ? true : nil
+            }
+            try postAppShellKey(try layoutKeyCode(for: "s"), flags: .maskCommand,
+                                to: window, app: app, pid: pid, until: deadline)
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "Command-S did not write the focused Editor's draft"
+            ) {
+                try Data(contentsOf: file) == Data(edited.utf8) ? true : nil
+            }
+        }
+        try await save(from: before, to: mainEdit, in: files.window)
+        try await chooseFromContextMenu("Move Panel into New Window", target: name, role: kAXRadioButtonRole,
+                                        app: app, pid: pid, until: deadline)
+        let detached: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: "the Editor did not mount in a detached window"
+        ) {
+            guard ownedWindowIDs(pid: pid).count == 2, let target = focusedWindow(app, pid: pid),
+                  !CFEqual(target, files.window),
+                  try unique(in: target, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                             expectedValue: mainEdit) != nil else { return nil }
+            return target
+        }
+        try await save(from: mainEdit, to: detachedEdit, in: detached)
+        try closeAppShellWindow(detached, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "the saved detached Editor did not close"
+        ) {
+            ownedWindowIDs(pid: pid).count == 1
+                && focusedWindow(app, pid: pid).map { CFEqual($0, files.window) } == true ? true : nil
+        }
+    }
+
+    private static func revealedPanelCount(in window: AXUIElement, pid: Int32) throws -> Int {
+        try appShellElements(in: window, pid: pid) { element in
+            attribute(element, kAXRoleAttribute) as? String == kAXButtonRole
+                && [kAXTitleAttribute, kAXDescriptionAttribute].contains { key in
+                    (attribute(element, key) as? String)?.hasPrefix("Reveal ") == true
+                }
+        }.count
+    }
+
+    private static func requireNoFilesPanel(in window: AXUIElement, count: Int, pid: Int32) throws {
+        guard try revealedPanelCount(in: window, pid: pid) == count,
+              try filesPanels(in: window, pid: pid).isEmpty else {
+            throw ProbeError("Shift-Command-F created an unclaimed Files panel")
+        }
+    }
+
+    @MainActor
+    private static func verifyBrowserClaims(origin: AppShellBrowserOrigin, in window: AXUIElement,
+                                            app: AXUIElement, pid: Int32, until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        let _: AppShellBrowserOrigin.PageMetrics = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(12))), failure: "the Browser page did not report its initial viewport"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            return origin.metrics
+        }
+        let count = try revealedPanelCount(in: window, pid: pid)
+        let zoom = try await canvasZoom(app: app, pid: pid, until: deadline)
+        guard let id = appShellWindowID(window, pid: pid),
+              let page = try unique(in: window, pid: pid, role: kAXGroupRole, label: "Browser page"),
+              let bounds = screenBounds(page) else { throw ProbeError("the visible Browser page had no screen bounds") }
+        let restore = try placeBrowserPointer(app: app, pid: pid, window: window, windowID: id, page: bounds)
+        defer { restore() }
+        _ = try await postBrowserPointer(app: app, pid: pid, window: window, windowID: id, page: bounds,
+                                         click: true, wheel: false, physicalInput: true, deadline: deadline)
+        try postAppShellKey(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
+                            to: window, app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(7))), failure: "the web page did not receive Shift-Command-F"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            return origin.findShortcutReceipts == 1 ? true : nil
+        }
+        try requireNoFilesPanel(in: window, count: count, pid: pid)
+        try await clock.sleep(for: .milliseconds(200))
+        guard let before = origin.metrics else { throw ProbeError("the Browser did not retain its initial viewport") }
+        try postAppShellKey(try layoutKeyCode(for: "="), flags: .maskCommand,
+                            to: window, app: app, pid: pid, until: deadline)
+        let _: Bool = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(8))), failure: "Command-= did not zoom the live web page"
+        ) {
+            if let failure = origin.failure { throw ProbeError(failure) }
+            guard let metrics = origin.metrics else { return nil }
+            return metrics.width < before.width || metrics.pixelRatio > before.pixelRatio ? true : nil
+        }
+        guard try await canvasZoom(app: app, pid: pid, until: deadline) == zoom,
+              let observed = screenBounds(page),
+              abs(observed.width - bounds.width) <= 1, abs(observed.height - bounds.height) <= 1 else {
+            throw ProbeError("the Browser zoom key also changed Canvas zoom or panel geometry")
+        }
+        try requireNoFilesPanel(in: window, count: count, pid: pid)
     }
 
     private static func verifySharedContextMenu(in window: AXUIElement, workspace: URL, app: AXUIElement,
@@ -1266,17 +1430,26 @@ extension MacOSProbeInput {
 /// fails the probe.
 @MainActor
 private final class AppShellBrowserOrigin {
+    struct PageMetrics {
+        let width: Int
+        let pixelRatio: Double
+    }
+
     let page = "/app-shell-" + UUID().uuidString.lowercased()
+    private let panelClaims: Bool
     private let listener: NWListener
     private let queue = DispatchQueue(label: "cate.fixture.app-shell-browser")
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var held: [NWConnection] = []
     private(set) var port: NWEndpoint.Port?
     private(set) var pageRequests = 0
+    private(set) var findShortcutReceipts = 0
+    private(set) var metrics: PageMetrics?
     private(set) var failure: String?
     var heldChanges: Int { held.count }
 
-    init() throws {
+    init(panelClaims: Bool = false) throws {
+        self.panelClaims = panelClaims
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -1340,16 +1513,47 @@ private final class AppShellBrowserOrigin {
         let line = String(data: headers, encoding: .utf8)?.components(separatedBy: "\r\n").first ?? ""
         if line == "GET \(page) HTTP/1.1" {
             pageRequests += 1
+            let claimsScript = panelClaims ? """
+                addEventListener('keydown', event => {
+                    if (event.code === 'KeyF' && event.metaKey && event.shiftKey && !event.repeat) {
+                        event.preventDefault();
+                        fetch('\(page)/find-shortcut');
+                    }
+                });
+                let last = '';
+                function reportViewport() {
+                    const viewport = innerWidth + '/' + devicePixelRatio;
+                    if (viewport === last) return;
+                    last = viewport;
+                    fetch('\(page)/viewport/' + viewport);
+                }
+                reportViewport();
+                setInterval(reportViewport, 100);
+                """ : ""
             send(connection, contentType: "text/html; charset=utf-8", body: """
                 <!doctype html><meta charset=utf-8><link rel=icon href='data:,'>
                 <style>html{background:#1d67bb}body{margin:0}
                 aside{position:fixed;inset:0 0 0 50%;background:#f1a92b}
                 html.changed{background:#f1a92b}html.changed aside{background:#1d67bb}</style><aside></aside>
                 <script>fetch('\(page)/change').then(r=>r.text()).then(body=>{
-                if(body==='paint')document.documentElement.classList.add('changed')})</script>
+                if(body==='paint')document.documentElement.classList.add('changed')});
+                \(claimsScript)</script>
                 """)
         } else if line == "GET \(page)/change HTTP/1.1" {
             held.append(connection)
+        } else if panelClaims && line == "GET \(page)/find-shortcut HTTP/1.1" {
+            findShortcutReceipts += 1
+            send(connection, contentType: "text/plain", body: "ok")
+        } else if panelClaims && line.hasPrefix("GET \(page)/viewport/") && line.hasSuffix(" HTTP/1.1") {
+            let values = line.dropFirst("GET \(page)/viewport/".count).dropLast(" HTTP/1.1".count).split(separator: "/")
+            guard values.count == 2, let width = Int(values[0]), width > 0,
+                  let ratio = Double(values[1]), ratio.isFinite, ratio > 0 else {
+                failure = "the Browser reported an invalid viewport"
+                connection.cancel()
+                return
+            }
+            metrics = PageMetrics(width: width, pixelRatio: ratio)
+            send(connection, contentType: "text/plain", body: "ok")
         } else {
             failure = "unexpected Browser request: \(line)"
             connection.cancel()
@@ -1360,8 +1564,12 @@ private final class AppShellBrowserOrigin {
         let data = Data(body.utf8)
         let header = "HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nContent-Length: \(data.count)\r\n" +
             "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
-        connection.send(content: Data(header.utf8) + data, completion: .contentProcessed { _ in
+        let id = ObjectIdentifier(connection)
+        connection.send(content: Data(header.utf8) + data, completion: .contentProcessed { [weak self] _ in
             connection.cancel()
+            Task { @MainActor in
+                self?.connections.removeValue(forKey: id)
+            }
         })
     }
 }
