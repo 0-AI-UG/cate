@@ -286,7 +286,8 @@ in Git history and the sibling checkout.
 
 - One browser host per workspace profile, shared by windows showing that
   workspace. The Servo renderer in `cate-browser` renders, repaints and
-  scrolls pages in the dev app on Apple Silicon.
+  scrolls pages in the dev app on Apple Silicon. Desktop pauses frame pulls
+  for pages outside its visible views.
 - Tabs are durable in the document. The toolbar has Back, Forward, Reload,
   Force Reload, page zoom (25% to 500%), viewport presets and bookmarks.
   History records visits and feeds address suggestions.
@@ -297,6 +298,12 @@ in Git history and the sibling checkout.
 - `cate browser` page operations: snapshot, find, click, fill, wait,
   screenshot, hover, check, select, drag, dialog, console, network,
   viewport and tab commands.
+- Signed fixtures verified isolated IndexedDB persistence, authenticated
+  loopback WebSocket routing, and the exact Browser upload bytes. The
+  native tab showed its favicon from a same-origin redirect.
+- Desktop handles AppKit marked text and sends committed text to the focused
+  Browser. A development-only saved-login fixture supports one-use fill
+  at a literal loopback origin with an injected data root and local runtime.
 - PDFs open in the isolated host with pinned PDF.js and a 32 MiB quota,
   with navigation, zoom, find, links and text copy.
 
@@ -600,24 +607,19 @@ in Git history and the sibling checkout.
 - Servo builds and native surfaces on the remaining desktop targets,
   sandboxing of the page host, and production-signed release acceptance.
   Release-signed XPC authentication needs the Apple signing team.
-- Marked-text composition and native input methods. The composition
-  handler has no rollback of the selection replaced by marked text. See
-  the [source replay](../fixtures/servo-svg-alignment/ime-source-replay.md).
+- Signed AppKit composition, cancellation and saved-login fill. Production
+  autofill and passkeys remain pending.
 - An intermittent first-frame timeout in the graphical Browser fixture is
   not diagnosed; the host now reports its errors into the probe log. See
   the [reproduction notes](../reports/browser-pdf-lane/2026-12-03-v4-first-frame-reproduction.md).
-- A Browser shown in two windows reloads in a new host when the first
-  window closes; a shared per-profile connector would remove the reload.
-- Page dialogs, file choosers, console and pointer opcodes are compiled
-  in the host but not staged. Upload bytes in the desktop, the native file
-  picker, human-facing dialogs, saved-password fill and CLI `eval` are
-  pending. See the
-  [page driver notes](../reports/browser-lane-r3/page-driver.md).
-- The retained host supplies no favicons, so tabs show a globe.
+- Signed acceptance that a Browser shown in two windows keeps its page
+  when the first window closes, and that offscreen pages stop drawing
+  inside Servo.
+- The native file picker, human-facing page dialogs and CLI `eval`.
+- Remaining favicon formats and favicon display in Browser library rows.
 - Whole-document PDF Command-A and Command-C.
-- Servo WebSockets bypass the HTTP proxy connector. Public routing,
-  the browser proxy and a reusable producer pool are open. IndexedDB stays
-  disabled.
+- Public routing and system proxy acceptance, including authenticated
+  upstream proxies and PAC. A reusable producer pool remains pending.
 - A failed page shows "Failed to load page" without the reason: the host
   protocol carries no load error string to the desktop.
 - Legacy parity still to compare: screenshot with drag preview, related
