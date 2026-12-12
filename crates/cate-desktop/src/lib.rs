@@ -36,14 +36,15 @@ pub use app::DesktopUiState;
 pub use app::{AgentHookTrustReads, agent_hook_mode};
 #[cfg(unix)]
 pub use app::{
-    AppearancePreferences, DesktopBrowserHostConfig, DesktopBundledEngineConfig, DesktopBusyUpdate,
-    DesktopDevice, DesktopDeviceConfig, DesktopDiagramPreview, DesktopFeedConfig,
-    DesktopLocalWorkspaces, DesktopMarkdownDiagram, DesktopNavigation, DesktopOpeningWorkspace,
-    DesktopPdfPreview, DesktopRuntimeStop, DesktopSavedWorkspaceOpen, DesktopSshReleaseConfig,
-    DesktopTrustPrompt, DesktopWindowOpening, DesktopWindowRequest, DesktopWindowStart,
-    DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces, DeviceWorkspaceHistory,
-    DirectSelectedWorkspace, MarkdownDiagramBlock, NotificationPreferenceChange, PreparedWorkspace,
-    RunningHere, WorkspaceHistorySnapshot, is_pdf_path,
+    AppearancePreferences, CanvasGridStyle, DesktopBrowserHostConfig, DesktopBundledEngineConfig,
+    DesktopBusyUpdate, DesktopDevice, DesktopDeviceConfig, DesktopDiagramPreview,
+    DesktopFeedConfig, DesktopLocalWorkspaces, DesktopMarkdownDiagram, DesktopNavigation,
+    DesktopOpeningWorkspace, DesktopPdfPreview, DesktopRuntimeStop, DesktopSavedWorkspaceOpen,
+    DesktopSshReleaseConfig, DesktopTrustPrompt, DesktopWindowOpening, DesktopWindowRequest,
+    DesktopWindowStart, DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces,
+    DeviceWorkspaceHistory, DirectSelectedWorkspace, MarkdownDiagramBlock,
+    NotificationPreferenceChange, PreparedWorkspace, RunningHere, WorkspaceHistorySnapshot,
+    is_pdf_path,
 };
 #[cfg(target_os = "macos")]
 pub use app::{

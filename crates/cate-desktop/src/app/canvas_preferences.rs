@@ -2,12 +2,23 @@ use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
 
+/// The grid this device draws behind its canvases and Welcome page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CanvasGridStyle {
+    Dots,
+    #[default]
+    Lines,
+    None,
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 struct CanvasPreferences {
     snap_to_grid: bool,
     /// Legacy `placementPicker`: new panels wait for a picked spot.
     placement_picker: bool,
+    grid_style: CanvasGridStyle,
 }
 
 impl Default for CanvasPreferences {
@@ -15,6 +26,7 @@ impl Default for CanvasPreferences {
         Self {
             snap_to_grid: false,
             placement_picker: true,
+            grid_style: CanvasGridStyle::default(),
         }
     }
 }
@@ -38,6 +50,14 @@ pub(super) fn placement_picker(directory: &Path) -> io::Result<bool> {
     Ok(load(directory)?.placement_picker)
 }
 
+pub(super) fn grid_style(directory: &Path) -> io::Result<CanvasGridStyle> {
+    Ok(load(directory)?.grid_style)
+}
+
+pub(super) fn set_grid_style(directory: &Path, style: CanvasGridStyle) -> io::Result<()> {
+    edit(directory, |preferences| preferences.grid_style = style)
+}
+
 pub(super) fn toggle_snapping(directory: &Path) -> io::Result<bool> {
     toggle(directory, |preferences| &mut preferences.snap_to_grid)
 }
@@ -51,6 +71,14 @@ fn toggle(
     directory: &Path,
     field: impl FnOnce(&mut CanvasPreferences) -> &mut bool,
 ) -> io::Result<bool> {
+    edit(directory, |preferences| {
+        let value = field(preferences);
+        *value = !*value;
+        *value
+    })
+}
+
+fn edit<T>(directory: &Path, change: impl FnOnce(&mut CanvasPreferences) -> T) -> io::Result<T> {
     let _lock = PrivateFileLock::try_acquire(
         &directory.join("canvas-settings.lock"),
         FileLockMode::Exclusive,
@@ -60,11 +88,9 @@ fn toggle(
         .load_by_key(&Default::default())
         .map_err(io::Error::other)?
         .unwrap_or_default();
-    let value = field(&mut preferences);
-    *value = !*value;
-    let enabled = *value;
+    let result = change(&mut preferences);
     store.save(&preferences).map_err(io::Error::other)?;
-    Ok(enabled)
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -127,5 +153,26 @@ mod tests {
         assert!(!placement_picker(root).unwrap());
         assert!(toggle_placement_picker(root).unwrap());
         assert!(!snapping(root).unwrap());
+    }
+
+    #[test]
+    fn changing_grid_style_preserves_existing_canvas_preferences() {
+        let fixture = TestRun::new().unwrap();
+        let root = fixture.root();
+        assert_eq!(grid_style(root).unwrap(), CanvasGridStyle::Lines);
+        let path = root.join("canvas-settings.json");
+        fs::write(&path, br#"{"snapToGrid":true,"placementPicker":false}"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(grid_style(root).unwrap(), CanvasGridStyle::Lines);
+        for style in [
+            CanvasGridStyle::Dots,
+            CanvasGridStyle::None,
+            CanvasGridStyle::Lines,
+        ] {
+            set_grid_style(root, style).unwrap();
+            assert_eq!(grid_style(root).unwrap(), style);
+            assert!(snapping(root).unwrap());
+            assert!(!placement_picker(root).unwrap());
+        }
     }
 }

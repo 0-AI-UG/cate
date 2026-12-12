@@ -536,6 +536,22 @@ impl DesktopWorkspaces {
         .map_err(io::Error::other)?
     }
 
+    pub async fn canvas_grid_style(&self) -> io::Result<super::CanvasGridStyle> {
+        let directory = self.data.device.clone();
+        tokio::task::spawn_blocking(move || super::canvas_preferences::grid_style(&directory))
+            .await
+            .map_err(io::Error::other)?
+    }
+
+    pub async fn set_canvas_grid_style(&self, style: super::CanvasGridStyle) -> io::Result<()> {
+        let directory = self.data.device.clone();
+        tokio::task::spawn_blocking(move || {
+            super::canvas_preferences::set_grid_style(&directory, style)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
     /// Whether quitting asks first (Settings › General).
     pub async fn warn_before_quit(&self) -> io::Result<bool> {
         let directory = self.data.device.clone();
