@@ -414,20 +414,18 @@ impl AgentEntry {
 }
 impl Entry {
     /// What another start needs to continue this agent's session.
-    fn resume_stamp(&self) -> Option<(AgentProvider, resume::Stamp)> {
-        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, self.agent.as_ref()) else {
+    fn resume_stamp(&mut self) -> Option<(AgentProvider, resume::Stamp)> {
+        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, self.agent.as_mut()) else {
             return None;
         };
-        let ((binding, transcript), screen) = agent
-            .resume_binding
-            .clone()
-            .zip(
-                agent
-                    .transcript
-                    .as_ref()
-                    .and_then(conversation::Transcript::resume_evidence),
-            )
-            .zip(self.screen.as_ref())?;
+        let transcript = agent.transcript.as_mut()?;
+        let transcript = if self.finished {
+            transcript.resume_evidence()
+        } else {
+            transcript.running_evidence()
+        }?;
+        let binding = agent.resume_binding.clone()?;
+        let screen = self.screen.as_ref()?;
         let panel = agent.session.panel.clone();
         Some((
             provider,
@@ -435,7 +433,7 @@ impl Entry {
         ))
     }
 
-    fn save_resume_stamp(&self, root: &std::path::Path) {
+    fn save_resume_stamp(&mut self, root: &std::path::Path) {
         if !self.leased.load(Ordering::Acquire) {
             return;
         }
@@ -846,6 +844,9 @@ impl Processes {
             }
             entry.notify_finished();
             if entry.finished && !previously_finished && !requested_stop {
+                if let Some(agent) = &entry.agent {
+                    self.closed_agents.forget(&agent.session.panel);
+                }
                 entry.save_resume_stamp(root);
             }
         }
@@ -2635,7 +2636,21 @@ impl TrustHandle {
                     _ => (None, None),
                 };
                 if let Some(panel) = durable_panel {
-                    state.processes.closed_agents.forget(&panel);
+                    // A resumed agent keeps its session until a hook of the
+                    // new process names it again.
+                    let resumed = source.filter(|_| resume_agent).and_then(|source| {
+                        state
+                            .processes
+                            .entries
+                            .get_mut(&TrustedProcessId(source.terminal))?
+                            .resume_stamp()
+                    });
+                    match resumed {
+                        Some((provider, stamp)) => {
+                            state.processes.closed_agents.keep(provider, stamp);
+                        }
+                        None => state.processes.closed_agents.forget(&panel),
+                    }
                     let root = inner._endpoint.paths().directory();
                     for provider in RESUME_PROVIDERS {
                         if resume::Stamps::load(root, provider)

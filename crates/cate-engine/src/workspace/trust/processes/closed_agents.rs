@@ -3,7 +3,7 @@
 //! panel). Kept in memory for a day, as Electron keeps the rest of a removed
 //! panel. An agent that had ended before the close is not kept.
 
-use super::{CallerScope, Processes, TrustedProcess, profile_spec, resume, resumes};
+use super::{CallerScope, Processes, TrustedProcess, conversation, profile_spec, resume, resumes};
 use crate::workspace::trust::{TrustError, TrustHandle};
 use cate_model::{AgentProvider, PanelId};
 use cate_protocol::terminal_screen::Cursor;
@@ -26,7 +26,7 @@ struct ClosedAgent {
 pub(super) struct ClosedAgents(BTreeMap<PanelId, ClosedAgent>);
 
 impl ClosedAgents {
-    fn keep(&mut self, provider: AgentProvider, stamp: resume::Stamp) {
+    pub(super) fn keep(&mut self, provider: AgentProvider, stamp: resume::Stamp) {
         self.0.retain(|_, agent| agent.closed.elapsed() < KEPT);
         if self.0.len() >= MAX_KEPT
             && let Some(oldest) = self
@@ -48,7 +48,20 @@ impl ClosedAgents {
         );
     }
 
-    /// Something else starts in the panel.
+    /// The agent of `panel` was closed without evidence of its own: one that
+    /// was resumed and did nothing since still has the session it resumed.
+    fn closed_again(&mut self, panel: &PanelId, transcript: Option<&conversation::Transcript>) {
+        let Some(agent) = self.0.get_mut(panel) else {
+            return;
+        };
+        if transcript.is_some_and(|now| now.left_session(&agent.stamp.transcript)) {
+            self.0.remove(panel);
+        } else {
+            agent.closed = Instant::now();
+        }
+    }
+
+    /// Its agent ended by itself, or something else starts in the panel.
     pub(super) fn forget(&mut self, panel: &PanelId) {
         self.0.remove(panel);
     }
@@ -66,6 +79,10 @@ impl Processes {
             }
             if let Some((provider, stamp)) = entry.resume_stamp() {
                 self.closed_agents.keep(provider, stamp);
+            } else if let Some(agent) = &entry.agent {
+                let transcript = agent.transcript.as_ref();
+                self.closed_agents
+                    .closed_again(&agent.session.panel, transcript);
             }
         }
     }

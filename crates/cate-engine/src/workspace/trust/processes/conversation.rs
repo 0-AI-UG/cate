@@ -597,10 +597,45 @@ impl Transcript {
                     .is_some_and(|source| matches!(source.pi_leaf, pi::Leaf::Entry(_))))
     }
 
+    /// The evidence of an agent that still runs, perhaps in its first turn.
+    /// Pi then continues from the last entry its file has once it ended.
+    pub(super) fn running_evidence(&mut self) -> Option<AgentResumeEvidence> {
+        if self.resume.is_none()
+            && !self
+                .codex_archive
+                .as_ref()
+                .is_some_and(codex::ArchiveProof::reverted)
+        {
+            if self.provider == AgentProvider::OpenCode {
+                let proof = self.opencode_proof(self.source.as_ref()?)?;
+                self.resume = Some(Arc::new(proof));
+            } else {
+                self.pin_resume();
+            }
+        }
+        let proof = self.resume.as_ref()?;
+        let source = self.source.as_ref()?;
+        if self.provider == AgentProvider::Pi && source.pi_leaf == pi::Leaf::Latest {
+            return self.evidence(proof, source);
+        }
+        self.resume_evidence()
+    }
+
     pub(super) fn resume_evidence(&self) -> Option<AgentResumeEvidence> {
         let proof = self.resume.as_ref()?;
         let source = self.source.as_ref()?;
         self.validate_resume(proof, source)?;
+        self.evidence(proof, source)
+    }
+
+    /// Whether a hook named another session than `evidence` has.
+    pub(super) fn left_session(&self, evidence: &AgentResumeEvidence) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.session != evidence.session)
+    }
+
+    fn evidence(&self, proof: &TranscriptProof, source: &Source) -> Option<AgentResumeEvidence> {
         Some(AgentResumeEvidence {
             root: self.root.clone(),
             relative: source.relative.clone(),
@@ -698,8 +733,20 @@ impl AgentResumeEvidence {
         let source = Source {
             relative: self.relative.clone(),
             session: self.session.clone(),
-            pi_leaf: match provider {
-                AgentProvider::Pi => pi::Leaf::Entry(self.pi_leaf.clone()?),
+            pi_leaf: match (provider, &self.pi_leaf) {
+                (AgentProvider::Pi, Some(leaf)) => pi::Leaf::Entry(leaf.clone()),
+                (AgentProvider::Pi, None) => {
+                    let window = ConfinedDirectory::open(&self.root)
+                        .ok()?
+                        .read_append_window(
+                            &self.relative,
+                            HEADER_BYTES,
+                            resume_tail_bytes(provider),
+                            None,
+                        )
+                        .ok()?;
+                    pi::resume_leaf(&window)?
+                }
                 _ => pi::Leaf::Latest,
             },
         };

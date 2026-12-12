@@ -11,6 +11,8 @@ use cate_protocol::{
 
 #[path = "claude_resume.rs"]
 mod claude;
+#[path = "undo_resume.rs"]
+mod undo;
 
 const TRANSCRIPT: &str = "sessions/rollout-cate-fixture-session.jsonl";
 

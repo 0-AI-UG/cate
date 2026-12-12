@@ -2006,6 +2006,7 @@ impl TerminalSessions {
                 }
                 if slot.restored_from.is_none()
                     && !change.before.panels.contains_key(id)
+                    && mutation.is_some_and(returns::undoes_a_close)
                     && returns::expected(&state, id)
                 {
                     slot.returning = AtomicBool::new(true);

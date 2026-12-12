@@ -72,18 +72,21 @@ pub(super) fn reported_leaf(kind: AgentHookKind, payload: &Value) -> Option<Leaf
 }
 
 pub(super) fn resume_leaf_matches(window: &ConfinedAppendWindow, leaf: &Leaf) -> bool {
-    let Leaf::Entry(expected) = leaf else {
-        return false;
-    };
+    matches!(leaf, Leaf::Entry(_)) && resume_leaf(window).as_ref() == Some(leaf)
+}
+
+/// Pi selects the last persisted entry when reopening a session file.
+pub(super) fn resume_leaf(window: &ConfinedAppendWindow) -> Option<Leaf> {
     let (first, end, _) = window_bounds(window);
     if end != window.bytes.len() || end <= first {
-        return false;
+        return None;
     }
-    // Pi selects the last persisted entry when reopening a session file.
     let (_, line) = prior_record(&window.bytes, first, end);
-    serde_json::from_slice::<Value>(line).is_ok_and(|record| {
-        record["type"] != "session" && entry_id(&record["id"]) == Some(expected.as_str())
-    })
+    let record: Value = serde_json::from_slice(line).ok()?;
+    if record["type"] == "session" {
+        return None;
+    }
+    Some(Leaf::Entry(entry_id(&record["id"])?.to_owned()))
 }
 
 fn visible_message(record: &Value) -> Option<rpc::ConversationMessage> {

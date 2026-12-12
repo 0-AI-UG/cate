@@ -19,6 +19,18 @@ pub(super) fn closed(state: &mut State, panel: &PanelId) {
     state.closed_agents.insert(panel.clone(), Instant::now());
 }
 
+/// A new panel that only has a closed one's name does not count.
+pub(super) fn undoes_a_close(mutation: &cate_protocol::DocumentMutation) -> bool {
+    use cate_model::Operation;
+    mutation.batch.operations.iter().any(|operation| {
+        matches!(
+            operation,
+            Operation::CompareStatelessClosure { reopen: true, .. }
+                | Operation::CompareTerminalClosure { reopen: true, .. }
+        )
+    })
+}
+
 /// Whether `panel`, which is new in the document, was closed with an agent.
 pub(super) fn expected(state: &State, panel: &PanelId) -> bool {
     state
