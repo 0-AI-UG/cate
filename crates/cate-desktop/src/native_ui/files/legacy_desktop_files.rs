@@ -134,7 +134,7 @@ fn native_tree_reports_its_selection_and_restores_it_with_the_expanded_tree() {
     assert!(pane.snapshot.is_expanded(&path("src")));
     assert_eq!(pane.selection, []);
     assert!(pane.select(&selected, false, false));
-    assert_eq!(pane.selection, [selected.clone()]);
+    assert_eq!(pane.selection, std::slice::from_ref(&selected));
     assert_eq!(pane.cursor.as_ref(), Some(&selected));
     assert_eq!(pane.selection_targets().len(), 1);
     assert_eq!(pane.snapshot.expanded, tree.expanded);
