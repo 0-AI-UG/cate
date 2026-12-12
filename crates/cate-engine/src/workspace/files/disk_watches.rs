@@ -339,28 +339,56 @@ mod tests {
             .events(&right_directory, &right_root, relative)
             .unwrap();
         assert!(!Arc::ptr_eq(&left, &right));
-        let mut left_hints = left.subscribe();
-        let right_hints = right.subscribe();
-        let trigger = |root: &Path, hints: &watch::Receiver<bool>| {
+        let watch_paths = |root: &Path| {
+            let parents = watchable_parents(root, &BTreeSet::from([relative.to_owned()]));
+            let (send, receive) = mpsc::channel();
+            let watcher = watch_parents(root, &parents, move |path, _| {
+                let _ = send.send(path);
+            })
+            .unwrap()
+            .unwrap();
+            (watcher, receive)
+        };
+        // The native stream can deliver its own directory's setup events
+        // late. Check the exact file hints, not whether a receiver woke up.
+        let (_left_watcher, left_paths) = watch_paths(&left_root);
+        let (_right_watcher, right_paths) = watch_paths(&right_root);
+        let wait_for_path = |paths: &mpsc::Receiver<Option<PathBuf>>, own: &Path, other: &Path| {
             let deadline = Instant::now() + Duration::from_secs(5);
-            while !hints.has_changed().unwrap() {
-                fs::write(root.join("folder/staged"), "change").unwrap();
-                fs::rename(root.join("folder/staged"), root.join("folder/file")).unwrap();
-                std::thread::sleep(Duration::from_millis(40));
-                assert!(
-                    Instant::now() < deadline,
-                    "native directory event did not arrive"
+            loop {
+                let hint = paths
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|error| panic!("no native event for {own:?}: {error}"));
+                assert_ne!(
+                    hint.as_deref(),
+                    Some(other),
+                    "received another root's event"
                 );
+                if hint.as_deref() == Some(own) {
+                    break;
+                }
             }
         };
-        trigger(&left_root, &left_hints);
-        assert!(right_hints.has_changed().is_ok_and(|changed| !changed));
+        let left_file = Path::new("folder/left");
+        let right_file = Path::new("folder/right");
+        fs::write(left_root.join(left_file), "left").unwrap();
+        wait_for_path(&left_paths, left_file, right_file);
 
-        left_hints.borrow_and_update();
         let released = Arc::downgrade(&left);
         drop(left);
         assert!(released.upgrade().is_none());
-        trigger(&right_root, &right_hints);
+        fs::write(right_root.join(right_file), "right").unwrap();
+        wait_for_path(&right_paths, right_file, left_file);
+        assert!(
+            left_paths
+                .try_iter()
+                .all(|hint| hint.as_deref() != Some(right_file))
+        );
+        assert!(
+            right_paths
+                .try_iter()
+                .all(|hint| hint.as_deref() != Some(left_file))
+        );
         assert!(right.usable());
     }
 
