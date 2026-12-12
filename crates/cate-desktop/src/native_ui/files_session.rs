@@ -1488,6 +1488,11 @@ impl FilesSession {
             if let Some(line) = line {
                 editor.reveal_line(line, None);
             }
+            // A settled Files tree has no pending event to wake the client.
+            // Queue the initial open now unless the previous editor is closing.
+            if self.closing_editor.is_none() && connected_epoch(client).is_some() {
+                editor.reconcile(client, self.view, true, false);
+            }
             self.editor = Some((id, editor));
         }
     }
