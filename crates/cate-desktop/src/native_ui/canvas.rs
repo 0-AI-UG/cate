@@ -638,6 +638,10 @@ impl WorkspaceCanvas {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" && self.cancel_relation_bend(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.gesture_active() {
             if event.keystroke.key == "escape" {
                 self.cancel_node_drag(cx);
@@ -1368,6 +1372,7 @@ impl WorkspaceCanvas {
             .and_then(|id| document.canvases.get(id))
         else {
             // Only an empty main window draws no canvas.
+            self.cancel_relation_bend(cx);
             self.dock_state
                 .node_motion
                 .observe(None, None, &document, std::time::Instant::now());
@@ -1453,9 +1458,9 @@ impl WorkspaceCanvas {
                     self.active_tabs.get(stack)
                 }),
                 &lit,
-                width,
-                height,
-                self.editable_epoch().is_some(),
+                viewport,
+                (width, height),
+                self,
                 cx,
             );
             scene = scene.children(relation_paths);
@@ -1659,6 +1664,9 @@ impl WorkspaceCanvas {
         } else {
             self.prepare_browser_surfaces(demanded_browsers.iter(), window, cx);
         }
+        // Register after the midpoint controls so their capture-phase release
+        // can clear the press state before the gesture claims the event.
+        scene = scene.child(self.relation_bend_capture(cx));
         scene = scene.children(self.render_tool_layer(window, cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));

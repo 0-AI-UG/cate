@@ -21,6 +21,21 @@ pub struct ConnectionCurve {
     pub arrow: [Point; 3],
 }
 
+impl ConnectionCurve {
+    /// Moves the midpoint and its adjacent controls, leaving the endpoint
+    /// directions and the midpoint tangent unchanged.
+    pub fn move_midpoint(&mut self, to: Point) {
+        let dx = to.x - self.midpoint.x;
+        let dy = to.y - self.midpoint.y;
+        self.segments[0][1].x += dx;
+        self.segments[0][1].y += dy;
+        self.segments[0][2] = to;
+        self.segments[1][0].x += dx;
+        self.segments[1][0].y += dy;
+        self.midpoint = to;
+    }
+}
+
 impl CanvasViewport {
     pub fn visible_relations<'a>(
         self,
@@ -113,22 +128,19 @@ impl CanvasViewport {
         let midpoint_a = halfway(before, inner);
         let midpoint_b = halfway(inner, after);
         let natural_midpoint = halfway(midpoint_a, midpoint_b);
-        let midpoint = relation.waypoint.map_or(Some(natural_midpoint), project)?;
-        let move_midpoint = |point: Point| Point {
-            x: point.x + (midpoint.x - natural_midpoint.x),
-            y: point.y + (midpoint.y - natural_midpoint.y),
-        };
-        Some(ConnectionCurve {
+        let mut curve = ConnectionCurve {
             start,
-            // Subdivide the cubic at its midpoint. Moving the three adjacent
-            // points together preserves its endpoint directions and tangent.
             segments: [
-                [before, move_midpoint(midpoint_a), midpoint],
-                [move_midpoint(midpoint_b), after, end],
+                [before, midpoint_a, natural_midpoint],
+                [midpoint_b, after, end],
             ],
-            midpoint,
+            midpoint: natural_midpoint,
             arrow: arrowhead(end, target.normal, self.zoom),
-        })
+        };
+        if let Some(waypoint) = relation.waypoint {
+            curve.move_midpoint(project(waypoint)?);
+        }
+        Some(curve)
     }
 }
 

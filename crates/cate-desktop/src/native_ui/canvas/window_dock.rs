@@ -83,6 +83,7 @@ pub(super) struct DockState {
     pub relation_drop: Option<super::relation_drop::RelationDrop>,
     /// The open connection targets or connection options menu.
     pub connection_menu: Option<super::relations::ConnectionMenu>,
+    pub relation_bend: Option<super::relations::RelationBend>,
     /// A dragged new-panel button does not also click.
     pub suppress_spawn_click: bool,
     pub minimap_corner: super::tools::MinimapCorner,
@@ -485,6 +486,7 @@ impl Render for WorkspaceCanvas {
             let area = self.render_canvas_area(window, cx);
             *self.dock_state.canvas_area.borrow_mut() = Some(area);
         } else {
+            self.cancel_relation_bend(cx);
             self.prepare_browser_surfaces(browsers.iter(), window, cx);
             self.dock_state.scene.set(Bounds::default());
             let active = self.focus.is_focused(window) && window.is_window_active();

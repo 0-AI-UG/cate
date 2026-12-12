@@ -1,7 +1,7 @@
 //! Canvas connections. A relation goes from one panel to another (no kind,
 //! no label): the canvas draws a neutral curve with an arrowhead at the
-//! target and a midpoint control whose menu removes the connection (legacy
-//! PanelRelationSelector). Selecting a node lights up the relation graph of
+//! target and a midpoint control that bends or removes the connection.
+//! Selecting a node lights up the relation graph of
 //! each panel it shows. A node's grip click or "Connect to…" lists the
 //! panels it can connect to.
 
@@ -11,11 +11,12 @@ use crate::native_ui::{
     relation_session::RelationChange,
     worker::Request,
 };
-use cate_desktop::{CanvasRelation, ConnectionCurve};
-use cate_model::{EpochId, NodeId, PanelId, Point, Relation, RelationId};
+use cate_desktop::{CanvasRelation, CanvasViewport, ConnectionCurve};
+use cate_model::{CanvasId, EpochId, NodeId, PanelId, Point, Relation, RelationId};
 use gpui_kit::{
-    AnyElement, Bounds, Context, CursorStyle, Hsla, IntoElement, MouseButton, PathBuilder, Pixels,
-    Role, Window, anchored, canvas,
+    AnyElement, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Hsla, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role,
+    Subscription, Window, anchored, canvas,
     component::{ActiveTheme, Icon},
     deferred, div, point,
     prelude::*,
@@ -37,6 +38,45 @@ pub(super) enum ConnectionMenu {
         id: RelationId,
         at: gpui_kit::Point<Pixels>,
     },
+}
+
+pub(super) struct RelationBend {
+    epoch: EpochId,
+    canvas: CanvasId,
+    id: RelationId,
+    expected: Relation,
+    start: gpui_kit::Point<Pixels>,
+    origin: Point,
+    waypoint: Option<Point>,
+    _activation: Subscription,
+}
+
+impl RelationBend {
+    fn advance(&mut self, position: gpui_kit::Point<Pixels>, zoom: f64) {
+        let delta = position - self.start;
+        let x = f64::from(delta.x.as_f32());
+        let y = f64::from(delta.y.as_f32());
+        if self.waypoint.is_some() || x.hypot(y) >= 3.0 {
+            self.waypoint = Some(Point {
+                x: self.origin.x + x / zoom,
+                y: self.origin.y + y / zoom,
+            });
+        }
+    }
+
+    fn matches(&self, view: &WorkspaceCanvas) -> bool {
+        view.editable_epoch() == Some(&self.epoch)
+            && view.canvas.as_ref() == Some(&self.canvas)
+            && view.document.relations.get(&self.id) == Some(&self.expected)
+    }
+
+    fn replacement(&self) -> Option<Relation> {
+        let waypoint = self.waypoint.filter(|waypoint| *waypoint != self.origin)?;
+        Some(Relation {
+            waypoint: Some(waypoint),
+            ..self.expected.clone()
+        })
+    }
 }
 
 /// The relations a canvas lights up for its selected nodes: the graph of
@@ -75,9 +115,9 @@ pub(super) fn highlighted<'a>(
 pub(super) fn render<'a>(
     relations: impl Iterator<Item = CanvasRelation<'a>>,
     lit: &std::collections::BTreeSet<RelationId>,
-    width: f64,
-    height: f64,
-    editable: bool,
+    viewport: CanvasViewport,
+    (width, height): (f64, f64),
+    view: &WorkspaceCanvas,
     cx: &Context<WorkspaceCanvas>,
 ) -> (Option<AnyElement>, Vec<AnyElement>) {
     let mut curves = Vec::new();
@@ -85,11 +125,32 @@ pub(super) fn render<'a>(
     let mut controls = Vec::new();
     let theme = &cx.cate().app;
     let (muted, surface, border) = (theme.text_muted, theme.surface[1], theme.border_subtle);
-    for CanvasRelation { id, curve, .. } in relations {
+    let bend = view
+        .dock_state
+        .relation_bend
+        .as_ref()
+        .filter(|bend| bend.matches(view));
+    for CanvasRelation { id, mut curve, .. } in relations {
         let is_lit = lit.contains(id);
+        let preview = bend
+            .filter(|bend| &bend.id == id)
+            .and_then(|bend| bend.waypoint)
+            .and_then(|waypoint| viewport.canvas_to_screen(waypoint));
+        if let Some(preview) = preview {
+            // Use the same bounds as the confirmed curve's tessellation.
+            curve.move_midpoint(Point {
+                x: preview.x.clamp(-width, 2.0 * width),
+                y: preview.y.clamp(-height, 2.0 * height),
+            });
+        }
         let Point { x, y } = curve.midpoint;
-        if editable && (0.0..width).contains(&x) && (0.0..height).contains(&y) {
+        if view.editable_epoch().is_some()
+            && (0.0..width).contains(&x)
+            && (0.0..height).contains(&y)
+        {
             let id = id.clone();
+            let pressed = id.clone();
+            let midpoint = curve.midpoint;
             controls.push(
                 div()
                     .id(format!("canvas-relation-{}", id.as_str()))
@@ -106,14 +167,23 @@ pub(super) fn render<'a>(
                     .border_1()
                     .border_color(border)
                     .bg(surface)
-                    .cursor(CursorStyle::PointingHand)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(
-                        cx.listener(move |view, event: &gpui_kit::ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            view.open_connection_options(&id, event.position(), cx);
+                    .cursor(if preview.is_some() {
+                        CursorStyle::ClosedHand
+                    } else {
+                        CursorStyle::OpenHand
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, event, window, cx| {
+                            view.begin_relation_bend(&pressed, midpoint, event, window, cx);
                         }),
                     )
+                    .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        if event.is_keyboard() {
+                            view.open_connection_options(&id, event.position(), cx);
+                        }
+                    }))
                     .child(
                         Icon::default()
                             .path("icons/link-2.svg")
@@ -153,6 +223,121 @@ pub(super) fn render<'a>(
 }
 
 impl WorkspaceCanvas {
+    fn begin_relation_bend(
+        &mut self,
+        id: &RelationId,
+        midpoint: Point,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let (Some(epoch), Some(canvas), Some(expected), Some(origin)) = (
+            self.editable_epoch().cloned(),
+            self.canvas.clone(),
+            self.document.relations.get(id).cloned(),
+            self.viewport(window)
+                .and_then(|viewport| viewport.screen_to_canvas(midpoint)),
+        ) else {
+            return;
+        };
+        let activation = cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.cancel_relation_bend(cx);
+            }
+        });
+        self.dock_state.connection_menu = None;
+        self.dock_state.relation_bend = Some(RelationBend {
+            epoch,
+            canvas,
+            id: id.clone(),
+            expected,
+            start: event.position,
+            origin,
+            waypoint: None,
+            _activation: activation,
+        });
+        self.stop_camera();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn cancel_relation_bend(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.dock_state.relation_bend.take().is_none() {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    fn move_relation_bend(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut bend) = self.dock_state.relation_bend.take() else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) || !bend.matches(self) {
+            cx.notify();
+            return;
+        }
+        let previous = bend.waypoint;
+        bend.advance(event.position, self.zoom);
+        if bend.waypoint != previous {
+            cx.notify();
+        }
+        self.dock_state.relation_bend = Some(bend);
+        cx.stop_propagation();
+    }
+
+    fn finish_relation_bend(
+        &mut self,
+        event: &MouseUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut bend) = self.dock_state.relation_bend.take() else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if !bend.matches(self) {
+            return;
+        }
+        bend.advance(event.position, self.zoom);
+        if let Some(replacement) = bend.replacement() {
+            self.send_relation_change(bend.id, Some(bend.expected), Some(replacement));
+        } else if bend.waypoint.is_none() && self.in_scene(event.position) {
+            self.open_connection_options(&bend.id, event.position, cx);
+        }
+    }
+
+    /// Capture through release even when the pointer leaves the moving chip.
+    pub(super) fn relation_bend_capture(&self, cx: &Context<Self>) -> AnyElement {
+        let move_pointer = cx.listener(Self::move_relation_bend);
+        let release_pointer = cx.listener(Self::finish_relation_bend);
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        move_pointer(event, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        release_pointer(event, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+
     /// Lists the panels `panel` on `node` can connect to (legacy
     /// "Connect to…" and the grip's click).
     pub(super) fn open_connection_targets(
@@ -427,5 +612,56 @@ fn paint_curves(
     }
     if let Ok(arrows) = arrows.build() {
         window.paint_path(arrows, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::Side;
+
+    fn bend() -> RelationBend {
+        RelationBend {
+            epoch: EpochId::new("epoch").unwrap(),
+            canvas: CanvasId::new("canvas").unwrap(),
+            id: RelationId::new("edge").unwrap(),
+            expected: Relation {
+                from: PanelId::new("source").unwrap(),
+                to: PanelId::new("target").unwrap(),
+                from_side: Some(Side::Right),
+                to_side: Some(Side::Left),
+                waypoint: None,
+            },
+            start: point(px(600.0), px(120.0)),
+            origin: Point { x: 300.0, y: 60.0 },
+            waypoint: None,
+            _activation: Subscription::new(|| {}),
+        }
+    }
+
+    #[test]
+    fn bending_uses_canvas_coordinates_and_preserves_endpoints() {
+        let mut drag = bend();
+        drag.advance(point(px(601.0), px(121.0)), 2.0);
+        assert!(drag.replacement().is_none());
+        drag.advance(point(px(620.0), px(130.0)), 2.0);
+        assert_eq!(drag.waypoint, Some(Point { x: 310.0, y: 65.0 }));
+        drag.advance(point(px(640.0), px(140.0)), 2.0);
+        assert_eq!(
+            drag.replacement(),
+            Some(Relation {
+                waypoint: Some(Point { x: 320.0, y: 70.0 }),
+                ..drag.expected
+            })
+        );
+    }
+
+    #[test]
+    fn a_bend_back_to_the_start_neither_changes_the_relation_nor_clicks() {
+        let mut drag = bend();
+        drag.advance(point(px(640.0), px(140.0)), 2.0);
+        drag.advance(drag.start, 2.0);
+        assert_eq!(drag.waypoint, Some(drag.origin));
+        assert!(drag.replacement().is_none());
     }
 }
