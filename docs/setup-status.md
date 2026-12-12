@@ -575,8 +575,8 @@ in Git history and the sibling checkout.
   suites. More provider versions and live-account
   suites; Codex 0.170.0 exits before the turn under the restricted
   profile.
-- Cursor and Kiro installed suites fail (their CLIs cannot use a loopback
-  model). Kiro legacy fallback without workspace metadata.
+- Cursor, Grok and Kiro are still offered. Electron dropped them, so their
+  open gaps stay open until `AgentProvider` drops them too.
 - Escape before any streamed Claude answer fires no hook, so the queue
   stays held until the next turn.
 - Prompt files: no composer offers them, and a new agent's first prompt
@@ -585,9 +585,8 @@ in Git history and the sibling checkout.
 - Threads from every open workspace, hover peek, completion age and a
   Snooze custom date picker.
 - Refreshing model prices on demand, and Grok production billing.
-- Skills: automated index publication and hosted runs, credential-backed
-  previews, private GitHub sources, unsupported filename collation in
-  mirror digests and the 2 MiB mirror member limit.
+- Skills: automated index publication and hosted runs, unsupported filename
+  collation in mirror digests and the 2 MiB mirror member limit.
 - Ordinary shell discovery, extension prompt context and tool-detail
   forwarding.
 
