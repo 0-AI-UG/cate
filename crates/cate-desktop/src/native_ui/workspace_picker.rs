@@ -227,6 +227,23 @@ impl WorkspacesView {
                         },
                     ))
             }))
+            .children(
+                self.snapshot
+                    .ssh_config_hosts
+                    .iter()
+                    .filter(|target| !history.machines.contains(target))
+                    .map(|target| {
+                        pick(
+                            row(
+                                format!("ssh-config-{}", target.destination).into(),
+                                Glyph::Server,
+                                target.destination.clone(),
+                                Some("SSH config"),
+                            ),
+                            Pick::Machine(target.clone()),
+                        )
+                    }),
+            )
             .child(match &self.machine_form {
                 Some(form) => self.inline_form(FormKind::Machine, form, cx),
                 None => pick(

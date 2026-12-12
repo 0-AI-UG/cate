@@ -619,6 +619,8 @@ pub(super) struct Snapshot {
     pub history: WorkspaceHistory,
     /// The folders of the workspaces running on this machine.
     pub running: Vec<PathBuf>,
+    /// Concrete aliases discovered from the device's SSH config.
+    pub ssh_config_hosts: Arc<[SshTarget]>,
     pub screen: Screen,
     pub notice: Option<String>,
     pub ssh_prompt: Option<Arc<ssh_prompt::Prompt>>,
@@ -656,6 +658,7 @@ impl Snapshot {
     fn starting() -> Self {
         Self {
             history: WorkspaceHistory::default(),
+            ssh_config_hosts: Arc::default(),
             running: Vec::new(),
             screen: Screen::Starting,
             notice: None,

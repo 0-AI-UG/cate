@@ -11,6 +11,7 @@ use super::{
 use crate::native_ui::file_export::FileExports;
 use cate_desktop::{DesktopDevice, DesktopSshReleaseConfig, DesktopWorkspaces};
 use cate_protocol::terminal_rpc::LaunchPalette;
+use cate_transport::machine::{MachineTarget, SshTarget, list_ssh_hosts};
 use std::{
     future::Future,
     io,
@@ -153,6 +154,11 @@ pub(super) async fn run_device(
     if let Some(cache) = archive_pruning {
         device.start_engine_archive_pruning(cache, std::time::Duration::from_secs(86_400))?;
     }
+    let ssh_hosts = tokio::task::spawn_blocking(|| {
+        ssh_config_home()
+            .as_deref()
+            .map_or_else(Vec::new, ssh_aliases)
+    });
     let result = drive_windows(
         shared,
         opened,
@@ -160,6 +166,7 @@ pub(super) async fn run_device(
         &data_root,
         ssh_releases,
         terminal_palette,
+        Some(ssh_hosts),
     )
     .await;
     let handoff = device.finish_exit().await;
@@ -171,6 +178,30 @@ pub(super) async fn run_device(
 
 type Driver<'a> = Pin<Box<dyn Future<Output = io::Result<()>> + 'a>>;
 
+fn ssh_config_home() -> Option<PathBuf> {
+    if settings::RELEASE_BUILD {
+        if std::env::var_os("CATE_DESKTOP_DATA_ROOT").is_some() {
+            return None;
+        }
+        std::env::var_os("HOME").map(PathBuf::from)
+    } else {
+        settings::optional_path("CATE_DESKTOP_SSH_CONFIG_HOME")
+            .ok()
+            .flatten()
+    }
+}
+
+fn ssh_aliases(home: &Path) -> Vec<SshTarget> {
+    list_ssh_hosts(home)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|host| match host.target() {
+            MachineTarget::Ssh(target) => Some(target),
+            MachineTarget::Wsl { .. } => None,
+        })
+        .collect()
+}
+
 async fn drive_windows(
     shared: &DriverShared,
     opened: &mut mpsc::UnboundedReceiver<DriverPorts>,
@@ -178,6 +209,7 @@ async fn drive_windows(
     data_root: &Path,
     ssh_releases: Option<Arc<DesktopSshReleaseConfig>>,
     terminal_palette: watch::Receiver<LaunchPalette>,
+    mut ssh_hosts_job: Option<tokio::task::JoinHandle<Vec<SshTarget>>>,
 ) -> io::Result<()> {
     let mut closing = shared.closing.clone();
     let mut closed = pin!(async move {
@@ -188,14 +220,32 @@ async fn drive_windows(
     let mut next_window = NonZeroU64::MIN;
     let mut drivers: Vec<Driver<'_>> = Vec::new();
     let mut first_error = None;
+    let mut ssh_hosts = Arc::<[SshTarget]>::default();
+    let mut waiting_for_ssh_hosts = Vec::<watch::Sender<Snapshot>>::new();
     std::future::poll_fn(|cx| {
         if !closing_seen && closed.as_mut().poll(cx).is_ready() {
             closing_seen = true;
+        }
+        if let Some(job) = ssh_hosts_job.as_mut()
+            && let Poll::Ready(hosts) = Pin::new(job).poll(cx)
+        {
+            ssh_hosts = hosts.unwrap_or_default().into();
+            ssh_hosts_job = None;
+            for updates in waiting_for_ssh_hosts.drain(..) {
+                updates.send_modify(|snapshot| snapshot.ssh_config_hosts = ssh_hosts.clone());
+            }
         }
         while opener_open && !closing_seen {
             match opened.poll_recv(cx) {
                 Poll::Ready(Some(ports)) => {
                     let (mut owner, frames) = shared.owner(ports);
+                    if ssh_hosts_job.is_some() {
+                        waiting_for_ssh_hosts.push(owner.updates.clone());
+                    } else if !ssh_hosts.is_empty() {
+                        owner.updates.send_modify(|snapshot| {
+                            snapshot.ssh_config_hosts = ssh_hosts.clone();
+                        });
+                    }
                     owner.ssh_releases = ssh_releases.clone();
                     owner.exports = Some(FileExports::for_window(data_root, next_window));
                     next_window = next_window.saturating_add(1);
@@ -272,6 +322,36 @@ mod tests {
     use cate_desktop::DesktopWorkspace;
     use cate_test_support::TestRun;
     use std::{fs, time::Duration};
+
+    #[test]
+    fn ssh_picker_discovers_concrete_included_aliases_from_the_injected_home() {
+        let run = TestRun::new().unwrap();
+        let home = run.root();
+        assert!(ssh_aliases(home).is_empty());
+        let config = home.join(".ssh");
+        fs::create_dir(&config).unwrap();
+        fs::write(
+            config.join("config"),
+            "Host studio *.example.test\n  HostName box.example.test\n  User user\n  Port 2222\nInclude extra.conf\n",
+        )
+        .unwrap();
+        fs::write(
+            config.join("extra.conf"),
+            "Host backup\n  HostName 127.0.0.1\n",
+        )
+        .unwrap();
+        let aliases = ssh_aliases(home);
+        assert_eq!(
+            aliases
+                .iter()
+                .map(|target| target.destination.as_str())
+                .collect::<Vec<_>>(),
+            ["studio", "backup"],
+        );
+        assert!(aliases.iter().all(|target| target.port.is_none()
+            && target.identity_file.is_none()
+            && target.jump.is_none()));
+    }
 
     async fn shows_workspace(window: &mut WindowPorts, folder: &DesktopWorkspace) {
         loop {
@@ -493,6 +573,7 @@ mod tests {
                 &data_root,
                 None,
                 palette,
+                None,
             ))
             .await
             .unwrap();
