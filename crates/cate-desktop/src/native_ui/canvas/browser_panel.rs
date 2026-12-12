@@ -5,6 +5,7 @@ use crate::native_ui::{
     design::{ActiveCateTheme, Glyph, button, icon, metrics},
     editor::MarkdownWebLink,
     shell::{OpenSettingsPage, SettingsPage},
+    shortcuts,
     worker::{
         BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserPageSource, Request,
     },
@@ -1991,6 +1992,23 @@ impl WorkspaceCanvas {
     }
 
     /// Zooms the page, not the canvas, while a Browser is focused.
+    /// The Browser keeps the Rename Panel key: as Command-R it reloads the
+    /// page, as it does with the page focused; another recorded key does
+    /// nothing.
+    pub(super) fn rename_key_in_browser(
+        &mut self,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if shortcuts::renames_with_reload_key(cx)
+            && let Some(demand) = self.browser_reload_demand(&panel, window)
+        {
+            let reload = browser_tabs::BrowserTabsAction::Reload(demand.generation);
+            self.browser_action(panel, reload, window, cx);
+        }
+    }
+
     pub(super) fn zoom_browser(
         &mut self,
         panel: PanelId,

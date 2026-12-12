@@ -80,6 +80,7 @@ pub use cate_foundation::WorkspaceOverlap;
 mod workspace;
 #[cfg(unix)]
 mod workspace_notifications;
+pub(crate) use workspace::TerminalWork;
 #[cfg(unix)]
 pub use workspace::{
     DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,

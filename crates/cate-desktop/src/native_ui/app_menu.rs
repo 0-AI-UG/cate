@@ -94,6 +94,16 @@ pub(super) fn install(cx: &mut App) {
     cx.set_menus(menus());
 }
 
+/// Shows `key` beside Rename Panel in the menu bar. The item is not what the
+/// key runs, because a Browser keeps the key but not the pick.
+pub(super) fn rename_menu_label(key: &'static str) -> KeyBinding {
+    KeyBinding::new(
+        key,
+        canvas(CanvasCommand::PickRename),
+        Some(MENU_LABEL_ONLY),
+    )
+}
+
 /// The app's own shortcuts (legacy `BUILTIN_ACTIONS` keys).
 pub(super) fn key_bindings() -> Vec<KeyBinding> {
     vec![
@@ -137,6 +147,7 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
             canvas(CanvasCommand::Panel(PanelAction::Rename)),
             None,
         ),
+        rename_menu_label("cmd-r"),
         KeyBinding::new("cmd-\\", panel(PanelAction::SplitRight), None),
         KeyBinding::new("alt-cmd-enter", panel(PanelAction::ToggleMaximized), None),
         KeyBinding::new("alt-cmd-t", panel(PanelAction::CloseOthers), None),
@@ -306,7 +317,7 @@ pub(super) fn menus() -> Vec<Menu> {
             claimed(PanelClaim::SaveFile),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
-            panel_item(PanelAction::Rename),
+            canvas_item(CanvasCommand::PickRename),
             panel_item(PanelAction::Close),
         ]),
         Menu::new("Edit").items([
@@ -405,8 +416,17 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
         .on_action(cx.listener(|view, _: &NextWorkspace, _, cx| view.cycle_workspace(1, cx)))
         .on_action(cx.listener(|view, _: &PreviousWorkspace, _, cx| view.cycle_workspace(-1, cx)))
         .on_action(cx.listener(|view, action: &RunCommand, window, cx| {
-            if view.can_run(action.0, window, cx) {
-                view.run_menu_command(action.0, window, cx)
+            // The palette dispatches a command's own action while it shows.
+            let command = match action.0 {
+                ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::Rename))
+                    if view.palette.is_some() =>
+                {
+                    ShellCommand::Canvas(CanvasCommand::PickRename)
+                }
+                command => command,
+            };
+            if view.can_run(command, window, cx) {
+                view.run_menu_command(command, window, cx)
             } else {
                 // Its key goes on to what has the keyboard.
                 cx.propagate();
@@ -429,9 +449,12 @@ impl WorkspacesView {
             (ShellCommand::Canvas(command), Some((_, canvas))) => {
                 canvas.read(cx).can_take(command, window, cx)
             }
-            (ShellCommand::Canvas(CanvasCommand::Panel(_) | CanvasCommand::Claimed(_)), None) => {
-                false
-            }
+            (
+                ShellCommand::Canvas(
+                    CanvasCommand::Panel(_) | CanvasCommand::PickRename | CanvasCommand::Claimed(_),
+                ),
+                None,
+            ) => false,
             _ => true,
         }
     }

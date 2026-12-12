@@ -445,10 +445,6 @@ impl EditorPane {
         self.unsaved()
     }
 
-    pub(super) fn close_file(&self) -> (&str, Option<&FilePath>) {
-        (&self.snapshot.title, self.snapshot.path.as_ref())
-    }
-
     pub(super) fn clipboard_root(&self) -> Option<&str> {
         self.snapshot.clipboard_root.as_deref()
     }

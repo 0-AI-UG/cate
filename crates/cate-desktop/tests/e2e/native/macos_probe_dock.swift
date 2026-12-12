@@ -898,7 +898,7 @@ extension MacOSProbeInput {
             }
             try press(close, until: deadline, name: "detached Close window button")
             let confirm = kind == "confirm-editor"
-            let button = confirm ? "Close" : "Cancel"
+            let button = confirm ? "OK" : "Cancel"
             let answer: AXUIElement = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(8))),
                                                       failure: "closing the populated detached window did not ask for confirmation") {
                 let candidates = [detached] + elements(detached, "AXSheets") + elements(app, kAXWindowsAttribute)

@@ -198,7 +198,8 @@ in Git history and the sibling checkout.
   and Merge Changes. Recovered drafts reopen after restart.
 - Non-UTF-8 files open read-only. Undo and Redo use shared history.
 - Find and Replace support Match Case, Whole Word and regex. Control-G goes
-  to a line. Closing an unsaved Editor asks Save, Don't Save or Cancel.
+  to a line. Every close asks about running programs and unsaved files
+  first, and nothing closes until the runtime accepted the answers.
 - Files lives only in canvas Files panels. The header's Files and Search
   toggles show the tree and search, as do Toggle File Explorer
   (Shift-Command-X) and Find in Files (Shift-Command-F) while it is focused. Repository's Open File and workspace handoffs

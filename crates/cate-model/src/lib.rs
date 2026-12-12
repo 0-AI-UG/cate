@@ -11,8 +11,8 @@ pub use agents::{
 
 mod document;
 pub use document::{
-    Axis, Batch, Canvas, CanvasId, CanvasNode, CanvasRectChange, Change, ClientId, Dock, DockId,
-    Document, DocumentError, EpochId, NodeId, Operation, PRIMARY_WORKTREE_COLOR, Panel,
+    Axis, Batch, Canvas, CanvasId, CanvasNode, CanvasRectChange, Change, ClientId, Discard, Dock,
+    DockId, Document, DocumentError, EpochId, NodeId, Operation, PRIMARY_WORKTREE_COLOR, Panel,
     PanelClosure, PanelId, PanelKind, Placement, PlacementRootChange, PlacementTarget, Point, Rect,
     Relation, RelationId, ResizeAnchors, Side, SplitLayout, TerminalCloseReceipt, WORKTREE_COLORS,
     Window, WindowId, Worktree, WorktreeId, WorktreeStatus,

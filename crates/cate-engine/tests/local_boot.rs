@@ -18,7 +18,7 @@ use cate_transport::{
     connect_local,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     future::Future,
     io::{BufRead, BufReader, Read},
@@ -137,7 +137,7 @@ fn create() -> Batch {
                 stack: DockId::new("main").unwrap(),
             },
         }],
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 type Reader = FrameReader<ReadHalf<UnixStream>>;
@@ -571,7 +571,7 @@ fn executable_restores_document_serves_admitted_bulk_reads_and_stops_on_both_sig
                         id: PanelId::new("saved").unwrap(),
                         title: "must reject".into(),
                     }],
-                    discard: BTreeSet::new(),
+                    discard: Default::default(),
                 },
             };
             let Reply::Ok(value) = call(
@@ -948,7 +948,7 @@ fn executable_commits_stateless_picker_canvas_edits_and_rejects_invalid_panel_fi
                 },
                 batch: Batch {
                     operations: vec![operation],
-                    discard: BTreeSet::new(),
+                    discard: Default::default(),
                 },
             };
             let Reply::Ok(value) = call(
@@ -1162,7 +1162,7 @@ fn executable_persists_resized_mini_docks_and_closes_a_detached_window_with_all_
                 },
                 batch: Batch {
                     operations: vec![operation],
-                    discard: BTreeSet::new(),
+                    discard: Default::default(),
                 },
             };
             let Reply::Ok(value) = call(
@@ -1238,7 +1238,7 @@ fn executable_persists_resized_mini_docks_and_closes_a_detached_window_with_all_
             },
             batch: Batch {
                 operations: vec![Operation::CloseWindow { window: detached }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             },
         };
         let Reply::Ok(value) = call(
@@ -1433,7 +1433,7 @@ fn executable_restores_browser_tabs_and_rejects_stale_navigation_intents() {
                 },
                 batch: Batch {
                     operations,
-                    discard: BTreeSet::new(),
+                    discard: Default::default(),
                 },
             };
             if !restart {
@@ -1483,7 +1483,7 @@ fn executable_restores_browser_tabs_and_rejects_stale_navigation_intents() {
                                 viewport: BrowserViewport::Mobile,
                             }),
                         ],
-                        discard: BTreeSet::new(),
+                        discard: Default::default(),
                     },
                 };
                 assert!(matches!(

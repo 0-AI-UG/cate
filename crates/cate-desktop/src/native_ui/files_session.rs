@@ -546,11 +546,16 @@ impl FilesSession {
         self.editor.is_some() || self.image.is_some() || self.pdf.is_some()
     }
 
-    /// Its editor still has an action in flight or to confirm.
-    pub fn editor_pending(&self) -> bool {
+    /// Text typed last is on its way to the runtime, which can take it.
+    pub fn editor_sending(&self) -> bool {
         self.editor
             .as_ref()
-            .is_some_and(|(_, editor)| editor.has_pending_work())
+            .is_some_and(|(_, editor)| editor.sending() && editor.undelivered().is_none())
+    }
+
+    /// The revision of text that only this Editor has.
+    pub fn editor_undelivered(&self) -> Option<u64> {
+        self.editor.as_ref()?.1.undelivered()
     }
 
     pub fn can_leave_editor(&mut self) -> bool {

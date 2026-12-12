@@ -40,9 +40,10 @@ pub mod trust_rpc;
 pub mod tunnel_rpc;
 pub mod workspace_rpc;
 pub use document_rpc::{
-    DocumentChanges, DocumentFeedFailure, DocumentFeedItem, DocumentPollReply, DocumentPollRequest,
-    DocumentResumeRequest, DocumentResumeState, DocumentResumed, DocumentRpcResult,
-    DocumentSubscribed, DocumentSubscriptionRequest, DocumentUploadRequest,
+    CloseBlocker, ClosePreparation, ClosingWork, DocumentChanges, DocumentFeedFailure,
+    DocumentFeedItem, DocumentPollReply, DocumentPollRequest, DocumentResumeRequest,
+    DocumentResumeState, DocumentResumed, DocumentRpcResult, DocumentSubscribed,
+    DocumentSubscriptionRequest, DocumentUploadRequest,
 };
 mod json;
 pub use json::decode_json;
@@ -55,7 +56,7 @@ pub use document::{
 pub use rpc::{Message, MethodScope, MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod};
 
 /// Compatibility for the native protocol. This is independent of product releases.
-pub const COMPATIBILITY_VERSION: u32 = 268;
+pub const COMPATIBILITY_VERSION: u32 = 269;
 /// The native protocol is separate from the TypeScript application's wire format.
 pub const PROTOCOL_NAME: &str = "cate-native";
 /// Identity marker in the engine executable's path-free metadata response.

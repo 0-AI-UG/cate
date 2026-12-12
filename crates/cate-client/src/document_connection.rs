@@ -194,6 +194,14 @@ impl DocumentConnection {
             .submit(batch)
             .map_err(DocumentConnectionIssue::Projection)
     }
+    /// See `DocumentProjection::submit_held`.
+    pub fn submit_held(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
+        self.projection
+            .as_mut()
+            .ok_or(DocumentConnectionIssue::NotReady)?
+            .submit_held(batch)
+            .map_err(DocumentConnectionIssue::Projection)
+    }
     pub fn submit_layout_history(
         &mut self,
         direction: LayoutHistoryDirection,
@@ -222,6 +230,9 @@ impl DocumentConnection {
             .generation
             .checked_add(1)
             .ok_or(DocumentConnectionIssue::IdExhausted)?;
+        if let Some(projection) = &mut self.projection {
+            projection.release_held();
+        }
         self.attached = true;
         self.try_resume = self.projection.is_some();
         self.next_rpc = 0;

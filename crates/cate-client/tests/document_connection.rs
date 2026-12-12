@@ -13,7 +13,7 @@ use cate_protocol::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 fn snapshot(epoch: &str) -> DocumentSnapshot {
     DocumentSnapshot {
@@ -50,7 +50,7 @@ fn create_panel(panel: &str, target: PlacementTarget) -> Batch {
             },
             target,
         }],
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 fn request(effects: &[DocumentOutbound], method: &str) -> (u64, Value) {
@@ -381,6 +381,67 @@ fn injected_deadlines_cancel_only_known_requests_and_keep_mutation_outcomes_unce
             .key,
         original.key
     );
+}
+
+/// A close waits for the runtime before it shows, and a lost connection
+/// leaves everything open: the answers behind it are not used again later.
+#[test]
+fn a_held_removal_shows_once_accepted_and_is_not_sent_again_after_a_lost_connection() {
+    let mut open = snapshot("first");
+    open.document.apply_batch(&create(), |_| Ok(())).unwrap();
+    let panel = PanelId::new("panel").unwrap();
+    let remove = || Batch {
+        operations: vec![Operation::RemovePanel { id: panel.clone() }],
+        discard: [(panel.clone(), cate_model::Discard::Work("text".into()))].into(),
+    };
+    let shown = |core: &DocumentConnection| {
+        let projection = core.projection().unwrap();
+        (
+            projection.visible().panels.contains_key(&panel),
+            projection.pending().count(),
+        )
+    };
+    for sent in [false, true] {
+        let mut core = DocumentConnection::new(ClientId::new("me").unwrap());
+        let connection = core.attach().unwrap();
+        synchronize(&mut core, connection, open.clone());
+        let edit = core.submit_held(remove()).unwrap();
+        assert_eq!(shown(&core), (true, 1));
+        if sent {
+            request(&core.take_requests().unwrap(), rpc::APPLY);
+            assert_eq!(shown(&core), (true, 1));
+        }
+        core.connection_lost(connection);
+        let connection = core.attach().unwrap();
+        synchronize(&mut core, connection, open.clone());
+        assert_eq!(shown(&core), (true, 0));
+        assert!(!core.projection().unwrap().exact_edit_accepted(edit));
+        assert!(core.take_requests().unwrap().iter().all(|effect| {
+            !matches!(&effect.message, Message::Request { method, .. } if method == rpc::APPLY)
+        }));
+    }
+
+    let mut core = DocumentConnection::new(ClientId::new("me").unwrap());
+    let connection = core.attach().unwrap();
+    synchronize(&mut core, connection, open);
+    let edit = core.submit_held(remove()).unwrap();
+    let effects = core.take_requests().unwrap();
+    let (poll, params) = request(&effects, rpc::POLL);
+    let (_, apply) = request(&effects, rpc::APPLY);
+    let mutation: DocumentMutation = serde_json::from_value(apply).unwrap();
+    assert_eq!(mutation.batch, remove());
+    deliver(
+        &mut core,
+        connection,
+        poll,
+        DocumentPollReply {
+            subscription: params["subscription"].as_u64().unwrap(),
+            cursor: 1,
+            item: DocumentFeedItem::Event(applied(&mutation)),
+        },
+    );
+    assert!(!shown(&core).0);
+    assert!(core.projection().unwrap().exact_edit_accepted(edit));
 }
 
 #[test]

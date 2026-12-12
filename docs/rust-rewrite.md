@@ -851,7 +851,9 @@ runtime panel sessions and at most eight managed PTYs.
   the native worker, so canceled observers do not dispose an accepted resource.
   Preparation fences new starts across the accepted transaction.
 - A live process running a program (or not a shell) needs explicit discard for
-  removal or replacement. A shell at its prompt, an idle session and one still
+  removal or replacement. An answered close discards the session generation and
+  program name `document.prepareClose` reported, not its process group: a shell
+  loop starts a new group every moment and could otherwise never be closed. A shell at its prompt, an idle session and one still
   starting close without it, as in legacy. Finished sessions close after reaping
   and output completion.
 - Move, hide and rename keep the session. Removal and replacement fence late

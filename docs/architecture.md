@@ -508,7 +508,8 @@ containers. Clients allocate new IDs. The runtime validates every operation,
 including those issued internally, and orders accepted changes. Module guards
 supply higher-layer constraints without document code naming those modules.
 Removing or replacing dirty sessions requires explicit discard for the complete
-removal set. A record edit never restarts a resource or switches an open file.
+removal set, naming each panel and the reported work it may lose (section
+11.2). A record edit never restarts a resource or switches an open file.
 When moving a panel causes its chosen split target to collapse, placement
 follows the surviving dock node in that same operation. If that dock merges
 into a same-axis parent, placement follows the parent.
@@ -1594,6 +1595,21 @@ replacement or runtime shutdown. Restore an undone removal from retained session
 state. Close guards inspect the whole removal set so closing two views of one
 dirty buffer cannot silently lose it. Both the UI and runtime enforce discard
 requirements, and operations on removed sessions fail as gone.
+
+A client asks before it closes, with the same questions on every path: tab,
+node, selection, Canvas, detached window, sidebar and worktree.
+`document.prepareClose` takes the complete removal set and reports the running
+programs and the unsaved files no Editor outside the set shows. Each carries an
+opaque stamp of that program or text. The person's answers travel with the one
+removal as those stamps, and the runtime checks them again when it removes: new
+work, another program or newer text refuses the whole removal, and the client
+asks again about that work only. Text typed just before the close is delivered
+first. Text the runtime cannot take, such as an offline draft of a file that
+changed meanwhile, exists only in that client's Editor: the client asks about it
+too and checks itself that the answer covers the last typed revision. Cancel, a failed save, a refusal or a lost connection leaves every panel
+open, so the client shows the removal only once the runtime accepted it and
+never sends it again on a later connection. A save that succeeded before a
+later Cancel stays saved.
 Terminal screen feeds observe the owning session's retirement. A retired
 session cannot publish or replay screen frames through an existing view.
 An explicit recoverable close for a finished terminal can retain its output
@@ -1631,8 +1647,8 @@ Opening the referenced file is an explicit, confined file-service operation
 on the workspace connection. The file owner retains the buffer and its
 recoverable draft across view retirement and while another Editor shows the
 file. Removing or retargeting the last Editor of a file with unsaved edits
-requires explicit discard, which retires that draft; without it the runtime
-refuses the change.
+requires explicit discard of exactly the text the person was asked about, which
+retires that draft; otherwise the runtime refuses the change.
 
 Moving an Editor to another checkout keeps its relative path when that
 checkout holds the file. Otherwise the runtime writes the text to a new draft

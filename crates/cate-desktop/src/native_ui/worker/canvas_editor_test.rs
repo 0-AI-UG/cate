@@ -22,6 +22,8 @@ mod phase2_save_path_dialog;
 #[path = "phase4_connected_editors.rs"]
 mod phase4_connected_editors;
 
+#[path = "closing_test.rs"]
+mod closing_test;
 #[path = "unsaved_text_switch.rs"]
 mod unsaved_text_switch;
 

@@ -13,7 +13,7 @@ use cate_protocol::{DocumentMutation, OperationKey};
 use cate_test_support::TestRun;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     future::Future,
     path::{Path, PathBuf},
@@ -61,7 +61,7 @@ fn mutation(epoch: &cate_model::EpochId, counter: u64, operation: Operation) -> 
         },
         batch: Batch {
             operations: vec![operation],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         },
     }
 }

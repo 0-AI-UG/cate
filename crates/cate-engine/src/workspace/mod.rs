@@ -1,5 +1,5 @@
 mod document;
-pub(crate) use document::{AGENT_START_CLIENT, RelationContextRequest};
+pub(crate) use document::{AGENT_START_CLIENT, GUARD_BUSY, RelationContextRequest};
 pub use document::{
     DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,
     DocumentSubscription, DocumentTask, WorktreeBindingReservation,
@@ -33,4 +33,4 @@ pub use trust::{
     TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,
 };
-pub(crate) use trust::{ProcessLifetime, TerminalProcessLaunch};
+pub(crate) use trust::{ProcessLifetime, TerminalProcessLaunch, TerminalWork};

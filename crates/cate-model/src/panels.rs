@@ -68,6 +68,8 @@ pub enum PanelClaim {
     SaveFile,
     ToggleFileExplorer,
     ToggleSearch,
+    /// Only its key: Rename Panel still runs from a menu or the palette.
+    RenamePanel,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -390,6 +392,7 @@ pub static BROWSER_DEFINITION: PanelDefinition = PanelDefinition {
     in_worktree: false,
     on_pull_request: false,
     claims: &[
+        PanelClaim::RenamePanel,
         PanelClaim::ZoomIn,
         PanelClaim::ZoomOut,
         PanelClaim::ZoomReset,
@@ -549,13 +552,16 @@ mod definition_metadata_tests {
     }
 
     #[test]
-    fn files_claims_save_and_its_sidebars_and_browser_claims_zoom() {
+    fn files_claims_save_and_its_sidebars_and_browser_claims_zoom_and_the_rename_key() {
         use PanelClaim::*;
         assert_eq!(
             EDITOR_DEFINITION.claims,
             [SaveFile, ToggleFileExplorer, ToggleSearch]
         );
-        assert_eq!(BROWSER_DEFINITION.claims, [ZoomIn, ZoomOut, ZoomReset]);
+        assert_eq!(
+            BROWSER_DEFINITION.claims,
+            [RenamePanel, ZoomIn, ZoomOut, ZoomReset]
+        );
         for definition in [
             &SURFACE_DEFINITION,
             &CANVAS_DEFINITION,

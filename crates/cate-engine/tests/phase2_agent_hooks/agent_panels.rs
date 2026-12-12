@@ -176,7 +176,7 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
             2,
             Batch {
                 operations: vec![Operation::RemovePanel { id: claude_panel.clone() }],
-                discard: [claude_panel.clone()].into_iter().collect(),
+                discard: [(claude_panel.clone(), cate_model::Discard::Anything)].into_iter().collect(),
             },
         )
         .await;
@@ -646,7 +646,7 @@ async fn repeated_native_hooks_stay_idempotent_when_the_same_provider_is_relaunc
                 1,
                 Batch {
                     operations: vec![Operation::RemovePanel { id: panel.clone() }],
-                    discard: [panel.clone()].into_iter().collect(),
+                    discard: [(panel.clone(), cate_model::Discard::Anything)].into_iter().collect(),
                 },
             )
             .await;

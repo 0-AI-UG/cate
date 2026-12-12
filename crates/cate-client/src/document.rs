@@ -97,6 +97,12 @@ struct Entry {
     definitively_rejected: bool,
     #[serde(skip)]
     layout_direction: Option<LayoutHistoryDirection>,
+    /// Leaves the visible document alone until the runtime accepts it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
+    /// A held edit whose connection ended before its answer.
+    #[serde(skip)]
+    released: bool,
 }
 
 /// One projection per stable client identity. Pure state: no UI, native I/O,
@@ -185,6 +191,42 @@ impl DocumentProjection {
         }
     }
 
+    /// Submits an edit that shows only once the runtime accepted it, and that
+    /// is not sent again after its connection ended: a close whose answers
+    /// hold for the work the runtime reported, not for a later state.
+    pub fn submit_held(&mut self, batch: Batch) -> Result<LocalEditId, ProjectionError> {
+        let id = self.submit(batch)?;
+        self.journal.back_mut().expect("submitted edit").held = true;
+        self.rebuild();
+        Ok(id)
+    }
+
+    /// The connection ended: a held edit without an answer is dropped, unless
+    /// the next snapshot shows that the runtime did accept it.
+    pub(crate) fn release_held(&mut self) {
+        for entry in &mut self.journal {
+            entry.released = entry.held && !entry.accepted_once;
+        }
+        self.drop_released(None);
+        self.rebuild();
+    }
+
+    /// Drops released edits never sent, and the sent ones beyond `counter`.
+    fn drop_released(&mut self, counter: Option<u64>) {
+        let bytes = &mut self.bytes;
+        self.journal.retain(|entry| {
+            let dropped = entry.released
+                && match &entry.status.key {
+                    None => true,
+                    Some(key) => counter.is_some_and(|counter| key.counter > counter),
+                };
+            if dropped {
+                *bytes -= entry.bytes;
+            }
+            !dropped
+        });
+    }
+
     pub fn submit(&mut self, batch: Batch) -> Result<LocalEditId, ProjectionError> {
         if self.needs_snapshot {
             return Err(ProjectionError::ResyncRequired);
@@ -219,6 +261,8 @@ impl DocumentProjection {
             accepted_once: false,
             definitively_rejected: false,
             layout_direction: None,
+            held: false,
+            released: false,
         });
         self.bytes += bytes;
         self.visible = visible;
@@ -601,6 +645,7 @@ impl DocumentProjection {
             && matches!(&entry.status.state, EditState::Accepted { epoch, sequence, exact: true } if epoch == &snapshot.epoch && *sequence > snapshot.sequence)) {
             return Err(ProjectionError::InvalidSnapshot);
         }
+        self.drop_released(Some(counter));
         for entry in &mut self.journal {
             // A counter alone cannot prove that a definitively rejected batch
             // was included: DuplicateConflict can refer to different content.
@@ -869,8 +914,12 @@ impl DocumentProjection {
                 ));
                 continue;
             }
+            let shown = entry.held.then(|| visible.clone());
             if let Err(error) = visible.apply_batch(&entry.batch, |_| Ok(())) {
                 entry.status.issue = Some(EditIssue::RebaseConflict(error.to_string()));
+            }
+            if let Some(shown) = shown {
+                visible = shown;
             }
             expected = expected.and_then(|counter| counter.checked_add(1));
         }

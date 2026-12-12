@@ -191,12 +191,12 @@ async fn codex_relation_replies(
             target: PlacementTarget::Tab { stack: DockId::new("main").unwrap(), index },
         };
         let mut operations = vec![place(&browser_id, title, PanelKind::Browser, 1, BTreeMap::new())];
-        let mut discard = std::collections::BTreeSet::new();
+        let mut discard = std::collections::BTreeMap::new();
         if let CodexRoute::ContextMode(mode) = route {
             let mut receiver = current.document.panels[&terminal_id].clone();
             receiver.fields.insert("relationContextMode".into(), json!(mode));
             operations.push(Operation::ReplacePanel { id: terminal_id.clone(), panel: receiver });
-            discard.insert(terminal_id.clone());
+            discard.insert(terminal_id.clone(), cate_model::Discard::Anything);
         }
         let mut edges = if matches!(route, CodexRoute::Incoming) {
             vec![(RelationId::new("browser-agent").unwrap(), relation(&browser_id, &terminal_id))]

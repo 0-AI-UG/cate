@@ -1706,7 +1706,7 @@ async fn five_filled_pty_screen_feeds_release_offscreen_and_keep_history_until_c
                 .collect(),
             discard: terminals
                 .iter()
-                .map(|(session, _, _)| session.panel.clone())
+                .map(|(session, _, _)| (session.panel.clone(), cate_model::Discard::Anything))
                 .collect(),
         })
         .unwrap();

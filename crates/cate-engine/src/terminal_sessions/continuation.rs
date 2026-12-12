@@ -505,7 +505,7 @@ mod tests {
                     after: &after,
                     removed: &removed,
                     replaced: &empty,
-                    discard: &empty,
+                    discard: &Default::default(),
                 };
                 assert!(matches!(
                     sessions.prepare(change),
@@ -519,7 +519,10 @@ mod tests {
                 if retire {
                     sessions
                         .prepare(Change {
-                            discard: &removed,
+                            discard: &removed
+                                .iter()
+                                .map(|id| (id.clone(), cate_model::Discard::Anything))
+                                .collect(),
                             ..change
                         })
                         .unwrap()

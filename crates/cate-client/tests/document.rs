@@ -7,7 +7,7 @@ use cate_protocol::{
     DocumentAck, DocumentCommandError, DocumentEvent, DocumentMutation, DocumentSnapshot,
     OperationKey, PersistenceProblem,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 fn snapshot(epoch: &str) -> DocumentSnapshot {
     DocumentSnapshot {
@@ -104,7 +104,7 @@ fn editor_reveals_follow_transient_snapshots_and_ignore_stale_file_targets() {
 fn batch(operation: Operation) -> Batch {
     Batch {
         operations: vec![operation],
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 fn create(id: &str) -> Batch {
@@ -1536,7 +1536,7 @@ fn closing_a_canvas_after_moving_its_panels_undoes_and_redoes_as_one_step() {
         .apply_batch(
             &Batch {
                 operations,
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             },
             |_| Ok(()),
         )
@@ -1559,7 +1559,7 @@ fn closing_a_canvas_after_moving_its_panels_undoes_and_redoes_as_one_step() {
                     id: PanelId::new("first").unwrap(),
                 },
             ],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         })
         .unwrap();
     let edit = client.next_request().unwrap().unwrap();

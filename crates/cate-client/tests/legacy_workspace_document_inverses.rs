@@ -234,7 +234,8 @@ fn split_and_detached_fixture(split_kind: PanelKind) -> DocumentProjection {
 
 fn assert_undo_round_trip(client: &mut DocumentProjection, operations: Vec<Operation>) -> Document {
     let before = client.confirmed().document.clone();
-    client.submit(batch(operations)).unwrap();
+    // As a close leaves the view: only once accepted, and still undoable.
+    client.submit_held(batch(operations)).unwrap();
     accept_local(client);
     let after = client.confirmed().document.clone();
     assert_ne!(after, before);

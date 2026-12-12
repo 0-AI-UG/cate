@@ -3529,7 +3529,9 @@ fn terminal_panel_owner_preserves_sessions_guards_replacement_and_restores_witho
             id: panel.clone(),
             panel: record,
         });
-        replacement.discard.insert(panel.clone());
+        replacement
+            .discard
+            .insert(panel.clone(), cate_model::Discard::Anything);
         assert!(matches!(
             panel_change(&mut peer, &epoch, 3, 2, replacement).await,
             Result::Value(_)
@@ -9165,13 +9167,16 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
         assert_eq!(resolve("../../outside.txt").await, None);
 
         // A running program needs an explicit discard to close.
-        let close = |name: &str, discard: Option<&str>| {
+        let close = |name: &str, discard: Option<(&str, &str)>| {
             let id = PanelId::new(name).unwrap();
             Batch {
                 operations: vec![Operation::RemovePanel { id }],
                 discard: discard
                     .into_iter()
-                    .map(|name| PanelId::new(name).unwrap())
+                    .map(|(name, work)| {
+                        let work = cate_model::Discard::Work(work.into());
+                        (PanelId::new(name).unwrap(), work)
+                    })
                     .collect(),
             }
         };
@@ -9209,12 +9214,57 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
             );
             assert_eq!(caption_snapshot(&mut peer).await.document, before.document);
 
+            // The runtime names the program the close would end; only that
+            // answer removes the panel, not one given for another program.
+            let panels = [target, discard].map(|name| PanelId::new(name).unwrap());
+            let Reply::Ok(value) = peer
+                .call::<cate_protocol::document_rpc::PrepareClose>(
+                    &cate_protocol::ClosePreparation {
+                        panels: panels.to_vec(),
+                    },
+                )
+                .await
+            else {
+                panic!("the close could not be prepared");
+            };
+            let DocumentRpcResult::Value(blockers) =
+                cate_protocol::document_rpc::PrepareClose::decode_output(value).unwrap()
+            else {
+                panic!("the close preparation was rejected");
+            };
+            let [blocker] = blockers.as_slice() else {
+                panic!("one program blocks the close: {blockers:?}");
+            };
+            assert_eq!(blocker.panel, panels[1]);
+            assert_eq!(
+                blocker.work,
+                cate_protocol::ClosingWork::Program {
+                    name: Some("sleep".into())
+                }
+            );
+            let stale = panel_change(
+                &mut peer,
+                &epoch,
+                counter,
+                counter - 1,
+                close(target, Some((discard, "program 1 vim"))),
+            )
+            .await;
+            assert!(
+                matches!(
+                    stale,
+                    DocumentRpcResult::Rejected(DocumentCommandError::InvalidBatch(_))
+                ),
+                "{stale:?}"
+            );
+            assert_eq!(caption_snapshot(&mut peer).await.document, before.document);
+
             let discarded = panel_change(
                 &mut peer,
                 &epoch,
                 counter,
                 counter - 1,
-                close(target, Some(discard)),
+                close(target, Some((discard, &blocker.stamp))),
             )
             .await;
             assert!(
@@ -10116,7 +10166,11 @@ fn caller_terminal_receipts_survive_disconnect_and_fence_replacement_generations
                         id: PanelId::new("terminal").unwrap(),
                         panel
                     }],
-                    discard: [PanelId::new("terminal").unwrap()].into(),
+                    discard: [(
+                        PanelId::new("terminal").unwrap(),
+                        cate_model::Discard::Anything
+                    )]
+                    .into(),
                 }
             )
             .await,
@@ -10999,7 +11053,7 @@ fn caller_tokens_do_not_survive_panel_recreation_or_runtime_restart() {
                     operations: vec![Operation::RemovePanel {
                         id: old_id.panel.clone(),
                     }],
-                    discard: std::collections::BTreeSet::from([old_id.panel.clone()]),
+                    discard: [(old_id.panel.clone(), cate_model::Discard::Anything)].into(),
                 }
             )
             .await,

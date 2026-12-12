@@ -1133,7 +1133,9 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
                             fields: BTreeMap::new(),
                         },
                     }],
-                    discard: [session.panel.clone()].into_iter().collect(),
+                    discard: [(session.panel.clone(), cate_model::Discard::Anything)]
+                        .into_iter()
+                        .collect(),
                 },
             })
             .await;

@@ -49,7 +49,7 @@ fn create(id: &str, target: PlacementTarget) -> Operation {
 fn batch(operations: Vec<Operation>) -> Batch {
     Batch {
         operations,
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 fn apply(document: &mut Document, operations: Vec<Operation>) {
@@ -1176,13 +1176,16 @@ fn canvas_removal_guards_the_complete_removal_set_and_prunes_relations() {
     let original = document.clone();
     let removed = BTreeSet::from([p("owner"), p("a"), p("b")]);
     let mut change = batch(vec![Operation::RemovePanel { id: p("owner") }]);
-    change.discard.insert(p("a"));
+    change.discard.insert(p("a"), cate_model::Discard::Anything);
     assert_eq!(
         document.apply_batch(&change, |change| {
             assert_eq!(change.removed, &removed);
             assert_eq!(change.before, &original);
             assert!(!change.after.panels.contains_key(&p("owner")));
-            if !BTreeSet::from([p("a"), p("b")]).is_subset(change.discard) {
+            if ![p("a"), p("b")]
+                .iter()
+                .all(|id| change.discard.contains_key(id))
+            {
                 return Err(DocumentError::GuardRejected);
             }
             Ok(())
@@ -1190,7 +1193,7 @@ fn canvas_removal_guards_the_complete_removal_set_and_prunes_relations() {
         Err(DocumentError::GuardRejected)
     );
     assert_eq!(document, original);
-    change.discard.insert(p("b"));
+    change.discard.insert(p("b"), cate_model::Discard::Anything);
     assert_eq!(document.apply_batch(&change, |_| Ok(())).unwrap(), removed);
     assert_eq!(document.panels.len(), 1);
     assert!(document.panels.contains_key(&p("external")));
@@ -1534,7 +1537,10 @@ fn replacement_keeps_identity_placement_and_edges_and_exposes_whole_resource_ret
     let inspect = |change: Change<'_>| {
         assert_eq!(change.removed, &BTreeSet::from([p("b")]));
         assert_eq!(change.replaced, &BTreeSet::from([p("a")]));
-        if BTreeSet::from([p("a"), p("b")]).is_subset(change.discard) {
+        if [p("a"), p("b")]
+            .iter()
+            .all(|id| change.discard.contains_key(id))
+        {
             Ok(())
         } else {
             Err(DocumentError::GuardRejected)
@@ -1545,7 +1551,9 @@ fn replacement_keeps_identity_placement_and_edges_and_exposes_whole_resource_ret
         Err(DocumentError::GuardRejected)
     );
     assert_eq!(document, before);
-    changes.discard = BTreeSet::from([p("a"), p("b")]);
+    changes.discard = [p("a"), p("b")]
+        .map(|id| (id, cate_model::Discard::Anything))
+        .into();
     document.apply_batch(&changes, inspect).unwrap();
     assert_eq!(document.panels[&p("a")], replacement);
     assert_eq!(document.placements().unwrap()[&p("a")], placements[&p("a")]);
@@ -1615,7 +1623,9 @@ fn replacement_intent_cannot_be_faked_with_discard_or_creation_in_the_same_batch
         id: p("a"),
         title: "different".into(),
     }]);
-    changes.discard.insert(p("a"));
+    changes
+        .discard
+        .insert(p("a"), cate_model::Discard::Anything);
     assert!(document.apply_batch(&changes, |_| Ok(())).is_err());
     assert_eq!(document, before);
     assert!(
@@ -1875,7 +1885,10 @@ fn close_window_guards_all_contents_including_canvas_children_and_prunes_edges()
             &BTreeSet::from([p("owner"), p("a"), p("b")])
         );
         assert!(change.replaced.is_empty());
-        if BTreeSet::from([p("a"), p("b")]).is_subset(change.discard) {
+        if [p("a"), p("b")]
+            .iter()
+            .all(|id| change.discard.contains_key(id))
+        {
             Ok(())
         } else {
             Err(DocumentError::GuardRejected)
@@ -1886,7 +1899,9 @@ fn close_window_guards_all_contents_including_canvas_children_and_prunes_edges()
         Err(DocumentError::GuardRejected)
     );
     assert_eq!(document, original);
-    close.discard = BTreeSet::from([p("a"), p("b")]);
+    close.discard = [p("a"), p("b")]
+        .map(|id| (id, cate_model::Discard::Anything))
+        .into();
     document.apply_batch(&close, check).unwrap();
     assert!(
         !document
@@ -1991,4 +2006,22 @@ fn explicit_inner_group_keeps_its_identity_inside_a_same_axis_ancestor() {
     );
     assert_weights(&weights(&document, "outer"), &[0.3, 0.7]);
     assert_weights(&weights(&document, "root"), &[1.0 / 3.0; 3]);
+}
+
+#[test]
+fn a_batch_that_discards_nothing_keeps_its_wire_form() {
+    let saved = r#"{"operations":[],"discard":[]}"#;
+    let mut batch: Batch = serde_json::from_str(saved).unwrap();
+    assert!(batch.discard.is_empty());
+    assert_eq!(serde_json::to_string(&batch).unwrap(), saved);
+    let panel = PanelId::new("editor").unwrap();
+    batch.discard.insert(panel, Discard::Work("stamp".into()));
+    let wire = serde_json::to_value(&batch).unwrap();
+    assert_eq!(
+        wire["discard"],
+        serde_json::json!([["editor", {"work": "stamp"}]])
+    );
+    assert_eq!(serde_json::from_value::<Batch>(wire).unwrap(), batch);
+    let twice = r#"{"operations":[],"discard":[["editor","anything"],["editor","anything"]]}"#;
+    assert!(serde_json::from_str::<Batch>(twice).is_err());
 }

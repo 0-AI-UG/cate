@@ -151,7 +151,7 @@ impl WorkspaceCanvas {
             }
             Some(PlainKey::CloseSelection) if !self.selection.is_empty() => {
                 let panels = panels_in_selection(self.canvas(), &self.selection);
-                self.close_tabs(&panels, window, cx);
+                self.close(&panels, window, cx);
             }
             Some(PlainKey::Activate) if self.selection.len() == 1 => {
                 let node = self.selection.first().cloned();
@@ -289,7 +289,7 @@ impl WorkspaceCanvas {
         else {
             return;
         };
-        self.close_tab(&panel, window, cx);
+        self.close(&[panel], window, cx);
     }
 
     /// The shown tab of `node`'s first stack.

@@ -97,7 +97,10 @@ async fn mutate_swift_fixture_document(
         },
         batch: Batch {
             operations,
-            discard: discard.into_iter().collect(),
+            discard: discard
+                .into_iter()
+                .map(|id| (id, cate_model::Discard::Anything))
+                .collect(),
         },
     };
     let result = writer.call::<document::Apply>(&change).await;

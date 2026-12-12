@@ -225,7 +225,7 @@ fn shell_background_job_is_joined(remove_panel: bool) {
                     operations: vec![Operation::RemovePanel {
                         id: owner.panel.clone(),
                     }],
-                    discard: [owner.panel].into(),
+                    discard: [(owner.panel, cate_model::Discard::Anything)].into(),
                 },
             )
             .await;

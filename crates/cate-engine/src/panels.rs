@@ -1,8 +1,9 @@
 use crate::{DocumentCommit, DocumentGuard};
 use cate_model::{
-    BROWSER_DEFINITION, CANVAS_DEFINITION, Change, DocumentError, EDITOR_DEFINITION,
-    PanelDefinition, PanelKind, PanelRegistry, REVIEW_DEFINITION, SURFACE_DEFINITION,
+    BROWSER_DEFINITION, CANVAS_DEFINITION, Change, Document, DocumentError, EDITOR_DEFINITION,
+    PanelDefinition, PanelId, PanelKind, PanelRegistry, REVIEW_DEFINITION, SURFACE_DEFINITION,
 };
+use cate_protocol::{CloseBlocker, ClosingWork};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -107,10 +108,11 @@ impl EditorFile {
         let _ = self.0.set((buffers, workspace));
     }
 
-    /// The unsaved files this change closes, all named by its discard.
-    fn discarded(&self, change: Change<'_>) -> Result<BTreeSet<PathBuf>, DocumentError> {
+    /// The unsaved files this change closes with the text it discards. Every
+    /// closing Editor of a file must discard exactly that text.
+    fn discarded(&self, change: Change<'_>) -> Result<BTreeMap<PathBuf, String>, DocumentError> {
         let Some((buffers, workspace)) = self.0.get() else {
-            return Ok(BTreeSet::new());
+            return Ok(BTreeMap::new());
         };
         let path = |document: &cate_model::Document, panel: &cate_model::Panel| {
             buffer_path(workspace, document, panel)
@@ -121,7 +123,7 @@ impl EditorFile {
             .values()
             .filter_map(|panel| path(change.after, panel))
             .collect();
-        let mut closing = BTreeMap::<PathBuf, bool>::new();
+        let mut closing = BTreeMap::<PathBuf, Vec<&PanelId>>::new();
         for id in change.removed.iter().chain(change.replaced) {
             if let Some(path) = change
                 .before
@@ -130,24 +132,29 @@ impl EditorFile {
                 .and_then(|panel| path(change.before, panel))
                 && !kept.contains(&path)
             {
-                *closing.entry(path).or_insert(true) &= change.discard.contains(id);
+                closing.entry(path).or_default().push(id);
             }
         }
         if closing.is_empty() {
-            return Ok(BTreeSet::new());
+            return Ok(BTreeMap::new());
         }
-        let unsaved = buffers.unsaved_paths();
-        let mut discarded = BTreeSet::new();
-        for (path, discard) in closing {
-            if !unsaved.contains(&path) {
+        let mut unsaved = buffers.unsaved();
+        let mut discarded = BTreeMap::new();
+        for (path, panels) in closing {
+            let Some(text) = unsaved.remove(&path) else {
                 continue;
-            }
-            if !discard {
+            };
+            if !panels.iter().all(|id| {
+                change
+                    .discard
+                    .get(*id)
+                    .is_some_and(|discard| discard.covers(&text))
+            }) {
                 return Err(DocumentError::InvalidOperation(
                     "closing an editor with unsaved changes requires explicit discard",
                 ));
             }
-            discarded.insert(path);
+            discarded.insert(path, text);
         }
         Ok(discarded)
     }
@@ -168,10 +175,10 @@ pub(crate) fn buffer_path(
     Some(checkout.strip_prefix(workspace).ok()?.join(file))
 }
 
-struct DiscardDrafts(crate::TextBuffers, BTreeSet<PathBuf>);
+struct DiscardDrafts(crate::TextBuffers, BTreeMap<PathBuf, String>);
 impl DocumentCommit for DiscardDrafts {
     fn commit(self: Box<Self>) {
-        self.0.discard_paths(&self.1);
+        self.0.discard(&self.1);
     }
 }
 
@@ -204,6 +211,38 @@ impl DocumentGuard for EditorFile {
             }
             _ => Box::new(()),
         })
+    }
+
+    fn close_blockers(
+        &self,
+        document: &Document,
+        closing: &BTreeSet<PanelId>,
+    ) -> Option<Vec<CloseBlocker>> {
+        let Some((buffers, workspace)) = self.0.get() else {
+            return Some(Vec::new());
+        };
+        let mut unsaved = buffers.unsaved();
+        let shown = |closes: bool| {
+            document
+                .panels
+                .iter()
+                .filter(move |(id, _)| closing.contains(*id) == closes)
+                .filter_map(|(id, panel)| Some((id, buffer_path(workspace, document, panel)?)))
+        };
+        for (_, path) in shown(false) {
+            unsaved.remove(&path);
+        }
+        Some(
+            shown(true)
+                .filter_map(|(id, path)| {
+                    Some(CloseBlocker {
+                        panel: id.clone(),
+                        work: ClosingWork::UnsavedFile,
+                        stamp: unsaved.get(&path)?.clone(),
+                    })
+                })
+                .collect(),
+        )
     }
 }
 
@@ -251,6 +290,22 @@ impl DocumentGuard for PanelDocumentGuard {
         mutation: &cate_protocol::DocumentMutation,
     ) -> Result<Box<dyn DocumentCommit>, DocumentError> {
         self.prepare_owners(change, |owner| owner.prepare_mutation(change, mutation))
+    }
+
+    fn close_blockers(
+        &self,
+        document: &Document,
+        closing: &BTreeSet<PanelId>,
+    ) -> Option<Vec<CloseBlocker>> {
+        let mut asked: Vec<&Arc<dyn DocumentGuard>> = Vec::new();
+        let mut blockers = Vec::new();
+        for owner in self.owners.values() {
+            if !asked.iter().any(|seen| Arc::ptr_eq(seen, owner)) {
+                blockers.extend(owner.close_blockers(document, closing)?);
+                asked.push(owner);
+            }
+        }
+        Some(blockers)
     }
 
     fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {

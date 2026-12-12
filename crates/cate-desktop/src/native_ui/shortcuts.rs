@@ -6,7 +6,9 @@
 //! itself and stay fixed.
 
 use super::{
-    app_menu::{CloseWindow, NewWindow, NextWorkspace, PreviousWorkspace, RunCommand},
+    app_menu::{
+        CloseWindow, NewWindow, NextWorkspace, PreviousWorkspace, RunCommand, rename_menu_label,
+    },
     canvas::{CanvasCommand, PanelAction},
     palette::{OpenSettings, ShellCommand, ToggleCommandPalette, ToggleSidebar},
 };
@@ -320,6 +322,13 @@ struct Applied(BTreeMap<&'static str, Option<String>>);
 
 impl Global for Applied {}
 
+/// Whether Rename Panel still has the Browser's reload key, Command-R.
+pub(super) fn renames_with_reload_key(cx: &App) -> bool {
+    cx.try_global::<Applied>()
+        .and_then(|applied| applied.0.get("renamePanel"))
+        .is_none_or(|chord| chord.as_deref() == Some("cmd-r"))
+}
+
 /// The keymap changes that move each action from `applied` to what
 /// `preferences` asks: the old chord is unbound for that action, the new
 /// one bound after it, so it takes precedence.
@@ -346,6 +355,9 @@ fn changes(
         }
         if let Some(wanted) = &wanted {
             bindings.push((entry.bind)(interned(wanted)));
+            if entry.id == "renamePanel" {
+                bindings.push(rename_menu_label(interned(wanted)));
+            }
         }
         applied.insert(entry.id, wanted);
     }
@@ -424,6 +436,32 @@ mod tests {
         };
         assert!(finds("cmd-j"));
         assert!(!finds("shift-cmd-f"));
+    }
+
+    /// The menu bar shows the key though the item is another action, and the
+    /// key itself never runs the item.
+    #[test]
+    fn a_recorded_rename_key_moves_the_menu_bar_label_with_it() {
+        let item = canvas(CanvasCommand::PickRename);
+        let label = |keymap: &Keymap| {
+            keymap
+                .bindings_for_action(&item)
+                .next_back()
+                .map(|binding| binding.keystrokes()[0].as_keystroke().key.clone())
+        };
+        let key = canvas(CanvasCommand::Panel(PanelAction::Rename));
+        let mut keymap = defaults();
+        assert_eq!(label(&keymap).as_deref(), Some("r"));
+        assert!(runs(&keymap, "cmd-r", &key) && !runs(&keymap, "cmd-r", &item));
+        let mut preferences = ShortcutPreferences::default();
+        set(&mut preferences, "renamePanel", stored(&keystroke("cmd-e")));
+        let mut applied = BTreeMap::new();
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        assert_eq!(label(&keymap).as_deref(), Some("e"));
+        assert!(runs(&keymap, "cmd-e", &key) && !runs(&keymap, "cmd-e", &item));
+        clear(&mut preferences, "renamePanel");
+        keymap.add_bindings(changes(&mut applied, &preferences));
+        assert_eq!(label(&keymap), None);
     }
 
     #[test]

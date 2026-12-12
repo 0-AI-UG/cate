@@ -367,6 +367,73 @@ async fn removing_both_editors_of_a_dirty_file_requires_fresh_discard_authorizat
     assert_eq!(retained.text, "base\nunsaved");
 }
 
+/// The close asks about one text: an Editor outside the close keeps the file
+/// and asks nothing, and text written after the answer is not lost with it.
+#[tokio::test]
+async fn a_close_answer_covers_only_the_text_the_runtime_reported() {
+    let mut pair = Pair::start(false).await;
+    let ids = pair.create_editors(true).await;
+    let head = pair.open_notes().await;
+    assert!(pair.a.prepare_close(ids.clone()).await.unwrap().is_empty());
+    let dirty = edit(&mut pair.a, &head, "first").await;
+    assert_eq!(
+        pair.b.prepare_close(vec![ids[0].clone()]).await.unwrap(),
+        []
+    );
+    let asked = pair.b.prepare_close(ids.clone()).await.unwrap();
+    assert_eq!(
+        asked
+            .iter()
+            .map(|blocker| &blocker.panel)
+            .collect::<Vec<_>>(),
+        ids.iter().collect::<Vec<_>>()
+    );
+    assert!(asked.iter().all(|blocker| {
+        blocker.work == cate_protocol::ClosingWork::UnsavedFile && blocker.stamp == asked[0].stamp
+    }));
+
+    let close = |answers: &[cate_protocol::CloseBlocker]| Batch {
+        operations: ids
+            .iter()
+            .map(|id| Operation::RemovePanel { id: id.clone() })
+            .collect(),
+        discard: answers
+            .iter()
+            .map(|blocker| {
+                let work = cate_model::Discard::Work(blocker.stamp.clone());
+                (blocker.panel.clone(), work)
+            })
+            .collect(),
+    };
+    let newer = edit(&mut pair.a, &dirty, "second").await;
+    assert_eq!(capture(&mut pair.b, &newer).await.head, newer);
+    let edit = pair.b.submit_held(close(&asked)).unwrap();
+    timeout(WAIT, async {
+        while pair.b.core().issue().is_none() {
+            pair.b.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(confirmed(&pair.b).sequence, 1);
+    assert_eq!(capture(&mut pair.a, &newer).await.text, "base\nfirstsecond");
+    pair.b.withdraw(edit).unwrap();
+
+    let again = pair.b.prepare_close(ids.clone()).await.unwrap();
+    assert_ne!(again[0].stamp, asked[0].stamp);
+    pair.b.submit_held(close(&again)).unwrap();
+    timeout(WAIT, async {
+        while confirmed(&pair.b).sequence == 1 {
+            pair.b.step().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    wait_document(&mut pair.a, 2).await;
+    assert!(confirmed(&pair.a).document.panels.is_empty());
+    pair.close().await;
+}
+
 #[tokio::test]
 async fn withdrawn_close_authorization_does_not_discard_the_draft_on_a_later_removal() {
     let mut pair = Pair::start(false).await;
@@ -379,7 +446,7 @@ async fn withdrawn_close_authorization_does_not_discard_the_draft_on_a_later_rem
         .a
         .submit(Batch {
             operations: vec![remove.clone()],
-            discard: [id.clone()].into(),
+            discard: [(id.clone(), cate_model::Discard::Anything)].into(),
         })
         .unwrap();
     pair.a.withdraw(staged).unwrap();

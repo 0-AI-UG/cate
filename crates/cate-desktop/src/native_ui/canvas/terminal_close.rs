@@ -3,11 +3,10 @@
 //! its prompt closes at once, and one that runs a program asks first.
 
 use super::WorkspaceCanvas;
-use crate::native_ui::{terminal_session::TerminalPane, worker::Request};
+use crate::native_ui::terminal_session::TerminalPane;
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{AgentProvider, AgentStatus, PanelId, TERMINAL_DEFINITION};
 use cate_protocol::terminal_rpc::ForegroundProgram;
-use gpui_kit::{Context, PromptLevel, Window};
 use std::borrow::Cow;
 
 impl WorkspaceCanvas {
@@ -24,87 +23,6 @@ impl WorkspaceCanvas {
             Some(program) => Cow::Owned(tab_title(stored, Some(&program)).into_owned()),
             None => tab_title(stored, None),
         }
-    }
-
-    /// Closes a terminal that runs a program from its tab, asking first;
-    /// the runtime then requires that answer as the removal's discard. A
-    /// canvas panel asks about the panels on it, an Editor about unsaved edits. False for any other
-    /// terminal (or panel), which the caller closes with `close_panel`.
-    pub(super) fn close_terminal_tab(
-        &mut self,
-        panel: &PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.close_canvas_tab(panel, window, cx)
-            || self.close_asking_unsaved(std::slice::from_ref(panel), window, cx)
-        {
-            return true;
-        }
-        let Some(program) = close_asks(self.terminals.get(panel)) else {
-            return false;
-        };
-        let (message, detail) = close_question(program);
-        let answer = window.prompt(
-            PromptLevel::Critical,
-            &message,
-            Some(detail),
-            &["Close", "Cancel"],
-            cx,
-        );
-        let panel = panel.clone();
-        cx.spawn(async move |view, cx| {
-            if answer.await == Ok(0) {
-                let _ = view.update(cx, |view, cx| {
-                    view.close_quietly(&panel, true, cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-        true
-    }
-
-    pub(super) fn remove_terminal(&mut self, panel: &PanelId, discard: bool) {
-        let Some(epoch) = self.editable_epoch().cloned() else {
-            return;
-        };
-        self.layout_send_failed = self
-            .requests
-            .try_send(Request::RemoveTerminal {
-                folder: self.folder.clone(),
-                epoch,
-                panel: panel.clone(),
-                discard,
-            })
-            .is_err();
-    }
-}
-
-/// How a terminal closes once nothing is left to ask.
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::native_ui) enum TerminalClose {
-    /// Remove the panel; `discard` is the person's answer to the question
-    /// about its running program.
-    Remove { discard: bool },
-    /// Close the finished terminal so it can be reopened.
-    Recoverable,
-}
-
-/// The one close rule for every path (tab close, Command-W, Close Panel,
-/// the tab, node and sidebar menus, Delete). It reads only what the session
-/// catalog knows, which a session action leaves stale (the acted-on pane
-/// pending) until the next refresh: a terminal it does not list is removed,
-/// and `discard` (the person's answer) stays with the removal even when the
-/// catalog changed while they answered.
-pub(in crate::native_ui) fn terminal_close(
-    pane: Option<&TerminalPane>,
-    discard: bool,
-) -> TerminalClose {
-    if closes_recoverably(pane) {
-        TerminalClose::Recoverable
-    } else {
-        TerminalClose::Remove { discard }
     }
 }
 
@@ -175,15 +93,13 @@ fn fallback_title(title: &str) -> bool {
             .any(|provider| provider.definition().display_name == title)
 }
 
-fn close_question(program: &ForegroundProgram) -> (String, &'static str) {
-    let message = match &program.name {
+/// Electron `confirmCloseTerminal`.
+pub(super) fn close_question(name: Option<&str>) -> (String, &'static str) {
+    let message = match name.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => format!("\u{201c}{name}\u{201d} is still running. Close this terminal?"),
         None => "This terminal is still running. Close it?".to_owned(),
     };
-    (
-        message,
-        "The process running in this terminal will be terminated.",
-    )
+    (message, "This stops the running process.")
 }
 
 #[cfg(test)]
@@ -206,7 +122,6 @@ mod tests {
         let mut busy = prompt.clone();
         busy.foreground = Some(program(Some("vim")));
         let mut finished = pane(SessionState::Exited, 1, false);
-        let remove = TerminalClose::Remove { discard: false };
         for quiet in [
             None,
             Some(&idle),
@@ -215,41 +130,20 @@ mod tests {
             Some(&prompt),
         ] {
             assert_eq!(close_asks(quiet), None);
-            assert_eq!(terminal_close(quiet, false), remove);
+            assert!(!closes_recoverably(quiet));
         }
         assert_eq!(close_asks(Some(&busy)), busy.foreground.as_ref());
         assert_eq!(close_asks(Some(&finished)), None);
-        assert_eq!(
-            terminal_close(Some(&finished), false),
-            TerminalClose::Recoverable
-        );
+        assert!(closes_recoverably(Some(&finished)));
         // A finished program has nothing left to ask about.
         finished.foreground = Some(program(Some("vim")));
         assert_eq!(close_asks(Some(&finished)), None);
         // While an action changes a session (a continued shell), its last
         // known state still asks, but it is not known to have finished.
         finished.pending = true;
-        assert_eq!(terminal_close(Some(&finished), false), remove);
+        assert!(!closes_recoverably(Some(&finished)));
         busy.pending = true;
         assert_eq!(close_asks(Some(&busy)), busy.foreground.as_ref());
-    }
-
-    /// The person's Close answer stays with the removal when the catalog
-    /// refreshed while they answered: it no longer lists the terminal (a
-    /// launch cleared it), or the program stopped. Only a terminal that
-    /// finished meanwhile closes recoverably.
-    #[test]
-    fn an_answered_close_keeps_its_discard() {
-        let discard = TerminalClose::Remove { discard: true };
-        assert_eq!(terminal_close(None, true), discard);
-        assert_eq!(
-            terminal_close(Some(&pane(SessionState::Running, 1, false)), true),
-            discard
-        );
-        assert_eq!(
-            terminal_close(Some(&pane(SessionState::Exited, 1, false)), true),
-            TerminalClose::Recoverable
-        );
     }
 
     fn program(name: Option<&str>) -> ForegroundProgram {
@@ -308,13 +202,13 @@ mod tests {
     }
 
     #[test]
-    fn the_close_question_names_the_running_program_like_legacy() {
+    fn the_close_question_names_the_running_program_like_electron() {
         assert_eq!(
-            close_question(&program(Some("npm"))).0,
+            close_question(Some("npm")).0,
             "\u{201c}npm\u{201d} is still running. Close this terminal?"
         );
         assert_eq!(
-            close_question(&program(None)).0,
+            close_question(Some(" ")).0,
             "This terminal is still running. Close it?"
         );
     }

@@ -172,7 +172,12 @@ impl ShellCommand {
     /// The command a menu bar item runs, when the palette lists it.
     fn from_menu_action(action: &dyn gpui_kit::Action) -> Option<Self> {
         if let Some(super::app_menu::RunCommand(command)) = action.as_any().downcast_ref() {
-            return Some(*command);
+            return Some(match command {
+                Self::Canvas(CanvasCommand::PickRename) => {
+                    Self::Canvas(CanvasCommand::Panel(PanelAction::Rename))
+                }
+                command => *command,
+            });
         }
         if action.partial_eq(&ToggleSidebar) {
             return Some(Self::ToggleSidebar);

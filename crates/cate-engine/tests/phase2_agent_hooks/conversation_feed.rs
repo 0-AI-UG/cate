@@ -511,7 +511,9 @@ async fn closing_a_panel_retires_its_tool_steps_before_reopening_the_same_panel(
                 },
                 batch: Batch {
                     operations: vec![Operation::RemovePanel { id: panel.clone() }],
-                    discard: [panel.clone()].into_iter().collect(),
+                    discard: [(panel.clone(), cate_model::Discard::Anything)]
+                        .into_iter()
+                        .collect(),
                 },
             })
             .await

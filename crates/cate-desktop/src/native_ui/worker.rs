@@ -66,8 +66,14 @@ use kept::KeptWorkspaces;
 mod workspace_activity;
 use remote::{MACHINE_TIMEOUT, MachineFolders, PickedMachine, RemoteMachine};
 use std::{
-    collections::{BTreeMap, BTreeSet}, ffi::OsString, io, num::NonZeroU64, os::unix::ffi::OsStringExt,
-    path::PathBuf, sync::Arc, thread::JoinHandle,
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    io,
+    num::NonZeroU64,
+    os::unix::ffi::OsStringExt,
+    path::PathBuf,
+    sync::Arc,
+    thread::JoinHandle,
 };
 use tokio::sync::{mpsc, watch};
 pub(super) use workspace_activity::RunningIntent;
@@ -82,6 +88,9 @@ pub(super) use browser_page::{
 };
 #[cfg(test)]
 mod canvas_drop_test;
+mod closing;
+use closing::Closing;
+pub(super) use closing::{CloseOutcome, Prepared};
 #[cfg(test)]
 mod directory_creation_test;
 #[cfg(test)]
@@ -447,21 +456,19 @@ pub(super) enum Request {
         operation: Box<cate_model::Operation>,
         line: Option<u32>,
     },
-    /// Removes a live terminal's panel; `discard` is the person's answer
-    /// to closing the program it runs.
-    RemoveTerminal {
+    /// What removing exactly `panels` would end.
+    PrepareClose {
         folder: DesktopWorkspace,
         epoch: EpochId,
-        panel: cate_model::PanelId,
-        discard: bool,
+        panels: Vec<cate_model::PanelId>,
+        reply: tokio::sync::oneshot::Sender<Prepared>,
     },
-    /// Closes a canvas panel after moving `moves` to another canvas, in one
-    /// undoable batch; the terminals still on it are discarded.
-    CloseCanvas {
+    /// One removal with the person's answers, shown once the runtime took it.
+    ClosePanels {
         folder: DesktopWorkspace,
         epoch: EpochId,
-        panel: cate_model::PanelId,
-        moves: Vec<(cate_model::PanelId, cate_model::PlacementTarget)>,
+        batch: cate_model::Batch,
+        reply: tokio::sync::oneshot::Sender<CloseOutcome>,
     },
     /// Files dropped on a remote workspace's terminal: copied into its
     /// `.cate/tmp`, then their paths pasted at the prompt.
@@ -1946,6 +1953,7 @@ impl Owner {
         let mut browser_traversal = super::browser_traversal::BrowserTraversal::default();
         let mut layout_writes = LayoutWrites::default();
         let mut layout_edits = LayoutEdits::default();
+        let mut closing = Closing::default();
         let mut relation_writes = RelationWrites::default();
         let mut terminal_caption_writes = TerminalCaptionWrites::default();
         let mut published_status = None;
@@ -2115,6 +2123,7 @@ impl Owner {
             if let Some(message) = layout_writes.reconcile(connection.client_mut()) {
                 notice = Some(message.into());
             }
+            closing.reconcile(connection.client_mut());
             if let Some(message) = layout_edits.reconcile(connection.client_mut()) {
                 notice = Some(message.into());
             }
@@ -3002,37 +3011,25 @@ impl Owner {
                         "The shared border could not be resized.",
                     );
                 }
-                Some(Request::RemoveTerminal {
+                Some(Request::PrepareClose {
                     folder: requested,
                     epoch,
-                    panel,
-                    discard,
+                    panels,
+                    reply,
                 }) if requested == folder => {
-                    notice = layout_edits.track(
-                        super::layout_session::remove_terminal(
-                            connection.client_mut(),
-                            &epoch,
-                            &panel,
-                            discard,
-                        ),
-                        "The terminal could not be closed.",
-                    );
+                    let prepared =
+                        Closing::prepare(connection.client_mut(), &mut files, &epoch, panels).await;
+                    let _ = reply.send(prepared);
                 }
-                Some(Request::CloseCanvas {
+                Some(Request::ClosePanels {
                     folder: requested,
                     epoch,
-                    panel,
-                    moves,
+                    batch,
+                    reply,
                 }) if requested == folder => {
-                    notice = layout_edits.track(
-                        super::layout_session::close_canvas(
-                            connection.client_mut(),
-                            &epoch,
-                            &panel,
-                            moves,
-                        ),
-                        "The canvas could not be closed.",
-                    );
+                    closing
+                        .submit(connection.client_mut(), &mut files, &epoch, batch, reply)
+                        .await;
                 }
                 Some(Request::DockLayout {
                     folder: requested,

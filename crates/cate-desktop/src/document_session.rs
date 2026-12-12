@@ -2185,6 +2185,32 @@ impl LocalDocumentSession {
         self.changed();
         Ok(id)
     }
+    /// Submits an edit that shows only once the runtime accepted it.
+    pub fn submit_held(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
+        let id = self.core.submit_held(batch)?;
+        self.changed();
+        Ok(id)
+    }
+    /// The programs and unsaved files that removing exactly `panels` would end.
+    pub async fn prepare_close(
+        &mut self,
+        panels: Vec<cate_model::PanelId>,
+    ) -> Result<Vec<cate_protocol::CloseBlocker>, DocumentTransportError> {
+        match self
+            .runtime_request::<cate_protocol::document_rpc::PrepareClose>(
+                &cate_protocol::ClosePreparation { panels },
+            )
+            .await?
+        {
+            cate_protocol::DocumentRpcResult::Value(blockers) => Ok(blockers),
+            cate_protocol::DocumentRpcResult::Rejected(error) => {
+                Err(DocumentConnectionIssue::Domain(error).into())
+            }
+            cate_protocol::DocumentRpcResult::Bulk(_) => {
+                Err(io::Error::other("a close preparation is never bulk").into())
+            }
+        }
+    }
     pub fn submit_layout_history(
         &mut self,
         direction: LayoutHistoryDirection,

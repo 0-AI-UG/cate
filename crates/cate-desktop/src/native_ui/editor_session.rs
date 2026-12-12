@@ -310,8 +310,21 @@ impl EditorSession {
 
     /// An action is in flight or still to be confirmed.
     pub fn has_pending_work(&self) -> bool {
-        self.oversized_draft
-            || self.desired.is_some()
+        self.oversized_draft || self.sending()
+    }
+
+    /// The revision of text typed here that the runtime cannot take: it is too
+    /// large, or the file changed, went away or became read-only meanwhile.
+    /// Read after `reconcile`, which sends whatever can be sent.
+    pub fn undelivered(&self) -> Option<u64> {
+        let stuck = self.desired.is_some()
+            && (self.buffer_retired
+                || self.ready && !self.in_flight && !self.open && self.retry.is_none());
+        (self.oversized_draft || stuck).then_some(self.snapshot.edited_through)
+    }
+
+    pub fn sending(&self) -> bool {
+        self.desired.is_some()
             || self.prepared.is_some()
             || self.reconcile_save.is_some()
             || self.save.is_some()

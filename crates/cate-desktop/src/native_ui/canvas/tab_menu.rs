@@ -6,7 +6,6 @@
 use super::{
     WorkspaceCanvas,
     panel_drag::definition,
-    terminal_close::{TerminalClose, close_asks, terminal_close},
     window_dock::{content_bounds, find_stack},
 };
 use crate::native_ui::{
@@ -22,7 +21,7 @@ use cate_model::{
 };
 use gpui_kit::{
     Action, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, MouseButton,
-    MouseDownEvent, PromptLevel, Subscription, Window,
+    MouseDownEvent, Subscription, Window,
     component::{
         Sizable,
         input::{Input, InputEvent, InputState},
@@ -92,7 +91,7 @@ impl WorkspaceCanvas {
             "deleteSelection",
             "Delete Selected Panels",
             cx.listener(move |view, _: &Picked, window, cx| {
-                view.close_tabs(&panels, window, cx);
+                view.close(&panels, window, cx);
             }),
         )]])
     }
@@ -284,14 +283,14 @@ impl WorkspaceCanvas {
                 }
             }
             PanelAction::Rename => self.begin_tab_rename(panel, window, cx),
-            PanelAction::Close => self.close_tab(panel, window, cx),
+            PanelAction::Close => self.close(std::slice::from_ref(panel), window, cx),
             PanelAction::CloseOthers => {
                 let others: Vec<_> = stack_panels
                     .iter()
                     .filter(|p| *p != panel)
                     .cloned()
                     .collect();
-                self.close_with_canvases(others, window, cx);
+                self.close(&others, window, cx);
             }
             PanelAction::CloseRight => {
                 let index = place.as_ref().map_or(usize::MAX, |place| place.index);
@@ -299,11 +298,11 @@ impl WorkspaceCanvas {
                     .get(index.saturating_add(1)..)
                     .unwrap_or(&[])
                     .to_vec();
-                self.close_with_canvases(right, window, cx);
+                self.close(&right, window, cx);
             }
             PanelAction::CloseAll => {
                 let all = stack_panels.to_vec();
-                self.close_with_canvases(all, window, cx);
+                self.close(&all, window, cx);
             }
             PanelAction::ToggleMaximized => {
                 if let Some(place) = place {
@@ -323,87 +322,6 @@ impl WorkspaceCanvas {
                 self.layout_send_failed =
                     !self.detach_panel(panel, display, origin, (size.width, size.height));
             }
-        }
-    }
-
-    /// Closes one tab as its × does: a running terminal asks first.
-    pub(super) fn close_tab(
-        &mut self,
-        panel: &PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.close_terminal_tab(panel, window, cx) {
-            self.close_panel(panel, cx);
-        }
-    }
-
-    /// Closes several tabs after one question: when any runs a program,
-    /// a single prompt names it (or counts them all), and Cancel keeps every
-    /// tab, as a declined legacy close guard keeps the whole close.
-    pub(super) fn close_tabs(
-        &mut self,
-        panels: &[PanelId],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let closing: Vec<PanelId> = panels
-            .iter()
-            .filter(|panel| {
-                self.document
-                    .panels
-                    .get(*panel)
-                    .is_some_and(|record| record.kind != PanelKind::Canvas)
-            })
-            .cloned()
-            .collect();
-        if self.close_asking_unsaved(&closing, window, cx) {
-            return;
-        }
-        let mut running = Vec::new();
-        let mut names = Vec::new();
-        for panel in &closing {
-            if let Some(program) = close_asks(self.terminals.get(panel)) {
-                running.push(panel.clone());
-                names.push(program.name.clone());
-            }
-        }
-        let Some((message, detail)) = close_question(&names) else {
-            for panel in &closing {
-                self.close_quietly(panel, false, cx);
-            }
-            return;
-        };
-        let answer = window.prompt(
-            PromptLevel::Critical,
-            &message,
-            Some(detail),
-            &["Close", "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |view, cx| {
-            if answer.await == Ok(0) {
-                let _ = view.update(cx, |view, cx| {
-                    for panel in &closing {
-                        view.close_quietly(panel, running.contains(panel), cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Closes one tab without asking. A terminal the person agreed to close
-    /// (`discard`) is removed with that answer, even when the session
-    /// catalog no longer lists it; otherwise `close_panel` applies the close
-    /// rule.
-    pub(super) fn close_quietly(&mut self, panel: &PanelId, discard: bool, cx: &mut Context<Self>) {
-        match terminal_close(self.terminals.get(panel), discard) {
-            TerminalClose::Remove { discard: true } => {
-                self.remove_terminal(panel, true);
-            }
-            _ => self.close_panel(panel, cx),
         }
     }
 
@@ -683,32 +601,6 @@ fn closable(view: &WorkspaceCanvas, panels: &[PanelId], pick: impl Fn(&PanelId) 
         .any(|panel| pick(panel) && view.document.panels.contains_key(panel))
 }
 
-/// The one question before closing terminals that run programs, named by
-/// their foreground program; `None` when none runs (legacy
-/// `confirmCloseTerminal`).
-fn close_question(running: &[Option<String>]) -> Option<(String, &'static str)> {
-    match running {
-        [] => None,
-        [name] => Some((
-            match name
-                .as_deref()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-            {
-                Some(name) => {
-                    format!("\u{201c}{name}\u{201d} is still running. Close this terminal?")
-                }
-                None => "This terminal is still running. Close it?".to_owned(),
-            },
-            "The process running in this terminal will be terminated.",
-        )),
-        several => Some((
-            format!("Close {} terminals that are still running?", several.len()),
-            "The processes running in these terminals will be terminated.",
-        )),
-    }
-}
-
 pub(super) fn collect_panels(dock: &Dock, out: &mut Vec<PanelId>) {
     match dock {
         Dock::Stack { panels, .. } => out.extend(panels.iter().cloned()),
@@ -798,30 +690,6 @@ mod tests {
             on_canvas: false,
             dock_beside_canvas: true,
         }
-    }
-
-    #[test]
-    fn several_running_terminals_close_after_one_question() {
-        use super::close_question;
-        assert_eq!(close_question(&[]), None);
-        assert_eq!(
-            close_question(&[Some("npm".into())]).unwrap(),
-            (
-                "\u{201c}npm\u{201d} is still running. Close this terminal?".into(),
-                "The process running in this terminal will be terminated."
-            )
-        );
-        assert_eq!(
-            close_question(&[None]).unwrap().0,
-            "This terminal is still running. Close it?"
-        );
-        assert_eq!(
-            close_question(&[Some("vim".into()), None, Some("npm".into())]).unwrap(),
-            (
-                "Close 3 terminals that are still running?".into(),
-                "The processes running in these terminals will be terminated."
-            )
-        );
     }
 
     #[test]

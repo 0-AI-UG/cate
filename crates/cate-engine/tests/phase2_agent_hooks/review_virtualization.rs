@@ -142,7 +142,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
             document.apply(DocumentMutation {
                 epoch: current.epoch.clone(), base_sequence: current.sequence,
                 key: OperationKey { client: ClientId::new("retire-review-source").unwrap(), counter: 1 },
-                batch: Batch { operations: vec![Operation::RemovePanel { id: codex.clone() }], discard: [codex.clone()].into() },
+                batch: Batch { operations: vec![Operation::RemovePanel { id: codex.clone() }], discard: [(codex.clone(), cate_model::Discard::Anything)].into() },
             }).await.unwrap();
             assert!(!document.snapshot().await.unwrap().document.panels.contains_key(&codex));
             let closed = peer.request::<agent::EditHistory>(&filtered_request).await;

@@ -639,6 +639,15 @@ pub(super) struct Processes {
     shell_directories: shell_directories::ShellDirectories,
 }
 
+/// What closing a terminal would end.
+pub(crate) enum TerminalWork {
+    None,
+    /// A program whose name is still being read.
+    Reading,
+    /// A program, unnamed when its name cannot be read.
+    Program(Option<String>),
+}
+
 /// Running work before its title is read from the document.
 pub(crate) struct ActiveWork {
     pub(crate) kind: WorkKind,
@@ -1872,23 +1881,30 @@ impl TrustHandle {
             .map(|state| state.processes.entries.get(&id).map(|entry| entry.finished))
             .map_err(|_| TrustError::Capacity)
     }
-    /// Whether closing the terminal would end work: a live process other
-    /// than a shell at its prompt. None for an unknown terminal.
-    pub(crate) fn cached_terminal_busy(
-        &self,
-        id: TrustedProcessId,
-    ) -> Result<Option<bool>, TrustError> {
-        self.inner
+    /// The work closing the terminal would end: a live process other than a
+    /// shell at its prompt. Reads the PTY's foreground now.
+    pub(crate) fn terminal_work(&self, id: TrustedProcessId) -> Result<TerminalWork, TrustError> {
+        let mut state = self
+            .inner
             .state
             .try_lock()
-            .map(|state| {
-                state.processes.entries.get(&id).map(|entry| {
-                    !entry.finished
-                        && (!matches!(entry.kind, ProcessKind::Shell)
-                            || entry.foreground_group().is_some())
-                })
-            })
-            .map_err(|_| TrustError::Capacity)
+            .map_err(|_| TrustError::Capacity)?;
+        let Processes {
+            entries, programs, ..
+        } = &mut state.processes;
+        let Some(entry) = entries.get(&id).filter(|entry| !entry.finished) else {
+            return Ok(TerminalWork::None);
+        };
+        let group = match entry.foreground_group() {
+            Some(group) => group,
+            None if matches!(entry.kind, ProcessKind::Shell) => return Ok(TerminalWork::None),
+            None => entry.status.pid,
+        };
+        Ok(programs
+            .read_program(id, group)
+            .map_or(TerminalWork::Reading, |program| {
+                TerminalWork::Program(program.name)
+            }))
     }
     pub(crate) fn cached_terminal_resume_provider(
         &self,

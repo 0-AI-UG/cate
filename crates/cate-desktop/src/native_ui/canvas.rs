@@ -43,6 +43,7 @@ mod arrangement;
 mod browser_panel;
 mod camera;
 mod canvas_close;
+mod closing;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, page_key};
 mod detached;
 mod dropped_files;
@@ -150,8 +151,7 @@ pub(super) struct WorkspaceCanvas {
     /// Each live Files panel's view, and whether it shows its tree.
     files_views: BTreeMap<PanelId, (AnyView, bool)>,
     files_sidebars: BTreeMap<PanelId, Entity<super::files::FilesPane>>,
-    /// The Editor that closes once the save its close prompt started lands.
-    close_after_save: Option<Subscription>,
+    closes: closing::Closes,
     browser_traversal: Arc<super::browser_traversal::TraversalControls>,
     browser_favicons: Entity<super::browser_favicons::BrowserFavicons>,
     browser_selection: BTreeMap<PanelId, u64>,
@@ -276,7 +276,7 @@ impl WorkspaceCanvas {
             review_search: BTreeMap::new(),
             files_views: BTreeMap::new(),
             files_sidebars: BTreeMap::new(),
-            close_after_save: None,
+            closes: closing::Closes::default(),
             browser_traversal: Arc::clone(&document.browser_traversal),
             browser_favicons: cx.new(super::browser_favicons::BrowserFavicons::new),
             browser_selection: BTreeMap::new(),

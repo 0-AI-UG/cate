@@ -356,93 +356,6 @@ fn related_panel_batch(
     })
 }
 
-/// Removes a live terminal or Editor panel, or a canvas panel with everything
-/// on it. The runtime closes a shell at its prompt freely and requires
-/// `discard` while it runs a program, or for an Editor's unsaved edits.
-pub(super) fn remove_terminal(
-    client: Option<&mut LocalReconnectSession>,
-    epoch: &EpochId,
-    panel: &cate_model::PanelId,
-    discard: bool,
-) -> Result<LocalEditId, &'static str> {
-    remove_panel(client, epoch, panel, discard, Vec::new())
-}
-
-/// Closes a canvas panel after moving `moves` to another canvas in the same
-/// batch, so the close is one undoable step. The terminals still on it are
-/// discarded, as the person agreed to close them.
-pub(super) fn close_canvas(
-    client: Option<&mut LocalReconnectSession>,
-    epoch: &EpochId,
-    panel: &cate_model::PanelId,
-    moves: Vec<(cate_model::PanelId, cate_model::PlacementTarget)>,
-) -> Result<LocalEditId, &'static str> {
-    remove_panel(client, epoch, panel, true, moves)
-}
-
-fn remove_panel(
-    client: Option<&mut LocalReconnectSession>,
-    epoch: &EpochId,
-    panel: &cate_model::PanelId,
-    discard: bool,
-    moves: Vec<(cate_model::PanelId, cate_model::PlacementTarget)>,
-) -> Result<LocalEditId, &'static str> {
-    let client = client
-        .filter(|client| editable_epoch(client) == Some(epoch))
-        .ok_or("The workspace cannot change its layout right now.")?;
-    let document = client
-        .session()
-        .core()
-        .projection()
-        .ok_or("The workspace document is unavailable.")?
-        .visible();
-    let removed = match document.panels.get(panel) {
-        Some(record)
-            if moves.is_empty()
-                && matches!(record.kind, PanelKind::Terminal | PanelKind::Editor) =>
-        {
-            vec![panel.clone()]
-        }
-        Some(record) if record.kind == PanelKind::Canvas => {
-            let placements = document
-                .placements()
-                .map_err(|_| "The workspace document is unavailable.")?;
-            placements
-                .into_iter()
-                .filter(|(id, placement)| {
-                    matches!(placement, cate_model::Placement::Canvas { canvas, .. }
-                        if record.canvas.as_ref() == Some(canvas))
-                        && document.panels[id].kind == PanelKind::Terminal
-                        && !moves.iter().any(|(moved, _)| moved == id)
-                })
-                .map(|(id, _)| id)
-                .collect()
-        }
-        _ => return Err("That terminal closed before the edit could be applied."),
-    };
-    if moves
-        .iter()
-        .any(|(moved, _)| !document.panels.contains_key(moved))
-    {
-        return Err("That panel layout changed before the edit could be applied.");
-    }
-    let mut operations: Vec<_> = moves
-        .into_iter()
-        .map(|(id, target)| Operation::MovePanel { id, target })
-        .collect();
-    operations.push(Operation::RemovePanel { id: panel.clone() });
-    client
-        .submit(Batch {
-            operations,
-            discard: if discard {
-                removed.into_iter().collect()
-            } else {
-                Default::default()
-            },
-        })
-        .map_err(|_| "The terminal could not be closed.")
-}
-
 #[cfg(test)]
 mod phase2_desktop_dock_rename;
 #[cfg(test)]
@@ -475,13 +388,6 @@ fn dock_edit_allowed(document: &Document, operation: &Operation) -> bool {
         // A tab menu Rename.
         Operation::SetTitle { id, title } => {
             kind(id).is_some() && super::terminal_caption_session::valid_caption(title)
-        }
-        Operation::CloseRecoverableWindow { window } => {
-            *window != cate_model::WindowId::main() && document.windows.contains_key(window)
-        }
-        Operation::CloseRecoverableTerminal { id } => kind(id) == Some(PanelKind::Terminal),
-        Operation::RemovePanel { id } => {
-            kind(id).is_some_and(|kind| !matches!(kind, PanelKind::Terminal | PanelKind::Canvas))
         }
         _ => false,
     }
@@ -779,7 +685,7 @@ mod browser_tests {
     }
 
     #[test]
-    fn dock_edits_close_terminals_recoverably_and_never_remove_canvases() {
+    fn dock_edits_never_close_panels() {
         let mut document = Document::default();
         let panel = |kind| Panel {
             kind,
@@ -801,19 +707,10 @@ mod browser_tests {
             .panels
             .insert(canvas.clone(), panel(PanelKind::Canvas));
         let remove = |id: &PanelId| Operation::RemovePanel { id: id.clone() };
-        assert!(dock_edit_allowed(&document, &remove(&editor)));
+        // Closing goes through its own request, with the person's answers.
+        assert!(!dock_edit_allowed(&document, &remove(&editor)));
         assert!(!dock_edit_allowed(&document, &remove(&terminal)));
         assert!(!dock_edit_allowed(&document, &remove(&canvas)));
-        assert!(dock_edit_allowed(
-            &document,
-            &Operation::CloseRecoverableTerminal {
-                id: terminal.clone()
-            }
-        ));
-        assert!(!dock_edit_allowed(
-            &document,
-            &Operation::CloseRecoverableTerminal { id: editor.clone() }
-        ));
         // New tabs and splits open the surface picker, which becomes the type
         // picked in place; a live panel is never replaced this way.
         let surface = PanelId::new("surface").unwrap();
@@ -879,18 +776,9 @@ mod browser_tests {
             }
         ));
         let detached = cate_model::WindowId::new("detached").unwrap();
-        let close = |window: &cate_model::WindowId| Operation::CloseRecoverableWindow {
-            window: window.clone(),
-        };
-        assert!(!dock_edit_allowed(&document, &close(&detached)));
-        assert!(!dock_edit_allowed(
-            &document,
-            &close(&cate_model::WindowId::main())
-        ));
         document
             .windows
             .insert(detached.clone(), cate_model::Window { dock: None });
-        assert!(dock_edit_allowed(&document, &close(&detached)));
 
         let create = |id: &PanelId, kind| Operation::CreatePanel {
             id: id.clone(),

@@ -495,7 +495,7 @@ async fn theme_change_updates_color_query_answers_in_a_running_shell() {
 
 impl Fresh {
     /// Closes the terminal as the desktop's Close Panel does (`discard` is
-    /// the person's "Close" answer) and waits for the runtime's verdict:
+    /// the person's "Close" answer to what the runtime reports) and waits for the runtime's verdict:
     /// true when the panel is gone, false when the close was refused.
     async fn close(
         &mut self,
@@ -503,16 +503,26 @@ impl Fresh {
         views: &mut TerminalViews,
         refresh: &mut tokio::time::Interval,
     ) -> bool {
-        let epoch = crate::native_ui::layout_session::editable_epoch(&self.client)
-            .expect("editable workspace")
-            .clone();
-        let edit = crate::native_ui::layout_session::remove_terminal(
-            Some(&mut self.client),
-            &epoch,
-            &self.panel,
-            discard,
-        )
-        .unwrap();
+        let blockers = match discard {
+            true => self
+                .client
+                .prepare_close(vec![self.panel.clone()])
+                .await
+                .unwrap(),
+            false => Vec::new(),
+        };
+        let edit = self
+            .client
+            .submit_held(Batch {
+                operations: vec![Operation::RemovePanel {
+                    id: self.panel.clone(),
+                }],
+                discard: blockers
+                    .into_iter()
+                    .map(|blocker| (blocker.panel, cate_model::Discard::Work(blocker.stamp)))
+                    .collect(),
+            })
+            .unwrap();
         self.closed(edit, views, refresh).await
     }
 

@@ -1,7 +1,7 @@
 mod operations;
 mod shared_resize;
 mod validation;
-pub use operations::{Batch, Change, Operation, PlacementTarget, SplitLayout};
+pub use operations::{Batch, Change, Discard, Operation, PlacementTarget, SplitLayout};
 mod closure_history;
 mod placement_history;
 pub use closure_history::{PanelClosure, TerminalCloseReceipt};

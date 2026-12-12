@@ -53,7 +53,7 @@ pub(crate) async fn switch(
                 snapshot.document.panels.iter().any(|(id, panel)| {
                     *id != request.panel && place(panel).as_ref() == Some(&source)
                 });
-            if !draft && !discard && !shown_elsewhere && texts.unsaved_paths().contains(&source) {
+            if !draft && !discard && !shown_elsewhere && texts.unsaved().contains_key(&source) {
                 return Ok(MoveEditorOutcome::Unsaved);
             }
             // A draft always travels with its text, so nothing of it is lost.

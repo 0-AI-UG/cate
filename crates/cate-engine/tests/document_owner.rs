@@ -21,7 +21,7 @@ use cate_protocol::{
 };
 use cate_test_support::TestRun;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     future::Future,
     path::{Path, PathBuf},
@@ -38,7 +38,11 @@ impl EpochSource for FixedEpoch<'_> {
 }
 impl DocumentGuard for Guard {
     fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {
-        if !change.removed.is_subset(change.discard) {
+        if !change
+            .removed
+            .iter()
+            .all(|id| change.discard.contains_key(id))
+        {
             return Err(DocumentError::GuardRejected);
         }
         Ok(())
@@ -88,7 +92,7 @@ fn mutation(
         },
         batch: Batch {
             operations: vec![operation],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         },
     }
 }
@@ -1196,7 +1200,10 @@ fn terminal_incarnation_survives_restart_but_retires_on_replacement_and_repair()
             3,
             Operation::RemovePanel { id: panel.clone() },
         );
-        remove.batch.discard.insert(panel.clone());
+        remove
+            .batch
+            .discard
+            .insert(panel.clone(), cate_model::Discard::Anything);
         running.handle.apply(remove).await.unwrap();
         assert_eq!(
             running
@@ -1299,6 +1306,47 @@ fn terminal_incarnation_survives_restart_but_retires_on_replacement_and_repair()
                 .unwrap(),
             None
         );
+        running.handle.shutdown().await.unwrap();
+        running.task.await.unwrap().unwrap();
+    });
+}
+
+/// A guard that cannot read a terminal's program at once holds the edit up
+/// instead of failing it; one that stays busy fails it.
+#[test]
+fn an_edit_waits_for_a_guard_that_is_busy_for_a_moment() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Busy(AtomicUsize);
+    impl DocumentGuard for Busy {
+        fn check(&self, _: Change<'_>) -> Result<(), DocumentError> {
+            let left = self
+                .0
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                });
+            match left {
+                Ok(_) => Err(DocumentError::InvalidOperation("terminal status busy")),
+                Err(_) => Ok(()),
+            }
+        }
+    }
+    run(async {
+        let (_fixture, workspace, data) = fixture();
+        let guard = Arc::new(Busy(AtomicUsize::new(3)));
+        let running = EngineConfig::new(&workspace, &data)
+            .unwrap()
+            .acquire_local_endpoint_with_epochs(&FixedEpoch("busy"))
+            .unwrap()
+            .start_document(guard.clone())
+            .await
+            .unwrap();
+        let edit = |counter, operation| mutation("busy", "a", counter, counter - 1, operation);
+        running.handle.apply(edit(1, create("a"))).await.unwrap();
+        assert_eq!(guard.0.load(Ordering::SeqCst), 0);
+        guard.0.store(usize::MAX, Ordering::SeqCst);
+        assert!(running.handle.apply(edit(2, title("b"))).await.is_err());
+        guard.0.store(0, Ordering::SeqCst);
+        running.handle.apply(edit(2, title("b"))).await.unwrap();
         running.handle.shutdown().await.unwrap();
         running.task.await.unwrap().unwrap();
     });
@@ -1930,7 +1978,7 @@ fn client_projection_converges_with_the_runtime_owner_and_rebases_a_queued_edit(
         client
             .submit(Batch {
                 operations: vec![create("a")],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         let request = client.next_request().unwrap().unwrap();
@@ -1952,7 +2000,7 @@ fn client_projection_converges_with_the_runtime_owner_and_rebases_a_queued_edit(
         client
             .submit(Batch {
                 operations: vec![title("mine")],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         running

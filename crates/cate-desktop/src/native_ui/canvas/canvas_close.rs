@@ -1,14 +1,10 @@
 //! Closing a canvas panel removes the canvas and the panels on it, so the
 //! view asks first; with another canvas left, the panels can move there
-//! instead (legacy `panels/canvas/confirmClose.ts` and the desktop dialog).
+//! instead (Electron `panels/canvas/confirmClose.ts`).
 
-use super::{
-    WorkspaceCanvas, editor_close::AfterUnsaved, panel_drag::fresh_ids, panel_drag::fresh_node,
-};
-use crate::native_ui::worker::Request;
+use super::{WorkspaceCanvas, panel_drag::fresh_ids, panel_drag::fresh_node};
 use cate_model::{CanvasId, Document, PanelId, PanelKind, Placement, PlacementTarget, Rect};
-use gpui_kit::{Context, PromptLevel, Window};
-use std::collections::VecDeque;
+use gpui_kit::{AsyncWindowContext, PromptLevel, WeakEntity};
 
 #[derive(Debug, PartialEq)]
 struct CanvasClose {
@@ -46,12 +42,17 @@ fn canvas_close(document: &Document, panel: &PanelId, closing: &[PanelId]) -> Op
     Some(CanvasClose { contained, move_to })
 }
 
-/// Each moved panel lands as its own node where its node was.
-fn move_targets(close: CanvasClose) -> Option<Vec<(PanelId, PlacementTarget)>> {
+/// Each moved panel lands as its own node where its node was. A panel in
+/// `closing` goes anyway and stays behind.
+fn move_targets(
+    close: CanvasClose,
+    closing: &[PanelId],
+) -> Option<Vec<(PanelId, PlacementTarget)>> {
     let target = close.move_to?;
     close
         .contained
         .into_iter()
+        .filter(|(panel, _)| !closing.contains(panel))
         .map(|(moved, rect)| {
             let ((stack, _), node) = (fresh_ids()?, fresh_node()?);
             Some((
@@ -74,134 +75,54 @@ fn plural(count: usize) -> String {
     }
 }
 
-/// The person's answer for one canvas: move its panels, or close them with it.
-type Decision = (PanelId, Vec<(PanelId, PlacementTarget)>);
-
-impl WorkspaceCanvas {
-    /// Closes a canvas panel after asking, as the desktop did. False for any
-    /// other panel.
-    pub(super) fn close_canvas_tab(
-        &mut self,
-        panel: &PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if canvas_close(&self.document, panel, &[]).is_none() {
-            return false;
-        }
-        self.close_with_canvases(vec![panel.clone()], window, cx);
-        true
-    }
-
-    /// Closes several tabs, canvas tabs among them (Close Others, Close to
-    /// the Right, Close All): each canvas asks about its panels in turn and
-    /// Cancel keeps every tab, as a declined legacy close guard kept the
-    /// whole close. Panels cannot move to a canvas closing with them. The
-    /// other tabs then close as `close_tabs` closes them.
-    pub(super) fn close_with_canvases(
-        &mut self,
-        panels: Vec<PanelId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (canvases, rest): (Vec<_>, Vec<_>) = panels.into_iter().partition(|panel| {
-            self.document
-                .panels
-                .get(panel)
-                .is_some_and(|record| record.kind == PanelKind::Canvas)
-        });
-        let closing = canvases.clone();
-        self.ask_canvas_close(canvases.into(), closing, Vec::new(), rest, window, cx);
-    }
-
-    fn ask_canvas_close(
-        &mut self,
-        mut pending: VecDeque<PanelId>,
-        closing: Vec<PanelId>,
-        mut decided: Vec<Decision>,
-        rest: Vec<PanelId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(panel) = pending.pop_front() else {
-            for (panel, moves) in decided {
-                // An unsaved Editor staying on the canvas asks first.
-                let staying: Vec<PanelId> = canvas_close(&self.document, &panel, &closing)
-                    .map(|close| close.contained)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(id, _)| id)
-                    .filter(|id| !moves.iter().any(|(moved, _)| moved == id))
-                    .collect();
-                let after = AfterUnsaved::Canvas(panel.clone(), moves.clone());
-                if !self.ask_unsaved(&staying, after, window, cx) {
-                    self.close_canvas(&panel, moves);
-                }
-            }
-            self.close_tabs(&rest, window, cx);
-            return;
-        };
-        let Some(close) = canvas_close(&self.document, &panel, &closing) else {
-            return self.ask_canvas_close(pending, closing, decided, rest, window, cx);
-        };
-        let count = close.contained.len();
-        let can_move = close.move_to.is_some() && count > 0;
-        let detail = if can_move {
-            format!(
-                "This canvas contains {}. What would you like to do with them?",
-                plural(count)
+impl CanvasClose {
+    /// The question's detail and buttons; with a canvas to move to, the first
+    /// button moves the panels and the second closes them.
+    fn question(&self) -> (Option<String>, &'static [&'static str]) {
+        let count = self.contained.len();
+        if self.move_to.is_some() && count > 0 {
+            (
+                Some(format!("This canvas has {}.", plural(count))),
+                &["Move to Another Canvas", "Delete All Panels", "Cancel"],
             )
-        } else if count > 0 {
-            format!("Closing it will also close its {}.", plural(count))
         } else {
-            "This canvas has no open panels.".into()
-        };
-        let buttons: &[&str] = if can_move {
-            &["Move to Another Canvas", "Delete All Panels", "Cancel"]
-        } else {
-            &["Close", "Cancel"]
-        };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "Close this canvas?",
-            Some(&detail),
-            buttons,
-            cx,
-        );
-        cx.spawn_in(window, async move |view, cx| {
-            let answer = answer.await;
-            let _ = view.update_in(cx, |view, window, cx| {
-                let moves = match (answer, can_move) {
-                    (Ok(0), true) => match move_targets(close) {
-                        Some(moves) => moves,
-                        None => return,
-                    },
-                    (Ok(0), false) | (Ok(1), true) => Vec::new(),
-                    _ => return,
-                };
-                decided.push((panel, moves));
-                view.ask_canvas_close(pending, closing, decided, rest, window, cx);
-                cx.notify();
-            });
-        })
-        .detach();
+            (
+                (count > 0).then(|| format!("This also closes its {}.", plural(count))),
+                &["Close", "Cancel"],
+            )
+        }
     }
+}
 
-    /// The moves and the close go as one batch, one undoable step; the
-    /// canvas closes with whatever is still on it, its terminals included.
-    pub(super) fn close_canvas(&mut self, panel: &PanelId, moves: Vec<(PanelId, PlacementTarget)>) {
-        let Some(epoch) = self.editable_epoch().cloned() else {
-            return;
-        };
-        self.layout_send_failed = self
-            .requests
-            .try_send(Request::CloseCanvas {
-                folder: self.folder.clone(),
-                epoch,
-                panel: panel.clone(),
-                moves,
-            })
-            .is_err();
+/// Asks about the canvas of canvas panel `panel`, which closes with every
+/// panel in `closing`. The moves the person chose; `None` keeps everything.
+pub(super) async fn ask_canvas(
+    view: &WeakEntity<WorkspaceCanvas>,
+    panel: &PanelId,
+    closing: &[PanelId],
+    cx: &mut AsyncWindowContext,
+) -> Option<Vec<(PanelId, PlacementTarget)>> {
+    let asked = view
+        .update_in(cx, |view, window, cx| {
+            let close = canvas_close(&view.document, panel, closing)?;
+            let (detail, buttons) = close.question();
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                "Close this canvas?",
+                detail.as_deref(),
+                buttons,
+                cx,
+            );
+            Some((close, buttons.len() == 3, answer))
+        })
+        .ok()?;
+    let Some((close, can_move, answer)) = asked else {
+        return Some(Vec::new());
+    };
+    match (answer.await, can_move) {
+        (Ok(0), true) => move_targets(close, closing),
+        (Ok(0), false) | (Ok(1), true) => Some(Vec::new()),
+        _ => None,
     }
 }
 
@@ -281,6 +202,43 @@ mod tests {
             })
         );
         assert_eq!(canvas_close(&document, &id("terminal"), &[]), None);
+    }
+
+    #[test]
+    fn the_canvas_question_counts_its_panels_like_electron() {
+        let close = |panels: usize, other: bool| CanvasClose {
+            contained: (0..panels).map(|n| (id(&format!("p{n}")), RECT)).collect(),
+            move_to: other.then(|| CanvasId::new("other").unwrap()),
+        };
+        assert_eq!(
+            close(0, true).question(),
+            (None, ["Close", "Cancel"].as_slice())
+        );
+        assert_eq!(
+            close(1, false).question(),
+            (
+                Some("This also closes its 1 open panel.".into()),
+                ["Close", "Cancel"].as_slice()
+            )
+        );
+        assert_eq!(
+            close(2, true).question(),
+            (
+                Some("This canvas has 2 open panels.".into()),
+                ["Move to Another Canvas", "Delete All Panels", "Cancel"].as_slice()
+            )
+        );
+    }
+
+    #[test]
+    fn a_panel_that_closes_itself_is_not_moved_to_the_other_canvas() {
+        let close = CanvasClose {
+            contained: vec![(id("stays"), RECT), (id("goes"), RECT)],
+            move_to: Some(CanvasId::new("other").unwrap()),
+        };
+        let moved = move_targets(close, &[id("goes"), id("canvas")]).unwrap();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].0, id("stays"));
     }
 
     #[test]

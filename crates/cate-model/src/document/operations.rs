@@ -211,8 +211,56 @@ impl Worktree {
 #[serde(deny_unknown_fields)]
 pub struct Batch {
     pub operations: Vec<Operation>,
-    /// Explicit discard intent; the owning guard decides whether it is required.
-    pub discard: BTreeSet<PanelId>,
+    /// The work this batch may end, by panel; the owning guard decides whether
+    /// it is required and whether it still covers what the panel holds.
+    #[serde(with = "discards")]
+    pub discard: BTreeMap<PanelId, Discard>,
+}
+
+/// Written as pairs, so a batch that discards nothing reads and hashes as it
+/// did when this was a list of panels: receipts and saved edits stay valid.
+mod discards {
+    use super::*;
+    use serde::{Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(
+        discard: &BTreeMap<PanelId, Discard>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(discard)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<PanelId, Discard>, D::Error> {
+        let pairs = Vec::<(PanelId, Discard)>::deserialize(deserializer)?;
+        let listed = pairs.len();
+        let discard = BTreeMap::from_iter(pairs);
+        if discard.len() != listed {
+            return Err(D::Error::custom("a panel is listed twice in discard"));
+        }
+        Ok(discard)
+    }
+}
+
+/// What may be lost with one removed or replaced panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Discard {
+    /// Whatever the panel holds when it goes, without having asked.
+    Anything,
+    /// Only the work the runtime reported under this stamp: a person's answer
+    /// never covers a program started or text written after the question.
+    Work(String),
+}
+
+impl Discard {
+    pub fn covers(&self, work: &str) -> bool {
+        match self {
+            Self::Anything => true,
+            Self::Work(stamp) => stamp == work,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -222,7 +270,7 @@ pub struct Change<'a> {
     pub removed: &'a BTreeSet<PanelId>,
     /// Existing IDs whose session is replaced, while keeping placement/edges.
     pub replaced: &'a BTreeSet<PanelId>,
-    pub discard: &'a BTreeSet<PanelId>,
+    pub discard: &'a BTreeMap<PanelId, Discard>,
 }
 
 fn invalid(reason: &'static str) -> DocumentError {
@@ -291,7 +339,7 @@ impl Document {
         replaced.retain(|id| next.panels.contains_key(id));
         if !batch
             .discard
-            .iter()
+            .keys()
             .all(|id| removed.contains(id) || replaced.contains(id))
         {
             return Err(invalid(

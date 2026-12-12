@@ -1,11 +1,11 @@
-//! Closing an Editor with unsaved edits asks first, as legacy
-//! `editorCloseGuard`: Save, Don't Save or Cancel. The runtime refuses
-//! closing the last Editor of an unsaved file without that discard.
+//! What closing an Editor with unsaved edits asks (Save, Don't Save or
+//! Cancel), and the save before it closes.
 
 use super::WorkspaceCanvas;
 use crate::native_ui::editor::EditorPane;
-use cate_model::{FilePath, PanelId, PlacementTarget};
-use gpui_kit::{App, Context, Entity, PromptLevel, Window};
+use cate_model::{FilePath, PanelId};
+use gpui_kit::{App, AsyncWindowContext, Entity, WeakEntity, Window};
+use std::time::Duration;
 
 impl WorkspaceCanvas {
     /// Editor input can take focus without selecting its canvas node, for
@@ -24,153 +24,100 @@ impl WorkspaceCanvas {
             })
     }
 
-    /// The live Editor of `panel` when it holds unsaved edits.
-    pub(super) fn unsaved_editor(&self, panel: &PanelId, cx: &App) -> Option<Entity<EditorPane>> {
+    /// The Editor on screen in `panel`, not behind its file tree.
+    fn editor_pane(&self, panel: &PanelId) -> Option<Entity<EditorPane>> {
         let (body, browsing) = self.files_views.get(panel)?;
-        if *browsing {
-            return None;
+        (!browsing).then(|| body.clone().downcast().ok()).flatten()
+    }
+
+    /// The Editor on screen in `panel` when it holds unsaved edits.
+    pub(super) fn unsaved_editor(&self, panel: &PanelId, cx: &App) -> Option<Entity<EditorPane>> {
+        self.editor_pane(panel)
+            .filter(|pane| pane.read(cx).has_unsaved_changes())
+    }
+
+    pub(super) fn unsaved_question(&self, panel: &PanelId) -> (String, String) {
+        let path = self
+            .document
+            .panels
+            .get(panel)
+            .and_then(|record| record.editor_file_path());
+        unsaved_question(path.as_ref())
+    }
+}
+
+/// Saves the file of `panel` before it closes, showing it first when another
+/// tab covers it. False when the edits are still unsaved after it:
+/// a conflict, a missing folder, a failed write.
+pub(super) async fn save_before_close(
+    view: &WeakEntity<WorkspaceCanvas>,
+    panel: &PanelId,
+    cx: &mut AsyncWindowContext,
+) -> bool {
+    let pane = |cx: &mut AsyncWindowContext| {
+        view.update(cx, |view, _| view.editor_pane(panel))
+            .ok()
+            .flatten()
+    };
+    let mut started = false;
+    for attempt in 0..SHOW_STEPS {
+        started =
+            pane(cx).is_some_and(|pane| pane.read_with(cx, |pane, _| pane.save_before_close()));
+        if started {
+            break;
         }
-        let pane = body.clone().downcast::<EditorPane>().ok()?;
-        pane.read(cx).has_unsaved_changes().then_some(pane)
-    }
-
-    /// When `panels` include an Editor with unsaved edits, asks about it and
-    /// closes them all after Save or Don't Save; Cancel keeps every one, as a
-    /// declined legacy close guard keeps the whole close. False when nothing
-    /// needs asking.
-    pub(super) fn close_asking_unsaved(
-        &mut self,
-        panels: &[PanelId],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.ask_unsaved(panels, AfterUnsaved::Tabs, window, cx)
-    }
-
-    /// The hook every close that removes `panels` calls first: when one is an
-    /// Editor with unsaved edits, asks Save / Don't Save / Cancel and then
-    /// finishes the close as `after` says; Cancel keeps everything. False
-    /// when nothing needs asking, and the caller closes as usual.
-    pub(super) fn ask_unsaved(
-        &mut self,
-        panels: &[PanelId],
-        after: AfterUnsaved,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some((panel, pane)) = panels
-            .iter()
-            .find_map(|panel| Some((panel.clone(), self.unsaved_editor(panel, cx)?)))
-        else {
-            return false;
-        };
-        let (title, path) = pane.read(cx).close_file();
-        let (message, detail) = unsaved_question(title, path);
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &message,
-            Some(&detail),
-            &["Save", "Don't Save", "Cancel"],
-            cx,
-        );
-        let rest: Vec<PanelId> = panels.iter().filter(|id| **id != panel).cloned().collect();
-        cx.spawn_in(window, async move |view, cx| {
-            let answer = answer.await;
+        if attempt == 0 {
             let _ = view.update_in(cx, |view, window, cx| {
-                match (answer, after) {
-                    (Ok(0), after) if pane.read(cx).save_before_close() => {
-                        let canvas = match after {
-                            AfterUnsaved::Tabs => {
-                                if !rest.is_empty() {
-                                    view.close_tabs(&rest, window, cx);
-                                }
-                                None
-                            }
-                            AfterUnsaved::Canvas(canvas, moves) => Some((canvas, moves)),
-                        };
-                        view.close_once_saved(panel, pane, canvas, cx);
-                    }
-                    (Ok(1), AfterUnsaved::Tabs) => {
-                        view.remove_terminal(&panel, true);
-                        if !rest.is_empty() {
-                            view.close_tabs(&rest, window, cx);
-                        }
-                    }
-                    // The draft goes first, so the canvas close no longer
-                    // meets an unsaved Editor.
-                    (Ok(1), AfterUnsaved::Canvas(canvas, moves)) => {
-                        view.remove_terminal(&panel, true);
-                        view.close_canvas(&canvas, moves);
-                    }
-                    _ => return,
-                }
+                view.show_panel(panel, window, cx);
                 cx.notify();
             });
-        })
-        .detach();
-        true
+        }
+        cx.background_executor().timer(STEP).await;
     }
-
-    /// Closes `panel` (or, with `canvas`, that canvas holding it) once its
-    /// save lands; a save that ends with the edits still unsaved (a conflict
-    /// or a write failure) keeps it open.
-    fn close_once_saved(
-        &mut self,
-        panel: PanelId,
-        pane: Entity<EditorPane>,
-        canvas: Option<CanvasClose>,
-        cx: &mut Context<Self>,
-    ) {
-        let mut saving = pane.read(cx).saving();
-        let mut canvas = canvas;
-        self.close_after_save = Some(cx.observe(&pane, move |view, pane, cx| {
-            let pane = pane.read(cx);
-            if !pane.has_unsaved_changes() {
-                view.close_after_save = None;
-                match canvas.take() {
-                    Some((canvas, moves)) => view.close_canvas(&canvas, moves),
-                    None => view.close_panel(&panel, cx),
-                }
-            } else if pane.saving() {
-                saving = true;
-            } else if saving {
-                view.close_after_save = None;
-            }
-        }));
+    if !started {
+        return false;
     }
+    let mut saving = false;
+    for _ in 0..SAVE_STEPS {
+        let Some(pane) = pane(cx) else { return false };
+        let (unsaved, busy) =
+            pane.read_with(cx, |pane, _| (pane.has_unsaved_changes(), pane.saving()));
+        if !unsaved {
+            return true;
+        }
+        if saving && !busy {
+            return false;
+        }
+        saving |= busy;
+        cx.background_executor().timer(STEP).await;
+    }
+    false
 }
 
-/// A canvas close: the canvas panel and the panels moving off it first.
-type CanvasClose = (PanelId, Vec<(PanelId, PlacementTarget)>);
+const STEP: Duration = Duration::from_millis(30);
+/// Up to 3 s for a covered file to show.
+const SHOW_STEPS: usize = 100;
+/// Up to 30 s for a save.
+const SAVE_STEPS: usize = 1000;
 
-/// How a close finishes once its unsaved Editor is saved or discarded.
-pub(super) enum AfterUnsaved {
-    /// Close the Editor, then the other panels asked about, as `close_tabs`.
-    Tabs,
-    /// Close this canvas (with the Editor on it) after the moves.
-    Canvas(PanelId, Vec<(PanelId, PlacementTarget)>),
-}
-
-/// Legacy `confirmUnsavedChanges` for one file.
-fn unsaved_question(title: &str, path: Option<&FilePath>) -> (String, String) {
-    let lost = "Your changes will be lost if you don't save them.";
-    let name = if title.is_empty() { "this file" } else { title };
-    let detail = match path {
-        Some(path) => {
-            let path = match path {
-                FilePath::Utf8(text) => text.clone(),
-                FilePath::UnixBytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-                FilePath::WindowsUtf16(units) => String::from_utf16_lossy(units),
-            };
-            format!("{path}\n\n{lost}")
-        }
-        None => {
-            format!("This file has not been saved yet. Save will prompt for a location.\n\n{lost}")
-        }
-    };
+/// Electron `confirmUnsavedChanges` for one file.
+fn unsaved_question(path: Option<&FilePath>) -> (String, String) {
+    let lost = "Unsaved changes will be lost.";
+    let path = path.map(|path| match path {
+        FilePath::Utf8(text) => text.clone(),
+        FilePath::UnixBytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        FilePath::WindowsUtf16(units) => String::from_utf16_lossy(units),
+    });
+    let name = path
+        .as_deref()
+        .and_then(|path| path.rsplit(['/', '\\']).find(|part| !part.is_empty()))
+        .unwrap_or("this file");
     (
-        format!("Do you want to save the changes you made to {name}?"),
-        detail,
+        format!("Save changes to {name}?"),
+        match &path {
+            Some(path) => format!("{path}\n\n{lost}"),
+            None => format!("Save to choose a location.\n\n{lost}"),
+        },
     )
 }
 
@@ -179,22 +126,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_unsaved_question_names_the_file_like_legacy() {
-        let (message, detail) =
-            unsaved_question("notes.md", Some(&FilePath::Utf8("docs/notes.md".into())));
+    fn the_unsaved_question_names_the_file_like_electron() {
         assert_eq!(
-            message,
-            "Do you want to save the changes you made to notes.md?"
+            unsaved_question(Some(&FilePath::Utf8("docs/notes.md".into()))),
+            (
+                "Save changes to notes.md?".into(),
+                "docs/notes.md\n\nUnsaved changes will be lost.".into()
+            )
         );
         assert_eq!(
-            detail,
-            "docs/notes.md\n\nYour changes will be lost if you don't save them."
+            unsaved_question(None),
+            (
+                "Save changes to this file?".into(),
+                "Save to choose a location.\n\nUnsaved changes will be lost.".into()
+            )
         );
-        let (message, detail) = unsaved_question("", None);
-        assert_eq!(
-            message,
-            "Do you want to save the changes you made to this file?"
-        );
-        assert!(detail.starts_with("This file has not been saved yet."));
     }
 }

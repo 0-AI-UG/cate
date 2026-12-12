@@ -20,6 +20,8 @@ crate::rpc::methods! {
         () => DocumentRpcResult<DocumentSnapshot>, Workspace, 5000;
     Apply, APPLY, "document.apply",
         crate::DocumentMutation => DocumentRpcResult<crate::DocumentAck>, Workspace, 5000;
+    PrepareClose, PREPARE_CLOSE, "document.prepareClose",
+        ClosePreparation => DocumentRpcResult<Vec<CloseBlocker>>, Workspace, 5000;
     Flush, FLUSH, "document.flush",
         () => DocumentRpcResult<u64>, Workspace, 10000;
     Resume, RESUME, "document.resume",
@@ -54,6 +56,34 @@ impl<T> From<Result<T, DocumentCommandError>> for DocumentRpcResult<T> {
             Err(error) => Self::Rejected(error),
         }
     }
+}
+
+/// Every panel one close would remove, including those on a canvas it removes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClosePreparation {
+    pub panels: Vec<PanelId>,
+}
+
+/// Work a close would end. The removal is refused unless its batch discards
+/// the panel with this exact `stamp`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloseBlocker {
+    pub panel: PanelId,
+    pub work: ClosingWork,
+    /// Identifies this work: the same for two Editors of one file, different
+    /// once another program runs or the text changes.
+    pub stamp: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum ClosingWork {
+    /// A terminal runs this program, unnamed when its name cannot be read.
+    Program { name: Option<String> },
+    /// No Editor outside the close shows this panel's unsaved file.
+    UnsavedFile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

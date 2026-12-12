@@ -66,7 +66,7 @@ fn create() -> Batch {
                 stack: DockId::new("main").unwrap(),
             },
         }],
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 fn title() -> Batch {
@@ -75,7 +75,7 @@ fn title() -> Batch {
             id: PanelId::new("surface").unwrap(),
             title: "saved offline after crash".into(),
         }],
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 async fn live(client: &mut LocalDocumentSession) {
@@ -481,7 +481,7 @@ fn client_and_engine_process_crashes_preserve_exactly_once_document_intent() {
                     id: PanelId::new("surface").unwrap(),
                     title: "queued during restart".into(),
                 }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         // Publish offline intent without polling the driver to transmit it.

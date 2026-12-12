@@ -1234,7 +1234,7 @@ fn a_second_window_cannot_take_or_release_the_page_another_window_drives() {
                         stack: DockId::new("main").unwrap(),
                     },
                 }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         let target = loop {
@@ -1341,7 +1341,7 @@ fn native_page_driver_session_claims_records_and_releases_a_tab() {
                         stack: DockId::new("main").unwrap(),
                     },
                 }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         let target = loop {
@@ -1898,7 +1898,7 @@ fn native_workspace_sessions_publish_and_read_completed_browser_downloads() {
                         stack: DockId::new("main").unwrap(),
                     },
                 }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         let before_navigation = loop {
@@ -1918,7 +1918,7 @@ fn native_workspace_sessions_publish_and_read_completed_browser_downloads() {
                         url: url.into(),
                     },
                 }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         let origin = loop {
@@ -1989,7 +1989,7 @@ fn native_workspace_sessions_publish_and_read_completed_browser_downloads() {
                     id: panel.clone(),
                     operation: BrowserTabOperation::Close { tab: 1 },
                 }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         while client.browser_download_origin(&panel, 1).is_some() {
@@ -2174,7 +2174,7 @@ fn create() -> Batch {
                 stack: DockId::new("main").unwrap(),
             },
         }],
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 
@@ -2254,7 +2254,7 @@ fn native_session_drives_inline_snapshot_edit_ack_and_events_and_retains_offline
                     id: PanelId::new("panel").unwrap(),
                     title: "offline".into(),
                 }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         client.disconnect();
@@ -2737,7 +2737,7 @@ fn recoverable_session_publishes_keys_before_wire_and_preserves_cancelled_save_a
                     id: PanelId::new("panel").unwrap(),
                     title: "during save".into(),
                 }],
-                discard: BTreeSet::new(),
+                discard: Default::default(),
             })
             .unwrap();
         // The queued worker still holds writer ownership through cancellation.

@@ -614,6 +614,9 @@ impl RpcService for DocumentService {
             rpc::Call::Apply(mutation) => bounded_output::<rpc::Apply>(
                 &apply_mutation(&self.document, self.page_titles.as_ref(), mutation).await,
             ),
+            rpc::Call::PrepareClose(request) => bounded_output::<rpc::PrepareClose>(
+                &DocumentRpcResult::from(self.document.prepare_close(request.panels).await),
+            ),
             rpc::Call::Flush(()) => {
                 bounded_output::<rpc::Flush>(&DocumentRpcResult::from(self.document.flush().await))
             }

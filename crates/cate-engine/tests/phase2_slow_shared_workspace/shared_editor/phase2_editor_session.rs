@@ -82,7 +82,7 @@ async fn client_discard_on_removal_retires_the_last_dirty_editor_buffer() {
     pair.a
         .submit(Batch {
             operations: vec![Operation::RemovePanel { id: ids[0].clone() }],
-            discard: [ids[0].clone()].into(),
+            discard: [(ids[0].clone(), cate_model::Discard::Anything)].into(),
         })
         .unwrap();
     pair.settle(2).await;
@@ -166,7 +166,7 @@ async fn changing_the_file_of_a_dirty_editor_requires_explicit_discard() {
     pair.a
         .submit(Batch {
             operations: vec![retarget],
-            discard: [ids[0].clone()].into(),
+            discard: [(ids[0].clone(), cate_model::Discard::Anything)].into(),
         })
         .unwrap();
     tokio::join!(

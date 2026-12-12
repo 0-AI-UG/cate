@@ -141,7 +141,7 @@ async fn seed(config: &EngineConfig) {
                     stack: cate_model::DockId::new("main").unwrap(),
                 },
             }],
-            discard: std::collections::BTreeSet::new(),
+            discard: Default::default(),
         },
     )
     .await;

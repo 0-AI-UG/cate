@@ -3,13 +3,13 @@ mod backup;
 use crate::{RuntimeEndpoint, browser_data_rpc::LeasedPageTitle};
 use cate_foundation::{External, JsonStore, Load, StoreError};
 use cate_model::{
-    Batch, BrowserPanelState, BrowserTabOperation, Change, ClientId, Document, DocumentError,
-    EpochId, FilePath, Operation, Panel, PanelId, PanelKind, WorktreeId,
+    Batch, BrowserPanelState, BrowserTabOperation, Change, ClientId, Discard, Document,
+    DocumentError, EpochId, FilePath, Operation, Panel, PanelId, PanelKind, WorktreeId,
 };
 use cate_protocol::{
-    DocumentAck, DocumentChanges, DocumentCommandError as CommandError, DocumentEvent,
-    DocumentMutation, DocumentSnapshot, DocumentWarning, EditorRevealPosition, EditorRevealRequest,
-    OperationKey, PersistenceProblem,
+    CloseBlocker, DocumentAck, DocumentChanges, DocumentCommandError as CommandError,
+    DocumentEvent, DocumentMutation, DocumentSnapshot, DocumentWarning, EditorRevealPosition,
+    EditorRevealRequest, OperationKey, PersistenceProblem,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -36,6 +36,12 @@ const CLIENTS: usize = 128;
 const RECEIPTS: usize = 256;
 const MAX_BATCH_BYTES: usize = 1024 * 1024;
 const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
+/// How long a close waits for the names of the programs it would end.
+const CLOSE_CHECK: Duration = Duration::from_secs(3);
+/// A guard could not read what a panel runs just now; the edit is tried again
+/// for a while.
+pub(crate) const GUARD_BUSY: &str = "terminal status busy";
+const GUARD_WAIT: Duration = Duration::from_secs(1);
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// How often the owner looks for edits to its file made by someone else.
 const EXTERNAL_CHECK: Duration = Duration::from_secs(1);
@@ -84,6 +90,16 @@ pub trait DocumentGuard: Send + Sync + 'static {
     fn prepare(&self, change: Change<'_>) -> Result<Box<dyn DocumentCommit>, DocumentError> {
         self.check(change)?;
         Ok(Box::new(()))
+    }
+
+    /// The work closing `closing` would end, as `check` judges it. `None`
+    /// while a program's name is still being read.
+    fn close_blockers(
+        &self,
+        _document: &Document,
+        _closing: &BTreeSet<PanelId>,
+    ) -> Option<Vec<CloseBlocker>> {
+        Some(Vec::new())
     }
 
     fn prepare_mutation(
@@ -182,6 +198,7 @@ enum Command {
         oneshot::Sender<Result<DocumentAck, CommandError>>,
     ),
     Snapshot(oneshot::Sender<Arc<DocumentSnapshot>>),
+    CloseBlockers(Vec<PanelId>, oneshot::Sender<Option<Vec<CloseBlocker>>>),
     RevealEditor {
         panel: PanelId,
         path: FilePath,
@@ -625,9 +642,20 @@ impl DocumentHandle {
             ));
         }
         fingerprint(&mutation.batch, MAX_BATCH_BYTES, false)?;
-        let (reply, receive) = oneshot::channel();
-        self.enqueue_mutation(Command::Apply(mutation, page_title_authorized, reply))?;
-        receive.await.map_err(|_| CommandError::Stopped)?
+        let deadline = Instant::now() + GUARD_WAIT;
+        loop {
+            let (reply, receive) = oneshot::channel();
+            let command = Command::Apply(mutation.clone(), page_title_authorized, reply);
+            self.enqueue_mutation(command)?;
+            match receive.await.map_err(|_| CommandError::Stopped)? {
+                Err(CommandError::InvalidBatch(reason))
+                    if reason == GUARD_BUSY && Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                result => return result,
+            }
+        }
     }
 
     pub(in crate::workspace) async fn publish_agent_caption(
@@ -779,6 +807,29 @@ impl DocumentHandle {
             .await
             .map_err(|_| CommandError::Stopped)?;
         receive.await.map_err(|_| CommandError::Stopped)
+    }
+
+    /// What a close of exactly `panels` would end, in their order. Changes
+    /// nothing; the removal checks the same again.
+    pub async fn prepare_close(
+        &self,
+        panels: Vec<PanelId>,
+    ) -> Result<Vec<CloseBlocker>, CommandError> {
+        let deadline = Instant::now() + CLOSE_CHECK;
+        loop {
+            let (reply, receive) = oneshot::channel();
+            self.commands
+                .send(Command::CloseBlockers(panels.clone(), reply))
+                .await
+                .map_err(|_| CommandError::Stopped)?;
+            if let Some(blockers) = receive.await.map_err(|_| CommandError::Stopped)? {
+                return Ok(blockers);
+            }
+            if Instant::now() >= deadline {
+                return Err(CommandError::LimitExceeded);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Observe the current terminal binding's durable incarnation.
@@ -977,7 +1028,10 @@ impl Owner {
             let key = self.next_key(REPOSITORY_CLIENT)?;
             let batch = Batch {
                 operations,
-                discard: retired,
+                discard: retired
+                    .into_iter()
+                    .map(|panel| (panel, Discard::Anything))
+                    .collect(),
             };
             let mutation = DocumentMutation {
                 epoch: self.epoch.clone(),
@@ -989,7 +1043,10 @@ impl Owner {
         };
         let batch = Batch {
             operations,
-            discard: agreed.intersection(&retired).cloned().collect(),
+            discard: agreed
+                .intersection(&retired)
+                .map(|panel| (panel.clone(), Discard::Anything))
+                .collect(),
         };
         let guard = Arc::clone(&self.guard);
         self.state
@@ -1021,7 +1078,10 @@ impl Owner {
             base_sequence: self.state.sequence,
             key: self.next_key(REPOSITORY_CLIENT)?,
             batch: Batch {
-                discard: discard.then(|| panel.clone()).into_iter().collect(),
+                discard: discard
+                    .then(|| (panel.clone(), Discard::Anything))
+                    .into_iter()
+                    .collect(),
                 operations: vec![Operation::ReplacePanel {
                     id: panel,
                     panel: after,
@@ -1723,6 +1783,14 @@ impl Owner {
                             let _ = reply.send(result);
                         }
                         Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
+                        Some(Command::CloseBlockers(panels, reply)) => {
+                            let closing = panels.iter().cloned().collect();
+                            let blockers = self.guard.close_blockers(&self.state.document, &closing).map(|mut blockers| {
+                                blockers.sort_by_key(|blocker| panels.iter().position(|panel| *panel == blocker.panel));
+                                blockers
+                            });
+                            let _ = reply.send(blockers);
+                        }
                         Some(Command::RevealEditor { panel, path, line, column, reply }) => {
                             let _ = reply.send(self.reveal_editor(panel, path, line, column));
                         }

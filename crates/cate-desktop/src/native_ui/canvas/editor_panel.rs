@@ -155,7 +155,10 @@ impl WorkspaceCanvas {
                 self.toggle_files_view(panel, FilesView::Explorer, cx)
             }
             PanelClaim::ToggleSearch => self.toggle_files_view(panel, FilesView::Search, cx),
-            PanelClaim::ZoomIn | PanelClaim::ZoomOut | PanelClaim::ZoomReset => {}
+            PanelClaim::RenamePanel
+            | PanelClaim::ZoomIn
+            | PanelClaim::ZoomOut
+            | PanelClaim::ZoomReset => {}
         }
     }
 

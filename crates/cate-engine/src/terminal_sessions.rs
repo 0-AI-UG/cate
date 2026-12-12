@@ -1,15 +1,15 @@
 use crate::{
-    DocumentCommit, DocumentGuard, TerminalOptions, TrustError, TrustHandle, TrustedProcess,
-    TrustedProcessError, TrustedProcessSpec,
+    DocumentCommit, DocumentGuard, TerminalOptions, TerminalWork, TrustError, TrustHandle,
+    TrustedProcess, TrustedProcessError, TrustedProcessSpec, workspace::GUARD_BUSY,
 };
 use cate_foundation::NativePtySize;
 use cate_model::{
-    AgentProvider, Change, Document, DocumentError, Panel, PanelId, PanelKind, TERMINAL_DEFINITION,
-    WorktreeId, WorktreeStatus,
+    AgentProvider, Change, Discard, Document, DocumentError, Panel, PanelId, PanelKind,
+    TERMINAL_DEFINITION, WorktreeId, WorktreeStatus,
 };
-use cate_protocol::trust_rpc::TrustHealth;
+use cate_protocol::{CloseBlocker, ClosingWork, trust_rpc::TrustHealth};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -384,9 +384,9 @@ impl TerminalSessions {
         }
         match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
             Status::Starting => Err(TerminalSessionError::Conflict),
-            Status::Resource(process) => match trust.cached_terminal_busy(process.id()) {
-                Ok(Some(true)) => Err(TerminalSessionError::Conflict),
-                Ok(_) => Ok(()),
+            Status::Resource(process) => match trust.terminal_work(process.id()) {
+                Ok(TerminalWork::None) => Ok(()),
+                Ok(_) => Err(TerminalSessionError::Conflict),
                 Err(_) => Err(TerminalSessionError::Busy),
             },
             Status::Idle | Status::Unsupported => Ok(()),
@@ -1591,33 +1591,51 @@ impl TerminalSessions {
             {
                 continue;
             }
-            if change.discard.contains(id) {
+            let discard = change.discard.get(id);
+            if discard == Some(&Discard::Anything) {
                 continue;
             }
-            if continuation::pending(slot) {
-                return Err(DocumentError::GuardRejected);
-            }
-            match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
-                // A shell at its prompt, or one still starting, closes
-                // freely, as in the legacy terminal (only a running program
-                // guards its close); a program it runs, or any other live
-                // process, needs the closer's explicit discard. Retiring a
-                // starting slot fences its late native adoption.
-                Status::Resource(process) => {
-                    if trust
-                        .cached_terminal_busy(process.id())
-                        .map_err(|_| DocumentError::InvalidOperation("terminal status busy"))?
-                        .unwrap_or(false)
-                    {
-                        return Err(DocumentError::GuardRejected);
-                    }
+            match slot_work(trust, slot).map_err(|_| DocumentError::InvalidOperation(GUARD_BUSY))? {
+                TerminalWork::None => {}
+                TerminalWork::Program(name)
+                    if discard
+                        .is_some_and(|discard| discard.covers(&program_stamp(slot, &name))) => {}
+                TerminalWork::Reading => {
+                    return Err(DocumentError::InvalidOperation(GUARD_BUSY));
                 }
-                Status::Starting | Status::Idle | Status::Unsupported => {}
+                TerminalWork::Program(_) => {
+                    return Err(DocumentError::GuardRejected);
+                }
             }
         }
         Ok(())
     }
 }
+/// A shell at its prompt, or one still starting, closes freely, as in the
+/// legacy terminal (only a running program guards its close); a program it
+/// runs, or any other live process, needs the closer's explicit discard.
+/// Retiring a starting slot fences its late native adoption.
+fn slot_work(trust: &TrustHandle, slot: &Slot) -> Result<TerminalWork, TrustError> {
+    if continuation::pending(slot) {
+        return Ok(TerminalWork::Program(None));
+    }
+    match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
+        Status::Resource(process) => trust.terminal_work(process.id()),
+        Status::Starting | Status::Idle | Status::Unsupported => Ok(TerminalWork::None),
+    }
+}
+
+/// Names the program `slot` runs. A second run of the same program in the
+/// same terminal is the same work: a shell loop starts one every moment, and
+/// its terminal could otherwise never be closed.
+fn program_stamp(slot: &Slot, name: &Option<String>) -> String {
+    format!(
+        "program {} {}",
+        slot.id.generation,
+        name.as_deref().unwrap_or_default()
+    )
+}
+
 fn terminal_binding<'a>(
     document: &'a Document,
     panel: &'a Panel,
@@ -1867,6 +1885,32 @@ impl DocumentGuard for TerminalSessions {
     }
     fn prepare(&self, change: Change<'_>) -> Result<Box<dyn DocumentCommit>, DocumentError> {
         self.prepare_change(change, None)
+    }
+    fn close_blockers(
+        &self,
+        _document: &Document,
+        closing: &BTreeSet<PanelId>,
+    ) -> Option<Vec<CloseBlocker>> {
+        let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(trust) = &state.trust else {
+            return Some(Vec::new());
+        };
+        let mut blockers = Vec::new();
+        for (id, slot) in &state.sessions {
+            if !closing.contains(id) {
+                continue;
+            }
+            match slot_work(trust, slot).ok()? {
+                TerminalWork::None => {}
+                TerminalWork::Reading => return None,
+                TerminalWork::Program(name) => blockers.push(CloseBlocker {
+                    panel: id.clone(),
+                    stamp: program_stamp(slot, &name),
+                    work: ClosingWork::Program { name },
+                }),
+            }
+        }
+        Some(blockers)
     }
     fn prepare_mutation(
         &self,
@@ -2199,7 +2243,10 @@ mod tests {
                     after: &after,
                     removed: &removed,
                     replaced: &empty,
-                    discard: &removed,
+                    discard: &removed
+                        .iter()
+                        .map(|id| (id.clone(), Discard::Anything))
+                        .collect(),
                 };
                 let reservation = sessions.prepare(change).unwrap();
                 assert!(matches!(
@@ -2226,7 +2273,7 @@ mod tests {
                     assert!(
                         sessions
                             .prepare(Change {
-                                discard: &empty,
+                                discard: &Default::default(),
                                 ..change
                             })
                             .is_err()
@@ -2313,7 +2360,7 @@ mod tests {
                     after: &after,
                     removed: &removed,
                     replaced: &empty,
-                    discard: &empty,
+                    discard: &Default::default(),
                 })
                 .expect("a starting terminal closes like legacy, without discard")
                 .commit();
@@ -2379,7 +2426,7 @@ mod tests {
                     after: &after,
                     removed: &removed,
                     replaced: &empty,
-                    discard: &empty,
+                    discard: &Default::default(),
                 })
                 .unwrap()
                 .commit();
@@ -2465,7 +2512,7 @@ mod tests {
                     after: &intermediate,
                     removed: &retired,
                     replaced: &no_ids,
-                    discard: &no_ids,
+                    discard: &Default::default(),
                 })
                 .unwrap()
                 .commit();
@@ -2493,7 +2540,7 @@ mod tests {
                     after: &after,
                     removed: &removed,
                     replaced: &empty,
-                    discard: &empty,
+                    discard: &Default::default(),
                 })
                 .unwrap()
                 .commit();
@@ -2506,7 +2553,7 @@ mod tests {
                         after: &before,
                         removed: &empty,
                         replaced: &empty,
-                        discard: &empty
+                        discard: &Default::default()
                     })
                     .is_err()
             );
@@ -2829,7 +2876,10 @@ mod tests {
                     after: &after,
                     removed: &ids,
                     replaced: &ids,
-                    discard: &ids,
+                    discard: &ids
+                        .iter()
+                        .map(|id| (id.clone(), Discard::Anything))
+                        .collect(),
                 })
                 .unwrap()
                 .commit();

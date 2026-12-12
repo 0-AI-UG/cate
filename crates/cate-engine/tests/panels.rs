@@ -13,7 +13,7 @@ impl DocumentGuard for Owner {
     fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {
         self.0.fetch_add(1, Ordering::SeqCst);
         let retired: BTreeSet<_> = change.removed.union(change.replaced).cloned().collect();
-        if retired.is_subset(change.discard) {
+        if retired.iter().all(|id| change.discard.contains_key(id)) {
             Ok(())
         } else {
             Err(DocumentError::GuardRejected)
@@ -32,7 +32,7 @@ fn record(kind: PanelKind) -> Panel {
 fn batch(operations: Vec<Operation>) -> Batch {
     Batch {
         operations,
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 #[test]
@@ -70,7 +70,7 @@ fn shared_global_and_panel_owner_checks_one_whole_batch_including_replacements()
     );
     assert_eq!(document, before);
     assert_eq!(owner.0.swap(0, Ordering::SeqCst), 1);
-    replace.discard.insert(id);
+    replace.discard.insert(id, cate_model::Discard::Anything);
     document
         .apply_batch(&replace, |change| guard.check(change))
         .unwrap();

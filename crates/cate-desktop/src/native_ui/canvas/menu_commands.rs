@@ -19,6 +19,9 @@ pub(in crate::native_ui) enum CanvasCommand {
     NewBrowser,
     /// An action on the focused panel.
     Panel(PanelAction),
+    /// Rename Panel picked from the menu bar or the palette. Its key is
+    /// `Panel(Rename)`, which a panel can claim.
+    PickRename,
     /// An action only a panel that claims it can take.
     Claimed(PanelClaim),
     /// Opens the toolbar's worktree list (legacy `openWorktreeMenu`,
@@ -34,6 +37,7 @@ fn claim_title(claim: PanelClaim) -> &'static str {
         PanelClaim::SaveFile => "Save",
         PanelClaim::ToggleFileExplorer => "Toggle File Explorer",
         PanelClaim::ToggleSearch => "Find in Files",
+        PanelClaim::RenamePanel => PanelAction::Rename.title(),
         PanelClaim::ZoomIn => "Zoom In",
         PanelClaim::ZoomOut => "Zoom Out",
         PanelClaim::ZoomReset => "Reset Zoom",
@@ -57,6 +61,7 @@ impl CanvasCommand {
             Self::NewTerminal => "New Terminal",
             Self::NewBrowser => "New Browser",
             Self::Panel(action) => action.title(),
+            Self::PickRename => PanelAction::Rename.title(),
             Self::Claimed(claim) => claim_title(claim),
             Self::OpenWorktreeMenu => "Parallel Worktrees",
             Self::Undo => "Undo",
@@ -84,17 +89,13 @@ impl WorkspaceCanvas {
             CanvasCommand::NewBrowser => self.spawn(SpawnKind::Browser, window, cx),
             CanvasCommand::Panel(PanelAction::Close) => {
                 if let Some(panel) = self.keyboard_panel(window, cx) {
-                    self.close_tabs(&[panel], window, cx);
+                    self.close(&[panel], window, cx);
                 }
             }
-            CanvasCommand::Panel(action) => {
-                if let Some(panel) = self.focused_panel()
-                    && self.panel_actions(&panel).concat().contains(&action)
-                {
-                    self.run_panel_action(&panel, action, window, cx);
-                    cx.notify();
-                }
-            }
+            CanvasCommand::Panel(PanelAction::Rename)
+                if self.run_claim(PanelClaim::RenamePanel, window, cx) => {}
+            CanvasCommand::PickRename => self.run_on_focused(PanelAction::Rename, window, cx),
+            CanvasCommand::Panel(action) => self.run_on_focused(action, window, cx),
             CanvasCommand::Claimed(claim) => {
                 self.run_claim(claim, window, cx);
             }
@@ -119,6 +120,15 @@ impl WorkspaceCanvas {
                     self.run_canvas_action(action, window, cx);
                 }
             }
+        }
+    }
+
+    fn run_on_focused(&mut self, action: PanelAction, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(panel) = self.focused_panel()
+            && self.panel_actions(&panel).concat().contains(&action)
+        {
+            self.run_panel_action(&panel, action, window, cx);
+            cx.notify();
         }
     }
 
@@ -148,6 +158,12 @@ impl WorkspaceCanvas {
     ) -> bool {
         match command {
             CanvasCommand::Panel(PanelAction::Close) => true,
+            CanvasCommand::Panel(PanelAction::Rename)
+                if self.claimant(PanelClaim::RenamePanel, window, cx).is_some() =>
+            {
+                true
+            }
+            CanvasCommand::PickRename => self.focused_actions()[PanelAction::Rename as usize],
             CanvasCommand::Panel(action) => self.focused_actions()[action as usize],
             CanvasCommand::Claimed(claim) => self.claimant(claim, window, cx).is_some(),
             _ => true,
@@ -158,13 +174,18 @@ impl WorkspaceCanvas {
     pub(super) fn claimed(
         &mut self,
         action: CanvasAction,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         claim_of(action).is_some_and(|claim| self.run_claim(claim, window, cx))
     }
 
-    fn run_claim(&mut self, claim: PanelClaim, window: &Window, cx: &mut Context<Self>) -> bool {
+    fn run_claim(
+        &mut self,
+        claim: PanelClaim,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(panel) = self.claimant(claim, window, cx) else {
             return false;
         };
@@ -172,6 +193,7 @@ impl WorkspaceCanvas {
             PanelClaim::SaveFile | PanelClaim::ToggleFileExplorer | PanelClaim::ToggleSearch => {
                 self.run_editor_claim(&panel, claim, cx)
             }
+            PanelClaim::RenamePanel => self.rename_key_in_browser(panel, window, cx),
             PanelClaim::ZoomIn | PanelClaim::ZoomOut | PanelClaim::ZoomReset => {
                 self.zoom_browser(panel, claim, cx)
             }
@@ -226,7 +248,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_tabs(panels, window, cx);
+        self.close(panels, window, cx);
     }
 
     /// The sidebar panel tree's in-place Rename.

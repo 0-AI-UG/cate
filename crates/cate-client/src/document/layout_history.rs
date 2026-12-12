@@ -88,7 +88,7 @@ impl LayoutHistory {
         if !operations.is_empty() {
             let batch = Batch {
                 operations,
-                discard: BTreeSet::new(),
+                discard: BTreeMap::new(),
             };
             if serde_json::to_writer(
                 super::Counter {
@@ -131,7 +131,7 @@ fn invert_in_order(
         next.apply_batch(
             &Batch {
                 operations: single.to_vec(),
-                discard: BTreeSet::new(),
+                discard: BTreeMap::new(),
             },
             |_| Ok(()),
         )
@@ -401,7 +401,7 @@ fn invert(
                 .apply_batch(
                     &Batch {
                         operations: operations.clone(),
-                        discard: BTreeSet::new(),
+                        discard: BTreeMap::new(),
                     },
                     |_| Ok(()),
                 )
@@ -464,7 +464,7 @@ fn invert(
 
     let inverse = Batch {
         operations,
-        discard: BTreeSet::new(),
+        discard: BTreeMap::new(),
     };
     if !panels.is_empty() && !inverse.operations.is_empty() {
         let mut restored = after.clone();

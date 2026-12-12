@@ -386,6 +386,21 @@ struct Registry {
     disk_parents: watch::Sender<BTreeSet<PathBuf>>,
 }
 
+/// Names one state of one buffer's text.
+fn text_stamp(head: &wire::Head) -> String {
+    let mut hash = Sha256::new();
+    hash.update(format!("{:?}", head.buffer));
+    for change in &head.version.heads {
+        hash.update(change);
+    }
+    let digest: String = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("text {digest}")
+}
+
 fn disk_parents(entries: &BTreeMap<TextBufferId, Entry>) -> BTreeSet<PathBuf> {
     entries
         .values()
@@ -1597,37 +1612,48 @@ impl TextBuffers {
     /// Workspace paths whose buffer holds unsaved edits. The document guard
     /// reads this synchronously; a closed or poisoned registry reports none,
     /// which keeps any draft (a removal then retains it as before).
-    pub(crate) fn unsaved_paths(&self) -> BTreeSet<PathBuf> {
+    pub(crate) fn unsaved(&self) -> BTreeMap<PathBuf, String> {
         if self.0.closed.load(Ordering::Acquire) {
-            return BTreeSet::new();
+            return BTreeMap::new();
         }
         let Ok(state) = self.0.registry.lock() else {
-            return BTreeSet::new();
+            return BTreeMap::new();
         };
         let heads = state.heads.borrow();
         state
             .entries
             .iter()
-            .filter(|(id, _)| heads.get(id).is_some_and(|head| head.dirty))
-            .map(|(_, entry)| entry.path.clone())
+            .filter_map(|(id, entry)| {
+                let head = heads.get(id).filter(|head| head.dirty)?;
+                Some((entry.path.clone(), text_stamp(head)))
+            })
             .collect()
     }
 
-    /// Retires the buffers of `paths` and their unsaved edits: an Editor
-    /// closed with explicit discard. A buffer with a save in flight stays.
-    pub(crate) fn discard_paths(&self, paths: &BTreeSet<PathBuf>) {
-        if paths.is_empty() || self.0.closed.load(Ordering::Acquire) {
+    /// Retires these buffers with their unsaved edits: an Editor closed with
+    /// explicit discard. A buffer with a save in flight stays, as does one
+    /// that no longer holds exactly the discarded text.
+    pub(crate) fn discard(&self, texts: &BTreeMap<PathBuf, String>) {
+        if texts.is_empty() || self.0.closed.load(Ordering::Acquire) {
             return;
         }
         let Ok(mut state) = self.0.registry.lock() else {
             return;
         };
-        let retired: Vec<TextBufferId> = state
-            .entries
-            .iter()
-            .filter(|(_, entry)| paths.contains(&entry.path) && entry.save.is_none())
-            .map(|(id, _)| *id)
-            .collect();
+        let retired: Vec<TextBufferId> = {
+            let heads = state.heads.borrow();
+            state
+                .entries
+                .iter()
+                .filter(|(id, entry)| {
+                    entry.save.is_none()
+                        && texts.get(&entry.path).is_some_and(|text| {
+                            heads.get(id).is_some_and(|head| text_stamp(head) == *text)
+                        })
+                })
+                .map(|(id, _)| *id)
+                .collect()
+        };
         for id in retired {
             if state.publish(id, None).is_err() {
                 continue;

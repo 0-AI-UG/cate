@@ -564,7 +564,7 @@ fn a_second_native_client_opens_a_different_file_in_the_same_editor_record() {
         second
             .submit(Batch {
                 operations: vec![Operation::RemovePanel { id: id.clone() }],
-                discard: [id.clone()].into(),
+                discard: [(id.clone(), cate_model::Discard::Anything)].into(),
             })
             .unwrap();
         let removed = async |session: &mut LocalDocumentSession| {

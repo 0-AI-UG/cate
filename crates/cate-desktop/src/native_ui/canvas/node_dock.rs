@@ -2,11 +2,7 @@
 //! bar and the shown tab's content, split dividers, and the grab strip of a
 //! split node. Ported from the legacy CanvasNode, DockTabStack and DockTabBar.
 
-use super::{
-    WorkspaceCanvas,
-    agent_status::agent_title,
-    terminal_close::{TerminalClose, terminal_close},
-};
+use super::{WorkspaceCanvas, agent_status::agent_title};
 use crate::native_ui::worker::Request;
 use cate_model::{
     Axis, CanvasNode, Dock, DockId, EpochId, NodeId, Operation, PanelId, PanelKind, Point, Rect,
@@ -742,9 +738,7 @@ impl WorkspaceCanvas {
                     MouseButton::Middle,
                     cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
-                        if !view.close_terminal_tab(&panel, window, cx) {
-                            view.close_panel(&panel, cx);
-                        }
+                        view.close(std::slice::from_ref(&panel), window, cx);
                     }),
                 )
             })
@@ -796,9 +790,7 @@ impl WorkspaceCanvas {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
-                            if !view.close_terminal_tab(&close, window, cx) {
-                                view.close_panel(&close, cx);
-                            }
+                            view.close(std::slice::from_ref(&close), window, cx);
                         })),
                 )
             })
@@ -876,38 +868,6 @@ impl WorkspaceCanvas {
             self.select_canvas(Some(canvas.clone()));
             self.dock_state.shown_canvas = Some(canvas);
         }
-    }
-
-    pub(super) fn close_panel(&mut self, panel: &PanelId, cx: &mut Context<Self>) {
-        let Some(epoch) = self.editable_epoch().cloned() else {
-            return;
-        };
-        let Some(record) = self.document.panels.get(panel) else {
-            return;
-        };
-        let operation = match record.kind {
-            PanelKind::Canvas => return,
-            PanelKind::Terminal => match terminal_close(self.terminals.get(panel), false) {
-                TerminalClose::Recoverable => {
-                    Operation::CloseRecoverableTerminal { id: panel.clone() }
-                }
-                TerminalClose::Remove { discard } => {
-                    self.remove_terminal(panel, discard);
-                    cx.notify();
-                    return;
-                }
-            },
-            _ => Operation::RemovePanel { id: panel.clone() },
-        };
-        self.layout_send_failed = self
-            .requests
-            .try_send(Request::DockLayout {
-                folder: self.folder.clone(),
-                epoch,
-                operation: Box::new(operation),
-            })
-            .is_err();
-        cx.notify();
     }
 
     fn begin_split_drag(

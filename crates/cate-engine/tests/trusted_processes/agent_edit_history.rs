@@ -1155,7 +1155,7 @@ fn captured_pull_request_uses_unambiguous_checkout_and_survives_removal() {
                 operations: vec![Operation::RemovePanel {
                     id: terminal.clone(),
                 }],
-                discard: [terminal].into(),
+                discard: [(terminal, cate_model::Discard::Anything)].into(),
             },
         )
         .await;
@@ -1356,7 +1356,10 @@ fn seed_native_desktop_review_history() {
                 .cloned()
                 .map(|id| Operation::RemovePanel { id })
                 .collect(),
-            discard: removed.into_iter().collect(),
+            discard: removed
+                .into_iter()
+                .map(|id| (id, cate_model::Discard::Anything))
+                .collect(),
         };
         assert!(matches!(
             panel_change(&mut peer, &epoch, 2, created.sequence, remove).await,
@@ -1694,7 +1697,10 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
                     id: s.id.panel.clone(),
                 })
                 .collect(),
-            discard: sessions.iter().map(|s| s.id.panel.clone()).collect(),
+            discard: sessions
+                .iter()
+                .map(|s| (s.id.panel.clone(), cate_model::Discard::Anything))
+                .collect(),
         };
         assert!(matches!(
             panel_change(&mut peer, &epoch, 2, 1, removal).await,

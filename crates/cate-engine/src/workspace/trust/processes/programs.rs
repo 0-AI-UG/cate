@@ -62,6 +62,17 @@ impl ForegroundNames {
         }
     }
 
+    /// As `program`, but `None` until the name has been read.
+    pub(super) fn read_program(
+        &mut self,
+        id: TrustedProcessId,
+        group: u32,
+    ) -> Option<ForegroundProgram> {
+        let program = self.program(id, group);
+        self.by_process.get(&id)?.name.get()?;
+        Some(program)
+    }
+
     /// Forgets processes no longer at a prompt-less foreground.
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&TrustedProcessId) -> bool) {
         self.by_process.retain(|id, _| keep(id));

@@ -243,22 +243,7 @@ impl FilesPanels {
     /// confirming an action get a short while to finish; false while one
     /// still needs to.
     pub async fn leave_workspace(&mut self, client: &mut LocalReconnectSession) -> bool {
-        // Sends a draft typed just before leaving; only then is there an
-        // answer to wait for.
-        self.reconcile(client);
-        let _ = timeout(SETTLE_DEADLINE, async {
-            while self.sessions().any(FilesSession::editor_pending) {
-                let retry = self.retry_deadline();
-                tokio::select! {
-                    stepped = client.step() => if stepped.is_err() {
-                        break;
-                    },
-                    () = sleep_until(retry.unwrap_or_else(Instant::now)), if retry.is_some() => {}
-                }
-                self.reconcile(client);
-            }
-        })
-        .await;
+        self.settle(client, None).await;
         if !self.can_leave_editor() {
             return false;
         }
@@ -275,6 +260,42 @@ impl FilesPanels {
             client.release_files_view(session.view());
         }
         true
+    }
+
+    /// Sends what was typed last in `panels`, or in every panel, and waits a
+    /// short while for the runtime to have it. False while it does not. Text it
+    /// cannot take is not waited for; `undelivered` names it.
+    pub async fn settle(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        panels: Option<&[PanelId]>,
+    ) -> bool {
+        let sending = |files: &Self| {
+            files.panels.iter().any(|(panel, files)| {
+                panels.is_none_or(|panels| panels.contains(panel)) && files.session.editor_sending()
+            })
+        };
+        // Only a draft already on its way has an answer to wait for.
+        self.reconcile(client);
+        let _ = timeout(SETTLE_DEADLINE, async {
+            while sending(self) {
+                let retry = self.retry_deadline();
+                tokio::select! {
+                    stepped = client.step() => if stepped.is_err() {
+                        break;
+                    },
+                    () = sleep_until(retry.unwrap_or_else(Instant::now)), if retry.is_some() => {}
+                }
+                self.reconcile(client);
+            }
+        })
+        .await;
+        !sending(self)
+    }
+
+    /// The revision of text in `panel` that the runtime cannot take.
+    pub fn undelivered(&self, panel: &PanelId) -> Option<u64> {
+        self.panels.get(panel)?.session.editor_undelivered()
     }
 
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession) {

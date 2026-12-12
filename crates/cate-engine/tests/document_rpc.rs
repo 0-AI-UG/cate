@@ -17,14 +17,7 @@ use cate_test_support::TestRun;
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    future::Future,
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, fs, future::Future, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{ReadHalf, WriteHalf},
     net::UnixStream,
@@ -36,7 +29,11 @@ use tokio::{
 struct Guard;
 impl DocumentGuard for Guard {
     fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {
-        if change.removed.is_subset(change.discard) {
+        if change
+            .removed
+            .iter()
+            .all(|id| change.discard.contains_key(id))
+        {
             Ok(())
         } else {
             Err(DocumentError::GuardRejected)
@@ -581,7 +578,7 @@ fn desktop_stateless_window_close_undo_restores_canvas_children_and_relations() 
         };
         let batch = |operations| Batch {
             operations,
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         };
         a.submit(batch(vec![
             panel(
@@ -694,7 +691,7 @@ fn desktop_title_and_relation_undo_preserves_peer_relation_replacement() {
         };
         let batch = |operations| Batch {
             operations,
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         };
         a.submit(batch(vec![
             panel(
@@ -853,7 +850,7 @@ fn desktop_mixed_layout_undo_preserves_a_peers_split_resize_and_redoes_only_geom
         };
         let batch = |operations| Batch {
             operations,
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         };
         a.submit(batch(vec![
             panel(
@@ -1015,7 +1012,7 @@ fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_
                     window(&peer_window, DockId::new("peer-tab").unwrap()),
                 ),
             ],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         })
         .unwrap();
         await_layout_sequence(&mut a, 1).await;
@@ -1034,7 +1031,7 @@ fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_
                     target: PlacementTarget::Tab { stack, index: 2 },
                 },
             ],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         })
         .unwrap();
         await_layout_sequence(&mut a, 2).await;
@@ -1057,7 +1054,7 @@ fn desktop_batch_placement_undo_restores_all_roots_or_preserves_the_entire_peer_
                 id: peer,
                 target: window(&first, DockId::new("new-peer-tab").unwrap()),
             }],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         })
         .unwrap();
         await_layout_sequence(&mut b, 5).await;
@@ -1127,14 +1124,14 @@ fn desktop_placement_undo_restores_a_collapsed_split_and_preserves_peer_moves() 
                     window(&unrelated, DockId::new("peer-stack").unwrap()),
                 ),
             ],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         })
         .unwrap();
         await_layout_sequence(&mut a, 1).await;
         let original = confirmed(&a).windows[&main].clone();
         let move_panel = |id, target| Batch {
             operations: vec![Operation::MovePanel { id, target }],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         };
         let detached_stack = DockId::new("detached-stack").unwrap();
         a.submit(move_panel(
@@ -1222,7 +1219,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
                     },
                 },
             ],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         })
         .unwrap();
         await_layout_sequence(&mut a, 1).await;
@@ -1232,7 +1229,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
                 node: node.clone(),
                 rect,
             }],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         };
         let observed = |session: &LocalDocumentSession| {
             session
@@ -1819,7 +1816,7 @@ fn batch(id: &str, data: &str) -> Batch {
                 stack: DockId::new("main").unwrap(),
             },
         }],
-        discard: BTreeSet::new(),
+        discard: Default::default(),
     }
 }
 fn mutation(snapshot: &DocumentSnapshot, counter: u64, batch: Batch) -> DocumentMutation {
@@ -1928,7 +1925,7 @@ fn client_connection_recovers_a_lost_native_ack_then_sends_offline_edits_without
                 id: PanelId::new("panel").unwrap(),
                 title: "offline edit".into(),
             }],
-            discard: BTreeSet::new(),
+            discard: Default::default(),
         })
         .unwrap();
         assert_eq!(
@@ -2318,7 +2315,7 @@ fn bulk_subscription_installs_a_large_atomic_snapshot_then_delivers_following_ev
                         id: PanelId::new("large-0").unwrap(),
                         title: "after capture".into(),
                     }],
-                    discard: BTreeSet::new(),
+                    discard: Default::default(),
                 },
             ))
             .await

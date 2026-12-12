@@ -752,8 +752,6 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
 
 #[tokio::test]
 async fn a_closed_failed_setup_terminal_is_no_longer_a_navigation_target() {
-    use crate::native_ui::layout_session::{editable_epoch, remove_terminal};
-
     tokio::time::timeout(Duration::from_secs(15), async {
         let provider = AgentProvider::Codex;
         let mut workspace = SetupWorkspace::open(&[provider], None).await;
@@ -781,8 +779,13 @@ async fn a_closed_failed_setup_terminal_is_no_longer_a_navigation_target() {
             (provider, AgentSetupAction::SignIn, &panel)
         );
 
-        let epoch = editable_epoch(&workspace.client).unwrap().clone();
-        remove_terminal(Some(&mut workspace.client), &epoch, &panel, true).unwrap();
+        workspace
+            .client
+            .submit(cate_model::Batch {
+                operations: vec![cate_model::Operation::RemovePanel { id: panel.clone() }],
+                discard: [(panel.clone(), cate_model::Discard::Anything)].into(),
+            })
+            .unwrap();
         while workspace
             .client
             .session()
@@ -852,8 +855,6 @@ async fn a_failed_native_version_probe_has_a_distinct_provider_settings_diagnost
 
 #[tokio::test]
 async fn closing_a_running_setup_terminal_restores_the_original_provider_action() {
-    use crate::native_ui::layout_session::{editable_epoch, remove_terminal};
-
     tokio::time::timeout(Duration::from_secs(15), async {
         let provider = AgentProvider::Codex;
         let mut workspace = SetupWorkspace::open(&[provider], None).await;
@@ -877,8 +878,13 @@ async fn closing_a_running_setup_terminal_restores_the_original_provider_action(
             Some(&panel)
         );
 
-        let epoch = editable_epoch(&workspace.client).unwrap().clone();
-        remove_terminal(Some(&mut workspace.client), &epoch, &panel, true).unwrap();
+        workspace
+            .client
+            .submit(cate_model::Batch {
+                operations: vec![cate_model::Operation::RemovePanel { id: panel.clone() }],
+                discard: [(panel.clone(), cate_model::Discard::Anything)].into(),
+            })
+            .unwrap();
         while workspace
             .client
             .session()

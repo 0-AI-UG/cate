@@ -16,6 +16,7 @@ fn generated_method_catalog_preserves_names_scopes_deadlines_and_version_inclusi
         ("document.releaseBulk", MethodScope::Workspace, 1000),
         ("document.snapshot", MethodScope::Workspace, 5000),
         ("document.apply", MethodScope::Workspace, 5000),
+        ("document.prepareClose", MethodScope::Workspace, 5000),
         ("document.flush", MethodScope::Workspace, 10000),
         ("document.resume", MethodScope::Workspace, 5000),
         ("document.subscribe", MethodScope::Workspace, 5000),

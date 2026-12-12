@@ -1323,6 +1323,17 @@ impl LocalReconnectSession {
     pub fn submit(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
         self.session.submit(batch)
     }
+    /// Submits an edit that shows only once the runtime accepted it.
+    pub fn submit_held(&mut self, batch: Batch) -> Result<LocalEditId, DocumentConnectionIssue> {
+        self.session.submit_held(batch)
+    }
+    /// The programs and unsaved files that removing exactly `panels` would end.
+    pub async fn prepare_close(
+        &mut self,
+        panels: Vec<cate_model::PanelId>,
+    ) -> Result<Vec<cate_protocol::CloseBlocker>, DocumentTransportError> {
+        self.session.prepare_close(panels).await
+    }
     pub fn submit_layout_history(
         &mut self,
         direction: LayoutHistoryDirection,

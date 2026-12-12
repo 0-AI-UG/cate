@@ -49,7 +49,10 @@ async fn update_panel(
             },
             batch: Batch {
                 operations: vec![operation],
-                discard: discard.into_iter().collect(),
+                discard: discard
+                    .into_iter()
+                    .map(|id| (id, cate_model::Discard::Anything))
+                    .collect(),
             },
         })
         .await
