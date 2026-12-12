@@ -951,6 +951,9 @@ stays available for correction.
 
 ## Runtime Git identity
 
+Commits use the Git setup of the login shell's user. This section is for a
+host whose runtime has no login shell.
+
 For repositories that omit a Git author, place an owner-only file
 `device/git-config` under the workspace runtime's data root. The device
 directory uses mode `0700`, and the file uses mode `0600`.

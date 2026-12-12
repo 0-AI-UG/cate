@@ -62,11 +62,15 @@ impl Failed {
         refused(refusal, &self.stderr)
     }
 
+    pub(super) fn first_line(&self) -> Option<String> {
+        first_line(&self.stderr)
+    }
+
     /// For an operation that took effect before its hook failed.
     pub(super) fn hook(&self, done: &str) -> RpcError {
         error(
             RpcErrorCode::Conflict,
-            &match first_line(&self.stderr) {
+            &match self.first_line() {
                 Some(line) => format!("{done}, but a hook then failed: {line}"),
                 None => format!("{done}, but a hook then failed."),
             },

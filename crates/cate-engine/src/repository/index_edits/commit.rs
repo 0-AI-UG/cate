@@ -6,7 +6,7 @@ use super::{
 };
 use crate::repository::{
     MAX_GIT_METADATA_BYTES, MAX_GIT_METADATA_DEPTH, MAX_GIT_METADATA_ENTRIES, error,
-    git_identity::GitIdentity, metadata_limit, status::TreeBudget,
+    git_identity::GitIdentity, metadata_limit, status::TreeBudget, user_git::HostedGit,
 };
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -39,9 +39,14 @@ use std::{
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 
+/// For the hooks before a commit and the signature together.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(35);
+
 mod hooks;
+mod native;
 mod reflog;
 mod signing;
 pub(crate) use signing::cleanup as cleanup_signing_stages;
@@ -68,6 +73,7 @@ pub(in crate::repository) fn apply(
     storage: &Path,
     authority: &TrustCursor,
     identity: &GitIdentity,
+    git: &HostedGit,
     request: CreateCommitRequest,
     cancelled: &AtomicBool,
 ) -> Result<(CommitReceipt, PostCommit), RpcError> {
@@ -122,15 +128,32 @@ pub(in crate::repository) fn apply(
                 Ok(())
             };
             verify()?;
-            let (signature, signing) = identity.signature(&read.repo)?;
+            let native = git.as_deref().map(|git| native::NativeCommit {
+                git,
+                read,
+                deadline: Instant::now() + COMMIT_TIMEOUT,
+                cancelled,
+            });
+            let (signature, signing) = match &native {
+                Some(native) => (native.author()?, None),
+                None => identity.signature(&read.repo)?,
+            };
+            let draft = match &native {
+                Some(native) => native.clean(&request.message)?,
+                None => request.message.clone(),
+            };
             let mut message = hooks::prepare(
                 read,
                 storage,
+                native.as_ref(),
                 &index.bytes,
-                &request.message,
+                &draft,
                 &signature,
                 cancelled,
             )?;
+            if let Some(native) = &native {
+                message = native.clean(&message)?;
+            }
             verify()?;
             let head_reflog = if symbolic {
                 reflog::HeadReflog::prepare(read).map_err(index_error)?
@@ -159,26 +182,33 @@ pub(in crate::repository) fn apply(
             if !message.ends_with('\n') {
                 message.push('\n');
             }
-            let mut commit = objs::Commit {
-                tree,
-                parents: observed.head.parent.into_iter().collect(),
-                author: signature.clone(),
-                committer: signature.clone(),
-                encoding: None,
-                message: message.into(),
-                extra_headers: Vec::new(),
-            };
-            if let Some(signing) = signing {
-                signing::sign(
-                    &mut commit,
-                    read.repo.object_hash(),
-                    signing,
-                    storage,
-                    cancelled,
-                )?;
+            let (commit, committer) = if let Some(native) = &native {
+                let (id, commit) =
+                    native.create(tree, observed.head.parent, &signature, &message)?;
                 verify()?;
-            }
-            let commit = write_object(read, &commit)?;
+                (id, commit.committer)
+            } else {
+                let mut commit = objs::Commit {
+                    tree,
+                    parents: observed.head.parent.into_iter().collect(),
+                    author: signature.clone(),
+                    committer: signature.clone(),
+                    encoding: None,
+                    message: message.into(),
+                    extra_headers: Vec::new(),
+                };
+                if let Some(signing) = signing {
+                    signing::sign(
+                        &mut commit,
+                        read.repo.object_hash(),
+                        signing,
+                        storage,
+                        cancelled,
+                    )?;
+                    verify()?;
+                }
+                (write_object(read, &commit)?, signature.clone())
+            };
             let expected = observed
                 .head
                 .parent
@@ -186,7 +216,7 @@ pub(in crate::repository) fn apply(
                     PreviousValue::MustExistAndMatch(Target::Object(id))
                 });
             let mut time = gix::date::parse::TimeBuf::default();
-            let committer = signature.to_ref(&mut time);
+            let committer = committer.to_ref(&mut time);
             let head_line = head_reflog
                 .as_ref()
                 .map(|_| reflog::line(observed.head.parent, commit, committer, &subject))
@@ -261,6 +291,7 @@ impl PostCommit {
         root: &Path,
         storage: &Path,
         authority: &TrustCursor,
+        git: &HostedGit,
         cancelled: &AtomicBool,
     ) -> Result<(), RpcError> {
         if authority != &self.authority {
@@ -272,7 +303,7 @@ impl PostCommit {
         if read_head(&read)?.parent != Some(self.commit) {
             return Err(stale());
         }
-        hooks::post_commit(&read, &self.signature, cancelled)
+        hooks::post_commit(&read, git.as_deref(), &self.signature, cancelled)
     }
 }
 
@@ -470,6 +501,29 @@ fn read_head(read: &RepositoryRead<'_>) -> Result<ObservedHead, RpcError> {
         parent,
         tree,
     })
+}
+
+/// Whether two index files stage the same content. Git rewrites an index for
+/// new file times alone.
+fn same_content(read: &RepositoryRead<'_>, index: &[u8], other: &[u8]) -> bool {
+    fn entries(state: &State) -> impl Iterator<Item = (&BStr, ObjectId, entry::Mode, u32, bool)> {
+        state.entries().iter().map(|entry| {
+            let added = entry.flags.contains(entry::Flags::INTENT_TO_ADD);
+            (
+                entry.path(state),
+                entry.id,
+                entry.mode,
+                entry.stage_raw(),
+                added,
+            )
+        })
+    }
+    let hash = read.repo.object_hash();
+    index == other
+        || matches!(
+            (decode(Some(index), hash), decode(Some(other), hash)),
+            (Ok(index), Ok(other)) if entries(&index).eq(entries(&other))
+        )
 }
 
 fn staged_files(

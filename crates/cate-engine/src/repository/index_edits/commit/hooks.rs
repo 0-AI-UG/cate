@@ -1,6 +1,11 @@
 //! Typed Git hook execution for an explicit staged commit in a trusted checkout.
 
-use super::{RepositoryRead, error, index, real_directory};
+use super::{
+    RepositoryRead, error, index,
+    native::{NativeCommit, as_author},
+    real_directory, same_content,
+};
+use crate::repository::user_git::UserGit;
 use cate_foundation::{fill_random, prepare_private_directory};
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -28,23 +33,29 @@ const PREPARE_TIMEOUT: Duration = Duration::from_secs(25);
 const POST_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGE_FILE: &str = "COMMIT_EDITMSG";
 
+/// The message the hooks leave. They work on a copy of the staged index, and
+/// the commit is refused when they change what it contains.
 pub(super) fn prepare(
     read: &RepositoryRead<'_>,
     storage: &Path,
+    native: Option<&NativeCommit<'_>>,
     expected_index: &[u8],
     message: &str,
     signature: &Signature,
     cancelled: &AtomicBool,
 ) -> Result<String, RpcError> {
-    let deadline = Instant::now() + PREPARE_TIMEOUT;
+    let deadline = native.map_or_else(
+        || Instant::now() + PREPARE_TIMEOUT,
+        |native| native.deadline,
+    );
     check_deadline(deadline, cancelled)?;
-    let snapshot = HookSnapshot::new(storage)?;
+    let snapshot = PrivateFolder::new(storage)?;
     let index_path = snapshot.path.join("index");
     let message_path = snapshot.path.join(MESSAGE_FILE);
-    HookSnapshot::create(&index_path)?
+    PrivateFolder::create(&index_path)?
         .write_all(expected_index)
         .map_err(|_| storage_error())?;
-    let mut draft = HookSnapshot::create(&message_path)?;
+    let mut draft = PrivateFolder::create(&message_path)?;
     draft
         .write_all(message.as_bytes())
         .map_err(|_| storage_error())?;
@@ -62,13 +73,15 @@ pub(super) fn prepare(
     ] {
         run(
             read,
+            native.map(|native| native.git),
             hook,
             Some(&index_path),
             deadline,
             signature,
             cancelled,
         )?;
-        if directory.read().ok().flatten().as_deref() != Some(expected_index) {
+        let staged = directory.read().ok().flatten();
+        if !staged.is_some_and(|staged| same_content(read, &staged, expected_index)) {
             return Err(error(
                 RpcErrorCode::Conflict,
                 "Git commit hook changed the staged index. Review and stage its changes before committing.",
@@ -82,11 +95,13 @@ pub(super) fn prepare(
 
 pub(super) fn post_commit(
     read: &RepositoryRead<'_>,
+    git: Option<&UserGit>,
     signature: &Signature,
     cancelled: &AtomicBool,
 ) -> Result<(), RpcError> {
     run(
         read,
+        git,
         Hook::PostCommit,
         None,
         Instant::now() + POST_TIMEOUT,
@@ -104,6 +119,7 @@ enum Hook<'a> {
 
 fn run(
     read: &RepositoryRead<'_>,
+    git: Option<&UserGit>,
     hook: Hook<'_>,
     index_path: Option<&Path>,
     deadline: Instant,
@@ -112,33 +128,16 @@ fn run(
 ) -> Result<(), RpcError> {
     check_deadline(deadline, cancelled)?;
     read.verify()?;
-    let name = OsStr::from_bytes(signature.name.as_ref());
-    let email = OsStr::from_bytes(signature.email.as_ref());
-    let mut command = Command::new("/usr/bin/git");
-    command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_ATTR_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_EDITOR", ":")
-        .env("GIT_AUTHOR_NAME", name)
-        .env("GIT_AUTHOR_EMAIL", email)
-        .env("GIT_COMMITTER_NAME", name)
-        .env("GIT_COMMITTER_EMAIL", email)
-        .current_dir(read.root)
-        .args(["-c", "core.fsmonitor=false", "--git-dir"])
-        .arg(&read.layout.admin)
-        .arg("--work-tree")
-        .arg(read.root)
-        .args(["hook", "run", "--ignore-missing"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
+    let mut command = match git {
+        Some(git) => {
+            let mut command = git.command(read);
+            as_author(&mut command, signature);
+            command.env("GIT_EDITOR", ":");
+            command
+        }
+        None => isolated(read, signature),
+    };
+    command.args(["hook", "run", "--ignore-missing"]);
     if let Some(path) = index_path {
         command
             .env("GIT_INDEX_FILE", path)
@@ -159,6 +158,17 @@ fn run(
             command.arg("--").arg(path);
         }
         Hook::PreCommit | Hook::PostCommit => {}
+    }
+    if git.is_some() {
+        return UserGit::mutate(command, deadline, cancelled)?.map_err(|failed| {
+            let reason = failed
+                .first_line()
+                .map_or_else(|| ".".into(), |line| format!(": {line}"));
+            error(
+                RpcErrorCode::Conflict,
+                &format!("The {name} hook stopped the commit{reason}"),
+            )
+        });
     }
     let mut child = command
         .spawn()
@@ -191,13 +201,44 @@ fn run(
     }
 }
 
-struct HookSnapshot {
+fn isolated(read: &RepositoryRead<'_>, signature: &Signature) -> Command {
+    let name = OsStr::from_bytes(signature.name.as_ref());
+    let email = OsStr::from_bytes(signature.email.as_ref());
+    let mut command = Command::new("/usr/bin/git");
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_EDITOR", ":")
+        .env("GIT_AUTHOR_NAME", name)
+        .env("GIT_AUTHOR_EMAIL", email)
+        .env("GIT_COMMITTER_NAME", name)
+        .env("GIT_COMMITTER_EMAIL", email)
+        .current_dir(read.root)
+        .args(["-c", "core.fsmonitor=false", "--git-dir"])
+        .arg(&read.layout.admin)
+        .arg("--work-tree")
+        .arg(read.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    command
+}
+
+/// Files for Git and its hooks, gone when this is dropped.
+pub(super) struct PrivateFolder {
     path: PathBuf,
     identity: (u64, u64),
 }
 
-impl HookSnapshot {
-    fn new(storage: &Path) -> Result<Self, RpcError> {
+impl PrivateFolder {
+    pub(super) fn new(storage: &Path) -> Result<Self, RpcError> {
         if storage.canonicalize().ok().as_deref() != Some(storage) {
             return Err(storage_error());
         }
@@ -214,6 +255,15 @@ impl HookSnapshot {
             .flatten()
             .ok_or_else(storage_error)?;
         Ok(Self { path, identity })
+    }
+
+    /// A new file with `bytes`, open for reading.
+    pub(super) fn file(&self, name: &str, bytes: &[u8]) -> Result<File, RpcError> {
+        let path = self.path.join(name);
+        Self::create(&path)?
+            .write_all(bytes)
+            .map_err(|_| storage_error())?;
+        File::open(path).map_err(|_| storage_error())
     }
 
     fn create(path: &Path) -> Result<File, RpcError> {
@@ -263,7 +313,7 @@ impl HookSnapshot {
     }
 }
 
-impl Drop for HookSnapshot {
+impl Drop for PrivateFolder {
     fn drop(&mut self) {
         if real_directory(&self.path).ok().flatten() == Some(self.identity) {
             let _ = fs::remove_dir_all(&self.path);

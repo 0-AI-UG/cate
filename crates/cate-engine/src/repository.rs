@@ -266,6 +266,11 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::CreateCommit(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
+            let hook_git = git.clone();
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             let publication_cancelled = Arc::clone(&cancelled);
@@ -277,6 +282,7 @@ pub(crate) async fn call(
                         storage,
                         authority,
                         &git_identity,
+                        &git,
                         request,
                         &publication_cancelled,
                     )
@@ -288,7 +294,7 @@ pub(crate) async fn call(
                     // cannot turn the already published commit into a failure.
                     receipt.post_commit_hook_warning = trust
                         .repository_index_operation(move |root, storage, authority| {
-                            hook.run(root, storage, authority, &cancelled)
+                            hook.run(root, storage, authority, &hook_git, &cancelled)
                         })
                         .await
                         .is_err();

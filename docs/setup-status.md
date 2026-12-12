@@ -548,11 +548,11 @@ in Git history and the sibling checkout.
 ### Repository, Worktrees and Review
 
 - Installed Kiro acceptance for Review fragments.
-- Git operations do not follow the user's own Git setup yet, as architecture
-  section 9.5 requires. Only Commit is left: it ignores the user's global and
-  system configuration and runs hooks without their login shell. Switching
-  branches, Stash and Pop stop after 30 seconds, hooks and filters included.
-  Stage still refuses files over 16 MiB.
+- Push, Fetch, Pull and worktree merges do not use the user's own Git setup:
+  SSH remotes and credential helpers are refused. The other Git operations of
+  architecture section 9.5 do. Switching branches, Stash, Pop and Commit stop
+  after 30 to 35 seconds, hooks included, and other repository reads wait for
+  them. Commit hooks need Git 2.36. Stage still refuses files over 16 MiB.
 - Pull Requests leftovers: GitHub settings, the Repository remote picker and
   link, and opening a Review panel and the chosen agents after a checkout,
   where the overlay shows the checkout's Changes instead.

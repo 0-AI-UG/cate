@@ -22,6 +22,8 @@ use std::{
 
 #[path = "user_git_setup/branches.rs"]
 mod branches;
+#[path = "user_git_setup/commits.rs"]
+mod commits;
 
 const NOTES: &str = "notes.txt";
 
