@@ -33,7 +33,7 @@ fn workspace_skill_sources_list_add_and_remove_only_after_confirmation() {
     list(&mut view, vec![first.clone()]);
     assert_eq!(
         view.screen().sources.as_ref().unwrap().sources,
-        [first.clone()]
+        std::slice::from_ref(&first)
     );
 
     let Some(SkillSourceCommand::Add(add)) = intent(

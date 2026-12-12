@@ -60,7 +60,7 @@ fn choosing_agent_review_replaces_the_surface_at_the_same_dock_position() {
                 assert!(change.removed.is_empty());
                 assert_eq!(
                     change.replaced.iter().cloned().collect::<Vec<_>>(),
-                    [id.clone()]
+                    std::slice::from_ref(&id)
                 );
                 Ok(())
             },

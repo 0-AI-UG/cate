@@ -311,7 +311,7 @@ fn a_removed_maximized_stack_projects_the_surviving_dock_instead_of_an_empty_win
         Some(&left),
     );
     assert_eq!(frames.stacks.len(), 1);
-    assert_eq!(frames.stacks[0].panels, [removed.clone()]);
+    assert_eq!(frames.stacks[0].panels, std::slice::from_ref(&removed));
 
     document
         .apply_batch(
@@ -426,7 +426,7 @@ fn the_main_dock_defaults_to_the_first_tab_and_projects_an_independent_client_se
     assert_eq!(frames.stacks[0].stack, &left_stack);
     assert_eq!(frames.stacks[0].panels, [first.clone(), second.clone()]);
     assert_eq!(frames.stacks[1].stack, &right_stack);
-    assert_eq!(frames.stacks[1].panels, [right.clone()]);
+    assert_eq!(frames.stacks[1].panels, std::slice::from_ref(&right));
 
     let original = BTreeMap::new();
     let selecting = BTreeMap::from([(left_stack.clone(), second.clone())]);
