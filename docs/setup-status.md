@@ -593,8 +593,7 @@ in Git history and the sibling checkout.
   any branch or open pull request. Discard, Remove and Clean up ask about each
   running program and unsaved file first.
 - Work started in a worktree's panels while Git removes it is not blocked, as in
-  Electron. Such a panel stays open, but its files are gone. Electron's menus
-  stop offering the worktree meanwhile; these still do.
+  Electron. Such a panel stays open, but its files are gone.
 - A worktree that Git removes is offered in no menu meanwhile. The Worktrees
   menu keeps its row, marked "Working…". A runtime that stopped during the
   removal offers it again.
