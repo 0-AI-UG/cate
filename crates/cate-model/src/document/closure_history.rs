@@ -166,7 +166,17 @@ impl Document {
             {
                 return Ok(());
             }
-            candidate.panels.extend(closure.panels.clone());
+            // A worktree discarded since does not keep its panels away: they
+            // come back in the workspace's main checkout.
+            candidate
+                .panels
+                .extend(closure.panels.iter().map(|(id, panel)| {
+                    let mut panel = panel.clone();
+                    panel
+                        .worktree
+                        .take_if(|worktree| !self.worktrees.contains_key(worktree));
+                    (id.clone(), panel)
+                }));
             candidate.canvases.extend(closure.canvases.clone());
             for (id, relation) in &closure.relations {
                 if candidate.panels.contains_key(&relation.from)

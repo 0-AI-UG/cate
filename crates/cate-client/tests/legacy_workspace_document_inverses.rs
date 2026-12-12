@@ -293,6 +293,44 @@ fn undoing_a_close_restores_every_kind_of_panel_in_one_step() {
 }
 
 #[test]
+fn a_canvas_closed_before_its_worktree_was_discarded_undoes_and_redoes() {
+    let mut client = fixture();
+    let id = WorktreeId::new("checkout").unwrap();
+    let bind = Operation::SetPanelWorktree {
+        id: panel_id("x"),
+        worktree: Some(id.clone()),
+    };
+    let set = Operation::SetWorktree {
+        id: id.clone(),
+        worktree: worktree("blue", WorktreeStatus::Ready),
+    };
+    apply_peer(&mut client, vec![set, bind]);
+    let before = client.confirmed().document.clone();
+    client
+        .submit_held(batch(vec![Operation::RemovePanel {
+            id: panel_id("show-canvas"),
+        }]))
+        .unwrap();
+    accept_local(&mut client);
+    apply_peer(&mut client, vec![Operation::RemoveWorktree { id }]);
+    let closed = client.confirmed().document.clone();
+
+    let mut expected = before;
+    expected.worktrees.clear();
+    expected.panels.get_mut(&panel_id("x")).unwrap().worktree = None;
+    for _ in 0..2 {
+        for (direction, document) in [
+            (LayoutHistoryDirection::Undo, &expected),
+            (LayoutHistoryDirection::Redo, &closed),
+        ] {
+            client.submit_layout_history(direction).unwrap();
+            accept_local(&mut client);
+            assert_eq!(&client.confirmed().document, document);
+        }
+    }
+}
+
+#[test]
 fn undoing_a_recoverable_terminal_close_restores_its_split_ratio_and_relation() {
     let mut client = split_and_detached_fixture(PanelKind::Terminal);
     apply_peer(

@@ -137,7 +137,7 @@ pub(super) async fn open(
 
 /// Starts the shell of `panel` and a program in it. Answers the terminal.
 async fn start_program(workspace: &mut Workspace, panel: &PanelId) -> u64 {
-    let terminal = type_into_shell(workspace, panel, "/bin/sleep 60\n").await;
+    let terminal = type_into_shell(workspace, 1, panel, "/bin/sleep 60\n").await;
     timeout(Duration::from_secs(5), async {
         while !terminal_catalog(&mut workspace.peer)
             .await
@@ -172,8 +172,14 @@ async fn agree(workspace: &mut Workspace, panels: &[&PanelId]) -> BTreeMap<Panel
         .collect()
 }
 
-/// Starts the shell of `panel` and types `text`. Answers the terminal.
-async fn type_into_shell(workspace: &mut Workspace, panel: &PanelId, text: &str) -> u64 {
+/// Starts the shell of `panel` and types `text` as the peer's input number
+/// `sequence`. Answers the terminal.
+async fn type_into_shell(
+    workspace: &mut Workspace,
+    sequence: u64,
+    panel: &PanelId,
+    text: &str,
+) -> u64 {
     let sessions = session_catalog(&mut workspace.peer).await.sessions;
     let session = sessions.into_iter().find(|item| item.id.panel == *panel);
     let session = session.unwrap().id;
@@ -199,7 +205,7 @@ async fn type_into_shell(workspace: &mut Workspace, panel: &PanelId, text: &str)
     };
     let input = terminal::TerminalCommand {
         epoch,
-        sequence: 1,
+        sequence,
         terminal,
         action: terminal::TerminalAction::Input {
             bytes: text.as_bytes().to_vec(),
@@ -548,7 +554,7 @@ fn a_program_started_while_git_runs_keeps_its_panel() {
         let typed = format!(
             ": > '{waits}'; read -r line < '{pipe}'; /bin/sh -c ': > \"{runs}\"; exec /bin/sleep 60'\n"
         );
-        type_into_shell(workspace, &shell, &typed).await;
+        type_into_shell(workspace, 1, &shell, &typed).await;
         wait_for(&waits).await;
         let hook = workspace.root.join(".git/hooks/reference-transaction");
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
@@ -580,6 +586,69 @@ fn a_program_started_while_git_runs_keeps_its_panel() {
         call::<ForgetMissingWorktrees>(&mut workspace.peer, &all).await;
         let now = document(workspace).await;
         assert!(now.worktrees.is_empty() && now.panels.is_empty());
+    });
+}
+
+/// Closes `panel` and answers the edit that undoes it.
+async fn close(workspace: &mut Workspace, counter: u64, panel: &PanelId) -> Operation {
+    let open = caption_snapshot(&mut workspace.peer).await;
+    let batch = Batch {
+        operations: vec![Operation::RemovePanel { id: panel.clone() }],
+        discard: agree(workspace, &[panel]).await,
+    };
+    let (epoch, sequence) = (open.epoch, open.sequence);
+    let made = panel_change(&mut workspace.peer, &epoch, counter, sequence, batch).await;
+    assert!(matches!(made, DocumentRpcResult::Value(_)), "{made:?}");
+    let closed = document(workspace).await;
+    Operation::CompareStatelessClosure {
+        closure: Box::new(open.document.stateless_closure(&closed).unwrap()),
+        reopen: true,
+    }
+}
+
+async fn undo(workspace: &mut Workspace, counter: u64, undo: Operation) {
+    let now = caption_snapshot(&mut workspace.peer).await;
+    let batch = Batch {
+        operations: vec![undo],
+        discard: Default::default(),
+    };
+    let made = panel_change(
+        &mut workspace.peer,
+        &now.epoch,
+        counter,
+        now.sequence,
+        batch,
+    )
+    .await;
+    assert!(matches!(made, DocumentRpcResult::Value(_)), "{made:?}");
+}
+
+#[test]
+fn undo_after_a_discard_opens_the_terminal_in_the_workspace_root() {
+    run_with(async |workspace| {
+        let gone = checkout(workspace, "gone").await;
+        fs::create_dir(gone.path.join("deep")).unwrap();
+        let shell = open(workspace, 1, "shell", PanelKind::Terminal, Some(&gone.id)).await;
+        let marker = workspace.home.join("folder");
+        let text = format!(
+            "cd deep; pwd > '{0}.new'; mv '{0}.new' '{0}'\n",
+            marker.display()
+        );
+        type_into_shell(workspace, 1, &shell, &text).await;
+        wait_for(marker.to_str().unwrap()).await;
+        let reopen = close(workspace, 2, &shell).await;
+        fs::remove_file(&marker).unwrap();
+
+        let shown = summary(workspace, &gone).await;
+        call::<DiscardWorktree>(&mut workspace.peer, &request(&gone, Some(shown))).await;
+        undo(workspace, 3, reopen).await;
+        assert_eq!(document(workspace).await.panels[&shell].worktree, None);
+        let text = format!("pwd > '{0}.new'; mv '{0}.new' '{0}'\n", marker.display());
+        type_into_shell(workspace, 2, &shell, &text).await;
+        wait_for(marker.to_str().unwrap()).await;
+        let folder = fs::read_to_string(&marker).unwrap();
+        let root = workspace.root.canonicalize().unwrap();
+        assert_eq!(folder.trim_end(), root.to_str().unwrap());
     });
 }
 

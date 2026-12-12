@@ -565,7 +565,7 @@ fn a_closed_canvas_comes_back_with_its_terminal_record() {
 }
 
 #[test]
-fn undo_does_not_bring_a_panel_back_to_a_worktree_that_is_gone() {
+fn undo_brings_a_panel_of_a_discarded_worktree_back_in_the_main_checkout() {
     let mut document = two_panels();
     let id = WorktreeId::new("checkout").unwrap();
     let worktree = Worktree {
@@ -600,9 +600,56 @@ fn undo_does_not_bring_a_panel_back_to_a_worktree_that_is_gone() {
 
     let mut discarded = document.clone();
     apply(&mut discarded, vec![Operation::RemoveWorktree { id }]);
-    let without = discarded.clone();
     apply(&mut discarded, vec![reopen()]);
-    assert_eq!(discarded, without);
+    let mut expected = before.clone();
+    expected.worktrees.clear();
+    expected.panels.get_mut(&p("a")).unwrap().worktree = None;
+    assert_eq!(discarded, expected);
+}
+
+#[test]
+fn undo_brings_a_canvas_back_after_a_worktree_of_one_of_its_panels_was_discarded() {
+    let mut document = canvas_document();
+    let id = WorktreeId::new("checkout").unwrap();
+    let worktree = Worktree {
+        path: "/runtime-machine/checkout".into(),
+        color: "blue".into(),
+        label: None,
+        pr_number: None,
+        status: WorktreeStatus::Ready,
+    };
+    let bind = Operation::SetPanelWorktree {
+        id: p("b"),
+        worktree: Some(id.clone()),
+    };
+    apply(
+        &mut document,
+        vec![
+            Operation::SetWorktree {
+                id: id.clone(),
+                worktree,
+            },
+            bind,
+        ],
+    );
+    let before = document.clone();
+    apply(
+        &mut document,
+        vec![Operation::RemovePanel { id: p("owner") }],
+    );
+    let closure = Box::new(before.stateless_closure(&document).unwrap());
+    apply(&mut document, vec![Operation::RemoveWorktree { id }]);
+    apply(
+        &mut document,
+        vec![Operation::CompareStatelessClosure {
+            closure,
+            reopen: true,
+        }],
+    );
+    let mut expected = before;
+    expected.worktrees.clear();
+    expected.panels.get_mut(&p("b")).unwrap().worktree = None;
+    assert_eq!(document, expected);
 }
 
 #[test]

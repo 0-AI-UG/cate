@@ -2504,7 +2504,12 @@ impl TrustHandle {
                         .map(identity)
                         .transpose()
                         .map_err(TrustedProcessError::Io)?;
-                    if source_identity != checkout_identity {
+                    // A panel that Undo brought back after its worktree was
+                    // discarded belongs to the main checkout now, and a shell
+                    // follows it there.
+                    if source_identity != checkout_identity
+                        && (resume_agent || checkout_identity.is_some())
+                    {
                         return Err(TrustedProcessError::Closing);
                     }
                 }
