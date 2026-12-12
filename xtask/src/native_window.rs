@@ -1023,6 +1023,12 @@ fn build_and_run(executable: &Path, scratch: &Path, report: &Path, mode: WindowM
             let deadline = match mode {
                 WindowMode::DesktopRepository(RepositoryMode::Review) => Duration::from_secs(105),
                 WindowMode::DesktopRepository(RepositoryMode::History) => Duration::from_secs(40),
+                WindowMode::DesktopRepository(RepositoryMode::CanvasWorktrees)
+                    if std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE").as_deref()
+                        == Ok("repository-worktree-discard-work") =>
+                {
+                    Duration::from_secs(110)
+                }
                 WindowMode::DesktopRepository(
                     RepositoryMode::CanvasWorktrees,
                 ) => Duration::from_secs(60),

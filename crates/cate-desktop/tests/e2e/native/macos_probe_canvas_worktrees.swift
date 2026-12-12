@@ -14,7 +14,7 @@ struct CanvasWorktreesEvidence: Encodable {
 private struct WorktreeToolbarFixture: Decodable {
     struct Engine: Decodable { let socket: String }
     struct Panel: Decodable { let kind: String; let worktree: String? }
-    struct Checkout: Decodable { let path: String }
+    struct Checkout: Decodable { let path: String; let status: String? }
     struct Dock: Decodable {
         let panels: [String]?
         let children: [Dock]?
@@ -45,9 +45,9 @@ extension MacOSProbeInput {
     /// opens a new terminal on the canvas in that checkout.
     static func verifyCanvasWorktrees(pid: Int32, report: URL, workspace: URL) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(50))
         let app = AXUIElementCreateApplication(pid)
         let mode = ProcessInfo.processInfo.environment["CATE_NATIVE_WORKTREE_TOOLBAR_CASE"]
+        let deadline = clock.now.advanced(by: .seconds(mode == "repository-worktree-discard-work" ? 100 : 50))
         if let mode, mode.hasPrefix("repository-") {
             try await verifyRound6Repository(mode, app: app, pid: pid, report: report,
                                              workspace: workspace, until: deadline)
@@ -807,6 +807,10 @@ extension MacOSProbeInput {
                         && !files.fileExists(atPath: checkout.path) ? true : nil
                 }
             }
+        case "repository-worktree-discard-work":
+            try await verifyDiscardWithWork(app: app, pid: pid, workspace: workspace, until: deadline,
+                                            snapshot: snapshot, openWorktrees: { try await openWorktrees() },
+                                            more: more, type: type)
         default:
             throw ProbeError("unknown Round 6 repository fixture \(mode)")
         }
@@ -862,5 +866,156 @@ extension MacOSProbeInput {
         }
         try Data(text.utf8).write(to: report.appendingPathComponent("existing-review-prompt.txt"))
         try MacOSWindowProbe.printJSON(["reviewReusedTerminal": target])
+    }
+}
+
+@available(macOS 14.0, *)
+extension MacOSProbeInput {
+    /// A worktree whose panels hold a running program and unsaved text.
+    /// Discard asks about both. Agreeing to the first question and cancelling
+    /// the second keeps everything; agreeing to both removes it, and Undo
+    /// brings nothing back.
+    private static func verifyDiscardWithWork(
+        app: AXUIElement, pid: Int32, workspace: URL, until deadline: ContinuousClock.Instant,
+        snapshot: () throws -> WorktreeToolbarFixture.Document, openWorktrees: () async throws -> Void,
+        more: (String) async throws -> Void, type: (String) async throws -> Void
+    ) async throws {
+        let clock = ContinuousClock()
+        let files = FileManager.default
+        let root = workspace.deletingLastPathComponent()
+        let name = "fixture-work"
+        let draft = "UNSAVED FIXTURE DRAFT\n"
+        let program = ["Close", "Cancel"]
+        let unsaved = ["Save", "Don't Save", "Cancel"]
+
+        // The program notes its process, so the same one can be found again.
+        let hold = root.appendingPathComponent("fixture-bin/hold")
+        let note = root.appendingPathComponent("hold.pid")
+        try Data("#!/bin/sh\necho $$ > \"$HOME/hold.pid\"\nexec /bin/sleep 600\n".utf8)
+            .write(to: hold, options: .withoutOverwriting)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hold.path)
+
+        func branch() async throws -> Data {
+            try await indexOutput(["branch", "--list", name], checkout: workspace, until: deadline)
+        }
+        func launch(_ panel: String, placing spot: String, kind: String, in id: String) async throws -> String {
+            try await openWorktrees()
+            let item = try await desktopControl("New \(panel) in \(name)", role: kAXMenuItemRole,
+                                                app: app, pid: pid, until: deadline)
+            try clickRepositoryFixture(item.element, pid: pid)
+            if let placement = try? await desktopControl("Create new \(spot) at position 1", role: kAXButtonRole,
+                                                         app: app, pid: pid, until: deadline,
+                                                         maximumWait: .seconds(2)) {
+                try press(placement.element, until: deadline, name: "Place \(panel)")
+            }
+            return try await waitFor(until: deadline, failure: "no \(panel) panel was bound to the worktree") {
+                try snapshot().panels.first { $0.value.kind == kind && $0.value.worktree == id }?.key
+            }
+        }
+        func discard() async throws {
+            try await openWorktrees()
+            try await more(name)
+            let item = try await desktopControl("Discard this work…", role: kAXMenuItemRole,
+                                                app: app, pid: pid, until: deadline)
+            try clickRepositoryFixture(item.element, pid: pid)
+            try await pressDesktopControl("Discard", app: app, pid: pid, until: deadline)
+        }
+        /// Answers the question that is shown and says which one it was.
+        func answer(agree: Bool, except asked: Bool? = nil) async throws -> Bool {
+            let (button, label, isProgram): (AXUIElement, String, Bool) = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                failure: asked == nil ? "Discard did not ask about the panels' work"
+                                      : "Discard did not ask its second question"
+            ) {
+                guard let window = focusedWindow(app, pid: pid) else { return nil }
+                for (offered, isProgram) in [(unsaved, false), (program, true)] where isProgram != asked {
+                    let label = agree ? (isProgram ? "Close" : "Don't Save") : "Cancel"
+                    guard let dialog = messageDialog(in: window, pid: pid, offering: offered),
+                          let button = try unique(in: dialog, pid: pid, role: kAXButtonRole, label: label)
+                    else { continue }
+                    return (button, label, isProgram)
+                }
+                return nil
+            }
+            try press(button, until: deadline, name: label)
+            return isProgram
+        }
+
+        try await openWorktrees()
+        try await pressDesktopControl("Create new worktree…", app: app, pid: pid, until: deadline)
+        _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
+                                     app: app, pid: pid, until: deadline)
+        try await type(name)
+        try await pressDesktopControl("Start", app: app, pid: pid, until: deadline)
+        let id: String = try await waitFor(until: deadline, failure: "no checkout was recorded for \(name)") {
+            try snapshot().worktrees.first {
+                URL(fileURLWithPath: $0.value.path).lastPathComponent == name && $0.value.status == "ready"
+            }?.key
+        }
+        guard let record = try snapshot().worktrees[id] else { throw ProbeError("the new checkout disappeared") }
+        let checkout = URL(fileURLWithPath: record.path)
+        let file = checkout.appendingPathComponent("shared.txt")
+        let saved = try Data(contentsOf: file)
+
+        let terminal = try await launch("Terminal", placing: "terminal", kind: "terminal", in: id)
+        try await clock.sleep(for: .seconds(2))
+        if let window = focusedWindow(app, pid: pid),
+           let focus = try unique(in: window, pid: pid, role: kAXButtonRole, label: "Focus terminal") {
+            try press(focus, until: deadline, name: "Focus terminal")
+        }
+        try await type("hold")
+        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
+        let running: pid_t = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(10))),
+                                               failure: "the worktree's terminal did not start its program") {
+            guard let text = try? String(contentsOf: note, encoding: .utf8) else { return nil }
+            return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        let editor = try await launch("Files", placing: "files", kind: "editor", in: id)
+        try await pressDesktopControl("shared.txt", app: app, pid: pid, until: deadline)
+        try await replaceDesktopText("File contents", role: kAXTextAreaRole,
+                                     from: String(decoding: saved, as: UTF8.self), to: draft,
+                                     app: app, pid: pid, until: deadline, activate: true)
+        try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
+        trace("The worktree holds a running program and unsaved text")
+
+        try await discard()
+        let first = try await answer(agree: true)
+        _ = try await answer(agree: false, except: first)
+        // Time for a removal, which must not come.
+        try await clock.sleep(for: .seconds(2))
+        let kept = try snapshot()
+        guard kept.worktrees[id]?.status == "ready", kept.panels[terminal]?.worktree == id,
+              kept.panels[editor]?.worktree == id else {
+            throw ProbeError("Cancel changed the worktree or closed a panel")
+        }
+        guard try Data(contentsOf: file) == saved, try await !branch().isEmpty else {
+            throw ProbeError("Cancel changed the checkout or its branch")
+        }
+        guard kill(running, 0) == 0 else { throw ProbeError("Cancel ended the running program") }
+        _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
+                                     until: deadline, expectedValue: draft)
+        trace("Cancel kept the worktree, both panels, the program and the unsaved text")
+
+        try await discard()
+        let again = try await answer(agree: true)
+        _ = try await answer(agree: true, except: again)
+        func removed() throws -> Bool {
+            let document = try snapshot()
+            return document.worktrees[id] == nil && document.panels[terminal] == nil
+                && document.panels[editor] == nil && !files.fileExists(atPath: checkout.path)
+        }
+        let _: Bool = try await waitFor(until: deadline, failure: "the agreed discard left a panel or the worktree") {
+            try removed() ? true : nil
+        }
+        let _: Bool = try await waitFor(until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                                        failure: "the agreed discard left its program running") {
+            kill(running, 0) == 0 ? nil : true
+        }
+        guard try await branch().isEmpty else { throw ProbeError("the agreed discard left the branch") }
+        try await pressShortcut(try layoutKeyCode(for: "z"), app: app, pid: pid, until: deadline)
+        try await clock.sleep(for: .seconds(2))
+        guard try removed() else { throw ProbeError("Undo brought back a panel or record of the discarded worktree") }
+        trace("The agreed discard removed the worktree, and Undo brought nothing back")
     }
 }
