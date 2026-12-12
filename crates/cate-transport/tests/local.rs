@@ -2,7 +2,10 @@
 
 use cate_protocol::Message;
 use cate_test_support::TestRun;
-use cate_transport::{Frame, FrameReader, FrameWriter, LocalListener, connect_local};
+use cate_transport::{
+    Frame, FrameReader, FrameWriter, LocalListener, NegotiatedConnection, connect_local,
+    connect_or_launch_local,
+};
 use std::{
     fs,
     future::Future,
@@ -61,6 +64,50 @@ fn real_socket_carries_frames_and_releases_its_lock_on_drop() {
         task.await.unwrap();
         assert!(!path.exists());
         let _next = LocalListener::bind(&path).unwrap();
+    });
+}
+
+#[test]
+fn opening_waits_for_an_exiting_runtime_and_then_reaches_its_successor() {
+    run(async {
+        let fixture = fixture();
+        let path = fixture.root().join("rt.sock");
+        let launched_marker = fixture.root().join("launched");
+        let exiting = LocalListener::bind(&path).unwrap();
+
+        let runtimes = async {
+            for _ in 0..2 {
+                drop(exiting.accept().await.unwrap());
+                assert!(
+                    !launched_marker.exists(),
+                    "started beside the exiting runtime"
+                );
+            }
+            drop(exiting);
+            while !launched_marker.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let successor = LocalListener::bind(&path).unwrap();
+            let probe = successor.accept().await.unwrap();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            let _probe = NegotiatedConnection::accept(
+                probe,
+                cate_protocol::VersionInfo::default(),
+                deadline,
+            )
+            .await
+            .unwrap();
+            successor.accept().await.unwrap()
+        };
+        let mut command = std::process::Command::new("/usr/bin/touch");
+        command.arg(&launched_marker);
+        let mut launched = None;
+        let (opened, _runtime) = tokio::join!(
+            connect_or_launch_local(&path, &mut command, &mut launched),
+            runtimes
+        );
+        opened.unwrap();
+        assert!(launched.unwrap().wait().unwrap().success());
     });
 }
 

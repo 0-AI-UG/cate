@@ -1088,6 +1088,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stop_waits_for_a_held_lock_instead_of_reporting_running_work() {
+        use crate::runtime_rpc::StopAdmission;
+        use crate::text_buffers::{TextBufferOptions, TextBufferOwner};
+
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        fs::create_dir(&root).unwrap();
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
+        let directory =
+            Arc::new(cate_foundation::ConfinedDirectory::open(config.runtime.workspace()).unwrap());
+        let texts =
+            TextBufferOwner::new(directory, &endpoint, TextBufferOptions::default()).unwrap();
+        let resources = endpoint.clone().open_bulk_resources().unwrap();
+        let owner = endpoint
+            .open_trust(crate::workspace::SettingsView::defaults())
+            .await
+            .unwrap();
+        let admission = StopAdmission {
+            resources,
+            processes: owner.handle(),
+            text: texts.handle(),
+        };
+
+        let inner = owner.handle().inner.clone();
+        let (held, ready) = tokio::sync::oneshot::channel();
+        let holder = std::thread::spawn(move || {
+            let _state = inner.state.lock().unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        });
+        ready.await.unwrap();
+        assert!(admission.freeze_for_request(0, true, None).await.unwrap());
+        holder.join().unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn queued_trust_checks_release_cancelled_slots_and_reverify_after_waiting() {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().join("p");

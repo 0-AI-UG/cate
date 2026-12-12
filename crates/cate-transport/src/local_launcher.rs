@@ -7,6 +7,8 @@ use std::{
 };
 use tokio::time::{Instant, timeout_at};
 
+const POLL: Duration = Duration::from_millis(25);
+
 /// Synchronous candidate ownership port. Implementations must retain an existing
 /// candidate, including its reaped status, for this startup job's whole lifetime.
 /// No implementation holds a lock across an async readiness operation.
@@ -43,17 +45,41 @@ impl LocalLaunchSlot for Option<Child> {
 
 /// Check real service readiness without declaring a device or granting scope.
 /// Integer-version recovery remains available. A bound socket alone is not ready.
+/// An exiting runtime drops connections without a hello while it still owns the
+/// workspace, so this waits until its endpoint is gone or its successor answers.
 pub async fn probe_local_runtime(endpoint: &Path, deadline: Instant) -> io::Result<()> {
+    let mut closed = None;
     timeout_at(deadline, async {
-        let stream = connect_local(endpoint).await?;
-        let probe =
-            NegotiatedConnection::connect(stream, cate_protocol::VersionInfo::default(), deadline)
-                .await?;
-        drop(probe);
-        Ok(())
+        loop {
+            match probe_once(endpoint, deadline).await {
+                Err(error) if closed_before_hello(&error) => closed = Some(error),
+                result => return result,
+            }
+            tokio::time::sleep(POLL).await;
+        }
     })
     .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "local runtime readiness deadline"))?
+    .unwrap_or_else(|_| {
+        Err(closed.unwrap_or_else(|| {
+            io::Error::new(io::ErrorKind::TimedOut, "local runtime readiness deadline")
+        }))
+    })
+}
+
+async fn probe_once(endpoint: &Path, deadline: Instant) -> io::Result<()> {
+    let stream = connect_local(endpoint).await?;
+    NegotiatedConnection::connect(stream, cate_protocol::VersionInfo::default(), deadline).await?;
+    Ok(())
+}
+
+fn closed_before_hello(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::NotConnected
+    )
 }
 
 /// Connect first, probe real protocol readiness without device admission, then
@@ -103,7 +129,7 @@ pub async fn connect_or_launch_local<S: LocalLaunchSlot + ?Sized>(
             exit = launched.try_wait()?;
             // A losing concurrent starter can exit while the winner is still
             // restoring state. Keep checking the one endpoint, never respawn.
-            tokio::time::sleep(Duration::from_millis(25)).await;
+            tokio::time::sleep(POLL).await;
         }
     })
     .await

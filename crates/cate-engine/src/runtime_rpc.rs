@@ -7,6 +7,20 @@ use tokio::sync::watch;
 const PROGRAM_NAME_POLL: Duration = Duration::from_millis(50);
 const PROGRAM_NAME_POLLS: usize = 10;
 
+/// How long a stop waits for a short internal job to release a lock.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+const LOCK_POLL: Duration = Duration::from_millis(5);
+
+/// What came of refusing new work before the runtime goes away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Freeze {
+    Frozen,
+    /// Something is running, open or connected.
+    Refused,
+    /// A short internal job holds the state; whether work runs is unknown.
+    LockHeld,
+}
+
 #[derive(Clone)]
 pub(crate) struct RuntimeUpdateService {
     pub(crate) epoch: EpochId,
@@ -26,8 +40,24 @@ pub(crate) struct StopAdmission {
     pub(crate) text: TextBuffers,
 }
 impl StopAdmission {
-    pub(crate) fn freeze(&self, clients: usize, require_idle: bool) -> io::Result<bool> {
-        self.freeze_for(clients, require_idle, None, None)
+    /// Freezes for a stop or update the person asked for. A held lock is not
+    /// running work, so this waits for it instead of reporting busy.
+    pub(crate) async fn freeze_for_request(
+        &self,
+        clients: usize,
+        require_idle: bool,
+        membership: Option<u64>,
+    ) -> io::Result<bool> {
+        let deadline = tokio::time::Instant::now() + LOCK_WAIT;
+        loop {
+            match self.freeze_texts_and(require_idle, clients, require_idle, membership, None)? {
+                Freeze::Frozen => return Ok(true),
+                Freeze::LockHeld if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(LOCK_POLL).await;
+                }
+                Freeze::Refused | Freeze::LockHeld => return Ok(false),
+            }
+        }
     }
 
     /// No client is left to edit, and unsaved texts are recovered when the
@@ -36,23 +66,14 @@ impl StopAdmission {
         &self,
         activity: cate_protocol::runtime_rpc::LifetimeActivity,
     ) -> io::Result<bool> {
-        self.freeze_texts_and(false, 0, true, None, Some(activity))
+        Ok(self.freeze_texts_and(false, 0, true, None, Some(activity))? == Freeze::Frozen)
     }
 
     pub(crate) fn freeze_after_idle_grace(
         &self,
         activity: cate_protocol::runtime_rpc::LifetimeActivity,
     ) -> io::Result<bool> {
-        self.freeze_for(0, true, None, Some(activity))
-    }
-    fn freeze_for(
-        &self,
-        clients: usize,
-        require_idle: bool,
-        membership: Option<u64>,
-        idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
-    ) -> io::Result<bool> {
-        self.freeze_texts_and(require_idle, clients, require_idle, membership, idle_policy)
+        Ok(self.freeze_texts_and(true, 0, true, None, Some(activity))? == Freeze::Frozen)
     }
     fn freeze_texts_and(
         &self,
@@ -61,25 +82,26 @@ impl StopAdmission {
         require_idle: bool,
         membership: Option<u64>,
         idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
-    ) -> io::Result<bool> {
-        if !self.text.freeze_updates(require_closed_texts) {
-            return Ok(false);
+    ) -> io::Result<Freeze> {
+        let texts = self.text.freeze_updates(require_closed_texts);
+        if texts != Freeze::Frozen {
+            return Ok(texts);
         }
         let frozen = self
             .processes
             .freeze_process_admission(require_idle, idle_policy)
             .map_err(io::Error::other);
         let result = match frozen {
-            Ok(true) => {
-                let result = self
+            Ok(Freeze::Frozen) => {
+                let closed = self
                     .resources
                     .close_if_membership(clients, membership)
                     .map_err(io::Error::other);
-                if matches!(result, Ok(true)) {
-                    return result;
+                if matches!(closed, Ok(true)) {
+                    return Ok(Freeze::Frozen);
                 }
                 self.processes.resume_process_admission();
-                result
+                closed.map(|_| Freeze::Refused)
             }
             other => other,
         };
@@ -332,7 +354,11 @@ impl RuntimeUpdateService {
             })
             .into();
         }
-        match self.admission.freeze(clients, require_idle) {
+        match self
+            .admission
+            .freeze_for_request(clients, require_idle, None)
+            .await
+        {
             Ok(true) => shutdown_after_reply(&self.shutdown, response(Outcome::Committed), None),
             Ok(false) => response(if *self.connections.borrow() > clients {
                 Outcome::Shared
@@ -369,12 +395,15 @@ impl RuntimeUpdateService {
             return reply(Outcome::Shared).into();
         }
         let require_idle = !confirmed || !expected.busy;
-        match self.admission.freeze_for(
-            current.clients as usize,
-            require_idle,
-            Some(current.membership_revision),
-            None,
-        ) {
+        match self
+            .admission
+            .freeze_for_request(
+                current.clients as usize,
+                require_idle,
+                Some(current.membership_revision),
+            )
+            .await
+        {
             Ok(true) => {}
             Ok(false) => {
                 if self.admission.resources.membership().ok()

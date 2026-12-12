@@ -1,3 +1,4 @@
+use crate::runtime_rpc::Freeze;
 use cate_foundation::{
     ConfinedDirectory, ConfinedFile, DirectoryObservation, TextReplica, TextSeed, fill_random,
 };
@@ -795,17 +796,23 @@ impl TextBuffers {
     pub(crate) fn activity(&self) -> watch::Receiver<usize> {
         self.0.activity.subscribe()
     }
-    pub(crate) fn freeze_updates(&self, require_idle: bool) -> bool {
-        let Ok(state) = self.0.registry.try_lock() else {
-            return false;
+    pub(crate) fn freeze_updates(&self, require_idle: bool) -> Freeze {
+        let state = match self.0.registry.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => return Freeze::LockHeld,
+            Err(std::sync::TryLockError::Poisoned(_)) => return Freeze::Refused,
         };
         if (require_idle && !state.entries.is_empty()) || (!require_idle && state.blocked) {
-            return false;
+            return Freeze::Refused;
         }
-        self.0
+        match self
+            .0
             .paused
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
+        {
+            Ok(_) => Freeze::Frozen,
+            Err(_) => Freeze::Refused,
+        }
     }
     pub(crate) fn resume(&self) {
         self.0.paused.store(false, Ordering::Release);
@@ -1737,7 +1744,7 @@ mod tests {
                     TextBufferOwner::new(directory, &endpoint, TextBufferOptions::default())
                         .unwrap();
                 let handle = owner.handle();
-                assert!(handle.freeze_updates(true));
+                assert_eq!(handle.freeze_updates(true), Freeze::Frozen);
                 assert!(matches!(
                     handle.snapshot(TextBufferId::new([1; 16]).unwrap()).await,
                     Err(TextBufferError::Closed)
@@ -1758,7 +1765,7 @@ mod tests {
                 ready.await.unwrap();
                 waiting.abort();
                 assert!(waiting.await.unwrap_err().is_cancelled());
-                assert!(!handle.freeze_updates(true));
+                assert_eq!(handle.freeze_updates(true), Freeze::LockHeld);
                 assert!(matches!(
                     handle.snapshot(TextBufferId::new([1; 16]).unwrap()).await,
                     Err(TextBufferError::Busy)

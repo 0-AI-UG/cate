@@ -1,4 +1,5 @@
 use super::{HookPeer, Inner, State, TrustError, TrustHandle};
+use crate::runtime_rpc::Freeze;
 use crate::terminal_screen::{
     MAX_MANAGED_TERMINALS, TerminalOptions, TerminalScreen, TerminalScreenError, TerminalSnapshot,
 };
@@ -2987,10 +2988,10 @@ impl TrustHandle {
         &self,
         require_idle: bool,
         idle_policy: Option<cate_protocol::runtime_rpc::LifetimeActivity>,
-    ) -> Result<bool, TrustError> {
+    ) -> Result<Freeze, TrustError> {
         let state = match self.inner.state.try_lock() {
             Ok(state) => state,
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(Freeze::LockHeld),
             Err(std::sync::TryLockError::Poisoned(_)) => return Err(TrustError::Storage),
         };
         if !self.inner.accepting.load(Ordering::Acquire) {
@@ -3002,10 +3003,10 @@ impl TrustHandle {
                 |activity| state.processes.lifetime().retains(activity),
             )
         {
-            return Ok(false);
+            return Ok(Freeze::Refused);
         }
         self.inner.process_admission.store(false, Ordering::Release);
-        Ok(true)
+        Ok(Freeze::Frozen)
     }
     pub(crate) fn resume_process_admission(&self) {
         if self.inner.accepting.load(Ordering::Acquire) {
