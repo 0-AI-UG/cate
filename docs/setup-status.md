@@ -587,6 +587,8 @@ in Git history and the sibling checkout.
 - Hovering an agent thread does not show its panel when it belongs to another
   workspace, and does not raise a detached window. Electron does both. No
   native test drives the hover or the sidebar search yet.
+- Usage counts sessions started in the checkout folder itself; Electron also
+  counts those started in a subfolder.
 - Refreshing model prices on demand, and Grok production billing.
 - Skills: automated index publication and hosted runs, unsupported filename
   collation in mirror digests and the 2 MiB mirror member limit.
