@@ -741,8 +741,8 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 fs::write(&post, b"#!/bin/sh\nprintf 'observed\\n' > post-commit-receipt\nexit 1\n").unwrap();
                 fs::set_permissions(post, fs::Permissions::from_mode(0o700)).unwrap();
                 git(&external, &["config", "--local", "core.hooksPath", "fixture-hooks"]);
-                let merge_head = external_index.with_file_name("MERGE_HEAD");
-                fs::write(&merge_head, &external_head).unwrap();
+                let cherry_pick = external_index.with_file_name("CHERRY_PICK_HEAD");
+                fs::write(&cherry_pick, &external_head).unwrap();
                 let send_destination = async |intent| {
                     requests.send(Request::Repository {
                         folder: destination.clone(),
@@ -765,7 +765,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                     checkout: None,
                     value: message.into(),
                 })).await;
-                fs::remove_file(merge_head).unwrap();
+                fs::remove_file(cherry_pick).unwrap();
                 send_destination(RepositoryIntent::Action(
                     RepositoryAction::Compare(Comparison::Working),
                 )).await;
