@@ -1340,6 +1340,18 @@ import Vision
                                       app: AXUIElement, pid: Int32,
                                       until deadline: ContinuousClock.Instant,
                                       bottom: Bool = false) async throws {
+        guard let area = screenBounds(control.element) else {
+            throw ProbeError("the owned context-menu target has no screen bounds")
+        }
+        let location = CGPoint(x: area.midX, y: bottom ? area.maxY - 16 : area.midY)
+        try await postContextMenuClick(on: control, at: location, app: app, pid: pid)
+        let item = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid,
+                                            until: deadline)
+        try press(item.element, until: deadline, name: label)
+    }
+
+    static func postContextMenuClick(on control: (window: AXUIElement, element: AXUIElement),
+                                     at location: CGPoint, app: AXUIElement, pid: Int32) async throws {
         try DisplayState().requireInputSession()
         let window = control.window
         let windows = ownedWindowIDs(pid: pid)
@@ -1347,8 +1359,8 @@ import Vision
               let area = screenBounds(control.element), let windowArea = screenBounds(window) else {
             throw ProbeError("the owned Cate control did not expose stable screen geometry")
         }
-        let location = CGPoint(x: area.midX, y: bottom ? area.maxY - 16 : area.midY)
-        guard windowArea.contains(location), CGWarpMouseCursorPosition(location) == .success else {
+        guard area.contains(location), windowArea.contains(location),
+              CGWarpMouseCursorPosition(location) == .success else {
             throw ProbeError("could not place the pointer on the owned Cate control")
         }
         // AppKit hit testing follows the last mouseMoved, which a warp does not send.
@@ -1376,9 +1388,6 @@ import Vision
             event.post(tap: .cghidEventTap)
         }
         trace("posted context-menu right-click at \(location) in AX bounds \(area)")
-        let item = try await desktopControl(label, role: kAXMenuItemRole, app: app, pid: pid,
-                                            until: deadline)
-        try press(item.element, until: deadline, name: label)
     }
 
     private static func postTerminalClick(app: AXUIElement, window: AXUIElement,

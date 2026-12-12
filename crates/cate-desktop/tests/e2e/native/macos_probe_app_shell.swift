@@ -727,6 +727,11 @@ extension MacOSProbeInput {
                                              until: deadline).window
         let terminalsBefore = try appShellCount(in: first, pid: pid, role: kAXButtonRole, label: "Focus terminal")
         try await openRunningTerminal(in: first, after: terminalsBefore, app: app, pid: pid, until: deadline)
+        let sharedMenu = ProcessInfo.processInfo.environment["CATE_NATIVE_APP_SHELL_SHARED_MENU"] == "1"
+        if sharedMenu {
+            try await verifySharedContextMenu(in: first, workspace: workspace, app: app, pid: pid, until: deadline)
+            try await pressDesktopControl("Focus terminal", app: app, pid: pid, until: deadline)
+        }
         let closeQuestion = "\u{201c}sleep\u{201d} is still running. Close this terminal?"
         let closeKey = try layoutKeyCode(for: "w")
         let interruptKey = try layoutKeyCode(for: "c")
@@ -830,11 +835,129 @@ extension MacOSProbeInput {
         try send(quitKey, .maskCommand, to: second)
         try await answer(quitQuestion, "Quit")
         try await wait("answering Quit in the surviving window did not end Cate") { running.isTerminated }
-        try MacOSWindowProbe.printJSON([
+        var result = [
             "escapeCanceledClose": true, "dialogKeptKeysFromTerminal": true,
             "bothStackedPromptsAnswered": true, "quitAskedAgainAfterWindowClosed": true,
             "dialogVisibleAboveBrowser": true,
-        ])
+        ]
+        if sharedMenu { result["sharedContextMenuAccepted"] = true }
+        try MacOSWindowProbe.printJSON(result)
+    }
+
+    private static func verifySharedContextMenu(in window: AXUIElement, workspace: URL, app: AXUIElement,
+                                                pid: Int32, until deadline: ContinuousClock.Instant) async throws {
+        let clock = ContinuousClock()
+        guard let frame = screenBounds(window), let originalMouse = CGEvent(source: nil)?.location else {
+            throw ProbeError("the shared menu fixture has no owned window geometry")
+        }
+        defer { _ = CGWarpMouseCursorPosition(originalMouse) }
+        func key(_ code: CGKeyCode, flags: CGEventFlags = []) throws {
+            try postAppShellKey(code, flags: flags, to: window, app: app, pid: pid, until: deadline)
+        }
+        func menu(_ label: String) async throws -> AXUIElement {
+            let menu = try await desktopControl(label, role: kAXMenuRole, app: app, pid: pid,
+                                                until: min(deadline, clock.now.advanced(by: .seconds(5))))
+            guard CFEqual(menu.window, window), let bounds = screenBounds(menu.element),
+                  !bounds.isEmpty, frame.contains(bounds) else {
+                throw ProbeError("\(label) exceeded the owned window’s edges")
+            }
+            return menu.element
+        }
+        func requireItem(_ label: String, in menu: AXUIElement) throws {
+            guard try unique(in: menu, pid: pid, role: kAXMenuItemRole, label: label) != nil else {
+                throw ProbeError("the shared menu did not offer \(label)")
+            }
+        }
+        func dismiss(_ labels: [String]) async throws {
+            try key(53) // Escape
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(5))),
+                failure: "Escape did not dismiss \(labels.joined(separator: ", "))"
+            ) {
+                for label in labels where try unique(in: window, pid: pid, role: kAXMenuRole, label: label) != nil {
+                    return nil
+                }
+                return true
+            }
+        }
+        func click(_ element: AXUIElement, at point: CGPoint? = nil) async throws {
+            guard let bounds = screenBounds(element) else { throw ProbeError("the menu trigger has no bounds") }
+            try await postContextMenuClick(on: (window, element), at: point ?? CGPoint(x: bounds.midX, y: bounds.midY),
+                                           app: app, pid: pid)
+        }
+        func focus(_ row: AXUIElement) async throws {
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(4))), failure: "the arrow did not focus the expected menu row"
+            ) {
+                ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, row) } == true ? true : nil
+            }
+        }
+
+        let tab = try await desktopControl("sleep", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        try await click(tab.element)
+        let tabMenu = try await menu("Tab Menu")
+        try requireItem("Rename Panel", in: tabMenu)
+        try requireItem("Close Panel", in: tabMenu)
+        let rows = try appShellElements(in: tabMenu, pid: pid) {
+            attribute($0, kAXRoleAttribute) as? String == kAXMenuItemRole
+                && attribute($0, kAXEnabledAttribute) as? Bool != false
+        }
+        guard rows.count >= 2 else { throw ProbeError("the tab menu did not offer two navigable actions") }
+        try key(115) // Home
+        try await focus(rows[0])
+        try key(125) // Down
+        try await focus(rows[1])
+        try key(126) // Up
+        try await focus(rows[0])
+        try key(try layoutKeyCode(for: "c"), flags: .maskControl)
+        try await dismiss(["Tab Menu"])
+        try await clock.sleep(for: .milliseconds(300))
+        guard try unique(in: window, pid: pid, role: kAXRadioButtonRole, label: "sleep") != nil else {
+            throw ProbeError("Control-C reached the terminal under the context menu")
+        }
+
+        guard let tabBounds = screenBounds(tab.element),
+              let strip = try appShellElements(in: window, pid: pid, { hasLabel($0, "Canvas node title bar") })
+                .compactMap({ element in screenBounds(element).map { (element, $0) } })
+                .filter({ $0.1.minX < tabBounds.midX && tabBounds.midX < $0.1.maxX
+                    && abs($0.1.maxY - tabBounds.minY) < 14 })
+                .min(by: { abs($0.1.maxY - tabBounds.minY) < abs($1.1.maxY - tabBounds.minY) })
+        else { throw ProbeError("the terminal tab's node title bar was not mounted") }
+        try await click(strip.0, at: CGPoint(x: strip.1.minX + 8, y: strip.1.midY))
+        try requireItem("Rename Panel", in: try await menu("Node Menu"))
+        try await dismiss(["Node Menu"])
+
+        let row = try await desktopControl(workspace.path, role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try await click(row.element)
+        try requireItem("Rename Workspace", in: try await menu("Workspace Menu"))
+        try await dismiss(["Workspace Menu"])
+
+        let canvas = try await desktopControl("Fixture Canvas", role: kAXRadioButtonRole, app: app, pid: pid, until: deadline)
+        guard let bar = ownedElement(canvas.element, kAXParentAttribute, pid: pid),
+              attribute(bar, kAXRoleAttribute) as? String == kAXTabGroupRole,
+              let barBounds = screenBounds(bar) else { throw ProbeError("the main tab bar was not mounted") }
+        let system = AXUIElementCreateSystemWide()
+        try boundMessaging(system)
+        let edge = stride(from: min(barBounds.maxX, frame.maxX) - 6, through: frame.maxX - 160, by: -8.0)
+            .map { CGPoint(x: $0, y: barBounds.midY) }
+            .first { point in
+                var hit: AXUIElement?
+                return barBounds.contains(point)
+                    && AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success
+                    && hit.map { CFEqual($0, bar) } == true
+            }
+        guard let edge else { throw ProbeError("the main tab bar had no empty target near the right window edge") }
+        try await click(bar, at: edge)
+        let barMenu = try await menu("Tab Bar Menu")
+        guard let menuBounds = screenBounds(barMenu), edge.x + menuBounds.width > frame.maxX else {
+            throw ProbeError("the right-edge click did not exercise menu clamping")
+        }
+        try requireItem("Close All Tabs", in: barMenu)
+        try key(115) // Home selects New Tab.
+        try key(124) // Right opens its submenu.
+        try requireItem("Terminal", in: try await menu("New Tab"))
+        try await dismiss(["New Tab", "Tab Bar Menu"])
+        trace("shared menu accepted on the terminal tab, canvas node and workspace row, with its submenu clamped at the window edge")
     }
 
     @MainActor

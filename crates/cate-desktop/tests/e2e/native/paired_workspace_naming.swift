@@ -138,7 +138,6 @@ struct PairedWorkspaceNamingProbe {
         }
         result["workspaceMenuActions"] = actions
         let rename = labelled("Rename Workspace", role: kAXMenuItemRole, app: app, pid: pid)
-            ?? labelled("Rename", role: kAXMenuItemRole, app: app, pid: pid)
         result["renameAvailable"] = rename != nil
         result["customNameVisibleAfterReopen"] = false
         guard let rename else { return result }
