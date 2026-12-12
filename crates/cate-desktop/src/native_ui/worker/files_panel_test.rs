@@ -119,8 +119,18 @@ pub(super) async fn open_files_panel(
     snapshots: &mut watch::Receiver<Snapshot>,
     folder: &DesktopWorkspace,
 ) -> PanelId {
+    open_worktree_files_panel(requests, snapshots, folder, None).await
+}
+
+/// A new Files panel that browses `worktree`, or the workspace's checkout.
+pub(super) async fn open_worktree_files_panel(
+    requests: &mpsc::Sender<Request>,
+    snapshots: &mut watch::Receiver<Snapshot>,
+    folder: &DesktopWorkspace,
+    worktree: Option<WorktreeId>,
+) -> PanelId {
     let (epoch, document) = editable(snapshots, folder).await;
-    let (panel, operation) = files_panel(&document, None, None);
+    let (panel, operation) = files_panel(&document, None, worktree);
     requests
         .send(Request::CreateCanvasEditor {
             folder: folder.clone(),

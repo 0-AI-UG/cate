@@ -81,6 +81,8 @@ mod canvas_drop_test;
 #[cfg(test)]
 mod directory_creation_test;
 #[cfg(test)]
+mod worktree_files_test;
+#[cfg(test)]
 mod file_copy_test;
 #[cfg(test)]
 mod file_drop_test;
