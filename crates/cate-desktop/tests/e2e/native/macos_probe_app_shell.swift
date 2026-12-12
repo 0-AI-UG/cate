@@ -954,7 +954,8 @@ extension MacOSProbeInput {
             }
         }
         try await save(from: before, to: mainEdit, in: files.window)
-        try await chooseFromContextMenu("Move Panel into New Window", target: name, role: kAXRadioButtonRole,
+        // Opening the file inline leaves the Files tab's title unchanged.
+        try await chooseFromContextMenu("Move Panel into New Window", target: "Untitled", role: kAXRadioButtonRole,
                                         app: app, pid: pid, until: deadline)
         let detached: AXUIElement = try await waitFor(
             until: min(deadline, clock.now.advanced(by: .seconds(10))), failure: "the Editor did not mount in a detached window"

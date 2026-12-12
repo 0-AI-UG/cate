@@ -632,6 +632,8 @@ extension MacOSProbeInput {
                 _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
                                              app: app, pid: pid, until: deadline)
                 try await type(name)
+                _ = try await desktopControl("What are you working on?", role: kAXTextFieldRole,
+                                             app: app, pid: pid, until: deadline, expectedValue: name)
             }
             try await choose("based on fixture-main", role: kAXButtonRole, keyboard: keyboard)
             let label = pull ? "#42 Fixture pull request" : "fixture-topic"
@@ -654,7 +656,12 @@ extension MacOSProbeInput {
             try await choose(pull ? "Check out pull request" : "Start", role: kAXButtonRole, keyboard: keyboard)
             let expected = pull ? "fixture-pr" : name
             let key: String = try await waitFor(until: deadline, failure: "no persisted checkout for \(expected)") {
-                try snapshot().worktrees.first {
+                if let window = focusedWindow(app, pid: pid),
+                   let dialog = messageDialog(in: window, pid: pid, offering: ["OK"]) {
+                    let title = attribute(dialog, kAXTitleAttribute) as? String ?? "untitled"
+                    throw ProbeError("checkout creation opened an in-app error dialog: \(title)")
+                }
+                return try snapshot().worktrees.first {
                     URL(fileURLWithPath: $0.value.path).lastPathComponent == expected
                         && files.fileExists(atPath: $0.value.path + "/topic.txt")
                 }?.key
@@ -708,6 +715,7 @@ extension MacOSProbeInput {
                 guard try await git(["ls-files", "-u", "--", "shared.txt"]).isEmpty else { return false }
                 return try await git(["show", ":shared.txt"]) == resolution
             }
+            try await button("Staged")
             let message = "Resolve fixture merge"
             try await replaceDesktopText("Commit message", role: kAXTextAreaRole, from: "", to: message,
                                          app: app, pid: pid, until: deadline)
