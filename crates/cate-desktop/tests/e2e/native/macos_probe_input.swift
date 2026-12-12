@@ -1468,6 +1468,12 @@ import Vision
         if var character {
             down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
         }
+        let environment = ProcessInfo.processInfo.environment
+        if environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"] == "tagged"
+            || environment["CATE_NATIVE_EDITOR_CLOSE_TAG_BASELINE"] == "1" {
+            down.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
+            up.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
+        }
         down.postToPid(pid)
         up.postToPid(pid)
         if traceKey { trace("posted key code \(code) to Cate pid \(pid)") }
@@ -3220,6 +3226,7 @@ import Vision
         let file = workspace.appendingPathComponent(name)
         let original = "CATECLOSEORIGINAL\n"
         let draft = "CATECLOSEDRAFT\n"
+        let keys = ProcessInfo.processInfo.environment["CATE_NATIVE_EDITOR_CLOSE_KEYS"]
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
         func openEditor(expected: String = original) async throws -> AXUIElement {
@@ -3228,6 +3235,61 @@ import Vision
             let editor = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
                                                   until: deadline, expectedValue: expected)
             return editor.window
+        }
+
+        func editDraft(in window: AXUIElement) async throws {
+            guard let keys else {
+                try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: original, to: draft,
+                                             app: app, pid: pid, until: deadline, activate: true)
+                return
+            }
+            guard ["tagged", "untagged", "clicked"].contains(keys),
+                  let editor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                                          expectedValue: original)
+            else { throw ProbeError("the mounted Editor did not accept the focus request for the typing comparison") }
+            if keys == "clicked" {
+                guard let frame = screenBounds(editor), !frame.isEmpty,
+                      let owned = ownedWindowIDs(pid: pid).first else {
+                    throw ProbeError("the mounted Editor did not expose a click target")
+                }
+                let point = CGPoint(x: frame.minX + min(32, frame.width / 2),
+                                    y: frame.minY + min(12, frame.height / 2))
+                for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
+                    try DisplayState().requireInputSession()
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                          focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                          windowAt(point) == owned,
+                          let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                                              mouseCursorPosition: point, mouseButton: .left) else {
+                        throw ProbeError("the Editor click target lost its owned window")
+                    }
+                    event.setIntegerValueField(.eventSourceUserData, value: 0x43415445323637)
+                    event.setIntegerValueField(.mouseEventClickState, value: 1)
+                    event.post(tap: .cghidEventTap)
+                }
+            } else if AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) != .success {
+                throw ProbeError("the mounted Editor rejected the Accessibility focus request")
+            }
+            let _: Bool = try await waitFor(
+                until: min(deadline, clock.now.advanced(by: .seconds(6))), failure: "the mounted Editor did not take keyboard focus"
+            ) {
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                      let live = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                                            expectedValue: original) else { return nil }
+                return attribute(live, kAXFocusedAttribute) as? Bool == true
+                    || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, live) } == true
+                    ? true : nil
+            }
+            try postKey(try layoutKeyCode(for: "a"), flags: .maskCommand, app: app, window: window, pid: pid)
+            for character in draft.dropLast() {
+                let code = try layoutKeyCode(for: Character(character.lowercased()))
+                try postKey(code, character: character.utf16.first, flags: .maskShift, app: app, window: window, pid: pid)
+            }
+            try postKey(36, character: 0x0d, app: app, window: window, pid: pid)
+            _ = try await desktopControl("File contents", role: kAXTextAreaRole, app: app, pid: pid,
+                                         until: deadline, expectedValue: draft, maximumWait: .seconds(6))
+            trace("Editor accepted the exact draft through \(keys) key events")
         }
 
         func waitClosed(_ window: AXUIElement) async throws {
@@ -3259,8 +3321,7 @@ import Vision
         trace("Command-W closed the clean Editor directly")
 
         let dirty = try await openEditor()
-        try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: original, to: draft,
-                                     app: app, pid: pid, until: deadline, activate: true)
+        try await editDraft(in: dirty)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
         try postKey(13, flags: .maskCommand, app: app, window: dirty, pid: pid)
         try await answerClose("Cancel", in: dirty)
@@ -3280,8 +3341,7 @@ import Vision
         }
         trace("Don't Save closed the dirty Editor and reopened the original file bytes")
 
-        try await replaceDesktopText("File contents", role: kAXTextAreaRole, from: original, to: draft,
-                                     app: app, pid: pid, until: deadline, activate: true)
+        try await editDraft(in: reopened)
         try await waitEditorShortcut("Save", app: app, pid: pid, until: deadline)
         try postKey(13, flags: .maskCommand, app: app, window: reopened, pid: pid)
         try await answerClose("Save", in: reopened)
