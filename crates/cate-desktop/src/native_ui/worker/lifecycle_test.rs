@@ -377,9 +377,8 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
             let actions = tokio::spawn(async move {
                 let folder = DesktopWorkspace::Local(project.clone());
                 let path = FilePath::UnixBytes(b"note.txt".to_vec());
-                // The Files panel stays in the document; reopening the
-                // workspace shows its tree again.
-                let mut opened_panel = None;
+                // The Files panel keeps its file in the document; reopening
+                // the workspace reads that file again.
                 for (read_only, text) in [(true, "caf\u{fffd}\n"), (false, "café\n")] {
                     requests.send(Request::Open(project.clone())).await.unwrap();
                     if read_only {
@@ -410,39 +409,33 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                         })
                         .await
                         .unwrap();
-                    let files_panel = match opened_panel.clone() {
-                        Some(panel) => panel,
-                        None => {
+                    if read_only {
+                        let panel =
                             files_panel_test::open_files_panel(&requests, &mut snapshots, &folder)
-                                .await
-                        }
-                    };
-                    opened_panel = Some(files_panel.clone());
-                    let files = |intent| Request::CanvasFiles {
-                        folder: folder.clone(),
-                        panel: files_panel.clone(),
-                        intent,
-                    };
-                    snapshots
-                        .wait_for(|snapshot| {
-                            match files_panel_test::shown_files(&snapshot.screen) {
-                                Some(FilesScreen::Browse(files)) => {
-                                    files.content_search_allowed
-                                        && files.page.as_ref().is_some_and(|page| {
-                                            page.entries.iter().any(|entry| entry.name == path)
-                                        })
+                                .await;
+                        snapshots
+                            .wait_for(|snapshot| {
+                                match files_panel_test::shown_files(&snapshot.screen) {
+                                    Some(FilesScreen::Browse(files)) => {
+                                        files.content_search_allowed
+                                            && files.page.as_ref().is_some_and(|page| {
+                                                page.entries.iter().any(|entry| entry.name == path)
+                                            })
+                                    }
+                                    _ => false,
                                 }
-                                _ => false,
-                            }
-                        })
-                        .await
-                        .unwrap();
-                    requests
-                        .send(files(FilesIntent::Action(FilesAction::OpenFile(
-                            path.clone(),
-                        ))))
-                        .await
-                        .unwrap();
+                            })
+                            .await
+                            .unwrap();
+                        requests
+                            .send(Request::CanvasFiles {
+                                folder: folder.clone(),
+                                panel,
+                                intent: FilesIntent::Action(FilesAction::OpenFile(path.clone())),
+                            })
+                            .await
+                            .unwrap();
+                    }
                     {
                         let shown = snapshots
                             .wait_for(|snapshot| {
