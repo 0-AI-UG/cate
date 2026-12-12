@@ -990,7 +990,7 @@ async fn drive_fixture(scenario: Scenario) {
                 println!("pinned OpenCode applied its native edit for {:?} and preserved the exact authenticated {:?} Review record across runtime restart", edit.prompt, record.files[0].changed.kind);
             }
             Scenario::QueuedTurn => println!("pinned OpenCode delivered only the edited queued follow-up after withdrawal of the queue head, retained it in the same conversation, and exited its owned PTY cleanly"),
-            Scenario::AttachedTurn => println!("pinned OpenCode removed only the withdrawn attachment stage, delivered the surviving snapshot to its exact queued turn, and kept both attachments out of the saved conversation and the next manual request"),
+            Scenario::AttachedTurn => println!("pinned OpenCode received the surviving attachment path for its exact queued turn and kept the withdrawn prompt and file contents out of the saved conversation and the next manual request"),
             Scenario::Interrupt => println!("pinned OpenCode interrupted the held model request, completed a queued turn in the same conversation, and exited its owned PTY cleanly"),
             Scenario::Resume => {
                 verify_resumed_turn(&config, profile, &listener, &resource, &provider_session.unwrap(), &first_prompt).await;
