@@ -91,6 +91,14 @@ it('draws each connected panel and pastes its reference on click', () => {
   expect(pasteReference).toHaveBeenCalledWith('ws', 'term', '"Docs" (browser, panel docs) ')
 })
 
+it('scrolls the connected panels sideways with a plain mouse wheel', () => {
+  emit(agent)
+  connect()
+  const strip = host.querySelector<HTMLElement>('[data-panel-references]')!
+  act(() => { strip.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true })) })
+  expect(strip.scrollLeft).toBe(40)
+})
+
 const menuRows = () => [...document.querySelectorAll<HTMLButtonElement>('[data-context-menu] [role=menuitemcheckbox]')]
 const rightClick = (element: Element) => act(async () => { element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
 

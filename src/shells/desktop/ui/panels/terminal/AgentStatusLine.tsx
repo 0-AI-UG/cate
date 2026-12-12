@@ -113,7 +113,8 @@ function PreviewButton({ connections }: { connections: PanelConnectionsState }) 
 
 /** Each panel of the relation graph as every panel label renders it: a click
  *  pastes its reference at the prompt, the menu (right click) reveals it or,
- *  for a panel this one connects to, disconnects it. */
+ *  for a panel this one connects to, disconnects it. More panels than fit
+ *  scroll sideways, the faded edge showing where there are more. */
 function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; connections: PanelConnectionsState }) {
   const titles = usePanelTitles(workspaceId)
   const menu = async (target: PanelRecord) => {
@@ -128,11 +129,12 @@ function ConnectedPanels({ workspaceId, connections }: { workspaceId: string; co
     else if (choice === 'disconnect') connections.disconnect(target)
   }
   return (
-    <div data-panel-references className="flex min-w-0 shrink items-center gap-0.5 overflow-hidden">
+    <div data-panel-references className="no-scrollbar scroll-fade-x flex min-w-0 shrink items-center gap-0.5 overflow-x-auto"
+      onWheel={(event) => { if (event.deltaX === 0 && event.deltaY !== 0) event.currentTarget.scrollLeft += event.deltaY }}>
       {connections.connected.map((target) => (
         <Tooltip key={target.id} label={`Insert a reference to ${target.title} at the prompt. Right-click for more.`}>
         <button type="button" aria-label={`Insert reference to ${target.title}`}
-          className={`${CONTROL} max-w-[160px] shrink text-secondary hover:text-primary`}
+          className={`${CONTROL} max-w-[160px] text-secondary hover:text-primary`}
           onClick={() => connections.insert(target)}
           onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); void menu(target) }}>
           <PanelTitle {...titles.props(target)} iconSize={12} className="min-w-0" iconClassName="text-muted" />
