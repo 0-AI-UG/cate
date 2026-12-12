@@ -572,8 +572,6 @@ in Git history and the sibling checkout.
   retained.
 - A Files panel bound to a checkout outside the workspace shows it as
   unavailable; browsing it needs a separate admitted connection.
-- Opening a search result at its original line fails every time in
-  `a_copied_workspace_search_match_opens_the_new_file_at_its_original_line`.
 
 ### Repository, Worktrees and Review
 
