@@ -1155,6 +1155,14 @@ impl WorkspacesView {
                     }))
             })
             .bg(theme.canvas)
+            .when(welcome, |frame| {
+                frame.children(super::canvas::grid::render(
+                    cate_model::Point { x: 0.0, y: 0.0 },
+                    1.0,
+                    self.snapshot.canvas_grid_style,
+                    cx.cate(),
+                ))
+            })
             .text_color(theme.text_primary)
             .text_size(ui_px(TEXT_MD))
             .child(self.title_strip(cx))

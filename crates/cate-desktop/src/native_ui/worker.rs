@@ -220,6 +220,7 @@ pub(super) enum Request {
     OpenLastWorkspace,
     ToggleCanvasSnapping,
     ToggleCanvasPlacementPicker,
+    SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
     ToggleWarnBeforeQuit,
     ChangeNotificationPreference(NotificationPreferenceChange),
     /// Persist this device's theme choice (the view already shows it).
@@ -633,6 +634,7 @@ pub(super) struct Snapshot {
     pub canvas_snapping: bool,
     /// Settings › Canvas's "Recommend where new panels go".
     pub canvas_placement_picker: bool,
+    pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// Settings › General's "Warn before quit".
     pub warn_before_quit: bool,
     pub notification_settings: Option<NotificationSettings>,
@@ -669,6 +671,7 @@ impl Snapshot {
             join_error: None,
             canvas_snapping: false,
             canvas_placement_picker: true,
+            canvas_grid_style: Default::default(),
             warn_before_quit: false,
             notification_settings: None,
             appearance: None,
@@ -999,6 +1002,9 @@ async fn observe_device_settings(
         publish(&updates, workspaces.canvas_placement_picker().await, |s| {
             &mut s.canvas_placement_picker
         });
+        publish(&updates, workspaces.canvas_grid_style().await, |s| {
+            &mut s.canvas_grid_style
+        });
         publish(&updates, workspaces.warn_before_quit().await, |s| {
             &mut s.warn_before_quit
         });
@@ -1087,6 +1093,15 @@ impl Owner {
         if let Ok(enabled) = workspaces.canvas_placement_picker().await {
             self.updates
                 .send_modify(|snapshot| snapshot.canvas_placement_picker = enabled);
+        }
+        match workspaces.canvas_grid_style().await {
+            Ok(style) => self
+                .updates
+                .send_modify(|snapshot| snapshot.canvas_grid_style = style),
+            Err(error) => {
+                preference_error
+                    .get_or_insert_with(|| format!("Could not read Canvas grid style. {error}"));
+            }
         }
         match workspaces.warn_before_quit().await {
             Ok(enabled) => self
@@ -1254,6 +1269,12 @@ impl Owner {
                     }
                     Request::ToggleCanvasPlacementPicker => {
                         let notice = self.toggle_canvas_placement_picker(workspaces).await;
+                        self.updates
+                            .send_modify(|snapshot| snapshot.notice = notice);
+                        continue;
+                    }
+                    Request::SetCanvasGridStyle(style) => {
+                        let notice = self.set_canvas_grid_style(workspaces, style).await;
                         self.updates
                             .send_modify(|snapshot| snapshot.notice = notice);
                         continue;
@@ -2897,6 +2918,9 @@ impl Owner {
                 Some(Request::ToggleCanvasPlacementPicker) => {
                     notice = self.toggle_canvas_placement_picker(workspaces).await;
                 }
+                Some(Request::SetCanvasGridStyle(style)) => {
+                    notice = self.set_canvas_grid_style(workspaces, style).await;
+                }
                 Some(Request::ToggleWarnBeforeQuit) => {
                     notice = self.toggle_warn_before_quit(workspaces).await;
                 }
@@ -3988,6 +4012,21 @@ impl Owner {
                 None
             }
             Err(error) => Some(format!("Could not save canvas settings. {error}")),
+        }
+    }
+
+    async fn set_canvas_grid_style(
+        &self,
+        workspaces: &DesktopWorkspaces,
+        style: cate_desktop::CanvasGridStyle,
+    ) -> Option<String> {
+        match workspaces.set_canvas_grid_style(style).await {
+            Ok(()) => {
+                self.updates
+                    .send_modify(|snapshot| snapshot.canvas_grid_style = style);
+                None
+            }
+            Err(error) => Some(format!("Could not save Canvas grid style. {error}")),
         }
     }
 

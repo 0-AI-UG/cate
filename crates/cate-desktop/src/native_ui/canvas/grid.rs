@@ -1,15 +1,26 @@
-//! The screen-space canvas grid, drawn as one-point lines that move with the
-//! camera. Ported from the legacy CanvasGrid "lines" style.
+//! The screen-space grid shared by Canvas and Welcome.
 
+use crate::native_ui::design::CateTheme;
+use cate_desktop::CanvasGridStyle;
 use cate_model::{Point, canvas::grid_screen_step};
-use gpui_kit::{AnyElement, Bounds, Hsla, IntoElement, Styled, canvas, fill, point, px, size};
+use gpui_kit::{AnyElement, Bounds, IntoElement, Styled, canvas, fill, point, px, size};
 
 /// First line position at or after the scene edge for a camera origin.
 fn first_line(origin: f64, zoom: f64, step: f64) -> f64 {
     (-origin * zoom).rem_euclid(step)
 }
 
-pub(super) fn render(origin: Point, zoom: f64, color: Hsla) -> Option<AnyElement> {
+pub(in crate::native_ui) fn render(
+    origin: Point,
+    zoom: f64,
+    style: CanvasGridStyle,
+    theme: &CateTheme,
+) -> Option<AnyElement> {
+    let color = match style {
+        CanvasGridStyle::Dots => theme.app.grid_dot,
+        CanvasGridStyle::Lines => theme.app.grid_line,
+        CanvasGridStyle::None => return None,
+    };
     let step = grid_screen_step(zoom)?;
     let (first_x, first_y) = (
         first_line(origin.x, zoom, step) as f32,
@@ -21,6 +32,32 @@ pub(super) fn render(origin: Point, zoom: f64, color: Hsla) -> Option<AnyElement
             |_, _, _| (),
             move |bounds: Bounds<gpui_kit::Pixels>, (), window, _| {
                 let (width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+                if style == CanvasGridStyle::Dots {
+                    // Legacy paints a one-point radius dot at each cell's center.
+                    let mut y = (first_y + step / 2.0).rem_euclid(step) - step;
+                    while y < height + 1.0 {
+                        let mut x = (first_x + step / 2.0).rem_euclid(step) - step;
+                        while x < width + 1.0 {
+                            if x > -1.0 && y > -1.0 {
+                                let mut dot = fill(
+                                    Bounds::new(
+                                        point(
+                                            bounds.origin.x + px(x - 1.0),
+                                            bounds.origin.y + px(y - 1.0),
+                                        ),
+                                        size(px(2.0), px(2.0)),
+                                    ),
+                                    color,
+                                );
+                                dot.corner_radii = px(1.0).into();
+                                window.paint_quad(dot);
+                            }
+                            x += step;
+                        }
+                        y += step;
+                    }
+                    return;
+                }
                 let mut x = first_x;
                 while x < width {
                     window.paint_quad(fill(

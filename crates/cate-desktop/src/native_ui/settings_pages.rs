@@ -9,7 +9,7 @@ use super::{
     worker::{Request, Screen},
 };
 use crate::native_ui::design::ui_px;
-use cate_desktop::AppearancePreferences;
+use cate_desktop::{AppearancePreferences, CanvasGridStyle};
 use gpui_kit::{
     AnyElement, AsKeystroke, Context, Div, Hsla, IntoElement, Keymap, Menu, MenuItem,
     ParentElement, PathPromptOptions, Role, SharedString, Styled, Window,
@@ -460,6 +460,48 @@ impl WorkspacesView {
             .flex_col()
             .child(snapping)
             .child(placement)
+            .child(design::setting_row(
+                "Grid style",
+                None,
+                Self::canvas_grid_select(self.snapshot.canvas_grid_style, cx),
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn canvas_grid_select(current: CanvasGridStyle, cx: &Context<Self>) -> AnyElement {
+        let options = [
+            CanvasGridStyle::Dots,
+            CanvasGridStyle::Lines,
+            CanvasGridStyle::None,
+        ];
+        let label = |style| match style {
+            CanvasGridStyle::Dots => "Dots",
+            CanvasGridStyle::Lines => "Grid lines",
+            CanvasGridStyle::None => "None",
+        };
+        let entity = cx.weak_entity();
+        Button::new("canvas-grid-style")
+            .outline()
+            .small()
+            .label(label(current))
+            .accessibility_label("Grid style")
+            .icon(design::icon(design::Glyph::ChevronDown))
+            .dropdown_menu(move |mut menu, _, _| {
+                for style in options {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(label(style))
+                            .checked(style == current)
+                            .on_click(move |_, _, cx| {
+                                let _ = entity.update(cx, |view, cx| {
+                                    view.request(Request::SetCanvasGridStyle(style), cx);
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
             .into_any_element()
     }
 

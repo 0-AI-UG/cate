@@ -48,7 +48,7 @@ mod detached;
 mod dropped_files;
 mod editor_close;
 mod editor_panel;
-mod grid;
+pub(super) mod grid;
 mod keep_awake;
 mod layout_history;
 mod menu_commands;
@@ -128,6 +128,7 @@ pub(super) struct WorkspaceCanvas {
     active_tabs: BTreeMap<cate_model::DockId, PanelId>,
     dock_state: window_dock::DockState,
     snap_to_grid: bool,
+    grid_style: cate_desktop::CanvasGridStyle,
     /// Settings › Canvas: new panels wait for a picked spot.
     placement_picker: bool,
     /// The agent session a Review panel filters to once it lists it; the
@@ -261,6 +262,7 @@ impl WorkspaceCanvas {
             active_tabs: BTreeMap::new(),
             dock_state: window_dock::DockState::default(),
             snap_to_grid: false,
+            grid_style: Default::default(),
             placement_picker: true,
             pending_review_source: None,
             pending_review_deadline: None,
@@ -516,6 +518,17 @@ impl WorkspaceCanvas {
 
     pub fn update_placement_picker(&mut self, enabled: bool) {
         self.placement_picker = enabled;
+    }
+
+    pub(super) fn update_grid_style(
+        &mut self,
+        style: cate_desktop::CanvasGridStyle,
+        cx: &mut Context<Self>,
+    ) {
+        if self.grid_style != style {
+            self.grid_style = style;
+            cx.notify();
+        }
     }
 
     pub fn update_snapping(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -1350,7 +1363,8 @@ impl WorkspaceCanvas {
             .children(grid::render(
                 self.origin,
                 self.zoom,
-                cx.cate().app.grid_line,
+                self.grid_style,
+                cx.cate(),
             ))
             .child(self.scene_wheel_capture(cx))
             .on_drop(Self::file_drop_listener(cx))

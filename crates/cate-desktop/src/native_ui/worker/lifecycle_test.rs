@@ -48,7 +48,7 @@ async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
     })
     .await
     .unwrap();
-    let (_requests, incoming) = mpsc::channel(8);
+    let (requests, incoming) = mpsc::channel(8);
     let (_canvas, demanded_canvas) = watch::channel(CanvasDemand::default());
     let (_drafts, drafts) = watch::channel(EditorDrafts::new());
     let (updates, mut snapshots) = watch::channel(Snapshot::starting());
@@ -78,6 +78,10 @@ async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
         .expect("desktop worker did not load device settings")
         .unwrap();
         assert!(!initial.canvas_snapping);
+        assert_eq!(
+            initial.canvas_grid_style,
+            cate_desktop::CanvasGridStyle::Lines
+        );
         drop(initial);
 
         let path = DataPaths::new(&data_root)
@@ -90,25 +94,49 @@ async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
             .mode(0o600)
             .open(path)
             .unwrap()
-            .write_all(br#"{"snapToGrid":true}"#)
+            .write_all(br#"{"snapToGrid":true,"gridStyle":"dots"}"#)
             .unwrap();
         let changed = tokio::time::timeout(
             Duration::from_secs(3),
-            snapshots.wait_for(|snapshot| snapshot.canvas_snapping),
+            snapshots.wait_for(|snapshot| {
+                snapshot.canvas_snapping
+                    && snapshot.canvas_grid_style == cate_desktop::CanvasGridStyle::Dots
+            }),
+        )
+        .await
+        .map(|change| change.is_ok());
+        requests
+            .send(Request::SetCanvasGridStyle(
+                cate_desktop::CanvasGridStyle::None,
+            ))
+            .await
+            .unwrap();
+        let saved = tokio::time::timeout(
+            Duration::from_secs(3),
+            snapshots.wait_for(|snapshot| {
+                snapshot.canvas_snapping
+                    && snapshot.canvas_grid_style == cate_desktop::CanvasGridStyle::None
+            }),
         )
         .await
         .map(|change| change.is_ok());
         shutdown.send_replace(true);
-        changed
+        (changed, saved)
     };
-    let (drive, changed) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+    let (drive, (changed, saved)) =
+        tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
     drive.unwrap();
+    assert_eq!(
+        device.workspaces().canvas_grid_style().await.unwrap(),
+        cate_desktop::CanvasGridStyle::None
+    );
     assert!(device.finish_exit().await.unwrap().is_empty());
     assert_eq!(
         changed,
         Ok(true),
-        "running desktop worker did not publish the external canvas snap setting"
+        "running desktop worker did not publish the external Canvas settings"
     );
+    assert_eq!(saved, Ok(true), "worker did not publish the new Grid style");
 }
 
 #[tokio::test]

@@ -1084,6 +1084,7 @@ impl WorkspacesView {
     fn sync_canvas(&mut self, cx: &mut Context<Self>) {
         let snapping = self.snapshot.canvas_snapping;
         let placement_picker = self.snapshot.canvas_placement_picker;
+        let grid_style = self.snapshot.canvas_grid_style;
         let agents = Arc::clone(&self.snapshot.agents);
         let agent_activity = self.snapshot.agent_activity.clone();
         if let Screen::Workspace {
@@ -1113,6 +1114,7 @@ impl WorkspacesView {
                         cx,
                     );
                     canvas.update_snapping(snapping, cx);
+                    canvas.update_grid_style(grid_style, cx);
                     canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
@@ -1147,6 +1149,7 @@ impl WorkspacesView {
                         cx,
                     );
                     canvas.update_snapping(snapping, cx);
+                    canvas.update_grid_style(grid_style, cx);
                     canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
