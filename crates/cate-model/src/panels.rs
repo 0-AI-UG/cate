@@ -1,4 +1,6 @@
-use crate::{Axis, Dock, Document, DocumentError, FilePath, Panel, PanelId, PanelKind, Placement};
+use crate::{
+    Axis, Dock, Document, DocumentError, FilePath, Panel, PanelId, PanelKind, Placement, WorktreeId,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -156,6 +158,25 @@ impl PanelRegistry {
         creatable.sort_by_key(|definition| definition.creation_order);
         creatable
     }
+
+    /// What Open in Cate starts after checkout, in the declared creation
+    /// order. A panel of the same type in this checkout already serves it.
+    pub fn missing_pull_request_panels(
+        &self,
+        document: &Document,
+        worktree: &WorktreeId,
+    ) -> Vec<&'static PanelDefinition> {
+        self.creatable(false)
+            .into_iter()
+            .filter(|definition| definition.in_worktree && definition.on_pull_request)
+            .filter(|definition| {
+                !document.panels.values().any(|panel| {
+                    panel.kind == definition.kind && panel.worktree.as_ref() == Some(worktree)
+                })
+            })
+            .collect()
+    }
+
     pub fn validate_fields(&self, panel: &Panel) -> Result<(), DocumentError> {
         let definition = self.get(panel.kind).ok_or(DocumentError::InvalidOperation(
             "panel resource guards are not registered",
@@ -570,6 +591,44 @@ mod definition_metadata_tests {
         ] {
             assert!(definition.claims.is_empty(), "{:?}", definition.kind);
         }
+    }
+
+    #[test]
+    fn pull_request_launches_each_declared_type_not_already_in_that_checkout() {
+        static EDITOR_OPENS_FOR_PULL_REQUEST: PanelDefinition = PanelDefinition {
+            on_pull_request: true,
+            ..EDITOR_DEFINITION
+        };
+        let registry = PanelRegistry::new([
+            &TERMINAL_DEFINITION,
+            &EDITOR_OPENS_FOR_PULL_REQUEST,
+            &REVIEW_DEFINITION,
+        ])
+        .unwrap();
+        let requested = WorktreeId::new("pull-request-checkout").unwrap();
+        let other_checkout = WorktreeId::new("another-checkout").unwrap();
+        let mut document = Document::default();
+        let terminal = PanelId::new("terminal").unwrap();
+        document.panels.insert(
+            terminal.clone(),
+            Panel {
+                kind: PanelKind::Terminal,
+                title: "Terminal".into(),
+                canvas: None,
+                worktree: Some(other_checkout),
+                fields: BTreeMap::new(),
+            },
+        );
+        let missing = |document: &Document| {
+            registry
+                .missing_pull_request_panels(document, &requested)
+                .into_iter()
+                .map(|definition| definition.kind)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(missing(&document), [PanelKind::Editor, PanelKind::Terminal]);
+        document.panels.get_mut(&terminal).unwrap().worktree = Some(requested.clone());
+        assert_eq!(missing(&document), [PanelKind::Editor]);
     }
 
     #[test]

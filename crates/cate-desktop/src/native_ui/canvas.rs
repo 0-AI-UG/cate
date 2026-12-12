@@ -1289,7 +1289,7 @@ impl WorkspaceCanvas {
         self.apply_pending_review_source();
         self.apply_terminal_open_focus(window, cx);
         self.apply_file_open(window, cx);
-        self.apply_checkout_terminal(window, cx);
+        self.apply_pull_request_panels(window, cx);
         self.focus_placement(window, cx);
         // A detached window holding the keyboard syncs it as it draws.
         let active_window = cx.active_window();

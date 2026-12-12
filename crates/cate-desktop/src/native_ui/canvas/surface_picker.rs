@@ -605,7 +605,7 @@ impl WorkspaceCanvas {
     }
 }
 
-fn surface_registry() -> &'static PanelRegistry {
+pub(super) fn surface_registry() -> &'static PanelRegistry {
     static REGISTRY: OnceLock<PanelRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         PanelRegistry::new([

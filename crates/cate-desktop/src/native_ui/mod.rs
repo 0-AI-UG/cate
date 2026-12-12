@@ -1013,7 +1013,7 @@ impl WorkspacesView {
                 && shown == folder
             {
                 canvas.update(cx, |canvas, cx| {
-                    canvas.want_checkout_terminal(opened.worktree.clone(), cx);
+                    canvas.want_pull_request_panels(opened.worktree.clone(), cx);
                 });
             }
             pane.update(cx, |view, cx| {
