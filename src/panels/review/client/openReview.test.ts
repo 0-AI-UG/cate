@@ -17,7 +17,7 @@ vi.mock('@client/document', () => ({
       return { ok: true }
     },
   }),
-  clientStateFor: () => ({ getSnapshot: () => ({ focusedPanelId: h.focused }), focus: h.focus, setActiveTab: () => {} }),
+  clientStateFor: () => ({ getSnapshot: () => ({ focusedPanelId: h.focused, activeTabs: {} }), focus: h.focus, setActiveTab: () => {} }),
 }))
 vi.mock('@kernel/rpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@kernel/rpc/client')>()),

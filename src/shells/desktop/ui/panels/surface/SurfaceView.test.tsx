@@ -11,13 +11,15 @@ vi.mock('../../client/document', () => ({ useDocument: (_ws: string, select: (do
 vi.mock('@client/connections', () => ({ clientHas: () => true }))
 
 import SurfaceView from './SurfaceView'
-import { surfaceReplacement } from '@panels/definitions'
+import { registerPanelDefinitions, surfaceReplacement } from '@client/host'
+import { PANEL_DEFINITIONS } from '@panels/definitions'
 
 const surface: PanelRecord = { id: 'p1', type: 'surface', title: 'Open a surface', worktreeId: 'wt', fields: {} }
 let host: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  registerPanelDefinitions(PANEL_DEFINITIONS)
   h.propose.mockClear()
   h.doc = applyOp(createDocument(), { kind: 'addPanel', record: surface, at: { to: 'stack', dock: { windowId: MAIN_WINDOW }, stackId: 's1' } }).doc
   host = document.createElement('div')

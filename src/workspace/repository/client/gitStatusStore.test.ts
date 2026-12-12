@@ -63,7 +63,7 @@ it('reports a failed subscription without claiming the repository is gone', asyn
   store.subscribe('/repo', vi.fn())
   subs[0].emit(status())
   subs[0].fail(new Error('untrusted'))
-  await vi.waitFor(() => expect(store.getSnapshot('/repo').error).toBe('untrusted'))
+  await vi.waitFor(() => expect(store.getSnapshot('/repo').error).toBe('Trust this workspace on the computer it runs on first.'))
   expect(store.getSnapshot('/repo')).toMatchObject({ isRepo: true, loading: false })
   store.dispose()
   expect(subs[0].cancel).toHaveBeenCalledOnce()

@@ -7,7 +7,8 @@
 // monitor runs no git and starts no watcher.
 
 import type { Logger } from '@kernel/log/contract'
-import { checkoutPathKey, type RepoStatus } from '../contract'
+import { pathKey } from '@workspace/files/contract'
+import { type RepoStatus } from '../contract'
 import type { StatusProbe } from './git'
 
 export const POLL_MIN_MS = 2_000
@@ -154,12 +155,12 @@ export function createStatusMonitors(deps: StatusMonitorDeps): StatusMonitors {
     m.fsPaths = new Set()
     m.unwatch?.()
     m.unwatch = null
-    monitors.delete(checkoutPathKey(m.cwd))
+    monitors.delete(pathKey(m.cwd))
   }
 
   return {
     subscribe(cwd, listener) {
-      const key = checkoutPathKey(cwd)
+      const key = pathKey(cwd)
       let m = monitors.get(key)
       if (!m) {
         const created: Monitor = {
@@ -193,11 +194,11 @@ export function createStatusMonitors(deps: StatusMonitorDeps): StatusMonitors {
         for (const m of monitors.values()) kickMonitor(m)
         return
       }
-      const m = monitors.get(checkoutPathKey(cwd))
+      const m = monitors.get(pathKey(cwd))
       if (m) kickMonitor(m)
     },
     current(cwd) {
-      return monitors.get(checkoutPathKey(cwd))?.last
+      return monitors.get(pathKey(cwd))?.last
     },
     dispose() {
       for (const m of [...monitors.values()]) close(m)

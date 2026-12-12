@@ -17,6 +17,15 @@ export const sessionCapability = defineCapability('session', {
   },
 })
 
+/** The op every session answers, whatever its type: fails `dirty` (with the
+ *  session's words and data) when removing this panel together with the
+ *  panels in `closing` would lose its work. Changes nothing. A client's close
+ *  guard sends it before asking the person (11.2 rule 6). */
+export interface PrepareCloseOp {
+  kind: 'prepareClose'
+  closing?: PanelId[]
+}
+
 /** A page operation the runtime asks a driving client to run on a panel's
  *  native surface. */
 export interface SurfaceRequest {

@@ -11,7 +11,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { createLogger } from '@kernel/log/contract'
-import { DATA_FILES, type RuntimeInfo } from '@runtime/data/contract'
+import { pidAlive, readRuntimeInfo } from '@runtime/data/node'
 import {
   checksumUrl,
   CURRENT_FILE,
@@ -199,15 +199,6 @@ export async function ensureRuntimeInstalled(opts: {
   return installDir
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 const IN_USE_DIR = 'in-use'
 
 /** Marks an install as used by the daemon `pid` (written by the spawner
@@ -227,7 +218,7 @@ export function releaseRuntimeInUse(installDir: string, pid: number): void {
 
 async function markedInUse(installDir: string): Promise<boolean> {
   const pids = await readdir(path.join(installDir, IN_USE_DIR)).catch(() => [] as string[])
-  return pids.some((pid) => /^\d+$/.test(pid) && isAlive(Number(pid)))
+  return pids.some((pid) => /^\d+$/.test(pid) && pidAlive(Number(pid)))
 }
 
 /** Builds that running daemons on this machine run (their `runtime.json`). */
@@ -235,12 +226,8 @@ async function liveBuilds(cateHome: string): Promise<string[]> {
   const dir = path.join(cateHome, 'workspaces')
   const ids = await readdir(dir).catch(() => [] as string[])
   const builds = await Promise.all(ids.map(async (id) => {
-    try {
-      const info = JSON.parse(await readFile(path.join(dir, id, DATA_FILES.runtimeInfo), 'utf-8')) as RuntimeInfo
-      return typeof info.build === 'string' && isAlive(info.pid) ? [info.build] : []
-    } catch {
-      return []
-    }
+    const info = await readRuntimeInfo(path.join(dir, id))
+    return info && typeof info.build === 'string' && pidAlive(info.pid) ? [info.build] : []
   }))
   return builds.flat()
 }
@@ -264,7 +251,7 @@ export async function pruneRuntimeInstalls(opts: {
   for (const name of entries) {
     if (name === CURRENT_FILE || name.startsWith(`${CURRENT_FILE}.`) || keep.has(name)) continue
     const temp = /^\.[a-z]+-(\d+)-/.exec(name)
-    if (temp && isAlive(Number(temp[1]))) continue
+    if (temp && pidAlive(Number(temp[1]))) continue
     if (await markedInUse(path.join(root, name))) continue
     try {
       await rm(path.join(root, name), { recursive: true, force: true })

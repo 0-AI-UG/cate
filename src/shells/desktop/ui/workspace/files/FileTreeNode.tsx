@@ -127,7 +127,7 @@ interface FileTreeNodeProps {
   /** Force-expand a directory (used before showing an inline create input / paste). */
   onExpand: (path: string) => Promise<void> | void
   /** Delete the given paths (confirms + reloads + clears selection in the explorer). */
-  onDeletePaths?: (paths: string[]) => void
+  onDeletePaths: (paths: string[]) => void
   onTreeChanged?: () => void
   /** Workspace root path — used to compute relative paths for "Copy Relative Path". */
   rootPath: string
@@ -289,10 +289,8 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = ({
       case 'copy-name': void ui.writeClipboard?.(node.name); break
       case 'delete':
         // Delete the whole multi-selection in one go when this node is part of
-        // it; otherwise just this node. Falls back to the local single-node
-        // delete if no explorer-level handler was provided.
-        if (onDeletePaths) onDeletePaths(pathsToOpen)
-        else handleDelete()
+        // it; otherwise just this node.
+        onDeletePaths(pathsToOpen)
         break
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -374,18 +372,6 @@ export const FileTreeNode: React.FC<FileTreeNodeProps> = ({
     if (node.isDirectory) void onExpand(node.path)
     if (await resource.transfer(refs, destDir, 'copy')) onTreeChanged?.()
   }, [node.isDirectory, node.path, folder, onExpand, onTreeChanged, resource])
-
-  // --- Delete ---
-  const handleDelete = useCallback(async () => {
-    const confirmed = await clientUi().confirm(`Delete "${node.name}"?${node.isDirectory ? ' This will delete all contents.' : ''}`)
-    if (!confirmed) return
-    try {
-      await resource.delete(node.path)
-      onTreeChanged?.()
-    } catch (err) {
-      console.error('[file-tree] Failed to delete entry:', err)
-    }
-  }, [node.name, node.path, node.isDirectory, onTreeChanged, resource])
 
   // --- Drag-and-drop move ---
   const dropTargetDir = folder

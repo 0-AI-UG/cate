@@ -6,6 +6,7 @@ import type { CateApiNamespace } from '@kernel/api/contract'
 import type { StoredShortcut } from '@kernel/interaction/contract'
 import { isClientFeature, type ChannelSchema, type ClientFeature } from '@kernel/rpc/contract'
 import type { Point, Size } from '@workspace/canvas/contract'
+import { pathKey } from '@workspace/files/contract'
 import type { RelationRole } from '@workspace/relations/contract'
 import type {
   JsonObject,
@@ -193,6 +194,39 @@ export const definePanel = <const Definition extends AnyPanelDefinition>(definit
  *  checkout, and the placeholder. The panel kit drops it on every other type. */
 export function holdsWorktree(definition: AnyPanelDefinition): boolean {
   return !!(definition.switchesWorktree || definition.placeholder)
+}
+
+interface WorkingPanel {
+  id: PanelId
+  /** The path it works on (its `checkoutPath`). */
+  path: string
+}
+
+function workingPanels(doc: WorkspaceDocument, definition: AnyPanelDefinition): WorkingPanel[] {
+  return Object.values(doc.panels).flatMap((panel) => {
+    const path = panel.type === definition.type ? definition.checkoutPath?.(panel) : undefined
+    return path === undefined ? [] : [{ id: panel.id, path }]
+  })
+}
+
+/** The panel of the type already working on `path`, compared as paths
+ *  (`pathKey`), else as files: `realPaths` resolves links, so a file opened
+ *  under another name is found too. Client and runtime reuse a panel for a
+ *  file by this one rule. `then` creates one when there is none, in the same
+ *  step as the last look, so a file asked for twice at once opens once. */
+export async function withPanelWorkingOn<T>(
+  doc: () => WorkspaceDocument,
+  definition: AnyPanelDefinition,
+  path: string,
+  realPaths: (paths: string[]) => Promise<string[]>,
+  then: (panel: WorkingPanel | undefined) => T | Promise<T>,
+): Promise<T> {
+  const named = () => workingPanels(doc(), definition).find((panel) => pathKey(panel.path) === pathKey(path))
+  const others = workingPanels(doc(), definition)
+  if (!others.length || named()) return then(named())
+  const [target, ...real] = await realPaths([path, ...others.map((panel) => panel.path)])
+  const linked = others.find((_, index) => pathKey(real[index]) === pathKey(target))
+  return then(named() ?? (linked && doc().panels[linked.id] ? linked : undefined))
 }
 
 export function definitionProblems(definition: AnyPanelDefinition): string[] {

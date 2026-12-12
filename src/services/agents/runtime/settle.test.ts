@@ -16,7 +16,7 @@ function setup() {
   const set = (panelId: string, state: Partial<PanelAgentState> | null) => {
     if (state) {
       states.set(panelId, {
-        panelId, agentId: 'codex', agentName: 'Codex', label: 'Codex', contextPolicy: null, status: 'running',
+        panelId, agentId: 'codex', agentName: 'Codex', label: 'Codex', status: 'running',
         present: true, canReceivePrompt: false, session: null, ...state,
       })
     } else states.delete(panelId)
@@ -103,7 +103,7 @@ describe('settled agent panels', () => {
 
   it('holds a panel that already waits when it starts', () => {
     const states = new Map<string, PanelAgentState>([['p', {
-      panelId: 'p', agentId: 'codex', agentName: 'Codex', label: 'Codex', contextPolicy: null,
+      panelId: 'p', agentId: 'codex', agentName: 'Codex', label: 'Codex',
       status: 'waitingForInput', present: true, canReceivePrompt: true, session: null,
     }]])
     const source: AgentPanelSource = { state: (id) => states.get(id) ?? null, panelIds: () => states.keys(), onChange: () => () => {} }

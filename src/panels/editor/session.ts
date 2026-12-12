@@ -143,15 +143,6 @@ export class EditorSession extends PanelSession<EditorSnapshot, EditorOp> implem
       replaceText(this.requireHandle(), text)
     }),
     switchWorktree: ({ worktreeId, discard }) => this.exclusive(() => this.switchWorktree(worktreeId, discard === true)),
-    close: async ({ discard }) => {
-      const blocker = discard === true ? null : this.closeBlocker(new Set([this.panelId]))
-      if (blocker) throw blocker
-      this.kit.document.apply({ kind: 'removePanels', ids: [this.panelId], ...(discard === true ? { discard: [this.panelId] } : {}) })
-    },
-    prepareClose: ({ closing }) => {
-      const blocker = this.closeBlocker(new Set([this.panelId, ...(closing ?? [])]))
-      if (blocker) throw blocker
-    },
   }
 
   override handleApi = sessionApi(editorApi, {

@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
-import { createDocument, PANEL_TYPES } from '@workspace/document/contract'
+import { PANEL_TYPES } from '@workspace/document/contract'
 import { definitionProblems } from './framework/contract'
 import { BROWSER_KEYS } from '@services/browser/contract'
-import { freshRecord, PANEL_DEFINITIONS, panelDefinition } from './definitions'
+import { PANEL_DEFINITIONS, panelDefinition } from './definitions'
 
 it('every panel definition meets the contract', () => {
   for (const definition of PANEL_DEFINITIONS) expect(definitionProblems(definition), definition.type).toEqual([])
@@ -30,12 +30,4 @@ it('the browser shows the keys of its own key table and claims the zoom keys', (
     forward: BROWSER_KEYS.forward,
   })
   expect(browser.claimsShortcuts).toEqual(expect.arrayContaining(['zoomIn', 'zoomOut', 'zoomReset']))
-})
-
-it('keeps a worktree only on types that live in a checkout, and on the placeholder', () => {
-  const doc = createDocument()
-  expect(freshRecord(doc, 'browser', { worktreeId: 'w' })?.worktreeId).toBeUndefined()
-  expect(freshRecord(doc, 'canvas', { worktreeId: 'w' })?.worktreeId).toBeUndefined()
-  expect(freshRecord(doc, 'surface', { worktreeId: 'w' })?.worktreeId).toBe('w')
-  expect(freshRecord(doc, 'terminal', { worktreeId: 'w' })?.worktreeId).toBe('w')
 })

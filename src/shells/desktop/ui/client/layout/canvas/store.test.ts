@@ -111,6 +111,20 @@ describe('canvas view store', () => {
     expect(clientState.getSnapshot().focusedPanelId).toBe('canvas-panel')
   })
 
+  it('reads its selection from client state, the one place it lives', () => {
+    const { store, clientState, document } = setup()
+    clientState.setSelection('c1', { nodes: ['b'], active: 'b' })
+    expect(store.getState().selection).toEqual(['b'])
+    expect(focusedNodeId(store.getState())).toBe('b')
+    store.getState().unfocus()
+    expect(clientState.getSnapshot().selection.c1).toEqual({ nodes: ['b'], active: null })
+    // A view made later starts from it too.
+    const later = createCanvasView({ workspaceId: 'ws', canvasId: 'c1', document, clientState, animate: false })
+    expect(later.getState().selection).toEqual(['b'])
+    expect(later.getState().selectionActive).toBe(false)
+    later.getState().dispose()
+  })
+
   it('leaves focus held outside the canvas alone', () => {
     const { store, clientState } = setup()
     store.getState().focusNode('a')
@@ -177,6 +191,28 @@ describe('canvas view store', () => {
     expect(store.getState().nodes.a.isLocked).toBe(true)
     expect(store.getState().nodes.b.zOrder).toBeLessThan(store.getState().nodes.a.zOrder)
     expect(document.proposed).toHaveLength(0)
+  })
+
+  it('a peek centres and emphasises a node, and goes back to where the first peek began', () => {
+    const { store } = setup()
+    store.getState().setViewportOffset({ x: 7, y: 9 })
+    store.getState().peek('a')
+    expect(store.getState().viewportOffset).toEqual({ x: 300, y: 250 })
+    expect(store.getState().emphasis.peek).toEqual({ kind: 'peek', nodeIds: ['a'] })
+    store.getState().peek('b')
+    expect(store.getState().viewportOffset).toEqual({ x: -200, y: 250 })
+    store.getState().peek(null)
+    expect(store.getState().viewportOffset).toEqual({ x: 7, y: 9 })
+    expect(store.getState().emphasis.peek).toBeUndefined()
+  })
+
+  it('focusing the peeked node keeps the view where the peek went', () => {
+    const { store } = setup()
+    store.getState().peek('a')
+    store.getState().focusAndCenter('a')
+    store.getState().peek(null)
+    expect(store.getState().viewportOffset).toEqual({ x: 300, y: 250 })
+    expect(focusedNodeId(store.getState())).toBe('a')
   })
 
   it('navigates to the nearest node in a direction', () => {

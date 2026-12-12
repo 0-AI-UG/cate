@@ -827,8 +827,7 @@ Problem:
 
 Change:
 - `PanelAgentState` carries what the views need, computed by the owning
-  runner: the fields both views read today plus the prompt context policy
-  (`contextPolicy`) that `contextTransport.ts` re-implements. Shells stop
+  runner: the fields both views read today. Shells stop
   reading `runner`; it remains only as the creation choice of
   `cate.agent.start`.
 - Runners are private to `services/agents/runtime`; each has its own

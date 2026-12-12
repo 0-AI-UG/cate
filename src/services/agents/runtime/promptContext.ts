@@ -3,7 +3,7 @@
 // next execution panels), compiled at the last moment so relation edits made
 // right before a submit are honored.
 
-import { panelReference, relationContextMode, relationGraph, type RelationContextMode, type RelationGraphNode, type RelationRoleOf } from '@workspace/relations/contract'
+import { panelReference, relationContextMode, relationGraph, relationGraphPanels, type RelationContextMode, type RelationGraphNode, type RelationRoleOf } from '@workspace/relations/contract'
 import type { PanelRecord, PanelRelation } from '@workspace/document/contract'
 
 /** The document as the agents service reads and writes it. */
@@ -49,6 +49,8 @@ export interface PromptContext {
 }
 
 const GRAPH_NOTE = 'Panels connected from your panel. A nested panel is connected from the panel above it.'
+/** How to work with a connected panel that runs agents. */
+const EXECUTION_NOTE = 'To work with a connected terminal: cate agent list shows the agents running; prompt one with cate agent send <panel>, start one in an idle terminal with cate agent start --panel <panel> <prompt>.'
 
 /** The graph as a nested list, one panel reference per line. */
 function graphLines(nodes: readonly RelationGraphNode[], roleOf: RelationRoleOf, depth = 0): string[] {
@@ -63,11 +65,14 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
   /** The context the panel's graph makes, whatever its mode and delivery. */
   const compile = (panelId: string): string | null => {
     if (!deps.relationsEnabled()) return null
-    const references = graphLines(relationGraph(panelId, deps.document.relations(), (id) => deps.document.panel(id), deps.relationRole), deps.relationRole)
+    const graph = relationGraph(panelId, deps.document.relations(), (id) => deps.document.panel(id), deps.relationRole)
+    const references = graphLines(graph, deps.relationRole)
     if (!references.length && !delivered.has(panelId)) return null
+    const execution = relationGraphPanels(graph).some((panel) => deps.relationRole(panel.type)?.execution)
     return [
       '<cate-connected-panels>',
       ...(references.length ? [GRAPH_NOTE, ...references] : ['No panels are connected.']),
+      ...(execution ? [EXECUTION_NOTE] : []),
       '</cate-connected-panels>',
     ].join('\n')
   }

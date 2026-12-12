@@ -24,20 +24,9 @@ describe('agent setup', () => {
     expect(info.installation).toMatchObject({ status: 'error', detail: expect.stringContaining('1.4.0') })
     expect(info.canInstall).toBe(true)
   })
-  it('allows Cursor API authentication when native status reports no subscription login', async () => {
-    const { setup, deps, probe } = await fixture()
-    probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '1.0.0' : '{"isAuthenticated":false}' }))
-    deps.env = () => ({ CURSOR_API_KEY: 'private-runtime-key' })
-    const info = (await setup.inspect()).agents.find((agent) => agent.agentId === 'cursor')!
-    expect(info.authentication).toMatchObject({ status: 'signed-in', method: 'api_key' })
-    expect(JSON.stringify(info)).not.toContain('private-runtime-key')
-    deps.env = () => ({})
-    expect((await setup.inspect(true)).agents.find((a) => a.agentId === 'cursor')?.authentication.status).toBe('signed-out')
-  })
   const loginCommands: Record<AgentId, string[]> = {
-    'claude-code': ['auth', 'login'], codex: ['login', '--device-auth'], cursor: ['login'],
-    pi: [],
-    grok: ['login', '--device-auth'], kiro: ['login', '--use-device-flow'], opencode: ['auth', 'login'],
+    'claude-code': ['auth', 'login'], codex: ['login', '--device-auth'],
+    pi: [], opencode: ['auth', 'login'],
   }
   it('rejects untrusted setup work before probing, fetching or opening terminals', async () => {
     const { setup, deps, probe } = await fixture()
@@ -61,7 +50,7 @@ describe('agent setup', () => {
     for (const exit of exits) exit('pty', 0)
     expect(setup.operation(op.id)?.status).toBe('completed')
     const info = (await setup.inspect()).agents.find((a) => a.agentId === id)!
-    expect(info.authentication.status).toBe(['grok', 'pi'].includes(id) ? 'unknown' : 'signed-in')
+    expect(info.authentication.status).toBe(id === 'pi' ? 'unknown' : 'signed-in')
   })
   it.each(AGENTS)('$id handles failed login, retry, cancellation and late exit', async ({ id }) => {
     const { setup, deps, exits, launch } = await fixture()
@@ -99,13 +88,12 @@ describe('agent setup', () => {
     expect((await restored.begin({ agentId: id, action: 'login' })).id).not.toBe(op.id)
   })
   it('declares native login/install/download for every harness for every supported CLI', () => {
-    expect(Object.keys(AGENT_SETUP_ADAPTERS)).toHaveLength(7)
+    expect(Object.keys(AGENT_SETUP_ADAPTERS)).toHaveLength(4)
     for (const adapter of Object.values(AGENT_SETUP_ADAPTERS)) { expect(adapter.downloadUrl).toMatch(/^https:/); expect(adapter.login.length > 0 || adapter.loginHint).toBeTruthy(); expect(adapter.installer.unix).toBeDefined() }
   })
   it('only returns safe public authentication fields, including signed-out Codex', () => {
     expect(setupAuthentication('claude-code', JSON.stringify({ loggedIn: true, email: 'me@example.test', accessToken: 'secret', authMethod: 'oauth' }), 0)).toEqual({ status: 'signed-in', email: 'me@example.test', method: 'oauth' })
     expect(setupAuthentication('codex', 'Not logged in', 0).status).toBe('signed-out')
-    expect(setupAuthentication('cursor', '{"isAuthenticated":false,"accessToken":"secret"}', 0)).not.toHaveProperty('accessToken')
   })
   it('explicit setup enables the selected workspace integration and reports fresh hooks readiness', async () => {
     const { setup, deps } = await fixture()

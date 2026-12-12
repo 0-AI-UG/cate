@@ -4,12 +4,11 @@
 
 import { registerPanelCloseGuard } from '@client/host'
 import { registerPanelView } from '../../client/host/views'
-import { terminalCloseGuard } from './confirmClose'
+import { terminalCloseGuard } from '@panels/terminal/client'
 import { registerTerminalViewActions } from './viewActions'
 
 registerPanelView('terminal', () => import('./TerminalView'))
 registerPanelCloseGuard('terminal', terminalCloseGuard)
 registerTerminalViewActions()
 
-export { confirmCloseTerminals, runningProcess, terminalCloseGuard } from './confirmClose'
 export { installTerminalViewSettings, type TerminalSettingsSource } from './parts/settings'

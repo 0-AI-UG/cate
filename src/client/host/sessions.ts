@@ -61,3 +61,43 @@ export function subscribeSessions(listener: () => void): () => void {
 export function sessionOwner(workspaceId: string): unknown {
   return connections?.get(workspaceId) ?? null
 }
+
+/** Holds the panel's session while its workspace has a connection, taking a
+ *  new handle when that connection changes (`sessionOwner`). `onChange` gets
+ *  the current handle (null while there is no connection) on every swap and
+ *  every snapshot. Views outside React follow their session here. Returns
+ *  the stop, which releases the handle. */
+export function followSession<S = unknown>(
+  workspaceId: string,
+  panelId: string,
+  onChange: (session: SessionHandle<S> | null) => void,
+): () => void {
+  let owner: unknown = null
+  let session: SessionHandle<S> | null = null
+  let offSession: (() => void) | null = null
+  let stopped = false
+  const release = () => {
+    offSession?.()
+    session?.release()
+    offSession = null
+    session = null
+  }
+  const follow = () => {
+    const next = sessionOwner(workspaceId)
+    if (next === owner) return
+    release()
+    owner = next
+    const handle = acquireSession<S>(workspaceId, panelId)
+    session = handle
+    if (handle) offSession = handle.subscribe(() => onChange(handle))
+    onChange(handle)
+  }
+  const offConnections = subscribeSessions(follow)
+  follow()
+  return () => {
+    if (stopped) return
+    stopped = true
+    offConnections()
+    release()
+  }
+}

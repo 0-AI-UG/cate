@@ -106,8 +106,8 @@ struct RootView: View {
     }
 }
 
-/// What the core asks the person, wherever they are: closing a terminal,
-/// trusting a workspace, where a link opens; and a notification action that
+/// What the core asks the person, wherever they are: a destructive action
+/// (closing a terminal, discarding changes), trusting a workspace, where a link opens; and a notification action that
 /// did not go through.
 private struct CorePrompts: ViewModifier {
     @Environment(CoreHost.self) private var core
@@ -115,11 +115,11 @@ private struct CorePrompts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Close terminal?", isPresented: Binding(get: { core.confirmation != nil }, set: { _ in })) {
-                Button("Close", role: .destructive) { core.answerConfirmation(true) }
+            .alert(core.confirmation?.title ?? "", isPresented: Binding(get: { core.confirmation != nil }, set: { _ in }), presenting: core.confirmation) { request in
+                Button(request.confirmLabel, role: .destructive) { core.answerConfirmation(true) }
                 Button("Cancel", role: .cancel) { core.answerConfirmation(false) }
-            } message: {
-                Text(core.confirmation ?? "")
+            } message: { request in
+                Text(request.message)
             }
             .alert("Trust this workspace?", isPresented: Binding(get: { core.trustPrompt != nil }, set: { _ in })) {
                 Button("Trust") { Task { _ = await core.action("workspaces.answerTrust", ["trusted": true]) } }

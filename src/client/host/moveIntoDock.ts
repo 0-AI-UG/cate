@@ -2,7 +2,8 @@
 // panel showing its canvas (one `placePanel` op) and shows there, focused.
 
 import { dockTargetOf, type PanelId } from '@workspace/document/contract'
-import { clientStateFor, documentStoreFor } from '@client/document'
+import { documentStoreFor } from '@client/document'
+import { activatePanel } from './focus'
 
 /** The panel sits on a canvas whose canvas panel is in a dock. */
 export function canMoveIntoDock(workspaceId: string, panelId: PanelId): boolean {
@@ -15,8 +16,6 @@ export function moveIntoDock(workspaceId: string, panelId: PanelId): boolean {
   const at = store ? dockTargetOf(store.getSnapshot(), panelId) : null
   if (!store || !at || at.to !== 'stack') return false
   store.propose({ kind: 'placePanel', id: panelId, at })
-  const state = clientStateFor(workspaceId)
-  state?.setActiveTab(at.stackId, panelId)
-  state?.focus(panelId)
+  activatePanel(workspaceId, panelId)
   return true
 }

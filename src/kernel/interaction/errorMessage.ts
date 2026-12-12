@@ -1,7 +1,22 @@
 // Turn an unknown error into a clean, human-readable string fit for the UI.
+// Every shell shows failures through this one function.
+
+import { isRpcError } from '@kernel/rpc/contract'
+
 // Electron prefixes rejected ipcRenderer.invoke calls with this wrapper.
 const IPC_WRAPPER = /^Error invoking remote method '[^']*':\s*/
 const ERROR_NAME_PREFIX = /^(?:[A-Z][a-zA-Z]*Error|Error):\s*/
+
+/** The runtime's error codes in words, by code: the kernel's own, and those
+ *  each module declares for its features. */
+const codeWords = new Map<string, string>([
+  ['untrusted', 'Trust this workspace on the computer it runs on first.'],
+])
+
+/** Declares words for a module's error codes. */
+export function declareErrorWords(words: Readonly<Record<string, string>>): void {
+  for (const [code, text] of Object.entries(words)) codeWords.set(code, text)
+}
 
 const FRIENDLY: ReadonlyArray<{ match: RegExp; message: string }> = [
   { match: /rejected[\s\S]*non-fast-forward|non-fast-forward[\s\S]*failed to push some refs/i, message: 'The remote branch has newer commits. Update this worktree, then try publishing again.' },
@@ -39,6 +54,9 @@ function unwrap(message: string): string {
 
 export function errorMessage(error: unknown, fallback = 'Something went wrong.'): string {
   const cleaned = unwrap(rawMessage(error))
+  // A message may be a code, perhaps with a hint after it (`code: hint`).
+  const coded = codeWords.get(cleaned.split(':')[0]) ?? (isRpcError(error) ? codeWords.get(error.code) : undefined)
+  if (coded) return coded
   if (!cleaned) return fallback
   if (/^(?:SSH |The system OpenSSH )/.test(cleaned)) return cleaned
   for (const friendly of FRIENDLY) {

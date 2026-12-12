@@ -10,7 +10,6 @@ import { mirrorChannel, subscribeRuntimes, tryRuntimeFor, type ChannelMirror } f
 import type { RuntimeProxy } from '@kernel/rpc/contract'
 import {
   applyAgentConversationChange,
-  agentTaskText,
   type AgentConversation,
 } from '../contract'
 
@@ -21,15 +20,6 @@ export interface AgentChatHandle {
   release(): void
 }
 
-/** A task's first prompt reads as the person wrote it. */
-function shown(conversation: AgentConversation): AgentConversation {
-  if (!conversation.messages.some((message) => message.role === 'user' && message.text !== agentTaskText(message.text))) return conversation
-  return {
-    ...conversation,
-    messages: conversation.messages.map((message) => message.role === 'user' ? { ...message, text: agentTaskText(message.text) } : message),
-  }
-}
-
 export function watchAgentChat(workspaceId: string, panelId: string): AgentChatHandle {
   const listeners = new Set<() => void>()
   let conversation: AgentConversation | null = null
@@ -37,7 +27,7 @@ export function watchAgentChat(workspaceId: string, panelId: string): AgentChatH
   let mirror: ChannelMirror<AgentConversation> | null = null
 
   const take = (next: AgentConversation) => {
-    conversation = shown(next)
+    conversation = next
     for (const listener of [...listeners]) {
       try { listener() } catch { /* isolate listeners */ }
     }

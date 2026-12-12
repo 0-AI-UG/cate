@@ -1,9 +1,9 @@
 // Review views in the app (`review.*`): what a review panel's view needs
 // beyond its session's ops, each computed as every client's review does:
 // the agents it can hand the review to, by name; a
-// changed file opened in an editor.
+// changed file opened where files open (reusing a panel showing it).
 
-import { createPanel } from '@client/host'
+import { createPanel, openLink } from '@client/host'
 import { agentDisplayName } from '@services/agents/contract'
 import {
   reviewFilePath,
@@ -30,11 +30,11 @@ export function createReviewHandlers(views: MobileViews): Handlers<ReviewMethod>
       const found = view(viewId)
       const repoPath = found?.snapshot()?.review.repoPath
       if (!found || repoPath === undefined) return null
-      return createPanel(found.workspaceId, 'editor', {
-        filePath: reviewFilePath(repoPath, path),
-        title: path.split('/').pop(),
-        near: found.panelId,
+      const { workspaceId, panelId } = found
+      const opened = await openLink(workspaceId, { kind: 'file', path: reviewFilePath(repoPath, path) }, {
+        place: (type, options) => createPanel(workspaceId, type, { ...options, near: panelId }),
       })
+      return opened === 'external' ? null : opened
     },
   }
 }

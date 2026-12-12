@@ -286,6 +286,22 @@ it('rejects a stale login and fills a fresh target in the iframe session', async
   expect(writes).toEqual(['auth-session'])
 })
 
+it('a response the page never read keeps its status, and fails only by that status', async () => {
+  const { execute, events } = await setupGuest()
+  const request = (requestId: string, status?: number) => {
+    events.emit('message', {}, 'Network.requestWillBeSent', { requestId, type: 'Fetch', request: { url: `https://example.test/${requestId}`, method: 'POST' } })
+    if (status) events.emit('message', {}, 'Network.responseReceived', { requestId, response: { status } })
+    // Chromium cancels the body of a fetch whose page drops the response.
+    events.emit('message', {}, 'Network.loadingFailed', { requestId, canceled: true, errorText: 'net::ERR_ABORTED' })
+  }
+  request('saved', 200)
+  request('broken', 500)
+  request('aborted')
+  expect(await execute('network', { failed: true })).toMatchObject({ result: { total: 2, entries: [
+    { url: 'https://example.test/broken', status: 500, error: 'canceled' }, { url: 'https://example.test/aborted', error: 'canceled' },
+  ] } })
+})
+
 it('keeps console messages and requests for the log commands', async () => {
   const { execute, events } = await setupGuest()
   events.emit('message', {}, 'Runtime.consoleAPICalled', { type: 'error', args: [{ type: 'string', value: 'boom' }, { type: 'number', value: 2 }] })

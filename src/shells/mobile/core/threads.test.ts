@@ -15,7 +15,7 @@ import { add, attachTestWorkspace, buildDocument } from '../../../test/clientWor
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 const agent = (panelId: string, patch: Partial<PanelAgentState> = {}): PanelAgentState => ({
-  panelId, agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', contextPolicy: null, status: 'running',
+  panelId, agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', status: 'running',
   present: true, canReceivePrompt: false, session: null, ...patch,
 })
 

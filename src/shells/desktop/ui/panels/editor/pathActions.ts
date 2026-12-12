@@ -6,7 +6,7 @@ import { clientUi } from '@kernel/interaction'
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { actionPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
-import { toRelativePath } from '@workspace/files/contract'
+import { relativeDisplayPath } from '@workspace/files/contract'
 import { worktreeForPath } from '@workspace/repository/contract'
 
 export const EDITOR_PATH_ACTIONS = defineActions({
@@ -39,7 +39,7 @@ function copy(relative: boolean): ActionBinding {
       const file = fileOf(context)
       if (!file) return
       const root = relative ? await checkoutRoot(file.workspaceId, file.path) : null
-      await clientUi().writeClipboard?.(root ? toRelativePath(file.path, root) : file.path)
+      await clientUi().writeClipboard?.(root ? relativeDisplayPath(file.path, root) : file.path)
     },
   }
 }

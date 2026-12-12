@@ -15,6 +15,7 @@ import { runtimeMismatch, type RuntimeMismatch, type RuntimeUpdateRun, type Work
 import { useConnectionState } from '../../client/connections'
 import { tryClientApp } from '../app'
 import { runWindowAction } from '../actions/run'
+import { describeInstall } from './installProgress'
 
 const noop = () => () => {}
 
@@ -38,20 +39,16 @@ export function useRequiredRuntimeUpdate(connection: WorkspaceConnection | undef
   return required ?? runtimeMismatch(state, app?.version ?? '')
 }
 
-const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1)
-
 /** The card while an update runs: what it does, and a bar. */
 function UpdateProgressCard({ run }: { run: RuntimeUpdateRun }): JSX.Element {
   const progress = run.phase === 'installing' ? run.progress : null
-  const fraction = progress?.phase === 'download' && progress.total ? progress.received / progress.total : null
+  // The figures are an install's, as every runtime install shows them.
+  const { value: fraction, detail } = progress ? describeInstall(progress) : { value: null, detail: null }
   const label = run.phase === 'restarting'
     ? 'Reopening the workspace'
     : progress?.phase === 'download'
       ? 'Downloading workspace update'
       : progress?.phase === 'install' ? 'Installing workspace update' : 'Updating the workspace'
-  const detail = progress?.phase === 'download'
-    ? (progress.total ? `${mb(progress.received)} of ${mb(progress.total)} MB` : `${mb(progress.received)} MB downloaded`)
-    : null
   return (
     <ModalCard icon={<Spinner size={16} />} title={<span role="status">{label}</span>} wrapTitle showClose={false} bodyClassName="flex flex-col gap-2 px-4 pb-3 pt-2">
       <ProgressBar value={fraction} label={label} />

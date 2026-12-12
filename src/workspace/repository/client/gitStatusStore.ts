@@ -5,7 +5,8 @@
 
 import { errorMessage } from '@kernel/interaction'
 import type { CapabilityProxy } from '@kernel/rpc/contract'
-import { checkoutPathKey, EMPTY_REPO_STATUS, type RepoStatus, type VcsCapability } from '../contract'
+import { pathKey } from '@workspace/files/contract'
+import { EMPTY_REPO_STATUS, type RepoStatus, type VcsCapability } from '../contract'
 
 export type GitStatusClient = Pick<CapabilityProxy<VcsCapability>, 'status' | 'lsFiles'>
 
@@ -120,11 +121,11 @@ export function createGitStatusStore(vcs: GitStatusClient): GitStatusStore {
 
   return {
     getSnapshot(cwd) {
-      return entries.get(checkoutPathKey(cwd))?.snapshot ?? EMPTY_GIT_STATUS
+      return entries.get(pathKey(cwd))?.snapshot ?? EMPTY_GIT_STATUS
     },
     subscribe(cwd, listener) {
       if (!cwd) return () => {}
-      const key = checkoutPathKey(cwd)
+      const key = pathKey(cwd)
       let entry = entries.get(key)
       if (!entry || entry.closed) {
         entry = open(cwd, entry)

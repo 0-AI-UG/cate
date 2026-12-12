@@ -4,10 +4,10 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useClientState, useDocument } from '../../document'
 import type { WorkspaceDocument } from '@workspace/document/contract'
-import { activeNodePanelId } from './store'
 import { shallowArrayEqual, useCanvasView, useCanvasViewStore } from './context'
 import { useWorktreeMembership } from './worktree'
 import { usePanelDecorations } from '../../host'
+import { dockLeaf } from '@client/host'
 
 const selectPanels = (doc: WorkspaceDocument) => doc.panels
 
@@ -171,7 +171,7 @@ function Minimap({ workspaceId, fade }: { workspaceId: string; fade?: 'to top' |
         }}
       >
       {nodeList.map((node) => {
-        const panelId = activeNodePanelId(node.dock, activeTabs)
+        const panelId = dockLeaf(node.dock, activeTabs)
         const panel = panelId ? panels[panelId] : undefined
         const type = panel?.type
         const rectW = Math.max(node.size.width * scale, 2)

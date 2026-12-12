@@ -163,9 +163,9 @@ it('shows all agents by default and scopes by terminal, conversation, or turn', 
   document.apply({ kind: 'updatePanel', id: 'review', patch: { fields: { request: null } } })
   const record = (id: string, agentId: AgentChangeRecord['agentId'], panel: string, paths: string[]): AgentChangeRecord => ({
     id, agentId, sessionId: id, turnId: 't', panelIds: [panel], panelTitles: { [panel]: `Task ${panel}` }, cwd: '/repo', createdAt: id,
-    files: paths.map((path) => ({ path, uncommitted: agentId !== 'grok', hunks: diff.hunks, additions: 1, deletions: 0, coverage: 'patch' })),
+    files: paths.map((path) => ({ path, uncommitted: agentId !== 'opencode', hunks: diff.hunks, additions: 1, deletions: 0, coverage: 'patch' })),
   })
-  records = [record('1', 'claude-code', 'shared', ['c.ts']), record('2', 'codex', 'shared', ['a.ts', 'b.ts']), record('3', 'grok', 'old', ['old1', 'old2', 'old3'])]
+  records = [record('1', 'claude-code', 'shared', ['c.ts']), record('2', 'codex', 'shared', ['a.ts', 'b.ts']), record('3', 'opencode', 'old', ['old1', 'old2', 'old3'])]
   await start({ repoPath: '/repo' })
   for (const listener of statusListeners) listener(repoStatus(['a.ts', 'b.ts', 'c.ts']))
   await vi.waitFor(() => expect(snap().recorded.files).toHaveLength(6))

@@ -29,6 +29,9 @@ export const fileCapability = defineCapability('file', {
     write: method<{ path: string; content: string; baseHash?: string | null }, { path: string; hash: string }>({ mutates: true }),
     readDir: method<{ path: string }, FileEntry[]>(),
     stat: method<{ path: string }, FileStat>(),
+    /** Each path with its links resolved, to tell whether two name one file;
+     *  a path the workspace does not hold comes back as it is. */
+    realPaths: method<{ paths: string[] }, string[]>(),
     remove: method<{ path: string }, void>({ mutates: true }),
     /** Moves to the OS trash where the runtime's machine has one. */
     trash: method<{ path: string }, { permanent: boolean }>({ mutates: true }),

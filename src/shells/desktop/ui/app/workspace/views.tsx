@@ -6,7 +6,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { revealPanel } from '@client/host'
+import { agentHostType, revealPanel } from '@client/host'
 import type { AgentId } from '@services/agents/contract'
 import { pasteIntoPanel, registerPanelDecorations } from '../../client/host'
 import { registerTabAccessory } from '../../client/layout/dock'
@@ -125,14 +125,16 @@ function WorktreeToolbarItem({ canvasPanelId, menuSide, tooltipPlacement, onOpen
   )
 }
 
-/** The agents over the new-terminal button: a pick takes the new terminal's
- *  placement flow, then starts the agent in a terminal at the picked spot. */
+/** The agents over the button that creates the agent host type (a
+ *  terminal): a pick takes its placement flow, then starts the agent there. */
 function AgentTerminalFlyout({ workspaceId, canvasId, side, onClose, onShown }: SpawnFlyoutProps) {
   const pick = (agentId: AgentId) => {
     onClose()
+    const type = agentHostType()
+    if (!type) return
     const store = canvasViewFor(workspaceId, canvasId)
     const { worktreeId } = store ? inheritedCheckout(workspaceId, store) : {}
-    placeOnCanvas(workspaceId, canvasId, 'terminal', (at) => {
+    placeOnCanvas(workspaceId, canvasId, type, (at) => {
       const runtime = tryRuntimeFor(workspaceId)
       if (!runtime) return false
       runtime.agents.start({ agentId, at, ...(worktreeId ? { worktreeId } : {}) }).then(
@@ -156,6 +158,7 @@ export function registerWorkspaceViews(): () => void {
     pasteReference: pasteIntoPanel,
     openTextPreview,
   })
+  const agentHost = agentHostType()
   const stops = [
     registerOverlay('skills', SkillsOverlay),
     registerOverlay('pullRequests', RepositoryOverlay),
@@ -163,7 +166,7 @@ export function registerWorkspaceViews(): () => void {
     registerPanelDecorations(useAgentPanelDecorations),
     registerTabAccessory(WorktreeSwitch),
     registerCanvasToolbarItem({ id: 'worktrees', group: 'tools', order: 10, Component: WorktreeToolbarItem }),
-    registerSpawnFlyout({ panelType: 'terminal', Component: AgentTerminalFlyout }),
+    ...(agentHost ? [registerSpawnFlyout({ panelType: agentHost, Component: AgentTerminalFlyout })] : []),
   ]
   return () => {
     for (const stop of stops.splice(0)) stop()

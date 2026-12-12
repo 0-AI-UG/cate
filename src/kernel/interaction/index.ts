@@ -21,4 +21,4 @@ export {
   subscribeDeclaredActions,
   type DeclaredAction,
 } from './actions/catalog'
-export { errorMessage } from './errorMessage'
+export { declareErrorWords, errorMessage } from './errorMessage'

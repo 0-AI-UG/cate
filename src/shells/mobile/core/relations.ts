@@ -4,13 +4,14 @@
 // edits (workspace/relations client) on the document mirror.
 
 import { documentStoreFor } from '@client/document'
-import { panelDefinition } from '@panels/definitions'
+import { panelDefinition } from '@client/host'
 import { panelConnectionCurve } from '@workspace/canvas/contract'
 import { dockPanels, type CanvasNode, type PanelRecord, type PanelRelation, type WorkspaceDocument } from '@workspace/document/contract'
 import { CONTEXT_MODE_LABELS, relationContextMode, relationGraph, relationGraphPanels, relationTargetIds, type RelationContextMode, type RelationRole } from '@workspace/relations/contract'
 import { addRelation, disconnectPanels, removeRelation, setRelationContextMode } from '@workspace/relations/client'
 import type { MobileContextMode, MobileCoreMethods, MobilePanel, MobileRelation, MobileRelationCurve } from '../contract'
-import type { MobileWorkspaceSettings } from './workspaceSettings'
+import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
+import type { WorkspaceSettings } from '@panels/settings'
 
 type Handlers<M extends keyof MobileCoreMethods> = {
   [K in M]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
@@ -73,7 +74,7 @@ export function relationsOf(doc: WorkspaceDocument): MobileRelation[] {
   }))
 }
 
-export function createMobileRelations(settings: MobileWorkspaceSettings): MobileRelations {
+export function createMobileRelations(settings: WorkspaceSettingsMirrors<WorkspaceSettings>): MobileRelations {
   return {
     enabled: (workspaceId) => settings.of(workspaceId)?.get('panelRelationsEnabled') ?? true,
     subscribe: (listener) => settings.subscribe(listener),

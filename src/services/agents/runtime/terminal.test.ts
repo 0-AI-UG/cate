@@ -2,6 +2,7 @@ import fs, { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AGENT_BOOT_MS } from './status'
 import { panelDefinition } from '@panels/definitions'
 import { createTerminalService, type ActivityScan, type EnvContributor, type LaunchResolver, type PtyProcess, type PtySpawner, type SpawnInfo } from '@services/terminal/runtime'
 import { createLogger } from '@kernel/log/contract'
@@ -67,6 +68,7 @@ function fakeTerminal() {
           panelId,
           pid: 1,
           activity: processName ? { type: 'running', processName } : { type: 'idle' },
+          cursorShown: true,
           tree: procTree,
         })
       }
@@ -178,31 +180,83 @@ describe('terminal agents', () => {
     expect(agents.panels.state('term')?.status).toBe('running')
   })
 
-  it('a just opened agent is ready before its first hook, unless its hooks need approval', async () => {
+  it('says when Codex does not tell whether it runs the hooks, and holds the prompt without calling it at work', async () => {
+    vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+    const trust = vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('unknown')
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    agents.send('term', 'Fix it')
+    procTree.nameByPid.set(1, 'codex')
+    terminal.scan('pty-1', 'term', 'codex')
+    await vi.waitFor(() => expect(trust).toHaveBeenCalledTimes(1))
+    // One read may just have been slow.
+    expect(agents.panels.state('term')?.hooksUnconfirmed).toBeUndefined()
+    expect(agents.panels.state('term')?.status).toBe('running')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 4_000)
+    try {
+      await vi.waitFor(() => {
+        terminal.scan('pty-1', 'term', 'codex')
+        expect(agents.panels.state('term')).toMatchObject({ hooksUnconfirmed: true, status: 'notRunning', canReceivePrompt: false })
+      })
+    } finally { clock.mockRestore() }
+    expect(terminal.writes).toEqual([])
+    await post(env, 'codex', { hook_event_name: 'UserPromptSubmit', session_id: 'typed', cwd: root })
+    expect(agents.panels.state('term')).toMatchObject({ status: 'running' })
+    expect(agents.panels.state('term')?.hooksUnconfirmed).toBeUndefined()
+  })
+
+  it('a just opened agent takes prompts once booted with trusted hooks, before its first hook', async () => {
     vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
     const trust = vi.spyOn(agents.hooks, 'hookTrust').mockResolvedValue('trusted')
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     procTree.nameByPid.set(1, 'codex')
     terminal.scan('pty-1', 'term', 'codex')
     expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('attention')
-    // Showing ready does not open prompt delivery: only a hook proves it.
     expect(agents.panels.state('term')?.canReceivePrompt).toBe(false)
 
-    trust.mockResolvedValue('approval-required')
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16_000)
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start + AGENT_BOOT_MS)
     try {
-      terminal.scan('pty-1', 'term', 'codex')
-      await vi.waitFor(() => expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('unknown'))
+      await vi.waitFor(() => {
+        terminal.scan('pty-1', 'term', 'codex')
+        expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+      })
+
+      // Hooks that cannot report never allow typing.
+      trust.mockResolvedValue('approval-required')
+      clock.mockReturnValue(start + 20_000)
+      await vi.waitFor(() => {
+        terminal.scan('pty-1', 'term', 'codex')
+        expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('unknown')
+        expect(agents.panels.state('term')?.canReceivePrompt).toBe(false)
+      })
     } finally { clock.mockRestore() }
   })
 
-  it('an agent launched with a prompt works from launch, before its first hook', async () => {
-    const launch = { kind: AGENT_LAUNCH.start, params: { agentId: 'opencode', prompt: 'Fix it' } }
+  it('an agent that reports as it opens is never typed into before it does', async () => {
+    // Claude Code may show its folder trust dialog first: an Enter would answer it.
+    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    procTree.nameByPid.set(1, 'claude')
+    terminal.scan('pty-1', 'term', 'claude')
+    await vi.waitFor(() => expect(installed).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + AGENT_BOOT_MS)
+    try {
+      terminal.scan('pty-1', 'term', 'claude')
+      expect(agents.panels.state('term')).toMatchObject({ present: true, canReceivePrompt: false })
+    } finally { clock.mockRestore() }
+  })
+
+  it('an agent starting with a prompt on its way works from the start', async () => {
+    const launch = { kind: AGENT_LAUNCH.start, params: { agentId: 'opencode' } }
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root, launch })
+    const { id } = agents.send('term', 'Fix it')
     procTree.nameByPid.set(1, 'opencode')
     terminal.scan('pty-1', 'term', 'opencode')
     expect(agents.panels.state('term')).toMatchObject({ status: 'running', canReceivePrompt: false })
     expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('running')
+    agents.withdraw('term', id)
+    expect(agents.panels.state('term')?.status).toBe('notRunning')
   })
 
   it('a permission notification waits the settle time, and an answer at the terminal withdraws it', async () => {
@@ -428,13 +482,16 @@ describe('terminal agents', () => {
     expect(notifications).toEqual([])
     await expect(agentTerminals.send('term', '/compact')).resolves.toEqual({ ok: false, error: 'agent-busy' })
     expect(terminal.writes).toEqual([])
+    // Codex reports the session with its first prompt: the turn follows.
     await post(env, 'codex', { hook_event_name: 'SessionStart', session_id: 'saved-session', cwd: root })
-    expect(agentTerminals.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+    expect(agentTerminals.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: false })
     expect(agentTerminals.state('term')?.resumeObserved).toBeUndefined()
     // The next turn is hook-driven; rediscovery cannot turn it idle again.
     await post(env, 'codex', { hook_event_name: 'UserPromptSubmit', session_id: 'saved-session', cwd: root })
     terminal.scan('restored-pty', 'term', 'codex')
     expect(agentTerminals.state('term')).toMatchObject({ status: 'running', canReceivePrompt: false })
+    await post(env, 'codex', { hook_event_name: 'Stop', session_id: 'saved-session', cwd: root })
+    expect(agentTerminals.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
     identify.mockRestore()
   })
 
@@ -455,9 +512,9 @@ describe('terminal agents', () => {
   })
 
   it('resolves a start launch to the canonical argv', async () => {
-    expect(await terminal.intents.get(AGENT_LAUNCH.start)!({ agentId: 'opencode', prompt: 'Fix it' }, { cwd: root, panelId: 'w' }))
-      .toEqual({ command: { executable: 'opencode', args: ['--prompt', 'Complete this coding task:\n\nFix it'] } })
-    expect(() => terminal.intents.get(AGENT_LAUNCH.start)!({ agentId: '/bin/sh', prompt: 'x' }, { cwd: root, panelId: 'w' })).toThrow()
+    expect(await terminal.intents.get(AGENT_LAUNCH.start)!({ agentId: 'opencode' }, { cwd: root, panelId: 'w' }))
+      .toEqual({ command: { executable: 'opencode', args: [] } })
+    expect(() => terminal.intents.get(AGENT_LAUNCH.start)!({ agentId: '/bin/sh' }, { cwd: root, panelId: 'w' })).toThrow()
   })
 
   it('sends a prompt only to an agent at its prompt, as a bracketed paste and Enter', async () => {
@@ -501,33 +558,22 @@ describe('terminal agents', () => {
     await expect(sent).resolves.toEqual({ ok: true })
   })
 
-  it.each(['claude-code', 'cursor'] as const)('%s gives attachments to the submit hook, never typing their paths', async (agentId) => {
+  it.each(['claude-code'] as const)('%s gives attachments to the submit hook, never typing their paths', async (agentId) => {
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     terminal.scan('pty-1', 'term', AGENT_DEFS[agentId].command)
-    await post(env, agentId, { hook_event_name: agentId === 'cursor' ? 'sessionStart' : 'SessionStart', session_id: 'sess-1', cwd: root })
+    await post(env, agentId, { hook_event_name: 'SessionStart', session_id: 'sess-1', cwd: root })
     const sent = agentTerminals.send('term', '', ['/data/photo.jpg'])
     await vi.waitFor(() => expect(terminal.writes).toHaveLength(2))
     expect(terminal.writes[0].data).toBe(`\x1b[200~${ATTACHMENTS_ONLY_PROMPT}\x1b[201~`)
-    const output = JSON.parse(await post(env, agentId, { hook_event_name: agentId === 'cursor' ? 'beforeSubmitPrompt' : 'UserPromptSubmit', session_id: 'sess-1', cwd: root }))
-    const context = agentId === 'cursor' ? output.additional_context : output.hookSpecificOutput.additionalContext
+    const output = JSON.parse(await post(env, agentId, { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root }))
+    const context = output.hookSpecificOutput.additionalContext
     expect(context).toContain('Browser')
     expect(context).toContain('- /data/photo.jpg')
     await expect(sent).resolves.toEqual({ ok: true })
     // The turn took them: the next prompt goes without.
-    await post(env, agentId, { hook_event_name: agentId === 'cursor' ? 'stop' : 'Stop', session_id: 'sess-1', cwd: root })
-    const next = await post(env, agentId, { hook_event_name: agentId === 'cursor' ? 'beforeSubmitPrompt' : 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
+    await post(env, agentId, { hook_event_name: 'Stop', session_id: 'sess-1', cwd: root })
+    const next = await post(env, agentId, { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root })
     expect(next).not.toContain('photo.jpg')
-  })
-
-  it('types attachment paths after the prompt for an agent without a submit hook', async () => {
-    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
-    terminal.scan('pty-1', 'term', 'grok')
-    await post(env, 'grok', { hookEventName: 'session_start', sessionId: 'sess-1', cwd: root })
-    const sent = agentTerminals.send('term', 'what is this', ['/data/photo.jpg'])
-    await vi.waitFor(() => expect(terminal.writes).toHaveLength(2))
-    expect(terminal.writes[0].data).toBe('\x1b[200~what is this\r\r/data/photo.jpg\x1b[201~')
-    await post(env, 'grok', { hookEventName: 'user_prompt_submit', sessionId: 'sess-1', cwd: root })
-    await expect(sent).resolves.toEqual({ ok: true })
   })
 
   it('drops attachments of a prompt the agent did not take', async () => {
@@ -548,18 +594,6 @@ describe('terminal agents', () => {
     expect(output).not.toContain('photo.jpg')
   })
 
-  it('starts an agent with attachments: its first turn takes them through the hook', async () => {
-    const launch = { kind: AGENT_LAUNCH.start, params: { agentId: 'claude-code', prompt: '', attachments: ['/data/photo.jpg'] } }
-    expect(await terminal.intents.get(AGENT_LAUNCH.start)!(launch.params, { cwd: root, panelId: 'term' }))
-      .toEqual({ command: agentLaunchCommand({ agentId: 'claude-code', prompt: ATTACHMENTS_ONLY_PROMPT }) })
-    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root, launch })
-    const output = JSON.parse(await post(env, 'claude-code', { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: root }))
-    expect(output.hookSpecificOutput.additionalContext).toContain('- /data/photo.jpg')
-    // Without a submit hook the paths are in the launch prompt.
-    expect(await terminal.intents.get(AGENT_LAUNCH.start)!({ agentId: 'grok', prompt: 'what is this', attachments: ['/data/photo.jpg'] }, { cwd: root, panelId: 'w' }))
-      .toEqual({ command: agentLaunchCommand({ agentId: 'grok', prompt: 'what is this\n\n/data/photo.jpg' }) })
-    expect(() => terminal.intents.get(AGENT_LAUNCH.start)!({ agentId: 'grok', prompt: 'x', attachments: ['relative.jpg'] }, { cwd: root, panelId: 'w' })).toThrow()
-  })
 
   it('fails a send whose prompt starts no turn (a dialog took the Enter)', async () => {
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
@@ -672,7 +706,7 @@ describe('terminal agents', () => {
             body: JSON.stringify({ agentId, terminalId: env.CATE_TERMINAL_ID, sessionId }),
           })).text()
         }
-        return post(env, agentId, { hook_event_name: agentId === 'cursor' ? 'beforeSubmitPrompt' : 'UserPromptSubmit', session_id: sessionId, cwd: root })
+        return post(env, agentId, { hook_event_name: 'UserPromptSubmit', session_id: sessionId, cwd: root })
       }
       expect(await submit('a')).toContain('Browser')
       expect(doc.modes.size).toBe(0)
@@ -780,21 +814,6 @@ const TOOL_POSTS: Record<AgentId, {
     edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'e', tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-before\n+after\n*** End Patch` }, tool_response: 'Success.' }),
     shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', turn_id: 't', tool_use_id: 'b', tool_name: 'Bash', tool_input: { command }, tool_response: '' }),
   },
-  cursor: {
-    start: { hook_event_name: 'beforeSubmitPrompt', conversation_id: 's' },
-    edit: (file) => ({ hook_event_name: 'afterFileEdit', conversation_id: 's', file_path: file, edits: [{ old_string: 'before', new_string: 'after' }] }),
-    shell: (command) => ({ hook_event_name: 'postToolUse', conversation_id: 's', tool_use_id: 'b', tool_name: 'Shell', tool_input: { command }, tool_output: '{"exitCode":0}' }),
-  },
-  grok: {
-    start: { hookEventName: 'user_prompt_submit', sessionId: 's' },
-    edit: (file) => ({ hookEventName: 'post_tool_use', sessionId: 's', toolUseId: 'e', toolName: 'search_replace', toolInput: { file_path: file, old_string: 'before', new_string: 'after' }, toolResponse: {} }),
-    shell: (command) => ({ hookEventName: 'post_tool_use', sessionId: 's', toolUseId: 'b', toolName: 'run_terminal_command', toolInput: { command, description: 'Run it' }, toolResponse: {} }),
-  },
-  kiro: {
-    start: { hook_event_name: 'UserPromptSubmit', session_id: 's' },
-    edit: (file) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'e', tool_name: 'str_replace', tool_input: { path: file, oldStr: 'before', newStr: 'after' }, tool_response: {} }),
-    shell: (command) => ({ hook_event_name: 'PostToolUse', session_id: 's', tool_use_id: 'b', tool_name: 'execute_bash', tool_input: { command }, tool_response: {} }),
-  },
   pi: {
     start: { type: 'before_agent_start', sessionId: 's' },
     edit: (file) => ({ type: 'tool_execution_end', sessionId: 's', toolCallId: 'e', toolName: 'edit', input: { path: file, oldText: 'before', newText: 'after' }, result: {} }),
@@ -846,8 +865,7 @@ describe('terminal agents steps', () => {
     const file = path.join(fs.realpathSync(root), 'failed.txt')
     // Each CLI's own failure spelling, where it has one.
     await post(env, 'claude-code', { ...TOOL_POSTS['claude-code'].edit(file), hook_event_name: 'PostToolUseFailure', error: 'denied by the file system' })
-    await post(env, 'kiro', { ...TOOL_POSTS.kiro.edit(file), tool_response: { is_error: true } })
-    expect(steps.map((step) => step.subject)).toEqual(['failed.txt', 'failed.txt'])
+    expect(steps.map((step) => step.subject)).toEqual(['failed.txt'])
     await expect(agents.changes(root)).resolves.toMatchObject({ records: [] })
   })
 
@@ -928,12 +946,8 @@ describe('terminal agentTerminals input and hook ordering', () => {
   const fixtures = [
     { agentId: 'codex', start: { hook_event_name: 'UserPromptSubmit' }, wait: { hook_event_name: 'PermissionRequest' } },
     { agentId: 'claude-code', start: { hook_event_name: 'UserPromptSubmit' }, wait: { hook_event_name: 'PermissionRequest' } },
-    { agentId: 'grok', start: { hookEventName: 'user_prompt_submit' }, wait: { hookEventName: 'notification', notificationType: 'permission_prompt' } },
     { agentId: 'opencode', start: { type: 'session.status', status: { type: 'busy' } }, wait: { type: 'permission.asked' } },
     { agentId: 'pi', start: { type: 'before_agent_start' }, wait: { type: 'ui_prompt_start', title: 'Allow command?' } },
-    // These CLIs have no permission-wait hook. Input must preserve their running state.
-    { agentId: 'cursor', start: { hook_event_name: 'beforeSubmitPrompt' }, wait: null },
-    { agentId: 'kiro', start: { hook_event_name: 'UserPromptSubmit' }, wait: null },
   ] as const
   const ids = { session_id: 'session', sessionId: 'session', sessionID: 'session' }
   const status = () => agents.panels.state('term')?.status
@@ -959,12 +973,10 @@ describe('terminal agentTerminals input and hook ordering', () => {
     const send = await setup()
     await send(agentId, start)
     expect(status()).toBe('running')
-    if (wait) {
-      await send(agentId, wait)
-      // Codex and Claude PermissionRequest is a check (an automatic reviewer
-      // may answer it), so the turn keeps running.
-      expect(status()).toBe(agentId === 'codex' || agentId === 'claude-code' ? 'running' : 'waitingForInput')
-    }
+    await send(agentId, wait)
+    // Codex and Claude PermissionRequest is a check (an automatic reviewer
+    // may answer it), so the turn keeps running.
+    expect(status()).toBe(agentId === 'codex' || agentId === 'claude-code' ? 'running' : 'waitingForInput')
     terminal.service.write('pty-1', '\r')
     expect(status()).toBe('running')
     terminal.scan('pty-1', 'term', 'node')
@@ -996,21 +1008,12 @@ describe('terminal agentTerminals input and hook ordering', () => {
     expect(agents.panels.state('term')).toBeNull()
   })
 
-  it('recovers a Kiro Ctrl-C interrupt from PTY input', async () => {
-    const send = await setup()
-    await send('kiro', { hook_event_name: 'UserPromptSubmit' })
-    expect(status()).toBe('running')
-    terminal.service.write('pty-1', '\x03')
-    expect(status()).toBe('waitingForInput')
-    expect(notifications).toEqual([]) // a recovered interrupt is silent
-  })
-  it('interrupts with the CLI\'s own keys, which end a Kiro turn the same way', async () => {
+  it('interrupts with the CLI\'s own keys', async () => {
     const send = await setup()
     await expect(agentTerminals.interrupt('term')).resolves.toEqual({ ok: false, error: 'agent-not-running' })
-    await send('kiro', { hook_event_name: 'UserPromptSubmit' })
+    await send('codex', { hook_event_name: 'UserPromptSubmit' })
     await expect(agentTerminals.interrupt('term')).resolves.toEqual({ ok: true })
     expect(terminal.writes.at(-1)).toEqual({ id: 'pty-1', data: '\x03' })
-    expect(status()).toBe('waitingForInput')
   })
 
   it('presses opencode\'s Esc twice, the second confirming the first', async () => {

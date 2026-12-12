@@ -27,8 +27,9 @@ export interface MobileAppInfo {
 
 export interface MobileBridgeMethods {
   'app.info': { params: Record<string, never>; result: MobileAppInfo }
-  /** A native confirmation before a destructive action. */
-  'app.confirm': { params: { message: string }; result: boolean }
+  /** A native confirmation before a destructive action: `title` and
+   *  `confirmLabel` default to a generic question and "Continue". */
+  'app.confirm': { params: { message: string; title?: string; confirmLabel?: string }; result: boolean }
   /** A device document as JSON text, or null when it does not exist yet. */
   'device.get': { params: { name: string }; result: string | null }
   'device.set': { params: { name: string; json: string }; result: null }
@@ -433,9 +434,6 @@ export interface MobileContextMode {
 /** The answer to an agent or git action: ok, or what went wrong in words. */
 export type MobileActionResult = { ok: true } | { ok: false; message: string }
 
-/** The answer to `panel.setWorktree`: `dirty` when the panel is busy and
- *  switching would stop what runs; the app asks, then sends `discard`. */
-export type MobileSwitchResult = MobileActionResult | { ok: false; message: string; dirty: true }
 
 /** A prompt on its way that the chat shows on its own (queued, failed),
  *  withdrawn by its id (`agents.withdraw`). `message`: why it failed. */
@@ -594,8 +592,9 @@ export interface MobileCoreMethods {
    *  once the op went. */
   'panel.remove': { params: { workspaceId: string; panelId: string }; result: boolean }
   /** Moves a panel to the checkout `worktreeId` (a `switchesWorktree`
-   *  panel); `discard` stops what runs in it. */
-  'panel.setWorktree': { params: { workspaceId: string; panelId: string; worktreeId: string; discard?: boolean }; result: MobileSwitchResult }
+   *  panel); the core asks (`app.confirm`) when that would stop what runs
+   *  in it. */
+  'panel.setWorktree': { params: { workspaceId: string; panelId: string; worktreeId: string }; result: MobileActionResult }
   /** The panel types a surface can become where it sits. */
   'surface.choices': { params: { workspaceId: string; panelId: string }; result: MobilePanelChoice[] }
   /** Turns a surface into `type`, in place. */
@@ -686,8 +685,8 @@ export interface MobileCoreMethods {
   /** A review view's agents that can review or take its findings, by name
    *  (`reviewAgents`). */
   'review.agents': { params: { viewId: string }; result: MobileReviewAgent[] }
-  /** Opens a changed file in a new editor panel next to the review; its id,
-   *  or null. */
+  /** Opens a changed file in the panel already showing it, else in a new
+   *  one next to the review; its id, or null. */
   'review.openFile': { params: { viewId: string; path: string }; result: string | null }
   /** Moves a canvas node to `origin` (canvas coordinates), keeping its
    *  size; false when the op failed. */

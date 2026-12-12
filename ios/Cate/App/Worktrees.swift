@@ -14,8 +14,8 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Lets the pickers inside move panels of `workspaceId`; asks before a
-    /// switch that stops what runs in the panel.
+    /// Lets the pickers inside move panels of `workspaceId`. The core asks
+    /// before a switch that stops what runs in the panel.
     func worktreeSwitching(_ workspaceId: String) -> some View {
         modifier(WorktreeSwitching(workspaceId: workspaceId))
     }
@@ -24,38 +24,19 @@ extension View {
 private struct WorktreeSwitching: ViewModifier {
     @Environment(CoreHost.self) private var core
     let workspaceId: String
-    /// A switch the panel refused while busy, waiting on the person.
-    @State private var busy: BusySwitch?
     @State private var failure: OpFailure?
-
-    private struct BusySwitch {
-        let panelId: String
-        let worktreeId: String
-        let message: String
-    }
 
     func body(content: Content) -> some View {
         content
-            .environment(\.switchWorktree) { panelId, worktreeId in send(panelId, worktreeId, discard: false) }
-            .confirmationDialog(
-                busy?.message ?? "",
-                isPresented: Binding(get: { busy != nil }, set: { if !$0 { busy = nil } }),
-                titleVisibility: .visible,
-                presenting: busy
-            ) { busy in
-                Button("Stop and Switch", role: .destructive) { send(busy.panelId, busy.worktreeId, discard: true) }
-            }
+            .environment(\.switchWorktree) { panelId, worktreeId in send(panelId, worktreeId) }
             .alert(item: $failure) { Alert(title: Text($0.message)) }
     }
 
-    private func send(_ panelId: String, _ worktreeId: String, discard: Bool) {
+    private func send(_ panelId: String, _ worktreeId: String) {
         Task {
-            var params: [String: Any] = ["workspaceId": workspaceId, "panelId": panelId, "worktreeId": worktreeId]
-            if discard { params["discard"] = true }
+            let params: [String: Any] = ["workspaceId": workspaceId, "panelId": panelId, "worktreeId": worktreeId]
             let result = await core.action("panel.setWorktree", params)
-            if result.dirty == true {
-                busy = BusySwitch(panelId: panelId, worktreeId: worktreeId, message: result.message ?? "The panel is busy. Switch the worktree anyway?")
-            } else if !result.ok {
+            if !result.ok {
                 failure = OpFailure(message: result.message ?? "The worktree could not be switched.")
             }
         }

@@ -4,11 +4,12 @@
 // that sets it.
 
 import { eachConnection } from '@client/connections'
+import { errorMessage } from '@kernel/interaction'
 import { closeChoiceOf, closeChoiceTriggers } from '@runtime/daemon/contract'
 import type { MobileCoreMethods, MobileWhenClosed } from '../contract'
-import { wordsFor } from './actions'
 import type { MobileClient } from './boot'
-import type { MobileWorkspaceSettings } from './workspaceSettings'
+import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
+import type { WorkspaceSettings } from '@panels/settings'
 
 export interface MobileAvailability {
   /** Null while not connected. */
@@ -21,7 +22,7 @@ interface Machine {
   sleeps: boolean
 }
 
-export function createMobileAvailability(client: Pick<MobileClient, 'connections'>, settings: MobileWorkspaceSettings): MobileAvailability {
+export function createMobileAvailability(client: Pick<MobileClient, 'connections'>, settings: WorkspaceSettingsMirrors<WorkspaceSettings>): MobileAvailability {
   const machines = new Map<string, Machine>()
   const listeners = new Set<() => void>()
   const changed = () => {
@@ -78,7 +79,7 @@ export function createMobileAvailability(client: Pick<MobileClient, 'connections
   }
 }
 
-export function createAvailabilityHandlers(settings: MobileWorkspaceSettings): {
+export function createAvailabilityHandlers(settings: WorkspaceSettingsMirrors<WorkspaceSettings>): {
   'runtime.setWhenClosed': (params: MobileCoreMethods['runtime.setWhenClosed']['params']) => Promise<MobileCoreMethods['runtime.setWhenClosed']['result']>
 } {
   return {
@@ -89,7 +90,7 @@ export function createAvailabilityHandlers(settings: MobileWorkspaceSettings): {
         await mirror.set('keepRunningWhile', closeChoiceTriggers(choice, commands))
         return { ok: true }
       } catch (error) {
-        return { ok: false, message: wordsFor(error) }
+        return { ok: false, message: errorMessage(error) }
       }
     },
   }

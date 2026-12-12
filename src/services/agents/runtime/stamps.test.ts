@@ -1,5 +1,5 @@
 // Stamping rules for hook-pushed agent session identity: per-agent
-// resumability gating (Claude and Kiro stamp once a turn proves the session
+// resumability gating (Claude stamps once a turn proves the session
 // is persisted), the /clear rotation (clear on session-end, re-stamp only after
 // the next turn), the cwd fallback for cwd-less payloads, and dedup.
 
@@ -79,16 +79,6 @@ describe('claude resumability gating', () => {
   })
 })
 
-describe('kiro resumability gating', () => {
-  it('waits for the first prompt before stamping the session', () => {
-    ingestAgentSessionStamp(runtime, ev(tid, 'kiro', 'session-start', 'id-1', '/w'))
-    expect(stamps(tid)).toEqual([])
-
-    ingestAgentSessionStamp(runtime, ev(tid, 'kiro', 'turn-start', 'id-1', '/w'))
-    expect(stamps(tid)).toEqual([{ agentId: 'kiro', sessionId: 'id-1', cwd: '/w' }])
-  })
-})
-
 describe('a replacement session', () => {
   it('does not restore an abandoned conversation on a late turn completion', () => {
     stampsUnderTest.ingest(ev(tid, 'claude-code', 'turn-start', 'old', '/w'))
@@ -108,7 +98,7 @@ describe('a replacement session', () => {
 })
 
 describe('agents whose first sessionId-bearing event is already persisted', () => {
-  it.each(['codex', 'cursor', 'opencode'] as const)('%s stamps on session-start', (agentId) => {
+  it.each(['codex', 'opencode'] as const)('%s stamps on session-start', (agentId) => {
     ingestAgentSessionStamp(runtime, ev(tid, agentId, 'session-start', 'id-1', '/w'))
     expect(stamps(tid)).toEqual([{ agentId, sessionId: 'id-1', cwd: '/w' }])
   })

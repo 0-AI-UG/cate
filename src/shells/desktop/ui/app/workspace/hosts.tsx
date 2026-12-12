@@ -3,15 +3,14 @@
 // views host. Opening a review is the review panel's: the shell installs it.
 
 import { useMemo, type ReactNode } from 'react'
-import { tryRuntimeFor } from '@kernel/rpc/client'
 import { isIconName } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { useDocument } from '../../client/document'
-import { confirmClose, createPanel, creatableDefinitions, newPanelNear, panelDefinition } from '@client/host'
+import { confirmClose, createPanel, creatableDefinitions, movePanelToWorktree, newPanelNear } from '@client/host'
 import { activeCanvasId, createPanelOnCanvas, useCanvasUi } from '../../client/layout/canvas'
 import { useWorkspaceRoot } from '../../client/connections'
 import { panelsBoundTo } from '@workspace/repository/contract'
-import { switchPanelWorktree, type RepositoryHost, type ReviewRequest, type WorktreeLaunchType } from '@workspace/repository/client'
+import { type RepositoryHost, type ReviewRequest, type WorktreeLaunchType } from '@workspace/repository/client'
 import { RepositoryUiProvider } from '../../workspace/repository'
 import { FileViewsContext } from '../../workspace/files'
 import type { PanelRecord, WorktreeMeta } from '@workspace/document/contract'
@@ -69,16 +68,7 @@ export function RepositoryHost({ workspaceId, children }: { workspaceId: string;
       if (!doc) return false
       return (await confirmClose(workspaceId, panelsBoundTo(doc, worktreeId).map((p) => p.id))) !== null
     },
-    async switchPanelWorktree(panelId, picked) {
-      const record = documentStoreFor(workspaceId)?.getSnapshot().panels[panelId]
-      const runtime = tryRuntimeFor(workspaceId)
-      if (!record || !runtime) return
-      await switchPanelWorktree({
-        panelId, picked, root, runtime,
-        switches: panelDefinition(record.type)?.switchesWorktree === true,
-        propose: (op) => documentStoreFor(workspaceId)?.propose(op),
-      })
-    },
+    switchPanelWorktree: (panelId, picked) => movePanelToWorktree(workspaceId, panelId, picked, root),
     async openReview(request) {
       const panelId = await reviewOpener?.({ workspaceId, ...request })
       const ui = useUIStore.getState()

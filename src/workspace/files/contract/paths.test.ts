@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getDocumentType, joinPath, parentDir, pathDisplayName, pathHasPrefix, pathKey, relativeDisplayPath, toAbsolutePath, toRelativePath } from './paths'
+import { getDocumentType, joinPath, parentDir, pathDisplayName, pathHasPrefix, pathKey, relativeDisplayPath, toAbsolutePath } from './paths'
 import { textDelta } from './buffer'
 import { base64ToBytes, bytesToBase64, contentHash } from './hash'
 
@@ -17,8 +17,8 @@ describe('path helpers', () => {
   })
 
   it('converts between relative and absolute', () => {
-    expect(toRelativePath('/r/src/a.ts', '/r/')).toBe('src/a.ts')
-    expect(toRelativePath('/other/a.ts', '/r')).toBe('/other/a.ts')
+    expect(relativeDisplayPath('/r/src/a.ts', '/r/')).toBe('src/a.ts')
+    expect(relativeDisplayPath('/other/a.ts', '/r')).toBe('/other/a.ts')
     expect(toAbsolutePath('src/a.ts', '/r')).toBe('/r/src/a.ts')
     expect(toAbsolutePath('src/a.ts', 'C:\\r')).toBe('C:\\r\\src\\a.ts')
   })

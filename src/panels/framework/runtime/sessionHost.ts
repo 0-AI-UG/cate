@@ -47,6 +47,8 @@ export interface SessionHost {
    *  panel's work, apart from the panels in `discard` (the document's
    *  removal guard and `cate panel close`). */
   checkRemoval(removing: ReadonlySet<PanelId>, discard: ReadonlySet<PanelId>): void
+  /** `checkRemoval` after the sessions looked at their work afresh. */
+  checkRemovalNow(removing: ReadonlySet<PanelId>, discard: ReadonlySet<PanelId>): Promise<void>
   /** Flushes state files and disposes every session (daemon stop). */
   dispose(): void
 }
@@ -92,6 +94,14 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
       const file = path.join(dir, name)
       const stat = await fs.stat(file).catch(() => null)
       if (stat && stat.mtimeMs < cutoff) await fs.rm(file, { force: true })
+    }
+  }
+
+  const checkRemoval: SessionHost['checkRemoval'] = (removing, discard) => {
+    for (const panelId of removing) {
+      if (discard.has(panelId)) continue
+      const blocker = entries.get(panelId)?.session.closeBlocker(removing)
+      if (blocker) throw blocker
     }
   }
 
@@ -191,12 +201,10 @@ export function createSessionHost(deps: SessionHostDeps): SessionHost {
       entryOf(panelId)
       return lock.run(panelId, run)
     },
-    checkRemoval(removing, discard) {
-      for (const panelId of removing) {
-        if (discard.has(panelId)) continue
-        const blocker = entries.get(panelId)?.session.closeBlocker(removing)
-        if (blocker) throw blocker
-      }
+    checkRemoval,
+    async checkRemovalNow(removing, discard) {
+      await Promise.all([...removing].filter((id) => !discard.has(id)).map((id) => entries.get(id)?.session.refreshCloseBlocker()))
+      checkRemoval(removing, discard)
     },
     dispose() {
       if (disposed) return

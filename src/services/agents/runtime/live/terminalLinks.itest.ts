@@ -23,7 +23,6 @@ import { createHookMockProvider } from './hookMockProvider'
 const live = process.env.CATE_LIVE_AGENT_CLIS === '1'
 const selected = selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)
 
-// grok's text column is about 36 cells wide in a 50-column terminal.
 const URL = 'https://example.com/docs?q=42'
 const FILE = 'src/parts/linkTarget.ts'
 const FILE_TEXT = `${FILE}:42:7`

@@ -8,7 +8,7 @@ import { fakeStream } from './testing'
 type PanelsEvent = ChannelEvent<AgentPanelStates, AgentPanelStatesChange>
 
 const state = (patch: Partial<PanelAgentState> = {}): PanelAgentState => ({
-  panelId: 'p1', agentId: 'codex', agentName: 'Codex', label: 'Codex', contextPolicy: null, status: 'running',
+  panelId: 'p1', agentId: 'codex', agentName: 'Codex', label: 'Codex', status: 'running',
   present: true, canReceivePrompt: false, session: null, ...patch,
 })
 

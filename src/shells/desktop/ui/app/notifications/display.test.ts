@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClientStateStore, setClientAttentive, type ClientStateStore } from '@client/document'
 import { installMockClientUi } from '../../../../../test/clientUi'
 import { applyOp, createDocument, MAIN_WINDOW, type WorkspaceDocument } from '@workspace/document/contract'
-import { createNotificationDisplay, onNotificationFocus, runNotificationAction } from './display'
+import { createNotificationDisplay, runNotificationAction } from './display'
 import type { NotificationEvent } from '@workspace/notifications/contract'
 
 const reader = (read: () => { notificationsEnabled: boolean; notifyOnlyWhenUnfocused: boolean }) => ({ get: <K extends 'notificationsEnabled' | 'notifyOnlyWhenUnfocused'>(key: K) => read()[key] })
@@ -97,19 +97,15 @@ describe('notification display', () => {
     expect(ui.notify).toHaveBeenCalledTimes(2)
   })
 
-  it('clicking a notification focuses its panel in client state', () => {
-    const focused = vi.fn()
-    const off = onNotificationFocus(focused)
-    runNotificationAction({ type: 'focusPanel', workspaceId: 'ws', panelId: 'p1' })
+  it('clicking a notification reveals its panel', async () => {
+    expect(await runNotificationAction({ type: 'focusPanel', workspaceId: 'ws', panelId: 'p1' })).toBe(true)
     expect(h.state!.getSnapshot().focusedPanelId).toBe('p1')
     expect(h.state!.getSnapshot().activeTabs).toEqual({ s1: 'p1' })
-    expect(focused).toHaveBeenCalledWith('ws', 'p1')
-    off()
   })
 
-  it('an action for a panel that is gone does nothing', () => {
-    runNotificationAction({ type: 'focusPanel', workspaceId: 'ws', panelId: 'nope' })
-    runNotificationAction({ type: 'focusPanel', workspaceId: 'other', panelId: 'p1' })
+  it('an action for a panel that is gone does nothing', async () => {
+    expect(await runNotificationAction({ type: 'focusPanel', workspaceId: 'ws', panelId: 'nope' })).toBe(false)
+    expect(await runNotificationAction({ type: 'focusPanel', workspaceId: 'other', panelId: 'p1' })).toBe(false)
     expect(h.state!.getSnapshot().focusedPanelId).toBeNull()
   })
 })

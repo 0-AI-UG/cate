@@ -17,12 +17,12 @@ describe('terminal process activity', () => {
   it('reports the direct foreground launcher without inferring agent identity', () => {
     const processes = tree([
       [10, 1, 'zsh'],
-      [20, 10, 'npm exec grok'],
+      [20, 10, 'npm exec opencode'],
       [30, 20, 'node'],
-      [40, 30, 'grok-0.1.2'],
+      [40, 30, 'opencode-0.1.2'],
     ])
 
-    expect(activityForPid(10, processes)).toEqual({ type: 'running', processName: 'npm exec grok' })
+    expect(activityForPid(10, processes)).toEqual({ type: 'running', processName: 'npm exec opencode' })
   })
 
   it('does not treat an application\'s agent probes as terminal agents', () => {

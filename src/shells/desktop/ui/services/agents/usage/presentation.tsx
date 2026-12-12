@@ -8,11 +8,8 @@ import { AGENT_DEFS, type AgentId } from '@services/agents/contract'
 export const AGENT_COLORS: Record<AgentId, string> = {
   codex: 'var(--text-primary)',
   'claude-code': '#d97757',
-  grok: 'color-mix(in oklab, var(--text-primary) 72%, var(--canvas-bg))',
   opencode: '#5b9cf5',
-  kiro: '#9046ff',
   pi: '#e8a33d',
-  cursor: 'var(--text-secondary)',
 }
 
 export const AGENT_ORDER = Object.keys(AGENT_COLORS) as AgentId[]

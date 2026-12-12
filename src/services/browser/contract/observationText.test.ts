@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { browserRecovery, browserStateWithin, describeBrowserObservation, diffBrowserState } from './observationText'
+import { browserRecovery, browserStateWithin, describeBrowserNetwork, describeBrowserObservation, diffBrowserState } from './observationText'
 import type { BrowserObservation } from './automation'
 
 describe('browserStateWithin', () => {
@@ -80,5 +80,16 @@ describe('describeBrowserObservation', () => {
 
   it('says why a requested screenshot is missing', () => {
     expect(describeBrowserObservation(observation({ screenshotError: 'browser-page-hidden' }))).toContain('No screenshot (browser-page-hidden): The browser panel is not on screen')
+  })
+})
+
+describe('describeBrowserNetwork', () => {
+  it('shows the status a request got, with why it ended early', () => {
+    const request = { at: 0, method: 'POST', url: 'https://a.test/save', type: 'Fetch', durationMs: 5 }
+    const outcome = (entry: object) => describeBrowserNetwork([{ ...request, ...entry }]).split(' ').slice(1).join(' ')
+    expect(outcome({ status: 500, error: 'canceled' })).toBe('500 canceled POST   Fetch    https://a.test/save 5ms')
+    expect(outcome({ error: 'net::ERR_FAILED' })).toContain('net::ERR_FAILED POST')
+    expect(outcome({ status: 204 })).toContain('204 POST')
+    expect(outcome({})).toContain('pending POST')
   })
 })

@@ -1,16 +1,15 @@
 // The core API the app calls (`MobileCoreMethods`).
 
 import { runtimeFor } from '@kernel/rpc/client'
-import { isRpcError } from '@kernel/rpc/contract'
-import { closeWarning, openTrusted, stopWorkspaceWarning, joinErrorMessage, joinWorkspace, trustStore } from '@client/workspaces'
-import { acquireSession, closePanel, createPanel, creatableDefinitions } from '@client/host'
+import { errorMessage } from '@kernel/interaction'
+import { closeWarning, openTrusted, stopConnected, stopWorkspaceWarning, joinErrorMessage, joinWorkspace, trustStore } from '@client/workspaces'
+import { acquireSession, closePanel, createPanel, creatableDefinitions, movePanelToWorktree, pickSurface, surfaceChoices } from '@client/host'
 import { documentStoreFor, setClientAttentive } from '@client/document'
-import { surfaceChoices, surfaceReplacement } from '@panels/definitions'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
 import { isPanelType } from '@workspace/document/contract'
 import type { MobileCoreMethod, MobileCoreMethods, MobilePanelChoice } from '../contract'
 import type { MobileClient } from './boot'
-import { createActionHandlers, wordsFor } from './actions'
+import { createActionHandlers } from './actions'
 import type { MobileAgents } from './agents'
 import type { MobileBrowsers } from './browser'
 import type { MobileBuffers } from './buffers'
@@ -19,7 +18,8 @@ import { createLinkHandlers, type MobileLinks } from './links'
 import { placementOptions, planPlacementOn } from './placement'
 import { createRelationHandlers } from './relations'
 import { createAvailabilityHandlers } from './availability'
-import type { MobileWorkspaceSettings } from './workspaceSettings'
+import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
+import type { WorkspaceSettings } from '@panels/settings'
 import { createReviewHandlers } from './review'
 import { loopbackPort, type MobileStreams } from './streams'
 import type { MobileTerminals } from './terminals'
@@ -41,7 +41,7 @@ export interface CoreParts {
   agents: MobileAgents
   conversations: MobileConversations
   links: MobileLinks
-  workspaceSettings: MobileWorkspaceSettings
+  workspaceSettings: WorkspaceSettingsMirrors<WorkspaceSettings>
   threads: MobileThreads
   appearance: MobileAppearance
 }
@@ -109,8 +109,10 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       return stopWorkspaceWarning(workspaces, connections, workspaceId)
     },
     async 'workspaces.stop'({ workspaceId }) {
+      const connection = connections.get(workspaceId)
       try {
-        await runtimeFor(workspaceId).runtime.stop()
+        // The app asked first (`workspaces.stopWarning`).
+        if (connection) await stopConnected(connection, async () => true)
       } finally {
         workspaces.disconnect(workspaceId)
       }
@@ -181,13 +183,13 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       const doc = documentStoreFor(workspaceId)?.getSnapshot()
       return doc ? planPlacementOn(doc, canvasPanelId, type, visible) : null
     },
-    async 'panel.setWorktree'({ workspaceId, panelId, worktreeId, discard }) {
+    async 'panel.setWorktree'({ workspaceId, panelId, worktreeId }) {
       try {
-        await runtimeFor(workspaceId).session.op({ panelId, op: { kind: 'switchWorktree', worktreeId, ...(discard ? { discard } : {}) } })
+        // Asks through ClientUi when the switch would stop what runs.
+        await movePanelToWorktree(workspaceId, panelId, worktreeId, connections.get(workspaceId)?.workspaceRoot ?? '')
         return { ok: true }
       } catch (error) {
-        if (isRpcError(error, 'dirty')) return { ok: false, message: `${error.message}. Switch the worktree anyway?`, dirty: true }
-        return { ok: false, message: wordsFor(error) }
+        return { ok: false, message: errorMessage(error) }
       }
     },
     async 'surface.choices'({ workspaceId, panelId }) {
@@ -195,9 +197,7 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       return doc ? surfaceChoices(doc, panelId).map(choice) : []
     },
     async 'surface.pick'({ workspaceId, panelId, type }) {
-      const store = documentStoreFor(workspaceId)
-      const record = store && isPanelType(type) ? surfaceReplacement(store.getSnapshot(), panelId, type) : null
-      return !!record && store!.propose({ kind: 'replacePanel', record }).ok
+      return isPanelType(type) && pickSurface(workspaceId, panelId, type)
     },
 
     async 'buffer.open'(params) {

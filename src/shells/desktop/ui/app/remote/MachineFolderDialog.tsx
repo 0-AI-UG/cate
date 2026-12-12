@@ -13,7 +13,8 @@ import { clientApp } from '../app'
 import { selectWorkspace } from '../navigation'
 import { useUIStore } from '../state/uiStore'
 import { InstallProgressView, useInstallProgress } from '../workspace/installProgress'
-import { crumbsOf, joinPath, parentPath } from './paths'
+import { joinPath, parentDir } from '@workspace/files/contract'
+import { crumbsOf } from './paths'
 
 /** The dialog's own key for "Go to a path…". */
 const GOTO_KEY = storedShortcut('l', { command: true })
@@ -138,7 +139,7 @@ export function MachineFolderDialog({ machine, setup, lastPath, onReady, onOpene
     const list = listRef.current
     if (list && newFolder === null && pathInput === null && !list.contains(document.activeElement)) list.focus({ preventScroll: true })
   }, [listing, newFolder, pathInput, step])
-  const up = listing && parentPath(listing.path) !== listing.path ? parentPath(listing.path) : null
+  const up = listing && parentDir(listing.path) !== listing.path ? parentDir(listing.path) : null
   const folders = listing && !loading
     ? listing.dirs.map((name) => {
       const path = joinPath(listing.path, name)

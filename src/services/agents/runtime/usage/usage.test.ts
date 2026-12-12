@@ -141,14 +141,6 @@ describe('workspace usage', () => {
       { timestamp: iso, type: 'turn_context', payload: { model: 'gpt-5', cwd: root } },
       { timestamp: iso, type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 500, output_tokens: 50 } } } },
     ].map((l) => JSON.stringify(l)).join('\n') + '\n')
-    const grok = path.join(home, '.grok', 'sessions', encodeURIComponent(root), 'g1')
-    mkdirSync(grok, { recursive: true })
-    writeFileSync(path.join(grok, 'updates.jsonl'), `${JSON.stringify({ timestamp: at / 1000, params: { sessionId: 'g1', update: { sessionUpdate: 'turn_completed', prompt_id: 'p', usage: { inputTokens: 40, outputTokens: 4, costUsdTicks: 1e8 } } } })}\n`)
-    const kiro = path.join(home, '.kiro', 'sessions', 'key', 'sess_1')
-    mkdirSync(kiro, { recursive: true })
-    writeFileSync(path.join(kiro, 'session.json'), JSON.stringify({ workspacePaths: [root] }))
-    writeFileSync(path.join(kiro, 'messages.jsonl'), `${JSON.stringify({ timestamp: iso, payload: { type: 'usage_summary', promptTurnSummaries: [{ unit: 'credit', usage: 0.5 }] } })}\n`)
-    mkdirSync(path.join(home, '.cursor'))
     const opencode = (cwd: string) => JSON.stringify({ role: 'assistant', modelID: 'gpt-4.1', cost: 0, path: { cwd }, tokens: { input: 100, output: 10, reasoning: 5, cache: { read: 50, write: 0 } }, time: { created: at, completed: at } })
     return Promise.all([
       seedSqlite(path.join(home, '.local', 'share', 'opencode', 'opencode.db'), [
@@ -170,9 +162,8 @@ describe('workspace usage', () => {
     const summary = await service().summary(input)
 
     expect(Object.fromEntries(summary.stores.map((a) => [a.agent, [a.status, a.sessions]]))).toEqual({
-      'claude-code': ['ok', 2], codex: ['ok', 1], grok: ['ok', 1], opencode: ['ok', 1], kiro: ['unsupported', 0], cursor: ['unsupported', 0], pi: ['missing', 0],
+      'claude-code': ['ok', 2], codex: ['ok', 1], opencode: ['ok', 1], pi: ['missing', 0],
     })
-    expect(summary.stores.find((a) => a.agent === 'kiro')?.note).toBe('Kiro records credits, not tokens: 0.50 credits across 1 session.')
 
     const byAgent = Object.fromEntries(summary.agents.map((a) => [a.agent, a]))
     // m1 (root, repeated in b.jsonl) and m2 (worktree); m3 ran elsewhere.
@@ -180,16 +171,14 @@ describe('workspace usage', () => {
     expect(byAgent['claude-code'].totalTokens).toBe(2200)
     expect(byAgent['claude-code'].sessions).toBe(2)
     expect(byAgent.codex.costUsd).toBeCloseTo(500e-6 + 50 * 10e-6)
-    expect(byAgent.grok.costUsd).toBeCloseTo(0.01)
     // Reasoning tokens are part of the output and not counted twice.
     expect(byAgent.opencode.totalTokens).toBe(165)
     // A zero cost from a subscription provider is priced by the rate table.
     expect(byAgent.opencode.costUsd).toBeGreaterThan(0)
-    expect(summary.sessions).toBe(5)
+    expect(summary.sessions).toBe(4)
     expect(summary.costUsd).toBeCloseTo(summary.agents.reduce((sum, a) => sum + a.costUsd, 0))
     expect(summary.daily.map((d) => d.day)).toEqual(['2026-10-10'])
     expect(summary.daily[0].byAgent.codex?.costUsd).toBeCloseTo(byAgent.codex.costUsd)
-    expect(summary.notes).toEqual(['Cursor keeps no token counts on this machine.', 'Kiro records credits, not tokens: 0.50 credits across 1 session.'])
 
     // A later scan reads the cache, and an offline one keeps the saved rates.
     const warm = await service({ fetchRates: async () => { throw new Error('offline') } }).summary(input)
@@ -210,7 +199,7 @@ describe('usage limits report', () => {
         ],
       },
       { agent: 'codex', checkedAt: '2026-10-11T00:00:00Z', windows: [], unavailable: { reason: 'probeFailed', message: 'timed out' } },
-      { agent: 'grok', checkedAt: '2026-10-11T00:00:00Z', windows: [], unavailable: { reason: 'unsupported' } },
+      { agent: 'opencode', checkedAt: '2026-10-11T00:00:00Z', windows: [], unavailable: { reason: 'unsupported' } },
     ], now)
     expect(report.accounts).toHaveLength(1)
     // Session first; 80% used a fifth into the window is ahead, 10% half-way is under.

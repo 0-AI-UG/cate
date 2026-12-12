@@ -14,12 +14,13 @@ import {
   type PlaceTarget,
 } from '@workspace/document/contract'
 import type { ContextMenuItem } from '@kernel/interaction/contract'
-import { clientUi } from '@kernel/interaction'
+import { actionSpec, clientUi } from '@kernel/interaction'
 import { useWorkspaceRoot } from '../../connections'
 import { clientStateFor, documentStoreFor } from '@client/document'
 import {
+  activatePanel,
+  canRunAction,
   closePanel,
-  closePanels,
   createPanel,
   creatableDefinitions,
   creationMenuItems,
@@ -31,9 +32,9 @@ import {
   panelRowLabel,
   placeholderDefinition,
   renamePanel,
+  runAction,
 } from '@client/host'
 import { showPanelMenu } from '../../host/panelMenu'
-import { DOCK_ACTIONS } from './actions'
 
 export interface DockTabActionsParams {
   workspaceId: string
@@ -61,10 +62,8 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
   }, [workspaceId, stack.id])
 
   const handleTabClick = useCallback((panelId: PanelId) => {
-    const state = clientStateFor(workspaceId)
-    state?.setActiveTab(stack.id, panelId)
-    state?.focus(panelId)
-  }, [workspaceId, stack.id])
+    activatePanel(workspaceId, panelId)
+  }, [workspaceId])
 
   // --- Inline rename ---------------------------------------------------------
   const [renameId, setRenameId] = useState<string | null>(null)
@@ -116,31 +115,25 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
 
   // --- Close and menus ----------------------------------------------------------
   const closeOne = useCallback((panelId: string) => { void closePanel(workspaceId, panelId) }, [workspaceId])
-  const closeMany = useCallback((ids: string[]) => closePanels(workspaceId, ids), [workspaceId])
 
-  /** Several canvas nodes selected: every menu collapses to the bulk close. */
+  /** Several canvas nodes selected: every menu collapses to closing them
+   *  (the canvas's `deleteSelection`). */
   const showMultiSelectionMenu = useCallback(async (): Promise<boolean> => {
-    const panels = multiSelectionPanels(workspaceId, dock)
-    if (!panels) return false
-    const id = await showMenu([{ id: 'close-all', label: 'Close All' }])
-    if (id === 'close-all') await closeMany(panels)
+    if (!isCanvasDock(dock) || !multiSelectionPanels(workspaceId, dock)) return false
+    const context = { workspaceId, canvasId: dock.canvasId }
+    const id = await showMenu([actionItem('deleteSelection')])
+    if (id) await runAction(id, context)
     return true
-  }, [workspaceId, dock, closeMany])
-
-  const showCloseAll = !onCanvas
+  }, [workspaceId, dock])
 
   const handleTabContextMenu = useCallback(async (e: React.MouseEvent, panelId: string) => {
     e.preventDefault()
     e.stopPropagation()
     if (await showMultiSelectionMenu()) return
-    // Split, maximize and the other closes are the dock's actions (actions.ts),
-    // in every panel menu.
-    const id = await showPanelMenu(workspaceId, panelId, {
-      extra: showCloseAll ? [[{ id: 'close-all', label: 'Close All' }]] : [],
-      rename: () => beginRename(panelId),
-    })
-    if (id === 'close-all') await closeMany([...stack.panels])
-  }, [showMultiSelectionMenu, workspaceId, stack.panels, showCloseAll, beginRename, closeMany])
+    // Split, maximize and the closes are the dock's actions (actions.ts), in
+    // every panel menu.
+    await showPanelMenu(workspaceId, panelId, { rename: () => beginRename(panelId) })
+  }, [showMultiSelectionMenu, workspaceId, beginRename])
 
   const handleTabBarContextMenu = useCallback(async (e: React.MouseEvent) => {
     if (e.target !== e.currentTarget) return
@@ -148,19 +141,22 @@ export function useDockTabActions({ workspaceId, dock, stack, activePanelId, can
     if (await showMultiSelectionMenu()) return
     const worktrees = worktreeChoices(doc(workspaceId)?.worktrees, root)
     const creatable = creatableDefinitions({ onCanvas })
+    // The dock's actions on the shown tab's stack, as its panel menu has them.
+    const context = { workspaceId, ...(activePanelId ? { panelId: activePanelId } : {}) }
+    const actions = activePanelId
+      ? (['splitRight', 'closeAllTabs'] as const).filter((id) => canRunAction(id, context)).map(actionItem)
+      : []
     const groups: ContextMenuItem[][] = [
       [{ label: 'New Tab', submenu: creationMenuItems(creatable, worktrees, (definition) => definition.label) }],
-      ...(activePanelId ? [[{ id: 'splitRight', label: DOCK_ACTIONS.splitRight.title, action: 'splitRight', enabled: canSplit?.() ?? true }]] : []),
+      ...actions.map((item) => [item]),
     ]
-    if (showCloseAll) groups.push([{ id: 'close-all', label: 'Close All', enabled: stack.panels.length > 0 }])
     const menu = groups.flatMap((group, i) => (i === 0 ? group : [{ type: 'separator' } as ContextMenuItem, ...group]))
     const id = await showMenu(menu)
     if (!id) return
-    if (id === 'splitRight') { splitPanel(); return }
-    if (id === 'close-all') { await closeMany([...stack.panels]); return }
+    if (await runAction(id, context)) return
     const pick = creationPick(id, worktrees)
     if (pick) createPanelOfType(pick.type, 'tab', pick.options)
-  }, [showMultiSelectionMenu, workspaceId, root, onCanvas, canSplit, activePanelId, showCloseAll, stack.panels, splitPanel, closeMany, createPanelOfType])
+  }, [showMultiSelectionMenu, workspaceId, root, onCanvas, activePanelId, createPanelOfType])
 
   return {
     renameId,
@@ -186,4 +182,9 @@ function doc(workspaceId: string) {
 
 function showMenu(items: ContextMenuItem[]): Promise<string | null> {
   return clientUi().showContextMenu(items)
+}
+
+/** A menu item that runs the declared action `id` (its title, and its key). */
+function actionItem(id: string): ContextMenuItem {
+  return { id, label: actionSpec(id)?.title ?? id, action: id }
 }

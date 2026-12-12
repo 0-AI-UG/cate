@@ -108,14 +108,13 @@ describe('EditorSession', () => {
     expect(await read(file)).toBe('A\nb\nC\n')
   })
 
-  it('refuses to close with unsaved edits unless discarded', async () => {
+  it('refuses a removal with unsaved edits unless discarded', async () => {
     const file = path.join(ws.root, 'd.txt')
     await fs.writeFile(file, 'disk')
     await addEditor('d', file)
     await edit(file, 'mine')
-    await expect(op('d', { kind: 'close' })).rejects.toSatisfy((e) => isRpcError(e, 'dirty'))
     expect(() => host.checkRemoval(new Set(['d']), new Set())).toThrow(expect.objectContaining({ code: 'dirty' }))
-    await op('d', { kind: 'close', discard: true })
+    document.apply({ kind: 'removePanels', ids: ['d'], discard: ['d'] })
     expect(document.get().panels.d).toBeUndefined()
     await until(() => ws.files.buffers.openPaths().length === 0)
     expect(await read(file)).toBe('disk')
@@ -138,7 +137,8 @@ describe('EditorSession', () => {
     await addEditor('e1', file)
     const other = await addEditor('e2', file)
     await edit(file, 'mine')
-    await op('e1', { kind: 'close' })
+    await op('e1', { kind: 'prepareClose' })
+    document.apply({ kind: 'removePanels', ids: ['e1'] })
     expect(other.snapshot().dirty).toBe(true)
   })
 
@@ -294,6 +294,7 @@ describe('cate.editor.openFile', () => {
       root: ws.root,
       document,
       paths: ws.files.paths,
+      realPaths: (paths) => ws.files.realPaths(paths),
       stat: (p) => ws.files.stat(p),
       createPanel: () => { created.push('new'); return null },
       started: (id) => host.started(id),
@@ -302,6 +303,14 @@ describe('cate.editor.openFile', () => {
     const ctx = { caller: { kind: 'cli', id: 'c' } } as never
     expect(await handlers.openFile({ path: 'o.ts', line: 7 }, ctx)).toEqual({ panelId: 'o' })
     expect(session.snapshot().reveal).toEqual({ seq: 1, line: 7, column: null })
+    // The same file, whichever of its names the panel or the caller uses.
+    await fs.symlink(file, path.join(ws.root, 'link.ts'))
+    expect(await handlers.openFile({ path: 'link.ts' }, ctx)).toEqual({ panelId: 'o' })
+    const other = path.join(ws.root, 'p.ts')
+    await fs.writeFile(other, 'x')
+    await fs.symlink(other, path.join(ws.root, 'p-link.ts'))
+    await addEditor('p', path.join(ws.root, 'p-link.ts'))
+    expect(await handlers.openFile({ path: 'p.ts' }, ctx)).toEqual({ panelId: 'p' })
     expect(created).toEqual([])
     await expect(handlers.openFile({ path: 'missing.ts' }, ctx)).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))
     await expect(handlers.openFile({ path: '.' }, ctx)).rejects.toSatisfy((e) => isRpcError(e, 'rejected'))

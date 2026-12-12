@@ -25,6 +25,11 @@ function remoteText(raw: unknown): string {
 const consoleLevel = (type: unknown): BrowserConsoleEntry['level'] =>
   type === 'error' || type === 'assert' ? 'error' : type === 'warning' ? 'warning' : type === 'info' ? 'info' : type === 'debug' ? 'debug' : 'log'
 
+/** An error status, or an answer that did not arrive. Chromium also cancels the body of a
+ *  response the page never read: that request got its answer. */
+const requestFailed = (entry: BrowserNetworkEntry): boolean =>
+  (entry.status ?? 0) >= 400 || (entry.error !== undefined && (entry.status === undefined || entry.error !== 'canceled'))
+
 export class PageLog {
   private console: BrowserConsoleEntry[] = []
   /** Requests by id, oldest first. */
@@ -89,7 +94,7 @@ export class PageLog {
     } else {
       const filter = typeof args.filter === 'string' ? args.filter : ''
       entries = [...this.network.values()]
-        .filter(entry => (!filter || entry.url.includes(filter)) && (args.failed !== true || entry.error !== undefined || (entry.status ?? 0) >= 400))
+        .filter(entry => (!filter || entry.url.includes(filter)) && (args.failed !== true || requestFailed(entry)))
         .map(({ started: _started, ...entry }) => entry)
       if (args.clear === true) this.network.clear()
     }

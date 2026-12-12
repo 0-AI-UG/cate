@@ -292,30 +292,3 @@ describe('TerminalView', () => {
     expect(xterms[0].pasted).toEqual(['/repo/.cate/tmp/b.ts'])
   })
 })
-
-describe('confirmCloseTerminals', () => {
-  it('asks only when a program runs', async () => {
-    const { confirmCloseTerminals } = await import('./confirmClose')
-    const ui = installMockClientUi({ confirmCloseTerminal: vi.fn(async () => 'cancel' as const) })
-    await expect(confirmCloseTerminals([snapshotOf()])).resolves.toBe(true)
-    expect(ui.confirmCloseTerminal).not.toHaveBeenCalled()
-    await expect(confirmCloseTerminals([snapshotOf({ activity: { type: 'running', processName: 'npm' } })])).resolves.toBe(false)
-    expect(ui.confirmCloseTerminal).toHaveBeenCalledWith({ count: 1, processName: 'npm' })
-  })
-
-  it('guards a close with the first snapshot of a freshly opened channel', async () => {
-    const { terminalCloseGuard } = await import('./confirmClose')
-    const ui = installMockClientUi({ confirmCloseTerminal: vi.fn(async () => 'close' as const) })
-    let state: { rev: number; snapshot: TerminalSnapshot } | null = null
-    const listeners = new Set<() => void>()
-    const session = {
-      getSnapshot: () => state,
-      subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l) },
-    } as unknown as SessionHandle
-    const answer = terminalCloseGuard({ workspaceId: 'ws', record: props(null).record, session, closing: new Set(['p1']) })
-    state = { rev: 0, snapshot: snapshotOf({ activity: { type: 'running', processName: 'vim' } }) }
-    for (const l of listeners) l()
-    await expect(answer).resolves.toBe('discard')
-    expect(ui.confirmCloseTerminal).toHaveBeenCalledWith({ count: 1, processName: 'vim' })
-  })
-})

@@ -9,3 +9,7 @@ export {
   type WorkspaceSettingsMirror,
   type WorkspaceSettingsRemote,
 } from './workspaceSettingsMirror'
+export {
+  createWorkspaceSettingsMirrors,
+  type WorkspaceSettingsMirrors,
+} from './workspaceSettingsMirrors'

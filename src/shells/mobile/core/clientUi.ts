@@ -15,6 +15,14 @@ export function createMobileClientUi(bridge: MobileBridge, links: MobileLinks): 
     showError: (message: string) => { console.warn(message) },
     showContextMenu: async () => null,
     confirmUnsavedChanges: async () => 'cancel' as const,
+    confirmCloseTerminal: async ({ processName, panelTitle }: { processName: string | null; panelTitle: string }) =>
+      await bridge('app.confirm', {
+        title: 'Close terminal?',
+        message: `${processName || 'A program'} is running in ${panelTitle}. Closing this terminal will stop it.`,
+        confirmLabel: 'Close',
+      })
+        ? 'close' as const
+        : 'cancel' as const,
     promptLinkOpen: (url: string) => links.ask(url),
   }
   return ui as unknown as ClientUi

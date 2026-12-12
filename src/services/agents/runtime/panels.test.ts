@@ -13,7 +13,7 @@ function fakeSource() {
   const set = (panelId: string, state: Partial<PanelAgentState> | null) => {
     if (state) {
       states.set(panelId, {
-        panelId, agentId: null, agentName: null, label: null, contextPolicy: null, status: 'waitingForInput',
+        panelId, agentId: null, agentName: null, label: null, status: 'waitingForInput',
         present: true, canReceivePrompt: true, session: null, ...state,
       })
     } else states.delete(panelId)

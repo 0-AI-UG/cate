@@ -10,21 +10,14 @@ import type {
   WorktreeId,
   WorktreeMeta,
 } from '@workspace/document/contract'
+import { pathKey } from '@workspace/files/contract'
 import type { GitWorktree } from './types'
 
 /** Checkouts live at `<root>/.cate/worktrees/<slug>`. */
 export const WORKTREES_DIR = ['.cate', 'worktrees'] as const
 
-/** Comparable form of a path: forward slashes, no trailing slash, and
- *  case-folded for Windows paths. */
-export function checkoutPathKey(p: string): string {
-  const isWindows = /^[A-Za-z]:/.test(p) || p.includes('\\')
-  const norm = p.replace(/\\/g, '/').replace(/\/+$/, '')
-  return isWindows ? norm.toLowerCase() : norm
-}
-
 export function samePath(a: string, b: string): boolean {
-  return checkoutPathKey(a) === checkoutPathKey(b)
+  return pathKey(a) === pathKey(b)
 }
 
 /** Free text ("fix the login bug") to a branch name ("fix-the-login-bug"),
@@ -97,12 +90,12 @@ export function worktreeForPath<W extends WorktreeLike>(
   worktrees: readonly W[],
 ): W | undefined {
   if (!target) return undefined
-  const key = checkoutPathKey(target)
+  const key = pathKey(target)
   let best: W | undefined
   let bestLength = -1
   for (const worktree of worktrees) {
     if (!isLiveWorktree(worktree)) continue
-    const root = checkoutPathKey(worktree.path)
+    const root = pathKey(worktree.path)
     if (key !== root && !key.startsWith(`${root}/`)) continue
     if (root.length > bestLength) {
       best = worktree
@@ -262,13 +255,13 @@ export function joinWorktrees(
   live: readonly GitWorktree[],
 ): JoinedWorktree[] {
   const metaByPath = new Map<string, WorktreeMeta>()
-  for (const m of meta) metaByPath.set(checkoutPathKey(m.path), m)
-  const rootKey = checkoutPathKey(root)
+  for (const m of meta) metaByPath.set(pathKey(m.path), m)
+  const rootKey = pathKey(root)
   const seen = new Set<string>()
   const joined: JoinedWorktree[] = []
   for (const g of live) {
     if (g.isBare) continue
-    const key = checkoutPathKey(g.path)
+    const key = pathKey(g.path)
     seen.add(key)
     const m = metaByPath.get(key)
     joined.push({
@@ -285,7 +278,7 @@ export function joinWorktrees(
     })
   }
   for (const m of meta) {
-    const key = checkoutPathKey(m.path)
+    const key = pathKey(m.path)
     if (seen.has(key) || key === rootKey) continue
     joined.push({
       id: m.id,

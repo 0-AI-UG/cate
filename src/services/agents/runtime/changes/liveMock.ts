@@ -17,9 +17,7 @@ export type ScriptedTool = { name: string; arguments: Record<string, unknown> | 
 export async function createMockChangeFixture(agentId: AgentId, tools: (cwd: string) => ScriptedTool[], prompt = MOCK_EDIT_PROMPT) {
   const fixture = await createLiveChangeFixture(agentId, cleanHookEnv())
   const calls = tools(fixture.cwd).map((tool, index) => ({ ...tool, id: `call_cate_edit_${index}` }))
-  const provider = await createHookMockProvider({ reply: (input, protocol) => {
-    // Cursor's fixture supports one exec per turn and finishes it itself.
-    if (agentId === 'cursor') return protocol.endsWith('/RunSSE') ? { type: 'tool', ...calls[0] } : { type: 'text' }
+  const provider = await createHookMockProvider({ reply: (input) => {
     const data = JSON.stringify(input)
     const next = calls.find((call) => !data.includes(call.id))
     return next && data.includes('CATE_EDIT') && data.includes(next.name) ? { type: 'tool', ...next } : { type: 'text' }

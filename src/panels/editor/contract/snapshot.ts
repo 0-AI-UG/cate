@@ -58,14 +58,6 @@ export type EditorOp =
    *  Null is the workspace root. Fails `dirty` with unsaved edits unless
    *  `discard`. */
   | { kind: 'switchWorktree'; worktreeId: string | null; discard?: boolean }
-  /** Removes the panel. Fails `dirty` with unsaved edits unless `discard`. */
-  | { kind: 'close'; discard?: boolean }
-  /** Readies the panel for a removal the client sends next (its close
-   *  guard): fails `dirty` with unsaved edits only this panel shows, unless
-   *  `discard`, which reverts them when the panel goes. */
-  /** Fails `dirty` when closing this panel, with the panels in `closing`,
-   *  would lose unsaved edits. Changes nothing. */
-  | { kind: 'prepareClose'; closing?: string[] }
 
 const isMarkdown = (file: string) => /\.mdx?$/i.test(file)
 

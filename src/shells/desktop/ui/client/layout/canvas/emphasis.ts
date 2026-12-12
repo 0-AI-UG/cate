@@ -1,9 +1,10 @@
 // How a canvas node is emphasised: one vocabulary, one priority, one look.
 //
 // The node's frame (CanvasNode via useCanvasNodeStyle) is the only thing that
-// draws a panel's outline. Its own state gives `focused`, `selected`,
-// `worktree` and `peek`; other layers mark nodes in the canvas view store with
+// draws a panel's outline. Its own state gives `focused`, `selected` and
+// `worktree`; other layers mark nodes in the canvas view store with
 // `setNodeEmphasis(source, kind, nodeIds)` instead of drawing their own box:
+//   peek        the node of a peeked panel (the store's `peek`)
 //   connected   the panels of a selected panel's relation graph, or the ends of
 //               a hovered connection (PanelConnectionLayer)
 //   dropTarget  the panel a dragged connection would end on (workspace/relations)

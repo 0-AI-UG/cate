@@ -122,13 +122,14 @@ export function DockTabStack({
 
   const actions = useDockTabActions({ workspaceId, dock, stack, activePanelId, canSplit })
   // The dock's tab actions (split, maximize, closes) run on this stack while it is shown.
-  const live = useRef({ stack, canSplit, split: actions.splitPanel, maximizable, restorable, toggleMaximized })
-  live.current = { stack, canSplit, split: actions.splitPanel, maximizable, restorable, toggleMaximized }
+  const live = useRef({ stack, onCanvas, canSplit, split: actions.splitPanel, maximizable, restorable, toggleMaximized })
+  live.current = { stack, onCanvas, canSplit, split: actions.splitPanel, maximizable, restorable, toggleMaximized }
   useEffect(() => registerStackCommands({
     workspaceId,
     panels: () => live.current.stack.panels,
     canSplit: () => live.current.canSplit(),
     split: () => live.current.split(),
+    canCloseAll: () => !live.current.onCanvas,
     canToggleMaximized: () => live.current.maximizable || live.current.restorable,
     toggleMaximized: () => live.current.toggleMaximized(),
   }), [workspaceId])

@@ -33,6 +33,9 @@ export interface ClientState {
   focusedPanelId: PanelId | null
   /** Increases on every focus call, so re-focusing the same panel is visible. */
   focusEpoch: number
+  /** The panel a pointer over a link to it shows for now, without focus
+   *  (client/host's peekPanel). */
+  peekedPanelId: PanelId | null
   /** The panels this client shows (presence). */
   viewing: readonly PanelId[]
   selection: Readonly<Record<CanvasId, CanvasSelection>>
@@ -51,6 +54,7 @@ export interface ClientStateStore {
   subscribe(listener: () => void): () => void
   setActiveTab(stackId: StackId, panelId: PanelId): void
   focus(panelId: PanelId | null): void
+  peek(panelId: PanelId | null): void
   setViewing(panelIds: readonly PanelId[]): void
   setSelection(canvasId: CanvasId, selection: CanvasSelection): void
   setViewport(canvasId: CanvasId, viewport: Viewport): void
@@ -75,6 +79,7 @@ export function createClientStateStore(viewports: ClientState['viewports'] = {})
     activeTabs: {},
     focusedPanelId: null,
     focusEpoch: 0,
+    peekedPanelId: null,
     viewing: [],
     selection: {},
     viewports,
@@ -113,6 +118,9 @@ export function createClientStateStore(viewports: ClientState['viewports'] = {})
     },
     focus(panelId) {
       update({ focusedPanelId: panelId, focusEpoch: state.focusEpoch + 1 })
+    },
+    peek(panelId) {
+      if (state.peekedPanelId !== panelId) update({ peekedPanelId: panelId })
     },
     setViewing(panelIds) {
       if (panelIds.length === state.viewing.length && panelIds.every((id, i) => id === state.viewing[i])) return

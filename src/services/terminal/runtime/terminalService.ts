@@ -146,6 +146,9 @@ export interface TerminalService {
   busy(skipPanels?: ReadonlySet<string>): boolean
   /** Runs the activity and cwd scans now. */
   scan(): Promise<void>
+  /** Scans activity afresh, for a decision that must not rest on the last
+   *  periodic scan: a program started since would go unseen. */
+  refreshActivity(): Promise<void>
 
   registerEnvContributor(contributor: EnvContributor): () => void
   registerLaunchIntent(kind: string, resolver: LaunchResolver): () => void
@@ -371,7 +374,8 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
 
   let scanTimer: ReturnType<typeof setInterval> | null = null
   let ticks = 0
-  let scanning = false
+  let scanning: Promise<void> | null = null
+  let refreshing: Promise<void> | null = null
   /** A terminal read or wrote since the last scan: its foreground program may have changed. */
   let ioSinceScan = true
 
@@ -386,7 +390,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     for (const term of live) {
       if (!term.alive) continue
       term.activity = activityForPid(term.pid, tree)
-      notify(activityObservers, { terminalId: term.id, panelId: term.panelId, pid: term.pid, activity: term.activity, tree })
+      notify(activityObservers, { terminalId: term.id, panelId: term.panelId, pid: term.pid, activity: term.activity, cursorShown: term.screen.cursorShown, tree })
     }
     if (withCwd && scanner.cwds) {
       const byPid = await scanner.cwds(live.map((t) => t.pid)).catch(() => new Map<number, string>())
@@ -405,14 +409,20 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
 
   const runScan = async (withCwd: boolean): Promise<void> => {
     if (scanning) return
-    scanning = true
-    try {
-      await scanActivity(withCwd)
-    } catch (err) {
-      log.debug('terminal scan failed: %O', err)
-    } finally {
-      scanning = false
-    }
+    scanning = scanActivity(withCwd).catch((err) => { log.debug('terminal scan failed: %O', err) })
+    await scanning
+    scanning = null
+  }
+
+  // A scan under way may have read the processes already, so a fresh one
+  // follows it; callers that wait meanwhile share that one.
+  const refreshActivity = (): Promise<void> => {
+    refreshing ??= (async () => {
+      while (scanning) await scanning
+      refreshing = null
+      await runScan(false)
+    })()
+    return refreshing
   }
 
   // Watched terminals scan every second after any terminal I/O (a program
@@ -721,6 +731,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     busy: (skipPanels) => liveTerms().some((t) => t.activity.type === 'running' && !(t.panelId && skipPanels?.has(t.panelId))),
 
     scan: () => runScan(true),
+    refreshActivity,
 
     registerEnvContributor(contributor) {
       envContributors.add(contributor)

@@ -17,6 +17,23 @@ describe('HeadlessScreen.read', () => {
   })
 })
 
+describe('HeadlessScreen.cursorShown', () => {
+  it('follows the cursor mode, alone or among others, across split writes', async () => {
+    const screen = new HeadlessScreen(80, 5, 100)
+    const after = async (...writes: string[]) => {
+      for (const data of writes) screen.write(data)
+      await settle(screen)
+      return screen.cursorShown
+    }
+    expect(screen.cursorShown).toBe(true)
+    expect(await after('\x1b[?1049h\x1b[?25l')).toBe(false)
+    expect(await after('\x1b[?2004h')).toBe(false)
+    expect(await after('\x1b[?2', '5h')).toBe(true)
+    expect(await after('\x1b[?1000;25l')).toBe(false)
+    screen.dispose()
+  })
+})
+
 describe('HeadlessScreen.capture', () => {
   it.each([1, 2, 3, 4, 5, 6, 7])('disables mouse tracking in a view attached after byte %i of the reset', async (split) => {
     const screen = new HeadlessScreen(80, 40, 100)

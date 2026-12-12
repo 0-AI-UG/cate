@@ -14,8 +14,8 @@ import { RpcError, type ParamsOf } from '@kernel/rpc/contract'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
 import { KeyedLock } from '@kernel/state/contract'
 import type { DocBatch, DocChange, WorkspaceDocument, WorktreeMeta } from '@workspace/document/contract'
+import { pathKey } from '@workspace/files/contract'
 import {
-  checkoutPathKey,
   EMPTY_REPO_STATUS,
   pickWorktreeColor,
   samePath,
@@ -181,7 +181,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
     log: deps.log,
     onSnapshot: (cwd, status) => {
       if (!samePath(cwd, root)) return
-      const key = JSON.stringify(status.worktrees.map((w) => checkoutPathKey(w.path)).sort())
+      const key = JSON.stringify(status.worktrees.map((w) => pathKey(w.path)).sort())
       if (key === lastRootWorktrees) return
       lastRootWorktrees = key
       reconcileWorktrees().catch((err) => deps.log?.warn('worktree reconcile failed: %s', errorText(err)))
@@ -243,7 +243,7 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       return ready
     }
 
-    return joined(`create:${checkoutPathKey(targetPath)}`, async () => {
+    return joined(`create:${pathKey(targetPath)}`, async () => {
       const created = await write(create)
       monitors.kick()
       try {
@@ -331,9 +331,9 @@ export function createRepositoryRuntime(deps: RepositoryRuntimeDeps): Repository
       if (!live.some((w) => samePath(w.path, root))) {
         throw new Error('Couldn’t verify the live worktrees after cleanup. No saved entries were removed.')
       }
-      const liveKeys = new Set(live.map((w) => checkoutPathKey(w.path)))
+      const liveKeys = new Set(live.map((w) => pathKey(w.path)))
       const orphans = worktrees().filter((w) =>
-        w.status === 'ready' && !samePath(w.path, root) && !liveKeys.has(checkoutPathKey(w.path)))
+        w.status === 'ready' && !samePath(w.path, root) && !liveKeys.has(pathKey(w.path)))
       const closePanels = deps.settings.get('closeWorktreePanelsOnDelete')
       const changes: DocChange[] = []
       for (const orphan of orphans) {

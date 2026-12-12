@@ -15,10 +15,8 @@ them separately from confirmed human prompts:
 | --- | --- |
 | Codex | `PermissionRequest` runs before reviewer routing. Its `permission_mode` cannot distinguish automatic review from a human prompt. Cate reads resolved configuration through the host's Codex `config/read` API. |
 | Claude Code | `PermissionRequest` is a check; `Notification` with `permission_prompt` confirms a human prompt. Claude delays that notification by about six seconds. Automatic denials and failed tools resume via `PermissionDenied` and `PostToolUseFailure`. |
-| Grok | `Notification` with `permission_prompt` confirms a human prompt. Ordinary pre-tool hooks do not. |
 | OpenCode | `permission.asked` and `permission.replied` delimit a pending permission request. Automatically allowed tools do not create this wait. |
 | Pi | `ui_prompt_start` / `ui_prompt_end` delimit blocking extension dialogs. Built-in tools run without approval prompts. `agent_settled` is final idle; individual model turns and retries do not mark completion. Manual compaction stays Running until its success/failure event. |
-| Cursor / Kiro | Their current hooks do not distinguish a human permission prompt from ordinary tool checks. Keep the turn running; do not manufacture an attention notification. |
 
 Settings → Agents → Codex settings shows a read-only label: **Approvals:
 Automatic / Manual / Unknown**. There are no approval overrides and Cate never
@@ -68,17 +66,24 @@ a prompt.
 
 
 An agent just opened (by its hooks, or by its command running in the
-terminal before its first hook: Codex, Grok, OpenCode and Kiro fire none until
+terminal before its first hook: Codex and OpenCode fire none until
 the first prompt) shows Ready like any agent at its prompt, unless its hooks
-cannot report (off or not approved), which shows the integration warning
-instead. An agent Cate launched with a prompt (`agents.start`) shows Running
-from launch instead, until its first hook: OpenCode and Kiro take seconds to
-send one, and must not show Ready before their turn. Showing Ready never
-allows prompt delivery: Cate types a prompt only once a lifecycle hook proved
-the agent at its prompt. On terminal restoration,
-a Codex resume without an initial prompt also defers SessionStart until the
-next submission; Cate confirms the requested saved session through the exact
-live CLI process for display only.
+cannot report (off, not approved or not confirmed), which shows the integration warning
+instead. An agent opening with a prompt on its way (`agents.start` with a
+prompt, or one sent early) shows Running from the start instead. Cate types a prompt into
+an agent at its prompt: proven by a lifecycle hook, or, for a CLI that sends
+none until its first prompt (`reportsAtLaunch: false`), once its process has
+been up 3 seconds (`AGENT_BOOT_MS`) with its hooks installed and trusted where
+it runs, so the turn the prompt starts is reported, and it shows the cursor: a
+TUI hides it while it starts or shows a menu, and loses what is typed then. A CLI that reports as it
+opens is waited for: it may show a dialog first (Claude Code's folder trust). A typed
+prompt that starts no turn within 10 seconds fails (`agent-prompt-not-taken`)
+and nothing more is typed there. An agent whose hooks cannot report is never
+typed into. So every agent takes prompts the same way from the moment it is
+open, whether or not its CLI reports before the first prompt. On terminal
+restoration, a Codex resume without an initial prompt also defers
+SessionStart until the next submission; Cate confirms the requested saved
+session through the exact live CLI process.
 
 Clients see a panel start to wait (Ready or a question) only once it has
 waited 1.5 seconds without a break, and its attention notification goes out

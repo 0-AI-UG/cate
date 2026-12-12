@@ -79,8 +79,8 @@ describe('installer on an in-memory workspace', () => {
         { skillId: 'owner/repo/demo', name: 'Demo Skill', targetId: 'claude-code', path: '/claude', origin: 'local' },
       ],
     }))
-    await write('grok', [{ relPath: 'SKILL.md', text: 'body' }])
-    expect(manifest().skills.map((s) => s.targetId)).toEqual(['claude-code', 'grok'])
+    await write('opencode', [{ relPath: 'SKILL.md', text: 'body' }])
+    expect(manifest().skills.map((s) => s.targetId)).toEqual(['claude-code', 'opencode'])
   })
 
   it('rejects traversal paths before changing the workspace or manifest', async () => {

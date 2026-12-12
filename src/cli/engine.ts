@@ -4,7 +4,7 @@
 // `extraCommands`; `cate help` is the engine's own.
 
 import nodePath from 'node:path'
-import { RpcError } from '@kernel/rpc/contract'
+import { ConnectionClosedError } from '@kernel/rpc/contract'
 import {
   ArgError,
   TARGET_ARG,
@@ -656,12 +656,14 @@ export async function runCli(
     const outcome = value && typeof value === 'object' ? value as { timedOut?: unknown } : {}
     return outcome.timedOut === true ? EXIT_API_ERROR : EXIT_OK
   } catch (err) {
-    if (err instanceof RpcError) {
-      deps.stderr(`cate: ${method.method}: ${err.message}`)
-      return EXIT_API_ERROR
+    const message = err instanceof Error ? err.message : String(err)
+    if (err instanceof EnvError || err instanceof ConnectionClosedError) {
+      deps.stderr(`cate: ${message}`)
+      return EXIT_ENV
     }
-    deps.stderr(`cate: ${err instanceof Error ? err.message : String(err)}`)
-    return EXIT_ENV
+    // Connected: the call failed, whether or not its error carries a code.
+    deps.stderr(`cate: ${method.method}: ${message}`)
+    return EXIT_API_ERROR
   } finally {
     port?.close()
   }

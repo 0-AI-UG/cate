@@ -15,7 +15,6 @@ export { setCanvasPerfCounter } from './perf'
 
 export {
   createCanvasView,
-  activeNodePanelId,
   type CanvasView as CanvasViewModel,
   type CanvasViewState,
   type CanvasViewActions,

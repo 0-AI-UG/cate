@@ -5,13 +5,13 @@
 
 import { documentStoreFor } from '@client/document'
 import type { Point, Size } from '@workspace/canvas/contract'
-import { inheritedCheckout as checkoutOfPanel } from '@client/host'
+import { inheritedCheckout as checkoutOfPanel, dockLeaf } from '@client/host'
 import type { CanvasId, NodeId, PanelId, PlaceTarget } from '@workspace/document/contract'
 import { canvasPanelOf } from '@workspace/document/contract'
 import { canvasHost, panelDefinition } from './ports'
 import { canvasViewFor } from './registry'
 import { canvasSetting } from './settings'
-import { activeNodePanelId, type CanvasViewStore } from './store'
+import { type CanvasViewStore } from './store'
 import { focusedNodeId } from './selection'
 import { clientStateFor } from '@client/document'
 
@@ -21,7 +21,7 @@ export function inheritedCheckout(workspaceId: string, store: CanvasViewStore): 
   const state = store.getState()
   const nodeId = focusedNodeId(state)
   if (!nodeId) return {}
-  return checkoutOfPanel(workspaceId, activeNodePanelId(state.nodes[nodeId]?.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs))
+  return checkoutOfPanel(workspaceId, dockLeaf(state.nodes[nodeId]?.dock, clientStateFor(workspaceId)?.getSnapshot().activeTabs))
 }
 
 export interface CanvasCreateOptions {

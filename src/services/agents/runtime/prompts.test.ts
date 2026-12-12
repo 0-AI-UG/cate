@@ -15,7 +15,7 @@ function setup() {
   const setStatus = (status: AgentStatus | null) => {
     if (status) {
       states.set('p1', {
-        panelId: 'p1', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', contextPolicy: null, status,
+        panelId: 'p1', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', status,
         present: true, canReceivePrompt: status === 'waitingForInput', session: null,
       })
     } else {

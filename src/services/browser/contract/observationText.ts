@@ -166,7 +166,7 @@ export function describeBrowserConsole(entries: BrowserConsoleEntry[]): string {
 export function describeBrowserNetwork(entries: BrowserNetworkEntry[]): string {
   if (!entries.length) return '(no requests)'
   return entries.map((entry) => {
-    const outcome = entry.error ?? (entry.status === undefined ? 'pending' : String(entry.status))
+    const outcome = [entry.status, entry.error].filter((part) => part !== undefined).join(' ') || 'pending'
     const time = entry.durationMs === undefined ? '' : ` ${Math.round(entry.durationMs)}ms`
     return `${clock(entry.at)} ${outcome.padEnd(3)} ${entry.method.padEnd(6)} ${entry.type.padEnd(8)} ${entry.url}${time}`
   }).join('\n')

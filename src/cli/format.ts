@@ -77,7 +77,9 @@ function agentRuns(value: unknown): string {
   if (value.length === 0) return '(no agent runs)'
   return table(['ID', 'STATE', 'PROMPTS', 'TITLE'], value.map((item) => {
     const run = asObject(item) ?? {}
-    return [shortId(text(run.panelId ?? run.id) || '?'), text(run.state ?? run.status) || '?', promptCounts(run.prompts), text(run.title ?? run.agentName ?? run.agentId)]
+    // Blocked: the code of why, without its hint.
+    const state = text(run.blocked).split(':')[0] || text(run.state ?? run.status) || '?'
+    return [shortId(text(run.panelId ?? run.id) || '?'), state, promptCounts(run.prompts), text(run.title ?? run.agentName ?? run.agentId)]
   }))
 }
 

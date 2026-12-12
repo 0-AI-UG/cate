@@ -2,9 +2,9 @@
 // directory is resolved through the workspace path scope first.
 
 import { createPatchHistory, type PatchHistory } from './patchHistory'
+import { execTool, toolEnv } from './tools'
 import { simpleGit, type SimpleGit } from 'simple-git'
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import fsp from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import path from 'node:path'
@@ -18,11 +18,6 @@ import type {
 } from '../contract'
 import { NotARepositoryError, githubRepositoryUrl, parseReviewPatch } from '../contract'
 
-const execFileAsync = promisify(execFile)
-/** The daemon has no console on Windows: without `windowsHide` every git and
- *  gh call would flash a console window. */
-const execFileP = ((file: string, args: readonly string[], options: Parameters<typeof execFileAsync>[2]) =>
-  execFileAsync(file, args, { windowsHide: true, ...options })) as typeof execFileAsync
 
 const REVIEW_PATCH_MAX_BYTES = 2 * 1024 * 1024
 const REVIEW_PATCH_MAX_LINES = 20_000
@@ -218,7 +213,7 @@ function looksLikeMissingGit(err: unknown): boolean {
 function guardGitMissing<T extends object>(host: T, env: () => NodeJS.ProcessEnv): T {
   let probe: Promise<boolean> | null = null
   const gitAvailable = (): Promise<boolean> =>
-    (probe ??= execFileP('git', ['--version'], { env: env() }).then(
+    (probe ??= execTool('git', ['--version'], { env: env() }).then(
       () => true,
       () => {
         probe = null
@@ -256,11 +251,7 @@ const USER_ENV_UNSAFE = {
 }
 
 export function createGitHost(deps: GitHostDeps): GitHost {
-  // No optional locks: a background `git status` otherwise takes index.lock
-  // for a moment, and a concurrent `git add` or commit then fails on it. No
-  // prompts: there is no terminal to answer a credential prompt, so git and
-  // gh fail instead of waiting.
-  const env = () => ({ ...deps.env(), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' })
+  const env = () => toolEnv(deps.env())
   const gitAt = (baseDir: string) => {
     const vars = env()
     return simpleGit({ baseDir, unsafe: USER_ENV_UNSAFE, allowEnvironment: Object.keys(vars), timeout: { block: GIT_TIMEOUT_MS } }).env(vars)
@@ -407,7 +398,7 @@ export function createGitHost(deps: GitHostDeps): GitHost {
 
   async function ghAvailable(cwd: string): Promise<boolean> {
     try {
-      await execFileP('gh', ['--version'], { cwd, timeout: 5000, env: env() })
+      await execTool('gh', ['--version'], { cwd, timeout: 5000, env: env() })
       return true
     } catch {
       return false
@@ -891,11 +882,11 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       }
       if (await ghAvailable(cwd)) {
         try {
-          const { stdout } = await execFileP('gh', ['pr', 'create', '--fill', '--head', branch], { cwd, timeout: 60000, env: env() })
+          const { stdout } = await execTool('gh', ['pr', 'create', '--fill', '--head', branch], { cwd, timeout: 60000, env: env() })
           return { ok: true, created: true, url: stdout.trim().split('\n').filter(Boolean).pop() ?? '' }
         } catch {
           try {
-            const { stdout } = await execFileP('gh', ['pr', 'view', branch, '--json', 'url', '--jq', '.url'], { cwd, timeout: 10000, env: env() })
+            const { stdout } = await execTool('gh', ['pr', 'view', branch, '--json', 'url', '--jq', '.url'], { cwd, timeout: 10000, env: env() })
             const url = stdout.trim()
             if (url) return { ok: true, created: false, url }
           } catch { /* fall through to the compare URL */ }
@@ -909,7 +900,7 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       try {
         const cwd = await dir(worktreePath)
         if (!(await ghAvailable(cwd))) return null
-        const { stdout } = await execFileP('gh', ['pr', 'view', branch, '--json', 'number,state,url,isDraft'], { cwd, timeout: 10000, env: env() })
+        const { stdout } = await execTool('gh', ['pr', 'view', branch, '--json', 'number,state,url,isDraft'], { cwd, timeout: 10000, env: env() })
         const data = JSON.parse(stdout) as { number: number; state: string; url: string; isDraft: boolean }
         return { number: data.number, state: data.state, url: data.url, isDraft: data.isDraft }
       } catch {
@@ -920,7 +911,7 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       try {
         const cwd = await dir(repoCwd)
         if (!(await ghAvailable(cwd))) return []
-        const { stdout } = await execFileP('gh', ['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,title,headRefName,author,isCrossRepository'], { cwd, timeout: 15000, env: env() })
+        const { stdout } = await execTool('gh', ['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,title,headRefName,author,isCrossRepository'], { cwd, timeout: 15000, env: env() })
         const arr = JSON.parse(stdout) as Array<{ number: number; title: string; headRefName: string; author?: { login?: string }; isCrossRepository?: boolean }>
         return arr.map((p) => ({ number: p.number, title: p.title, headRefName: p.headRefName, author: p.author?.login ?? '', isFork: !!p.isCrossRepository }))
       } catch {
@@ -931,7 +922,7 @@ export function createGitHost(deps: GitHostDeps): GitHost {
     async probe({ cwd }) {
       const validCwd = await dir(cwd)
       const run = (args: string[]) =>
-        execFileP('git', ['-C', validCwd, ...args], { timeout: 3000, env: env() }).then((r) => r.stdout)
+        execTool('git', ['-C', validCwd, ...args], { timeout: 3000, env: env() }).then((r) => r.stdout)
       const [branchOut, statusOut, branchesOut] = await Promise.all([
         run(['branch', '--show-current']),
         run(['status', '--porcelain', '-uno']),
@@ -985,7 +976,7 @@ export function createGitHost(deps: GitHostDeps): GitHost {
       try {
         // Never let gh reuse the contributor's local branch: it may have
         // diverged, be checked out elsewhere, or hold unpublished work.
-        await execFileP('gh', ['pr', 'checkout', String(prNumber), '--branch', branch], { cwd: targetPath, timeout: 120000, env: env() })
+        await execTool('gh', ['pr', 'checkout', String(prNumber), '--branch', branch], { cwd: targetPath, timeout: 120000, env: env() })
       } catch (error) {
         await git.raw(['worktree', 'remove', '--force', targetPath]).catch(() => {})
         await git.branch(['-D', branch]).catch(() => {})

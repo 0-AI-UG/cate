@@ -4,7 +4,7 @@ import { agentPanelTitle, isAgentFallbackTitle } from '@services/agents/client'
 import { agentPanelInfo } from './panelInfo'
 
 const state = (patch: Partial<PanelAgentState> = {}): PanelAgentState => ({
-  panelId: 'p1', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', contextPolicy: null, status: 'waitingForInput',
+  panelId: 'p1', agentId: 'claude-code', agentName: 'Claude Code', label: 'Claude Code', status: 'waitingForInput',
   present: true, canReceivePrompt: true, session: null, ...patch,
 })
 

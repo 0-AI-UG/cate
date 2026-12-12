@@ -71,6 +71,8 @@ export interface FilesRuntime {
   write(p: string, content: string | Uint8Array, baseHash?: string | null): Promise<{ path: string; hash: string }>
   readDir(p: string): Promise<FileEntry[]>
   stat(p: string): Promise<FileStat>
+  /** Each path with its links resolved (`file.realPaths`). */
+  realPaths(paths: readonly string[]): Promise<string[]>
   remove(p: string): Promise<void>
   trash(p: string): Promise<{ permanent: boolean }>
   rename(from: string, to: string): Promise<{ path: string }>
@@ -172,6 +174,7 @@ export function createFilesRuntime(deps: FilesRuntimeDeps): FilesRuntime {
     async stat(p) {
       return statEntry(await paths.strict(p))
     },
+    realPaths: (list) => Promise.all(list.map((p) => paths.strict(p).catch(() => p))),
     async remove(p) {
       const safe = await paths.entry(p)
       await locked(safe, () => removeEntry(safe))
@@ -367,6 +370,7 @@ export function fileCapabilityImpl(files: FilesRuntime): CapabilityImpl<typeof f
     write: ({ path: p, content, baseHash }) => files.write(p, content, baseHash),
     readDir: ({ path: p }) => files.readDir(p),
     stat: ({ path: p }) => files.stat(p),
+    realPaths: ({ paths }) => files.realPaths(paths),
     remove: ({ path: p }) => files.remove(p),
     trash: ({ path: p }) => files.trash(p),
     rename: ({ from, to }) => files.rename(from, to),

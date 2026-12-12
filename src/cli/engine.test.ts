@@ -1,7 +1,8 @@
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { RpcError } from '@kernel/rpc/contract'
+import { ConnectionClosedError, RpcError } from '@kernel/rpc/contract'
 import {
+  EnvError,
   buildCommands,
   commandHelp,
   helpText,
@@ -289,6 +290,17 @@ describe('runCli', () => {
     const failing = deps({ call: async () => { throw new RpcError('rejected', 'terminal-read-disabled: nope') } })
     expect(await runCli(['terminal', 'read'], CATE_API, failing.d)).toBe(1)
     expect(failing.err).toEqual(['cate: cate.terminal.read: terminal-read-disabled: nope'])
+  })
+
+  it('exits 1 when the runtime answers with an error of no code, 3 only when the connection is lost', async () => {
+    const refused = deps({ call: async () => { throw new Error('browser-upload-path-denied: outside') } })
+    expect(await runCli(['browser', 'upload', '1', 'a.txt'], CATE_API, refused.d)).toBe(1)
+    expect(refused.err).toEqual(['cate: cate.browser.upload: browser-upload-path-denied: outside'])
+    for (const lost of [new EnvError('cannot reach the workspace runtime'), new ConnectionClosedError()]) {
+      const { d, err } = deps({ call: async () => { throw lost } })
+      expect(await runCli(['panel', 'list'], CATE_API, d)).toBe(3)
+      expect(err).toEqual([`cate: ${lost.message}`])
+    }
   })
 
   it('exits 2 on usage errors without connecting, pointing at the right help', async () => {

@@ -14,13 +14,13 @@ describe('live hook CI coverage', () => {
   })
 
   test('selection fails closed for empty or unknown agents', () => {
-    expect(selectHookSmokeAgents('codex, cursor,codex')).toEqual(['codex', 'cursor'])
+    expect(selectHookSmokeAgents('codex, opencode,codex')).toEqual(['codex', 'opencode'])
     for (const selection of ['', 'codxe', 'codex,']) expect(() => selectHookSmokeAgents(selection)).toThrow('Unknown hook smoke agent')
   })
 
   test('failure diagnostics redact provider and hook credentials', () => {
     expect(redactHookSmokeOutput('token abcdefgh and secret 12345678', {
-      CURSOR_API_KEY: 'abcdefgh', CATE_HOOK_TOKEN: '12345678', PATH: '/usr/bin',
+      OPENAI_API_KEY: 'abcdefgh', CATE_HOOK_TOKEN: '12345678', PATH: '/usr/bin',
     })).toBe('token [REDACTED] and secret [REDACTED]')
   })
 })

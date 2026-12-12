@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentConversation, AgentConversationMessage, AgentPrompt, AgentStatus, AgentStep } from '@services/agents/contract'
-import { NOT_TAKEN, createChatTimeline } from './chatTimeline'
+import { PROMPT_NOT_TAKEN } from '@services/agents/contract'
+import { createChatTimeline } from './chatTimeline'
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString()
 const user = (text: string, second: number): AgentConversationMessage => ({ role: 'user', text, createdAt: at(second) })
@@ -101,7 +102,7 @@ describe('chat timeline', () => {
     }))
     expect(failed.items).toEqual([])
     expect(failed.turn).toBeNull()
-    expect(failed.failed).toEqual([{ id: 'a', text: 'go', message: NOT_TAKEN }])
+    expect(failed.failed).toEqual([{ id: 'a', text: 'go', message: PROMPT_NOT_TAKEN }])
     expect(failed.queued).toEqual([{ id: 'b', text: 'See the attached files.' }, { id: 'c', text: 'then' }])
   })
 

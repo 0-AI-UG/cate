@@ -83,6 +83,7 @@ export function createTerminalPanels(deps: Omit<TerminalSessionDeps, 'takeLaunch
         return id
       },
       relaunch: (panelId, { cwd, worktreeId, launch }) => liveSession(panelId).launch(launch, { cwd, worktreeId }),
+      refresh: async (panelId) => { await live.get(panelId)?.refreshCloseBlocker() },
       state(panelId) {
         const session = live.get(panelId)
         if (!session) return launches.has(panelId) ? { alive: false, busy: false, starting: true } : null

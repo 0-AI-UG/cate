@@ -3,25 +3,13 @@
 // token in `hello`.
 
 import net from 'node:net'
-import { framePortOver, IncompatibleVersionError, type ByteDuplex } from '@kernel/rpc/contract'
+import { framePortOver, IncompatibleVersionError } from '@kernel/rpc/contract'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { apiCapability } from '@kernel/api/contract'
+// The module itself, not the transports index: the CLI bundle must not pull
+// in the network transports.
+import { socketDuplex } from '@runtime/transports/node/local'
 import { EnvError, type ApiCallPort } from './engine'
-
-function socketDuplex(socket: net.Socket): ByteDuplex {
-  return {
-    write: (bytes) => { socket.write(bytes) },
-    onData: (listener) => {
-      socket.on('data', (chunk: Buffer) => listener(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)))
-    },
-    onClose: (listener) => {
-      let reason: string | undefined
-      socket.on('error', (err) => { reason = err.message })
-      socket.on('close', () => listener(reason))
-    },
-    close: () => { socket.destroy() },
-  }
-}
 
 export function connectSocket(socketPath: string, token: string, version: string): ApiCallPort {
   const socket = net.createConnection(socketPath)

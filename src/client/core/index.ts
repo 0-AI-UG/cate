@@ -7,12 +7,14 @@
 
 import type { AnyCapability, ClientFeature, DeviceInfo } from '@kernel/rpc/contract'
 import type { DeviceStore } from '@kernel/state/contract'
+import { declareErrorWords } from '@kernel/interaction'
 import { setRuntimeResolver } from '@kernel/rpc/client'
 import { createClientIdentity, createRuntimeUpdates, installClientIdentity, WorkspaceConnections, type ClientIdentity, type RuntimeUpdates, type ShellTransports } from '@client/connections'
 import { attachDocuments, loadWorkspaceViews } from '@client/document'
 import { attachSessions, registerPanelDefinitions, serveSurfaces } from '@client/host'
 import { BackgroundRuntimes, nameJoinedWorkspaces, WorkspaceList } from '@client/workspaces'
 import type { AnyPanelDefinition } from '@panels/framework/contract'
+import { AGENT_ERROR_WORDS } from '@services/agents/contract'
 
 export interface ClientCoreOptions {
   device: DeviceInfo
@@ -43,6 +45,7 @@ export interface ClientCore {
 export async function startClientCore(options: ClientCoreOptions): Promise<ClientCore> {
   const views = await loadWorkspaceViews(options.deviceStore)
   registerPanelDefinitions(options.panels)
+  declareErrorWords(AGENT_ERROR_WORDS)
   const identity = createClientIdentity({ device: options.device, features: options.features })
   installClientIdentity(identity)
   const connections = new WorkspaceConnections({

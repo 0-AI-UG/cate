@@ -13,7 +13,7 @@ let root: string
 let agents: AgentsCore
 let hookConfig: AgentHookConfig
 let ports: {
-  terminals: { create: ReturnType<typeof vi.fn>; relaunch: ReturnType<typeof vi.fn>; state: ReturnType<typeof vi.fn> }
+  terminals: { create: ReturnType<typeof vi.fn>; relaunch: ReturnType<typeof vi.fn>; state: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn> }
   worktrees: { create: ReturnType<typeof vi.fn>; remove: ReturnType<typeof vi.fn> }
 }
 
@@ -55,12 +55,14 @@ beforeEach(() => {
     conversationStamp: async () => null,
     onStep: () => () => {},
     onConversationReset: () => () => {},
+    notePromptsPending: () => {},
     dispose: () => {},
   }))
   ports = {
     terminals: {
       create: vi.fn(async () => 'new-terminal'),
       relaunch: vi.fn(async () => {}),
+      refresh: vi.fn(async () => {}),
       state: vi.fn((panelId: string) => (panelId === 'idle' ? { alive: true, busy: false } : null)),
     },
     worktrees: { create: vi.fn(async (name: string) => ({ id: `wt-${name}`, path: `/repo/.cate/worktrees/${name}` })), remove: vi.fn(async () => {}) },
@@ -96,9 +98,37 @@ describe('agent start', () => {
       cwd: '/repo/.cate/worktrees/lead',
       worktreeId: 'wt-lead',
       title: 'Fix the login',
-      launch: { kind: 'agents.start', params: { agentId: 'codex', prompt: 'Fix the login' } },
+      launch: { kind: 'agents.start', params: { agentId: 'codex' } },
       placement: { near: 'supervisor' },
     })
+    // The first prompt goes through the prompts, as any prompt does.
+    expect(agents.prompts.of('new-terminal')).toMatchObject([{ text: 'Fix the login', state: 'queued' }])
+  })
+
+  it('drops the first prompt of an agent whose CLI never came up', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      ports.terminals.state.mockReturnValue({ alive: true, busy: true })
+      await starter().start(undefined, { prompt: 'Fix it' })
+      vi.advanceTimersByTime(59_000)
+      expect(agents.prompts.of('new-terminal')).toHaveLength(1)
+      vi.advanceTimersByTime(1_000)
+      expect(agents.prompts.of('new-terminal')).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a CLI that exits at once is not starting any more, and its prompt goes to no later agent', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      const agentStarter = starter()
+      ports.terminals.state.mockReturnValue({ alive: true, busy: true })
+      await agentStarter.start(undefined, { prompt: 'Fix it' })
+      // The panel goes on with a shell.
+      ports.terminals.state.mockReturnValue({ alive: true, busy: false })
+      vi.advanceTimersByTime(1_000)
+      expect(agentStarter.starting()).toEqual([])
+      expect(agents.prompts.of('new-terminal')).toEqual([])
+    } finally { vi.useRealTimers() }
   })
 
   it('opens the interactive session at a picked spot without a prompt, titled by the agent', async () => {
@@ -146,7 +176,7 @@ describe('agent start', () => {
   })
 
   it('refuses before creating anything when the CLI cannot start', async () => {
-    await expect(refusal(starter().start(undefined, { prompt: 'Fix it', agentId: 'kiro', newWorktree: 'fix' }))).resolves.toMatch(/^agent-hooks-not-ready/)
+    await expect(refusal(starter().start(undefined, { prompt: 'Fix it', agentId: 'opencode', newWorktree: 'fix' }))).resolves.toMatch(/^agent-hooks-not-ready/)
     await expect(refusal(starter().start(undefined, { prompt: 'Fix it', agentId: 'nope' }))).resolves.toBe('unsupported-agent')
     await expect(refusal(starter().start(undefined, { prompt: '   ' }))).resolves.toBe('prompt-required')
     expect(ports.worktrees.create).not.toHaveBeenCalled()
@@ -162,9 +192,9 @@ describe('agent start', () => {
 
   it('lists every agent CLI with whether it can start here', async () => {
     const types = await starter().types()
-    expect(types.map((type) => type.agentId)).toEqual(['claude-code', 'codex', 'cursor', 'grok', 'opencode', 'pi', 'kiro'])
+    expect(types.map((type) => type.agentId)).toEqual(['claude-code', 'codex', 'opencode', 'pi'])
     expect(types.find((type) => type.agentId === 'codex')).toEqual({ agentId: 'codex', displayName: 'Codex', ready: true })
-    expect(types.find((type) => type.agentId === 'kiro')).toMatchObject({ ready: false })
+    expect(types.find((type) => type.agentId === 'opencode')).toMatchObject({ ready: false })
   })
 })
 

@@ -9,6 +9,7 @@ import {
   useRelationUi,
   useRelationsEnabled,
 } from '../../../workspace/relations'
+import { activeTabOf } from '@client/host'
 import { useClientState, useDocument } from '../../document'
 import type { CanvasDragState } from './ports'
 import type { ViewNode } from './store'
@@ -27,8 +28,7 @@ const EMPTY_RELATIONS: PanelRelation[] = []
 /** The panel each stack shows: its active tab, else its first. */
 function visiblePanelIds(dock: DockNode, activeTabs: Readonly<Record<string, PanelId>>): PanelId[] {
   return dockStacks(dock).flatMap((stack) => {
-    const active = activeTabs[stack.id]
-    const shown = active && stack.panels.includes(active) ? active : stack.panels[0]
+    const shown = activeTabOf(activeTabs, stack)
     return shown ? [shown] : []
   })
 }

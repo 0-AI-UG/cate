@@ -15,7 +15,7 @@ const PASTE_ANSWER_MAX_MS = 2_000
 
 /** Pastes `prompt` and submits it. The Enter goes once the program answered
  *  the paste with output, so the program reads it as input of its own:
- *  Cursor drops an Enter it reads together with the paste. */
+ *  a CLI may drop an Enter it reads together with the paste. */
 export async function typePrompt(terminal: PromptTerminal, prompt: string, bracketed: boolean): Promise<void> {
   const text = prompt.replace(/\r?\n/g, '\r')
   let off = (): void => {}

@@ -2,8 +2,7 @@
 // stand-in (fixtures/fake-claude.cjs) runs in a real Cate terminal connected
 // to a browser panel and runs whatever hooks Cate installed for it. With the
 // hooks, a typed prompt and `cate agent send` both carry the context once;
-// without them the terminal's agent status line warns Cate integration off, under an agent
-// that cannot take context (Grok) it warns the context is not sent, and
+// without them the terminal's agent status line warns Cate integration off, and
 // nothing is sent.
 
 import { test, expect } from '@playwright/test'
@@ -45,8 +44,8 @@ async function focusStatusLine(): Promise<void> {
 
 /** A terminal connected to a browser panel, running the stand-in under the
  *  agent's process name. */
-async function startConnectedAgent(expectHooks: boolean, name = 'claude'): Promise<string> {
-  const binary = path.join(home, 'bin', name)
+async function startConnectedAgent(expectHooks: boolean): Promise<string> {
+  const binary = path.join(home, 'bin', 'claude')
   symlinkSync(process.execPath, binary)
   const terminal = (await seedOnCanvas(page, 'terminal', { x: 80, y: 80 })).panelId
   const browser = (await seedOnCanvas(page, 'browser', { x: 900, y: 80 })).panelId
@@ -71,16 +70,6 @@ async function typePrompt(terminal: string, prompt: string): Promise<void> {
 test('an agent without Cate hooks gets a Cate integration off warning and no context', async () => {
   const terminal = await startConnectedAgent(false)
   await expect(page.getByRole('button', { name: 'Cate integration off' })).toBeVisible({ timeout: 20_000 })
-  await typePrompt(terminal, 'hello')
-  expect(turns()).toEqual([{ prompt: 'hello', context: null }])
-})
-
-test('an agent that cannot take context gets a context warning', async () => {
-  const terminal = await startConnectedAgent(false, 'grok')
-  await expect(context()).toHaveAccessibleName('Connected context: Not sent', { timeout: 20_000 })
-  await focusStatusLine()
-  await context().hover()
-  await expect(page.getByRole('tooltip')).toContainText('Not sent:')
   await typePrompt(terminal, 'hello')
   expect(turns()).toEqual([{ prompt: 'hello', context: null }])
 })

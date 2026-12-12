@@ -11,7 +11,6 @@ import { installClientSettings } from '../../kernel/settings'
 import type { ClientSettingsStore } from '@kernel/settings/client'
 import { createDocument, type PanelRecord } from '@workspace/document/contract'
 import type { EditorOp, EditorSnapshot } from '@panels/editor/contract'
-import { closeEditor } from './editorActions'
 
 const h = vi.hoisted(() => ({
   contents: {} as Record<string, string>,
@@ -368,25 +367,5 @@ describe('EditorView', () => {
     sendImpl = async () => { throw new Error('disk full') }
     await act(async () => { host.firstElementChild!.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true })) })
     expect(ui.showError).toHaveBeenCalledWith('disk full')
-  })
-})
-
-describe('closeEditor', () => {
-  it('closes clean editors directly and retries a dirty close with the choice', async () => {
-    const ui = installMockClientUi({ confirmUnsavedChanges: vi.fn(async () => 'discard' as const) })
-    const ops: EditorOp[] = []
-    const send = async (op: EditorOp) => {
-      ops.push(op)
-      if (op.kind === 'close' && !op.discard) throw new RpcError('dirty', 'unsaved')
-    }
-    expect(await closeEditor(send, 'ws', { filePath: '/w/a.ts', draft: false, checkout: '/w', dirty: true }, 'a.ts')).toBe(true)
-    expect(ui.confirmUnsavedChanges).toHaveBeenCalled()
-    expect(ops).toEqual([{ kind: 'close' }, { kind: 'close', discard: true }])
-  })
-
-  it('keeps the panel when cancelled', async () => {
-    installMockClientUi({ confirmUnsavedChanges: vi.fn(async () => 'cancel' as const) })
-    const send = async (op: EditorOp) => { if (op.kind === 'close') throw new RpcError('dirty', 'unsaved') }
-    expect(await closeEditor(send, 'ws', { filePath: '/w/a.ts', draft: false, checkout: '/w', dirty: true }, 'a.ts')).toBe(false)
   })
 })

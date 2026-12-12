@@ -37,7 +37,7 @@ describe('agentAttentionNotification', () => {
 })
 
 describe('agentPhase', () => {
-  const base: PanelAgentState = { panelId: 'p', agentId: 'claude-code', agentName: 'Claude', label: 'Claude', contextPolicy: null, status: 'notRunning', present: false, canReceivePrompt: false, session: null }
+  const base: PanelAgentState = { panelId: 'p', agentId: 'claude-code', agentName: 'Claude', label: 'Claude', status: 'notRunning', present: false, canReceivePrompt: false, session: null }
   it('maps the runtime status to the one phase every view reads', () => {
     expect(agentPhase(undefined)).toBeNull()
     expect(agentPhase(base)).toBeNull()
@@ -45,6 +45,7 @@ describe('agentPhase', () => {
     expect(agentPhase({ ...base, present: true })).toBe('attention')
     expect(agentPhase({ ...base, present: true, hooksMissing: true })).toBe('unknown')
     expect(agentPhase({ ...base, present: true, hooksNeedApproval: true })).toBe('unknown')
+    expect(agentPhase({ ...base, present: true, hooksUnconfirmed: true })).toBe('unknown')
     // Hooks that cannot report make any status unknown (a launch prompt's
     // running included), so nothing shimmers or waits on a guess.
     expect(agentPhase({ ...base, present: true, status: 'running', hooksMissing: true })).toBe('unknown')

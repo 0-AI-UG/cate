@@ -1,8 +1,7 @@
 // GitHub through the host's `gh` login: connection state, the account's pull
 // requests, device-code sign-in and PR context for a repository.
 
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { promisify } from 'node:util'
+import { spawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
 import {
   githubRepository,
@@ -13,8 +12,7 @@ import {
   type PullRequestContext,
   type PullRequestsResult,
 } from '../contract'
-
-const exec = promisify(execFile)
+import { execTool, toolEnv } from './tools'
 
 export interface GithubHost {
   connection(): Promise<GitHubConnection>
@@ -38,7 +36,7 @@ interface Login {
 
 export function createGithubHost(deps: { env: () => NodeJS.ProcessEnv }): GithubHost {
   const gh = async (args: string[]): Promise<string> =>
-    (await exec('gh', args, { cwd: os.homedir(), env: deps.env(), timeout: 30_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })).stdout
+    (await execTool('gh', args, { cwd: os.homedir(), env: toolEnv(deps.env()), timeout: 30_000, maxBuffer: 4 * 1024 * 1024 })).stdout
 
   let cached: { at: number; result: PullRequestsResult } | undefined
   let pending: Promise<PullRequestsResult> | undefined
@@ -104,6 +102,7 @@ export function createGithubHost(deps: { env: () => NodeJS.ProcessEnv }): Github
       host.cancelLogin(owner)
       const login: Login = { state: { status: 'pending' } }
       logins.set(owner, login)
+      // The one interactive call: gh asks to press Enter, which this answers.
       const child = spawn('gh', ['auth', 'login', '--hostname', 'github.com', '--web'], {
         cwd: os.homedir(), env: deps.env(), windowsHide: true, stdio: 'pipe',
       })
@@ -135,14 +134,14 @@ export function createGithubHost(deps: { env: () => NodeJS.ProcessEnv }): Github
 
     async pullRequestContext(root, repository, number) {
       if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !Number.isSafeInteger(number) || number < 1) throw new Error('Invalid pull request')
-      const options = { cwd: root, env: deps.env(), timeout: 120_000, windowsHide: true }
+      const options = { cwd: root, env: toolEnv(deps.env()), timeout: 120_000 }
       let remote: string
-      try { remote = (await exec('git', ['remote', 'get-url', 'origin'], options)).stdout }
+      try { remote = (await execTool('git', ['remote', 'get-url', 'origin'], options)).stdout }
       catch { return null }
       if (githubRepository(remote) !== repository.toLowerCase()) return null
-      const data = JSON.parse((await exec('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefName,baseRefOid'], options)).stdout)
+      const data = JSON.parse((await execTool('gh', ['pr', 'view', String(number), '--repo', repository, '--json', 'headRefName,baseRefOid'], options)).stdout)
       if (typeof data.headRefName !== 'string' || !/^[a-f0-9]{40,64}$/.test(data.baseRefOid)) throw new Error('GitHub returned invalid pull request details')
-      await exec('git', ['fetch', 'origin', data.baseRefOid], options)
+      await execTool('git', ['fetch', 'origin', data.baseRefOid], options)
       return { headRefName: data.headRefName, baseOid: data.baseRefOid }
     },
 

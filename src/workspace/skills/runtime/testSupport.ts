@@ -11,10 +11,7 @@ const folder = (id: string, label: string, base: string, extra: Partial<SkillTar
 export const TEST_TARGETS: SkillTarget[] = [
   folder('claude-code', 'Claude Code', '.claude', { nameMatchesDir: true }),
   folder('codex', 'Codex', '.codex'),
-  folder('cursor', 'Cursor', '.cursor'),
-  folder('grok', 'Grok', '.grok'),
   folder('opencode', 'OpenCode', '.opencode'),
-  folder('kiro', 'Kiro', '.kiro', { nameMatchesDir: true }),
 ]
 
 const norm = (value: string) => value.replace(/\\/g, '/')

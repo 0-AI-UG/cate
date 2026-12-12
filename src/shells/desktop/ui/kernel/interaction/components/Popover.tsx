@@ -1,6 +1,6 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { popoverLayer, useEscapeLayer } from './dialogLayers'
+import { coveredByModal, lastLayerOrder, popoverLayer, useEscapeLayer } from './dialogLayers'
 import { withinLayer } from './layerOwnership'
 
 type DismissEvent = 'mousedown' | 'click'
@@ -43,6 +43,9 @@ export function useDismissableLayer({
 
   // Escape closes the topmost layer first (this popover over its dialog).
   useEscapeLayer(() => dismissRef.current(), open && closeOnEscape)
+  // Where this layer sits in the stack, taken when it opens.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const openedAt = useMemo(() => lastLayerOrder(), [open])
 
   useEffect(() => {
     if (!open) return
@@ -52,11 +55,13 @@ export function useDismissableLayer({
       // inside it; a press in it is still inside this layer.
       if (withinLayer(contentRef.current, target)) return
       if (triggerRefsRef.current.some((ref) => ref.current?.contains(target))) return
+      // A press in a confirm opened from this layer answers the confirm.
+      if (coveredByModal(openedAt)) return
       dismissRef.current()
     }
     document.addEventListener(outsideEvent, onOutside)
     return () => document.removeEventListener(outsideEvent, onOutside)
-  }, [contentRef, open, outsideEvent])
+  }, [contentRef, open, openedAt, outsideEvent])
 }
 
 export const POPOVER_SURFACE =

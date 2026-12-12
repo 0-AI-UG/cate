@@ -28,7 +28,7 @@ import type {
 /** The part of the terminal service a session uses. */
 export type SessionTerminalService = Pick<
   TerminalService,
-  'spawn' | 'write' | 'kill' | 'close' | 'read' | 'statuses' | 'onStatusChange'
+  'spawn' | 'write' | 'kill' | 'close' | 'read' | 'statuses' | 'onStatusChange' | 'refreshActivity'
 >
 
 export interface TerminalSessionDeps {
@@ -76,9 +76,10 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
 
   get ptyId(): string | null { return this.state.ptyId }
 
-  /** A live PTY runs a foreground program other than its shell. */
+  /** A live PTY runs a program other than its shell: the one it was launched
+   *  with (known before the first activity scan), or one in its foreground. */
   busy(): boolean {
-    return this.state.status === 'running' && this.state.activity.type === 'running'
+    return this.state.status === 'running' && (this.command || this.state.activity.type === 'running')
   }
 
   override async start(): Promise<void> {
@@ -116,12 +117,14 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
   protected override readonly ops: OpHandlers<TerminalOp> = {
     terminate: () => { this.terminate() },
     restart: async ({ discard }) => {
+      await this.refreshCloseBlocker()
       this.requireIdle(discard)
       await this.respawn({})
     },
     switchWorktree: async ({ worktreeId, discard }) => {
       const path = worktreeId ? this.kit.document.get().worktrees[worktreeId]?.path : this.deps.root
       if (!path) throw new RpcError('gone', `no worktree ${worktreeId}`)
+      await this.refreshCloseBlocker()
       this.requireIdle(discard)
       this.bind(worktreeId, path)
       await this.respawn({ cwd: path })
@@ -141,6 +144,9 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
       return { panelId: this.panelId }
     },
   })
+
+  /** The last periodic scan can be 5 s old; its news arrive as status changes. */
+  override refreshCloseBlocker(): Promise<void> { return this.deps.terminal.refreshActivity() }
 
   /** A running program would be killed. */
   override closeBlocker(): RpcError | null {

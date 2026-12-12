@@ -10,7 +10,7 @@ npm run build:runtime
 npx playwright test e2e/agent-changes.spec.ts
 ```
 
-The capture matrix covers Claude Code, Codex, Cursor, Grok, Kiro and OpenCode:
+The capture matrix covers Claude Code, Codex and OpenCode:
 
 - Successful edits, precise before/after patches, missing before-images, multiline edits, creations and deletions.
 - Session/panel/turn isolation when editing the same file concurrently.
@@ -18,7 +18,7 @@ The capture matrix covers Claude Code, Codex, Cursor, Grok, Kiro and OpenCode:
 - Persistence across store recreation, checkout isolation, and no raw prompt/tool metadata persistence.
 - Independent Node-process writers, legacy history, same-timestamp snapshots, conditional reads, restrictive file permissions, and Windows publish retries/cleanup.
 - Execution-directory-relative paths, Git octal-quoted Unicode paths, and apply-patch moves.
-- Real generated stdin bridge processes and HTTP ingestion for the five command-hook adapters; generated plugin execution and parent/child linkage for OpenCode.
+- Real generated stdin bridge processes and HTTP ingestion for the two command-hook adapters; generated plugin execution and parent/child linkage for OpenCode.
 - Electron terminal child processes using their inherited source-bound credentials, durable runtime capture, panel filters, display controls, and exclusion of unrelated working-tree files.
 - Delayed Git refresh after mode switching, review-versus-edit run status, collapsed file reopening, dialog keyboard ownership, detached target reuse, and remote locator preservation.
 - Poll subscription lifecycle, joined refresh requests, unchanged-record identity, batched file rendering, and large-diff opt-in.
@@ -43,17 +43,6 @@ check actual filesystem contents, recorded before/after hunks, panel/session
 attribution, and persisted history. Missing binaries fail when selected; they
 are not silently counted as passing integrations. Set
 `CATE_LIVE_KEEP_FIXTURES=1` to retain fixture directories for diagnosis.
-
-Kiro uses a real PTY, matching Cate's terminal launch, and approves only the
-fixture's native replacement request. The runner bounds output/time and kills
-its own process tree on completion or failure. Kiro 2.21.1 headless capture is
-not supported by the observed vendor behavior.
-
-Cursor's `afterFileEdit` is authoritative for native writes: its general
-`postToolUse` Write event has only new contents and would double-count the
-same edit. Older CLIs lacking the dedicated event are not validated. Dedicated
-events have no unique operation ID, so replayed deliveries cannot safely be
-deduplicated without potentially collapsing genuine repeated edits.
 
 Native delete operations that report no deleted
 contents are recorded with unavailable patch coverage, not fabricated before

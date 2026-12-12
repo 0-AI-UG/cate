@@ -14,7 +14,8 @@ import {
   type PanelRecord,
   type WorkspaceDocument,
 } from '@workspace/document/contract'
-import { checkoutPathKey, parseReviewPatch, samePath } from '../contract'
+import { pathKey } from '@workspace/files/contract'
+import { parseReviewPatch, samePath } from '../contract'
 import { createRepositoryRuntime, vcsCapabilityImpl, type RepositoryRuntime } from './repository'
 
 /** Applies ops with the real reducer and records them. */
@@ -278,8 +279,8 @@ describe('worktree lifecycle', () => {
     await repo.reconcileWorktrees()
     await repo.reconcileWorktrees()
     // Git for Windows lists checkouts with forward slashes.
-    const paths = Object.values(document.get().worktrees).map((w) => checkoutPathKey(w.path)).sort()
-    expect(paths).toEqual([root, outside].map(checkoutPathKey).sort())
+    const paths = Object.values(document.get().worktrees).map((w) => pathKey(w.path)).sort()
+    expect(paths).toEqual([root, outside].map(pathKey).sort())
   })
 
   test('prune drops metadata whose checkout is gone, with its panels', async () => {

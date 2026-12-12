@@ -17,22 +17,37 @@ cate agent send "$id" "Also add a regression test"
 ```
 
 `wait` returns once every listed panel is ready for a prompt and the prompts
-sent to it went out (or one was not taken); a long task needs several calls. After context compaction, `cate agent list` finds the
+sent to it went out (or one was not taken, or only a person can go on); a long task needs several calls. After context compaction, `cate agent list` finds the
 panel ids again.
 
 ## Starting an agent
 
 `start` runs an agent CLI on a prompt in a new terminal panel next to yours
-and prints its panel id. `--agent <id>` picks one whose Cate hooks are on;
+and prints its panel id. `--panel <id>` runs it in that idle terminal
+instead (one connected to yours, say): its shell is replaced; a terminal
+with something running in it is refused with `terminal-busy`. `--agent <id>` picks one whose Cate hooks are on;
 `cate agent types` lists them. It works in your checkout, an existing
 worktree (`--worktree <id>`, from `cate panel list --json`) or a new one
 (`--new-worktree <name>`), not both. `--canvas <id>` places it on that canvas
 panel's canvas instead. `--title` names the panel permanently; without it the
 agent's own session title replaces the prompt-based one.
 
-Until the agent CLI is up, the panel is listed as `starting`: `wait` waits
-for it, while `send`, `read` and `interrupt` fail with `agent-starting`.
-From then on it is an agent panel like any other.
+Until the agent CLI's process is up, the panel is listed as `starting`:
+`wait` waits for it and `send` queues behind its first prompt, while `read`
+and `interrupt` fail with `agent-starting`. From then on it is an agent panel
+like any other.
+
+An agent that needs a person before it can take any prompt shows why as its
+STATE (`blocked` with `--json`), and `wait` returns at once for it:
+`agent-integration-needs-approval` (it has to approve Cate's hooks in its own
+terminal), `agent-integration-unconfirmed` (it does not say whether it runs
+them; it may be showing a question) or `agent-integration-off`. Look with
+`cate terminal read` and tell the person. The first prompt stays queued and
+goes out once the agent can take it.
+
+An agent CLI someone opened in a terminal is an agent panel from the moment
+its process shows, whether or not anything was typed into it yet: listed as
+`starting` until it is at its prompt, and `send` queues for it.
 
 ## Sending and waiting
 
@@ -64,8 +79,11 @@ queued prompt and prints its text. Read the failed prompt's screen with
 `cate terminal read` and tell the person; withdraw it only once its text is
 out of the agent's input. `send` fails
 only when no agent can take the prompt: `agent-not-running`,
-`agent-starting`, or `no-agent-in-terminal` for a terminal with no agent in
-it; type into that instead (below).
+`agent-integration-off` or
+`agent-integration-needs-approval` (its hooks cannot report, so Cate never
+types into it; tell the person), or `no-agent-in-terminal` for a terminal
+with no agent in it: start one there with `cate agent start --panel <id>`,
+or type into it (below).
 
 ## Reading answers
 

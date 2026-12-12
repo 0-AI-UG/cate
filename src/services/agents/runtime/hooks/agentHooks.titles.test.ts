@@ -52,9 +52,6 @@ function sqlite(file: string, schema: string, write: (db: InstanceType<typeof im
 const claudeTranscript = ({ home, cwd, sessionId }: FixtureEnv): string =>
   path.join(home, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
 
-const grokTranscript = ({ home, cwd, sessionId }: FixtureEnv): string =>
-  path.join(home, '.grok', 'sessions', encodeURIComponent(cwd), sessionId, 'updates.jsonl')
-
 const FIXTURES: Record<AgentId, TitleFixture> = {
   'claude-code': {
     sessionId: '11111111-2222-4333-8444-555555555555',
@@ -78,35 +75,6 @@ const FIXTURES: Record<AgentId, TitleFixture> = {
       const file = path.join(env.home, '.codex', 'session_index.jsonl')
       mkdirSync(path.dirname(file), { recursive: true })
       writeFileSync(file, `${JSON.stringify({ id: env.sessionId, thread_name: title, updated_at: new Date().toISOString() })}\n`, { flag: 'a' })
-    },
-  },
-  cursor: {
-    sessionId: '12345678-1234-4123-8123-123456789abc',
-    prompt: (env) => ({ hook_event_name: 'beforeSubmitPrompt', conversation_id: env.sessionId, workspace_roots: [env.cwd] }),
-    writeTitle(env, title) {
-      writeFile(
-        path.join(env.home, '.cursor', 'chats', '0123456789abcdef0123456789abcdef', env.sessionId, 'meta.json'),
-        JSON.stringify({ schemaVersion: 1, hasConversation: true, title, cwd: env.cwd }),
-      )
-    },
-  },
-  grok: {
-    sessionId: 'grok-session-1',
-    prompt: (env) => ({ hookEventName: 'user_prompt_submit', sessionId: env.sessionId, cwd: env.cwd, transcriptPath: grokTranscript(env) }),
-    writeTitle(env, title) {
-      const transcript = grokTranscript(env)
-      writeFile(transcript, '')
-      writeFile(path.join(path.dirname(transcript), 'summary.json'), JSON.stringify({ generated_title: title, title_is_manual: false }))
-    },
-  },
-  kiro: {
-    sessionId: 'sess_12345678-1234-4123-8123-123456789abc',
-    prompt: (env) => ({ hook_event_name: 'userPromptSubmit', session_id: env.sessionId, cwd: env.cwd }),
-    writeTitle(env, title) {
-      writeFile(
-        path.join(env.home, '.kiro', 'sessions', '0123456789abcdef', env.sessionId, 'session.json'),
-        JSON.stringify({ schemaVersion: '1.0.0', id: env.sessionId, title, workspacePaths: [env.cwd] }),
-      )
     },
   },
   pi: {

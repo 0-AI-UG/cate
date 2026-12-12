@@ -24,6 +24,7 @@ export {
 export {
   attachSessions,
   acquireSession,
+  followSession,
   sessionOwner,
   sessionSnapshot,
   subscribeSessions,
@@ -33,12 +34,14 @@ export { demandSurface, isSurfaceDemanded, demandedSurfaces, subscribeDemandedSu
 export { registerSurface, runSurfaceRequest, serveSurfaces, type SurfaceHandler } from './surfaces'
 export { keepMountedPanelIds, setEqual } from './keepMounted'
 export { createPanel, clientPanelKit, inheritedCheckout, newId } from './createPanel'
-export { openLink, openClickedLink, installLinkSettings, panelShowingFile, type LinkSettings, type LinkTarget, type OpenLinkOptions } from './links'
+export { freshRecord, pickSurface, surfaceChoices, surfaceReplacement } from './surfacePick'
+export { openLink, openClickedLink, installLinkSettings, type LinkSettings, type LinkTarget, type OpenLinkOptions, type OpenedLink } from './links'
 export { markdownLinkTarget, markdownPath } from './markdownLinks'
-export { closePanel, closePanels, confirmClose, confirmBulkClose, registerPanelCloseGuard, type CloseGuard, type CloseGuardContext, type ConfirmedClose } from './close'
-export { activeTabOf, focusPanel, focusedPanelId, focusedLeafIn, focusedLeafPanelId, newPanelNear, selectTab } from './focus'
+export { closePanel, closePanels, confirmClose, confirmBulkClose, registerPanelCloseGuard, sessionCloseGuard, type CloseGuard, type CloseGuardContext, type ConfirmedClose, type DirtyCloseAnswer } from './close'
+export { activeTabOf, dockLeaf, focusPanel, focusedPanelId, focusedLeafIn, focusedLeafPanelId, newPanelNear, activatePanel } from './focus'
 export { canMoveIntoDock, moveIntoDock } from './moveIntoDock'
-export { revealPanel, peekPanel, installRevealHooks, CANVAS_REVEAL_INTENT, type RevealHooks } from './reveal'
+export { movePanelToWorktree } from './worktree'
+export { revealPanel, peekPanel, endPeek, installRevealHooks, CANVAS_REVEAL_INTENT, type RevealHooks } from './reveal'
 export {
   registerActions,
   actionPanel,

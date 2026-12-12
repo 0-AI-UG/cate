@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import type { KeepRunningTrigger } from '@runtime/daemon/contract'
 import { createAvailabilityHandlers, createMobileAvailability } from './availability'
-import type { MobileWorkspaceSettings } from './workspaceSettings'
+import type { WorkspaceSettingsMirrors } from '@kernel/settings/client'
+import type { WorkspaceSettings } from '@panels/settings'
 
 function setup(info: () => Promise<unknown>) {
   let triggers: KeepRunningTrigger[] = ['agents', 'commands', 'clients']
@@ -9,7 +10,7 @@ function setup(info: () => Promise<unknown>) {
     get: () => triggers,
     set: vi.fn(async (_key: string, value: KeepRunningTrigger[]) => { triggers = value }),
   }
-  const settings = { of: (id: string) => (id === 'ws' ? mirror : null), subscribe: () => () => {} } as unknown as MobileWorkspaceSettings
+  const settings = { of: (id: string) => (id === 'ws' ? mirror : null), subscribe: () => () => {} } as unknown as WorkspaceSettingsMirrors<WorkspaceSettings>
   let state = { kind: 'connecting' }
   const stateListeners = new Set<() => void>()
   const connection = {

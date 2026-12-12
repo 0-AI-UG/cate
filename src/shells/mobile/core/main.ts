@@ -16,7 +16,6 @@ import { createMobileAgents } from './agents'
 import { createMobileConversations } from './conversations'
 import { createMobileRelations } from './relations'
 import { createMobileAvailability } from './availability'
-import { createMobileWorkspaceSettings } from './workspaceSettings'
 import { createMobileThreads } from './threads'
 import { createMobileAppearance } from './theme'
 import { installClientUi } from '@kernel/interaction'
@@ -24,6 +23,8 @@ import { createMobileClientUi } from './clientUi'
 import { createMobileLinks } from './links'
 import { installMobileCloseGuards } from './close'
 import { noteClientActivity } from '@client/document'
+import { createWorkspaceSettingsMirrors } from '@kernel/settings/client'
+import { workspaceSettingsTable } from '@panels/settings'
 
 declare global {
   interface Window {
@@ -39,13 +40,13 @@ async function start(): Promise<void> {
   const client = await bootMobileClient(bridge)
   const views = createMobileViews(bridge)
   const agents = createMobileAgents(client, bridge)
-  const workspaceSettings = createMobileWorkspaceSettings(client)
+  const workspaceSettings = createWorkspaceSettingsMirrors(workspaceSettingsTable)
   const relations = createMobileRelations(workspaceSettings)
   const availability = createMobileAvailability(client, workspaceSettings)
   const threads = createMobileThreads(client)
   const appearance = createMobileAppearance(client)
   const api = createCoreApi(client, {
-    terminals: createMobileTerminals(client, bridge),
+    terminals: createMobileTerminals(bridge),
     views,
     browsers: createMobileBrowsers(views),
     buffers: createMobileBuffers(bridge),

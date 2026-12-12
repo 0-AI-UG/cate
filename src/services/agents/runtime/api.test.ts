@@ -28,12 +28,13 @@ function fakeTerminals() {
     conversationStamp: async () => null,
     onStep: () => () => {},
     onConversationReset: () => () => {},
+    notePromptsPending: () => {},
     dispose: () => {},
     onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
   const set = (panelId: string, state: Partial<PanelAgentState>) => {
     states.set(panelId, {
-      panelId, agentId: 'codex', agentName: 'Codex', label: 'Codex', contextPolicy: null, status: 'waitingForInput',
+      panelId, agentId: 'codex', agentName: 'Codex', label: 'Codex', status: 'waitingForInput',
       present: true, canReceivePrompt: true, session: null, ...state,
     })
     for (const listener of listeners) listener(panelId)
@@ -106,10 +107,31 @@ async function rpcError(promise: unknown): Promise<string> {
 describe('cate.agent.*', () => {
   it('lists live agents, never an idle terminal', async () => {
     terminal.set('term', { status: 'running', canReceivePrompt: false })
-    terminal.set('idle-shell', { status: 'notRunning', present: true })
+    terminal.set('idle-shell', { status: 'notRunning', present: false })
     expect(await handlers.list({}, ctx())).toEqual([
       { panelId: 'term', title: 'Backend', agentId: 'codex', agentName: 'Codex', state: 'running', canReceivePrompt: false, prompts: [] },
     ])
+  })
+
+  it('lists an agent from the moment its CLI opens, before any hook, and takes prompts for it', async () => {
+    terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false })
+    expect(await handlers.list({}, ctx())).toEqual([
+      { panelId: 'term', title: 'Backend', agentId: 'codex', agentName: 'Codex', state: 'starting', canReceivePrompt: false, prompts: [] },
+    ])
+    const waiting = handlers.wait({ panelIds: ['term'], timeoutSeconds: 5 }, ctx())
+    await expect(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx())).resolves.toEqual({ promptId: expect.any(String) })
+    terminal.set('term', { status: 'waitingForInput', present: true, canReceivePrompt: true })
+    await vi.waitFor(() => expect(terminal.terminals.send).toHaveBeenCalledWith('term', 'go', []))
+    terminal.set('term', { status: 'running', canReceivePrompt: false })
+    terminal.set('term', { status: 'waitingForInput', canReceivePrompt: true })
+    await expect(waiting).resolves.toMatchObject({ timedOut: false, agents: [{ panelId: 'term', state: 'waitingForInput' }] })
+  })
+
+  it('refuses a prompt no hook could confirm, saying why', async () => {
+    terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false, hooksMissing: true })
+    await expect(rpcError(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()))).resolves.toMatch(/^agent-integration-off/)
+    terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false, hooksNeedApproval: true })
+    await expect(rpcError(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()))).resolves.toMatch(/^agent-integration-needs-approval/)
   })
 
   it('reads the panel\'s conversation', async () => {
@@ -148,10 +170,6 @@ describe('cate.agent.*', () => {
     expect(Object.keys(fromClient)).toEqual(['promptId'])
     expect(agents.prompts.of('term').map((prompt) => [prompt.id, prompt.text, prompt.state]))
       .toEqual([[fromCli.promptId, 'one', 'queued'], [fromClient.promptId, 'two', 'queued']])
-    // And both refuse an agent that is still starting the same way.
-    vi.mocked(starter.starting).mockReturnValue([{ panelId: 'term', agentId: 'codex' }])
-    await expect(rpcError(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()))).resolves.toMatch(/^agent-starting/)
-    await expect(rpcError(Promise.resolve().then(() => impl.send({ panelId: 'term', prompt: 'go' }, {} as never)))).resolves.toMatch(/^agent-starting/)
   })
 
   it('takes a prompt back from the CLI and from a client through the same function', async () => {
@@ -186,6 +204,7 @@ describe('cate.agent.*', () => {
     terminal.set('idle-shell', { status: 'notRunning', present: false })
     await expect(rpcError(handlers.send({ targetPanelId: 'idle-shell', prompt: 'go' }, ctx()))).resolves.toMatch(/^no-agent-in-terminal/)
     await expect(rpcError(handlers.send({ targetPanelId: 'none', prompt: 'go' }, ctx()))).resolves.toBe('agent-panel-not-found')
+    await expect(rpcError(handlers.wait({ panelIds: ['idle-shell'], timeoutSeconds: 5 }, ctx()))).resolves.toMatch(/^no-agent-in-terminal: start one there with cate agent start --panel idle-shell/)
   })
 
   it('lists a started agent as starting and waits for it until its CLI is up', async () => {
@@ -193,7 +212,10 @@ describe('cate.agent.*', () => {
     expect(await handlers.list({}, ctx())).toEqual([
       { panelId: 'term', title: 'Backend', agentId: 'codex', agentName: 'Codex', state: 'starting', canReceivePrompt: false, prompts: [] },
     ])
-    await expect(rpcError(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()))).resolves.toMatch(/^agent-starting/)
+    await expect(rpcError(handlers.interrupt({ targetPanelId: 'term' }, ctx()))).resolves.toMatch(/^agent-starting/)
+    // A prompt waits for it, as for any agent not at its prompt yet.
+    const { promptId } = await handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()) as { promptId: string }
+    await expect(handlers.withdraw({ targetPanelId: 'term', promptId }, ctx())).resolves.toMatchObject({ prompt: 'go' })
 
     const waiting = handlers.wait({ panelIds: ['term'], timeoutSeconds: 5 }, ctx())
     vi.mocked(starter.starting).mockReturnValue([])
@@ -207,6 +229,25 @@ describe('cate.agent.*', () => {
     terminal.set('term', { status: 'waitingForInput', canReceivePrompt: true })
     await expect(waiting).resolves.toMatchObject({ timedOut: false, agents: [{ panelId: 'term', state: 'waitingForInput' }] })
     await expect(rpcError(handlers.wait({ panelIds: ['gone'], timeoutSeconds: 5 }, ctx()))).resolves.toBe('agent-panel-not-found')
+  })
+
+  it.each([
+    [{ hooksMissing: true }, 'agent-integration-off'],
+    [{ hooksNeedApproval: true }, 'agent-integration-needs-approval'],
+    [{ hooksUnconfirmed: true }, 'agent-integration-unconfirmed'],
+  ] as const)('a wait ends with why when only a person can go on: %o', async (issue, code) => {
+    terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false })
+    const waiting = handlers.wait({ panelIds: ['term'], timeoutSeconds: 5 }, ctx())
+    terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false, ...issue })
+    await expect(waiting).resolves.toMatchObject({ timedOut: false, agents: [{ panelId: 'term', blocked: expect.stringContaining(code) }] })
+  })
+
+  it('a prompt for unconfirmed hooks waits: they may still turn out to work', async () => {
+    terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false, hooksUnconfirmed: true })
+    await handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx())
+    expect(terminal.terminals.send).not.toHaveBeenCalled()
+    terminal.set('term', { status: 'waitingForInput', canReceivePrompt: true })
+    expect(terminal.terminals.send).toHaveBeenCalledWith('term', 'go', [])
   })
 
   it('times out with the current states', async () => {
