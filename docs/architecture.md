@@ -884,9 +884,9 @@ branch and exact on-disk index. The runtime rechecks the observation before
 publishing the commit under Git's locks. The commit uses the staged tree
 and preserves both the index and working files. The user's Git supplies the
 author and committer, cleans the message and writes the commit object, signed
-when their configuration asks for it. The runtime reads that object back and
-publishes it only if it holds the staged tree, the observed parent and the
-final message.
+when their configuration asks for it. No filter runs. The runtime reads that
+object back and publishes it only if it holds the staged tree, the observed
+parent and the final message.
 
 A host without a login shell has no Git setup of a user. There the staged
 transaction uses the checkout's configured author identity and applies a host
@@ -914,10 +914,9 @@ An explicit commit can execute the selected checkout's Git hooks under
 workspace trust. Git resolves the hooks with the user's configuration and
 login shell environment. The runtime gives pre-publication hooks
 a private copy of the staged index and a private message file. Message
-hooks can edit the message. As in Git, the commit contains what the pre-commit
-hook staged in the copy, and the live index receives what the hooks left there,
-also when a hook stops the commit. The runtime rechecks the live index, checkout
-and reference before publishing. Hook programs can edit working files under the same
+hooks can edit the message. A change to the staged content in the copy
+invalidates the operation; refreshed file times do not. The runtime rechecks
+the live index, checkout and reference before publishing. Hook programs can edit working files under the same
 workspace authority as other trusted processes. The post-commit hook
 runs after publication and lock release. The receipt distinguishes
 post-commit failure from commit failure.
