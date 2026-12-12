@@ -425,9 +425,13 @@ extension MacOSProbeInput {
         try Data("\(query) control\n".utf8)
             .write(to: workspace.appendingPathComponent(second), options: .withoutOverwriting)
 
-        _ = try await showFocusedFilesSearch(containing: first, app: app, pid: pid, until: deadline)
-        try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: query,
-                                     app: app, pid: pid, until: deadline)
+        let files = try await showFocusedFilesSearch(containing: first, app: app, pid: pid, until: deadline)
+        guard let search = try unique(in: files.panel, pid: pid, role: kAXTextFieldRole, label: "Search",
+                                      expectedValue: ""),
+              AXUIElementSetAttributeValue(search, kAXValueAttribute as CFString, query as CFString) == .success
+        else {
+            throw ProbeError("the focused Files panel did not accept the search text")
+        }
         let firstLine = "\(first), line 1"
         let otherLine = "\(first), line 2"
         let controlLine = "\(second), line 1"
@@ -911,8 +915,11 @@ extension MacOSProbeInput {
             let _: Bool = try await waitFor(
                 until: min(deadline, clock.now.advanced(by: .seconds(5))), failure: "the Editor did not take keyboard focus"
             ) {
-                let focused = attribute(editor, kAXFocusedAttribute) as? Bool == true
-                    || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, editor) } == true
+                guard focusedWindow(app, pid: pid).map({ CFEqual($0, window) }) == true,
+                      let liveEditor = try unique(in: window, pid: pid, role: kAXTextAreaRole, label: "File contents",
+                                                  expectedValue: edited) else { return nil }
+                let focused = attribute(liveEditor, kAXFocusedAttribute) as? Bool == true
+                    || ownedElement(app, kAXFocusedUIElementAttribute, pid: pid).map { CFEqual($0, liveEditor) } == true
                 return focused ? true : nil
             }
             try postAppShellKey(try layoutKeyCode(for: "s"), flags: .maskCommand,

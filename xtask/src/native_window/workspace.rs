@@ -150,6 +150,7 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             | FixtureKind::WorktreeIntegration
             | FixtureKind::BrowserDrag
             | FixtureKind::TerminalLink
+            | FixtureKind::TerminalKeyboard
     ) {
         return Err("this native fixture requires its own engine build".into());
     }
