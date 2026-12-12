@@ -425,12 +425,33 @@ extension MacOSProbeInput {
         try Data("\(query) control\n".utf8)
             .write(to: workspace.appendingPathComponent(second), options: .withoutOverwriting)
 
-        // Find in Files belongs to the focused Files panel; it searches as you type.
-        try await pressShortcut(try layoutKeyCode(for: "n"), flags: .maskCommand,
-                                app: app, pid: pid, until: deadline)
-        _ = try await desktopControl("Search sidebar", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        // Honor placement, then use the sidebar's Reveal action to focus the new panel.
+        try await addFilesPanel(app: app, pid: pid, until: deadline)
+        let reveal = try await desktopControl("Reveal Untitled", role: kAXButtonRole, app: app, pid: pid, until: deadline)
+        try press(reveal.element, until: deadline, name: "Reveal the Files panel")
+        let panel: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(6))),
+            failure: "the revealed Files panel did not mount its tree and claim Find in Files"
+        ) {
+            let panels = try filesPanels(in: reveal.window, pid: pid)
+            guard focusedWindow(app, pid: pid).map({ CFEqual($0, reveal.window) }) == true,
+                  let command = appShellMenuItem("Edit", "Find in Files", app: app),
+                  attribute(command, kAXEnabledAttribute) as? Bool == true,
+                  panels.count == 1, let panel = panels.first?.panel,
+                  try unique(in: panel, pid: pid, role: kAXButtonRole, label: first) != nil
+            else { return nil }
+            return panel
+        }
+        trace("Files tree mounted and Find in Files is enabled for the revealed panel")
         try await pressShortcut(try layoutKeyCode(for: "f"), flags: [.maskCommand, .maskShift],
                                 app: app, pid: pid, until: deadline)
+        let _: AXUIElement = try await waitFor(
+            until: min(deadline, clock.now.advanced(by: .seconds(6))),
+            failure: "Shift-Command-F did not show Search in the focused Files panel"
+        ) {
+            try unique(in: panel, pid: pid, role: kAXTextFieldRole, label: "Search")
+        }
+        trace("Find in Files opened Search in the same Files panel")
         try await replaceDesktopText("Search", role: kAXTextFieldRole, from: "", to: query,
                                      app: app, pid: pid, until: deadline)
         let firstLine = "\(first), line 1"
