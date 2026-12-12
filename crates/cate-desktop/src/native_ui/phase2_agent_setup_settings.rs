@@ -267,14 +267,14 @@ impl SetupWorkspace {
     }
 
     fn launches(&self, provider: AgentProvider) -> Vec<String> {
-        fs::read_to_string(
+        let log = fs::read_to_string(
             self.workspace
                 .join(format!("{}.launches", provider.as_str())),
         )
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect()
+        .unwrap_or_default();
+        // The child may still be writing its last line.
+        let whole = log.rfind('\n').map_or("", |end| &log[..=end]);
+        whole.lines().map(str::to_owned).collect()
     }
 
     async fn wait_until_running(&mut self, panel: &PanelId) {
@@ -357,14 +357,21 @@ impl SetupWorkspace {
 
     async fn force_fixture_stop(&mut self, panel: &PanelId) {
         // This is cleanup of the private child, not part of Providers Cancel.
-        let session = self.terminals.panes()[panel].session.clone();
-        self.client
-            .stop_terminal(StopRequest {
+        loop {
+            let session = self.terminals.panes()[panel].session.clone();
+            match self.client.stop_terminal(StopRequest {
                 session: session.id,
                 operation: session.stop_operation + 1,
                 discard: true,
-            })
-            .unwrap();
+            }) {
+                // The client takes no stop while it reads its terminals.
+                Err(cate_client::TerminalConnectionIssue::NotReady) => self.step().await,
+                sent => {
+                    sent.unwrap();
+                    break;
+                }
+            }
+        }
         assert!(matches!(
             self.wait_for_stop_reply().await,
             StopOutcome::Stopped { .. }
@@ -688,7 +695,11 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
         fs::write(workspace.workspace.join("codex.fail"), b"").unwrap();
-        while workspace.terminals.panes()[&panel].exit.is_none() {
+        // The exit record and the session's end arrive separately, in either
+        // order; the view settles once it has both.
+        while workspace.terminals.panes()[&panel].exit.is_none()
+            || workspace.owner.screen().setup.is_some()
+        {
             workspace.step().await;
         }
         let terminal = &workspace.terminals.panes()[&panel];
@@ -697,7 +708,6 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
         assert_eq!(terminal.exit.unwrap().code, Some(23));
         assert_eq!(workspace.launches(provider), ["login --device-auth"]);
         let screen = workspace.owner.screen();
-        assert!(screen.setup.is_none());
         let failed = screen.setup_failed.as_ref();
         assert_eq!(
             failed.map(|failed| (failed.provider, failed.action, &failed.panel)),
@@ -996,13 +1006,18 @@ async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
         workspace.wanted.push(panel.clone());
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
-        assert!(
-            workspace
+        // The child writes its long argument in pieces.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !workspace
                 .launches(provider)
                 .iter()
-                .any(|launch| launch.ends_with(&prompt)),
-            "the agent did not receive the whole prompt"
-        );
+                .any(|launch| launch.ends_with(&prompt))
+            {
+                workspace.step().await;
+            }
+        })
+        .await
+        .expect("the agent did not receive the whole prompt");
         let document = &workspace
             .client
             .session()

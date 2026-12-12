@@ -20,6 +20,10 @@ const PROVIDER_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 /// How often open Providers settings re-probe the CLIs (legacy setup watch).
 const SETUP_REFRESH: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long a failed changed-lines watch waits before reading again.
+/// How soon a launch the busy runtime did not take is asked for again.
+const LAUNCH_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long a busy runtime is asked before the launch fails.
+const LAUNCH_ABANDON: std::time::Duration = std::time::Duration::from_secs(10);
 const LINES_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 /// How often a silent Codex agent's hook trust is read again (legacy 15 s).
 const HOOK_TRUST_REFRESH: std::time::Duration = std::time::Duration::from_secs(15);
@@ -36,6 +40,32 @@ pub(super) struct SetupRun {
     running: bool,
     /// Cancel stopped it: it ends without failing.
     cancelled: bool,
+    /// The runtime was asked to stop it.
+    stop_sent: bool,
+}
+
+impl SetupRun {
+    /// Stops the setup's command. While the client is reading its terminals
+    /// it takes no stop: `reconcile_setup` then sends it.
+    fn stop(
+        &mut self,
+        client: &mut LocalReconnectSession,
+        session: &SessionInfo,
+    ) -> Result<(), String> {
+        use cate_client::TerminalConnectionIssue::{Capacity, NotReady};
+        match client.stop_terminal(StopRequest {
+            session: session.id.clone(),
+            operation: session.stop_operation + 1,
+            discard: true,
+        }) {
+            Ok(_) => {
+                self.stop_sent = true;
+                Ok(())
+            }
+            Err(NotReady | Capacity) => Ok(()),
+            Err(_) => Err("The setup could not be cancelled.".into()),
+        }
+    }
 }
 
 /// How far a setup terminal got, from its session (absent: its panel closed).
@@ -124,6 +154,29 @@ struct Opening {
     /// What the agent starts with, such as a review of recorded edits.
     prompt: Option<String>,
     launched: bool,
+    /// The runtime was too busy to take the launch.
+    busy: Option<Busy>,
+}
+
+/// When a launch is asked for again, and when it is given up.
+#[derive(Clone, Copy)]
+struct Busy {
+    retry: tokio::time::Instant,
+    until: tokio::time::Instant,
+}
+
+impl Opening {
+    /// Plans another try of a launch the runtime refused before taking it.
+    /// False once it stayed busy for too long.
+    fn launch_again(&mut self, now: tokio::time::Instant) -> bool {
+        let until = self.busy.map_or(now + LAUNCH_ABANDON, |busy| busy.until);
+        self.launched = false;
+        self.busy = Some(Busy {
+            retry: now + LAUNCH_RETRY,
+            until,
+        });
+        now < until
+    }
 }
 
 #[derive(Default)]
@@ -170,6 +223,13 @@ impl AgentSpawn {
             .chain(self.retry_setups)
             .chain(self.refresh_setups)
             .chain(self.retry_lines)
+            .chain(
+                self.opening
+                    .as_ref()
+                    .filter(|opening| !opening.launched)
+                    .and_then(|opening| opening.busy)
+                    .map(|busy| busy.retry),
+            )
             // While a trust read waits, the next one waits for its answer.
             .chain(match &self.hook_trust_pending {
                 Some((_, until)) => Some(*until),
@@ -283,6 +343,7 @@ impl AgentSpawn {
                 panel: panel.clone(),
                 running: false,
                 cancelled: false,
+                stop_sent: false,
             });
         } else {
             self.screen.starting = Some(provider);
@@ -295,6 +356,7 @@ impl AgentSpawn {
             setup,
             prompt: None,
             launched: false,
+            busy: None,
         });
         Ok(())
     }
@@ -424,10 +486,13 @@ impl AgentSpawn {
         }) {
             self.launched = None;
         }
+        let now = tokio::time::Instant::now();
         if let Some((request, reply)) = client.take_agent_launch()
-            && let Some(opening) = self
-                .opening
-                .take_if(|opening| opening.panel == request.terminal.session.panel)
+            && let Some(opening) = self.opening.take_if(|opening| {
+                opening.panel == request.terminal.session.panel
+                    && !(matches!(reply, Err(RpcErrorCode::ResourceExhausted))
+                        && opening.launch_again(now))
+            })
         {
             self.screen.starting = None;
             if matches!(
@@ -485,6 +550,7 @@ impl AgentSpawn {
             return failed;
         }
         if !opening.launched
+            && opening.busy.is_none_or(|busy| busy.retry <= now)
             && let Some(mut request) =
                 terminals.agent_launch_request(&opening.panel, opening.provider)
         {
@@ -647,6 +713,13 @@ impl AgentSpawn {
             SetupStep::NotStarted => return,
             SetupStep::Running => {
                 setup.running = true;
+                // Cancel came while the client could not send a stop.
+                if setup.cancelled
+                    && !setup.stop_sent
+                    && let Some(pane) = pane
+                {
+                    let _ = setup.stop(client, &pane.session);
+                }
                 return;
             }
             SetupStep::Done { failed } => {
@@ -693,14 +766,7 @@ impl AgentSpawn {
             }
             return Ok(());
         };
-        client
-            .stop_terminal(StopRequest {
-                session: session.id,
-                operation: session.stop_operation + 1,
-                discard: true,
-            })
-            .map(|_| ())
-            .map_err(|_| "The setup could not be cancelled.".into())
+        setup.stop(client, &session)
     }
 
     fn forget(&mut self) {
@@ -924,6 +990,27 @@ mod tests {
     }
 
     #[test]
+    fn a_launch_the_busy_runtime_refused_is_tried_again_for_a_while() {
+        let now = tokio::time::Instant::now();
+        let mut opening = Opening {
+            edit: None,
+            epoch: EpochId::new("fixture-epoch").unwrap(),
+            panel: PanelId::new("fixture-terminal").unwrap(),
+            provider: AgentProvider::Codex,
+            setup: None,
+            prompt: None,
+            launched: true,
+            busy: None,
+        };
+        assert!(opening.launch_again(now));
+        assert!(!opening.launched);
+        assert_eq!(opening.busy.unwrap().retry, now + LAUNCH_RETRY);
+        // The limit counts from the first refusal.
+        assert!(opening.launch_again(now + LAUNCH_ABANDON - LAUNCH_RETRY));
+        assert!(!opening.launch_again(now + LAUNCH_ABANDON));
+    }
+
+    #[test]
     fn forgetting_an_opening_clears_the_starting_agent() {
         let mut spawn = AgentSpawn {
             opening: Some(Opening {
@@ -934,6 +1021,7 @@ mod tests {
                 setup: None,
                 prompt: None,
                 launched: false,
+                busy: None,
             }),
             ..AgentSpawn::default()
         };
