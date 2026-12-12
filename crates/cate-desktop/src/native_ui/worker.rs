@@ -20,12 +20,14 @@ use super::{
     files::FilesAction,
     files_panels::{FilesPanels, FilesScreens},
     files_session::{FileClipboard, PdfFilesSnapshot},
+    github_account::{GitHubAccount, GitHubAccountIntent, GitHubAccountScreen},
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
         LayoutWrites, arrange_canvas, change_canvas_geometry, change_shared_border,
         create_related_panel, edit_dock,
     },
     machine_folder::{MachineFolderAction, MachineFolderScreen},
+    pull_requests::PullRequestsIntent,
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
     repository_session::{RepositoryScreen, RepositorySession},
@@ -516,6 +518,11 @@ pub(super) enum Request {
         scope: cate_protocol::agent_rpc::ReviewPromptRequest,
         operation: Box<cate_model::Operation>,
     },
+    /// Settings › GitHub opened or closed, or one of its buttons.
+    GitHubAccount {
+        folder: DesktopWorkspace,
+        intent: GitHubAccountIntent,
+    },
     /// Settings › Providers opened or closed: keep agent setup current.
     WatchAgentSetup {
         folder: DesktopWorkspace,
@@ -745,6 +752,7 @@ pub(super) enum Screen {
         review: Arc<ReviewScreens>,
         repository: RepositoryScreen,
         worktree_lifecycle: Arc<WorktreeLifecycleScreen>,
+        github: Arc<GitHubAccountScreen>,
         /// What each canvas Files panel with a session shows.
         files: FilesScreens,
         browser: Arc<BrowserData>,
@@ -1953,6 +1961,7 @@ impl Owner {
         let mut published_runtime_update = None;
         let mut repository = RepositorySession::default();
         let mut worktree_lifecycle = WorktreeLifecycle::default();
+        let mut github = GitHubAccount::default();
         let mut agent_spawn = AgentSpawn::default();
         let mut files = FilesPanels::new(workspaces.supports_native_pdf());
         let mut pending_file_mount: Option<super::terminal_file_link::PendingMount> = None;
@@ -1987,6 +1996,7 @@ impl Owner {
         let mut published_review = Arc::new(ReviewScreens::default());
         let mut published_repository = RepositoryScreen::default();
         let mut published_worktree_lifecycle = Arc::new(WorktreeLifecycleScreen::default());
+        let mut published_github = Arc::clone(github.screen());
         let mut review_watch_due = false;
         let mut notice = notice;
         let mut published_notice = None;
@@ -2246,7 +2256,12 @@ impl Owner {
             if let Some(client) = connection.client_mut() {
                 files.reconcile(client);
                 repository.reconcile_images(client);
-                repository.reconcile_pull_requests(client);
+                // One of them asks about the sign-in at a time.
+                if !github.watched() {
+                    repository.reconcile_pull_requests(client);
+                } else if github.reconcile(client) && repository.active() {
+                    repository.act(RepositoryAction::PullRequests(PullRequestsIntent::Refresh));
+                }
                 worktree_lifecycle.reconcile(client);
                 if admitted_epoch(client).is_some()
                     && client.session().files().attachment().is_some()
@@ -2386,6 +2401,7 @@ impl Owner {
                 || !Arc::ptr_eq(&published_terminals, terminals.panes())
                 || &published_repository != repository.screen()
                 || published_worktree_lifecycle.as_ref() != worktree_lifecycle.screen()
+                || &published_github != github.screen()
                 || *published_files != file_screens
                 || !Arc::ptr_eq(&published_browser, &browser_screen)
                 || published_power.as_ref() != power.screen()
@@ -2423,6 +2439,7 @@ impl Owner {
                 if published_worktree_lifecycle.as_ref() != worktree_lifecycle.screen() {
                     published_worktree_lifecycle = Arc::new(worktree_lifecycle.screen().clone());
                 }
+                published_github = Arc::clone(github.screen());
                 if *published_files != file_screens {
                     published_files = Arc::new(file_screens);
                 }
@@ -2465,6 +2482,7 @@ impl Owner {
                         review: Arc::clone(&published_review),
                         repository: published_repository.clone(),
                         worktree_lifecycle: Arc::clone(&published_worktree_lifecycle),
+                        github: Arc::clone(&published_github),
                         files: Arc::clone(&published_files),
                         browser: published_browser.clone(),
                         power: Arc::clone(&published_power),
@@ -2528,7 +2546,11 @@ impl Owner {
                     .retry_deadline()
                     .into_iter()
                     .chain(workspace_settings.retry_deadline())
-                    .chain(repository.pull_requests_deadline())
+                    .chain(if github.watched() {
+                        github.deadline()
+                    } else {
+                        repository.pull_requests_deadline()
+                    })
                     .min();
                 let address_suggestion_deadline = browser.address_suggestion_deadline();
                 let terminal_find_retry = terminals.find_retry_deadline();
@@ -3686,6 +3708,10 @@ impl Owner {
                     folder: requested,
                     intent,
                 }) if folder == requested => worktree_lifecycle.act(intent),
+                Some(Request::GitHubAccount {
+                    folder: requested,
+                    intent,
+                }) if folder == requested => github.act(intent),
                 Some(Request::ImportCanvasDrop {
                     folder: requested,
                     canvas,

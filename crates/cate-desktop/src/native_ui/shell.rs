@@ -47,6 +47,7 @@ pub(super) enum SettingsPage {
     Skills,
     Cli,
     Worktrees,
+    GitHub,
     Terminal,
     Availability,
     General,
@@ -74,11 +75,12 @@ enum Scope {
 
 impl SettingsPage {
     /// Legacy order: the workspace's pages first, agents first.
-    pub(super) const ALL: [Self; 13] = [
+    pub(super) const ALL: [Self; 14] = [
         Self::Providers,
         Self::Skills,
         Self::Cli,
         Self::Worktrees,
+        Self::GitHub,
         Self::Terminal,
         Self::Availability,
         Self::General,
@@ -96,6 +98,7 @@ impl SettingsPage {
             Self::Skills => "Skills",
             Self::Cli => "CLI",
             Self::Worktrees => "Worktrees",
+            Self::GitHub => "GitHub",
             Self::Terminal => "Terminal",
             Self::Availability => "Availability",
             Self::General => "General",
@@ -130,6 +133,16 @@ impl SettingsPage {
                 "install cate cli skill",
             ],
             Self::Worktrees => &["worktrees", "close panels when discarding a worktree"],
+            Self::GitHub => &[
+                "github",
+                "source control providers",
+                "account",
+                "authentication",
+                "login",
+                "sign in",
+                "gh cli",
+                "pull requests",
+            ],
             Self::Terminal => &["terminal", "scrollback", "history", "lines"],
             Self::Availability => &["availability", "power", "runtime", "stop", "sleep", "awake"],
             Self::General => &["general", "quit", "warn", "confirm"],
@@ -178,6 +191,7 @@ impl SettingsPage {
             Self::Skills => "Hide Skills",
             Self::Cli => "Hide CLI",
             Self::Worktrees => "Hide Worktrees",
+            Self::GitHub => "Hide GitHub",
             Self::Terminal => "Hide Terminal Settings",
             Self::Availability => "Hide Power",
             Self::General => "Hide General",
@@ -194,7 +208,7 @@ impl SettingsPage {
     fn group_glyph(self) -> Glyph {
         match self {
             Self::Providers | Self::Skills | Self::Cli => Glyph::Sparkles,
-            Self::Worktrees => Glyph::GitBranch,
+            Self::Worktrees | Self::GitHub => Glyph::GitBranch,
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => Glyph::Wrench,
             Self::Availability => Glyph::Server,
             Self::General | Self::Appearance | Self::Notifications => Glyph::Settings2,
@@ -228,6 +242,7 @@ impl SettingsPage {
             | Self::Skills
             | Self::Cli
             | Self::Worktrees
+            | Self::GitHub
             | Self::Terminal
             | Self::Availability => Scope::Workspace,
             _ => Scope::Device,
@@ -237,7 +252,7 @@ impl SettingsPage {
     fn group(self) -> &'static str {
         match self {
             Self::Providers | Self::Skills | Self::Cli => "Agents",
-            Self::Worktrees => "Source control",
+            Self::Worktrees | Self::GitHub => "Source control",
             Self::Terminal | Self::Editor | Self::Browser | Self::Shortcuts => "Tools",
             Self::Availability => "Runtime",
             Self::General | Self::Appearance | Self::Notifications => "General",
@@ -643,6 +658,7 @@ impl WorkspacesView {
             | SettingsPage::Skills
             | SettingsPage::Cli
             | SettingsPage::Worktrees
+            | SettingsPage::GitHub
             | SettingsPage::Terminal
             | SettingsPage::Availability => return None,
         })
@@ -1520,6 +1536,7 @@ mod tests {
                 ("Skills", "Hide Skills"),
                 ("CLI", "Hide CLI"),
                 ("Worktrees", "Hide Worktrees"),
+                ("GitHub", "Hide GitHub"),
                 ("Terminal Settings", "Hide Terminal Settings"),
                 ("Power", "Hide Power"),
                 ("General", "Hide General"),

@@ -225,7 +225,9 @@ in Git history and the sibling checkout.
   Source Control and Pull Requests tabs over the canvas. Pull Requests
   lists the `gh` account's authored and review-requested pull requests with
   search, sort, filters and device-code sign-in, and checks one out from its
-  row or by URL. Tested only against a fixture `gh`.
+  row or by URL. The header picks the Git remote and links to its GitHub
+  pages. Settings › GitHub shows the account and signs in. Tested only
+  against a fixture `gh`.
 - Repository Source Control shows Changes, Staged, Working Tree, the latest
   30 commits and branch comparisons in a virtualized diff viewer. Like
   Electron, the diff header has Collapse all and a Display menu (Split
@@ -561,9 +563,8 @@ in Git history and the sibling checkout.
   comparison of its sides, and a rebase is continued in a terminal. Switching branches, Stash, Pop and Commit stop
   after 30 to 35 seconds, hooks included, and other repository reads wait for
   them. Commit hooks need Git 2.36. Stage still refuses files over 16 MiB.
-- Pull Requests leftovers: GitHub settings, the Repository remote picker and
-  link, and opening a Review panel and the chosen agents after a checkout,
-  where the overlay shows the checkout's Changes instead.
+- Pull Requests leftover: "Open in Cate" opens no terminal in the new
+  worktree and shows the checkout's Changes instead of the pull request's.
 - More Git mutations in the Repository overlay and descriptor-bound Git
   metadata access. The worktree menu starts a worktree on a new branch from
   any branch or open pull request. It refuses to discard a worktree with a

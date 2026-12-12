@@ -44,6 +44,9 @@ pub(super) mod worktrees;
 mod pull_request_list;
 use pull_request_list::PullRequestListView;
 
+#[path = "repository_remote.rs"]
+mod remote;
+
 #[path = "repository_images.rs"]
 pub(super) mod images;
 use images::{ImagePatch, ImagePreview, ImagePreviews, ImageSide};
@@ -487,6 +490,8 @@ pub(super) struct RepositoryPane {
     diff_context: DiffContext,
     pull_request_url: Option<Entity<InputState>>,
     pull_requests: PullRequestListView,
+    /// The remote picked in the header.
+    remote: Option<FilePath>,
     commit_input: Option<RepositoryCommitInput>,
     branch_input: Option<RepositoryBranchInput>,
 }
@@ -536,6 +541,8 @@ impl RepositoryPane {
         if tab == RepositoryTab::PullRequests {
             on_action(RepositoryAction::Worktrees);
             on_action(RepositoryAction::PullRequests(PullRequestsIntent::Show));
+        } else {
+            on_action(RepositoryAction::PullRequests(PullRequestsIntent::Remotes));
         }
         Self {
             snapshot,
@@ -549,6 +556,7 @@ impl RepositoryPane {
             diff_context: DiffContext::default(),
             pull_request_url: None,
             pull_requests: PullRequestListView::default(),
+            remote: None,
             commit_input: None,
             branch_input: None,
         }
@@ -2459,7 +2467,10 @@ impl Render for RepositoryPane {
                 _ => None,
             })
             .cloned();
-        let tabs = self.tabs(cx);
+        let header = div()
+            .flex_none()
+            .child(self.remote_row(cx))
+            .child(self.tabs(cx));
         if self.tab == RepositoryTab::PullRequests {
             let worktrees = match &self.snapshot.sources {
                 Some(RepositorySources::Worktrees(worktrees)) => Some(worktrees),
@@ -2472,7 +2483,7 @@ impl Render for RepositoryPane {
                 .text_color(foreground)
                 .flex()
                 .flex_col()
-                .child(tabs)
+                .child(header)
                 .children(
                     worktrees.map(|worktrees| {
                         worktrees.pull_requests(self.pull_request_url.as_ref(), cx)
@@ -2495,7 +2506,7 @@ impl Render for RepositoryPane {
             .text_color(foreground)
             .flex()
             .flex_col()
-            .child(tabs)
+            .child(header)
             .child(toolbar)
             .when_some(self.commit_form(cx), |pane, form| pane.child(form))
             .when_some(self.branch_form(cx), |pane, form| pane.child(form))
@@ -2656,7 +2667,7 @@ mod tests {
     }
 
     #[test]
-    fn pull_requests_tab_asks_for_the_checkout_inventory_and_the_list() {
+    fn each_tab_asks_for_what_it_shows() {
         use std::{cell::RefCell, rc::Rc};
         let actions = Rc::new(RefCell::new(Vec::new()));
         for tab in [RepositoryTab::SourceControl, RepositoryTab::PullRequests] {
@@ -2665,12 +2676,13 @@ mod tests {
                 received.borrow_mut().push(match action {
                     RepositoryAction::Worktrees => "checkouts",
                     RepositoryAction::PullRequests(PullRequestsIntent::Show) => "list",
+                    RepositoryAction::PullRequests(PullRequestsIntent::Remotes) => "remotes",
                     _ => "other",
                 });
             });
             assert_eq!(pane.tab, tab);
         }
-        assert_eq!(*actions.borrow(), ["checkouts", "list"]);
+        assert_eq!(*actions.borrow(), ["remotes", "checkouts", "list"]);
     }
 
     #[test]
@@ -2844,10 +2856,12 @@ mod tests {
             Arc::new(snapshot.clone()),
             RepositoryTab::default(),
             move |action| {
-                let RepositoryAction::ApplyIndexEdit(plan) = action else {
-                    panic!("unexpected repository action");
-                };
-                received.borrow_mut().push(plan);
+                match action {
+                    RepositoryAction::ApplyIndexEdit(plan) => received.borrow_mut().push(plan),
+                    // The header's remotes, asked for when the pane opens.
+                    RepositoryAction::PullRequests(PullRequestsIntent::Remotes) => {}
+                    _ => panic!("unexpected repository action"),
+                }
             },
         );
         pane.apply_index_edit(&plan);

@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - The Rust desktop Repository overlay lists your GitHub pull requests with search, sort, filters and sign-in through the GitHub CLI, and opens one in its own worktree.
 
+- Settings › GitHub in the Rust desktop shows the GitHub CLI account and signs in. The Repository overlay shows the checkout's remote, lets you pick another and links to its GitHub pages.
+
 - Desktop browser status queries distinguish an answering control process from an available renderer.
 
 - The Unix desktop owns one browser host per workspace and reaps it on workspace close or device exit.

@@ -791,6 +791,19 @@ impl LocalDocumentSession {
         self.agent_notification_connection()?;
         self.github_requests.take_bases()
     }
+    pub(crate) fn request_github_connection(&mut self) -> bool {
+        self.agent_notification_connection().is_some() && self.github_requests.connection()
+    }
+    pub(crate) fn github_connection_requested(&self) -> bool {
+        self.github_requests.connection_requested()
+    }
+    pub(crate) fn take_github_connection(
+        &mut self,
+    ) -> Option<Result<cate_protocol::github_rpc::GitHubConnection, cate_protocol::RpcErrorCode>>
+    {
+        self.agent_notification_connection()?;
+        self.github_requests.take_connection()
+    }
     pub(crate) fn request_github_login(
         &mut self,
         operation: cate_protocol::github_rpc::GitHubLoginOperation,

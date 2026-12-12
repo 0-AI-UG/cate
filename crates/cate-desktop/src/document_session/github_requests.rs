@@ -4,8 +4,8 @@
 use cate_protocol::{
     Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     github_rpc::{
-        GitHubLoginOperation, GitHubLoginRequest, GitHubLoginState, Login, PullRequests,
-        PullRequestsRequest, PullRequestsResult,
+        Connection, GitHubConnection, GitHubLoginOperation, GitHubLoginRequest, GitHubLoginState,
+        Login, PullRequests, PullRequestsRequest, PullRequestsResult,
     },
     repository_rpc::{
         ReadWorktreeBases, Remotes, RepositoryRemote, WorktreeBases, WorktreeBasesRequest,
@@ -29,6 +29,8 @@ pub(super) struct GitHubRequests {
     summaries_result: Option<WorktreeReports>,
     worktree_pulls: Option<u64>,
     worktree_pulls_result: Option<Vec<WorktreePullRequest>>,
+    connection: Option<u64>,
+    connection_result: Option<Result<GitHubConnection, RpcErrorCode>>,
     login: Option<u64>,
     login_result: Option<Result<GitHubLoginState, RpcErrorCode>>,
 }
@@ -125,6 +127,25 @@ impl GitHubRequests {
         self.login.is_some()
     }
 
+    /// Asks for the host's GitHub account. A question that is already open
+    /// is replaced: what it saw may be old.
+    pub(super) fn connection(&mut self) -> bool {
+        let previous = self.connection.take();
+        self.drop_request(previous);
+        self.connection_result = None;
+        self.connection = self.queue::<Connection>(&());
+        self.connection.is_some()
+    }
+
+    /// Whether the account was asked for and its answer not taken yet.
+    pub(super) fn connection_requested(&self) -> bool {
+        self.connection.is_some() || self.connection_result.is_some()
+    }
+
+    pub(super) fn take_connection(&mut self) -> Option<Result<GitHubConnection, RpcErrorCode>> {
+        self.connection_result.take()
+    }
+
     pub(super) fn take_list(&mut self) -> Option<Result<PullRequestsResult, RpcErrorCode>> {
         self.list_result.take()
     }
@@ -148,6 +169,7 @@ impl GitHubRequests {
             self.bases.take(),
             self.summaries.take(),
             self.worktree_pulls.take(),
+            self.connection.take(),
             self.login.take(),
         ] {
             self.drop_request(id);
@@ -157,6 +179,7 @@ impl GitHubRequests {
         self.bases_result = None;
         self.summaries_result = None;
         self.worktree_pulls_result = None;
+        self.connection_result = None;
         self.login_result = None;
     }
 
@@ -193,6 +216,9 @@ impl GitHubRequests {
         } else if self.worktree_pulls == Some(id) {
             self.worktree_pulls = None;
             self.worktree_pulls_result = decode::<WorktreePullRequests>(reply).ok();
+        } else if self.connection == Some(id) {
+            self.connection = None;
+            self.connection_result = Some(decode::<Connection>(reply));
         } else if self.login == Some(id) {
             self.login = None;
             self.login_result = Some(decode::<Login>(reply));
@@ -281,6 +307,31 @@ mod tests {
         assert_eq!(requests.take_worktree_pulls(), None);
         requests.cancel();
         assert!(requests.summaries.is_none() && requests.worktree_pulls.is_none());
+    }
+
+    #[test]
+    fn a_newer_question_about_the_account_replaces_the_older_one() {
+        let mut requests = GitHubRequests::default();
+        let account = |name: &str| GitHubConnection {
+            status: cate_protocol::github_rpc::GitHubConnectionStatus::Connected,
+            account: Some(name.into()),
+            version: None,
+            message: None,
+        };
+        assert!(requests.connection());
+        let old = id(requests.take_request());
+        assert!(requests.connection());
+        assert_eq!(requests.take_request(), Some(Message::Cancel { id: old }));
+        let new = id(requests.take_request());
+        requests.receive(old, Connection::reply(&account("old")).unwrap());
+        assert_eq!(requests.take_connection(), None);
+        assert!(requests.connection_requested());
+        requests.receive(new, Connection::reply(&account("new")).unwrap());
+        assert_eq!(requests.take_connection(), Some(Ok(account("new"))));
+        assert!(!requests.connection_requested());
+        assert!(requests.connection());
+        requests.cancel();
+        assert!(!requests.connection_requested());
     }
 
     #[test]

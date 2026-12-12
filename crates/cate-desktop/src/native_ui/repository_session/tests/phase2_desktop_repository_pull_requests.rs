@@ -327,7 +327,9 @@ async fn a_signed_out_list_signs_in_and_then_shows_the_accounts_pull_requests() 
     })
     .await;
     assert_eq!(
-        snapshot(&live.session).pull_requests.workspace_repository(),
+        snapshot(&live.session)
+            .pull_requests
+            .workspace_repository(None),
         Some("org/repo")
     );
     live.session
@@ -350,4 +352,71 @@ async fn a_signed_out_list_signs_in_and_then_shows_the_accounts_pull_requests() 
     assert_eq!(account, "alice");
     assert_eq!(items.len(), 1);
     assert_eq!(screen.origin_is(&items[0].repository), Some(true));
+}
+
+/// Settings › GitHub on its own: the account, then the same sign-in.
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires CATE_TEST_ENGINE"]
+async fn the_settings_page_shows_the_account_after_signing_in() {
+    use crate::native_ui::github_account::{GitHubAccount, GitHubAccountIntent};
+    use cate_protocol::github_rpc::GitHubConnectionStatus;
+
+    async fn until(
+        live: &mut Live,
+        account: &mut GitHubAccount,
+        status: GitHubConnectionStatus,
+        code: Option<&str>,
+    ) {
+        let mut tick = tokio::time::interval(Duration::from_millis(25));
+        let reached = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                account.reconcile(&mut live.client);
+                let screen = account.screen();
+                if !screen.checking
+                    && screen.connection.as_ref().map(|shown| shown.status) == Some(status)
+                    && (code.is_none() || screen.login.code.as_deref() == code)
+                {
+                    return;
+                }
+                tokio::select! {
+                    result = live.client.step() => { result.unwrap(); }
+                    _ = tick.tick() => {}
+                }
+            }
+        })
+        .await;
+        assert!(reached.is_ok(), "the page stayed at {:?}", account.screen());
+    }
+
+    let mut live = Live::start().await;
+    let mut account = GitHubAccount::default();
+    account.act(GitHubAccountIntent::Watch(true));
+    until(
+        &mut live,
+        &mut account,
+        GitHubConnectionStatus::SignedOut,
+        None,
+    )
+    .await;
+    account.act(GitHubAccountIntent::SignIn);
+    until(
+        &mut live,
+        &mut account,
+        GitHubConnectionStatus::SignedOut,
+        Some("ABCD-1234"),
+    )
+    .await;
+    fs::write(live.run.root().join("h/approve"), "").unwrap();
+    until(
+        &mut live,
+        &mut account,
+        GitHubConnectionStatus::Connected,
+        None,
+    )
+    .await;
+    let screen = account.screen();
+    assert_eq!(screen.login.status, GitHubLoginStatus::Complete);
+    let shown = screen.connection.as_ref().unwrap();
+    assert_eq!(shown.account.as_deref(), Some("alice"));
+    assert!(shown.version.is_some());
 }

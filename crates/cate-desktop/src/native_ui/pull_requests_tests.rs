@@ -1,15 +1,38 @@
-use super::*;
+use super::{super::github_account::LOGIN_POLL, *};
+use cate_protocol::github_rpc::GitHubLoginStatus;
 
 #[derive(Default)]
-struct FakeClient {
+pub(in crate::native_ui) struct FakeClient {
     lists: Vec<bool>,
-    logins: Vec<GitHubLoginOperation>,
+    pub logins: Vec<GitHubLoginOperation>,
+    pub connections: usize,
+    pub asking: bool,
+    connection: Option<Result<GitHubConnection, RpcErrorCode>>,
     list: Option<Result<PullRequestsResult, RpcErrorCode>>,
-    login: Option<Result<GitHubLoginState, RpcErrorCode>>,
+    pub login: Option<Result<GitHubLoginState, RpcErrorCode>>,
     remotes: Option<Result<Vec<RepositoryRemote>, RpcErrorCode>>,
 }
 
+impl FakeClient {
+    pub fn answer_connection(&mut self, answer: Result<GitHubConnection, RpcErrorCode>) {
+        self.connection = Some(answer);
+    }
+}
+
 impl GitHubClient for FakeClient {
+    fn request_connection(&mut self) -> bool {
+        self.connections += 1;
+        self.asking = true;
+        true
+    }
+    fn connection_requested(&self) -> bool {
+        self.asking
+    }
+    fn take_connection(&mut self) -> Option<Result<GitHubConnection, RpcErrorCode>> {
+        let answer = self.connection.take()?;
+        self.asking = false;
+        Some(answer)
+    }
     fn request_list(&mut self, refresh: bool) -> bool {
         self.lists.push(refresh);
         true
@@ -236,22 +259,22 @@ fn the_list_starts_on_the_origin_or_the_first_remote() {
         remote("fork", Some("me/repo")),
         remote("origin", Some("Org/Repo")),
     ]));
-    assert_eq!(both.workspace_repository(), Some("Org/Repo"));
+    assert_eq!(both.workspace_repository(None), Some("Org/Repo"));
     assert_eq!(both.origin_is("org/repo"), Some(true));
     assert_eq!(both.origin_is("me/repo"), Some(false));
     let upstream = screen(Ok(vec![remote("upstream", Some("Org/Repo"))]));
-    assert_eq!(upstream.workspace_repository(), Some("Org/Repo"));
+    assert_eq!(upstream.workspace_repository(None), Some("Org/Repo"));
     assert_eq!(upstream.origin_is("org/repo"), Some(false));
     let elsewhere = screen(Ok(vec![
         remote("fork", Some("me/repo")),
         remote("origin", None),
     ]));
-    assert_eq!(elsewhere.workspace_repository(), None);
+    assert_eq!(elsewhere.workspace_repository(None), None);
     for unknown in [
         screen(Err(RpcErrorCode::Internal)),
         PullRequestsScreen::default(),
     ] {
-        assert_eq!(unknown.workspace_repository(), None);
+        assert_eq!(unknown.workspace_repository(None), None);
         assert_eq!(unknown.origin_is("org/repo"), None);
     }
 }
@@ -282,7 +305,7 @@ fn the_list_loads_without_a_preselected_repository_when_the_remotes_fail() {
             assert_eq!(screen.remotes, Some(Err(code)));
             assert_eq!(screen.result, Some(ready.clone()));
             assert!(!screen.loading);
-            assert_eq!(screen.workspace_repository(), None);
+            assert_eq!(screen.workspace_repository(None), None);
         }
     }
 }

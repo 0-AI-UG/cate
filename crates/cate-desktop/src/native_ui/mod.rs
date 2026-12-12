@@ -25,6 +25,7 @@ mod files;
 mod files_panels;
 mod files_session;
 mod files_views;
+mod github_account;
 mod image_viewer;
 mod layout_session;
 mod leaving;
@@ -1365,6 +1366,7 @@ impl Render for WorkspacesView {
             runtime_stop,
             power,
             workspace_settings,
+            github,
             skills,
             ..
         } = &self.snapshot.screen
@@ -1404,6 +1406,7 @@ impl Render for WorkspacesView {
                         folder,
                         cx,
                     )),
+                    shell::SettingsPage::GitHub => Some(github_account::render(github, folder, cx)),
                     shell::SettingsPage::Terminal => {
                         let scrollback = Some(workspace_settings::render_terminal(
                             workspace_settings,
@@ -1450,6 +1453,12 @@ impl Render for WorkspacesView {
             agent_settings::watch(
                 self,
                 settings_page == Some(shell::SettingsPage::Providers),
+                folder,
+            );
+            github_account::watch(
+                self,
+                github,
+                settings_page == Some(shell::SettingsPage::GitHub),
                 folder,
             );
             let skill_catalog = skill_catalog::render(

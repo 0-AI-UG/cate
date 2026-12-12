@@ -64,6 +64,12 @@ fn providers_setup_navigation_is_available_only_to_workspace_settings() {
                 active: true,
             },
             NavRow::Page(SettingsPage::Providers),
+            // "source control providers", as in Electron.
+            NavRow::Group {
+                first: SettingsPage::GitHub,
+                active: false,
+            },
+            NavRow::Page(SettingsPage::GitHub),
         ]
     );
 }

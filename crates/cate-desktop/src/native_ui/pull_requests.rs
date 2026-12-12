@@ -3,20 +3,19 @@
 //! requests and its sign-in. The session asks the runtime; the view in
 //! `repository_pull_requests.rs` shows its screen.
 
+use super::github_account::SignIn;
 use cate_desktop::LocalReconnectSession;
 use cate_protocol::{
     RpcErrorCode,
     file_rpc::FilePath,
     github_rpc::{
-        GitHubLoginOperation, GitHubLoginState, GitHubLoginStatus, PullRequestInvolvement,
+        GitHubConnection, GitHubLoginOperation, GitHubLoginState, PullRequestInvolvement,
         PullRequestItem, PullRequestsResult,
     },
     repository_rpc::RepositoryRemote,
 };
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc};
 use tokio::time::Instant;
-
-const LOGIN_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct PullRequestsScreen {
@@ -28,34 +27,39 @@ pub(super) struct PullRequestsScreen {
 }
 
 impl PullRequestsScreen {
-    fn named_origin(&self) -> Option<&RepositoryRemote> {
+    /// The `picked` remote, else origin, else the first one.
+    pub fn remote(&self, picked: Option<&FilePath>) -> Option<&RepositoryRemote> {
         let remotes = self.remotes.as_ref()?.as_ref().ok()?;
-        remotes
-            .iter()
-            .find(|remote| remote.name == FilePath::Utf8("origin".into()))
+        let named = |name: &FilePath| remotes.iter().find(|remote| &remote.name == name);
+        picked
+            .and_then(named)
+            .or_else(|| named(&FilePath::Utf8("origin".into())))
+            .or_else(|| remotes.first())
     }
 
-    /// The checkout's own GitHub repository, which the list starts on: its
-    /// origin, or its first remote without one.
-    pub fn workspace_repository(&self) -> Option<&str> {
-        let remotes = self.remotes.as_ref()?.as_ref().ok()?;
-        let remote = self.named_origin().or_else(|| remotes.first())?;
-        remote.github.as_deref()
+    /// The GitHub repository the list starts on: the shown remote's.
+    pub fn workspace_repository(&self, picked: Option<&FilePath>) -> Option<&str> {
+        self.remote(picked)?.github.as_deref()
     }
 
     /// Whether the checkout's origin is `repository`, once that is known.
     pub fn origin_is(&self, repository: &str) -> Option<bool> {
-        self.remotes.as_ref()?.as_ref().ok()?;
-        Some(
-            self.named_origin()
-                .and_then(|origin| origin.github.as_deref())
-                .is_some_and(|origin| origin.eq_ignore_ascii_case(repository)),
-        )
+        let remotes = self.remotes.as_ref()?.as_ref().ok()?;
+        let origin = FilePath::Utf8("origin".into());
+        Some(remotes.iter().any(|remote| {
+            remote.name == origin
+                && remote
+                    .github
+                    .as_deref()
+                    .is_some_and(|github| github.eq_ignore_ascii_case(repository))
+        }))
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PullRequestsIntent {
+    /// The overlay shows; reads the checkout's remotes.
+    Remotes,
     /// The list shows; loads it unless it is already there.
     Show,
     Refresh,
@@ -71,6 +75,11 @@ pub(super) trait GitHubClient {
     fn take_remotes(&mut self) -> Option<Result<Vec<RepositoryRemote>, RpcErrorCode>>;
     fn request_login(&mut self, operation: GitHubLoginOperation) -> bool;
     fn take_login(&mut self) -> Option<Result<GitHubLoginState, RpcErrorCode>>;
+    fn request_connection(&mut self) -> bool;
+    /// Whether the account was asked for and not taken yet. A disconnect
+    /// forgets it.
+    fn connection_requested(&self) -> bool;
+    fn take_connection(&mut self) -> Option<Result<GitHubConnection, RpcErrorCode>>;
 }
 
 impl GitHubClient for LocalReconnectSession {
@@ -92,6 +101,15 @@ impl GitHubClient for LocalReconnectSession {
     fn take_login(&mut self) -> Option<Result<GitHubLoginState, RpcErrorCode>> {
         self.take_github_login()
     }
+    fn request_connection(&mut self) -> bool {
+        self.request_github_connection()
+    }
+    fn connection_requested(&self) -> bool {
+        self.github_connection_requested()
+    }
+    fn take_connection(&mut self) -> Option<Result<GitHubConnection, RpcErrorCode>> {
+        self.take_github_connection()
+    }
 }
 
 #[derive(Default)]
@@ -100,8 +118,7 @@ pub(super) struct PullRequests {
     /// A list to ask for, and whether GitHub is asked again for it.
     wanted: Option<bool>,
     remotes_wanted: bool,
-    login: Option<GitHubLoginOperation>,
-    next_poll: Option<Instant>,
+    sign_in: SignIn,
 }
 
 impl PullRequests {
@@ -111,7 +128,7 @@ impl PullRequests {
 
     /// When the running sign-in is looked at again.
     pub fn deadline(&self) -> Option<Instant> {
-        self.next_poll
+        self.sign_in.deadline()
     }
 
     /// A session that has read `origin`, or nothing yet.
@@ -138,6 +155,7 @@ impl PullRequests {
 
     pub fn act(&mut self, intent: PullRequestsIntent) {
         match intent {
+            PullRequestsIntent::Remotes => self.remotes_wanted = true,
             PullRequestsIntent::Show => {
                 if self.screen.result.is_none() && !self.screen.loading {
                     self.load(false);
@@ -149,20 +167,10 @@ impl PullRequests {
                 self.load(true);
                 self.remotes_wanted = true;
             }
-            PullRequestsIntent::SignIn => {
-                if self.screen.login.status != GitHubLoginStatus::Pending {
-                    self.login = Some(GitHubLoginOperation::Start);
-                    self.set_login(GitHubLoginState {
-                        status: GitHubLoginStatus::Pending,
-                        ..GitHubLoginState::default()
-                    });
-                }
-            }
-            PullRequestsIntent::CancelSignIn => {
-                self.login = Some(GitHubLoginOperation::Cancel);
-                self.set_login(GitHubLoginState::default());
-            }
+            PullRequestsIntent::SignIn => self.sign_in.start(),
+            PullRequestsIntent::CancelSignIn => self.sign_in.cancel(),
         }
+        self.show_login();
     }
 
     fn load(&mut self, refresh: bool) {
@@ -170,11 +178,9 @@ impl PullRequests {
         Arc::make_mut(&mut self.screen).loading = true;
     }
 
-    fn set_login(&mut self, login: GitHubLoginState) {
-        self.next_poll = (login.status == GitHubLoginStatus::Pending && self.login.is_none())
-            .then(|| Instant::now() + LOGIN_POLL);
-        if self.screen.login != login {
-            Arc::make_mut(&mut self.screen).login = login;
+    fn show_login(&mut self) {
+        if self.screen.login != *self.sign_in.state() {
+            Arc::make_mut(&mut self.screen).login = self.sign_in.state().clone();
         }
     }
 
@@ -201,34 +207,13 @@ impl PullRequests {
         if self.remotes_wanted && client.request_remotes() {
             self.remotes_wanted = false;
         }
-        if let Some(answer) = client.take_login()
-            && self.login.is_none()
-            && self.screen.login.status == GitHubLoginStatus::Pending
-        {
-            let login = answer.unwrap_or_else(|_| GitHubLoginState {
-                status: GitHubLoginStatus::Error,
-                code: None,
-                message: Some("Could not check GitHub sign-in. Try again.".into()),
-            });
-            if login.status == GitHubLoginStatus::Complete {
-                self.load(true);
-                if client.request_list(true) {
-                    self.wanted = None;
-                }
+        if self.sign_in.reconcile(client) {
+            self.load(true);
+            if client.request_list(true) {
+                self.wanted = None;
             }
-            self.set_login(login);
         }
-        if let Some(operation) = self.login
-            && client.request_login(operation)
-        {
-            self.login = None;
-            let login = self.screen.login.clone();
-            self.set_login(login);
-        } else if self.next_poll.is_some_and(|poll| poll <= Instant::now())
-            && client.request_login(GitHubLoginOperation::State)
-        {
-            self.next_poll = Some(Instant::now() + LOGIN_POLL);
-        }
+        self.show_login();
     }
 }
 
@@ -352,4 +337,4 @@ pub(super) fn repositories(items: &[PullRequestItem], workspace: Option<&str>) -
 
 #[cfg(test)]
 #[path = "pull_requests_tests.rs"]
-mod tests;
+pub(super) mod tests;

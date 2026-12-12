@@ -2,15 +2,19 @@
 //! `PullRequestsOverview`).
 
 use super::{
-    super::pull_requests::{
-        PullRequestFilter, PullRequestShow, PullRequestSort, PullRequestsIntent,
-        PullRequestsScreen, repositories,
+    super::{
+        github_account::{GITHUB_CLI_URL, GITHUB_DEVICE_URL, sign_in_text},
+        pull_requests::{
+            PullRequestFilter, PullRequestShow, PullRequestSort, PullRequestsIntent,
+            PullRequestsScreen, repositories,
+        },
     },
     RepositoryAction, RepositoryPane, RepositorySources, bind_button_action,
     design::{self, Glyph},
 };
 use crate::native_ui::design::{ActiveCateTheme, ui_px};
 use cate_protocol::{
+    file_rpc::FilePath,
     github_rpc::{GitHubLoginStatus, PullRequestInvolvement, PullRequestItem, PullRequestsResult},
     repository_rpc::InspectPullRequestRequest,
 };
@@ -30,9 +34,6 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-const GITHUB_CLI_URL: &str = "https://cli.github.com/";
-const GITHUB_DEVICE_URL: &str = "https://github.com/login/device";
-
 #[derive(Default)]
 pub(super) struct PullRequestListView {
     search: Option<Entity<InputState>>,
@@ -42,9 +43,13 @@ pub(super) struct PullRequestListView {
 }
 
 /// Follows the workspace's own repository until a person picks another.
-fn preselect(view: &mut PullRequestListView, screen: &PullRequestsScreen) {
+fn preselect(
+    view: &mut PullRequestListView,
+    screen: &PullRequestsScreen,
+    remote: Option<&FilePath>,
+) {
     if matches!(screen.remotes, Some(Ok(_))) {
-        let repository = screen.workspace_repository().map(str::to_owned);
+        let repository = screen.workspace_repository(remote).map(str::to_owned);
         if view.preselected != repository {
             view.preselected.clone_from(&repository);
             view.filter.repository = repository;
@@ -102,7 +107,7 @@ impl RepositoryPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let screen = std::sync::Arc::clone(&self.snapshot.pull_requests);
-        preselect(&mut self.pull_requests, &screen);
+        preselect(&mut self.pull_requests, &screen, self.remote.as_ref());
         let search = self
             .pull_requests
             .search
@@ -131,9 +136,6 @@ impl RepositoryPane {
             .flex_col()
             .px_4()
             .child(self.pull_request_toolbar(&screen, &search, cx))
-            .when(matches!(screen.remotes, Some(Err(_))), |list| {
-                list.child(alert("Could not read this checkout's remotes.", cx))
-            })
             .children(self.sign_in_progress(&screen, cx))
             .child(match &screen.result {
                 None => div()
@@ -166,7 +168,7 @@ impl RepositoryPane {
             _ => &[],
         };
         let filter = self.pull_requests.filter.clone();
-        let names = repositories(items, screen.workspace_repository());
+        let names = repositories(items, screen.workspace_repository(self.remote.as_ref()));
         let (sort_pane, filter_pane) = (cx.weak_entity(), cx.weak_entity());
         let sort = filter.sort;
         let active = filter.active();
@@ -295,10 +297,7 @@ impl RepositoryPane {
             }
             GitHubLoginStatus::Idle | GitHubLoginStatus::Complete => return None,
         }
-        let text = login.code.as_ref().map_or_else(
-            || "Starting GitHub sign-in".to_owned(),
-            |code| format!("Enter {code} on GitHub to finish signing in."),
-        );
+        let text = sign_in_text(login);
         Some(
             design::card(cx)
                 .flex_none()
@@ -617,7 +616,7 @@ fn alert(message: impl Into<SharedString>, cx: &Context<RepositoryPane>) -> impl
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_protocol::{file_rpc::FilePath, repository_rpc::RepositoryRemote};
+    use cate_protocol::repository_rpc::RepositoryRemote;
 
     #[test]
     fn update_times_count_whole_days() {
@@ -651,15 +650,26 @@ mod tests {
                 ..PullRequestsScreen::default()
             },
         ] {
-            preselect(&mut view, &unread);
+            preselect(&mut view, &unread, None);
             assert_eq!(view.filter, PullRequestFilter::default());
         }
-        preselect(&mut view, &screen("org/repo"));
+        preselect(&mut view, &screen("org/repo"), None);
         assert_eq!(view.filter.repository.as_deref(), Some("org/repo"));
         view.filter.repository = None;
-        preselect(&mut view, &screen("org/repo"));
+        preselect(&mut view, &screen("org/repo"), None);
         assert_eq!(view.filter.repository, None);
-        preselect(&mut view, &screen("org/other"));
+        preselect(&mut view, &screen("org/other"), None);
         assert_eq!(view.filter.repository.as_deref(), Some("org/other"));
+
+        // Another remote moves the list to its repository.
+        let mut two = screen("org/other");
+        if let Some(Ok(remotes)) = &mut two.remotes {
+            remotes.push(RepositoryRemote {
+                name: FilePath::Utf8("fork".into()),
+                github: Some("me/other".into()),
+            });
+        }
+        preselect(&mut view, &two, Some(&FilePath::Utf8("fork".into())));
+        assert_eq!(view.filter.repository.as_deref(), Some("me/other"));
     }
 }

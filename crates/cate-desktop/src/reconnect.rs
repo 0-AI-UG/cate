@@ -594,6 +594,23 @@ impl LocalReconnectSession {
         }
         self.session.take_worktree_bases()
     }
+    /// Asks for the GitHub CLI account of the workspace's computer.
+    pub fn request_github_connection(&mut self) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.request_github_connection()
+    }
+    pub fn github_connection_requested(&self) -> bool {
+        self.session.github_connection_requested()
+    }
+    pub fn take_github_connection(
+        &mut self,
+    ) -> Option<Result<cate_protocol::github_rpc::GitHubConnection, cate_protocol::RpcErrorCode>>
+    {
+        if !matches!(self.state(), ReconnectState::Live { .. }) {
+            return None;
+        }
+        self.session.take_github_connection()
+    }
     /// Starts, reads or cancels this connection's GitHub sign-in.
     pub fn request_github_login(
         &mut self,
