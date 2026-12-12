@@ -325,7 +325,7 @@ fn ask_close(
     let (canvas, id, asking) = (canvas.clone(), id.clone(), asking.clone());
     cx.spawn(async move |cx| {
         finish_close_confirmation(&asking, answer.await.ok(), || {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 if let Some(canvas) = canvas.upgrade() {
                     canvas.update(cx, |canvas, _| canvas.close_detached(&id));
                 }

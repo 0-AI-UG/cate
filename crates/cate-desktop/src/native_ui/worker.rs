@@ -2637,13 +2637,13 @@ impl Owner {
                     prompt.cancel()
                 }
                 Some(request) if Self::withdraws_open(&self.updates, Some(&request)) => {
-                    if let Some(client) = connection.client_mut() {
-                        if !files.leave_workspace(client).await {
-                            if let Request::CancelSshPrompt(prompt) = request {
-                                prompt.cancel();
-                            }
-                            continue;
+                    if let Some(client) = connection.client_mut()
+                        && !files.leave_workspace(client).await
+                    {
+                        if let Request::CancelSshPrompt(prompt) = request {
+                            prompt.cancel();
                         }
+                        continue;
                     }
                     return Ok(None);
                 }
@@ -3312,10 +3312,10 @@ impl Owner {
                     if DesktopWorkspace::Local(path.clone()) == folder {
                         continue;
                     }
-                    if let Some(client) = connection.client_mut() {
-                        if !files.leave_workspace(client).await {
-                            continue;
-                        }
+                    if let Some(client) = connection.client_mut()
+                        && !files.leave_workspace(client).await
+                    {
+                        continue;
                     }
                     *next_open = Some(NextOpen::Folder(path));
                     return Ok(None);
@@ -3408,10 +3408,10 @@ impl Owner {
                         // Another owner closed the shown workspace: one
                         // missing from the committed sidebar returns the
                         // window to Welcome (legacy windowContent).
-                        if let Some(client) = connection.client_mut() {
-                            if !files.leave_workspace(client).await {
-                                continue;
-                            }
+                        if let Some(client) = connection.client_mut()
+                            && !files.leave_workspace(client).await
+                        {
+                            continue;
                         }
                         return Ok(None);
                     }

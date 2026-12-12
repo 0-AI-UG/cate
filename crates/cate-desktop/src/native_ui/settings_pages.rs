@@ -60,8 +60,7 @@ impl WorkspacesView {
     /// once more before it removes (legacy `ThemeCard`).
     fn theme_card(
         &self,
-        id: SharedString,
-        name: SharedString,
+        (id, name): (SharedString, SharedString),
         swatches: Div,
         active: bool,
         choose: impl Fn(&mut AppearancePreferences) + 'static,
@@ -264,8 +263,7 @@ impl WorkspacesView {
             theme.border_strong,
         );
         let mut cards = vec![self.theme_card(
-            "theme-system".into(),
-            "System".into(),
+            ("theme-system".into(), "System".into()),
             system_orbs,
             system,
             |choice| choice.active = design::SYSTEM.into(),
@@ -276,8 +274,10 @@ impl WorkspacesView {
             let id = entry.id.clone();
             let removable = design::is_custom(&choice, &entry.id).then(|| entry.id.clone());
             cards.push(self.theme_card(
-                SharedString::from(format!("theme-{}", entry.id)),
-                entry.name.clone().into(),
+                (
+                    format!("theme-{}", entry.id).into(),
+                    entry.name.clone().into(),
+                ),
                 orbs(
                     entry.app.surface[1],
                     entry.app.canvas_alt,

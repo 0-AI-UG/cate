@@ -401,13 +401,13 @@ impl WorkspacesView {
                         Some(app_updates::CheckOutcome::Staged) | None => return,
                     };
                     let _ = view.update_in(cx, |_, window, cx| {
-                        let _ = window.prompt(level, message, Some(&detail), &["OK"], cx);
+                        drop(window.prompt(level, message, Some(&detail), &["OK"], cx));
                     });
                 })
                 .detach();
             }
             None => {
-                let _ = window.prompt(
+                drop(window.prompt(
                     PromptLevel::Info,
                     "Update Cate manually",
                     Some(
@@ -415,7 +415,7 @@ impl WorkspacesView {
                     ),
                     &["OK"],
                     cx,
-                );
+                ));
             }
         }
     }

@@ -60,6 +60,7 @@ pub(super) fn font_family(preferences: &TerminalPreferences) -> String {
 }
 
 /// 0 inherits the default editor font size (legacy `resolveTerminalFontSize`).
+#[cfg(test)]
 pub(super) fn font_size(preferences: &TerminalPreferences) -> f32 {
     font_size_inheriting(
         preferences,

@@ -129,7 +129,7 @@ struct ShownMachine<'a> {
 }
 
 pub(super) enum MachineWork {
-    Prepared(io::Result<(RemoteMachine, FolderListing)>),
+    Prepared(io::Result<(Arc<RemoteMachine>, FolderListing)>),
     Listed(io::Result<FolderListing>),
     Created(io::Result<FolderListing>),
     Picked(io::Result<FolderListing>),
@@ -262,7 +262,7 @@ impl Owner {
                     Box::pin(async move {
                         MachineWork::Prepared(
                             async {
-                                let machine = prepare.await?;
+                                let machine = Arc::new(prepare.await?);
                                 let machines = workspaces.ssh_machines().await?;
                                 let listing = machine.browse(&machines, None).await?;
                                 Ok((machine, listing))
@@ -352,7 +352,7 @@ impl Owner {
         shown.screen.busy = false;
         match work {
             MachineWork::Prepared(Ok((machine, listing))) => {
-                shown.machine = Some(Arc::new(machine));
+                shown.machine = Some(machine);
                 shown.screen.step = MachineFolderStep::Browse;
                 shown.screen.listing = Some(Arc::new(listing));
                 // The machine answered, so the picker lists it from now on.

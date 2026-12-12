@@ -83,9 +83,7 @@ impl SkillCatalogScreen {
             None
         } else if !self.connected || self.loading {
             Some("Loading skills")
-        } else if self.error.is_some() {
-            None
-        } else if self.page.is_none() {
+        } else if self.error.is_some() || self.page.is_none() {
             None
         } else if self.searching {
             Some("No matches.")

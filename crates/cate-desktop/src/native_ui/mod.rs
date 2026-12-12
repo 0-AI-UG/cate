@@ -316,12 +316,12 @@ pub(super) fn run() -> io::Result<()> {
                 .ui_state
                 .as_ref()
                 .and_then(|state| state.main_window_bounds);
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 let bounds = window_geometry::restored(saved, cx);
                 let opened = open_main_window(first_window, app_update, dev_view, bounds, cx);
                 match opened {
                     Ok((window, view)) => {
-                        *opened_main_view.borrow_mut() = Some((window.into(), view.downgrade()));
+                        *opened_main_view.borrow_mut() = Some((window, view.downgrade()));
                         app_menu::attach_main_window(window, view.downgrade(), cx)
                     }
                     Err(error) => {
@@ -374,7 +374,7 @@ pub(super) fn run() -> io::Result<()> {
                         }
                         None => continue,
                     }
-                    let _ = cx.update(|cx| cx.activate(true));
+                    cx.update(|cx| cx.activate(true));
                 }
             }
         })

@@ -1186,7 +1186,7 @@ async fn opening_a_saved_sidebar_row_selects_its_live_workspace() {
         {
             let state = window.snapshots.borrow();
             assert!(matches!(state.screen, Screen::Welcome));
-            assert_eq!(state.history.listed, [workspace.clone()]);
+            assert_eq!(state.history.listed, std::slice::from_ref(&workspace));
         }
 
         window

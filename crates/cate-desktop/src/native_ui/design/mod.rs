@@ -11,9 +11,11 @@ pub(super) use controls::{
     primary_button, section_label, setting_row,
 };
 pub(super) use icons::{Assets, Glyph};
+#[cfg(test)]
+pub(super) use theme::catalog;
 pub(super) use theme::{
-    ActiveCateTheme, CateTheme, SYSTEM, catalog, follow_system, import_custom_themes, install,
-    is_custom, remove_custom_theme, selected, themes, ui_scale,
+    ActiveCateTheme, CateTheme, SYSTEM, follow_system, import_custom_themes, install, is_custom,
+    remove_custom_theme, selected, themes, ui_scale,
 };
 
 /// A fixed legacy pixel size that follows the device UI scale. GPUI Kit's

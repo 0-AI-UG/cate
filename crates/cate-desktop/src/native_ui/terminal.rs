@@ -93,7 +93,7 @@ pub(super) fn screen(
                 (usize::from(frame.size.cols), usize::from(frame.size.rows)),
                 (glyphs.advance.as_f32(), glyphs.row_height),
             );
-            glyphs.advance = glyphs.advance * scale;
+            glyphs.advance *= scale;
             glyphs.row_height *= scale;
             glyphs.font_size *= scale;
             let (advance, row_height) = (glyphs.advance, glyphs.row_height);

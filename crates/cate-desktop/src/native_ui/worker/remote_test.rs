@@ -523,7 +523,7 @@ esac
 "#
     );
     if hold_upload {
-        binary.push_str("#");
+        binary.push('#');
         binary.extend(std::iter::repeat_n(' ', (4 - binary.len() % 4) % 4));
         let bin = root.join("bin");
         fs::create_dir(&bin).unwrap();

@@ -172,7 +172,7 @@ async fn recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selecte
     let history = workspaces.history();
     let initial = history.list().await.unwrap();
     assert_eq!(initial.recent, [remote.clone(), local.clone()]);
-    assert_eq!(initial.sidebar, [local.clone()]);
+    assert_eq!(initial.sidebar, std::slice::from_ref(&local));
     assert!(history.restore(&remote).await.unwrap());
     let restored = history.list().await.unwrap();
     assert_eq!(restored.recent, initial.recent);
@@ -183,7 +183,7 @@ async fn recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selecte
     assert!(history.close(&remote).await.unwrap());
     assert!(history.forget_closed(&remote).await.unwrap());
     let removed = history.list().await.unwrap();
-    assert_eq!(removed.recent, [local.clone()]);
+    assert_eq!(removed.recent, std::slice::from_ref(&local));
     assert_eq!(removed.sidebar, [local]);
     assert!(!history.restore(&remote).await.unwrap());
     assert!(device.finish_exit().await.unwrap().is_empty());

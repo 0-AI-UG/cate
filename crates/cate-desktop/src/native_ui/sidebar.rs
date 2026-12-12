@@ -427,7 +427,7 @@ impl WorkspacesView {
                 })
                 .into_any_element()
         };
-        let mut rows: Vec<AnyElement> = disclosed_rows(tree.main, &collapsed)
+        let mut rows: Vec<AnyElement> = disclosed_rows(tree.main, collapsed)
             .into_iter()
             .map(&row)
             .collect();
@@ -444,7 +444,7 @@ impl WorkspacesView {
                     .into_any_element(),
             );
             rows.extend(
-                disclosed_rows(tree.detached, &collapsed)
+                disclosed_rows(tree.detached, collapsed)
                     .into_iter()
                     .map(&row),
             );

@@ -62,7 +62,7 @@ fn decode_release_key(hex: &str) -> io::Result<[u8; 44]> {
         return Err(invalid());
     }
     let mut key = [0; 44];
-    for (byte, pair) in key.iter_mut().zip(digits.chunks_exact(2)) {
+    for (byte, pair) in key.iter_mut().zip(digits.as_chunks::<2>().0) {
         let text = std::str::from_utf8(pair).map_err(|_| invalid())?;
         *byte = u8::from_str_radix(text, 16).map_err(|_| invalid())?;
     }
