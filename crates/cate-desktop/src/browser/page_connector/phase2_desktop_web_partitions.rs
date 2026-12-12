@@ -55,11 +55,13 @@ async fn open_runtime(
 async fn connect_page(
     connector: &PageConnector,
     nonce: [u8; 32],
+    scheme: u8,
     port: u16,
     authority: &[u8],
 ) -> TcpStream {
     let mut stream = TcpStream::connect(connector.endpoint()).await.unwrap();
-    let mut request = b"CBP1\x01".to_vec();
+    let mut request = b"CBP1".to_vec();
+    request.push(scheme);
     request.extend_from_slice(&port.to_be_bytes());
     request.push(u8::try_from(authority.len()).unwrap());
     request.extend_from_slice(authority);
@@ -73,9 +75,10 @@ async fn forward(
     client: &mut crate::LocalDocumentSession,
     origin: &TcpListener,
     nonce: [u8; 32],
+    scheme: u8,
 ) -> (TcpStream, TcpStream) {
     let port = origin.local_addr().unwrap().port();
-    let mut browser = connect_page(connector, nonce, port, b"localhost").await;
+    let mut browser = connect_page(connector, nonce, scheme, port, b"localhost").await;
     let request = connector.next_request().await.unwrap();
     assert_eq!(request.port().get(), port);
     let opening = client
@@ -86,6 +89,23 @@ async fn forward(
     assert_eq!(browser.read_u8().await.unwrap(), READY);
     let (content, _) = origin.accept().await.unwrap();
     (browser, content)
+}
+
+async fn upgrade_websocket(page: &mut TcpStream, origin: &mut TcpStream, authority: SocketAddr) {
+    let request = format!(
+        "GET /kept HTTP/1.1\r\nHost: localhost:{}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        authority.port(),
+    );
+    let mut received = vec![0; request.len()];
+    page.write_all(request.as_bytes()).await.unwrap();
+    origin.read_exact(&mut received).await.unwrap();
+    assert_eq!(received, request.as_bytes());
+    let switching =
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+    origin.write_all(switching).await.unwrap();
+    let mut received = vec![0; switching.len()];
+    page.read_exact(&mut received).await.unwrap();
+    assert_eq!(received.as_slice(), switching);
 }
 
 async fn exchange(page: &mut TcpStream, origin: &mut TcpStream, label: u8) {
@@ -131,6 +151,7 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         let mut denied = connect_page(
             &first,
             nonce,
+            3,
             first_origin.local_addr().unwrap().port(),
             b"192.168.10.77",
         )
@@ -143,14 +164,16 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         );
 
         let (mut page, mut content) =
-            forward(&mut survivor, &mut first_client, &first_origin, nonce).await;
+            forward(&mut survivor, &mut first_client, &first_origin, nonce, 3).await;
         let (mut other_page, mut other_content) = forward(
             &mut other_profile,
             &mut neighbor_client,
             &neighbor_origin,
             [21; 32],
+            1,
         )
         .await;
+        upgrade_websocket(&mut page, &mut content, first_origin.local_addr().unwrap()).await;
         exchange(&mut page, &mut content, 41).await;
         exchange(&mut other_page, &mut other_content, 43).await;
 
@@ -159,6 +182,7 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         let mut denied = connect_page(
             &added_window,
             nonce,
+            3,
             first_origin.local_addr().unwrap().port(),
             b"192.168.10.77",
         )
@@ -183,13 +207,20 @@ async fn retiring_the_last_window_of_a_profile_drains_only_its_live_browser_stre
         let mut stale = connect_page(
             &replacement,
             nonce,
+            1,
             first_origin.local_addr().unwrap().port(),
             b"localhost",
         )
         .await;
         assert_eq!(stale.read_u8().await.unwrap(), DENIED);
-        let (mut new_page, mut new_content) =
-            forward(&mut replacement, &mut first_client, &first_origin, [22; 32]).await;
+        let (mut new_page, mut new_content) = forward(
+            &mut replacement,
+            &mut first_client,
+            &first_origin,
+            [22; 32],
+            1,
+        )
+        .await;
         exchange(&mut new_page, &mut new_content, 49).await;
         drop((
             new_page,

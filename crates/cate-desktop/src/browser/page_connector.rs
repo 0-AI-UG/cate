@@ -617,17 +617,26 @@ mod tests {
         let mut unauthenticated = TcpStream::connect(connector.endpoint()).await.unwrap();
         unauthenticated.write_all(&[18; 32]).await.unwrap();
         assert_eq!(status(&mut unauthenticated).await, DENIED);
-        for host in [
+        let denied_hosts = [
             b"example.test".as_slice(),
+            b"203.0.113.12",
+            b"169.254.169.254",
             b"192.168.1.2",
             b"[::ffff:192.168.1.2]",
             b"notlocalhost",
             b"localhost.example.test",
             b"localhost\r\n",
             b"127.1",
-        ] {
-            let mut denied = peer(&connector, &TEST_NONCE, 1, 8000, host).await;
-            assert_eq!(status(&mut denied).await, DENIED, "{host:?}");
+        ];
+        for scheme in 1..=4 {
+            for host in denied_hosts {
+                let mut denied = peer(&connector, &TEST_NONCE, scheme, 8000, host).await;
+                assert_eq!(
+                    status(&mut denied).await,
+                    DENIED,
+                    "scheme {scheme}, {host:?}"
+                );
+            }
         }
         assert!(matches!(
             connector.shared.requests.try_lock().unwrap().try_recv(),
