@@ -45,7 +45,7 @@ async fn denied_gitfile_inspection_differs_from_a_missing_checkout_and_preserves
     let gitfile = path(&unreadable).join(".git");
     let gitfile_bytes = fs::read(&gitfile).unwrap();
     let original_mode = fs::metadata(&gitfile).unwrap().permissions();
-    fs::set_permissions(&gitfile, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&gitfile, fs::Permissions::from_mode(0o000)).unwrap();
     let inspection = fs::read(&gitfile);
     let inventory = repo.client.repository_worktrees().await;
     let denied_removal = repo
