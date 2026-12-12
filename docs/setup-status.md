@@ -573,11 +573,11 @@ in Git history and the sibling checkout.
 
 ### Repository, Worktrees and Review
 
-- Worktree merges and updates do not use the user's own Git setup. The other
-  Git operations of architecture section 9.5 do. A conflicted file shows no
-  comparison of its sides, and a rebase is continued in a terminal. Switching branches, Stash, Pop and Commit stop
-  after 30 to 35 seconds, hooks included, and other repository reads wait for
-  them. Commit hooks need Git 2.36. Stage still refuses files over 16 MiB.
+- A conflicted file shows no comparison of its sides, and a rebase is continued
+  in a terminal. Switching branches, Stash, Pop, Commit and worktree merges and
+  updates stop after 30 to 35 seconds, hooks included, and other repository
+  reads wait for them. A merge stopped that way is not taken back. Commit hooks
+  need Git 2.36. Stage still refuses files over 16 MiB.
 - More Git mutations in the Repository overlay and descriptor-bound Git
   metadata access. The worktree menu starts a worktree on a new branch from
   any branch or open pull request. Discard, Remove and Clean up ask about each

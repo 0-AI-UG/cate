@@ -32,6 +32,8 @@ mod editor_moves;
 mod pull_request_opening;
 #[path = "user_git_setup/remotes.rs"]
 mod remotes;
+#[path = "user_git_setup/worktree_merges.rs"]
+mod worktree_merges;
 #[path = "user_git_setup/worktree_publishing.rs"]
 mod worktree_publishing;
 #[path = "user_git_setup/worktree_starts.rs"]

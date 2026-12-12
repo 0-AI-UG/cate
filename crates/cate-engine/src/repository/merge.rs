@@ -8,6 +8,7 @@ use super::{
     error, metadata_limit,
     pull::{isolated_merge_command, merge_configs, verify_head, verify_merge_metadata},
     real_directory, status, unverifiable,
+    user_git::{Failed, HostedGit, UserGit},
     worktrees::{SelectedIndexCheckout, merge_checkout_paths},
 };
 use cate_foundation::ConfinedDirectory;
@@ -28,14 +29,18 @@ use std::{
     process::{Command, Stdio},
     sync::atomic::AtomicBool,
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const LOCAL_PREFIX: &[u8] = b"refs/heads/";
 
+/// How long taking back a stopped merge may last, after the merge itself.
+const ABORT_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub(super) fn merge_worktree(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: MergeWorktreeRequest,
     git_identity: &GitIdentity,
     cancelled: &AtomicBool,
@@ -58,7 +63,7 @@ pub(super) fn merge_worktree(
     }
     let selected = SelectedIndexCheckout::open(root, storage, &request.source_checkout)?;
     let source_read = selected.repository()?;
-    let primary = RepositoryRead::open(root)?
+    let primary = RepositoryRead::open_with(root, git.clone())?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
     if primary.layout.admin != primary.layout.common {
         return Err(error(
@@ -79,7 +84,9 @@ pub(super) fn merge_worktree(
         read.verify()?;
         verify_no_operation(&source_read)?;
         verify_no_operation(read)?;
-        let _ = merge_configs(read, destination_short)?;
+        if git.is_none() {
+            let _ = merge_configs(read, destination_short)?;
+        }
         verify_merge_metadata(read, &destination)?;
         let checkouts = merge_checkout_paths(root, storage, root)?;
         if let Ok(source_path) = source_read.root.strip_prefix(root)
@@ -95,7 +102,8 @@ pub(super) fn merge_worktree(
         )?;
         verify_checkout_trees(
             read,
-            [expected],
+            // The merge only adds paths below a folder one of them has.
+            std::iter::once(expected).chain(git.is_some().then_some(target)),
             preview_tree,
             checkouts.keys().map(PathBuf::as_path),
         )?;
@@ -103,6 +111,12 @@ pub(super) fn merge_worktree(
         verify_attached_tip(read, &request.destination, &destination, expected)
     };
     verify(&primary, None)?;
+    if let Some(git) = git {
+        let Err(failed) = merge_branch(git, &primary, &source, target, deadline, cancelled)? else {
+            return Ok(());
+        };
+        return Err(take_back_merge(git, root, target, &failed)?);
+    }
     let source_commit = format!("{target}^{{commit}}");
     let (preview_tree, conflicts) =
         preview_merge(&primary, expected, &source_commit, deadline, cancelled)?;
@@ -126,6 +140,7 @@ pub(super) fn merge_worktree(
 pub(super) fn update_worktree(
     root: &Path,
     storage: &Path,
+    git: &HostedGit,
     request: UpdateWorktreeRequest,
     git_identity: &GitIdentity,
     cancelled: &AtomicBool,
@@ -147,7 +162,10 @@ pub(super) fn update_worktree(
         return Err(invalid());
     }
     let selected = SelectedIndexCheckout::open(root, storage, &request.checkout)?;
-    let linked = selected.repository()?;
+    let linked = RepositoryRead {
+        git: git.clone(),
+        ..selected.repository()?
+    };
     let primary = RepositoryRead::open(root)?
         .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
     if primary.layout.admin != primary.layout.common {
@@ -166,7 +184,9 @@ pub(super) fn update_worktree(
         read.verify()?;
         verify_no_operation(&primary)?;
         verify_no_operation(read)?;
-        let _ = merge_configs(read, destination_short)?;
+        if git.is_none() {
+            let _ = merge_configs(read, destination_short)?;
+        }
         verify_merge_metadata(read, &destination)?;
         let checkouts = merge_checkout_paths(root, storage, read.root)?;
         // The primary is not listed as a linked registration. An adopted
@@ -179,9 +199,8 @@ pub(super) fn update_worktree(
             "Commit or stash changes in the linked checkout before updating it",
         )?;
         // With conflicts, native Git can retain incoming paths in its stages.
-        let incoming = preview
-            .is_some_and(|(_, conflicts)| conflicts)
-            .then_some(target);
+        let incoming =
+            (git.is_some() || preview.is_some_and(|(_, conflicts)| conflicts)).then_some(target);
         verify_checkout_trees(
             read,
             std::iter::once(expected).chain(incoming),
@@ -192,6 +211,21 @@ pub(super) fn update_worktree(
         verify_attached_tip(read, &request.linked, &destination, expected)
     };
     verify(&linked, None)?;
+    if let Some(git) = git {
+        let Err(failed) = merge_branch(git, &linked, &source, target, deadline, cancelled)? else {
+            return Ok(UpdateWorktreeOutcome::Updated);
+        };
+        // Conflicts change the folder's times. Open it again to look inside.
+        let current = SelectedIndexCheckout::open(root, storage, &request.checkout)?;
+        return match stopped_merge(&current.repository()?, target)? {
+            Some(Stopped::Conflicts) => Ok(UpdateWorktreeOutcome::Conflicts),
+            Some(Stopped::Uncommitted) => Err(uncommitted(
+                "The merge was not committed. Commit it in the worktree, or abort it in a terminal there.",
+                &failed,
+            )),
+            None => Err(failed.refusal("Git could not update the worktree.")),
+        };
+    }
     let source_commit = format!("{target}^{{commit}}");
     let (preview_tree, conflicts) =
         preview_merge(&linked, expected, &source_commit, deadline, cancelled)?;
@@ -226,23 +260,138 @@ pub(super) fn update_worktree(
     ))
 }
 
+/// Merge `branch`, which is at `commit`, as `git merge` does in a terminal.
+fn merge_branch(
+    git: &UserGit,
+    read: &RepositoryRead<'_>,
+    branch: &Path,
+    commit: gix::ObjectId,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+) -> Result<Result<(), Failed>, RpcError> {
+    let full = branch.as_os_str();
+    let short = OsStr::from_bytes(&full.as_bytes()[LOCAL_PREFIX.len()..]);
+    // Git names the branch in its message and conflict markers as given here.
+    // A tag of the same name would win, so the full name must do then.
+    let found = std::str::from_utf8(short.as_bytes())
+        .ok()
+        .and_then(|short| read.repo.try_find_reference(short).ok().flatten());
+    let unique = found.is_some_and(|found| {
+        found.name().as_bstr() == full.as_bytes()
+            && found.try_id().is_some_and(|id| id.detach() == commit)
+    });
+    let mut command = git.command(read);
+    command
+        .args(["merge", "--no-edit", "--"])
+        .arg(if unique { short } else { full });
+    UserGit::mutate(command, deadline, cancelled)
+}
+
+/// Why Git left a merge unfinished.
+enum Stopped {
+    Conflicts,
+    /// A hook, or signing, refused its commit.
+    Uncommitted,
+}
+
+/// None when no merge of `target` is unfinished in this checkout.
+fn stopped_merge(
+    read: &RepositoryRead<'_>,
+    target: gix::ObjectId,
+) -> Result<Option<Stopped>, RpcError> {
+    let merging = merge_file_names(read, "MERGE_HEAD", target)?;
+    let conflicts = unmerged(read)?;
+    Ok(match (merging, conflicts) {
+        // A squash merge stops without MERGE_HEAD.
+        (_, true) => Some(Stopped::Conflicts),
+        (true, false) => Some(Stopped::Uncommitted),
+        (false, false) => None,
+    })
+}
+
+/// Abort the merge Git left unfinished in the primary checkout, and say why it
+/// stopped.
+fn take_back_merge(
+    git: &UserGit,
+    root: &Path,
+    target: gix::ObjectId,
+    failed: &Failed,
+) -> Result<RpcError, RpcError> {
+    let read = RepositoryRead::open(root)?.ok_or_else(unverifiable)?;
+    let Some(stopped) = stopped_merge(&read, target)? else {
+        return Ok(failed.refusal("Git could not complete the merge."));
+    };
+    let mut command = git.command(&read);
+    command.args(["merge", "--abort"]);
+    // Only this request's merge. The request's end does not stop the abort.
+    let aborted = merge_file_names(&read, "MERGE_HEAD", target)?
+        && matches!(
+            UserGit::mutate(
+                command,
+                Instant::now() + ABORT_TIMEOUT,
+                &AtomicBool::new(false),
+            ),
+            Ok(Ok(()))
+        );
+    Ok(match (stopped, aborted) {
+        (Stopped::Conflicts, true) => error(
+            RpcErrorCode::Conflict,
+            "The branches have conflicting changes. The merge was aborted.",
+        ),
+        (Stopped::Conflicts, false) => error(
+            RpcErrorCode::Conflict,
+            "The branches have conflicting changes. Open a terminal in the primary checkout to resolve or abort the merge.",
+        ),
+        (Stopped::Uncommitted, true) => {
+            uncommitted("The merge could not be committed and was aborted.", failed)
+        }
+        (Stopped::Uncommitted, false) => uncommitted(
+            "The merge could not be committed. Open a terminal in the primary checkout to finish or abort it.",
+            failed,
+        ),
+    })
+}
+
+/// `refusal` with the first line a hook or Git wrote about the commit.
+fn uncommitted(refusal: &str, failed: &Failed) -> RpcError {
+    let line = failed
+        .first_line()
+        .filter(|line| !line.starts_with("Not committing merge"));
+    error(
+        RpcErrorCode::Conflict,
+        &match line {
+            Some(line) => format!("{refusal} {line}"),
+            None => refusal.to_owned(),
+        },
+    )
+}
+
 fn has_merge_conflicts(
     read: &RepositoryRead<'_>,
     expected: gix::ObjectId,
     target: gix::ObjectId,
 ) -> Result<bool, RpcError> {
+    Ok(merge_file_names(read, "MERGE_HEAD", target)?
+        && merge_file_names(read, "ORIG_HEAD", expected)?
+        && unmerged(read)?)
+}
+
+/// Whether Git's file `name` holds exactly `id`.
+fn merge_file_names(
+    read: &RepositoryRead<'_>,
+    name: &str,
+    id: gix::ObjectId,
+) -> Result<bool, RpcError> {
+    let admin = ConfinedDirectory::open(&read.layout.admin).map_err(|_| unverifiable())?;
+    let exact = format!("{id}\n");
+    Ok(admin
+        .read_unaliased(Path::new(name), exact.len())
+        .is_ok_and(|bytes| bytes == exact.as_bytes()))
+}
+
+fn unmerged(read: &RepositoryRead<'_>) -> Result<bool, RpcError> {
     use gix::index::entry::Stage;
 
-    let admin = ConfinedDirectory::open(&read.layout.admin).map_err(|_| unverifiable())?;
-    for (name, id) in [("MERGE_HEAD", target), ("ORIG_HEAD", expected)] {
-        let exact = format!("{id}\n");
-        if !admin
-            .read_unaliased(Path::new(name), exact.len())
-            .is_ok_and(|bytes| bytes == exact.as_bytes())
-        {
-            return Ok(false);
-        }
-    }
     let index = read.repo.index().map_err(|_| unverifiable())?;
     Ok(index
         .entries()

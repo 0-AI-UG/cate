@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Discarding a worktree in the Rust desktop, or cleaning up missing ones, asks about each running program and unsaved file first. A panel that starts new work meanwhile stays open.
 
+- Merge into Primary and Update from Primary in the Rust desktop use your own Git setup, with your merge settings, hooks, merge drivers and signing. A merge into the primary checkout that stops on conflicts is aborted.
+
 - Desktop browser status queries distinguish an answering control process from an available renderer.
 
 - The Unix desktop owns one browser host per workspace and reaps it on workspace close or device exit.

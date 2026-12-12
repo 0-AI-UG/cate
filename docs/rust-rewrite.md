@@ -4081,8 +4081,8 @@ inventory afterward.
 | Pull | `git pull origin` in the displayed checkout and branch; merges, rebases or fast-forwards as configured; conflicts stay in the checkout, Stage records each resolution and Commit finishes the merge; a rebase is finished in a terminal |
 | Push | `git push origin` after rechecking the displayed branch and commit; follows `push.default`, runs the pre-push hook, never forces on its own |
 | Merge (Fast-Forward) | Source ref and exact commit from the inventory into that checkout's attached HEAD, using local objects and the isolated fast-forward path |
-| Merge into Primary (confirmed) | From a verified linked worktree; binds both branch observations, refuses a dirty primary, previews before changing it; a clean divergent history can commit with primary and worktree tips as ordered parents |
-| Update from Primary | Confirms both tips and integrates into the clean linked checkout; conflicts stay there for local resolution; Fetch is separate |
+| Merge into Primary (confirmed) | From a verified linked worktree; binds both branch observations, refuses a dirty primary; `git merge` with the user's Git, so their fast-forward setting, merge drivers, hooks and signing apply; a conflict or refused commit is aborted |
+| Update from Primary | Confirms both tips and merges into the clean linked checkout with the user's Git; conflicts stay there for local resolution; Fetch is separate |
 
 ### Managed and adopted worktrees
 

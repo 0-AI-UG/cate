@@ -765,19 +765,19 @@ PRs and worktree lifecycle. Shared progress is observable, concurrent identical
 worktree operations coalesce, and interrupted creates/removals reconcile on start.
 
 In a trusted workspace, Stage, Discard, branch creation, switching and deletion,
-Stash, Pop and Commit follow the user's own Git setup, as Git does in the user's
-terminal. They use the `git` on the login shell's `PATH` with that shell's
-environment, and the system, global and repository configuration: includes,
-attributes, line endings, filters and hooks. Status and working comparisons
-apply the same conversions, so a file they call unchanged is one Git calls
-unchanged. The runtime leaves conversions to native Git instead of
-reimplementing them. Each Git process runs in its own process group under a
-deadline and never prompts. A program that a hook leaves running keeps running
-and does not hold up the operation. A hook that fails after the operation took
-effect is reported as that, not as a refused operation. Following the user's
-setup does not relax the checks below: an operation still binds what the client
-displayed, stays inside the checkout, and preserves staged changes. An untrusted
-workspace runs no Git program, filter or hook.
+Stash, Pop, Commit, Merge into Primary and Update from Primary follow the user's
+own Git setup, as Git does in the user's terminal. They use the `git` on the
+login shell's `PATH` with that shell's environment, and the system, global and
+repository configuration: includes, attributes, line endings, filters and hooks.
+Status and working comparisons apply the same conversions, so a file they call
+unchanged is one Git calls unchanged. The runtime leaves conversions to native
+Git instead of reimplementing them. Each Git process runs in its own process
+group under a deadline and never prompts. A program that a hook leaves running
+keeps running and does not hold up the operation. A hook that fails after the
+operation took effect is reported as that, not as a refused operation. Following
+the user's setup does not relax the checks below: an operation still binds what
+the client displayed, stays inside the checkout, and preserves staged changes.
+An untrusted workspace runs no Git program, filter or hook.
 
 Create and switch branch is an explicit operation on the selected checkout.
 The request carries the displayed HEAD and the exact start commit. The trusted
@@ -867,22 +867,28 @@ bookkeeping applies even when the branch does not advance.
 Merge into Primary confirms the attached branches of a verified linked
 worktree and its primary checkout. It requires a clean primary index and
 working tree. An untracked entry for a verified managed checkout is
-recognized as that checkout. Other untracked files block the merge.
-The runtime revalidates the source registration and both tips, then asks
-isolated native Git to preview the merge using local objects. A conflicting
-preview leaves the primary branch, index and files untouched. A clean preview
-that preserves protected checkout paths permits Git to fast-forward or
-create a merge commit under the repository's fast-forward policy. Merge
-commits use the resolved Git identity. This path refuses required signing
-and signature verification. External changes can race Git's preflight and
-merge; a failed native merge reports the resulting state for inspection.
+recognized as that checkout. Other untracked files block the merge, and so does
+another unfinished Git operation in either checkout. The runtime revalidates the
+source registration and both tips, refuses a branch that tracks files where a
+linked checkout lies, and then runs `git merge --no-edit` with the user's Git.
+Their configuration decides about fast-forwards, merge drivers, hooks, identity
+and signing. When the merge stops on conflicts, or a hook or signing refuses its
+commit, the runtime aborts it, so the primary checkout is as before. If Git
+cannot abort it, the refusal says so and leaves the merge to a terminal.
 
-Update from Primary integrates the confirmed local primary tip into a clean,
-verified linked checkout. Native Git applies the repository's fast-forward
-policy and can leave conflicts for resolution in that linked checkout. The
-runtime attributes a conflict to the observed linked HEAD and exact merge
-source. Fetch remains an explicit action. The primary checkout supplies
-committed history and retains its branch, index, and working files.
+Update from Primary merges the confirmed local primary tip into a clean,
+verified linked checkout in the same way. Conflicts, and a merge whose commit
+was refused, stay in that checkout to be finished there. The runtime attributes
+a conflict to the exact merge source. Fetch remains an explicit action. The
+primary checkout supplies committed history and retains its branch, index, and
+working files.
+
+On a host without a login shell, native Git runs isolated for both. It previews
+the merge using local objects first, and a conflicting preview leaves the
+primary branch, index and files untouched. Merge commits use the resolved Git
+identity, and required signing, signature verification, external merge drivers
+and custom merge options are refused. External changes can race Git's preflight
+and merge; a failed native merge reports the resulting state for inspection.
 
 An explicit Stage or Unstage uses an observation of its checkout, native
 paths, HEAD, Git administration identity and exact index bytes. A recognized

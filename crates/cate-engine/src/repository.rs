@@ -125,25 +125,47 @@ pub(crate) async fn call(
             )
         }
         Ok(rpc::Call::MergeWorktree(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             let git_identity = Arc::clone(git_identity);
             bounded_reply::<rpc::MergeWorktree>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        merge::merge_worktree(root, storage, request, &git_identity, &cancelled)
+                        merge::merge_worktree(
+                            root,
+                            storage,
+                            &git,
+                            request,
+                            &git_identity,
+                            &cancelled,
+                        )
                     })
                     .await,
             )
         }
         Ok(rpc::Call::UpdateWorktree(request)) => {
+            let git = match user_git(trust, sessions).await {
+                Ok(git) => git,
+                Err(error) => return Reply::Error(error),
+            };
             let interruption = status::Interruption::default();
             let cancelled = interruption.flag();
             let git_identity = Arc::clone(git_identity);
             bounded_reply::<rpc::UpdateWorktree>(
                 trust
                     .repository_index_operation(move |root, storage, _| {
-                        merge::update_worktree(root, storage, request, &git_identity, &cancelled)
+                        merge::update_worktree(
+                            root,
+                            storage,
+                            &git,
+                            request,
+                            &git_identity,
+                            &cancelled,
+                        )
                     })
                     .await,
             )
@@ -305,12 +327,7 @@ pub(crate) async fn call(
             };
             bounded_reply::<rpc::ForgetMissingWorktrees>(
                 trust
-                    .forget_missing_worktrees(
-                        document,
-                        request,
-                        git,
-                        close_worktree_panels,
-                    )
+                    .forget_missing_worktrees(document, request, git, close_worktree_panels)
                     .await,
             )
         }
