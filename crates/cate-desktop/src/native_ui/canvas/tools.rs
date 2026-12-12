@@ -414,7 +414,7 @@ impl WorkspaceCanvas {
                     self.dock_state.place_at = Some(center);
                     match worktree.clone() {
                         Some(worktree) => {
-                            self.close_worktree_menu();
+                            self.close_worktree_menu(window, cx);
                             self.in_checkout(Some(worktree), |view| view.spawn(*kind, window, cx));
                         }
                         None => self.spawn(*kind, window, cx),

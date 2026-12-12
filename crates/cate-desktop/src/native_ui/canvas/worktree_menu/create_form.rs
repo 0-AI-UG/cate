@@ -227,7 +227,7 @@ impl WorkspaceCanvas {
 
     fn close_worktree_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dock_state.worktree_menu.create = None;
-        self.focus.focus(window, cx);
+        self.focus_worktree_menu(window, cx);
         cx.notify();
     }
 

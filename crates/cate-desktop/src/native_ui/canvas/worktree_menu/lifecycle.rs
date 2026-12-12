@@ -88,8 +88,13 @@ impl WorkspaceCanvas {
                 .flatten();
             menu.lifecycle = Arc::clone(screen);
             // A created worktree closes the form, as legacy `onSubmit`.
-            if created {
-                menu.create = None;
+            if created && menu.create.take().is_some() {
+                let (window, card) = (menu.window, menu.focus.clone());
+                cx.defer(move |cx| {
+                    if let (Some(window), Some(card)) = (window, card) {
+                        let _ = window.update(cx, |_, window, cx| card.focus(window, cx));
+                    }
+                });
             }
             if let Some(kept) = kept {
                 self.editor_kept(kept, cx);
@@ -170,8 +175,9 @@ impl WorkspaceCanvas {
                             .icon(Icon::default().path("icons/close.svg"))
                             .accessibility_label("Dismiss"),
                         cx,
-                        |view, _, cx| {
+                        |view, window, cx| {
                             cx.stop_propagation();
+                            view.focus_worktree_menu(window, cx);
                             view.send_worktree_intent(WorktreeIntent::DismissError);
                             cx.notify();
                         },
@@ -209,8 +215,9 @@ impl WorkspaceCanvas {
                                     .xsmall()
                                     .label("Cancel"),
                                 cx,
-                                move |view, _, cx| {
+                                move |view, window, cx| {
                                     cx.stop_propagation();
+                                    view.focus_worktree_menu(window, cx);
                                     view.send_worktree_intent(WorktreeIntent::Cancel(Arc::clone(
                                         &cancel,
                                     )));
@@ -223,8 +230,9 @@ impl WorkspaceCanvas {
                                     .xsmall()
                                     .label(confirmation.confirm),
                                 cx,
-                                move |view, _, cx| {
+                                move |view, window, cx| {
                                     cx.stop_propagation();
+                                    view.focus_worktree_menu(window, cx);
                                     view.send_worktree_intent(WorktreeIntent::Confirm(Arc::clone(
                                         &confirm,
                                     )));

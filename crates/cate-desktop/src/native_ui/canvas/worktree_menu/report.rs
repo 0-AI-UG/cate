@@ -163,6 +163,7 @@ impl WorkspaceCanvas {
                 .id(format!("canvas-worktree-pull-request-{index}"))
                 .role(Role::Link)
                 .aria_label(label.clone())
+                .map(|pill| super::reachable(pill, theme.border_focus))
                 .flex()
                 .items_center()
                 .gap(ui_px(3.0))

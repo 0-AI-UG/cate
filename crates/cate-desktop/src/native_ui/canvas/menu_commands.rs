@@ -100,7 +100,7 @@ impl WorkspaceCanvas {
                 self.run_claim(claim, window, cx);
             }
             CanvasCommand::OpenWorktreeMenu => {
-                self.toggle_worktree_menu();
+                self.toggle_worktree_menu(window, cx);
                 cx.notify();
             }
             CanvasCommand::Undo | CanvasCommand::Redo => {

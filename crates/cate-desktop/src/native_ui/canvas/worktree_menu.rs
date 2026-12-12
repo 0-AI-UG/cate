@@ -27,11 +27,11 @@ use crate::native_ui::{
     worktree_lifecycle::{WorktreeIntent, WorktreeLifecycleScreen},
 };
 use cate_model::{
-    Document, Operation, PRIMARY_WORKTREE_COLOR, WORKTREE_COLORS, Worktree, WorktreeId,
+    Document, Operation, PRIMARY_WORKTREE_COLOR, PanelId, WORKTREE_COLORS, Worktree, WorktreeId,
 };
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Entity, Hsla, KeyDownEvent, MouseButton, Role, Subscription,
-    Window,
+    AnyElement, AnyWindowHandle, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, Role, Stateful, Subscription, Window,
     base::Selectable,
     component::{
         Icon, Sizable,
@@ -71,6 +71,12 @@ pub(super) struct WorktreeMenu {
     pub tab_switch: Option<super::worktree_tab_switch::TabSwitchMenu>,
     /// The Editor move this window asked for last.
     pub editor_move: Option<super::worktree_tab_switch::EditorMove>,
+    /// The open card, which keeps Tab and the arrow keys inside.
+    pub focus: Option<FocusHandle>,
+    /// The window the menu opened in.
+    window: Option<AnyWindowHandle>,
+    /// What had the keyboard before: the focused element and its terminal.
+    before: Option<(Option<FocusHandle>, Option<PanelId>)>,
     /// The workspace's worktree lifecycle session, as last published.
     lifecycle: Arc<WorktreeLifecycleScreen>,
 }
@@ -331,6 +337,7 @@ impl WorkspaceCanvas {
             theme.hover,
             theme.border_subtle,
         );
+        let ring = theme.border_focus;
         let color = cx.cate().worktree_color(&row.color).unwrap_or(muted);
         let menu = &self.dock_state.worktree_menu;
         let selected = menu.is_selected(&row.key);
@@ -348,6 +355,7 @@ impl WorkspaceCanvas {
                 .id(format!("canvas-worktree-color-{index}"))
                 .role(Role::Button)
                 .aria_label("Change color")
+                .when(record.is_some(), |dot| reachable(dot, ring))
                 .flex_none()
                 .size(ui_px(14.0))
                 .flex()
@@ -377,7 +385,7 @@ impl WorkspaceCanvas {
                 .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         view.dock_state.worktree_menu.rename = None;
-                        view.focus.focus(window, cx);
+                        view.focus_worktree_menu(window, cx);
                         cx.stop_propagation();
                         cx.notify();
                     }
@@ -473,14 +481,16 @@ impl WorkspaceCanvas {
                         .id(format!("canvas-worktree-swatch-{index}-{key}"))
                         .role(Role::Button)
                         .aria_label(key)
+                        .map(|swatch| reachable(swatch, ring))
                         .size(ui_px(14.0))
                         .rounded_full()
                         .cursor_pointer()
                         .bg(swatch)
                         .when(key == current, |dot| dot.border_2().border_color(text))
-                        .on_click(cx.listener(move |view, _, _, cx| {
+                        .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
                             view.dock_state.worktree_menu.recoloring = None;
+                            view.focus_worktree_menu(window, cx);
                             if let Some(operation) = recolor(&view.document, &record, key) {
                                 view.send_worktree_edit(operation);
                             }
@@ -497,6 +507,7 @@ impl WorkspaceCanvas {
             .role(Role::ListItem)
             .aria_label(row.name.clone())
             .aria_selected(selected)
+            .map(|row| reachable(row, ring))
             .px(ui_px(6.0))
             .py_1()
             .rounded_md()
@@ -539,9 +550,9 @@ impl WorkspaceCanvas {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let theme = &cx.cate().app;
         let (text, hover, border) = (theme.text_primary, theme.hover, theme.border_subtle);
+        let ring = theme.border_focus;
         let item = |id: String, label: String| {
-            div()
-                .id(id)
+            reachable(div().id(id), ring)
                 .role(Role::MenuItem)
                 .aria_label(label.clone())
                 .h(ui_px(24.0))
@@ -570,9 +581,9 @@ impl WorkspaceCanvas {
                     format!("canvas-worktree-publish-{index}"),
                     "Publish branch".into(),
                 )
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
-                    view.dock_state.worktree_menu.more = None;
+                    view.close_row_actions(window, cx);
                     view.send_worktree_intent(WorktreeIntent::Publish(publish.clone()));
                     cx.notify();
                 })),
@@ -582,9 +593,9 @@ impl WorkspaceCanvas {
                     format!("canvas-worktree-pull-request-item-{index}"),
                     pull.label().into(),
                 )
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
-                    view.dock_state.worktree_menu.more = None;
+                    view.close_row_actions(window, cx);
                     view.run_pull_request_item(&pull, cx);
                     cx.notify();
                 })),
@@ -597,9 +608,9 @@ impl WorkspaceCanvas {
                         format!("canvas-worktree-update-{index}"),
                         format!("Update from {primary}"),
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
-                        view.dock_state.worktree_menu.more = None;
+                        view.close_row_actions(window, cx);
                         view.send_worktree_intent(WorktreeIntent::Update(id.clone()));
                         cx.notify();
                     })),
@@ -609,9 +620,9 @@ impl WorkspaceCanvas {
                         format!("canvas-worktree-merge-{index}"),
                         format!("Merge into {primary}"),
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
-                        view.dock_state.worktree_menu.more = None;
+                        view.close_row_actions(window, cx);
                         view.send_worktree_intent(WorktreeIntent::PrepareMerge(merge.clone()));
                         cx.notify();
                     })),
@@ -626,7 +637,7 @@ impl WorkspaceCanvas {
                     item(format!("canvas-worktree-rename-{index}"), "Rename…".into()).on_click(
                         cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
-                            view.dock_state.worktree_menu.more = None;
+                            view.close_row_actions(window, cx);
                             view.begin_worktree_rename(
                                 rename_record.clone(),
                                 seed.clone(),
@@ -641,11 +652,10 @@ impl WorkspaceCanvas {
                         format!("canvas-worktree-recolor-{index}"),
                         "Change color…".into(),
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
-                        let menu = &mut view.dock_state.worktree_menu;
-                        menu.more = None;
-                        menu.recoloring = Some(record.clone());
+                        view.close_row_actions(window, cx);
+                        view.dock_state.worktree_menu.recoloring = Some(record.clone());
                         cx.notify();
                     })),
                 );
@@ -657,9 +667,9 @@ impl WorkspaceCanvas {
                     format!("canvas-worktree-discard-{index}"),
                     lifecycle::discard_label(targets.len()),
                 )
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
-                    view.dock_state.worktree_menu.more = None;
+                    view.close_row_actions(window, cx);
                     let targets = view.discard_request(&targets, cx);
                     view.send_worktree_intent(WorktreeIntent::PrepareDiscard(targets));
                     cx.notify();
@@ -667,6 +677,12 @@ impl WorkspaceCanvas {
             );
         }
         list
+    }
+
+    /// A picked row of "More actions" takes the list along.
+    fn close_row_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock_state.worktree_menu.more = None;
+        self.focus_worktree_menu(window, cx);
     }
 
     fn begin_worktree_rename(
@@ -714,7 +730,7 @@ impl WorkspaceCanvas {
         if let Some(operation) = relabel(&self.document, &rename.id, &rename.seed, &label) {
             self.send_worktree_edit(operation);
         }
-        self.focus.focus(window, cx);
+        self.focus_worktree_menu(window, cx);
         cx.notify();
     }
 
@@ -732,19 +748,97 @@ impl WorkspaceCanvas {
             .is_err();
     }
 
-    /// Opens or closes the toolbar's Worktrees menu.
-    pub(super) fn toggle_worktree_menu(&mut self) {
+    /// Opens or closes the toolbar's Worktrees menu. The keyboard goes along.
+    pub(super) fn toggle_worktree_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dock_state.toolbar_worktrees {
-            return self.close_worktree_menu();
+            return self.close_worktree_menu(window, cx);
         }
         let focused = self.focused_checkout();
-        self.dock_state.worktree_menu.open(focused);
+        let before = (window.focused(cx), self.terminal_focus.clone());
+        self.report_terminal_focus(false);
+        self.terminal_focus = None;
+        let menu = &mut self.dock_state.worktree_menu;
+        menu.open(focused);
+        menu.before = Some(before);
+        menu.window = Some(window.window_handle());
+        menu.focus.get_or_insert_with(|| cx.focus_handle());
         self.dock_state.toolbar_worktrees = true;
+        self.focus_worktree_menu(window, cx);
         self.load_worktree_reports();
     }
 
-    pub(super) fn close_worktree_menu(&mut self) {
+    pub(super) fn close_worktree_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = &mut self.dock_state.worktree_menu;
+        let has_keyboard = window.focused(cx).is_none()
+            || menu
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.contains_focused(window, cx));
+        if let Some((focused, terminal)) = menu.before.take()
+            && has_keyboard
+        {
+            self.terminal_focus = terminal.filter(|panel| self.document.panels.contains_key(panel));
+            focused
+                .unwrap_or_else(|| self.focus.clone())
+                .focus(window, cx);
+        }
         self.dock_state.toolbar_worktrees = false;
         self.dock_state.worktree_menu.close();
     }
+
+    /// Gives the keyboard to the menu, also when the pressed control is gone.
+    fn focus_worktree_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = &self.dock_state.worktree_menu;
+        match menu.focus.as_ref() {
+            Some(focus) if self.dock_state.toolbar_worktrees => focus.focus(window, cx),
+            _ => self.focus.focus(window, cx),
+        }
+    }
+
+    /// The arrows move between the controls as Tab does, and stop at the ends.
+    /// Escape closes what is open in a row, then the menu. A text field keeps
+    /// its own keys.
+    pub(super) fn worktree_menu_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = &mut self.dock_state.worktree_menu;
+        if event.keystroke.modifiers.modified() || menu.create.is_some() || menu.rename.is_some() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" if menu.more.take().is_some() | menu.recoloring.take().is_some() => {
+                self.focus_worktree_menu(window, cx);
+            }
+            "escape" => self.close_worktree_menu(window, cx),
+            key @ ("up" | "down") => {
+                let before = window.focused(cx);
+                if key == "down" {
+                    window.focus_next(cx);
+                } else {
+                    window.focus_prev(cx);
+                }
+                let card = menu.focus.as_ref();
+                if !card.is_some_and(|card| card.contains_focused(window, cx))
+                    && let Some(before) = before
+                {
+                    before.focus(window, cx);
+                }
+            }
+            // The canvas has its own meaning for a plain key.
+            _ => {}
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+/// Puts a control that is not a button in the Tab order. Return and Space
+/// press it.
+fn reachable(control: Stateful<Div>, ring: Hsla) -> Stateful<Div> {
+    control
+        .tab_index(0)
+        .focus_visible(move |style| style.border_1().border_color(ring))
 }

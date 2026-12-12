@@ -1503,14 +1503,22 @@ impl RepositoryPane {
                                     .child(div().min_w_0().text_ellipsis_middle().child(label)),
                             )
                             .when_some(badge, |row, badge| {
+                                let conflict = file.kind == ChangeKind::Conflicted;
                                 row.child(
                                     div()
+                                        .id("repository-file-badge")
+                                        .role(Role::Label)
+                                        .aria_label(badge)
                                         .flex_none()
                                         .px_1()
                                         .rounded_sm()
                                         .bg(cx.theme().secondary)
                                         .text_xs()
-                                        .text_color(muted)
+                                        .text_color(if conflict {
+                                            cx.theme().warning
+                                        } else {
+                                            muted
+                                        })
                                         .child(badge),
                                 )
                             })

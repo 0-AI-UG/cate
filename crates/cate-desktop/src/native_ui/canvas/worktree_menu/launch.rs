@@ -101,7 +101,7 @@ impl WorkspaceCanvas {
                 if std::mem::take(&mut view.dock_state.suppress_spawn_click) {
                     return;
                 }
-                view.close_worktree_menu();
+                view.close_worktree_menu(window, cx);
                 view.in_checkout(Some(pressed.clone()), |view| view.spawn(kind, window, cx));
                 cx.notify();
             },

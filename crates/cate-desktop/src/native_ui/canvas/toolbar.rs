@@ -26,7 +26,7 @@ use cate_model::{
 use gpui_kit::{
     AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role,
     Window,
-    base::{Disableable, Selectable},
+    base::{Disableable, FocusTrapElement, Selectable},
     canvas,
     component::{
         Icon, Sizable,
@@ -586,21 +586,30 @@ impl WorkspaceCanvas {
             .selected(open || self.focused_checkout().is_some())
             .disabled(!editable),
             cx,
-            |view, _, cx| {
-                view.toggle_worktree_menu();
+            |view, window, cx| {
+                view.toggle_worktree_menu(window, cx);
                 cx.notify();
             },
         );
         let list = open.then(|| {
-            let card = self.render_worktree_menu(cx);
+            // The card is wider than its holder, which is as wide as the button.
+            let card = self
+                .render_worktree_menu(cx)
+                .on_mouse_down_out(cx.listener(|view, _, window, cx| {
+                    view.close_worktree_menu(window, cx);
+                    cx.notify();
+                }))
+                .on_key_down(cx.listener(Self::worktree_menu_key));
+            let card = match self.dock_state.worktree_menu.focus.as_ref() {
+                Some(focus) => card
+                    .focus_trap("canvas-worktree-menu-focus", focus)
+                    .into_any_element(),
+                None => card.into_any_element(),
+            };
             let holder = div()
                 .absolute()
                 .flex()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                    view.close_worktree_menu();
-                    cx.notify();
-                }));
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
             if horizontal {
                 holder
                     .left_0()

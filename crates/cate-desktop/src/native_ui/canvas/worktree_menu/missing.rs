@@ -61,8 +61,9 @@ impl WorkspaceCanvas {
             bind_button_action(
                 button.ghost().xsmall().disabled(busy),
                 cx,
-                move |view, _, cx| {
+                move |view, window, cx| {
                     cx.stop_propagation();
+                    view.focus_worktree_menu(window, cx);
                     let targets = view.discard_request(&worktrees, cx);
                     view.send_worktree_intent(WorktreeIntent::ForgetMissing { targets, all });
                     cx.notify();
@@ -158,8 +159,9 @@ impl WorkspaceCanvas {
                     .label("Initialize git repository")
                     .disabled(busy),
                 cx,
-                |view, _, cx| {
+                |view, window, cx| {
                     cx.stop_propagation();
+                    view.focus_worktree_menu(window, cx);
                     view.send_worktree_intent(WorktreeIntent::Initialize);
                     cx.notify();
                 },
