@@ -977,16 +977,16 @@ extension MacOSProbeInput {
                     throw ProbeError("the detached Editor had no native Close window button")
                 }
                 try press(close, until: deadline, name: "Close detached dirty Editor window")
-                try await answerDockDialog("OK", in: detached, pid: pid, titled: "Close this window and its 1 panel?",
-                                           offering: ["OK", "Cancel"], until: deadline)
                 do {
+                    try await answerDockDialog("OK", in: detached, pid: pid, titled: "Close this window and its 1 panel?",
+                                               offering: ["OK", "Cancel"], until: deadline)
                     try await answerDockDialog(answer, in: detached, pid: pid,
                                                offering: ["Save", "Don't Save", "Cancel"], until: deadline)
                 } catch {
                     let current = try? recorded()
                     let editors = try? JSONDecoder().decode(PanelKinds.self, from: Data(contentsOf: durable))
                         .document.panels
-                    trace("after confirming close: \(ownedWindowIDs(pid: pid).count) native windows, "
+                    trace("after requesting close: \(ownedWindowIDs(pid: pid).count) native windows, "
                           + "detached record \(current?.windows[detachedID] != nil), "
                           + "panel record \(editors?[items[1]] != nil), "
                           + "original bytes \((try? Data(contentsOf: file)) == Data(originalText.utf8))")
