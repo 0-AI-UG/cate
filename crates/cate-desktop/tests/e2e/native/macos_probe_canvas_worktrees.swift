@@ -552,14 +552,56 @@ extension MacOSProbeInput {
                 try clickRepositoryFixture(item.element, pid: pid)
                 return
             }
-            for _ in 0..<18 {
-                if let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid),
-                   CFEqual(focused, item.element) {
+            func liveFocus() throws -> (element: AXUIElement?, atTarget: Bool)? {
+                guard let window = focusedWindow(app, pid: pid), CFEqual(window, item.window),
+                      let menu = try unique(in: window, pid: pid, role: kAXMenuRole, label: "Worktrees"),
+                      let target = try unique(in: menu, pid: pid, role: role, label: label) else { return nil }
+                let focused = ownedElement(app, kAXFocusedUIElementAttribute, pid: pid)
+                return (focused, focused.map { CFEqual($0, target) } == true
+                    || attribute(target, kAXFocusedAttribute) as? Bool == true)
+            }
+            func describe(_ element: AXUIElement?) -> String {
+                guard let element else { return "none" }
+                let role = attribute(element, kAXRoleAttribute) as? String ?? "unknown role"
+                let label = [kAXTitleAttribute, kAXDescriptionAttribute]
+                    .compactMap { attribute(element, $0) as? String }.first { !$0.isEmpty } ?? "unlabeled"
+                return "\(role) \(label)"
+            }
+            // Create follows the checkout rows and precedes only missing-checkout cleanup.
+            let modifiers: CGEventFlags = label == "Create new worktree…" ? .maskShift : []
+            let clock = ContinuousClock()
+            let limit = min(deadline, clock.now.advanced(by: .seconds(6)))
+            var visited: [AXUIElement] = []
+            var observed: [String] = []
+            guard var focus = try liveFocus() else { throw ProbeError("Worktrees closed before focusing \(label)") }
+            while clock.now < limit {
+                observed.append(describe(focus.element))
+                if focus.atTarget {
                     try await pressShortcut(49, flags: [], app: app, pid: pid, until: deadline)
                     return
                 }
-                try await pressShortcut(48, flags: [], app: app, pid: pid, until: deadline)
+                if let element = focus.element {
+                    if visited.contains(where: { CFEqual($0, element) }) { break }
+                    visited.append(element)
+                }
+                let previous = focus.element
+                try await pressShortcut(48, flags: modifiers, app: app, pid: pid, until: limit)
+                do {
+                    focus = try await waitFor(
+                        until: min(limit, clock.now.advanced(by: .milliseconds(750))),
+                        failure: "keyboard focus did not move within Worktrees while looking for \(label)"
+                    ) {
+                        guard let next = try liveFocus() else { throw ProbeError("Worktrees closed while looking for \(label)") }
+                        if next.atTarget { return next }
+                        guard let element = next.element, previous.map({ !CFEqual($0, element) }) ?? true else { return nil }
+                        return next
+                    }
+                } catch {
+                    trace("Worktrees focus while looking for \(label): \(observed.joined(separator: " → "))")
+                    throw error
+                }
             }
+            trace("Worktrees focus while looking for \(label): \(observed.joined(separator: " → "))")
             throw ProbeError("keyboard navigation could not focus \(label)")
         }
         func type(_ text: String) async throws {
