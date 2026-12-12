@@ -32,7 +32,7 @@ async fn two_split_terminal_ptys_receive_their_own_focus_changes_and_right_only_
     assert!(matches!(
         children.as_slice(),
         [Dock::Stack { panels: left, .. }, Dock::Stack { panels: right, .. }]
-            if left == &[terminal_panel()] && right == &[right_panel.clone()]
+            if left == &[terminal_panel()] && right == std::slice::from_ref(&right_panel)
     ));
 
     fs::write(

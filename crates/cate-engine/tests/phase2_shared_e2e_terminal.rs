@@ -508,10 +508,10 @@ async fn raw_input(client: &mut LocalReconnectSession, terminal: u64, input: &[u
     let intent = client.terminal_input(terminal, input.to_vec()).unwrap();
     let result = timeout(WAIT, async {
         loop {
-            if let Some(result) = client.take_terminal_result() {
-                if result.intent == intent {
-                    return result;
-                }
+            if let Some(result) = client.take_terminal_result()
+                && result.intent == intent
+            {
+                return result;
             }
             client.step().await.unwrap();
         }
@@ -826,7 +826,7 @@ async fn either_peer_can_read_the_same_revision_bound_native_terminal_text() {
             kind: terminal::TerminalSelectionKind::Visible,
         };
         let pending = client
-            .copy_terminal_text(cursor.clone(), selection)
+            .copy_terminal_text(cursor.clone(), selection.clone())
             .unwrap();
         let result = timeout(WAIT, async {
             loop {
@@ -839,7 +839,10 @@ async fn either_peer_can_read_the_same_revision_bound_native_terminal_text() {
         .await
         .expect("expected terminal text response");
         assert_eq!(result.read, pending);
-        assert_eq!(result.cursor, cursor);
+        assert_eq!(
+            result.target,
+            terminal::TerminalTextTarget::Observed { cursor, selection }
+        );
         let response = result.result.unwrap();
         assert!(response.text.contains("api-read-42"));
         reads.push(response.text);
