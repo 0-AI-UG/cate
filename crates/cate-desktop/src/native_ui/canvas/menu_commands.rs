@@ -1,7 +1,11 @@
 //! The canvas commands the shell runs from the menu bar (legacy File > New,
 //! Close Panel, Edit > Undo/Redo and the View/Go canvas actions).
 
-use super::{WorkspaceCanvas, tab_menu::TabMenuItem, tools::SpawnKind};
+use super::{
+    WorkspaceCanvas,
+    tab_menu::{PANEL_ACTION_COUNT, PanelAction},
+    tools::SpawnKind,
+};
 use cate_client::LayoutHistoryDirection;
 use cate_model::{PanelId, interaction::CanvasAction};
 use gpui_kit::{Context, Window};
@@ -12,14 +16,8 @@ pub(in crate::native_ui) enum CanvasCommand {
     NewFilesPanel,
     NewTerminal,
     NewBrowser,
-    /// Closes the focused panel (legacy `closePanel`, Command-W).
-    ClosePanel,
-    /// Renames the focused panel in its tab (legacy `renamePanel`,
-    /// Command-R; a focused Browser keeps Command-R for Reload).
-    RenamePanel,
-    /// Moves the focused canvas panel into the dock beside its canvas
-    /// (legacy Window › `moveIntoDock`).
-    MoveIntoDock,
+    /// An action on the focused panel.
+    Panel(PanelAction),
     /// Opens the toolbar's worktree list (legacy `openWorktreeMenu`,
     /// Option-Command-W) while two or more checkouts are ready.
     OpenWorktreeMenu,
@@ -34,9 +32,7 @@ impl CanvasCommand {
             Self::NewFilesPanel => "New Files Panel",
             Self::NewTerminal => "New Terminal",
             Self::NewBrowser => "New Browser",
-            Self::ClosePanel => "Close Panel",
-            Self::RenamePanel => "Rename Focused Panel",
-            Self::MoveIntoDock => "Move Panel into Dock",
+            Self::Panel(action) => action.title(),
             Self::OpenWorktreeMenu => "Parallel Worktrees",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -61,7 +57,7 @@ impl WorkspaceCanvas {
             CanvasCommand::NewFilesPanel => self.spawn(SpawnKind::Files, window, cx),
             CanvasCommand::NewTerminal => self.spawn(SpawnKind::Terminal, window, cx),
             CanvasCommand::NewBrowser => self.spawn(SpawnKind::Browser, window, cx),
-            CanvasCommand::ClosePanel => {
+            CanvasCommand::Panel(PanelAction::Close) => {
                 if let Some(panel) = self
                     .keyboard_editor(window, cx)
                     .or_else(|| self.focused_panel())
@@ -69,22 +65,12 @@ impl WorkspaceCanvas {
                     self.close_tabs(&[panel], window, cx);
                 }
             }
-            CanvasCommand::RenamePanel => {
-                if let Some(panel) = self.focused_panel() {
-                    self.begin_tab_rename(&panel, window, cx);
-                }
-            }
-            CanvasCommand::MoveIntoDock => {
+            CanvasCommand::Panel(action) => {
                 if let Some(panel) = self.focused_panel()
-                    && matches!(
-                        self.document
-                            .placements()
-                            .ok()
-                            .and_then(|mut placements| placements.remove(&panel)),
-                        Some(cate_model::Placement::Canvas { .. })
-                    )
+                    && self.panel_actions(&panel).concat().contains(&action)
                 {
-                    self.move_into_dock(&panel, cx);
+                    self.run_panel_action(&panel, action, window, cx);
+                    cx.notify();
                 }
             }
             CanvasCommand::OpenWorktreeMenu => {
@@ -113,6 +99,17 @@ impl WorkspaceCanvas {
         }
     }
 
+    /// The actions that can run on the focused panel, by `PanelAction`.
+    pub(in crate::native_ui) fn focused_actions(&self) -> [bool; PANEL_ACTION_COUNT] {
+        let mut can = [false; PANEL_ACTION_COUNT];
+        if let Some(panel) = self.focused_panel() {
+            for action in self.panel_actions(&panel).concat() {
+                can[action as usize] = true;
+            }
+        }
+        can
+    }
+
     /// Takes the keyboard (the shell restores focus here).
     pub(in crate::native_ui) fn take_keyboard(
         &mut self,
@@ -131,16 +128,6 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         self.close_tabs(panels, window, cx);
-    }
-
-    /// The sidebar panel tree's Move into New Window.
-    pub(in crate::native_ui) fn move_panel_to_window(
-        &mut self,
-        panel: &PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_tab_menu_item(panel, TabMenuItem::MoveToWindow, window, cx);
     }
 
     /// The sidebar panel tree's in-place Rename.

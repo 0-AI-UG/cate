@@ -307,10 +307,10 @@ extension MacOSProbeInput {
                                            until: min(deadline, clock.now.advanced(by: .seconds(8))))
             try await pressDesktopControl("Reveal Browser", app: app, pid: pid,
                                            until: min(deadline, clock.now.advanced(by: .seconds(8))))
-            guard let rename = appShellMenuItem("File", "Rename Focused Panel", app: app) else {
-                throw ProbeError("File had no Rename Focused Panel item")
+            guard let rename = appShellMenuItem("File", "Rename Panel", app: app) else {
+                throw ProbeError("File had no Rename Panel item")
             }
-            try press(rename, until: deadline, name: "Rename Focused Panel")
+            try press(rename, until: deadline, name: "Rename Panel")
             try await replaceDesktopText("Panel title", role: kAXTextFieldRole, from: "Browser", to: title,
                                          app: app, pid: pid, until: min(deadline, clock.now.advanced(by: .seconds(8))))
             try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)

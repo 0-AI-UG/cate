@@ -1,30 +1,26 @@
-//! The sidebar's right-click menus (legacy `WorkspaceRow`): a workspace
-//! row's actions and a panel row's Rename (in place), Move into New Window
-//! and Close. Escape or a click elsewhere closes a menu; the panel actions
-//! run through the shown canvas like its tab menu.
+//! The sidebar's right-click menus: a workspace row's actions, and for a
+//! panel row the panel's own menu, whose Rename edits the row in place.
 
 use super::{
     WorkspacesView,
-    design::{ActiveCateTheme, metrics::ROW_HEIGHT},
+    canvas::RunRename,
+    design::{At, Menu, MenuRow, Picked, show_menu},
     palette::ShellCommand,
     shell::SettingsPage,
     worker::{Request, Screen},
 };
-use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
 use cate_model::PanelId;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Point, Role, Subscription, Window, anchored,
+    AnyElement, ClipboardItem, Context, Entity, KeyDownEvent, MouseButton, Subscription, Window,
     component::{
         Sizable,
         input::{Input, InputEvent, InputState},
     },
-    deferred, div,
+    div,
     prelude::*,
-    px,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum MenuTarget {
@@ -34,11 +30,6 @@ pub(super) enum MenuTarget {
     Selection(usize),
     /// A workspace running in the background.
     Background(PathBuf),
-}
-
-pub(super) struct SidebarMenu {
-    target: MenuTarget,
-    at: Point<Pixels>,
 }
 
 /// A panel row's title edited in place; Enter or leaving the field
@@ -58,13 +49,11 @@ enum Item {
     Share,
     WorkspaceSettings,
     CopyDirectory,
+    Skills,
     CloseAllPanels,
     CloseWorkspace,
     CloseSelected,
     RenameWorkspace,
-    Rename,
-    MoveToWindow,
-    Close,
 }
 
 impl Item {
@@ -80,36 +69,35 @@ impl Item {
             Self::CloseWorkspace => "Close Workspace",
             Self::CloseSelected => "Close Selected Workspaces",
             Self::RenameWorkspace => "Rename Workspace",
-            Self::Rename => "Rename",
-            Self::MoveToWindow => "Move into New Window",
-            Self::Close => "Close",
+            Self::Skills => "Skills…",
+        }
+    }
+
+    /// The command whose key the row shows.
+    fn command(self) -> Option<ShellCommand> {
+        match self {
+            Self::Share => Some(ShellCommand::ShareWorkspace),
+            Self::Skills => Some(ShellCommand::Skills),
+            _ => None,
         }
     }
 }
 
-/// A workspace row's menu in legacy order, each item with whether it is
+/// A workspace row's menu in Electron's order, each item with whether it is
 /// enabled. Opening another workspace is the row's click; the actions on a
 /// workspace's contents need it shown.
 fn workspace_items(current: bool, directory: bool, panels: bool) -> Vec<Vec<(Item, bool)>> {
     vec![
+        vec![(Item::SelectWorkspace, !current)],
         vec![
-            (Item::SelectWorkspace, !current),
             (Item::Share, current),
+            (Item::Skills, current),
             (Item::RenameWorkspace, true),
             (Item::WorkspaceSettings, current),
-        ],
-        vec![
             (Item::CopyDirectory, directory),
             (Item::CloseAllPanels, current && panels),
         ],
         vec![(Item::CloseWorkspace, true)],
-    ]
-}
-
-fn panel_items() -> Vec<Vec<(Item, bool)>> {
-    vec![
-        vec![(Item::Rename, true), (Item::MoveToWindow, true)],
-        vec![(Item::Close, true)],
     ]
 }
 
@@ -123,11 +111,12 @@ fn working_directory(workspace: &DesktopWorkspace) -> Option<String> {
 }
 
 impl WorkspacesView {
-    /// Opens a row's menu at the pointer (a right-click on the row).
+    /// Opens a row's menu, at the pointer or under its "more" button.
     pub(super) fn open_sidebar_menu(
         &mut self,
         target: MenuTarget,
-        event: &MouseDownEvent,
+        at: At,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
@@ -137,20 +126,29 @@ impl WorkspacesView {
             }
             (target, _) => target,
         };
-        self.sidebar_menu = Some(SidebarMenu {
-            target,
-            at: event.position,
-        });
-        cx.notify();
+        let Screen::Workspace { folder, .. } = &self.snapshot.screen else {
+            return;
+        };
+        let (label, groups) = self.sidebar_menu_rows(&folder.clone(), target, cx);
+        show_menu(
+            Menu {
+                id: "sidebar-row-menu".into(),
+                label: label.into(),
+                groups,
+                at,
+            },
+            window,
+            cx,
+        );
     }
 
-    /// Escape closes an open row menu, else cancels a panel rename.
-    pub(super) fn escape_sidebar_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.sidebar_menu.take().is_some() || self.panel_rename.take().is_some() {
+    /// Escape cancels a panel rename.
+    pub(super) fn cancel_panel_rename(&mut self, cx: &mut Context<Self>) -> bool {
+        let renaming = self.panel_rename.take().is_some();
+        if renaming {
             cx.notify();
-            return true;
         }
-        false
+        renaming
     }
 
     fn shown_document_panels(&self) -> Vec<PanelId> {
@@ -163,105 +161,70 @@ impl WorkspacesView {
         }
     }
 
-    /// The open row menu, drawn above the window at the pointer.
-    pub(super) fn render_sidebar_menu(
+    fn sidebar_menu_rows(
         &self,
         folder: &DesktopWorkspace,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let menu = self.sidebar_menu.as_ref()?;
-        let (groups, name) = match &menu.target {
+        target: MenuTarget,
+        cx: &mut Context<Self>,
+    ) -> (&'static str, Vec<Vec<MenuRow>>) {
+        let (label, groups) = match &target {
             MenuTarget::Workspace(workspace) => (
+                "Workspace Menu",
                 workspace_items(
                     workspace == folder,
                     working_directory(workspace).is_some(),
                     !self.shown_document_panels().is_empty(),
                 ),
-                "Workspace Menu",
             ),
-            MenuTarget::Panel(_) => (panel_items(), "Panel Menu"),
+            MenuTarget::Panel(panel) => {
+                let view = cx.weak_entity();
+                let renamed = panel.clone();
+                let rename: RunRename = Rc::new(move |window, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.begin_panel_rename(&renamed, window, cx);
+                    });
+                });
+                let groups = self.canvas.as_ref().map(|(_, canvas)| {
+                    canvas.update(cx, |canvas, cx| canvas.panel_menu(panel, Some(rename), cx))
+                });
+                return ("Panel Menu", groups.unwrap_or_default());
+            }
             MenuTarget::Background(_) => (
+                "Workspace Menu",
                 vec![
                     vec![(Item::OpenWorkspace, true)],
                     vec![(Item::StopWorkspace, true)],
                 ],
-                "Workspace Menu",
             ),
             MenuTarget::Selection(_) => {
-                (vec![vec![(Item::CloseSelected, true)]], "Workspaces Menu")
+                ("Workspaces Menu", vec![vec![(Item::CloseSelected, true)]])
             }
         };
-        let theme = &cx.cate().app;
-        let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
-        let (border, surface) = (theme.border_subtle, theme.surface[1]);
-        let at = menu.at;
-        let mut list = div()
-            .id("sidebar-row-menu")
-            .role(Role::Menu)
-            .aria_label(name)
-            .min_w(ui_px(200.0))
-            .occlude()
-            .flex()
-            .flex_col()
-            .p_1()
-            .rounded(ui_px(8.0))
-            .border_1()
-            .border_color(border)
-            .bg(surface)
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down_out(cx.listener(move |view, _, _, cx| {
-                if view.sidebar_menu.as_ref().is_some_and(|menu| menu.at == at) {
-                    view.sidebar_menu = None;
+        let row = |(item, enabled): (Item, bool)| {
+            let label: gpui_kit::SharedString = match &target {
+                MenuTarget::Selection(count) => format!("Close {count} Workspaces").into(),
+                _ => item.label().into(),
+            };
+            let (folder, target) = (folder.clone(), target.clone());
+            let keys = item.command().map(|command| {
+                Box::new(super::app_menu::RunCommand(command)) as Box<dyn gpui_kit::Action>
+            });
+            MenuRow::new(
+                item.label(),
+                label,
+                cx.listener(move |view, _: &Picked, window, cx| {
+                    view.run_sidebar_item(&folder, &target, item, window, cx);
                     cx.notify();
-                }
-            }));
-        for (index, group) in groups.into_iter().enumerate() {
-            if index > 0 {
-                list = list.child(div().h(px(1.0)).my_1().bg(border));
-            }
-            for (item, enabled) in group {
-                let label: gpui_kit::SharedString = match &menu.target {
-                    MenuTarget::Selection(count) => format!("Close {count} Workspaces").into(),
-                    _ => item.label().into(),
-                };
-                let row = div()
-                    .id(item.label())
-                    .role(Role::MenuItem)
-                    .aria_label(label.clone())
-                    .h(ui_px(ROW_HEIGHT))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(if enabled { text } else { muted })
-                    .child(label);
-                let target = menu.target.clone();
-                let folder = folder.clone();
-                list = list.child(row.when(enabled, |row| {
-                    row.cursor_pointer()
-                        .hover(|row| row.bg(hover))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.sidebar_menu = None;
-                            view.run_sidebar_item(&folder, &target, item, window, cx);
-                            cx.notify();
-                        }))
-                }));
-            }
-        }
-        Some(
-            deferred(
-                anchored()
-                    .position(at)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(list),
+                }),
             )
-            .with_priority(1)
-            .into_any_element(),
-        )
+            .keys(keys)
+            .enabled(enabled)
+        };
+        let groups = groups
+            .into_iter()
+            .map(|group| group.into_iter().map(row).collect())
+            .collect();
+        (label, groups)
     }
 
     fn run_sidebar_item(
@@ -293,6 +256,13 @@ impl WorkspacesView {
                     cx,
                 );
             }
+            (MenuTarget::Workspace(_), Item::Skills) => {
+                self.run_palette_entry(
+                    super::palette::Entry::Command(ShellCommand::Skills),
+                    window,
+                    cx,
+                );
+            }
             (MenuTarget::Workspace(_), Item::WorkspaceSettings) => {
                 self.show_settings(folder, Some(SettingsPage::Availability), cx)
             }
@@ -309,20 +279,6 @@ impl WorkspacesView {
             }
             (MenuTarget::Workspace(workspace), Item::CloseWorkspace) => {
                 self.close_workspaces(vec![workspace.clone()], window, cx);
-            }
-            (MenuTarget::Panel(panel), Item::Rename) => self.begin_panel_rename(panel, window, cx),
-            (MenuTarget::Panel(panel), Item::MoveToWindow) => {
-                if let Some((_, canvas)) = &self.canvas {
-                    canvas.update(cx, |canvas, cx| {
-                        canvas.move_panel_to_window(panel, window, cx)
-                    });
-                }
-            }
-            (MenuTarget::Panel(panel), Item::Close) => {
-                if let Some((_, canvas)) = &self.canvas {
-                    let panels = [panel.clone()];
-                    canvas.update(cx, |canvas, cx| canvas.close_panels(&panels, window, cx));
-                }
             }
             _ => {}
         }
@@ -454,13 +410,15 @@ mod tests {
         assert_eq!(
             labels,
             [
+                vec!["Select Workspace"],
                 vec![
-                    "Select Workspace",
                     "Share Workspace…",
+                    "Skills…",
                     "Rename Workspace",
-                    "Workspace Settings…"
+                    "Workspace Settings…",
+                    "Copy Working Directory",
+                    "Close All Panels",
                 ],
-                vec!["Copy Working Directory", "Close All Panels"],
                 vec!["Close Workspace"],
             ]
         );

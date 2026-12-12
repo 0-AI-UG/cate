@@ -945,7 +945,7 @@ import Vision
         // As in legacy, a tab is renamed in place from its tab menu; Return
         // commits the terminal's session-bound caption. The caption fits the tab untruncated.
         let caption = "Renamed Terminal"
-        try await chooseFromTabMenu("Rename", tab: "Fixture Terminal", app: app, window: window, pid: pid,
+        try await chooseFromTabMenu("Rename Panel", tab: "Fixture Terminal", app: app, window: window, pid: pid,
                                     until: deadline)
         try await replaceDesktopText("Panel title", role: kAXTextFieldRole,
             from: "Fixture Terminal", to: caption, app: app, pid: pid, until: deadline)

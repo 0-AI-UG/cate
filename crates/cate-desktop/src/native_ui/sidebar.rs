@@ -6,7 +6,7 @@
 use super::{
     WorkspacesView, agent_threads, app_updates, bind_button_action,
     design::{
-        self, ActiveCateTheme, Glyph,
+        self, ActiveCateTheme, At, Glyph,
         metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, WINDOW_CONTROLS_INSET},
     },
     repository::RepositoryTab,
@@ -24,13 +24,57 @@ use cate_desktop::DesktopWorkspace;
 use cate_model::{Document, PanelId, PanelKind, Placement, WindowId, WorktreeStatus};
 use cate_protocol::terminal_rpc::ForegroundProgram;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window,
-    component::{ActiveTheme, Disableable, Selectable},
+    AnyElement, Bounds, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window, canvas,
+    component::{ActiveTheme, Disableable, Selectable, Sizable},
     div,
     prelude::*,
     px,
 };
+use std::{cell::Cell, rc::Rc};
+
+fn row_group(index: usize) -> SharedString {
+    format!("sidebar-workspace-{index}").into()
+}
+
+/// Opens the row's menu under itself; seen while the row is hovered. It
+/// keeps its width, so hovering never moves what is beside it.
+fn more_button(
+    index: usize,
+    workspace: &DesktopWorkspace,
+    cx: &Context<WorkspacesView>,
+) -> impl IntoElement + use<> {
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let drawn = Rc::clone(&place);
+    let workspace = workspace.clone();
+    div()
+        .relative()
+        .flex_none()
+        .opacity(0.0)
+        .group_hover(row_group(index), |button| button.opacity(1.0))
+        .child(
+            canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                .absolute()
+                .size_full(),
+        )
+        .child(bind_button_action(
+            design::icon_button(
+                ("sidebar-workspace-more", index),
+                Glyph::Ellipsis,
+                "Workspace actions",
+            )
+            .xsmall(),
+            cx,
+            move |view, window, cx| {
+                view.open_sidebar_menu(
+                    MenuTarget::Workspace(workspace.clone()),
+                    At::Button(place.get()),
+                    window,
+                    cx,
+                )
+            },
+        ))
+}
 
 pub(super) const MIN_WIDTH: f32 = 220.0;
 /// The wordmark's glyphs in the header bar: legacy `CateLogo` is `h-7`
@@ -367,8 +411,13 @@ impl WorkspacesView {
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                        view.open_sidebar_menu(MenuTarget::Panel(menu_panel.clone()), event, cx)
+                    cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                        view.open_sidebar_menu(
+                            MenuTarget::Panel(menu_panel.clone()),
+                            At::Pointer(event.position),
+                            window,
+                            cx,
+                        )
                     }),
                 )
                 .children(disclosure.map(|collapsed| {
@@ -458,6 +507,7 @@ impl WorkspacesView {
         };
         div()
             .id(("sidebar-workspace", index))
+            .group(row_group(index))
             .role(gpui_kit::Role::Button)
             .aria_label(SharedString::from(label.clone()))
             .aria_selected(current)
@@ -500,8 +550,13 @@ impl WorkspacesView {
             ))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                    view.open_sidebar_menu(MenuTarget::Workspace(menu_target.clone()), event, cx)
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    view.open_sidebar_menu(
+                        MenuTarget::Workspace(menu_target.clone()),
+                        At::Pointer(event.position),
+                        window,
+                        cx,
+                    )
                 }),
             )
             .child(
@@ -527,6 +582,7 @@ impl WorkspacesView {
             )
             .children(self.kept_status(workspace, cx))
             .children(share)
+            .child(more_button(index, workspace, cx))
             .into_any_element()
     }
 
@@ -803,7 +859,6 @@ impl WorkspacesView {
                     .hover(|edge| edge.bg(theme.accent.opacity(0.3)))
                     .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| SidebarResize)),
             )
-            .children(self.render_sidebar_menu(folder, cx))
             .into_any_element()
     }
 

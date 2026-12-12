@@ -1663,6 +1663,13 @@ question that would stop running work starts on Cancel. Closing the window leave
 it unanswered, which counts as Cancel. Only a window that cannot draw gets a
 native alert.
 
+Right-click menus are drawn in the window too, one at a time. An open menu takes
+every key; Escape, Tab or a press outside closes it and gives the keyboard back.
+A panel has one menu, wherever it is opened: what it can connect to, then the
+declared panel actions it can run. The menu bar and the palette offer the same
+actions for the focused panel. The key of a panel action that cannot run goes on
+to what has the keyboard.
+
 ### 12.5 Opening, joining and sharing
 
 Open chooses a folder on this machine, SSH or WSL. Join accepts an invitation

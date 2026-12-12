@@ -35,7 +35,8 @@ fn legacy_renderer_edit_menu_places_history_before_native_text_actions() {
         );
     }
 
-    let tail = &edit.items[edit.items.len() - 3..];
+    // Copy Path and Copy Relative Path follow in their own group.
+    let tail = &edit.items[edit.items.len() - 6..edit.items.len() - 3];
     assert!(matches!(
         &tail[0],
         MenuItem::Action {
@@ -77,6 +78,9 @@ fn legacy_renderer_edit_menu_includes_all_text_editing_commands() {
             "Select All",
             "",
             "Find in Files",
+            "",
+            "Copy Path",
+            "Copy Relative Path",
         ]
     );
 }
@@ -127,7 +131,7 @@ fn legacy_renderer_file_menu_routes_creation_and_workspace_commands() {
         canvas(CanvasCommand::NewTerminal),
         canvas(CanvasCommand::NewBrowser),
         RunCommand(ShellCommand::OpenFolder),
-        canvas(CanvasCommand::ClosePanel),
+        canvas(CanvasCommand::Panel(PanelAction::Close)),
     ] {
         assert_eq!(
             commands

@@ -68,7 +68,6 @@ impl WorkspaceCanvas {
             at,
             visible: viewport.map(CanvasViewport::canvas_bounds),
         });
-        self.arrangement_open = false;
         self.terminal_focus = None;
         self.focus.focus(window, cx);
         cx.notify();

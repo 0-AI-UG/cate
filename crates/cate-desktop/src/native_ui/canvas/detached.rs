@@ -10,7 +10,7 @@ use super::{
     node_dock::{DockOwner, NodeBodies, placeholder},
     window_dock::{DisplayBounds, DockDemand},
 };
-use crate::native_ui::{app_menu::CloseWindow, worker::Request};
+use crate::native_ui::{app_menu::CloseWindow, design, worker::Request};
 use cate_model::{
     DockId, Document, Operation, PanelId, PanelKind, PlacementTarget, Rect, WindowId,
     canvas::dock_frames,
@@ -69,7 +69,7 @@ impl Render for DetachedWindow {
         };
         let id = self.window.clone();
         let body = canvas.update(cx, |canvas, cx| canvas.render_detached(&id, window, cx));
-        root.child(body)
+        root.child(body).children(design::menu_layer(window, cx))
     }
 }
 

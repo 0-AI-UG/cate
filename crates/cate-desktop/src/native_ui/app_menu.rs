@@ -8,7 +8,7 @@ mod legacy_renderer;
 
 use super::{
     WorkspacesView, app_updates,
-    canvas::CanvasCommand,
+    canvas::{CanvasCommand, PanelAction},
     editor::SaveFile,
     leaving::{self, Leaving, StoppingWorkspace},
     palette::{self, ShellCommand},
@@ -126,10 +126,27 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-n", canvas(CanvasCommand::NewFilesPanel), None),
         KeyBinding::new("cmd-t", canvas(CanvasCommand::NewTerminal), None),
         KeyBinding::new("shift-cmd-b", canvas(CanvasCommand::NewBrowser), None),
-        KeyBinding::new("cmd-w", canvas(CanvasCommand::ClosePanel), None),
+        KeyBinding::new(
+            "cmd-w",
+            canvas(CanvasCommand::Panel(PanelAction::Close)),
+            None,
+        ),
         // The Browser context's own Command-R (Reload) is deeper, so it wins
         // while a Browser has the keyboard.
-        KeyBinding::new("cmd-r", canvas(CanvasCommand::RenamePanel), None),
+        KeyBinding::new(
+            "cmd-r",
+            canvas(CanvasCommand::Panel(PanelAction::Rename)),
+            None,
+        ),
+        KeyBinding::new("cmd-\\", panel(PanelAction::SplitRight), None),
+        KeyBinding::new("alt-cmd-enter", panel(PanelAction::ToggleMaximized), None),
+        KeyBinding::new("alt-cmd-t", panel(PanelAction::CloseOthers), None),
+        KeyBinding::new("alt-cmd-c", panel(PanelAction::CopyPath), None),
+        KeyBinding::new(
+            "alt-shift-cmd-c",
+            panel(PanelAction::CopyRelativePath),
+            None,
+        ),
         KeyBinding::new("shift-cmd-f", RunCommand(ShellCommand::FindInFiles), None),
         // Like legacy Monaco, Shift-Command-F stays Find in Files inside a
         // file editor, whose Replace moves to Option-Command-F.
@@ -214,6 +231,10 @@ fn canvas(command: CanvasCommand) -> RunCommand {
     RunCommand(ShellCommand::Canvas(command))
 }
 
+fn panel(action: PanelAction) -> RunCommand {
+    canvas(CanvasCommand::Panel(action))
+}
+
 /// The canvas actions of the View and Go menus, with the keys they show.
 const MENU_CANVAS_ACTIONS: [(&str, CanvasAction, &str); 7] = [
     ("View", CanvasAction::ZoomIn, "cmd-="),
@@ -233,6 +254,7 @@ const MENU_CANVAS_ACTIONS: [(&str, CanvasAction, &str); 7] = [
 pub(super) fn menus() -> Vec<Menu> {
     let command = |name: &'static str, command| MenuItem::action(name, RunCommand(command));
     let canvas_item = |command: CanvasCommand| MenuItem::action(command.title(), canvas(command));
+    let panel_item = |action| canvas_item(CanvasCommand::Panel(action));
     let canvas_actions = |menu: &str| {
         MENU_CANVAS_ACTIONS
             .iter()
@@ -270,8 +292,8 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Save", SaveFile),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
-            canvas_item(CanvasCommand::RenamePanel),
-            canvas_item(CanvasCommand::ClosePanel),
+            panel_item(PanelAction::Rename),
+            panel_item(PanelAction::Close),
         ]),
         Menu::new("Edit").items([
             // A focused text field undoes its text; otherwise the shell
@@ -287,6 +309,9 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
             command("Find in Files", ShellCommand::FindInFiles),
+            MenuItem::separator(),
+            panel_item(PanelAction::CopyPath),
+            panel_item(PanelAction::CopyRelativePath),
         ]),
         Menu::new("View").items(
             [
@@ -308,7 +333,14 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
             MenuItem::separator(),
-            canvas_item(CanvasCommand::MoveIntoDock),
+            panel_item(PanelAction::MoveIntoDock),
+            panel_item(PanelAction::MoveToWindow),
+            MenuItem::separator(),
+            panel_item(PanelAction::SplitRight),
+            panel_item(PanelAction::ToggleMaximized),
+            panel_item(PanelAction::CloseOthers),
+            panel_item(PanelAction::CloseRight),
+            panel_item(PanelAction::CloseAll),
             MenuItem::separator(),
             MenuItem::action("Main Window", ShowMainWindow),
         ]),
@@ -358,7 +390,12 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
         .on_action(cx.listener(|view, _: &NextWorkspace, _, cx| view.cycle_workspace(1, cx)))
         .on_action(cx.listener(|view, _: &PreviousWorkspace, _, cx| view.cycle_workspace(-1, cx)))
         .on_action(cx.listener(|view, action: &RunCommand, window, cx| {
-            view.run_menu_command(action.0, window, cx)
+            if view.can_run(action.0, cx) {
+                view.run_menu_command(action.0, window, cx)
+            } else {
+                // Its key goes on to what has the keyboard.
+                cx.propagate();
+            }
         }))
         // Reached only when no text field took the undo.
         .on_action(cx.listener(|view, _: &input::Undo, window, cx| {
@@ -370,6 +407,19 @@ pub(super) fn handle<E: InteractiveElement>(element: E, cx: &Context<WorkspacesV
 }
 
 impl WorkspacesView {
+    /// Whether the focused panel can take an action on one panel; other
+    /// commands decide for themselves.
+    fn can_run(&self, command: ShellCommand, cx: &App) -> bool {
+        match command {
+            ShellCommand::Canvas(CanvasCommand::Panel(action)) if action != PanelAction::Close => {
+                self.canvas
+                    .as_ref()
+                    .is_some_and(|(_, canvas)| canvas.read(cx).focused_actions()[action as usize])
+            }
+            _ => true,
+        }
+    }
+
     /// Cate › Check for Updates… (legacy `checkForUpdates`): a staged update
     /// shows its restart dialog again, otherwise the next check runs now. An
     /// installation without automatic updates says so.
@@ -632,8 +682,16 @@ mod tests {
         assert_eq!(
             tail,
             [
-                (CanvasCommand::ClosePanel.title().to_string(), false),
-                (CanvasCommand::RenamePanel.title().to_string(), false),
+                (
+                    CanvasCommand::Panel(PanelAction::Close).title().to_string(),
+                    false
+                ),
+                (
+                    CanvasCommand::Panel(PanelAction::Rename)
+                        .title()
+                        .to_string(),
+                    false
+                ),
                 ("Close Window".into(), true),
                 ("-".into(), false),
             ]
@@ -675,7 +733,7 @@ mod tests {
             item,
             MenuItem::Action { name, action, .. }
                 if name.as_ref() == "Move Panel into Dock"
-                    && action.partial_eq(&canvas(CanvasCommand::MoveIntoDock))
+                    && action.partial_eq(&canvas(CanvasCommand::Panel(PanelAction::MoveIntoDock)))
         )));
     }
 

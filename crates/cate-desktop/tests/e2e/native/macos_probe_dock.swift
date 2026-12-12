@@ -1290,7 +1290,7 @@ extension MacOSProbeInput {
                 pendingTabs.append(contentsOf: attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
             }
             guard let retainedTab else { throw ProbeError("the retained Terminal node had no tab") }
-            try await chooseFromContextMenu("Rename", on: (window, retainedTab), app: app, pid: pid,
+            try await chooseFromContextMenu("Rename Panel", on: (window, retainedTab), app: app, pid: pid,
                                             until: deadline)
             let rename = try await desktopControl("Panel title", role: kAXTextFieldRole,
                                                   app: app, pid: pid, until: deadline)
@@ -2050,7 +2050,7 @@ extension MacOSProbeInput {
             throw ProbeError("the floating preview fixture requires the raised, detached Terminal")
         }
         let caption = "Fixture <b>literal</b>"
-        try await chooseFromContextMenu("Rename", target: "Terminal", role: kAXRadioButtonRole,
+        try await chooseFromContextMenu("Rename Panel", target: "Terminal", role: kAXRadioButtonRole,
                                         app: app, pid: pid, until: deadline)
         try await replaceDesktopText("Panel title", role: kAXTextFieldRole, from: "Terminal", to: caption,
                                      app: app, pid: pid, until: deadline)

@@ -58,10 +58,8 @@ pub(super) struct DockState {
     /// camera settles, and the redraw that then unmounts them.
     pub mount_linger: cate_desktop::MountLinger,
     pub mount_settle: Option<Task<()>>,
-    /// The canvas menu's "New Terminal" worktree list is open, and the
-    /// checkout picked for a terminal created from a menu (`Some(None)` is
-    /// the primary checkout, which binds no worktree).
-    pub menu_worktrees: bool,
+    /// The checkout picked for a terminal created from a menu (`Some(None)`
+    /// is the primary checkout, which binds no worktree).
     pub spawn_worktree: Option<Option<cate_model::WorktreeId>>,
     /// The toolbar's worktree menu is open, and its rows' state.
     pub toolbar_worktrees: bool,
@@ -76,13 +74,11 @@ pub(super) struct DockState {
     /// This client's node locks and stacking order, and the open grab-strip
     /// menu.
     pub node_order: super::node_menu::NodeOrder,
-    pub node_menu: Option<super::node_menu::NodeMenu>,
     /// A new panel waiting in the placement picker.
     pub placement: Option<super::placement_picker::PendingPlacement>,
     /// The panel picker of a relation grip dropped on empty canvas.
     pub relation_drop: Option<super::relation_drop::RelationDrop>,
     /// The open connection targets or connection options menu.
-    pub connection_menu: Option<super::relations::ConnectionMenu>,
     pub relation_bend: Option<super::relations::RelationBend>,
     /// A dragged new-panel button does not also click.
     pub suppress_spawn_click: bool,
@@ -111,13 +107,9 @@ pub(super) struct DockState {
     pub tab_rename: Option<super::tab_menu::TabRename>,
     /// The surface picker that takes choice keys typed on the canvas.
     pub surface_focus: Option<PanelId>,
-    /// The menu of a tab bar's empty area.
-    pub bar_menu: Option<super::tab_menu::TabBarMenu>,
     /// Canvases whose minimap is open.
     pub minimap: BTreeSet<CanvasId>,
     pub minimap_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Where the canvas context menu opened, in scene coordinates.
-    pub menu_at: Option<cate_model::Point>,
     /// The camera this client last used on each canvas: origin and zoom.
     pub cameras: BTreeMap<CanvasId, (cate_model::Point, f64)>,
     /// Native windows of detached document windows; `None` while opening.
@@ -322,7 +314,17 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    fn toggle_stack_maximized(&mut self, stack: &DockId, cx: &mut Context<Self>) {
+    /// Maximizing applies to a stack among others in the main window, or the
+    /// maximized one.
+    pub(super) fn can_toggle_maximized(&self, stack: &DockId) -> bool {
+        self.main_dock().is_some_and(|dock| {
+            find_stack(dock, stack).is_some()
+                && (matches!(dock, Dock::Split { .. })
+                    || self.dock_state.maximized.as_ref() == Some(stack))
+        })
+    }
+
+    pub(super) fn toggle_stack_maximized(&mut self, stack: &DockId, cx: &mut Context<Self>) {
         let maximized = &mut self.dock_state.maximized;
         *maximized = (maximized.as_ref() != Some(stack)).then(|| stack.clone());
         cx.notify();

@@ -7,7 +7,7 @@
 
 use super::{
     app_menu::{CloseWindow, NewWindow, NextWorkspace, PreviousWorkspace, RunCommand},
-    canvas::CanvasCommand,
+    canvas::{CanvasCommand, PanelAction},
     palette::{OpenSettings, ShellCommand, ToggleCommandPalette, ToggleSidebar},
 };
 use cate_desktop::{ShortcutPreferences, StoredShortcut};
@@ -122,15 +122,45 @@ pub(super) const REBINDABLE: &[Rebindable] = &[
     ),
     rebindable!(
         "renamePanel",
-        "Rename Focused Panel",
+        "Rename Panel",
         "cmd-r",
-        canvas(CanvasCommand::RenamePanel)
+        canvas(CanvasCommand::Panel(PanelAction::Rename))
     ),
     rebindable!(
         "closePanel",
         "Close Panel",
         "cmd-w",
-        canvas(CanvasCommand::ClosePanel)
+        canvas(CanvasCommand::Panel(PanelAction::Close))
+    ),
+    rebindable!(
+        "splitRight",
+        "Split Right",
+        "cmd-\\",
+        canvas(CanvasCommand::Panel(PanelAction::SplitRight))
+    ),
+    rebindable!(
+        "toggleMaximizedStack",
+        "Toggle Maximized Tabs",
+        "alt-cmd-enter",
+        canvas(CanvasCommand::Panel(PanelAction::ToggleMaximized))
+    ),
+    rebindable!(
+        "closeOtherTabs",
+        "Close Other Tabs",
+        "alt-cmd-t",
+        canvas(CanvasCommand::Panel(PanelAction::CloseOthers))
+    ),
+    rebindable!(
+        "copyFilePath",
+        "Copy Path",
+        "alt-cmd-c",
+        canvas(CanvasCommand::Panel(PanelAction::CopyPath))
+    ),
+    rebindable!(
+        "copyRelativeFilePath",
+        "Copy Relative Path",
+        "alt-shift-cmd-c",
+        canvas(CanvasCommand::Panel(PanelAction::CopyRelativePath))
     ),
     rebindable!(
         "toggleSearch",

@@ -6,7 +6,7 @@
 
 use super::{
     WorkspacesView,
-    canvas::CanvasCommand,
+    canvas::{CanvasCommand, PANEL_ACTION_COUNT, PanelAction},
     design::{self, ActiveCateTheme, Glyph},
     shell::SettingsPage,
     workspace_label,
@@ -203,7 +203,7 @@ impl ShellCommand {
             Self::Canvas(CanvasCommand::NewTerminal) => Glyph::Terminal,
             Self::Canvas(CanvasCommand::NewFilesPanel) => Glyph::FileText,
             Self::Canvas(CanvasCommand::NewBrowser) => Glyph::Globe,
-            Self::Canvas(CanvasCommand::ClosePanel) => Glyph::Close,
+            Self::Canvas(CanvasCommand::Panel(PanelAction::Close)) => Glyph::Close,
             Self::Canvas(_) => Glyph::LayoutDashboard,
             Self::FindInFiles => Glyph::Search,
             Self::ShowTutorial => Glyph::Sparkles,
@@ -240,6 +240,8 @@ impl ShellCommand {
 pub(super) struct Views {
     pub files: bool,
     pub repository: bool,
+    /// The actions that can run on the focused panel, by `PanelAction`.
+    pub panel: [bool; PANEL_ACTION_COUNT],
 }
 
 /// One palette row and what confirming it does.
@@ -467,6 +469,7 @@ fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
             | PanRight,
         )) => false,
         ShellCommand::Canvas(CanvasCommand::Action(_)) => canvas,
+        ShellCommand::Canvas(CanvasCommand::Panel(action)) => views.panel[action as usize],
         _ => true,
     }
 }
@@ -509,6 +512,7 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::Canvas(CanvasCommand::Undo),
         ShellCommand::Canvas(CanvasCommand::Redo),
         ShellCommand::Skills,
+        ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::FitTerminal)),
     ]);
     candidates.extend(
         cate_model::interaction::CANVAS_ACTIONS
@@ -1077,7 +1081,7 @@ mod tests {
         let sections = sections(
             Views {
                 files: true,
-                repository: false,
+                ..Views::default()
             },
             &current,
             &listed,
@@ -1306,6 +1310,7 @@ mod tests {
         let views = Views {
             files: true,
             repository: true,
+            panel: [true; PANEL_ACTION_COUNT],
         };
         let commands = |document: &Document| -> Vec<ShellCommand> {
             sections(views, &local("/w/a"), &[], Some(document))[0]
@@ -1349,8 +1354,8 @@ mod tests {
                 "Check for Updates…",
             ),
             (
-                ShellCommand::Canvas(CanvasCommand::RenamePanel),
-                "Rename Focused Panel",
+                ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::Rename)),
+                "Rename Panel",
             ),
             (
                 ShellCommand::Canvas(CanvasCommand::Action(

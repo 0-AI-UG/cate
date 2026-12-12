@@ -726,10 +726,16 @@ mod tests {
     #[test]
     fn browser_reload_takes_precedence_over_the_shell_rename_binding() {
         use crate::native_ui::{
-            app_menu::RunCommand, canvas::CanvasCommand, palette::ShellCommand,
+            app_menu::RunCommand,
+            canvas::{CanvasCommand, PanelAction},
+            palette::ShellCommand,
         };
 
-        let rename = || RunCommand(ShellCommand::Canvas(CanvasCommand::RenamePanel));
+        let rename = || {
+            RunCommand(ShellCommand::Canvas(CanvasCommand::Panel(
+                PanelAction::Rename,
+            )))
+        };
         let keymap = Keymap::new(
             std::iter::once(KeyBinding::new("cmd-r", rename(), None))
                 .chain(bindings())

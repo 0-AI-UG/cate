@@ -361,12 +361,12 @@ extension MacOSProbeInput {
         }
         try await waitCount(files + 1, "Command-N", untitled, until: deadline)
         let renamed = "Shell Probe Notes"
-        try await chooseFromContextMenu("Rename", target: "Reveal Untitled", app: app, pid: pid, until: deadline)
+        try await chooseFromContextMenu("Rename Panel", target: "Reveal Untitled", app: app, pid: pid, until: deadline)
         try await replaceDesktopText("Panel title", role: kAXTextFieldRole, from: "Untitled", to: renamed,
                                      app: app, pid: pid, until: deadline)
         try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline) // Return
         _ = try await desktopControl("Reveal \(renamed)", role: kAXButtonRole, app: app, pid: pid, until: deadline)
-        try await chooseFromContextMenu("Close", target: "Reveal \(renamed)", app: app, pid: pid, until: deadline)
+        try await chooseFromContextMenu("Close Panel", target: "Reveal \(renamed)", app: app, pid: pid, until: deadline)
         let renamedRows = { try count(role: kAXButtonRole, label: "Reveal \(renamed)", app: app, pid: pid) }
         try await waitCount(0, "the panel row's Close", renamedRows, until: deadline)
         step("Command-N, panel row Rename and Close")

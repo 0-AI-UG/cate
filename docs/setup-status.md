@@ -125,7 +125,7 @@ in Git history and the sibling checkout.
   closes of stateless panels and detached windows, and recoverable close
   of finished terminals (up to four final screens). A runtime-rejected
   edit is withdrawn with a short notice.
-- Dock: split stacks, tab bars, dividers, the legacy tab menu, "+" and
+- Dock: split stacks, tab bars, dividers, Electron's panel menu, "+" and
   split buttons that open the "Open a surface" picker, an empty-window
   chooser, edge drop strips, detached windows and per-client maximize of
   a window stack. Canvas nodes have no Maximize, and there is no Split

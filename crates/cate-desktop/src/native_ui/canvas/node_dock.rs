@@ -307,8 +307,8 @@ impl WorkspaceCanvas {
                     // Legacy: a right press on the strip opens the node menu.
                     .on_mouse_down(MouseButton::Right, {
                         let node = id.clone();
-                        cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                            view.open_node_menu(&node, event, cx);
+                        cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                            view.open_node_menu(&node, event, window, cx);
                         })
                     })
                     .children(self.node_controls(id, &node.dock, cx))
@@ -411,11 +411,10 @@ impl WorkspaceCanvas {
                     // The empty bar's own menu: New Tab, Split Right, Close All.
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                            view.open_tab_bar_menu(&bar_stack, event, cx);
+                        cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                            view.open_tab_bar_menu(&bar_stack, event, window, cx);
                         }),
-                    )
-                    .children(self.render_tab_bar_menu(frame.stack, cx)),
+                    ),
             )
             .children(split)
             .children(controls);
@@ -711,8 +710,8 @@ impl WorkspaceCanvas {
             )
             .on_mouse_down(MouseButton::Right, {
                 let panel = panel.clone();
-                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                    view.open_tab_menu(&panel, event, cx);
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    view.open_tab_menu(&panel, event, window, cx);
                 })
             })
             // Legacy DockTabBar: a middle click closes the tab (on release,
@@ -730,7 +729,6 @@ impl WorkspaceCanvas {
                     }),
                 )
             })
-            .children(self.render_tab_menu(panel, cx))
             .children(self.agent_tab_mark(panel))
             .child(agent_title(
                 div().flex().flex_1().min_w_0().child(

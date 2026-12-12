@@ -468,6 +468,7 @@ fn shell_lists_each_available_workspace_view_and_skills() {
         let views = Views {
             files: bits & 1 != 0,
             repository: bits & 2 != 0,
+            ..Views::default()
         };
         let groups = sections(views, &workspace, &[], None);
         let (heading, commands) = &groups[0];

@@ -92,6 +92,7 @@ mod worktree_tab_switch;
 mod worktree_tint;
 mod zoom;
 pub(super) use menu_commands::CanvasCommand;
+pub(super) use tab_menu::{PANEL_ACTION_COUNT, PanelAction, RunRename};
 use terminal_find::TerminalFindInput;
 pub(super) use terminal_ime::CompositionReset;
 pub(super) use terminal_links::LinkResolver;
@@ -181,10 +182,8 @@ pub(super) struct WorkspaceCanvas {
     terminal_link: Option<PendingLink>,
     /// The last drawn surface of each terminal, for its tab menu's fit.
     terminal_surfaces: RefCell<BTreeMap<PanelId, Rc<TerminalSurface>>>,
-    tab_menu: Option<tab_menu::TabMenu>,
     canvas: Option<CanvasId>,
     selection: BTreeSet<NodeId>,
-    arrangement_open: bool,
     focus: FocusHandle,
     origin: Point,
     zoom: f64,
@@ -301,10 +300,8 @@ impl WorkspaceCanvas {
             terminal_link_hover: None,
             terminal_link: None,
             terminal_surfaces: RefCell::default(),
-            tab_menu: None,
             canvas: None,
             selection: BTreeSet::new(),
-            arrangement_open: false,
             focus: cx.focus_handle().tab_stop(true),
             origin: Point { x: 0.0, y: 0.0 },
             zoom: 1.0,
@@ -463,11 +460,9 @@ impl WorkspaceCanvas {
             self.terminal_link_hover = None;
             self.terminal_link = None;
             self.browser_chrome.addresses = Default::default();
-            self.dock_state.connection_menu = None;
             self.terminal_caption = None;
             self.node_drag = None;
             self.selection.clear();
-            self.arrangement_open = false;
             self.terminal_focus = None;
             self.terminal_keys.observe(None);
             self.terminal_ime.observe(None);
@@ -652,15 +647,13 @@ impl WorkspaceCanvas {
         if self.placement_key(event, window, cx) {
             return;
         }
-        if event.keystroke.key == "escape" && self.escape_tab_menu(window, cx) {
+        if event.keystroke.key == "escape" && self.escape_tab_rename(window, cx) {
             cx.stop_propagation();
             return;
         }
         if event.keystroke.key == "escape"
             && self.terminal_focus.is_none()
-            && (self.close_connection_menu(cx)
-                || self.close_relation_drop(cx)
-                || self.close_arrangement_menu(cx))
+            && (self.close_relation_drop(cx))
         {
             cx.stop_propagation();
             return;
@@ -1424,11 +1417,9 @@ impl WorkspaceCanvas {
                 view.terminal_ime.observe(None);
                 let selection_changed = !view.selection.is_empty();
                 view.selection.clear();
-                let menu_closed = view.arrangement_open;
-                view.arrangement_open = false;
                 // A terminal selection stays, as xterm's did, so Copy still
                 // takes it once the user comes back to the node.
-                if selection_changed || menu_closed {
+                if selection_changed {
                     cx.notify();
                 }
             }));
@@ -1670,10 +1661,7 @@ impl WorkspaceCanvas {
         scene = scene.children(self.render_tool_layer(window, cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
-        scene = scene.children(self.render_connection_menu(cx));
-        scene = scene.children(self.render_arrangement_menu(cx));
         scene = scene.children(self.render_relation_drop(cx));
-        scene = scene.children(self.render_node_menu(cx));
         self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
         let focused = active
             .then(|| {

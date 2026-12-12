@@ -78,8 +78,8 @@ impl WorkspaceCanvas {
                 }
             }
             FocusNext | FocusPrevious => self.cycle_node(action == FocusNext, window, cx),
-            AutoLayout => self.arrange_from_key(CanvasArrangement::AutoLayout, window, cx),
-            TidyGrid => self.arrange_from_key(CanvasArrangement::TidyGrid, window, cx),
+            AutoLayout => self.arrange(CanvasArrangement::AutoLayout, window, cx),
+            TidyGrid => self.arrange(CanvasArrangement::TidyGrid, window, cx),
             NavigateUp => self.navigate(CanvasDirection::Up, window, cx),
             NavigateDown => self.navigate(CanvasDirection::Down, window, cx),
             NavigateLeft => self.navigate(CanvasDirection::Left, window, cx),

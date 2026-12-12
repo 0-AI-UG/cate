@@ -1,9 +1,7 @@
-//! A tab's context menu, ported from the legacy dock tab menu
-//! (`useDockTabActions`): the panel's own entries first (a terminal's "Fit
-//! Terminal to Panel"), then Rename; Close, Close Others, Close to the Right
-//! and, outside a canvas, Close All; Split Right/Down, Move into Dock on a
-//! canvas and Move into New Window. With several canvas nodes selected the
-//! menu collapses to one Close All for them. Escape closes it.
+//! What a panel's menu offers, the same on its tab, its canvas node and its
+//! sidebar row, in the menu bar and the palette (Electron's declared panel
+//! actions): an action that cannot run on the panel is left out. With several canvas nodes selected every menu
+//! collapses to one Close All for them.
 
 use super::{
     WorkspaceCanvas,
@@ -12,27 +10,31 @@ use super::{
     window_dock::{content_bounds, find_stack},
 };
 use crate::native_ui::{
-    design::{ActiveCateTheme, metrics::ROW_HEIGHT},
+    app_menu::RunCommand,
+    canvas::CanvasCommand,
+    design::{At, Menu, MenuRow, Picked, show_menu},
+    palette::ShellCommand,
     terminal_caption_session::valid_caption,
     worker::Request,
 };
-use cate_model::{Axis, Dock, DockId, NodeId, Operation, PanelId, PanelKind, Placement};
+use cate_model::{
+    Axis, Dock, DockId, NodeId, Operation, PanelId, PanelKind, Placement, WorktreeId,
+};
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, PromptLevel, Role, Subscription, Window, anchored,
+    Action, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, MouseButton,
+    MouseDownEvent, PromptLevel, Subscription, Window,
     component::{
         Sizable,
         input::{Input, InputEvent, InputState},
     },
-    deferred, div,
+    div,
     prelude::*,
     px,
 };
+use std::rc::Rc;
 
-pub(super) struct TabMenu {
-    panel: PanelId,
-    at: Point<Pixels>,
-}
+/// Edits a panel's title in place on the surface that showed its menu.
+pub(in crate::native_ui) type RunRename = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A tab title edited in place; Enter or leaving the field commits it,
 /// Escape cancels.
@@ -58,47 +60,86 @@ impl WorkspaceCanvas {
         &mut self,
         panel: &PanelId,
         event: &MouseDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        if self.tab_menu_groups(panel).is_empty() {
-            return;
+        let node = self.tab_place(panel).and_then(|place| place.node);
+        let groups = node
+            .and_then(|node| self.selection_menu(&node, cx))
+            .unwrap_or_else(|| self.panel_menu(panel, None, cx));
+        show_menu(
+            Menu {
+                id: format!("dock-tab-menu-{}", panel.as_str()).into(),
+                label: "Tab Menu".into(),
+                groups,
+                at: At::Pointer(event.position),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The one entry every menu has while `node` is one of several selected.
+    pub(super) fn selection_menu(
+        &self,
+        node: &NodeId,
+        cx: &Context<Self>,
+    ) -> Option<Vec<Vec<MenuRow>>> {
+        self.editable_epoch()?;
+        let panels = self.selected_node_panels(node)?;
+        Some(vec![vec![MenuRow::new(
+            "deleteSelection",
+            "Delete Selected Panels",
+            cx.listener(move |view, _: &Picked, window, cx| {
+                view.close_tabs(&panels, window, cx);
+            }),
+        )]])
+    }
+
+    /// The panel's own menu: "Connect to", then its actions. `rename` edits
+    /// the title where the menu was opened, else in the panel's tab.
+    pub(in crate::native_ui) fn panel_menu(
+        &self,
+        panel: &PanelId,
+        rename: Option<RunRename>,
+        cx: &Context<Self>,
+    ) -> Vec<Vec<MenuRow>> {
+        let mut groups = vec![self.connect_rows(panel, cx)];
+        groups.extend(self.panel_actions(panel).into_iter().map(|group| {
+            group
+                .into_iter()
+                .map(|action| {
+                    if let Some(rename) = rename.clone().filter(|_| action == PanelAction::Rename) {
+                        return action.row(move |_, window, cx| rename(window, cx));
+                    }
+                    self.action_row(panel, action, cx)
+                })
+                .collect()
+        }));
+        groups
+    }
+
+    fn action_row(&self, panel: &PanelId, action: PanelAction, cx: &Context<Self>) -> MenuRow {
+        let panel = panel.clone();
+        action.row(cx.listener(move |view, _: &Picked, window, cx| {
+            view.run_panel_action(&panel, action, window, cx);
+            cx.notify();
+        }))
+    }
+
+    /// Escape cancels an in-place rename.
+    pub(super) fn escape_tab_rename(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.dock_state.tab_rename.take().is_none() {
+            return false;
         }
-        self.close_arrangement_menu(cx);
-        self.tab_menu = Some(TabMenu {
-            panel: panel.clone(),
-            at: event.position,
-        });
+        self.focus.focus(window, cx);
         cx.notify();
-    }
-
-    /// Closes the menu opened on `panel` at `at`; another open menu stays.
-    fn close_tab_menu(&mut self, panel: &PanelId, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self
-            .tab_menu
-            .as_ref()
-            .is_some_and(|menu| &menu.panel == panel && menu.at == at)
-        {
-            self.tab_menu = None;
-            cx.notify();
-        }
-    }
-
-    /// Escape closes an open tab menu, else cancels an in-place rename.
-    pub(super) fn escape_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.tab_menu.take().is_some()
-            || self.dock_state.bar_menu.take().is_some()
-            || self.dock_state.node_menu.take().is_some()
-        {
-            cx.notify();
-            return true;
-        }
-        if self.dock_state.tab_rename.take().is_some() {
-            self.focus.focus(window, cx);
-            cx.notify();
-            return true;
-        }
-        false
+        true
     }
 
     fn tab_place(&self, panel: &PanelId) -> Option<TabPlace> {
@@ -152,53 +193,52 @@ impl WorkspaceCanvas {
         Some(panels)
     }
 
-    fn tab_menu_groups(&self, panel: &PanelId) -> Vec<Vec<TabMenuItem>> {
+    /// The actions that can run on `panel` now, in menu groups.
+    pub(in crate::native_ui) fn panel_actions(&self, panel: &PanelId) -> Vec<Vec<PanelAction>> {
         let Some(record) = self.document.panels.get(panel) else {
             return Vec::new();
         };
         let place = self.tab_place(panel);
-        let node = place.as_ref().and_then(|place| place.node.as_ref());
-        let mut groups = menu_groups(TabContext {
+        let tab = TabContext {
             kind: record.kind,
             editable: self.editable_epoch().is_some(),
-            placed: place.is_some(),
-            on_canvas: node.is_some(),
+            on_canvas: place.as_ref().is_some_and(|place| place.node.is_some()),
             dock_beside_canvas: self.canvas_host_stack().is_some(),
-            in_multi_selection: node.is_some_and(|node| self.selected_node_panels(node).is_some()),
-        });
-        if record.editor_file_path().is_some() {
-            groups.insert(
-                0,
-                vec![TabMenuItem::CopyPath, TabMenuItem::CopyRelativePath],
-            );
-        }
-        groups
+        };
+        panel_groups(|action| tab.offers(action) && self.can_run(panel, place.as_ref(), action))
     }
 
-    fn tab_menu_item_enabled(&self, panel: &PanelId, item: TabMenuItem, cx: &App) -> bool {
-        let place = || self.tab_place(panel);
-        match item {
-            TabMenuItem::FitTerminal => self.terminal_fit_request(panel).is_some(),
-            TabMenuItem::CopyPath | TabMenuItem::CopyRelativePath => self
-                .editor_clipboard_path(panel, item == TabMenuItem::CopyRelativePath, cx)
-                .is_some(),
-            TabMenuItem::CloseOthers => {
-                place().is_some_and(|place| closable(self, &place.panels, |other| other != panel))
+    fn can_run(&self, panel: &PanelId, place: Option<&TabPlace>, action: PanelAction) -> bool {
+        match action {
+            PanelAction::FitTerminal => {
+                self.terminals.contains_key(panel)
+                    && self.terminal_surfaces.borrow().contains_key(panel)
             }
-            TabMenuItem::CloseRight => place().is_some_and(|place| {
-                closable(
-                    self,
-                    place.panels.get(place.index + 1..).unwrap_or(&[]),
-                    |_| true,
-                )
+            PanelAction::CopyPath | PanelAction::CopyRelativePath => self
+                .document
+                .panels
+                .get(panel)
+                .is_some_and(|record| record.editor_file_path().is_some()),
+            PanelAction::SplitRight => {
+                place.is_some_and(|place| self.stack_can_split(&place.stack, Axis::Horizontal))
+            }
+            PanelAction::ToggleMaximized => {
+                place.is_some_and(|place| self.can_toggle_maximized(&place.stack))
+            }
+            PanelAction::CloseOthers => {
+                place.is_some_and(|place| closable(self, &place.panels, |other| other != panel))
+            }
+            PanelAction::CloseAll => {
+                place.is_some_and(|place| closable(self, &place.panels, |_| true))
+            }
+            PanelAction::CloseRight => place.is_some_and(|place| {
+                let right = place.panels.get(place.index + 1..).unwrap_or(&[]);
+                closable(self, right, |_| true)
             }),
-            TabMenuItem::CloseAll => {
-                place().is_some_and(|place| closable(self, &place.panels, |_| true))
-            }
-            TabMenuItem::SplitRight => {
-                place().is_some_and(|place| self.stack_can_split(&place.stack, Axis::Horizontal))
-            }
-            _ => true,
+            PanelAction::Rename
+            | PanelAction::Close
+            | PanelAction::MoveIntoDock
+            | PanelAction::MoveToWindow => true,
         }
     }
 
@@ -220,31 +260,32 @@ impl WorkspaceCanvas {
             })
     }
 
-    pub(super) fn run_tab_menu_item(
+    /// Runs `action` on `panel`, whatever offered it.
+    pub(in crate::native_ui) fn run_panel_action(
         &mut self,
         panel: &PanelId,
-        item: TabMenuItem,
+        action: PanelAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let place = self.tab_place(panel);
         let stack_panels = place.as_ref().map_or(&[][..], |place| &place.panels[..]);
-        match item {
-            TabMenuItem::CopyPath | TabMenuItem::CopyRelativePath => {
+        match action {
+            PanelAction::CopyPath | PanelAction::CopyRelativePath => {
                 if let Some(text) =
-                    self.editor_clipboard_path(panel, item == TabMenuItem::CopyRelativePath, cx)
+                    self.editor_clipboard_path(panel, action == PanelAction::CopyRelativePath, cx)
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }
-            TabMenuItem::FitTerminal => {
+            PanelAction::FitTerminal => {
                 if let Some(request) = self.terminal_fit_request(panel) {
                     let _ = self.requests.try_send(request);
                 }
             }
-            TabMenuItem::Rename => self.begin_tab_rename(panel, window, cx),
-            TabMenuItem::Close => self.close_tab(panel, window, cx),
-            TabMenuItem::CloseOthers => {
+            PanelAction::Rename => self.begin_tab_rename(panel, window, cx),
+            PanelAction::Close => self.close_tab(panel, window, cx),
+            PanelAction::CloseOthers => {
                 let others: Vec<_> = stack_panels
                     .iter()
                     .filter(|p| *p != panel)
@@ -252,7 +293,7 @@ impl WorkspaceCanvas {
                     .collect();
                 self.close_with_canvases(others, window, cx);
             }
-            TabMenuItem::CloseRight => {
+            PanelAction::CloseRight => {
                 let index = place.as_ref().map_or(usize::MAX, |place| place.index);
                 let right = stack_panels
                     .get(index.saturating_add(1)..)
@@ -260,21 +301,18 @@ impl WorkspaceCanvas {
                     .to_vec();
                 self.close_with_canvases(right, window, cx);
             }
-            TabMenuItem::CloseAll => {
+            PanelAction::CloseAll => {
                 let all = stack_panels.to_vec();
                 self.close_with_canvases(all, window, cx);
             }
-            TabMenuItem::CloseSelection => {
-                let selected = place
-                    .as_ref()
-                    .and_then(|place| place.node.as_ref())
-                    .and_then(|node| self.selected_node_panels(node))
-                    .unwrap_or_default();
-                self.close_tabs(&selected, window, cx);
+            PanelAction::ToggleMaximized => {
+                if let Some(place) = place {
+                    self.toggle_stack_maximized(&place.stack, cx);
+                }
             }
-            TabMenuItem::SplitRight => self.split_tab(panel),
-            TabMenuItem::MoveIntoDock => self.move_into_dock(panel, cx),
-            TabMenuItem::MoveToWindow => {
+            PanelAction::SplitRight => self.split_tab(panel),
+            PanelAction::MoveIntoDock => self.move_into_dock(panel, cx),
+            PanelAction::MoveToWindow => {
                 let Some(record) = self.document.panels.get(panel) else {
                     return;
                 };
@@ -472,7 +510,7 @@ impl WorkspaceCanvas {
                 .min_w(px(80.0))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape" && view.escape_tab_menu(window, cx) {
+                    if event.keystroke.key == "escape" && view.escape_tab_rename(window, cx) {
                         cx.stop_propagation();
                     }
                 }))
@@ -480,126 +518,6 @@ impl WorkspaceCanvas {
                 .into_any_element(),
         )
     }
-
-    pub(super) fn render_tab_menu(
-        &self,
-        panel: &PanelId,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let menu = self.tab_menu.as_ref().filter(|menu| &menu.panel == panel)?;
-        let groups = self.tab_menu_groups(panel);
-        if groups.is_empty() {
-            return None;
-        }
-        let theme = &cx.cate().app;
-        let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
-        let (border, surface) = (theme.border_subtle, theme.surface[1]);
-        let at = menu.at;
-        let mut list = div()
-            .id(format!("dock-tab-menu-{}", panel.as_str()))
-            .role(Role::Menu)
-            .aria_label("Tab Menu")
-            .min_w(px(200.0))
-            .occlude()
-            .flex()
-            .flex_col()
-            .p_1()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(border)
-            .bg(surface)
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down_out({
-                let panel = panel.clone();
-                cx.listener(move |view, _, _, cx| view.close_tab_menu(&panel, at, cx))
-            });
-        for (index, group) in groups.iter().enumerate() {
-            if index > 0 {
-                list = list.child(div().h(px(1.0)).my_1().bg(border));
-            }
-            for &item in group {
-                let enabled = self.tab_menu_item_enabled(panel, item, cx);
-                let label = item.label();
-                let row = div()
-                    .id(item.id())
-                    .role(Role::MenuItem)
-                    .aria_label(label)
-                    .h(px(ROW_HEIGHT))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(if enabled { text } else { muted })
-                    .child(label);
-                let panel = panel.clone();
-                list = list.child(row.when(enabled, |row| {
-                    row.cursor_pointer()
-                        .hover(|row| row.bg(hover))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.tab_menu = None;
-                            view.run_tab_menu_item(&panel, item, window, cx);
-                            cx.notify();
-                        }))
-                }));
-            }
-        }
-        Some(
-            deferred(
-                anchored()
-                    .position(at)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(list),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
-    }
-}
-
-/// The menu of a tab bar's empty area (legacy `handleTabBarContextMenu`).
-pub(super) struct TabBarMenu {
-    stack: DockId,
-    at: Point<Pixels>,
-    /// The New Tab submenu is open.
-    new_tab: bool,
-    /// Its Terminal entry's worktree submenu is open.
-    worktrees: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum BarItem {
-    NewTab(PanelKind),
-    Split,
-    CloseAll,
-    CloseSelection,
-}
-
-/// The bar menu's entries, grouped between separators: New Tab (its
-/// submenu lists `creatable`), Split Right, and Close All outside a canvas.
-/// With several canvas nodes selected only their Close All remains.
-fn bar_menu_groups(
-    creatable: &[&'static cate_model::PanelDefinition],
-    on_canvas: bool,
-    in_multi_selection: bool,
-) -> Vec<Vec<BarItem>> {
-    if in_multi_selection {
-        return vec![vec![BarItem::CloseSelection]];
-    }
-    let mut groups = vec![
-        creatable
-            .iter()
-            .map(|definition| BarItem::NewTab(definition.kind))
-            .collect::<Vec<_>>(),
-        vec![BarItem::Split],
-    ];
-    if !on_canvas {
-        groups.push(vec![BarItem::CloseAll]);
-    }
-    groups
 }
 
 impl WorkspaceCanvas {
@@ -608,21 +526,103 @@ impl WorkspaceCanvas {
         &mut self,
         stack: &DockId,
         event: &MouseDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        if self.editable_epoch().is_none() || self.stack_dock(stack).is_none() {
+        if self.editable_epoch().is_none() {
             return;
         }
-        self.close_arrangement_menu(cx);
-        self.tab_menu = None;
-        self.dock_state.bar_menu = Some(TabBarMenu {
-            stack: stack.clone(),
-            at: event.position,
-            new_tab: false,
-            worktrees: false,
-        });
-        cx.notify();
+        let Some((panels, node)) = self.bar_menu_place(stack) else {
+            return;
+        };
+        let groups = match node.as_ref().and_then(|node| self.selection_menu(node, cx)) {
+            Some(groups) => groups,
+            None => {
+                let mut groups = vec![vec![MenuRow::submenu(
+                    "dock-tab-bar-new-tab",
+                    "New Tab",
+                    vec![self.new_tab_rows(stack, node.is_some(), cx)],
+                )]];
+                // The dock's actions on the shown tab's stack.
+                if let Some(shown) = self.active_tab(stack, &panels) {
+                    let can = self.panel_actions(shown).concat();
+                    let both = [PanelAction::SplitRight, PanelAction::CloseAll];
+                    groups.extend(
+                        both.into_iter()
+                            .filter(|action| can.contains(action))
+                            .map(|action| vec![self.action_row(shown, action, cx)]),
+                    );
+                }
+                groups
+            }
+        };
+        show_menu(
+            Menu {
+                id: format!("dock-tab-bar-menu-{}", stack.as_str()).into(),
+                label: "Tab Bar Menu".into(),
+                groups,
+                at: At::Pointer(event.position),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The panel types a new tab can have. With several checkouts a terminal
+    /// is created in the one picked from its submenu.
+    fn new_tab_rows(&self, stack: &DockId, on_canvas: bool, cx: &Context<Self>) -> Vec<MenuRow> {
+        let row = |id: String, label: String, kind, worktree: Option<Option<WorktreeId>>| {
+            let stack = stack.clone();
+            MenuRow::new(
+                id,
+                label,
+                cx.listener(move |view, _: &Picked, _, cx| {
+                    view.dock_state.spawn_worktree = worktree.clone();
+                    view.new_tab(&stack, kind);
+                    view.dock_state.spawn_worktree = None;
+                    cx.notify();
+                }),
+            )
+        };
+        self.creatable(on_canvas)
+            .into_iter()
+            .map(|definition| {
+                let id = format!("dock-tab-bar-new-{}", definition.label.to_ascii_lowercase());
+                let worktrees = match definition.kind {
+                    PanelKind::Terminal => self.terminal_worktrees(),
+                    _ => Vec::new(),
+                };
+                if worktrees.is_empty() {
+                    return row(id, definition.label.into(), definition.kind, None);
+                }
+                let choices = worktrees
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (worktree, name))| {
+                        let id = format!("dock-tab-bar-new-terminal-worktree-{index}");
+                        row(id, name, definition.kind, Some(worktree))
+                    })
+                    .collect();
+                MenuRow::submenu(id, definition.label, vec![choices])
+            })
+            .collect()
+    }
+
+    fn new_tab(&mut self, stack: &DockId, kind: PanelKind) {
+        let Some((panels, _)) = self.bar_menu_place(stack) else {
+            return;
+        };
+        let shown = self.active_tab(stack, &panels).cloned();
+        self.create_in_dock(
+            definition(kind),
+            cate_model::PlacementTarget::Tab {
+                stack: stack.clone(),
+                index: panels.len(),
+            },
+            stack.clone(),
+            shown.as_ref(),
+        );
     }
 
     fn bar_menu_place(&self, stack: &DockId) -> Option<(Vec<PanelId>, Option<NodeId>)> {
@@ -632,373 +632,48 @@ impl WorkspaceCanvas {
         };
         Some((panels.clone(), node))
     }
-
-    fn bar_menu_items(&self, stack: &DockId) -> Vec<Vec<BarItem>> {
-        let Some((_, node)) = self.bar_menu_place(stack) else {
-            return Vec::new();
-        };
-        let multi = node
-            .as_ref()
-            .is_some_and(|node| self.selected_node_panels(node).is_some());
-        bar_menu_groups(&self.creatable(node.is_some()), node.is_some(), multi)
-    }
-
-    fn run_bar_item(
-        &mut self,
-        stack: &DockId,
-        item: BarItem,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((panels, node)) = self.bar_menu_place(stack) else {
-            return;
-        };
-        let shown = self.active_tab(stack, &panels).cloned();
-        match item {
-            BarItem::NewTab(kind) => {
-                self.create_in_dock(
-                    definition(kind),
-                    cate_model::PlacementTarget::Tab {
-                        stack: stack.clone(),
-                        index: panels.len(),
-                    },
-                    stack.clone(),
-                    shown.as_ref(),
-                );
-            }
-            BarItem::Split => {
-                if let Some(shown) = shown {
-                    self.split_with_surface(stack, Axis::Horizontal, &shown);
-                }
-            }
-            BarItem::CloseAll => self.close_with_canvases(panels, window, cx),
-            BarItem::CloseSelection => {
-                let selected = node
-                    .as_ref()
-                    .and_then(|node| self.selected_node_panels(node))
-                    .unwrap_or_default();
-                self.close_tabs(&selected, window, cx);
-            }
-        }
-    }
-
-    fn bar_item_enabled(&self, stack: &DockId, item: BarItem) -> bool {
-        match item {
-            BarItem::Split => self.stack_can_split(stack, Axis::Horizontal),
-            BarItem::CloseAll => self
-                .bar_menu_place(stack)
-                .is_some_and(|(panels, _)| closable(self, &panels, |_| true)),
-            BarItem::NewTab(_) | BarItem::CloseSelection => true,
-        }
-    }
-
-    /// New Tab › Terminal › `worktree` (legacy `creationMenuItems`);
-    /// `None` is the primary checkout.
-    fn new_terminal_tab_in(
-        &mut self,
-        stack: &DockId,
-        worktree: Option<cate_model::WorktreeId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dock_state.spawn_worktree = Some(worktree);
-        self.run_bar_item(stack, BarItem::NewTab(PanelKind::Terminal), window, cx);
-        self.dock_state.spawn_worktree = None;
-    }
-
-    pub(super) fn render_tab_bar_menu(
-        &self,
-        stack: &DockId,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let menu = self
-            .dock_state
-            .bar_menu
-            .as_ref()
-            .filter(|menu| &menu.stack == stack)?;
-        let groups = self.bar_menu_items(stack);
-        if groups.is_empty() {
-            return None;
-        }
-        let theme = &cx.cate().app;
-        let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
-        let (border, surface) = (theme.border_subtle, theme.surface[1]);
-        let frame = |id: String, label: &'static str| {
-            div()
-                .id(id)
-                .role(Role::Menu)
-                .aria_label(label)
-                .min_w(px(200.0))
-                .occlude()
-                .flex()
-                .flex_col()
-                .p_1()
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(border)
-                .bg(surface)
-                .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        };
-        let row = |id: String, label: &'static str, enabled: bool| {
-            div()
-                .id(id)
-                .role(Role::MenuItem)
-                .aria_label(label)
-                .h(px(ROW_HEIGHT))
-                .px_2()
-                .flex()
-                .items_center()
-                .rounded_md()
-                .text_xs()
-                .text_color(if enabled { text } else { muted })
-                .when(enabled, |row| {
-                    row.cursor_pointer().hover(|row| row.bg(hover))
-                })
-        };
-        let at = menu.at;
-        let mut list = frame(
-            format!("dock-tab-bar-menu-{}", stack.as_str()),
-            "Tab Bar Menu",
-        )
-        .on_mouse_down_out({
-            let stack = stack.clone();
-            cx.listener(move |view, _, _, cx| {
-                if view
-                    .dock_state
-                    .bar_menu
-                    .as_ref()
-                    .is_some_and(|menu| menu.stack == stack && menu.at == at)
-                {
-                    view.dock_state.bar_menu = None;
-                    cx.notify();
-                }
-            })
-        });
-        for (index, group) in groups.iter().enumerate() {
-            if index > 0 {
-                list = list.child(div().h(px(1.0)).my_1().bg(border));
-            }
-            let new_tabs: Vec<_> = group
-                .iter()
-                .filter_map(|item| match item {
-                    BarItem::NewTab(kind) => Some(definition(*kind)),
-                    _ => None,
-                })
-                .collect();
-            if !new_tabs.is_empty() || matches!(group.first(), Some(BarItem::NewTab(_))) {
-                let mut submenu = frame(
-                    format!("dock-tab-bar-new-tab-menu-{}", stack.as_str()),
-                    "New Tab",
-                );
-                for definition in new_tabs {
-                    let target = stack.clone();
-                    // Legacy: with several checkouts, a terminal is created
-                    // in the one picked from a submenu.
-                    let worktrees = if definition.kind == PanelKind::Terminal {
-                        self.terminal_worktrees()
-                    } else {
-                        Vec::new()
-                    };
-                    if !worktrees.is_empty() {
-                        let mut choices = frame(
-                            format!("dock-tab-bar-worktrees-{}", stack.as_str()),
-                            "Worktrees",
-                        );
-                        for (index, (worktree, name)) in worktrees.into_iter().enumerate() {
-                            let target = target.clone();
-                            choices = choices.child(
-                                row(
-                                    format!("dock-tab-bar-new-terminal-worktree-{index}"),
-                                    "Worktree",
-                                    true,
-                                )
-                                .aria_label(name.clone())
-                                .child(name)
-                                .on_click(cx.listener(
-                                    move |view, _, window, cx| {
-                                        cx.stop_propagation();
-                                        view.dock_state.bar_menu = None;
-                                        view.new_terminal_tab_in(
-                                            &target,
-                                            worktree.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                        cx.notify();
-                                    },
-                                )),
-                            );
-                        }
-                        let open = menu.worktrees;
-                        submenu = submenu.child(
-                            row(
-                                format!(
-                                    "dock-tab-bar-new-{}",
-                                    definition.label.to_ascii_lowercase()
-                                ),
-                                definition.label,
-                                true,
-                            )
-                            .relative()
-                            .justify_between()
-                            .aria_expanded(open)
-                            .child(definition.label)
-                            .child(div().text_color(muted).child("›"))
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                cx.stop_propagation();
-                                if let Some(menu) = view.dock_state.bar_menu.as_mut() {
-                                    menu.worktrees = !menu.worktrees;
-                                    cx.notify();
-                                }
-                            }))
-                            .when(open, |row| {
-                                row.child(div().absolute().top(px(-5.0)).left_full().child(choices))
-                            }),
-                        );
-                        continue;
-                    }
-                    submenu = submenu.child(
-                        row(
-                            format!("dock-tab-bar-new-{}", definition.label.to_ascii_lowercase()),
-                            definition.label,
-                            true,
-                        )
-                        .child(definition.label)
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                cx.stop_propagation();
-                                view.dock_state.bar_menu = None;
-                                view.run_bar_item(
-                                    &target,
-                                    BarItem::NewTab(definition.kind),
-                                    window,
-                                    cx,
-                                );
-                                cx.notify();
-                            },
-                        )),
-                    );
-                }
-                let open = menu.new_tab;
-                list = list.child(
-                    row("dock-tab-bar-new-tab".into(), "New Tab", true)
-                        .relative()
-                        .justify_between()
-                        .child("New Tab")
-                        .child(div().text_color(muted).child("›"))
-                        .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
-                            if *hovered
-                                && let Some(menu) = view.dock_state.bar_menu.as_mut()
-                                && !menu.new_tab
-                            {
-                                menu.new_tab = true;
-                                cx.notify();
-                            }
-                        }))
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(menu) = view.dock_state.bar_menu.as_mut() {
-                                menu.new_tab = !menu.new_tab;
-                                cx.notify();
-                            }
-                        }))
-                        .when(open, |row| {
-                            row.child(div().absolute().top(px(-5.0)).left_full().child(submenu))
-                        }),
-                );
-                continue;
-            }
-            for &item in group {
-                let enabled = self.bar_item_enabled(stack, item);
-                let (id, label) = match item {
-                    BarItem::Split => ("dock-tab-bar-split", "Split Right"),
-                    BarItem::CloseAll | BarItem::CloseSelection => {
-                        ("dock-tab-bar-close-all", "Close All")
-                    }
-                    BarItem::NewTab(_) => continue,
-                };
-                let target = stack.clone();
-                list = list.child(row(id.into(), label, enabled).child(label).when(
-                    enabled,
-                    |row| {
-                        row.on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.dock_state.bar_menu = None;
-                            view.run_bar_item(&target, item, window, cx);
-                            cx.notify();
-                        }))
-                    },
-                ));
-            }
-        }
-        Some(
-            deferred(
-                anchored()
-                    .position(at)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(list),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
-    }
 }
 
 #[cfg(test)]
 mod phase2_desktop_panels_canvas_close;
 
-/// What decides a tab menu's entries.
+/// What decides whether a panel's menu offers an action at all.
 #[derive(Clone, Copy)]
 struct TabContext {
     kind: PanelKind,
     editable: bool,
-    /// The tab sits in a known stack.
-    placed: bool,
     on_canvas: bool,
     /// The main window docks the canvas, so a canvas tab can move beside it.
     dock_beside_canvas: bool,
-    /// Its canvas node is one of several selected.
-    in_multi_selection: bool,
 }
 
-/// The menu's entries in legacy order, grouped between separators.
-fn menu_groups(tab: TabContext) -> Vec<Vec<TabMenuItem>> {
-    use TabMenuItem::*;
-    if tab.editable && tab.in_multi_selection {
-        return vec![vec![CloseSelection]];
-    }
-    let mut groups = Vec::new();
-    if tab.kind == PanelKind::Terminal {
-        groups.push(vec![FitTerminal]);
-    }
-    if !tab.editable {
-        return groups;
-    }
-    groups.push(vec![Rename]);
-    // A canvas tab closes after asking about the panels on it.
-    let mut close = vec![Close];
-    if tab.placed {
-        close.extend([CloseOthers, CloseRight]);
-        if !tab.on_canvas {
-            close.push(CloseAll);
+impl TabContext {
+    fn offers(self, action: PanelAction) -> bool {
+        match action {
+            PanelAction::FitTerminal => self.kind == PanelKind::Terminal,
+            PanelAction::CopyPath | PanelAction::CopyRelativePath => true,
+            PanelAction::MoveIntoDock => self.editable && self.on_canvas && self.dock_beside_canvas,
+            PanelAction::MoveToWindow => self.editable && self.kind != PanelKind::Canvas,
+            PanelAction::ToggleMaximized => !self.on_canvas,
+            PanelAction::CloseAll => self.editable && !self.on_canvas,
+            _ => self.editable,
         }
     }
-    groups.push(close);
-    let mut layout = Vec::new();
-    if tab.placed {
-        layout.push(SplitRight);
-    }
-    if tab.on_canvas && tab.dock_beside_canvas {
-        layout.push(MoveIntoDock);
-    }
-    if tab.kind != PanelKind::Canvas {
-        layout.push(MoveToWindow);
-    }
-    groups.push(layout);
-    groups.retain(|group| !group.is_empty());
-    groups
+}
+
+/// The actions `can` allows, in their menu groups.
+fn panel_groups(can: impl Fn(PanelAction) -> bool) -> Vec<Vec<PanelAction>> {
+    PANEL_ACTIONS
+        .iter()
+        .map(|group| {
+            group
+                .iter()
+                .copied()
+                .filter(|action| can(*action))
+                .collect()
+        })
+        .filter(|group: &Vec<_>| !group.is_empty())
+        .collect()
 }
 
 /// Whether any of `panels` picked by `pick` can close (a canvas tab asks
@@ -1046,96 +721,84 @@ pub(super) fn collect_panels(dock: &Dock, out: &mut Vec<PanelId>) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum TabMenuItem {
+/// An action on one panel (Electron's declared panel actions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::native_ui) enum PanelAction {
     FitTerminal,
     CopyPath,
     CopyRelativePath,
     Rename,
     Close,
+    MoveIntoDock,
+    MoveToWindow,
+    SplitRight,
+    ToggleMaximized,
     CloseOthers,
     CloseRight,
     CloseAll,
-    CloseSelection,
-    SplitRight,
-    MoveIntoDock,
-    MoveToWindow,
 }
 
-impl TabMenuItem {
-    fn label(self) -> &'static str {
+pub(in crate::native_ui) const PANEL_ACTION_COUNT: usize = 12;
+
+/// Every panel action in menu order.
+const PANEL_ACTIONS: &[&[PanelAction]] = &[
+    &[PanelAction::FitTerminal],
+    &[PanelAction::CopyPath, PanelAction::CopyRelativePath],
+    &[PanelAction::Rename, PanelAction::Close],
+    &[PanelAction::MoveIntoDock, PanelAction::MoveToWindow],
+    &[
+        PanelAction::SplitRight,
+        PanelAction::ToggleMaximized,
+        PanelAction::CloseOthers,
+        PanelAction::CloseRight,
+        PanelAction::CloseAll,
+    ],
+];
+
+impl PanelAction {
+    pub(in crate::native_ui) const fn title(self) -> &'static str {
         match self {
             Self::FitTerminal => "Fit Terminal to Panel",
             Self::CopyPath => "Copy Path",
             Self::CopyRelativePath => "Copy Relative Path",
-            Self::Rename => "Rename",
-            Self::Close => "Close",
-            Self::CloseOthers => "Close Others",
-            Self::CloseRight => "Close to the Right",
-            Self::CloseAll | Self::CloseSelection => "Close All",
+            Self::Rename => "Rename Panel",
+            Self::Close => "Close Panel",
+            Self::MoveIntoDock => "Move Panel into Dock",
+            Self::MoveToWindow => "Move Panel into New Window",
             Self::SplitRight => "Split Right",
-            Self::MoveIntoDock => "Move into Dock",
-            Self::MoveToWindow => "Move into New Window",
+            Self::ToggleMaximized => "Toggle Maximized Tabs",
+            Self::CloseOthers => "Close Other Tabs",
+            Self::CloseRight => "Close Tabs to the Right",
+            Self::CloseAll => "Close All Tabs",
         }
     }
 
-    fn id(self) -> &'static str {
-        match self {
-            Self::FitTerminal => "tab-menu-fit-terminal",
-            Self::CopyPath => "tab-menu-copy-path",
-            Self::CopyRelativePath => "tab-menu-copy-relative-path",
-            Self::Rename => "tab-menu-rename",
-            Self::Close => "tab-menu-close",
-            Self::CloseOthers => "tab-menu-close-others",
-            Self::CloseRight => "tab-menu-close-right",
-            Self::CloseAll => "tab-menu-close-all",
-            Self::CloseSelection => "tab-menu-close-selection",
-            Self::SplitRight => "tab-menu-split-right",
-            Self::MoveIntoDock => "tab-menu-move-dock",
-            Self::MoveToWindow => "tab-menu-move-window",
-        }
+    /// What runs it on the focused panel, and names its key.
+    pub(in crate::native_ui) fn command(self) -> Box<dyn Action> {
+        Box::new(RunCommand(ShellCommand::Canvas(CanvasCommand::Panel(self))))
+    }
+
+    /// Its row in a panel's menu.
+    pub(in crate::native_ui) fn row(
+        self,
+        pick: impl Fn(&Picked, &mut Window, &mut App) + 'static,
+    ) -> MenuRow {
+        MenuRow::new(format!("panel-menu-{self:?}"), self.title(), pick).keys(Some(self.command()))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TabContext, TabMenuItem::*, menu_groups};
+    use super::{PanelAction::*, TabContext, panel_groups};
     use cate_model::PanelKind;
 
     fn tab(kind: PanelKind) -> TabContext {
         TabContext {
             kind,
             editable: true,
-            placed: true,
             on_canvas: false,
             dock_beside_canvas: true,
-            in_multi_selection: false,
         }
-    }
-
-    #[test]
-    fn the_empty_tab_bar_menu_follows_legacy() {
-        use super::{BarItem, bar_menu_groups};
-        use cate_model::{EDITOR_DEFINITION, TERMINAL_DEFINITION};
-        let creatable = [&EDITOR_DEFINITION, &TERMINAL_DEFINITION];
-        assert_eq!(
-            bar_menu_groups(&creatable, false, false),
-            vec![
-                vec![
-                    BarItem::NewTab(PanelKind::Editor),
-                    BarItem::NewTab(PanelKind::Terminal)
-                ],
-                vec![BarItem::Split],
-                vec![BarItem::CloseAll],
-            ]
-        );
-        // A canvas node's bar has no Close All; several selected nodes keep
-        // only theirs.
-        assert_eq!(bar_menu_groups(&creatable, true, false).len(), 2);
-        assert_eq!(
-            bar_menu_groups(&creatable, true, true),
-            vec![vec![BarItem::CloseSelection]]
-        );
     }
 
     #[test]
@@ -1163,68 +826,63 @@ mod tests {
     }
 
     #[test]
-    fn tab_menus_follow_the_legacy_order_and_scope() {
-        // A docked terminal: its own Fit first, then the legacy entries.
+    fn a_panel_menu_lists_the_actions_that_can_run_in_electron_order() {
+        let offered = |tab: TabContext| panel_groups(|action| tab.offers(action));
         assert_eq!(
-            menu_groups(tab(PanelKind::Terminal)),
+            offered(tab(PanelKind::Terminal)),
             vec![
                 vec![FitTerminal],
-                vec![Rename],
-                vec![Close, CloseOthers, CloseRight, CloseAll],
-                vec![SplitRight, MoveToWindow],
+                vec![CopyPath, CopyRelativePath],
+                vec![Rename, Close],
+                vec![MoveToWindow],
+                vec![
+                    SplitRight,
+                    ToggleMaximized,
+                    CloseOthers,
+                    CloseRight,
+                    CloseAll
+                ],
             ]
         );
-        // On a canvas: no Close All, and Move into Dock while the window docks
-        // the canvas.
+        // On a canvas a panel moves into the dock while the window docks the
+        // canvas, and its stack is not maximized.
         let on_canvas = TabContext {
             on_canvas: true,
             ..tab(PanelKind::Editor)
         };
         assert_eq!(
-            menu_groups(on_canvas),
-            vec![
-                vec![Rename],
-                vec![Close, CloseOthers, CloseRight],
-                vec![SplitRight, MoveIntoDock, MoveToWindow],
+            offered(on_canvas)[2..],
+            [
+                vec![MoveIntoDock, MoveToWindow],
+                vec![SplitRight, CloseOthers, CloseRight],
             ]
         );
         assert!(
-            !menu_groups(TabContext {
+            !TabContext {
                 dock_beside_canvas: false,
                 ..on_canvas
-            })
-            .concat()
-            .contains(&MoveIntoDock)
+            }
+            .offers(MoveIntoDock)
         );
-        // A canvas tab closes (after asking) but does not leave the window.
-        assert_eq!(
-            menu_groups(tab(PanelKind::Canvas)),
-            vec![
-                vec![Rename],
-                vec![Close, CloseOthers, CloseRight, CloseAll],
-                vec![SplitRight],
-            ]
-        );
-        // Several selected nodes collapse every menu to one Close All.
-        assert_eq!(
-            menu_groups(TabContext {
-                in_multi_selection: true,
-                ..on_canvas
-            }),
-            vec![vec![CloseSelection]]
-        );
-        // A read-only workspace keeps only the terminal's own entry.
+        // A canvas tab does not leave the window.
+        assert!(!tab(PanelKind::Canvas).offers(MoveToWindow));
+        // A read-only workspace keeps what changes nothing.
         let read_only = TabContext {
             editable: false,
             ..tab(PanelKind::Terminal)
         };
-        assert_eq!(menu_groups(read_only), vec![vec![FitTerminal]]);
-        assert!(
-            menu_groups(TabContext {
-                editable: false,
-                ..tab(PanelKind::Editor)
-            })
-            .is_empty()
+        assert_eq!(
+            offered(read_only),
+            vec![
+                vec![FitTerminal],
+                vec![CopyPath, CopyRelativePath],
+                vec![ToggleMaximized]
+            ]
+        );
+        // What cannot run is left out, and an empty group with it.
+        assert_eq!(
+            panel_groups(|action| action == CloseRight),
+            vec![vec![CloseRight]]
         );
     }
 }

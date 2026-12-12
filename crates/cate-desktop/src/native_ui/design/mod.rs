@@ -5,6 +5,7 @@
 mod controls;
 mod icons;
 pub(super) mod list_nav;
+mod menu;
 mod theme;
 
 pub(super) use controls::{
@@ -13,6 +14,7 @@ pub(super) use controls::{
 };
 pub(super) use icons::{Assets, Glyph};
 pub(super) use list_nav::digit_of;
+pub(super) use menu::{At, Menu, MenuRow, Picked, install_menus, menu_layer, menu_open, show_menu};
 #[cfg(test)]
 pub(super) use theme::catalog;
 pub(super) use theme::{

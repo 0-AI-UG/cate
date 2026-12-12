@@ -252,6 +252,7 @@ pub(super) fn run() -> io::Result<()> {
         files::bind_keys(cx);
         palette::bind_keys(cx);
         message_dialog::install(cx);
+        design::install_menus(cx);
         cx.set_global(quit_blockers);
         app_menu::install(cx);
         canvas::bind_browser_keys(cx);
@@ -446,7 +447,6 @@ struct WorkspacesView {
     settings_search: Option<Entity<InputState>>,
     sidebar_hidden: bool,
     sidebar_width: f32,
-    sidebar_menu: Option<sidebar_menu::SidebarMenu>,
     panel_rename: Option<sidebar_menu::PanelRename>,
     palette: Option<palette::OpenPalette>,
     /// The shown workspace's recently opened files the palette lists.
@@ -717,7 +717,6 @@ impl WorkspacesView {
             settings_page: None,
             settings_search: None,
             sidebar_hidden: false,
-            sidebar_menu: None,
             panel_rename: None,
             sidebar_width,
             palette: None,
@@ -1347,7 +1346,7 @@ impl Render for WorkspacesView {
         {
             self.usage_price_editor = None;
         }
-        let palette_sections = self.palette.is_some().then(|| self.palette_sections());
+        let palette_sections = self.palette.is_some().then(|| self.palette_sections(cx));
         if let Screen::Workspace {
             folder,
             document,
@@ -1760,6 +1759,7 @@ impl Render for WorkspacesView {
                 .children(palette)
                 .children(update_dialog)
                 .children(tour)
+                .children(design::menu_layer(window, cx))
                 .into_any_element();
         }
         if let Some(surface) = self.opening_surface(cx) {

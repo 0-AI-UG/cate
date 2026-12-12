@@ -18,13 +18,13 @@ fn creation_row_id(kind: SpawnKind) -> &'static str {
     }
 }
 use crate::native_ui::{
-    design::{ActiveCateTheme, metrics::ROW_HEIGHT},
+    design::{At, Menu, MenuRow, Picked, show_menu},
     layout_session::CanvasArrangementRequest,
     worker::Request,
 };
 use cate_desktop::CanvasArrangement::{self, AutoLayout};
-use cate_model::{CanvasRectChange, Point, node_minimum};
-use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Window, div, prelude::*, px};
+use cate_model::{CanvasRectChange, Point, WorktreeId, node_minimum};
+use gpui_kit::{Context, Window, px};
 
 impl WorkspaceCanvas {
     /// Opens the canvas context menu at a scene point (legacy canvas menu).
@@ -37,11 +37,67 @@ impl WorkspaceCanvas {
         if self.gesture_active() || self.canvas().is_none() {
             return;
         }
-        self.arrangement_open = true;
-        self.dock_state.menu_at = Some(at);
         self.terminal_focus = None;
         self.focus.focus(window, cx);
-        cx.notify();
+        let create = |id: String, label: String, kind, worktree: Option<Option<WorktreeId>>| {
+            MenuRow::new(
+                id,
+                label,
+                cx.listener(move |view, _: &Picked, window, cx| {
+                    view.create_at(at, kind, worktree.clone(), window, cx);
+                }),
+            )
+        };
+        let creation = self
+            .creation_rows()
+            .into_iter()
+            .map(|(kind, label)| {
+                let id = creation_row_id(kind);
+                // Legacy: with several checkouts, a terminal is created in
+                // the one picked from a submenu.
+                let worktrees = match kind {
+                    SpawnKind::Terminal => self.terminal_worktrees(),
+                    _ => Vec::new(),
+                };
+                if worktrees.is_empty() {
+                    return create(id.into(), label.into(), kind, None);
+                }
+                let choices = worktrees
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (worktree, name))| {
+                        create(format!("{id}-worktree-{index}"), name, kind, Some(worktree))
+                    })
+                    .collect();
+                MenuRow::submenu(id, label, vec![choices])
+            })
+            .collect();
+        let arrange = vec![
+            MenuRow::new(
+                "canvas-menu-fit",
+                "Zoom to Fit",
+                cx.listener(|view, _: &Picked, window, cx| {
+                    view.fit(window);
+                    cx.notify();
+                }),
+            )
+            .chord("cmd-1"),
+            MenuRow::new(
+                "canvas-auto-layout",
+                "Auto Layout Canvas",
+                cx.listener(|view, _: &Picked, window, cx| view.arrange(AutoLayout, window, cx)),
+            )
+            .chord("shift-cmd-l")
+            .enabled(self.can_arrange(AutoLayout)),
+        ];
+        let scene = self.dock_state.scene.get().origin;
+        let menu = Menu {
+            id: "canvas-arrangement-menu".into(),
+            label: "Canvas Menu".into(),
+            groups: vec![creation, arrange],
+            at: At::Pointer(scene + gpui_kit::point(px(at.x as f32), px(at.y as f32))),
+        };
+        show_menu(menu, window, cx);
     }
 
     /// The legacy "New …" entries a right click on empty canvas offers, in
@@ -57,18 +113,20 @@ impl WorkspaceCanvas {
             .collect()
     }
 
-    /// Creates `kind` with its top-left corner where the menu was opened,
-    /// like legacy `createPanelOnCanvas` with the click position.
-    fn create_at_menu(
+    /// Creates `kind` with its top-left corner at the scene point `at`, like
+    /// legacy `createPanelOnCanvas` with the click position.
+    fn create_at(
         &mut self,
+        at: Point,
         kind: SpawnKind,
-        worktree: Option<Option<cate_model::WorktreeId>>,
+        worktree: Option<Option<WorktreeId>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = self.dock_state.menu_at;
-        self.close_arrangement_menu(cx);
-        let Some(corner) = at.and_then(|at| self.viewport(window)?.screen_to_canvas(at)) else {
+        let Some(corner) = self
+            .viewport(window)
+            .and_then(|viewport| viewport.screen_to_canvas(at))
+        else {
             return;
         };
         let size = kind.definition().default_size;
@@ -82,182 +140,20 @@ impl WorkspaceCanvas {
         self.dock_state.spawn_worktree = None;
     }
 
-    pub(super) fn close_arrangement_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.arrangement_open {
-            return false;
-        }
-        self.arrangement_open = false;
-        self.dock_state.menu_worktrees = false;
-        cx.notify();
-        true
-    }
-
-    pub(super) fn render_arrangement_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.arrangement_open {
-            return None;
-        }
-        let at = self
-            .dock_state
-            .menu_at
-            .unwrap_or(Point { x: 16.0, y: 16.0 });
-        let theme = &cx.cate().app;
-        let (text, muted, hover) = (theme.text_primary, theme.text_muted, theme.hover);
-        let row = |id: &'static str, label: &'static str, hint: &'static str, enabled: bool| {
-            div()
-                .id(id)
-                .role(Role::MenuItem)
-                .aria_label(label)
-                .h(px(ROW_HEIGHT))
-                .px_2()
-                .flex()
-                .items_center()
-                .gap_4()
-                .rounded_md()
-                .text_xs()
-                .text_color(if enabled { text } else { muted })
-                .when(enabled, |row| {
-                    row.cursor_pointer().hover(|row| row.bg(hover))
-                })
-                .child(div().flex_1().child(label))
-                .child(div().text_color(muted).child(hint))
-        };
-        // A worktree row of the "New Terminal" submenu, indented.
-        let row_owned = |id: String, label: String| {
-            div()
-                .id(gpui_kit::ElementId::Name(id.into()))
-                .role(Role::MenuItem)
-                .aria_label(label.clone())
-                .h(px(ROW_HEIGHT))
-                .pl_6()
-                .pr_2()
-                .flex()
-                .items_center()
-                .rounded_md()
-                .text_xs()
-                .text_color(text)
-                .cursor_pointer()
-                .hover(|row| row.bg(hover))
-                .child(label)
-        };
-        let separator = || div().h(px(1.0)).my_1().bg(theme.border_subtle);
-        let arrange = |id, label, hint, action: CanvasArrangement| {
-            let enabled = self.can_arrange(action);
-            row(id, label, hint, enabled).when(enabled, |row| {
-                row.on_click(cx.listener(move |view, _, window, cx| {
-                    cx.stop_propagation();
-                    view.arrange(action, window, cx);
-                }))
-            })
-        };
-        Some(
-            div()
-                .id("canvas-arrangement-menu")
-                .role(Role::Menu)
-                .aria_label("Canvas Menu")
-                .absolute()
-                .left(px(at.x as f32))
-                .top(px(at.y as f32))
-                .min_w(px(220.0))
-                .occlude()
-                .flex()
-                .flex_col()
-                .p_1()
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme.border_subtle)
-                .bg(theme.surface[1])
-                .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .children(self.creation_rows().into_iter().flat_map(|(kind, label)| {
-                    // Legacy: with several checkouts, a terminal is created
-                    // in the one picked from a submenu.
-                    let worktrees = if kind == SpawnKind::Terminal {
-                        self.terminal_worktrees()
-                    } else {
-                        Vec::new()
-                    };
-                    if worktrees.is_empty() {
-                        return vec![
-                            row(creation_row_id(kind), label, "", true)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    cx.stop_propagation();
-                                    view.create_at_menu(kind, None, window, cx);
-                                }))
-                                .into_any_element(),
-                        ];
-                    }
-                    let open = self.dock_state.menu_worktrees;
-                    let mut rows = vec![
-                        row(creation_row_id(kind), label, "›", true)
-                            .aria_expanded(open)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                cx.stop_propagation();
-                                view.dock_state.menu_worktrees = !view.dock_state.menu_worktrees;
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    ];
-                    if open {
-                        rows.extend(worktrees.into_iter().enumerate().map(
-                            |(index, (id, name))| {
-                                row_owned(
-                                    format!("canvas-menu-new-terminal-worktree-{index}"),
-                                    name,
-                                )
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    cx.stop_propagation();
-                                    view.create_at_menu(kind, Some(id.clone()), window, cx);
-                                }))
-                                .into_any_element()
-                            },
-                        ));
-                    }
-                    rows
-                }))
-                .child(separator())
-                .child(
-                    row("canvas-menu-fit", "Zoom to Fit", "⌘1", true).on_click(cx.listener(
-                        |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.fit(window);
-                            view.close_arrangement_menu(cx);
-                        },
-                    )),
-                )
-                .child(arrange(
-                    "canvas-auto-layout",
-                    "Auto Layout Canvas",
-                    "⇧⌘L",
-                    AutoLayout,
-                ))
-                .into_any_element(),
-        )
-    }
-
     fn can_arrange(&self, action: CanvasArrangement) -> bool {
         self.editable_epoch().is_some()
-            && self.arrangement_open
             && self.node_drag.is_none()
             && self.canvas().is_some_and(|canvas| !canvas.nodes.is_empty())
             && (action == AutoLayout || self.selection.len() >= 2)
     }
 
-    /// Runs an arrangement from its keyboard shortcut, as if from the menu.
-    pub(super) fn arrange_from_key(
+    /// Arranges the canvas, from its menu or its key.
+    pub(super) fn arrange(
         &mut self,
         action: CanvasArrangement,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let open = std::mem::replace(&mut self.arrangement_open, true);
-        self.arrange(action, window, cx);
-        self.arrangement_open = open;
-        cx.notify();
-    }
-
-    fn arrange(&mut self, action: CanvasArrangement, window: &Window, cx: &mut Context<Self>) {
         if !self.can_arrange(action) {
             return;
         }
@@ -292,7 +188,6 @@ impl WorkspaceCanvas {
             .iter()
             .all(|change| change.expected == change.replacement)
         {
-            self.close_arrangement_menu(cx);
             return;
         }
         changes.sort_unstable_by(|a, b| a.node.cmp(&b.node));
@@ -305,6 +200,6 @@ impl WorkspaceCanvas {
                 changes,
             }),
         });
-        self.close_arrangement_menu(cx);
+        cx.notify();
     }
 }

@@ -4,7 +4,7 @@
 
 use super::{
     WorkspacesView,
-    design::{self, ActiveCateTheme, Glyph, metrics::TEXT_XS, ui_px},
+    design::{self, ActiveCateTheme, At, Glyph, metrics::TEXT_XS, ui_px},
     leaving::work_summary,
     sidebar_menu::MenuTarget,
     worker::{Request, RunningIntent},
@@ -309,8 +309,13 @@ impl WorkspacesView {
                 MouseButton::Right,
                 cx.listener({
                     let root = root.clone();
-                    move |view, event: &MouseDownEvent, _, cx| {
-                        view.open_sidebar_menu(MenuTarget::Background(root.clone()), event, cx)
+                    move |view, event: &MouseDownEvent, window, cx| {
+                        view.open_sidebar_menu(
+                            MenuTarget::Background(root.clone()),
+                            At::Pointer(event.position),
+                            window,
+                            cx,
+                        )
                     }
                 }),
             )

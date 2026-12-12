@@ -1,19 +1,18 @@
 //! Client-only node state from legacy CanvasNode: Lock (this client neither
 //! drags nor resizes the node) and the stacking order (a selected node comes
 //! to the front; Move to Front/Back). Neither reaches the document. A split
-//! node's grab strip has legacy's menu: Move into Dock, Lock or Unlock,
-//! Connect to…, Move to Front, Move to Back and Close. A node's relation
-//! grip (legacy PanelRelationHandle) connects its panel: a click lists the
-//! panels it can connect to, a drag onto another node connects that node's
-//! panel.
+//! node's grab strip has its first panel's menu plus Lock or Unlock, Move to
+//! Front and Move to Back. A node's relation grip (legacy
+//! PanelRelationHandle) connects its panel: a click lists the panels it can
+//! connect to, a drag onto another node connects that node's panel.
 
 use super::WorkspaceCanvas;
-use crate::native_ui::design::{ActiveCateTheme, metrics::ROW_HEIGHT};
+use crate::native_ui::design::{ActiveCateTheme, At, Menu, MenuRow, Picked, show_menu};
 use cate_desktop::facing_side;
 use cate_model::{NodeId, PanelId};
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, Pixels, Point, Render, Role,
-    Window, anchored, component::Icon, deferred, div, prelude::*, px,
+    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, Render, Role, Window,
+    component::Icon, div, prelude::*, px,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -65,12 +64,6 @@ impl NodeOrder {
     }
 }
 
-/// The open menu of a split node's grab strip.
-pub(super) struct NodeMenu {
-    node: NodeId,
-    at: Point<Pixels>,
-}
-
 /// A relation grip being dragged: its node and shown panel.
 #[derive(Clone)]
 pub(super) struct RelationGrip {
@@ -92,16 +85,6 @@ impl Render for RelationGrip {
             .text_color(theme.text_primary)
             .child("Connect")
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum NodeMenuItem {
-    MoveIntoDock,
-    Lock,
-    Connect,
-    Front,
-    Back,
-    Close,
 }
 
 impl WorkspaceCanvas {
@@ -161,14 +144,9 @@ impl WorkspaceCanvas {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_drag(grip, |grip, _, _, cx| cx.new(|_| grip.clone()))
                 .on_click(
-                    cx.listener(move |view, event: &gpui_kit::ClickEvent, _, cx| {
+                    cx.listener(move |view, event: &gpui_kit::ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        view.open_connection_targets(
-                            &click.node,
-                            click.panel.clone(),
-                            event.position(),
-                            cx,
-                        );
+                        view.open_connection_targets(&click.panel, event.position(), window, cx);
                     }),
                 )
                 .child(
@@ -190,170 +168,86 @@ impl WorkspaceCanvas {
         &mut self,
         node: &NodeId,
         event: &MouseDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        self.tab_menu = None;
-        self.dock_state.node_menu = Some(NodeMenu {
-            node: node.clone(),
-            at: event.position,
-        });
-        cx.notify();
+        let groups = match self.selection_menu(node, cx) {
+            Some(groups) => groups,
+            None => {
+                let mut groups = self
+                    .node_menu_panel(node)
+                    .map(|panel| self.panel_menu(&panel, None, cx))
+                    .unwrap_or_default();
+                groups.extend(self.node_rows(node, cx));
+                groups
+            }
+        };
+        show_menu(
+            Menu {
+                id: format!("canvas-node-menu-{}", node.as_str()).into(),
+                label: "Node Menu".into(),
+                groups,
+                at: At::Pointer(event.position),
+            },
+            window,
+            cx,
+        );
     }
 
-    /// The panel the menu's dock and connect entries act on: the node's
-    /// first shown panel.
+    /// The node's own entries, on this client only.
+    fn node_rows(&self, node: &NodeId, cx: &Context<Self>) -> [Vec<MenuRow>; 2] {
+        let row = |id: &'static str, label: &'static str, run: fn(&mut Self, &NodeId)| {
+            let node = node.clone();
+            MenuRow::new(
+                id,
+                label,
+                cx.listener(move |view, _: &Picked, _, cx| {
+                    run(view, &node);
+                    cx.notify();
+                }),
+            )
+        };
+        let lock = if self.node_locked(node) {
+            "Unlock"
+        } else {
+            "Lock"
+        };
+        let order = &self.dock_state.node_order;
+        let all = self.canvas().map(|canvas| &canvas.nodes);
+        let others = |test: fn(i64, i64) -> bool| {
+            all.is_some_and(|nodes| {
+                nodes
+                    .keys()
+                    .any(|other| other != node && test(order.z(other), order.z(node)))
+            })
+        };
+        [
+            vec![row("canvas-node-menu-lock", lock, |view, node| {
+                view.dock_state.node_order.toggle_lock(node)
+            })],
+            vec![
+                row("canvas-node-menu-front", "Move to Front", |view, node| {
+                    view.dock_state.node_order.raise(node)
+                })
+                .enabled(others(|other, this| other >= this)),
+                row("canvas-node-menu-back", "Move to Back", |view, node| {
+                    let shown = view.canvas.as_ref();
+                    if let Some(canvas) = shown.and_then(|id| view.document.canvases.get(id)) {
+                        view.dock_state.node_order.lower(node, canvas.nodes.keys());
+                    }
+                })
+                .enabled(others(|other, this| other <= this)),
+            ],
+        ]
+    }
+
+    /// The panel the node's menu is about: its first shown panel.
     fn node_menu_panel(&self, node: &NodeId) -> Option<PanelId> {
         let dock = &self.canvas()?.nodes.get(node)?.dock;
         let mut shown = Vec::new();
         self.active_panels(dock, &mut shown);
         shown.first().map(|panel| (*panel).clone())
-    }
-
-    fn node_menu_groups(&self, node: &NodeId) -> Vec<Vec<NodeMenuItem>> {
-        let editable = self.editable_epoch().is_some();
-        let mut first = Vec::new();
-        if editable && self.canvas_host_stack().is_some() {
-            first.push(NodeMenuItem::MoveIntoDock);
-        }
-        first.push(NodeMenuItem::Lock);
-        if editable && self.node_menu_panel(node).is_some() {
-            first.push(NodeMenuItem::Connect);
-        }
-        let mut groups = vec![first, vec![NodeMenuItem::Front, NodeMenuItem::Back]];
-        if editable {
-            groups.push(vec![NodeMenuItem::Close]);
-        }
-        groups
-    }
-
-    fn run_node_menu_item(
-        &mut self,
-        node: &NodeId,
-        item: NodeMenuItem,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match item {
-            NodeMenuItem::MoveIntoDock => {
-                if let Some(panel) = self.node_menu_panel(node) {
-                    self.move_into_dock(&panel, cx);
-                }
-            }
-            NodeMenuItem::Lock => self.toggle_node_lock(node, cx),
-            NodeMenuItem::Connect => {
-                if let Some(panel) = self.node_menu_panel(node) {
-                    self.open_connection_targets(node, panel, at, cx);
-                }
-            }
-            NodeMenuItem::Front => self.dock_state.node_order.raise(node),
-            NodeMenuItem::Back => {
-                if let Some(canvas) = self.canvas.as_ref().and_then(|id| {
-                    self.document
-                        .canvases
-                        .get(id)
-                        .map(|canvas| canvas.nodes.keys())
-                }) {
-                    self.dock_state.node_order.lower(node, canvas);
-                }
-            }
-            NodeMenuItem::Close => {
-                let Some(dock) = self.canvas().and_then(|canvas| canvas.nodes.get(node)) else {
-                    return;
-                };
-                let mut panels = Vec::new();
-                super::tab_menu::collect_panels(&dock.dock, &mut panels);
-                self.close_tabs(&panels, window, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    pub(super) fn render_node_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let menu = self.dock_state.node_menu.as_ref()?;
-        let node = menu.node.clone();
-        let at = menu.at;
-        let groups = self.node_menu_groups(&node);
-        let locked = self.node_locked(&node);
-        let theme = &cx.cate().app;
-        let (text, hover) = (theme.text_primary, theme.hover);
-        let (border, surface) = (theme.border_subtle, theme.surface[1]);
-        let mut list = div()
-            .id(format!("canvas-node-menu-{}", node.as_str()))
-            .role(Role::Menu)
-            .aria_label("Node Menu")
-            .min_w(px(200.0))
-            .occlude()
-            .flex()
-            .flex_col()
-            .p_1()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(border)
-            .bg(surface)
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                if view.dock_state.node_menu.take().is_some() {
-                    cx.notify();
-                }
-            }));
-        for (index, group) in groups.into_iter().enumerate() {
-            if index > 0 {
-                list = list.child(div().h(px(1.0)).my_1().bg(border));
-            }
-            for item in group {
-                let label = item.label(locked);
-                let node = node.clone();
-                list = list.child(
-                    div()
-                        .id(format!("canvas-node-menu-{item:?}"))
-                        .role(Role::MenuItem)
-                        .aria_label(label)
-                        .h(px(ROW_HEIGHT))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .rounded_md()
-                        .text_xs()
-                        .text_color(text)
-                        .cursor_pointer()
-                        .hover(move |row| row.bg(hover))
-                        .child(label)
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.dock_state.node_menu = None;
-                            view.run_node_menu_item(&node, item, at, window, cx);
-                        })),
-                );
-            }
-        }
-        Some(
-            deferred(
-                anchored()
-                    .position(menu.at)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(list),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
-    }
-}
-
-impl NodeMenuItem {
-    fn label(self, locked: bool) -> &'static str {
-        match self {
-            Self::MoveIntoDock => "Move into Dock",
-            Self::Lock if locked => "Unlock",
-            Self::Lock => "Lock",
-            Self::Connect => "Connect to…",
-            Self::Front => "Move to Front",
-            Self::Back => "Move to Back",
-            Self::Close => "Close",
-        }
     }
 }
 
@@ -407,12 +301,6 @@ mod tests {
         order.toggle_lock(&b);
         order.toggle_lock(&b);
         assert!(!order.is_locked(&b));
-    }
-
-    #[test]
-    fn the_lock_entry_names_the_next_state() {
-        assert_eq!(NodeMenuItem::Lock.label(false), "Lock");
-        assert_eq!(NodeMenuItem::Lock.label(true), "Unlock");
     }
 }
 

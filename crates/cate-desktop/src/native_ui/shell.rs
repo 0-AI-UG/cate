@@ -860,7 +860,10 @@ impl WorkspacesView {
         {
             return;
         }
-        if self.escape_sidebar_menu(cx) {
+        if design::menu_open(window, cx) {
+            return;
+        }
+        if self.cancel_panel_rename(cx) {
             cx.stop_propagation();
             return;
         }
@@ -1023,7 +1026,10 @@ impl WorkspacesView {
 
     /// The palette's sections for the shown workspace, or the welcome
     /// screen's.
-    pub(super) fn palette_sections(&self) -> Vec<(&'static str, Vec<palette::Entry>)> {
+    pub(super) fn palette_sections(
+        &self,
+        cx: &gpui_kit::App,
+    ) -> Vec<(&'static str, Vec<palette::Entry>)> {
         if matches!(self.snapshot.screen, super::Screen::Welcome) {
             return palette::welcome_sections(
                 &self.snapshot.history.listed,
@@ -1042,10 +1048,16 @@ impl WorkspacesView {
         let files_available = document
             .as_ref()
             .is_some_and(|document| document.file_attachment.is_some());
+        let panel = self
+            .canvas
+            .as_ref()
+            .map(|(_, canvas)| canvas.read(cx).focused_actions())
+            .unwrap_or_default();
         let mut sections = palette::sections(
             palette::Views {
                 files: files_available,
                 repository: !matches!(repository, RepositoryScreen::Unavailable),
+                panel,
             },
             folder,
             &self.snapshot.history.listed,
@@ -1077,7 +1089,7 @@ impl WorkspacesView {
         let welcome = matches!(self.snapshot.screen, super::Screen::Welcome);
         let update_dialog = welcome.then(|| self.update_ready_dialog(cx)).flatten();
         let palette = welcome
-            .then(|| self.palette_overlay(self.palette_sections(), cx))
+            .then(|| self.palette_overlay(self.palette_sections(cx), cx))
             .flatten();
         let whats_new = (welcome && self.whats_new_open).then(|| {
             self.overlay_sized(

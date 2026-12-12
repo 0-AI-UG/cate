@@ -287,7 +287,6 @@ impl WorkspaceCanvas {
         if !self.selection.contains(node) {
             self.select_node(Some(node.clone()));
         }
-        self.arrangement_open = false;
         self.terminal_focus = None;
         self.focus.focus(window, cx);
         cx.stop_propagation();
