@@ -19,6 +19,7 @@ fn staged_commit_request_requires_a_bounded_message_and_an_exact_nonempty_previe
             checkout: None,
             head: None,
             staged_files: 1,
+            merging: false,
             observation: [7; 32],
         },
         message: "summary\n\nbody".into(),
@@ -38,6 +39,8 @@ fn staged_commit_request_requires_a_bounded_message_and_an_exact_nonempty_previe
     request.message = "summary".into();
     request.preparation.staged_files = 0;
     assert!(!request.valid());
+    request.preparation.merging = true;
+    assert!(request.valid());
 }
 
 #[test]

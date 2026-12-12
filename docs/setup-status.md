@@ -555,8 +555,8 @@ in Git history and the sibling checkout.
 ### Repository, Worktrees and Review
 
 - Worktree merges and updates do not use the user's own Git setup. The other
-  Git operations of architecture section 9.5 do. Files with merge conflicts
-  can only be staged in a terminal. Switching branches, Stash, Pop and Commit stop
+  Git operations of architecture section 9.5 do. A conflicted file shows no
+  comparison of its sides, and a rebase is continued in a terminal. Switching branches, Stash, Pop and Commit stop
   after 30 to 35 seconds, hooks included, and other repository reads wait for
   them. Commit hooks need Git 2.36. Stage still refuses files over 16 MiB.
 - Pull Requests leftovers: GitHub settings, the Repository remote picker and

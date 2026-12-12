@@ -447,6 +447,7 @@ fn observe<'a>(
         checkout: selection,
         head: head.parent.map(|id| id.to_string()),
         staged_files,
+        merging: !head.merging.is_empty(),
         observation: digest.finalize().into(),
     };
     Ok(Observation {
@@ -463,16 +464,28 @@ fn verify_checkout(checkout: &Checkout<'_>, read: &RepositoryRead<'_>) -> Result
     checkout.verify()?;
     read.verify()?;
     let unfinished = match read.repo.state() {
-        None => false,
+        None => None,
         // Its stashed changes must come back, which Git does itself.
-        Some(InProgress::Merge) => read.layout.admin.join("MERGE_AUTOSTASH").exists(),
-        Some(_) => true,
+        Some(InProgress::Merge) if read.layout.admin.join("MERGE_AUTOSTASH").exists() => {
+            Some("This merge set other changes aside. Finish or abort it in a terminal.")
+        }
+        Some(InProgress::Merge) => None,
+        Some(
+            InProgress::Rebase | InProgress::RebaseInteractive | InProgress::ApplyMailboxRebase,
+        ) => Some("A rebase is in progress. Continue or abort it in a terminal."),
+        Some(InProgress::ApplyMailbox) => {
+            Some("Patches are being applied. Continue or abort that in a terminal.")
+        }
+        Some(InProgress::CherryPick | InProgress::CherryPickSequence) => {
+            Some("A cherry-pick is in progress. Continue or abort it in a terminal.")
+        }
+        Some(InProgress::Revert | InProgress::RevertSequence) => {
+            Some("A revert is in progress. Continue or abort it in a terminal.")
+        }
+        Some(InProgress::Bisect) => Some("A bisect is in progress. End it in a terminal."),
     };
-    if unfinished {
-        return Err(error(
-            RpcErrorCode::Conflict,
-            "another Git operation is in progress",
-        ));
+    if let Some(reason) = unfinished {
+        return Err(error(RpcErrorCode::Conflict, reason));
     }
     if read
         .repo

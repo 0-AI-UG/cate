@@ -10,7 +10,7 @@ use crate::{
         index_edits::{
             Checkout,
             aside::{Aside, NotTaken, WorkingEntry, place},
-            decode, index, index_path, shadow,
+            conflicted, decode_unmerged, index, index_path, shadow,
             trash::Trash,
         },
         user_git::UserGit,
@@ -166,10 +166,16 @@ fn observe<'a>(
     let index = index::IndexDirectory::open(&read.layout.admin, read.layout.admin_identity)
         .map_err(|_| stale())?;
     let index_file = index.read_file().map_err(|_| stale())?;
-    let state = decode(
+    let state = decode_unmerged(
         index_file.as_ref().map(|file| file.bytes.as_slice()),
         read.repo.object_hash(),
     )?;
+    if conflicted(&state, path) {
+        return Err(error(
+            RpcErrorCode::Conflict,
+            "This file has a merge conflict. Discard would have to pick a side; resolve and stage it instead.",
+        ));
+    }
     let entry = state.entry_by_path(BStr::new(path));
     if entry.is_some_and(|entry| {
         entry.mode == Mode::COMMIT

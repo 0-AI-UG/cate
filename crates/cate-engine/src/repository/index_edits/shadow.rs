@@ -122,7 +122,7 @@ pub(super) fn converted(
     let staged = IndexDirectory::open(&shadow.path, shadow.identity)
         .and_then(|directory| directory.read())
         .map_err(|_| storage_error())?;
-    let state = super::decode(staged.as_deref(), hash)?;
+    let state = super::decode_unmerged(staged.as_deref(), hash)?;
     let entries = paths
         .iter()
         .map(|path| super::selected(&state, path).ok_or_else(refused))

@@ -278,6 +278,7 @@ mod tests {
             checkout: linked.clone(),
             head: Some("b".repeat(40)),
             staged_files: 1,
+            merging: false,
             observation: [4; 32],
         });
         let RepositoryScreen::Open(snapshot) = &mut session.screen else {

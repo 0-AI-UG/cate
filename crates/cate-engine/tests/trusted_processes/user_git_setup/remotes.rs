@@ -2,8 +2,9 @@
 //! named `ssh` on the fixture's PATH runs the server's side on this machine.
 use super::{commits::install_hook, *};
 use cate_protocol::repository_rpc::{
-    Branches, CommitPreparationRequest, CreateCommit, CreateCommitRequest, FetchRemote,
-    FetchRemoteRequest, PrepareCommit, PullFastForward, PullFastForwardRequest, PushBranch,
+    Branches, ChangeKind, CommitPreparation, CommitPreparationRequest, CreateCommit,
+    CreateCommitRequest, FetchRemote, FetchRemoteRequest, PrepareCommit, PullFastForward,
+    PullFastForwardRequest, PushBranch,
 };
 use std::{
     io::{Read, Write},
@@ -202,25 +203,127 @@ fn pull_merges_and_converts_files_as_the_user_configured() {
     });
 }
 
+fn index_edit(path: &str, edit: IndexEdit) -> IndexEditRequest {
+    IndexEditRequest {
+        checkout: None,
+        path: FilePath::Utf8(path.into()),
+        previous_path: None,
+        edit,
+    }
+}
+
+async fn stage(peer: &mut ScreenPeer, path: &str) {
+    let plan = call::<PrepareIndexEdit>(peer, &index_edit(path, IndexEdit::Stage)).await;
+    call::<ApplyIndexEdit>(peer, &plan).await;
+}
+
+const PREPARE: CommitPreparationRequest = CommitPreparationRequest { checkout: None };
+
+impl Remote {
+    /// The paths the changes list marks as conflicts.
+    async fn conflicts(&mut self) -> Vec<FilePath> {
+        let request = CombinedStatusRequest {
+            checkout: None,
+            ignore_whitespace: false,
+        };
+        let status = call::<CombinedStatus>(&mut self.workspace.peer, &request).await;
+        status
+            .rows
+            .into_iter()
+            .filter_map(|row| row.working)
+            .filter(|working| working.kind == ChangeKind::Conflicted)
+            .map(|working| working.path)
+            .collect()
+    }
+
+    /// Pull into a conflict, which Git reports.
+    async fn pull_conflicts(&mut self) -> PullFastForwardRequest {
+        let request = self.displayed().await;
+        let error = refused::<PullFastForward>(&mut self.workspace.peer, &request).await;
+        assert!(error.message.contains("CONFLICT"), "{error:?}");
+        request
+    }
+}
+
 #[test]
-fn a_pull_with_conflicts_can_be_resolved_and_committed() {
+fn a_pull_with_conflicts_can_be_resolved_staged_and_committed() {
     run(async {
         let mut remote = Remote::start("[pull]\n\trebase = false\n", true).await;
+        remote.commit_here("gone.txt", "base\n");
+        remote.commit_here("other.txt", "base\n");
+        let path = remote.server.to_str().unwrap().to_owned();
+        remote.workspace.git(&["push", "--quiet", &path, "main"]);
+        // They edit both files; here one is edited and the other deleted.
         remote.commit_elsewhere(NOTES, "theirs\n");
+        remote.commit_elsewhere("gone.txt", "theirs\n");
         remote.commit_here(NOTES, "mine\n");
-        let request = remote.displayed().await;
-        let error = refused::<PullFastForward>(&mut remote.workspace.peer, &request).await;
-        assert!(error.message.contains("CONFLICT"), "{error:?}");
-        let prepare = CommitPreparationRequest { checkout: None };
-        let peer = &mut remote.workspace.peer;
-        let error = refused::<PrepareCommit>(peer, &prepare).await;
-        assert!(error.message.contains("conflicts"), "{error:?}");
+        remote.workspace.git(&["rm", "--quiet", "gone.txt"]);
+        remote
+            .workspace
+            .git(&["commit", "--quiet", "-m", "Delete here"]);
+        let pulled = remote.pull_conflicts().await;
 
-        fs::write(remote.workspace.root.join(NOTES), "both\n").unwrap();
-        remote.workspace.git(&["add", "--", NOTES]);
+        let shown = |names: &[&str]| -> Vec<FilePath> {
+            names
+                .iter()
+                .map(|name| FilePath::Utf8((*name).into()))
+                .collect()
+        };
+        assert_eq!(remote.conflicts().await, shown(&["gone.txt", NOTES]));
+        let root = remote.workspace.root.clone();
         let peer = &mut remote.workspace.peer;
+        let error = refused::<PrepareCommit>(peer, &PREPARE).await;
+        assert!(error.message.contains("merge conflicts"), "{error:?}");
+
+        // Neither Discard nor Unstage picks a side.
+        let conflicted = fs::read(root.join(NOTES)).unwrap();
+        let discard = DiscardRequest {
+            checkout: None,
+            path: FilePath::Utf8(NOTES.into()),
+        };
+        let error = refused::<PrepareDiscard>(peer, &discard).await;
+        assert!(error.message.contains("merge conflict"), "{error:?}");
+        let unstage = index_edit(NOTES, IndexEdit::Unstage);
+        let error = refused::<PrepareIndexEdit>(peer, &unstage).await;
+        assert!(error.message.contains("merge conflict"), "{error:?}");
+        assert_eq!(fs::read(root.join(NOTES)).unwrap(), conflicted);
+
+        // A file without a conflict can still be staged and discarded.
+        fs::write(root.join("other.txt"), "staged\n").unwrap();
+        stage(peer, "other.txt").await;
+        fs::write(root.join("other.txt"), "unwanted\n").unwrap();
+        let other = DiscardRequest {
+            checkout: None,
+            path: FilePath::Utf8("other.txt".into()),
+        };
+        let plan = call::<PrepareDiscard>(peer, &other).await;
+        call::<ApplyDiscard>(peer, &plan).await;
+        assert_eq!(
+            fs::read_to_string(root.join("other.txt")).unwrap(),
+            "staged\n"
+        );
+
+        // A resolution that changed since it was shown is refused.
+        fs::write(root.join(NOTES), "shown\n").unwrap();
+        let request = index_edit(NOTES, IndexEdit::Stage);
+        let plan = call::<PrepareIndexEdit>(peer, &request).await;
+        fs::write(root.join(NOTES), "both\n").unwrap();
+        refused::<ApplyIndexEdit>(peer, &plan).await;
+        assert_eq!(remote.conflicts().await, shown(&["gone.txt", NOTES]));
+
+        let peer = &mut remote.workspace.peer;
+        stage(peer, NOTES).await;
+        assert_eq!(remote.conflicts().await, shown(&["gone.txt"]));
+        fs::remove_file(root.join("gone.txt")).unwrap();
+        let peer = &mut remote.workspace.peer;
+        stage(peer, "gone.txt").await;
+        assert_eq!(remote.conflicts().await, shown(&[]));
+
+        let peer = &mut remote.workspace.peer;
+        let preparation = call::<PrepareCommit>(peer, &PREPARE).await;
+        assert!(preparation.merging);
         let commit = CreateCommitRequest {
-            preparation: call::<PrepareCommit>(peer, &prepare).await,
+            preparation,
             message: "Both".into(),
         };
         call::<CreateCommit>(peer, &commit).await;
@@ -229,13 +332,208 @@ fn a_pull_with_conflicts_can_be_resolved_and_committed() {
             workspace.git(&["log", "-1", "--format=%P %s"]),
             format!(
                 "{} {} Both\n",
-                request.expected_head,
+                pulled.expected_head,
                 remote.on_server(&["rev-parse", "main"]).trim()
             )
+        );
+        assert_eq!(workspace.git(&["show", "HEAD:notes.txt"]), "both\n");
+        assert_eq!(workspace.git(&["show", "HEAD:other.txt"]), "staged\n");
+        assert_eq!(
+            workspace.git(&["ls-tree", "--name-only", "HEAD"]),
+            "notes.txt\nother.txt\n"
         );
         let status = workspace.git(&["status"]);
         assert!(status.contains("nothing to commit"), "{status}");
         assert!(!status.contains("merg"), "{status}");
+        remote.workspace.stop().await;
+    });
+}
+
+/// Keeping this side leaves nothing staged, and the merge must still end.
+#[test]
+fn a_conflict_resolved_to_this_side_finishes_the_merge() {
+    run(async {
+        let mut remote = Remote::start("[pull]\n\trebase = false\n", true).await;
+        remote.commit_elsewhere(NOTES, "theirs\n");
+        remote.commit_here(NOTES, "mine\n");
+        let pulled = remote.pull_conflicts().await;
+        fs::write(remote.workspace.root.join(NOTES), "mine\n").unwrap();
+        let peer = &mut remote.workspace.peer;
+        stage(peer, NOTES).await;
+        let preparation = call::<PrepareCommit>(peer, &PREPARE).await;
+        assert_eq!((preparation.staged_files, preparation.merging), (0, true));
+        let commit = CreateCommitRequest {
+            preparation,
+            message: "Mine".into(),
+        };
+        call::<CreateCommit>(peer, &commit).await;
+        let parents = remote.workspace.git(&["log", "-1", "--format=%P"]);
+        let theirs = remote.on_server(&["rev-parse", "main"]);
+        assert_eq!(parents, format!("{} {theirs}", pulled.expected_head));
+        assert_eq!(remote.workspace.staged_text(), "mine\n");
+        remote.workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_rebase_is_named_and_commit_changes_nothing() {
+    run(async {
+        let mut remote = Remote::start("[pull]\n\trebase = true\n", true).await;
+        remote.commit_elsewhere(NOTES, "theirs\n");
+        remote.commit_here(NOTES, "mine\n");
+        remote.workspace.git(&["tag", "here"]);
+        remote.pull_conflicts().await;
+        let root = remote.workspace.root.clone();
+        let head = remote.workspace.git(&["rev-parse", "HEAD"]);
+        let peer = &mut remote.workspace.peer;
+        // Said while there are conflicts and after they are staged.
+        for resolve in [false, true] {
+            if resolve {
+                fs::write(root.join(NOTES), "both\n").unwrap();
+                stage(peer, NOTES).await;
+            }
+            let error = refused::<PrepareCommit>(peer, &PREPARE).await;
+            assert_eq!(
+                error.message,
+                "A rebase is in progress. Continue or abort it in a terminal."
+            );
+        }
+        let index = fs::read(root.join(".git/index")).unwrap();
+        let commit = CreateCommitRequest {
+            preparation: CommitPreparation {
+                checkout: None,
+                head: Some(head.trim().into()),
+                staged_files: 1,
+                merging: false,
+                observation: [0; 32],
+            },
+            message: "Not now".into(),
+        };
+        refused::<CreateCommit>(peer, &commit).await;
+        let workspace = &remote.workspace;
+        assert_eq!(workspace.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+        assert!(root.join(".git/rebase-merge").is_dir());
+
+        // The terminal finishes it with the resolution staged here.
+        workspace.git(&["-c", "core.editor=true", "rebase", "--continue"]);
+        assert_eq!(
+            workspace.git(&["log", "--format=%s", "-2"]),
+            "Here\nElsewhere\n"
+        );
+        assert_eq!(workspace.git(&["show", "HEAD:notes.txt"]), "both\n");
+        remote.workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_pull_that_would_overwrite_an_edit_is_refused() {
+    run(async {
+        let mut remote = Remote::start("", true).await;
+        remote.commit_elsewhere(NOTES, "theirs\n");
+        let notes = remote.workspace.root.join(NOTES);
+        fs::write(&notes, "unfinished\n").unwrap();
+        let request = remote.displayed().await;
+        let error = refused::<PullFastForward>(&mut remote.workspace.peer, &request).await;
+        assert!(error.message.contains("would be overwritten"), "{error:?}");
+        assert!(error.message.contains(NOTES), "{error:?}");
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "unfinished\n");
+        let workspace = &remote.workspace;
+        assert_eq!(
+            workspace.git(&["rev-parse", "HEAD"]).trim(),
+            request.expected_head
+        );
+        assert_eq!(workspace.git(&["status", "--short"]), " M notes.txt\n");
+        remote.workspace.stop().await;
+    });
+}
+
+/// The real `ssh` reaches a fixture server that it does not know, then one
+/// whose key needs a passphrase. Nobody can answer either question.
+#[test]
+fn questions_of_ssh_end_with_a_reason() {
+    run(async {
+        let mut remote = Remote::start("", true).await;
+        let folder = remote.workspace._fixture.root().join("s");
+        fs::create_dir(&folder).unwrap();
+        let server = cate_test_support::private_ssh(&folder).await;
+        let key = server.identity_file.to_str().unwrap();
+        let mut protect = Command::new("/usr/bin/ssh-keygen");
+        protect.env_clear().env("HOME", folder.join("h"));
+        protect.args(["-q", "-p", "-P", "", "-N", "fixture passphrase", "-f", key]);
+        assert!(protect.output().unwrap().status.success());
+        // `-F` and the options keep ssh away from the real user's files.
+        let folder = folder.display();
+        let script = |known: &str| {
+            format!(
+                "exec /usr/bin/ssh -F /dev/null -o GlobalKnownHostsFile=/dev/null \
+                 -o UserKnownHostsFile='{folder}/{known}' -o IdentityAgent=none \
+                 -o IdentitiesOnly=yes -o IdentityFile='{key}' \"$@\""
+            )
+        };
+        let bin = remote.workspace.home.join("bin");
+        let address = format!(
+            "ssh://{}:{}{}",
+            server.destination,
+            server.port,
+            remote.server.display()
+        );
+        remote
+            .workspace
+            .git(&["remote", "set-url", "origin", &address]);
+        remote.commit_here(NOTES, "mine\n");
+        let request = remote.displayed().await;
+        for (known, reason) in [
+            ("unknown_hosts", "Host key verification failed"),
+            ("known_hosts", "Permission denied"),
+        ] {
+            install_program(&bin, "ssh", &script(known));
+            let peer = &mut remote.workspace.peer;
+            let started = Instant::now();
+            for error in [
+                refused::<PullFastForward>(peer, &request).await,
+                refused::<PushBranch>(peer, &request).await,
+            ] {
+                assert!(error.message.contains(reason), "{error:?}");
+            }
+            assert!(started.elapsed() < Duration::from_secs(20));
+        }
+        remote.workspace.stop().await;
+    });
+}
+
+#[test]
+fn a_missing_https_login_ends_with_a_reason() {
+    run(async {
+        let mut remote = Remote::start("", true).await;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"fixture\"\r\n\
+                      Content-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let url = format!("http://{address}/server.git");
+        remote.workspace.git(&["remote", "set-url", "origin", &url]);
+        let request = remote.displayed().await;
+        let peer = &mut remote.workspace.peer;
+        let started = Instant::now();
+        for error in [
+            refused::<PullFastForward>(peer, &request).await,
+            refused::<PushBranch>(peer, &request).await,
+        ] {
+            assert!(
+                error.message.contains("could not read Username"),
+                "{error:?}"
+            );
+        }
+        assert!(started.elapsed() < Duration::from_secs(20));
         remote.workspace.stop().await;
     });
 }

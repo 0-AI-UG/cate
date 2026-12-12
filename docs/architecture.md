@@ -826,10 +826,16 @@ repository's HTTPS address. It then replaces the user's helpers for the
 operation, because Git would hand them the credential to store.
 
 A Pull that stops with conflicts leaves them in the checkout, as Git does.
-Commit finishes a merge once its conflicts are resolved and staged: it records
-the merged commits as further parents and removes Git's merge files. It refuses
-other unfinished operations, such as a rebase, and a merge holding automatically
-stashed changes.
+Staging a conflicted file records its working content, or its absence, as the
+resolution, as `git add` does, after the same check that it is still what was
+shown. Conflict markers left in the file are not looked for. Unstage and Discard
+refuse a conflicted file, because Git would pick one side.
+
+Commit finishes a merge once its conflicts are resolved and staged, also when
+the result equals this side: it records the merged commits as further parents
+and removes Git's merge files. It refuses other unfinished operations, such as a
+rebase, and a merge holding automatically stashed changes. The refusal names the
+operation and leaves it to a terminal.
 
 A host without a login shell has no Git setup of a user. There the runtime
 verifies the remote address and fetch mappings itself and accepts anonymous

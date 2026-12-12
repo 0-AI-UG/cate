@@ -4041,7 +4041,7 @@ inventory afterward.
 | Clean Up Merged Branches (confirmed) | Same merge rule for the displayed candidates; reports partial progress |
 | Stash, Pop Stash | Binds HEAD and the shared stash tip; native Git handles apply and conflicts |
 | Fetch | `git fetch --prune origin` with the user's Git: SSH, credential helpers, tags and fetch mappings as configured; an injected GitHub credential serves its own HTTPS repository |
-| Pull | `git pull origin` in the displayed checkout and branch; merges, rebases or fast-forwards as configured; conflicts stay in the checkout and Commit finishes the merge |
+| Pull | `git pull origin` in the displayed checkout and branch; merges, rebases or fast-forwards as configured; conflicts stay in the checkout, Stage records each resolution and Commit finishes the merge; a rebase is finished in a terminal |
 | Push | `git push origin` after rechecking the displayed branch and commit; follows `push.default`, runs the pre-push hook, never forces on its own |
 | Merge (Fast-Forward) | Source ref and exact commit from the inventory into that checkout's attached HEAD, using local objects and the isolated fast-forward path |
 | Merge into Primary (confirmed) | From a verified linked worktree; binds both branch observations, refuses a dirty primary, previews before changing it; a clean divergent history can commit with primary and worktree tips as ordered parents |

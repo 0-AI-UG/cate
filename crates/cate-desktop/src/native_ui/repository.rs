@@ -1029,8 +1029,8 @@ impl RepositoryPane {
             && form.draft == message
             && valid_commit_message(message)
             && preparation.checkout == self.snapshot.checkout
-            && preparation.staged_files > 0)
-            .then_some(preparation)
+            && preparation.ready())
+        .then_some(preparation)
     }
 
     fn submit_commit_draft(&self, rendered: &Arc<CommitPreparation>, cx: &Context<Self>) {
@@ -1086,11 +1086,11 @@ impl RepositoryPane {
             .as_mut()?
             .rendered_preparation
             .clone_from(&rendered_preparation);
-        let count = match form
-            .preparation
-            .as_ref()
-            .map(|prepared| prepared.staged_files)
-        {
+        let prepared = form.preparation.as_ref();
+        let count = match prepared.map(|prepared| prepared.staged_files) {
+            Some(0) if prepared.is_some_and(|prepared| prepared.merging) => {
+                "Merge without changes".into()
+            }
             Some(0) => "No staged files".into(),
             Some(1) => "1 staged file".into(),
             Some(count) => format!("{count} staged files"),
@@ -2554,6 +2554,9 @@ fn discard_question(path: &str, diff: &FileDiff) -> String {
 /// changes list, plain working-tree modifications carry no badge; the name
 /// keeps the row's width.
 fn change_badge(row: Option<&CombinedRow>, kind: ChangeKind) -> Option<&'static str> {
+    if kind == ChangeKind::Conflicted {
+        return Some(change_label(kind));
+    }
     if let Some(row) = row {
         return (row.staged.is_some()).then(|| row.area_label());
     }
@@ -2703,6 +2706,9 @@ mod tests {
         );
         assert_eq!(change_badge(None, ChangeKind::Modified), None);
         assert_eq!(change_badge(None, ChangeKind::Untracked), Some("New"));
+        for row in [None, Some(&working), Some(&partial)] {
+            assert_eq!(change_badge(row, ChangeKind::Conflicted), Some("Conflict"));
+        }
         assert_eq!(change_badge(None, ChangeKind::Deleted), Some("Deleted"));
     }
 

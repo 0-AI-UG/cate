@@ -317,6 +317,7 @@ fn an_untrusted_workspace_commits_nothing_and_runs_no_hook() {
                 checkout: None,
                 head: Some(workspace.git(&["rev-parse", "HEAD"]).trim().into()),
                 staged_files: 1,
+                merging: false,
                 observation: [0; 32],
             },
             message: "Untrusted".into(),

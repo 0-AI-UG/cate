@@ -77,6 +77,8 @@ pub struct CommitPreparation {
     pub checkout: Option<WorktreeRepositorySelection>,
     pub head: Option<String>,
     pub staged_files: u32,
+    /// The commit finishes a merge, which needs no staged change.
+    pub merging: bool,
     pub observation: [u8; 32],
 }
 
@@ -85,6 +87,11 @@ impl CommitPreparation {
         valid_repository_checkout(self.checkout.as_ref())
             && self.head.as_deref().is_none_or(valid_commit_id)
             && self.staged_files as usize <= MAX_STATUS_CHANGES
+    }
+
+    /// Whether there is something to commit.
+    pub fn ready(&self) -> bool {
+        self.staged_files > 0 || self.merging
     }
 }
 
@@ -97,9 +104,7 @@ pub struct CreateCommitRequest {
 
 impl CreateCommitRequest {
     pub fn valid(&self) -> bool {
-        self.preparation.valid()
-            && self.preparation.staged_files > 0
-            && valid_commit_message(&self.message)
+        self.preparation.valid() && self.preparation.ready() && valid_commit_message(&self.message)
     }
 }
 

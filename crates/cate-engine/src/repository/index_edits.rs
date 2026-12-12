@@ -83,7 +83,7 @@ pub(super) fn apply(
         &initial.edits,
         cancelled,
     )?;
-    let state = decode(Some(&replacement), hash)?;
+    let state = decode_unmerged(Some(&replacement), hash)?;
     if !matches_edits(&state, &initial.edits)
         || !unrelated_equal(&initial.state, &state, &initial.edits)
     {
@@ -202,7 +202,7 @@ fn observe<'a>(
         .map_err(index_error)?;
     let bytes = directory.read().map_err(index_error)?;
     let hash = read.repo.object_hash();
-    let state = decode(bytes.as_deref(), hash)?;
+    let state = decode_unmerged(bytes.as_deref(), hash)?;
     let head = read.repo.head().map_err(|_| unverifiable())?;
     let commit = if head.is_unborn() {
         None
@@ -271,6 +271,13 @@ fn observe<'a>(
     let mut blob = None;
     let mut edits = Vec::with_capacity(1 + usize::from(previous.is_some()));
     match request.edit {
+        // Git would reset it to the current branch's version.
+        IndexEdit::Unstage if conflicted(&state, path) => {
+            return Err(error(
+                RpcErrorCode::Conflict,
+                "This file has a merge conflict. Resolve and stage it first.",
+            ));
+        }
         IndexEdit::Unstage => {
             for path in std::iter::once(path).chain(previous) {
                 edits.push((path, head_entry(&read, commit, path)?));
@@ -351,7 +358,24 @@ fn observe<'a>(
     })
 }
 
+/// An index without merge conflicts, as a commit needs it.
 fn decode(bytes: Option<&[u8]>, kind: hash::Kind) -> Result<State, RpcError> {
+    let state = decode_unmerged(bytes, kind)?;
+    if state
+        .entries()
+        .iter()
+        .any(|entry| entry.stage() != entry::Stage::Unconflicted)
+    {
+        return Err(error(
+            RpcErrorCode::Conflict,
+            "This checkout has merge conflicts. Resolve them and stage their files first.",
+        ));
+    }
+    Ok(state)
+}
+
+/// An index whose files may have merge conflicts.
+fn decode_unmerged(bytes: Option<&[u8]>, kind: hash::Kind) -> Result<State, RpcError> {
     let empty = State::new(kind);
     let Some(bytes) = bytes else { return Ok(empty) };
     let body_end = bytes
@@ -384,16 +408,6 @@ fn decode(bytes: Option<&[u8]>, kind: hash::Kind) -> Result<State, RpcError> {
     )
     .map_err(|_| unverifiable())?;
     state.verify_entries().map_err(|_| unverifiable())?;
-    if state
-        .entries()
-        .iter()
-        .any(|entry| entry.stage() != entry::Stage::Unconflicted)
-    {
-        return Err(error(
-            RpcErrorCode::Conflict,
-            "This checkout has merge conflicts. Resolve them and run `git add` on their files first.",
-        ));
-    }
     if state.is_sparse() || state.link().is_some() {
         return Err(error(RpcErrorCode::Conflict, "sparse or split Git index"));
     }
@@ -450,16 +464,22 @@ fn head_entry(
         .transpose()
 }
 
+/// The one staged version of `path`. A conflicted file has none.
 fn selected(state: &State, path: &[u8]) -> Option<Entry> {
     state
         .entry_by_path(BStr::new(path))
+        .filter(|entry| entry.stage() == entry::Stage::Unconflicted)
         .map(|entry| (entry.id, entry.mode))
 }
 
+fn conflicted(state: &State, path: &[u8]) -> bool {
+    selected(state, path).is_none() && state.entry_range(BStr::new(path)).is_some()
+}
+
 fn matches_edits(state: &State, edits: &[Edit<'_>]) -> bool {
-    edits
-        .iter()
-        .all(|(path, replacement)| selected(state, path) == *replacement)
+    edits.iter().all(|(path, replacement)| {
+        selected(state, path) == *replacement && !conflicted(state, path)
+    })
 }
 
 fn unrelated_equal(before: &State, after: &State, edits: &[Edit<'_>]) -> bool {

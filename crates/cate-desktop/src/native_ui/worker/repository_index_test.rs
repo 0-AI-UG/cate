@@ -757,7 +757,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 snapshots.wait_for(|snapshot| {
                     review(snapshot).and_then(|view| view.commit.as_ref()).is_some_and(|commit|
                         commit.preparation.is_none() && commit.preparation_error.as_ref().is_some_and(
-                            |error| error.contains("another Git operation is in progress")
+                            |error| error.contains("A cherry-pick is in progress")
                         )
                     )
                 }).await.unwrap();
