@@ -214,7 +214,9 @@ in Git history and the sibling checkout.
   Path, Copy Name and Delete.
   Linked and adopted worktree files open through their own owners.
 - OS drops of up to 16 files (8 MiB each), Copy N Items and Paste across
-  workspaces, and Open on Canvas. Clicking a PDF opens the PDF preview.
+  workspaces, and Open on Canvas. Option-drag copies within a workspace.
+  Dragging files between workspaces copies them and preserves the source
+  and clipboard. Clicking a PDF opens the PDF preview.
   Office documents, and PDFs without the browser host, open a local copy
   in the default app (Electron renders DOCX in the editor; Rust has no
   DOCX renderer).
@@ -552,9 +554,8 @@ in Git history and the sibling checkout.
   trust); its existing Files panels still open.
 - `cate editor open` does not reveal the line yet.
 - Electron's Files row menu also has Open, New File and New Folder.
-- Option-drag copy, drag between workspaces and folder copy in Copy N Items.
-  Legacy Shift-arrow selection
-  and multi-path copy are intentionally left out.
+- Folder copy in Copy N Items. Legacy Shift-arrow selection and multi-path
+  copy are intentionally left out.
 - Paired workspaces have no Copy Path and no folder text for terminal
   drops.
 - A canvas Files panel from Open on Canvas can be titled "Untitled".
