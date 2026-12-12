@@ -86,7 +86,8 @@ async fn disconnected_editor_keeps_its_local_draft_when_a_peer_edits_the_buffer(
     files.reconcile(&mut client);
     assert!(
         matches!(files.screen(), FilesScreen::Editor(current, ref view)
-        if current == generation && view.dirty && view.text.as_deref() == Some("offline draft\n"))
+        if current == generation && view.dirty && view.unsent
+            && view.text.as_deref() == Some("offline draft\n"))
     );
     // A close waits for it: the runtime may still take it.
     assert!(files.editor_sending());
@@ -101,7 +102,7 @@ async fn disconnected_editor_keeps_its_local_draft_when_a_peer_edits_the_buffer(
         },
     );
     editor_snapshot(&mut peer_files, &mut peer, peer_generation, |view| {
-        view.text.as_deref() == Some("peer draft\n") && view.dirty && !view.busy
+        view.text.as_deref() == Some("peer draft\n") && view.dirty && !view.unsent && !view.busy
     })
     .await;
 

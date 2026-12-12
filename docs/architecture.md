@@ -1762,6 +1762,12 @@ focused, its view takes the action from a key, the menu bar or the palette: File
 takes Save, Toggle File Explorer and Find in Files, a Browser takes zoom. Without
 a claiming panel, zoom acts on the canvas and the Files actions do nothing.
 
+A desktop app whose interface stops answering is asked about in a native alert
+shown by a separate process: keep waiting, or reload. Reloading ends the app and
+starts it again. Runtimes see a lost connection, not a departure, and keep agents
+and terminals for the app that comes back. It waits until every open Editor's
+text has reached its runtime and does not go ahead while some has not.
+
 ### 12.5 Opening, joining and sharing
 
 Open chooses a folder on this machine, SSH or WSL. Join accepts an invitation

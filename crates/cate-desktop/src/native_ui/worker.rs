@@ -939,7 +939,7 @@ impl Worker {
             quit_blockers: quit_blockers.clone(),
         };
         let (opener, mut opened) = mpsc::unbounded_channel();
-        let windows = WindowOpener(opener);
+        let windows = WindowOpener::new(opener);
         let window = windows
             .open()
             .ok_or_else(|| io::Error::other("the device worker closed"))?;

@@ -340,6 +340,10 @@ in Git history and the sibling checkout.
 - Questions and notices are drawn in the window instead of as native alerts.
   VoiceOver reading them and a question over a live Browser panel are not
   checked on screen. There is no prompt for a window that keeps crashing.
+- An app that stops responding for 15 seconds asks in a native alert to keep
+  waiting or reload. Reload starts the app again with its last workspace; other
+  windows do not reopen, and an uncommitted commit message is lost; the alert
+  says so only while the Repository overlay shows it.
 - The legacy shell: theme tokens, sidebar, toasts, settings overlay and
   Welcome. No header bar: Show Sidebar sits beside the window controls, and
   a workspace that cannot be used shows Electron's ConnectionBlocker card
@@ -644,7 +648,7 @@ in Git history and the sibling checkout.
 - Adoption of the evaluated GPUI and GPUI Kit source changes after real
   window and AppDriver verification and a complete dependency and asset
   inventory.
-- An unresponsive-window prompt and automatic local relaunch. Electron's
+- Automatic local relaunch after a crash. Electron's
   Updates page (Receive beta builds, Disable GPU rasterization) has no Rust
   implementation, so Settings has no Updates page.
 - The sidebar is opaque on macOS. Electron draws it on the native `sidebar`

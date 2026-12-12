@@ -8,7 +8,7 @@ use super::{
     BrowserUpdate, CanvasDemand, EditorDrafts, Owner, PresenceInput, Request, Screen, Snapshot,
     settings,
 };
-use crate::native_ui::file_export::FileExports;
+use crate::native_ui::{file_export::FileExports, unresponsive::OpenWindows};
 use cate_desktop::{DesktopDevice, DesktopSshReleaseConfig, DesktopWorkspaces};
 use cate_protocol::terminal_rpc::LaunchPalette;
 use cate_transport::machine::{MachineTarget, SshTarget, list_ssh_hosts};
@@ -72,13 +72,30 @@ pub(super) fn window_channels() -> (WindowPorts, DriverPorts) {
 
 /// Asks the device worker for another main window's driver.
 #[derive(Clone)]
-pub(in crate::native_ui) struct WindowOpener(pub(super) mpsc::UnboundedSender<DriverPorts>);
+pub(in crate::native_ui) struct WindowOpener {
+    drivers: mpsc::UnboundedSender<DriverPorts>,
+    windows: OpenWindows,
+}
 
 impl WindowOpener {
+    pub(super) fn new(drivers: mpsc::UnboundedSender<DriverPorts>) -> Self {
+        Self {
+            drivers,
+            windows: OpenWindows::default(),
+        }
+    }
+
+    /// Every window opened here, for a reload.
+    pub fn windows(&self) -> OpenWindows {
+        self.windows.clone()
+    }
+
     /// The new window's channels, or `None` once the device worker stopped.
     pub fn open(&self) -> Option<WindowPorts> {
         let (window, driver) = window_channels();
-        self.0.send(driver).ok()?;
+        self.drivers.send(driver).ok()?;
+        self.windows
+            .add(window.snapshots.clone(), window.editor_drafts.subscribe());
         Some(window)
     }
 }
@@ -488,7 +505,7 @@ mod tests {
                 quit_blockers: Default::default(),
             };
             let (opener, mut opened) = mpsc::unbounded_channel();
-            let opener = WindowOpener(opener);
+            let opener = WindowOpener::new(opener);
             let mut first = opener.open().unwrap();
             let actions = tokio::spawn(async move {
                 first

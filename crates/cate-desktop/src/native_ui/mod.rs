@@ -66,6 +66,7 @@ mod terminal_paths;
 mod terminal_pointer;
 mod terminal_session;
 mod terminal_settings;
+mod unresponsive;
 mod whats_new;
 mod window_geometry;
 mod worker;
@@ -169,6 +170,11 @@ use worker::{
 
 const WORKSPACE_HEADER: f32 = 60.0;
 
+/// The unresponsive-window alert, when this process is its helper.
+pub(super) fn run_alert_helper() -> Option<std::process::ExitCode> {
+    unresponsive::run_alert_helper()
+}
+
 pub(super) fn run() -> io::Result<()> {
     let executable = std::env::current_exe()?;
     let app_lease = cate_foundation::managed_app_launch(&executable)?;
@@ -224,6 +230,12 @@ pub(super) fn run() -> io::Result<()> {
     let startup_error = Rc::new(RefCell::new(None));
     let window_error = startup_error.clone();
     let quit_signal = shutdown.clone();
+    let reload = unresponsive::Reload {
+        windows: windows.windows(),
+        quit_blockers: quit_blockers.clone(),
+        shutdown: shutdown.clone(),
+        finished: finished.clone(),
+    };
     // Paths and links opened with the app arrive before and after launch.
     let (opened_urls, mut opened) = mpsc::unbounded_channel::<Vec<String>>();
     let open_requests = requests.clone();
@@ -338,6 +350,9 @@ pub(super) fn run() -> io::Result<()> {
                     }
                 }
                 cx.activate(true);
+                if let Err(error) = unresponsive::watch(reload, cx) {
+                    eprintln!("cate-desktop: watching the window: {error}");
+                }
                 if let Some((workspace, snapshots, drafts, requests)) = dev_startup
                     && let Err(error) =
                         dev_process::attach(cx, workspace, snapshots, drafts, requests)

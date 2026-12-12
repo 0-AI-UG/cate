@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - The Rust desktop Share dialog shows a pairing QR code and link, and lists every device that opened the workspace with its name and when it was last there.
 
+- The Rust desktop asks whether to keep waiting or reload when it stops responding. Editor text that has not reached its workspace holds the reload back.
+
 - `cate agent start --panel` runs an agent in an idle terminal, and `--new-worktree` creates a worktree for it first.
 
 - Refresh in the Usage view also downloads current model prices.

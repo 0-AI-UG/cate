@@ -159,6 +159,7 @@ impl EditorSession {
                 edited_through: 0,
                 read_only: true,
                 dirty: false,
+                unsent: false,
                 conflict: false,
                 busy: true,
                 error: None,
@@ -353,6 +354,7 @@ impl EditorSession {
                     && draft.text.as_deref().is_some_and(|text| text != synced);
                 let snapshot = Arc::make_mut(&mut self.snapshot);
                 snapshot.edited_through = draft.revision;
+                snapshot.unsent = true;
                 snapshot.preview_scope = None;
                 snapshot.diagram_feedback = None;
                 self.oversized_draft = draft.text.is_none();
@@ -594,6 +596,7 @@ impl EditorSession {
             || self.snapshot.draft_basis.is_none()
             || head.is_some_and(|head| head.persistence_blocked);
         let dirty = self.desired.is_some() || head.is_some_and(|head| head.dirty);
+        let unsent = self.oversized_draft || self.desired.is_some() || self.edit_in_flight;
         let conflict = self.competing_draft || head.is_some_and(|head| head.external.is_some());
         let busy = self.in_flight || self.retry.is_some() || (self.open && self.ready);
         let save_needs_reconcile = head.is_some_and(|head| head.pending_save.is_some());
@@ -612,6 +615,7 @@ impl EditorSession {
         let snapshot = &self.snapshot;
         if snapshot.read_only != read_only
             || snapshot.dirty != dirty
+            || snapshot.unsent != unsent
             || snapshot.conflict != conflict
             || snapshot.busy != busy
             || snapshot.save_needs_reconcile != save_needs_reconcile
@@ -630,6 +634,7 @@ impl EditorSession {
             let snapshot = Arc::make_mut(&mut self.snapshot);
             snapshot.read_only = read_only;
             snapshot.dirty = dirty;
+            snapshot.unsent = unsent;
             snapshot.conflict = conflict;
             snapshot.busy = busy;
             snapshot.save_needs_reconcile = save_needs_reconcile;

@@ -234,6 +234,130 @@ async fn prompt(
     control.request
 }
 
+/// A reload after a hang, next to a person leaving: the first is a lost
+/// connection, so the terminal runs on for the app that comes back.
+#[tokio::test]
+async fn a_reload_comes_back_to_its_running_terminal() {
+    timeout(Duration::from_secs(60), Box::pin(reload_and_leave()))
+        .await
+        .unwrap();
+}
+
+async fn reload_and_leave() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let workspace = fixture.root().join("p");
+    fs::create_dir(&workspace).unwrap();
+    let data = DataPaths::new(&fixture.root().join("d")).unwrap();
+    let paths = WorkspacePaths::new(&workspace, &data).unwrap();
+    let folder = DesktopWorkspace::Local(paths.workspace().to_owned());
+    let engine_root = fixture.root().join("engines");
+    let (signer, _) = SigningKey::generate().unwrap();
+    let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject the fixture engine");
+    let installed = install_fixture_engine(Path::new(&engine), &engine_root, &signer);
+    let idle_grace = Duration::from_secs(20);
+    let mut device = DesktopDevice::open(DesktopDeviceConfig {
+        data_root: paths.data_root().into(),
+        engine_root,
+        release_key: *signer.public_key(),
+        client_name: "reload fixture".into(),
+        client_features: vec![],
+        idle_grace,
+        feed: None,
+        bundled_engine: None,
+    })
+    .await
+    .unwrap();
+    device
+        .workspaces()
+        .engine_pins()
+        .select_current(&InstalledEngineVerifier::new(), &installed)
+        .await
+        .unwrap();
+    let panel = PanelId::new("running-through-reload").unwrap();
+    let mut bootstrap = Bootstrap(LocalWorkspaceHost::new());
+    let epoch = Box::pin(start_busy_runtime(
+        &mut bootstrap.0,
+        &device,
+        &paths,
+        &installed,
+        panel.clone(),
+        idle_grace,
+    ))
+    .await;
+
+    let mut epochs = Vec::new();
+    for restarting in [true, false, false] {
+        let (requests, incoming) = mpsc::channel(8);
+        let (_canvas, demanded_canvas) = watch::channel(CanvasDemand {
+            folder: Some(folder.clone()),
+            terminals: vec![panel.clone()],
+            ..Default::default()
+        });
+        let (_drafts, drafts) = watch::channel(EditorDrafts::new());
+        let (updates, mut snapshots) = watch::channel(Snapshot::starting());
+        let (shutdown, closing) = watch::channel(false);
+        let quit_blockers = super::super::quit_blockers::QuitBlockers::default();
+        let mut owner = Owner {
+            incoming,
+            demanded_canvas,
+            presence_input: watch::channel(None).1,
+            drafts,
+            editor_generation: 0,
+            ssh_launcher: PathBuf::from("/usr/bin/ssh"),
+            ssh_helper: std::env::current_exe().unwrap(),
+            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_scope: None,
+            ssh_releases: None,
+            exports: None,
+            updates,
+            closing,
+            quit_blockers: quit_blockers.clone(),
+        };
+        let first = epochs.is_empty();
+        let actions = async {
+            requests
+                .send(Request::Open(paths.workspace().to_owned()))
+                .await
+                .unwrap();
+            let shown = snapshots
+                .wait_for(|state| {
+                    matches!(&state.screen, Screen::Workspace { terminals, .. }
+                        if terminals.contains_key(&panel))
+                })
+                .await
+                .unwrap()
+                .clone();
+            let Screen::Workspace { terminals, .. } = &shown.screen else {
+                unreachable!()
+            };
+            let session = terminals[&panel].session.clone();
+            if first || session.id.epoch == epoch {
+                assert_eq!(session.state, terminal_rpc::SessionState::Running);
+            }
+            if restarting {
+                // As `unresponsive::start_again` ends the device worker.
+                quit_blockers.restart();
+            }
+            shutdown.send_replace(true);
+            session.id.epoch
+        };
+        let (driven, shown) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
+        driven.unwrap();
+        epochs.push(shown);
+        // Time for a runtime its person left to stop; a lost connection has
+        // all of `idle_grace`.
+        tokio::time::sleep(Duration::from_secs(4)).await;
+    }
+    // Shown before the reload and after it: one runtime, still running the
+    // terminal. After the person left, the next open starts another.
+    assert_eq!(epochs[..2], [epoch.clone(), epoch.clone()]);
+    assert_ne!(epochs[2], epoch);
+    for mut child in device.finish_exit().await.unwrap() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 async fn start_busy_runtime(
     host: &mut LocalWorkspaceHost,
     device: &DesktopDevice,

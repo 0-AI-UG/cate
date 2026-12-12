@@ -82,6 +82,8 @@ pub(super) struct EditorSnapshot {
     pub edited_through: u64,
     pub read_only: bool,
     pub dirty: bool,
+    /// Holds text the runtime has not confirmed.
+    pub unsent: bool,
     pub conflict: bool,
     pub busy: bool,
     pub save_needs_reconcile: bool,
