@@ -64,7 +64,7 @@ fn repository_cache_shares_pending_reads_and_reuses_the_diff_until_content_chang
     let file = changed("first.txt");
     assert!(review.complete_changed_files(comparison, vec![file.clone()]));
     assert!(!review.set_comparison(Comparison::Working));
-    assert_eq!(review.files(), [file.clone()]);
+    assert_eq!(review.files(), std::slice::from_ref(&file));
 
     assert!(review.expand(&file.path));
     let pending = next_diff(&mut review, &file.path);
@@ -78,7 +78,7 @@ fn repository_cache_shares_pending_reads_and_reuses_the_diff_until_content_chang
     assert!(review.take_request().is_none());
 
     assert!(review.observe_revision(revision(1, 2)));
-    assert_eq!(review.files(), [file.clone()]);
+    assert_eq!(review.files(), std::slice::from_ref(&file));
     let next = next_diff(&mut review, &file.path);
     assert_ne!(next, pending);
     let next_diff = patch("next");
@@ -125,7 +125,7 @@ fn older_repository_reads_cannot_replace_the_newer_inventory_or_diff() {
     assert!(review.complete_changed_files(current_inventory, vec![selected.clone()]));
     assert!(!review.complete_changed_files(old_inventory, vec![changed("obsolete.txt")]));
     assert!(!review.request_failed(old_inventory));
-    assert_eq!(review.files(), [selected.clone()]);
+    assert_eq!(review.files(), std::slice::from_ref(&selected));
     assert!(review.inventory_ready());
 
     assert!(review.expand(&selected.path));
@@ -149,11 +149,11 @@ fn unversioned_inventory_retry_preserves_the_last_success_across_a_read_failure(
 
     assert!(review.invalidate_working_comparison(true));
     let retry = inventory(&mut review);
-    assert_eq!(review.files(), [original.clone()]);
+    assert_eq!(review.files(), std::slice::from_ref(&original));
     assert!(!review.set_comparison(Comparison::Working));
     assert!(review.take_request().is_none());
     assert!(review.request_failed(retry));
-    assert_eq!(review.files(), [original.clone()]);
+    assert_eq!(review.files(), std::slice::from_ref(&original));
     assert!(!review.inventory_ready());
     assert!(review.take_request().is_none());
 
