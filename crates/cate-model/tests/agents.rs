@@ -2,24 +2,16 @@ use cate_model::{AgentHookKind, AgentProvider, normalize_agent_hook};
 use serde_json::json;
 
 #[test]
-fn every_provider_builds_the_legacy_launch_and_resume_arguments() {
+fn every_provider_builds_the_legacy_resume_arguments() {
     use AgentProvider::*;
-    let cases: [(_, _, _, _, &[_], &[_]); 4] = [
-        (
-            ClaudeCode,
-            "claude-code",
-            "claude",
-            false,
-            &[],
-            &["--resume"],
-        ),
-        (Codex, "codex", "codex", true, &[], &["resume"]),
-        (OpenCode, "opencode", "opencode", true, &[], &["--session"]),
-        (Pi, "pi", "pi", false, &[], &["--session"]),
+    let cases: [(_, _, _, _, &[_]); 4] = [
+        (ClaudeCode, "claude-code", "claude", false, &["--resume"]),
+        (Codex, "codex", "codex", true, &["resume"]),
+        (OpenCode, "opencode", "opencode", true, &["--session"]),
+        (Pi, "pi", "pi", false, &["--session"]),
     ];
-    let prompt = "--flag; echo 'still one argument'";
     assert_eq!(cases.map(|case| case.0), AgentProvider::ALL);
-    for (provider, id, executable, resumable, start, resume) in cases {
+    for (provider, id, executable, resumable, resume) in cases {
         let definition = provider.definition();
         assert_eq!(provider.as_str(), id);
         assert_eq!(serde_json::to_value(provider).unwrap(), id);
@@ -30,16 +22,10 @@ fn every_provider_builds_the_legacy_launch_and_resume_arguments() {
         assert_eq!(definition.executable, executable);
         assert!(provider.matches_process_name(executable));
         assert_eq!(definition.resumable_at_session_start, resumable);
-        assert_eq!(definition.launch_args(None).unwrap(), start);
-        let mut expected = start.to_vec();
-        if provider == OpenCode {
-            expected.push("--prompt");
-        }
-        let prefixed = format!("Complete this coding task:\n\n{prompt}");
-        expected.push(&prefixed);
-        assert_eq!(definition.launch_args(Some(prompt)).unwrap(), expected);
-        assert!(definition.launch_args(Some("  ")).is_err());
-        assert!(definition.launch_args(Some("prompt\0")).is_err());
+        assert_eq!(
+            definition.reports_at_launch,
+            matches!(provider, ClaudeCode | Pi)
+        );
         assert_eq!(
             definition.resume_args("ses_a-0").unwrap(),
             [resume, &["ses_a-0"]].concat()

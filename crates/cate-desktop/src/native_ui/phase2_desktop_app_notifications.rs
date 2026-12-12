@@ -81,6 +81,7 @@ impl ActivityFixture {
                 entries: activity,
                 turn_completions: completions,
                 permissions: Vec::new(),
+                hooks_issues: Vec::new(),
             },
             sessions: SessionCatalog {
                 epoch: epoch.clone(),

@@ -133,6 +133,37 @@ impl TrustHandle {
         .await?
     }
 
+    /// The agents a start in `checkout` can give a prompt (legacy
+    /// `evaluateAgentCliHooks`): their hooks are on, or set to Auto with the
+    /// agent's own folder in the checkout or the workspace root.
+    pub(crate) async fn hook_ready_agents(
+        &self,
+        checkout: Option<String>,
+    ) -> Result<Vec<AgentProvider>, TrustError> {
+        self.process_work_with_capacity(true, move |inner, state| {
+            let root = inner._endpoint.paths().workspace();
+            let mut ready = Vec::new();
+            for provider in AgentProvider::ALL {
+                let folder = crate::agent_hooks::folder(provider);
+                let used = |root: &Path| root.join(folder).is_dir();
+                if match state.agent_hooks.mode(provider)? {
+                    AgentHookMode::On => true,
+                    AgentHookMode::Off => false,
+                    AgentHookMode::Auto => {
+                        used(root)
+                            || checkout
+                                .as_deref()
+                                .is_some_and(|path| used(Path::new(path)))
+                    }
+                } {
+                    ready.push(provider);
+                }
+            }
+            Ok(ready)
+        })
+        .await?
+    }
+
     pub async fn set_agent_hook_mode(
         &self,
         request: HookModeChange,

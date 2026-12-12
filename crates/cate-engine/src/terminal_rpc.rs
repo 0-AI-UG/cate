@@ -281,7 +281,9 @@ impl RpcService for TerminalService {
                 None => error(RpcErrorCode::Gone),
             },
             Ok(rpc::Call::Stop(request)) => match &self.sessions {
-                Some(sessions) => session_reply::<rpc::Stop>(sessions.stop(request)),
+                Some(sessions) => {
+                    session_reply::<rpc::Stop>(sessions.stop_when_free(request).await)
+                }
                 None => error(RpcErrorCode::Gone),
             },
             Ok(rpc::Call::ResolveLink(request)) => {

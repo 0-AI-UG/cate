@@ -12,12 +12,9 @@ use super::{
 };
 use crate::native_ui::design::ui_px;
 use cate_client::AGENT_WAIT_SETTLE;
-use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace, agent_hook_mode};
-use cate_model::{AgentHookMode, AgentProvider, AgentStatus, Document, PanelId};
-use cate_protocol::{
-    agent_rpc::{ActivityEntry, HookPolicySnapshot},
-    external_api::TerminalResource,
-};
+use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace};
+use cate_model::{AgentProvider, AgentStatus, Document, PanelId};
+use cate_protocol::agent_rpc::ActivityEntry;
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, SharedString, Window, component::tooltip::Tooltip,
     div, img, prelude::*,
@@ -44,9 +41,6 @@ pub(super) struct WorkspaceThreads {
 pub(super) struct ThreadSources<'a> {
     pub document: &'a Document,
     pub activity: Option<&'a AgentNotificationSnapshot>,
-    /// The saved hook modes, once read.
-    pub hooks: Option<&'a HookPolicySnapshot>,
-    pub needs_approval: &'a [TerminalResource],
 }
 
 impl<'a> ThreadSources<'a> {
@@ -55,34 +49,7 @@ impl<'a> ThreadSources<'a> {
         Some(Self {
             document: open.document.as_deref()?,
             activity: open.activity.as_deref(),
-            hooks: open.hooks.as_deref(),
-            needs_approval: &open.hooks_need_approval,
         })
-    }
-}
-
-/// Why a live agent's status does not reach Cate (Electron
-/// `agentHooksIssue`). An agent that has reported a status has no issue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum HooksIssue {
-    Off,
-    NeedsApproval,
-}
-
-pub(super) fn hooks_issue(
-    entry: &ActivityEntry,
-    mode: Option<AgentHookMode>,
-    needs_approval: &[TerminalResource],
-) -> Option<HooksIssue> {
-    if entry.status != AgentStatus::Unknown {
-        None
-    } else if mode == Some(AgentHookMode::Off) {
-        Some(HooksIssue::Off)
-    } else {
-        needs_approval
-            .iter()
-            .any(|target| target.session == entry.session && target.terminal == entry.terminal)
-            .then_some(HooksIssue::NeedsApproval)
     }
 }
 
@@ -107,20 +74,19 @@ impl ThreadWatch {
         let mut waits = BTreeMap::new();
         let mut read = WorkspaceThreads::default();
         for (id, panel) in &sources.document.panels {
-            let Some(entry) = sources.activity.and_then(|activity| agent(activity, id)) else {
+            let Some((activity, entry)) = sources
+                .activity
+                .and_then(|activity| Some((activity, agent(activity, id)?)))
+            else {
                 continue;
             };
-            let mode = sources
-                .hooks
-                .map(|hooks| agent_hook_mode(hooks, entry.provider));
-            if hooks_issue(entry, mode, sources.needs_approval).is_some() {
+            if activity.activity.hooks_issue(entry).is_some() {
                 read.unreported += 1;
                 continue;
             }
             match entry.status {
                 AgentStatus::Running | AgentStatus::Exited => continue,
-                // Whether its hooks are off is not known yet.
-                AgentStatus::Unknown if mode.is_none() => continue,
+                // An agent just opened is ready like any other.
                 AgentStatus::AwaitingApproval | AgentStatus::Idle | AgentStatus::Unknown => {}
             }
             let due = held.as_ref().map_or(now, |held| {
@@ -172,8 +138,6 @@ impl ThreadWatches {
                 ThreadSources {
                     document: &document.document,
                     activity: snapshot.agent_activity.as_deref(),
-                    hooks: snapshot.agents.hooks.as_ref(),
-                    needs_approval: &snapshot.agents.hooks_need_approval,
                 },
             )),
             _ => None,

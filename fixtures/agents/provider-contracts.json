@@ -2,7 +2,6 @@
   {
     "provider": "claude-code",
     "executable": "claude",
-    "prompt_prefix": [],
     "resume_prefix": ["--resume"],
     "hook_path": ".claude/settings.local.json",
     "events": [
@@ -14,7 +13,6 @@
   {
     "provider": "codex",
     "executable": "codex",
-    "prompt_prefix": [],
     "resume_prefix": ["resume"],
     "hook_path": ".codex/hooks.json",
     "events": [
@@ -26,7 +24,6 @@
   {
     "provider": "opencode",
     "executable": "opencode",
-    "prompt_prefix": ["--prompt"],
     "resume_prefix": ["--session"],
     "hook_path": ".opencode/plugin/cate-hook.js",
     "events": [
@@ -38,7 +35,6 @@
   {
     "provider": "pi",
     "executable": "pi",
-    "prompt_prefix": [],
     "resume_prefix": ["--session"],
     "hook_path": ".pi/extensions/cate-hook.ts",
     "events": [

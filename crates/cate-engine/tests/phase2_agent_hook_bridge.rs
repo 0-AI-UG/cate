@@ -393,6 +393,8 @@ if test "${1-}" = app-server; then
     printf '%s\n' '{"id":1,"result":{}}'
     IFS= read -r initialized || exit 1
     IFS= read -r config || exit 1
+    # It does not say whether it trusts Cate's hooks.
+    case $config in *'"hooks/list"'*) exit 1 ;; esac
     printf '%s\n' "$config" > "$CODEX_HOME/approval-config-request"
     /usr/bin/touch "$CODEX_HOME/approval-read-started"
     while ! test -f "$CODEX_HOME/release-approval-config"; do /bin/sleep 0.02; done

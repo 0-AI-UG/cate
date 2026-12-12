@@ -461,6 +461,8 @@ async fn check_hook_trust() {
     let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
     let provider_root = fixture.root().join("codex-fixture");
     let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
+    // It reports no hook.
+    fs::write(provider_root.join("unverified"), []).unwrap();
     let mut runtime = config
         .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
             preferred: Some(cate_engine::ShellCandidate {
@@ -497,9 +499,9 @@ async fn check_hook_trust() {
         .unwrap();
     create_panels(&mut peer, epoch, &[contract]).await;
     let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
-    let started = peer
-        .call::<rpc::LaunchAgent>(&launch(AgentProvider::Codex, session.clone()))
-        .await;
+    let mut request = launch(AgentProvider::Codex, session.clone());
+    request.prompt = Some("Wait for approval".into());
+    let started = peer.call::<rpc::LaunchAgent>(&request).await;
     let rpc::LaunchOutcome::Started { terminal } = started.outcome else {
         panic!("Codex launch: {started:?}");
     };
@@ -511,20 +513,23 @@ async fn check_hook_trust() {
             .contains("CATE_HOOK_PROVIDER=codex ")
     );
     let target = TerminalResource { session, terminal };
-    assert_eq!(
-        peer.call::<agent::HookTrust>(&target).await,
-        agent::AgentHookTrust::ApprovalRequired
-    );
-    fs::write(provider_root.join("home/hooks-trusted"), []).unwrap();
-    assert_eq!(
-        peer.call::<agent::HookTrust>(&target).await,
-        agent::AgentHookTrust::Trusted
-    );
-    let other = TerminalResource {
-        terminal: terminal + 1,
-        ..target
+    // The runtime asks Codex itself, again while the prompt waits.
+    let issues = async |peer: &mut Peer, expected: &[agent::AgentHooksNotice]| {
+        timeout(WAIT, async {
+            while peer.call::<agent::Activity>(&()).await.hooks_issues != expected {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("Codex hook trust did not reach the activity")
     };
-    reject::<agent::HookTrust>(&mut peer, &other, RpcErrorCode::Gone).await;
+    let notice = agent::AgentHooksNotice {
+        terminal: target,
+        issue: agent::AgentHooksIssue::NeedsApproval,
+    };
+    issues(&mut peer, &[notice]).await;
+    fs::write(provider_root.join("home/hooks-trusted"), []).unwrap();
+    issues(&mut peer, &[]).await;
 
     fs::write(provider_root.join("exit"), []).unwrap();
     wait_session(&mut peer, rpc::SessionState::Exited).await;

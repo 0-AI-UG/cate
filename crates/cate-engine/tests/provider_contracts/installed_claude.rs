@@ -138,7 +138,7 @@ const PROFILE: &str = r#"
 const WRAPPER: &str = r#"#!/bin/sh
 set -eu
 case "$#" in
-  1) set -- -- "$1" ;;
+  0) test "$CATE_CLAUDE_INTERACTIVE" = 1 || set -- -- "$CATE_FIXTURE_PROMPT" ;;
   2)
     test "$1" = --resume
     set -- "$1" "$2" -- "$CATE_CLAUDE_FOLLOW_UP"
@@ -748,7 +748,16 @@ async fn run_installed_claude(scenario: Scenario) {
             Scenario::SubAgentEdit => "Agent,Read,Edit",
             _ => "",
         };
-        let profile = launch_profile(&root, &listener, interactive, tools).await;
+        let mut profile = launch_profile(&root, &listener, interactive, tools).await;
+        let prompt = match scenario {
+            Scenario::Interrupt | Scenario::Escape => INTERRUPT_PROMPT,
+            Scenario::Edit => edits::PROMPT,
+            Scenario::SubAgentEdit => edits::SUB_AGENT_PROMPT,
+            _ => PROMPT,
+        };
+        // Cate types the prompt of an interactive session; a one-shot run
+        // takes it from its wrapper.
+        profile.environment.insert("CATE_FIXTURE_PROMPT".into(), prompt.into());
         let provider = AgentProvider::ClaudeCode;
         let mut runtime = config.start_local_terminals().await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, profile.clone())])).unwrap();
@@ -767,18 +776,12 @@ async fn run_installed_claude(scenario: Scenario) {
         let catalog = retry_rpc::<terminal_rpc::Sessions>(&mut peer, &(), "reading sessions").await;
         let [owned] = catalog.sessions.as_slice() else { panic!("expected one Claude Code terminal") };
         let mut request = launch(provider, owned.id.clone());
-        let prompt = match scenario {
-            Scenario::Interrupt | Scenario::Escape => INTERRUPT_PROMPT,
-            Scenario::Edit => edits::PROMPT,
-            Scenario::SubAgentEdit => edits::SUB_AGENT_PROMPT,
-            _ => PROMPT,
-        };
-        request.prompt = Some(prompt.into());
+        request.prompt = interactive.then(|| prompt.into());
         let outcome = retry_rpc::<terminal_rpc::LaunchAgent>(&mut peer, &request, "launching Claude Code").await.outcome;
         let terminal_rpc::LaunchOutcome::Started { terminal } = outcome else {
             panic!("Claude Code launch failed: {outcome:?}");
         };
-        let prompt = format!("Complete this coding task:\n\n{prompt}");
+        let prompt = prompt.to_owned();
         let mut delegate = String::new();
         let model = timeout(Duration::from_secs(20), async {
             if matches!(scenario, Scenario::SubAgentEdit) {
@@ -1164,9 +1167,7 @@ async fn verify_interruption(
         retry_rpc::<agent_rpc::Activity>(&mut peer, &(), "reading interrupted activity").await;
     assert!(observed.entries.contains(activity));
 
-    // Claude restores the interrupted draft. Ctrl-U replaces the last line
-    // while leaving the launch wrapper's earlier lines in the prompt editor.
-    let wrapped_recovery = format!("Complete this coding task:\n\n{RECOVERY_PROMPT}");
+    // Claude restores the interrupted draft; Ctrl-U clears it.
     let mut bytes = vec![0x15];
     bytes.extend_from_slice(RECOVERY_PROMPT.as_bytes());
     bytes.push(b'\r');
@@ -1188,9 +1189,7 @@ async fn verify_interruption(
         Duration::from_secs(12),
         interactive_request_matching(listener, prompt, |messages, request| {
             assert!(attachment_path(request).is_none());
-            [RECOVERY_PROMPT, wrapped_recovery.as_str()]
-                .into_iter()
-                .find(|expected| messages == [("user", *expected)])
+            (messages == [("user", RECOVERY_PROMPT)]).then_some(RECOVERY_PROMPT)
         }),
     )
     .await

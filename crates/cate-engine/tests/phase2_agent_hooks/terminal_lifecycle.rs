@@ -172,7 +172,7 @@ async fn shell_input_and_registered_agent_argv_follow_distinct_native_launch_rou
             &executable,
             r#"
 set -eu
-if [ "$1" = --resume ]; then
+if [ "${1-}" = --resume ]; then
     receipt=shell-input
 else
     receipt=agent-argv
@@ -237,7 +237,7 @@ exec /bin/cat
 
         let agent = AgentLaunchRequest {
             provider: AgentProvider::ClaudeCode,
-            prompt: Some("fix it".into()),
+            prompt: None,
             terminal: shell_request(session(&agent_panel)),
             setup: None,
         };
@@ -269,7 +269,7 @@ exec /bin/cat
         wait_for_file(&workspace.join("agent-argv")).await;
         assert_eq!(
             fs::read(workspace.join("agent-argv")).unwrap(),
-            b"Complete this coding task:\n\nfix it\0"
+            b"\0"
         );
         drop(peer);
         shutdown.send(()).unwrap();
@@ -410,7 +410,7 @@ async fn a_native_agent_can_replace_an_idle_live_shell_but_leaves_a_busy_shell_a
 
         let replace = |session| AgentLaunchRequest {
             provider: AgentProvider::ClaudeCode,
-            prompt: Some("Review".into()),
+            prompt: None,
             terminal: ShellLaunchRequest {
                 operation: 2,
                 ..shell_request(session)

@@ -223,8 +223,6 @@ impl TerminalAck {
 
 pub const MAX_SESSIONS: usize = 64;
 pub const MAX_LAUNCH_BYTES: usize = 192 * 1024;
-/// Linux refuses any single process argument of 128 KiB.
-pub const MAX_PROMPT_BYTES: usize = 127 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionId {
@@ -370,6 +368,8 @@ pub enum LaunchRejection {
     Untrusted,
     Capacity,
     InvalidCommand,
+    /// A prompt for an agent whose Cate integration is off.
+    AgentHooksOff,
     Gone,
     Internal,
 }
@@ -503,6 +503,7 @@ pub struct ShellLaunchRequest {
 #[serde(deny_unknown_fields)]
 pub struct AgentLaunchRequest {
     pub provider: cate_model::AgentProvider,
+    /// Queued for the agent, which gets it once it is at its prompt.
     pub prompt: Option<String>,
     pub terminal: ShellLaunchRequest,
     /// Run the provider's install or sign-in command instead of the agent.
@@ -514,11 +515,10 @@ impl AgentLaunchRequest {
     pub fn valid(&self) -> bool {
         self.terminal.valid()
             && (self.setup.is_none() || self.prompt.is_none())
-            && self.prompt.as_ref().is_none_or(|prompt| {
-                prompt.len() <= MAX_PROMPT_BYTES
-                    && !prompt.trim().is_empty()
-                    && !prompt.contains('\0')
-            })
+            && self
+                .prompt
+                .as_deref()
+                .is_none_or(crate::agent_rpc::valid_prompt_text)
     }
 }
 impl ShellLaunchRequest {

@@ -45,7 +45,16 @@ async fn start_with_placement(case: PlacementRequest) {
         fs::create_dir(directory).unwrap();
     }
     let executable = bin.join("codex");
-    fs::write(&executable, b"#!/bin/sh\nset -eu\nprintf '%s\\n%s\\n' \"$#\" \"$1\" >> \"$PLACEMENT_LOG\"\nexec /bin/cat\n").unwrap();
+    let opens = crate::agent_start::CODEX_OPENS;
+    let reads =
+        r#"while IFS= read -r line; do printf '%s\n%s\n' "$#" "$line" >> "$PLACEMENT_LOG"; done"#;
+    fs::write(
+        &executable,
+        format!("#!/bin/sh\nset -eu\n{opens}\n{reads}\n"),
+    )
+    .unwrap();
+    // In use here: Auto turns its hooks on.
+    fs::create_dir(config.runtime.workspace().join(".codex")).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     let log = root.join("agent-argv");
     let mut runtime = config
@@ -64,7 +73,9 @@ async fn start_with_placement(case: PlacementRequest) {
         })
         .await
         .unwrap();
-    runtime.enable_agent_discovery(None).unwrap();
+    runtime
+        .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
+        .unwrap();
     grant(&runtime.trust()).await;
     let epoch = runtime.endpoint().epoch().clone();
     let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -303,12 +314,12 @@ async fn reject_without_placement(
 }
 
 async fn expect_prompt(log: &Path, prompt: &str) {
-    timeout(Duration::from_secs(3), async {
-        let expected = format!("1\nComplete this coding task:\n\n{prompt}\n");
+    timeout(Duration::from_secs(10), async {
+        let expected = format!("0\n{prompt}\n");
         while !fs::read_to_string(log).is_ok_and(|contents| contents.ends_with(&expected)) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("private agent did not receive the exact prompt argv");
+    .expect("private agent did not get its first prompt");
 }

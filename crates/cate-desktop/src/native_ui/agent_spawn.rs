@@ -3,13 +3,10 @@
 
 use super::terminal_session::TerminalViews;
 use cate_client::LocalEditId;
-use cate_desktop::AgentNotificationSnapshot;
 use cate_desktop::LocalReconnectSession;
-use cate_desktop::{AgentHookTrustReads, agent_hook_mode};
 use cate_model::{AgentHookMode, AgentProvider, Batch, EpochId, Operation, PanelId, PanelKind};
 use cate_protocol::RpcErrorCode;
 use cate_protocol::agent_rpc::{HookModeChange, HookPolicySnapshot, SourceLines};
-use cate_protocol::external_api::TerminalResource;
 use cate_protocol::screen_rpc::ScreenExit;
 use cate_protocol::terminal_rpc::{
     AgentSetup, AgentSetupAction, LaunchOutcome, SessionInfo, SessionState, StopRequest,
@@ -120,14 +117,13 @@ pub(super) struct AgentSpawnScreen {
     pub setup_watched: bool,
     /// Lines each agent terminal session changed, from its recorded edits.
     pub changed_lines: Vec<SourceLines>,
-    /// Silent Codex agents whose CLI lists Cate's hooks as untrusted or
-    /// modified (legacy `hooksNeedApproval`).
-    pub hooks_need_approval: Vec<TerminalResource>,
 }
 
 impl AgentSpawnScreen {
+    /// A provider's hook mode; one without a saved mode uses Auto.
     pub fn hook_mode(&self, provider: AgentProvider) -> Option<AgentHookMode> {
-        Some(agent_hook_mode(self.hooks.as_ref()?, provider))
+        let saved = self.hooks.as_ref()?.overrides.get(&provider);
+        Some(saved.copied().unwrap_or_default())
     }
 
     /// The lines an agent terminal session changed, when it changed any.
@@ -190,7 +186,6 @@ pub(super) struct AgentSpawn {
     refresh_setups: Option<tokio::time::Instant>,
     /// Read the changed lines again then, after the watch failed.
     retry_lines: Option<tokio::time::Instant>,
-    hook_trust: AgentHookTrustReads,
     /// An agent terminal whose launch the runtime confirmed before the
     /// session catalog shows it; no shell auto-starts there meanwhile.
     launched: Option<PanelId>,
@@ -226,7 +221,6 @@ impl AgentSpawn {
                     .and_then(|opening| opening.busy)
                     .map(|busy| busy.retry),
             )
-            .chain(self.hook_trust.deadline())
             .min()
     }
 
@@ -388,11 +382,9 @@ impl AgentSpawn {
         &mut self,
         client: Option<&mut LocalReconnectSession>,
         terminals: &TerminalViews,
-        activity: Option<&AgentNotificationSnapshot>,
     ) -> Option<String> {
         let Some(client) = client else {
             self.forget();
-            self.forget_hook_trust();
             return None;
         };
         let epoch = super::layout_session::editable_epoch(client).cloned();
@@ -410,7 +402,6 @@ impl AgentSpawn {
             self.screen.approval = None;
             self.screen.setup_failed = None;
             self.screen.changed_lines.clear();
-            self.forget_hook_trust();
             if epoch.is_some() {
                 client.request_agent_providers();
                 self.request_hooks(client);
@@ -478,12 +469,6 @@ impl AgentSpawn {
         if self.retry_hooks.is_some_and(|at| at <= now) {
             self.request_hooks(client);
         }
-        // After the hook modes: an idle workspace has no later turn to see them.
-        self.hook_trust
-            .reconcile(client, activity, self.screen.hooks.as_ref(), now);
-        if self.screen.hooks_need_approval != self.hook_trust.need_approval() {
-            self.screen.hooks_need_approval = self.hook_trust.need_approval().to_vec();
-        }
         if self.launched.as_ref().is_some_and(|panel| {
             terminals
                 .panes()
@@ -508,7 +493,16 @@ impl AgentSpawn {
                 self.launched = Some(opening.panel.clone());
             } else {
                 let name = opening.provider.definition().display_name;
+                let hooks_off = matches!(
+                    reply,
+                    Ok(ref reply) if reply.outcome == LaunchOutcome::Rejected {
+                        reason: cate_protocol::terminal_rpc::LaunchRejection::AgentHooksOff,
+                    }
+                );
                 notice = Some(match opening.setup {
+                    None if hooks_off => format!(
+                        "{name} could not take the prompt: its Cate integration is off. Turn it on in Settings."
+                    ),
                     Some(AgentSetupAction::Install) => format!("{name} setup could not start."),
                     Some(AgentSetupAction::SignIn) => format!("{name} sign-in could not start."),
                     None => format!("{name} could not be started."),
@@ -565,11 +559,6 @@ impl AgentSpawn {
             opening.launched = client.request_agent_launch(request);
         }
         notice
-    }
-
-    fn forget_hook_trust(&mut self) {
-        self.hook_trust.forget();
-        self.screen.hooks_need_approval.clear();
     }
 
     /// The changed lines behind each agent's changes button, watched while

@@ -1,5 +1,6 @@
 use super::{
-    Entry, Inner, ProcessKind, State, TrustHandle, TrustedProcessError, authorize_caller, caller,
+    AgentEntry, Entry, Inner, ProcessKind, State, TrustHandle, TrustedProcessError,
+    authorize_caller, caller,
 };
 use crate::terminal_sessions::CallerTerminalBinding;
 use cate_model::AgentProvider;
@@ -16,6 +17,16 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
+
+/// How long the agent's output must rest to count as its answer to a paste.
+const ANSWER_QUIET: Duration = Duration::from_millis(100);
+/// Most a paste waits for that answer before its Enter goes anyway (a program
+/// that draws nothing for a paste, or never rests).
+const ANSWER_MAX: Duration = Duration::from_secs(2);
+/// How long a prompt of several lines waits for bracketed paste.
+const BRACKETED_WAIT: Duration = Duration::from_secs(2);
+/// How long the agent may take no byte of a paste.
+const PASTE_STALL: Duration = Duration::from_secs(5);
 
 /// Room for `MAX_PROMPT_FILES` paths of 400 bytes.
 const MAX_FILE_CONTEXT_BYTES: usize = 8 * 1024;
@@ -59,6 +70,8 @@ pub(super) struct Queue {
     delivery: Option<Delivery>,
     updates: Option<watch::Sender<()>>,
     agent_changes: Option<watch::Sender<()>>,
+    /// Since when a prompt of several lines waits for bracketed paste.
+    unbracketed: Option<Instant>,
     /// The absolute paths of each prompt that has files.
     files: BTreeMap<u64, Vec<String>>,
     file_route: FileRoute,
@@ -76,9 +89,15 @@ enum Delivery {
         offset: usize,
         deadline: Instant,
     },
+    /// Pasted, waiting for the agent to answer it. The Enter goes once its
+    /// output rested, so it reads it as input of its own: a CLI may drop an
+    /// Enter it reads together with the paste. The first output alone may be
+    /// a CLI still drawing its start screen.
     Enter {
+        /// The last screen revision, and when it came; `None` before the
+        /// first output after the paste.
         revision: u64,
-        earliest: Instant,
+        answered: Option<Instant>,
         deadline: Instant,
     },
     Submitted {
@@ -144,6 +163,36 @@ impl Queue {
                 .map(str::to_owned),
             ..Self::default()
         }
+    }
+
+    /// The first prompt of an agent that only just opens.
+    pub(super) fn start_with(&mut self, text: String) {
+        self.revision += 1;
+        self.items.push(QueuedPrompt {
+            id: self.revision,
+            text,
+            state: PromptState::Queued,
+            files: 0,
+        });
+    }
+
+    /// Whether a prompt is on its way to the agent.
+    pub(super) fn pending(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.state != PromptState::Failed)
+    }
+
+    /// Whether the queue can hold `text`, next to the prompts other than
+    /// `replaced`: every client gets the whole queue in one message.
+    fn holds(&self, text: &str, replaced: Option<u64>) -> bool {
+        self.items
+            .iter()
+            .filter(|item| Some(item.id) != replaced)
+            .map(|item| item.text.len())
+            .sum::<usize>()
+            + text.len()
+            <= MAX_QUEUED_PROMPT_BYTES
     }
 
     fn counts(&self) -> api::AgentPromptCounts {
@@ -213,7 +262,7 @@ impl Queue {
                 if !valid_prompt_text(text) {
                     return Err(error(Code::InvalidRequest));
                 }
-                if self.items.len() >= MAX_QUEUED_PROMPTS {
+                if self.items.len() >= MAX_QUEUED_PROMPTS || !self.holds(text, None) {
                     return Err(error(Code::ResourceExhausted));
                 }
                 let files = match &request.action {
@@ -243,6 +292,9 @@ impl Queue {
             PromptAction::Edit { id, text } => {
                 if !valid_prompt_text(text) {
                     return Err(error(Code::InvalidRequest));
+                }
+                if !self.holds(text, Some(*id)) {
+                    return Err(error(Code::ResourceExhausted));
                 }
                 let item = self
                     .items
@@ -278,6 +330,11 @@ impl Queue {
         let snapshot = self.snapshot(request.session.clone());
         self.last = Some((request, snapshot.clone()));
         Ok(snapshot)
+    }
+
+    /// The terminal took only part of the prompt so far.
+    pub(super) fn half_typed(&self) -> bool {
+        matches!(self.delivery, Some(Delivery::Paste { offset: 1.., .. }))
     }
 
     /// While the queue types. Once it pressed Enter, input goes through: the
@@ -411,9 +468,15 @@ impl Queue {
             {
                 text = format!("{text}\n\n{}", files.join("\n"));
             }
-            if (!bracketed && text.contains(['\r', '\n']))
-                || (!self.text_files && self.files.contains_key(&head.id))
-            {
+            // A CLI just opened may not have turned bracketed paste on yet,
+            // and its lines would be sent one by one.
+            let unsafe_lines = !bracketed && text.contains(['\r', '\n']);
+            let since = *self.unbracketed.get_or_insert(now);
+            if unsafe_lines && now.duration_since(since) < BRACKETED_WAIT {
+                return;
+            }
+            self.unbracketed = None;
+            if unsafe_lines || (!self.text_files && self.files.contains_key(&head.id)) {
                 self.state(PromptState::Failed);
                 self.delivery = Some(Delivery::Failed { submitted: false });
                 return;
@@ -429,7 +492,7 @@ impl Queue {
             self.delivery = Some(Delivery::Paste {
                 bytes,
                 offset: 0,
-                deadline: now + Duration::from_secs(5),
+                deadline: now + PASTE_STALL,
             });
             self.state(PromptState::Sending);
         }
@@ -443,31 +506,38 @@ impl Queue {
                 offset,
                 deadline,
             }) if idle && now < deadline => match write(&bytes[offset..]) {
+                // The answer only counts once all of it is typed.
                 Some(n) if offset + n == bytes.len() => {
                     self.delivery = Some(Delivery::Enter {
                         revision,
-                        earliest: now + Duration::from_millis(50),
-                        deadline: now + Duration::from_secs(2),
+                        answered: None,
+                        deadline: now + ANSWER_MAX,
                     });
                 }
                 Some(n) => {
                     self.delivery = Some(Delivery::Paste {
                         bytes,
                         offset: offset + n,
-                        deadline,
+                        deadline: if n > 0 { now + PASTE_STALL } else { deadline },
                     })
                 }
                 None => self.fail(false),
             },
             Some(Delivery::Enter {
                 revision: before,
-                earliest,
+                answered,
                 deadline,
             }) if idle => {
-                if now < earliest || (before == revision && now < deadline) {
+                let answered = if revision == before {
+                    answered
+                } else {
+                    Some(now)
+                };
+                let rested = answered.is_some_and(|at| now.duration_since(at) >= ANSWER_QUIET);
+                if !rested && now < deadline {
                     self.delivery = Some(Delivery::Enter {
-                        revision: before,
-                        earliest,
+                        revision,
+                        answered,
                         deadline,
                     });
                 } else {
@@ -486,8 +556,8 @@ impl Queue {
                         }
                         Some(0) if now < deadline + Duration::from_secs(5) => {
                             self.delivery = Some(Delivery::Enter {
-                                revision: before,
-                                earliest,
+                                revision,
+                                answered,
                                 deadline,
                             });
                         }
@@ -666,8 +736,9 @@ impl TrustHandle {
                             panel_id: agent.session.panel.clone(),
                             title: panel.title.clone(),
                             agent_id: provider,
-                            state: agent.activity.status(),
-                            can_receive_prompt: agent.activity.can_receive_prompt(),
+                            state: agent.status(),
+                            can_receive_prompt: agent.can_receive_prompt(),
+                            blocked: agent.hooks_issue(),
                             prompts: agent.prompts.counts(),
                         },
                     ))
@@ -692,7 +763,9 @@ impl TrustHandle {
             observed,
             binding,
             api::AGENT_SEND,
-            |queue, resource| {
+            |agent, resource| {
+                agent.takes_prompts()?;
+                let queue = &mut agent.prompts;
                 let receipt = queue.change(PromptChange {
                     session: resource.session.clone(),
                     expected_revision: queue.revision,
@@ -717,8 +790,9 @@ impl TrustHandle {
             observed,
             binding,
             api::AGENT_PROMPTS,
-            |queue, resource| {
-                let prompts = queue
+            |agent, resource| {
+                let prompts = agent
+                    .prompts
                     .items
                     .iter()
                     .map(|prompt| prompt_entry(&resource, prompt))
@@ -744,7 +818,8 @@ impl TrustHandle {
             observed,
             binding,
             api::AGENT_WITHDRAW,
-            move |queue, resource| {
+            move |agent, resource| {
+                let queue = &mut agent.prompts;
                 if id.epoch != resource.session.epoch || id.terminal.get() != resource.terminal {
                     return Err(error(Code::Gone));
                 }
@@ -772,15 +847,12 @@ impl TrustHandle {
         observed: api::TargetCursor,
         binding: CallerTerminalBinding,
         command: api::ApiCommand,
-        operation: impl FnOnce(&mut Queue, api::TerminalResource) -> Result<T, RpcError>
+        operation: impl FnOnce(&mut AgentEntry, api::TerminalResource) -> Result<T, RpcError>
         + Send
         + 'static,
     ) -> Result<T, RpcError> {
         self.with_caller_agent_terminal(token, observed, binding, command, |entry, resource| {
-            operation(
-                &mut entry.agent.as_mut().expect("verified agent").prompts,
-                resource,
-            )
+            operation(entry.agent.as_mut().expect("verified agent"), resource)
         })
         .await
     }
@@ -964,6 +1036,11 @@ impl TrustHandle {
                 .agent
                 .as_mut()
                 .expect("verified agent");
+            if let PromptAction::Enqueue { .. } | PromptAction::EnqueueWithFiles { .. } =
+                request.action
+            {
+                agent.takes_prompts()?;
+            }
             let result = agent.prompts.change(request);
             inner.process_activity_changed(state);
             result

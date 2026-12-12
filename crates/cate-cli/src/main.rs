@@ -295,13 +295,17 @@ impl Output {
             }
             println!("ID\tSTATE\tPROMPTS\tPROVIDER\tTITLE");
             for run in runs {
-                let state = match run.state {
-                    AgentStatus::Unknown => "unknown",
-                    AgentStatus::Idle => "idle",
-                    AgentStatus::Running => "running",
-                    AgentStatus::AwaitingApproval => "awaiting approval",
-                    AgentStatus::Exited => "exited",
-                };
+                let state = run.blocked.map_or_else(
+                    || match run.state {
+                        // Open, but not at its prompt yet.
+                        AgentStatus::Unknown => "starting",
+                        AgentStatus::Idle => "idle",
+                        AgentStatus::Running => "running",
+                        AgentStatus::AwaitingApproval => "awaiting approval",
+                        AgentStatus::Exited => "exited",
+                    },
+                    |issue| issue.code(),
+                );
                 let counts = &run.prompts;
                 let prompts = [
                     (counts.failed, "failed"),
@@ -330,11 +334,7 @@ impl Output {
                     println!(
                         "{}\t{}\t{}",
                         agent.agent_id.as_str(),
-                        if agent.ready {
-                            "ready"
-                        } else {
-                            "not installed"
-                        },
+                        if agent.ready { "ready" } else { "not ready" },
                         agent.display_name
                     );
                 }
@@ -771,7 +771,7 @@ fn commands() -> Command {
                             .long(api::AGENT_ID_ARG)
                             .value_name("ID")
                             .value_parser(clap::builder::PossibleValuesParser::new(agents))
-                            .help("Agent CLI (default: the first one installed here)"),
+                            .help("Agent CLI (default: the first installed one whose Cate integration is on here)"),
                     )
                     .arg(
                         Arg::new(api::AGENT_TITLE_ARG)

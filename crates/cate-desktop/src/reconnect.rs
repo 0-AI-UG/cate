@@ -619,25 +619,6 @@ impl LocalReconnectSession {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_agent_hooks(change)
     }
-    /// Ask whether Codex trusts Cate's hooks for one agent terminal.
-    pub fn request_agent_hook_trust(
-        &mut self,
-        target: cate_protocol::external_api::TerminalResource,
-    ) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_agent_hook_trust(target)
-    }
-    pub fn take_agent_hook_trust(
-        &mut self,
-    ) -> Option<(
-        cate_protocol::external_api::TerminalResource,
-        Result<cate_protocol::agent_rpc::AgentHookTrust, cate_protocol::RpcErrorCode>,
-    )> {
-        if !matches!(self.state(), ReconnectState::Live { .. }) {
-            return None;
-        }
-        self.session.take_agent_hook_trust()
-    }
     pub fn take_agent_hooks(
         &mut self,
     ) -> Option<Result<cate_protocol::agent_rpc::HookPolicySnapshot, cate_protocol::RpcErrorCode>>

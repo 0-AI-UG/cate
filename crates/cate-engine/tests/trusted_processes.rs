@@ -1624,6 +1624,8 @@ struct ScreenPeer {
     read: cate_transport::FrameReader<tokio::io::ReadHalf<tokio::net::UnixStream>>,
     write: cate_transport::FrameWriter<tokio::io::WriteHalf<tokio::net::UnixStream>>,
     next: u64,
+    /// Terminal commands sent by `start_fixture_source`.
+    controls: u64,
     inbox: BTreeMap<u64, cate_protocol::Reply>,
 }
 
@@ -2058,6 +2060,7 @@ impl ScreenPeer {
             read,
             write,
             next: 0,
+            controls: 0,
             inbox: BTreeMap::new(),
         }
     }
@@ -4476,6 +4479,7 @@ fn direct_agent_hook_fixture() {
             read,
             write,
             next: 0,
+            controls: 0,
             inbox: BTreeMap::new(),
         };
         let rejected = caller_terminal::<api::Panels>(
@@ -4622,7 +4626,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let (fixture, config) = config();
         let workspace = config.runtime.workspace();
         let executable = fixture.root().join("codex");
-        fs::write(&executable, b"#!/bin/sh\nprintf '%s' \"$1\" > agent-argv\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact direct_agent_hook_fixture --nocapture\n").unwrap();
+        fs::write(&executable, b"#!/bin/sh\nprintf '%s' \"$*\" > agent-argv\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact direct_agent_hook_fixture --nocapture\n").unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let codex_home = fixture.root().join("codex-home");
         fs::create_dir_all(codex_home.join("sessions")).unwrap();
@@ -4719,7 +4723,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let mut launch = terminal::AgentLaunchRequest {
             provider: AgentProvider::Codex,
             setup: None,
-            prompt: Some("Inspect this workspace".into()),
+            prompt: None,
             terminal: terminal::ShellLaunchRequest {
                 session,
                 operation: 1,
@@ -4768,10 +4772,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             .await
             .unwrap();
         wait_for_power(&mut workspace_peer, false).await;
-        assert_eq!(
-            fs::read(workspace.join("agent-argv")).unwrap(),
-            b"Complete this coding task:\n\nInspect this workspace"
-        );
+        assert_eq!(fs::read(workspace.join("agent-argv")).unwrap(), b"");
         let mut observer = ScreenPeer::open(&config, Some(75), false).await;
         assert_eq!(
             caller_terminal::<terminal::LaunchAgent>(&mut observer, &launch).await,
@@ -5527,6 +5528,7 @@ async fn transcript_fixture_peer() -> ScreenPeer {
         read,
         write,
         next: 0,
+        controls: 0,
         inbox: BTreeMap::new(),
     }
 }
@@ -8362,6 +8364,7 @@ fn opencode_interrupt_fixture() {
             read,
             write,
             next: 0,
+            controls: 0,
             inbox: BTreeMap::new(),
         };
         let reports = [
@@ -9909,6 +9912,7 @@ async fn caller_peer(
         read,
         write,
         next: 0,
+        controls: 0,
         inbox: BTreeMap::new(),
     }
 }

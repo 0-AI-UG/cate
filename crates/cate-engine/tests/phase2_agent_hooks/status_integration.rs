@@ -203,9 +203,12 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact status_integr
         assert_eq!(state.panel_id, panel);
         assert_eq!(state.agent_id, provider);
         assert_eq!(state.state, status, "{provider:?}: {input:?}");
+        // Its first prompt's turn start follows the session one that reports
+        // nothing before that prompt.
+        let held = index == 0 && !provider.definition().reports_at_launch;
         assert_eq!(
             state.can_receive_prompt,
-            status == Idle,
+            status == Idle && !held,
             "{provider:?}: {input:?}"
         );
         let snapshot = peer.request::<agent::Activity>(&()).await;

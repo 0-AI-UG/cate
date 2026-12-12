@@ -351,7 +351,12 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                 let kept: Vec<_> = snapshot.kept.values().collect();
                 assert_eq!(kept.len(), 1);
                 assert_eq!(kept[0].workspace, silent.workspace);
-                assert_eq!(kept[0].hooks_need_approval[0].session.panel, silent.panel);
+                let issues = &kept[0].activity.as_ref().unwrap().activity.hooks_issues;
+                assert_eq!(issues[0].terminal.session.panel, silent.panel);
+                assert_eq!(
+                    issues[0].issue,
+                    cate_protocol::agent_rpc::AgentHooksIssue::NeedsApproval
+                );
                 assert_eq!(window.listed(), []);
 
                 // The warning opens the workspace it names, which now shows

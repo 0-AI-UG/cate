@@ -424,8 +424,6 @@ mod tests {
             document: None,
             activity: None,
             terminals: None,
-            hooks: None,
-            hooks_need_approval: Vec::new(),
         }
     }
 

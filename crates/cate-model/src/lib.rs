@@ -5,9 +5,8 @@ pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
 mod agents;
 pub use agents::{
     AgentActivity, AgentApprovalMode, AgentHookEvent, AgentHookKind, AgentHookMode, AgentProvider,
-    AgentProviderDefinition, AgentStatus, AgentStep, InvalidAgentPrompt, MAX_STEP_SUBJECT_CHARS,
-    PERMISSION_DETAIL_CHARS, RecordedAgent, agent_step_of_hook, agent_task_text,
-    normalize_agent_hook,
+    AgentProviderDefinition, AgentStatus, AgentStep, MAX_STEP_SUBJECT_CHARS,
+    PERMISSION_DETAIL_CHARS, RecordedAgent, agent_step_of_hook, normalize_agent_hook,
 };
 
 mod document;

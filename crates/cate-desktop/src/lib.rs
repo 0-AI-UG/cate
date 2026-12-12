@@ -33,7 +33,6 @@ pub use app::DesktopBrowserPageSource;
 #[cfg(unix)]
 pub use app::DesktopUiState;
 #[cfg(unix)]
-pub use app::{AgentHookTrustReads, agent_hook_mode};
 #[cfg(unix)]
 pub use app::{
     AppearancePreferences, CanvasGridStyle, DesktopBrowserHostConfig, DesktopBundledEngineConfig,

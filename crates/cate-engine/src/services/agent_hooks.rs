@@ -52,6 +52,16 @@ fn settings(provider: AgentProvider) -> io::Result<HookSettings> {
     Ok(HookSettings { path, events })
 }
 
+/// The agent's own folder in a checkout: it is in use there.
+pub(crate) const fn folder(provider: AgentProvider) -> &'static str {
+    match provider {
+        AgentProvider::ClaudeCode => ".claude",
+        AgentProvider::Codex => ".codex",
+        AgentProvider::OpenCode => ".opencode",
+        AgentProvider::Pi => ".pi",
+    }
+}
+
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,

@@ -4,10 +4,7 @@
 use cate_model::AgentProvider;
 use cate_protocol::{
     Message, Reply, RpcErrorCode, RpcMethod,
-    agent_rpc::{
-        AgentHookTrust, HookModeChange, HookPolicy, HookPolicySnapshot, HookTrust, SetHookMode,
-    },
-    external_api::TerminalResource,
+    agent_rpc::{HookModeChange, HookPolicy, HookPolicySnapshot, SetHookMode},
     terminal_rpc::{
         AgentApproval, AgentApprovals, AgentLaunchRequest, AgentLimits, AgentLimitsProbe,
         AgentProviders, AgentSetup, AgentSetups, LaunchAgent, LaunchReply, valid_agent_limits,
@@ -33,9 +30,6 @@ pub(super) struct AgentLaunchRequests {
     /// The subscription limits read of the CLIs that report them.
     limits: Option<u64>,
     limits_result: Option<Result<Vec<AgentLimits>, RpcErrorCode>>,
-    /// Whether Codex trusts Cate's hooks for one agent terminal.
-    hook_trust: Option<(u64, TerminalResource)>,
-    hook_trust_result: Option<(TerminalResource, Result<AgentHookTrust, RpcErrorCode>)>,
     /// How Codex answers permission checks in the workspace checkout.
     approval: Option<u64>,
     approval_result: Option<Result<AgentApproval, RpcErrorCode>>,
@@ -145,29 +139,6 @@ impl AgentLaunchRequests {
         true
     }
 
-    /// Ask whether Codex trusts Cate's hooks for an agent terminal; one
-    /// read at a time.
-    pub(super) fn hook_trust(&mut self, target: TerminalResource) -> bool {
-        if self.hook_trust.is_some() || !target.valid() {
-            return false;
-        }
-        let Some(id) = self.allocate() else {
-            return false;
-        };
-        let Ok(message) = HookTrust::request(id, &target) else {
-            return false;
-        };
-        self.hook_trust = Some((id, target));
-        self.queued.push((id, message));
-        true
-    }
-
-    pub(super) fn take_hook_trust(
-        &mut self,
-    ) -> Option<(TerminalResource, Result<AgentHookTrust, RpcErrorCode>)> {
-        self.hook_trust_result.take()
-    }
-
     pub(super) fn take_hooks(&mut self) -> Option<Result<HookPolicySnapshot, RpcErrorCode>> {
         self.hooks_result.take()
     }
@@ -204,7 +175,6 @@ impl AgentLaunchRequests {
             self.hooks.take(),
             self.setups.take(),
             self.limits.take(),
-            self.hook_trust.take().map(|(id, _)| id),
             self.approval.take(),
         ]
         .into_iter()
@@ -220,7 +190,6 @@ impl AgentLaunchRequests {
         self.hooks_result = None;
         self.setups_result = None;
         self.limits_result = None;
-        self.hook_trust_result = None;
         self.approval_result = None;
     }
 
@@ -235,20 +204,7 @@ impl AgentLaunchRequests {
     }
 
     pub(super) fn receive(&mut self, id: u64, reply: Reply) {
-        if self
-            .hook_trust
-            .as_ref()
-            .is_some_and(|(pending, _)| *pending == id)
-        {
-            let (_, target) = self.hook_trust.take().expect("pending hook trust");
-            let result = match reply {
-                Reply::Ok(value) => {
-                    HookTrust::decode_output(value).map_err(|_| RpcErrorCode::Internal)
-                }
-                Reply::Error(error) => Err(error.code),
-            };
-            self.hook_trust_result = Some((target, result));
-        } else if self.hooks == Some(id) {
+        if self.hooks == Some(id) {
             self.hooks = None;
             // Both methods answer with the policy snapshot.
             self.hooks_result = Some(match reply {
@@ -631,33 +587,6 @@ mod tests {
             lane.receive(id, LaunchAgent::reply(&started).unwrap());
             assert!(lane.take_launch() == Some((sign_in, Ok(started))));
         }
-    }
-
-    #[test]
-    fn hook_trust_reads_one_terminal_at_a_time_and_reports_it() {
-        let target = TerminalResource {
-            session: request(1).terminal.session,
-            terminal: 3,
-        };
-        let mut lane = AgentLaunchRequests::default();
-        assert!(lane.hook_trust(target.clone()));
-        assert!(!lane.hook_trust(target.clone()));
-        let id = sent_id(lane.take_request());
-        lane.receive(
-            id,
-            HookTrust::reply(&AgentHookTrust::ApprovalRequired).unwrap(),
-        );
-        assert_eq!(
-            lane.take_hook_trust(),
-            Some((target.clone(), Ok(AgentHookTrust::ApprovalRequired)))
-        );
-        assert!(lane.hook_trust(target.clone()));
-        lane.cancel();
-        assert!(matches!(
-            lane.take_request(),
-            Some(Message::Cancel { .. }) | None
-        ));
-        assert_eq!(lane.take_hook_trust(), None);
     }
 
     #[test]

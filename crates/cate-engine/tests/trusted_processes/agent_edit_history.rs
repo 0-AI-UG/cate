@@ -73,11 +73,13 @@ fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
     let executable = root.join("codex");
     fs::write(
         &executable,
-        r#"#!/bin/sh
-case "$1" in
-    *'Review one.txt
-+recorded one')
-        printf '%s\n%s\n%s' "$#" "$PWD" "$1" > review-prompt.pending
+        format!("#!/bin/sh\n{}{}", super::agent_start::CODEX_OPENS, r#"
+printf '\033[?2004h'
+IFS= read -r input
+case "$input" in
+    *'Review one.txt')
+        IFS= read -r rest
+        printf '%s\n%s\n%s\n%s' "$#" "$PWD" "$input" "$rest" > review-prompt.pending
         /bin/mv review-prompt.pending review-prompt.received
         exec /bin/cat;;
     *one) CATE_TEST_EDIT_SOURCE=one;;
@@ -89,12 +91,12 @@ case "$1" in
     *reuse-turn) CATE_TEST_EDIT_SOURCE=reuse-turn;;
     *patch-history) CATE_TEST_EDIT_SOURCE=patch-history;;
     *patch-add) CATE_TEST_EDIT_SOURCE=patch-add;;
-    *parallel-edit-*) CATE_TEST_EDIT_SOURCE="parallel-edit-${1##*parallel-edit-}";;
+    *parallel-edit-*) CATE_TEST_EDIT_SOURCE="parallel-edit-${input##*parallel-edit-}";;
     *) exit 1;;
 esac
 export CATE_TEST_EDIT_SOURCE
 exec "$CATE_TEST_BINARY" --ignored --exact agent_edit_history::reports_agent_edit_fixture --nocapture
-"#,
+"#),
     )
     .unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -117,7 +119,7 @@ async fn start_fixture_source(peer: &mut ScreenPeer, session: &terminal::Session
         &terminal::AgentLaunchRequest {
             provider: AgentProvider::Codex,
             setup: None,
-            prompt: Some(session.panel.as_str().into()),
+            prompt: None,
             terminal: terminal::ShellLaunchRequest {
                 session: session.clone(),
                 operation: 1,
@@ -133,10 +135,21 @@ async fn start_fixture_source(peer: &mut ScreenPeer, session: &terminal::Session
         },
     )
     .await;
-    assert!(matches!(
-        result.outcome,
-        terminal::LaunchOutcome::Started { .. }
-    ));
+    let terminal::LaunchOutcome::Started { terminal } = result.outcome else {
+        panic!("{:?}", result.outcome);
+    };
+    // Its first line names the edits it reports.
+    let bytes = format!("{}\r", session.panel.as_str()).into_bytes();
+    let accepted = bytes.len() as u32;
+    peer.controls += 1;
+    let command = terminal::TerminalCommand {
+        epoch: session.epoch.clone(),
+        terminal,
+        sequence: peer.controls,
+        action: terminal::TerminalAction::Input { bytes },
+    };
+    let typed = read::<terminal::Control>(peer, &command).await;
+    assert_eq!(typed.outcome, terminal::TerminalOutcome::Input { accepted });
 }
 
 async fn launch_fixture_source(
@@ -187,6 +200,7 @@ fn reports_agent_edit_fixture() {
             read,
             write,
             next: 0,
+            controls: 0,
             inbox: BTreeMap::new(),
         };
 
@@ -538,7 +552,7 @@ async fn read<M: RpcMethod>(peer: &mut ScreenPeer, request: &M::Params) -> M::Ou
 }
 
 #[test]
-fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_argument() {
+fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
     run(async {
         let (fixture, config) = config();
         let cwd = config.runtime.workspace();
@@ -548,9 +562,11 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_argument()
         let mut runtime = config.start_local_terminals().await.unwrap();
         let epoch = runtime.endpoint().epoch().clone();
         grant(&runtime.trust()).await;
-        runtime
-            .configure_agent_launches(edit_profiles(fixture.root()))
-            .unwrap();
+        let mut profiles = edit_profiles(fixture.root());
+        // Only an agent with Cate's hooks can be given a prompt.
+        profiles.get_mut(&AgentProvider::Codex).unwrap().hook_bridge =
+            Some(std::env::var_os("CATE_TEST_CLI").unwrap().into());
+        runtime.configure_agent_launches(profiles).unwrap();
         let (shutdown, stop) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stop.await;
@@ -629,7 +645,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_argument()
             terminal::LaunchOutcome::Started { .. }
         ));
         let receipt = cwd.join("review-prompt.received");
-        timeout(Duration::from_secs(3), async {
+        timeout(Duration::from_secs(10), async {
             while !receipt.is_file() {
                 sleep(Duration::from_millis(5)).await;
             }
@@ -638,10 +654,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_argument()
         .expect("the native reviewer did not receive its selected edit");
         assert_eq!(
             fs::read_to_string(receipt).unwrap(),
-            format!(
-                "1\n{}\nComplete this coding task:\n\n{prompt}",
-                cwd.display()
-            )
+            format!("0\n{}\n\x1b[200~{prompt}\x1b[201~", cwd.display())
         );
         assert_eq!(
             read::<agent::EditHistory>(&mut peer, &request)

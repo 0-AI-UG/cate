@@ -233,6 +233,7 @@ fn the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits() {
                 }],
                 turn_completions: Vec::new(),
                 permissions: Vec::new(),
+                hooks_issues: Vec::new(),
             },
             sessions: SessionCatalog {
                 epoch: epoch.clone(),

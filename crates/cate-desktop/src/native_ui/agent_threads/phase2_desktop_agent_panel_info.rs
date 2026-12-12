@@ -35,6 +35,7 @@ fn running_agent(panel: &PanelId) -> AgentNotificationSnapshot {
             }],
             turn_completions: vec![],
             permissions: Vec::new(),
+            hooks_issues: Vec::new(),
         },
         sessions: SessionCatalog {
             epoch,
@@ -94,8 +95,6 @@ fn an_exited_agent_keeps_the_finished_status_and_retires_its_provider_identity()
             &ThreadSources {
                 document: &document,
                 activity: Some(activity),
-                hooks: None,
-                needs_approval: &[],
             },
             Duration::ZERO,
         );

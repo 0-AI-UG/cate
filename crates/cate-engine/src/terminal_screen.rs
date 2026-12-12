@@ -225,6 +225,9 @@ impl TerminalScreen {
             self.term.mode().contains(TermMode::BRACKETED_PASTE),
         )
     }
+    pub(crate) fn cursor_shown(&self) -> bool {
+        self.term.mode().contains(TermMode::SHOW_CURSOR)
+    }
     pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<ScreenRevision> {
         self.changes.subscribe()
     }

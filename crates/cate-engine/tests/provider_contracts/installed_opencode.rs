@@ -81,16 +81,15 @@ const PROFILE: &str = r#"
 // A failed OpenCode command exits the wrapper with the same failure status.
 const WRAPPER: &str = r#"#!/bin/sh
 set -eu
-test "$#" -eq 2
 terminal=$(/usr/bin/tty)
 case "$terminal" in /dev/ttys[0-9]*) ;; *) exit 69 ;; esac
-case "$1" in
-  --prompt) ;;
-  --session) test "$CATE_OPENCODE_INTERACTIVE" = 1 ;;
+case "$#:${1-}" in
+  0:) ;;
+  2:--session) test "$CATE_OPENCODE_INTERACTIVE" = 1 ;;
   *) exit 64 ;;
 esac
 if [ "$CATE_OPENCODE_INTERACTIVE" = 0 ]; then
-  set -- run --title "$CATE_OPENCODE_TITLE" -- "$2"
+  set -- run --title "$CATE_OPENCODE_TITLE" -- "$CATE_FIXTURE_PROMPT"
 fi
 /usr/bin/sandbox-exec \
   -D "run=$CATE_OPENCODE_RUN" -D "binary=$CATE_OPENCODE_BINARY" \
@@ -104,9 +103,8 @@ fi
 "#;
 
 fn model_prompt(prompt: &str, interactive: bool) -> String {
-    let prompt = format!("Complete this coding task:\n\n{prompt}");
     if interactive {
-        prompt
+        prompt.to_owned()
     } else {
         // OpenCode's run command quotes a positional argument containing spaces.
         format!("\"{prompt}\"")
@@ -882,13 +880,16 @@ async fn drive_fixture(scenario: Scenario) {
         fs::create_dir(&workspace).unwrap();
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let profile = launch_profile(&root, &listener, interactive).await;
+        let mut profile = launch_profile(&root, &listener, interactive).await;
         let prompt = if let Scenario::Edit(edit) = scenario {
             edits::prepare_workspace(&workspace, &profile, edit);
             edit.prompt
         } else {
             PROMPT
         };
+        // Cate types the prompt of an interactive session; a one-shot run
+        // takes it from its wrapper.
+        profile.environment.insert("CATE_FIXTURE_PROMPT".into(), prompt.into());
         let provider = AgentProvider::OpenCode;
         let mut runtime = config.start_local_terminals().await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, profile.clone())])).unwrap();
@@ -909,7 +910,7 @@ async fn drive_fixture(scenario: Scenario) {
             panic!("expected one OpenCode launch terminal");
         };
         let mut request = launch(provider, owned.id.clone());
-        request.prompt = Some(prompt.into());
+        request.prompt = interactive.then(|| prompt.into());
         request.terminal.history_lines = 100;
         let outcome = peer.call::<terminal_rpc::LaunchAgent>(&request).await.outcome;
         let terminal_rpc::LaunchOutcome::Started { terminal } = outcome else {

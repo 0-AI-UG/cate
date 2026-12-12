@@ -1200,6 +1200,7 @@ mod caller {
             agent_id: AgentProvider::Codex,
             state: AgentStatus::Idle,
             can_receive_prompt: true,
+            blocked: None,
             prompts: AgentPromptCounts {
                 queued: 1,
                 failed: 1,

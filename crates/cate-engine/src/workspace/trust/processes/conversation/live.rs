@@ -341,7 +341,7 @@ impl TrustHandle {
                     generation: transcript.generation,
                     read,
                 },
-                agent.activity.status(),
+                agent.status(),
                 (
                     Arc::new(agent.steps.iter().cloned().collect()),
                     agent.steps_since.clone(),

@@ -563,35 +563,3 @@ fn generated_dispatch_routes_only_declared_methods_and_their_exact_parameter_typ
         matches!(api::Call::decode(rpc::SNAPSHOT, json!(null)), Err(error) if error.code == cate_protocol::RpcErrorCode::MethodNotFound)
     );
 }
-
-#[test]
-fn agent_hook_trust_names_its_terminal_and_three_answers() {
-    use cate_model::{EpochId, PanelId};
-    use cate_protocol::{
-        agent_rpc::{AgentHookTrust, HookTrust},
-        external_api::TerminalResource,
-        terminal_rpc::SessionId,
-    };
-    let target = TerminalResource {
-        session: SessionId {
-            epoch: EpochId::new("hook-epoch").unwrap(),
-            panel: PanelId::new("codex").unwrap(),
-            generation: 1,
-        },
-        terminal: 3,
-    };
-    let Message::Request { method, params, .. } = HookTrust::request(4, &target).unwrap() else {
-        unreachable!();
-    };
-    assert_eq!(method, "agent.hookTrust");
-    assert_eq!(HookTrust::SPEC.scope, MethodScope::Workspace);
-    assert_eq!(HookTrust::decode_params(params).unwrap(), target);
-    for (trust, wire) in [
-        (AgentHookTrust::Trusted, "trusted"),
-        (AgentHookTrust::ApprovalRequired, "approvalRequired"),
-        (AgentHookTrust::Unknown, "unknown"),
-    ] {
-        assert_eq!(serde_json::to_value(trust).unwrap(), wire);
-    }
-    assert!(serde_json::from_value::<AgentHookTrust>("untrusted".into()).is_err());
-}

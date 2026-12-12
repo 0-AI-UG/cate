@@ -105,7 +105,10 @@ fn submit(queue: &mut Queue, terminal: &mut Terminal, text: &str) {
         queue.revision, revision,
         "duplicate ready must not submit another prompt"
     );
-    sleep(Duration::from_millis(65));
+    // The agent answers the paste; its Enter goes once that rested.
+    queue.drive(Some(&mut terminal.pty), 2, false, true);
+    assert_eq!(queue.items[0].state, PromptState::Sending);
+    sleep(ANSWER_QUIET);
     queue.drive(Some(&mut terminal.pty), 2, false, true);
     assert_eq!(queue.items[0].state, PromptState::AwaitingConsumption);
     assert_eq!(terminal.line(), format!("received:{text}"));
@@ -240,4 +243,41 @@ fn a_native_prompt_can_be_withdrawn_while_queued_or_failed_but_not_in_flight() {
     submit(&mut queue, &mut terminal, "last");
     queue.started_turn(AgentProvider::Pi, Some("last"));
     assert!(queue.items.is_empty());
+}
+
+#[test]
+fn enter_waits_until_a_start_screen_still_drawing_has_rested() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let mut terminal = Terminal::open(fixture.root());
+    let mut queue = Queue::default();
+    enqueue(&mut queue, "go");
+    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    for revision in 2..6 {
+        queue.drive(Some(&mut terminal.pty), revision, false, true);
+        sleep(ANSWER_QUIET / 2);
+        queue.drive(Some(&mut terminal.pty), revision, false, true);
+        assert_eq!(queue.items[0].state, PromptState::Sending);
+    }
+    sleep(ANSWER_QUIET);
+    queue.drive(Some(&mut terminal.pty), 5, false, true);
+    assert_eq!(queue.items[0].state, PromptState::AwaitingConsumption);
+    assert_eq!(terminal.line(), "received:go");
+}
+
+#[test]
+fn enter_goes_anyway_to_a_terminal_that_never_answers_a_paste() {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let mut terminal = Terminal::open(fixture.root());
+    let mut queue = Queue::default();
+    enqueue(&mut queue, "go");
+    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    sleep(ANSWER_QUIET * 2);
+    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    let Some(Delivery::Enter { deadline, .. }) = &mut queue.delivery else {
+        panic!("a paste without an answer must wait before its Enter");
+    };
+    *deadline = Instant::now();
+    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    assert_eq!(queue.items[0].state, PromptState::AwaitingConsumption);
+    assert_eq!(terminal.line(), "received:go");
 }

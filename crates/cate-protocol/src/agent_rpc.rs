@@ -30,7 +30,6 @@ crate::rpc::methods! {
     PollEditHistory, POLL_EDIT_HISTORY, "agent.pollEditHistory", EditHistoryPoll => EditHistoryPage, Workspace, 30000;
     ReadEditDiff, READ_EDIT_DIFF, "agent.editDiff", EditDiffRequest => EditDiff, Workspace, 5000;
     ReviewPrompt, REVIEW_PROMPT, "agent.reviewPrompt", ReviewPromptRequest => String, Workspace, 5000;
-    HookTrust, HOOK_TRUST, "agent.hookTrust", TerminalResource => AgentHookTrust, Workspace, 20000;
     PreviewContext, PREVIEW_CONTEXT, "agent.previewContext", ContextPreviewRequest => ContextPreview, Workspace, 5000;
 }
 
@@ -50,20 +49,10 @@ pub struct ContextPreview {
     pub text: Option<String>,
 }
 
-/// Whether the agent CLI runs the hooks Cate installed in the terminal's
-/// checkout (Codex `hooks/list`). Unknown when the CLI could not say or the
-/// agent's hooks are not Cate's to judge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AgentHookTrust {
-    Trusted,
-    /// Codex lists Cate's hooks as untrusted or modified since trusted.
-    ApprovalRequired,
-    Unknown,
-}
-
 pub const MAX_QUEUED_PROMPTS: usize = 16;
-pub const MAX_PROMPT_BYTES: usize = 4096;
+pub const MAX_PROMPT_BYTES: usize = 127 * 1024;
+/// The text of all queued prompts of one agent together.
+pub const MAX_QUEUED_PROMPT_BYTES: usize = 256 * 1024;
 /// Legacy `MAX_PROMPT_ATTACHMENTS`.
 pub const MAX_PROMPT_FILES: usize = 20;
 pub const MAX_LIVE_USAGE_MODELS: usize = 64;
@@ -257,13 +246,28 @@ pub struct ActivitySnapshot {
     /// What each agent awaiting approval asks to do, when its CLI said.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<AgentPermission>,
+    /// The agents that take no prompt until a person acts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks_issues: Vec<AgentHooksNotice>,
 }
 
 impl ActivitySnapshot {
+    /// Why the agent of `entry` takes no prompt until a person acts.
+    pub fn hooks_issue(&self, entry: &ActivityEntry) -> Option<AgentHooksIssue> {
+        self.hooks_issues
+            .iter()
+            .find(|notice| {
+                notice.terminal.session == entry.session
+                    && notice.terminal.terminal == entry.terminal
+            })
+            .map(|notice| notice.issue)
+    }
+
     pub fn valid(&self) -> bool {
         let mut terminals = BTreeSet::new();
         let mut completed = BTreeSet::new();
         let mut asked = BTreeSet::new();
+        let mut silent = BTreeSet::new();
         self.entries.len() <= crate::terminal_rpc::MAX_SESSIONS
             && self.turn_completions.len() <= self.entries.len()
             && self.entries.iter().all(|entry| {
@@ -281,6 +285,14 @@ impl ActivitySnapshot {
                             && entry.status == AgentStatus::Idle
                     })
             })
+            && self.hooks_issues.iter().all(|notice| {
+                silent.insert(notice.terminal.terminal)
+                    && self.entries.iter().any(|entry| {
+                        entry.terminal == notice.terminal.terminal
+                            && entry.session == notice.terminal.session
+                            && entry.status == AgentStatus::Unknown
+                    })
+            })
             && self.permissions.iter().all(|permission| {
                 permission.valid()
                     && asked.insert(permission.terminal.terminal)
@@ -291,6 +303,53 @@ impl ActivitySnapshot {
                     })
             })
     }
+}
+
+/// Why no hook of a live agent reaches Cate (legacy `agentHooksIssue`). Without
+/// them no prompt could be confirmed, so none is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentHooksIssue {
+    /// It runs without Cate's hooks.
+    Off,
+    /// Its CLI has not approved Cate's hooks.
+    NeedsApproval,
+    /// Its CLI does not say whether it runs them: it may be showing a
+    /// question of its own.
+    Unconfirmed,
+}
+
+impl AgentHooksIssue {
+    /// The code `cate agent` shows for it.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Off => "agent-integration-off",
+            Self::NeedsApproval => "agent-integration-needs-approval",
+            Self::Unconfirmed => "agent-integration-unconfirmed",
+        }
+    }
+
+    /// What to do about it, for who prompts the agent.
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Self::Off => {
+                "turn on its Cate integration (Settings), or type into it with cate terminal type"
+            }
+            Self::NeedsApproval => {
+                "approve Cate's hooks in the agent, or type into it with cate terminal type"
+            }
+            Self::Unconfirmed => {
+                "it may be showing a question; check its screen with cate terminal read"
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHooksNotice {
+    pub terminal: TerminalResource,
+    pub issue: AgentHooksIssue,
 }
 
 /// What an agent awaiting approval asks to do, in its CLI's words (legacy

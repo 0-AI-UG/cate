@@ -59,19 +59,6 @@ fn only_canonical_provider_ids_can_reach_launch_and_resume() {
 }
 
 #[test]
-fn option_and_subcommand_shaped_prompts_stay_in_one_positional_argument() {
-    for prompt in ["--fixture-option", "exec"] {
-        assert_eq!(
-            AgentProvider::Codex
-                .definition()
-                .launch_args(Some(prompt))
-                .unwrap(),
-            [format!("Complete this coding task:\n\n{prompt}")]
-        );
-    }
-}
-
-#[test]
 fn resume_does_not_accept_flag_like_or_non_token_ids() {
     use AgentProvider::*;
     for (provider, id) in [

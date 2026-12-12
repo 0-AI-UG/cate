@@ -37,6 +37,24 @@ fi
 exec /bin/cat
 "#;
 
+/// A Codex that trusts Cate's hooks and keeps what is typed into it.
+const TYPED_CODEX: &str = r#"#!/bin/sh
+set -eu
+if [ "${1-}" = app-server ]; then
+    IFS= read -r _
+    printf '%s\n' '{"id":1,"result":{}}'
+    IFS= read -r _
+    IFS= read -r request
+    cwd=$(printf '%s\n' "$request" | /usr/bin/sed 's/.*"cwds":\["\([^"]*\)".*/\1/')
+    printf '{"id":2,"result":{"data":[{"cwd":"%s","errors":[],"hooks":[{"sourcePath":"%s/.codex/hooks.json","handlerType":"command","command":"CATE_HOOK_PROVIDER=codex fixture agent-hook","enabled":true,"trustStatus":"trusted"}]}]}}\n' "$cwd" "$cwd"
+    exit 0
+fi
+# A terminal line in the usual mode holds only 1024 bytes.
+stty -icanon -echo -icrnl min 1 time 0
+printf '%s\n' "$*" >> codex.launches
+exec /bin/cat > codex.typed
+"#;
+
 enum Discovery {
     Configured { bridge: Option<PathBuf> },
     TerminalPath,
@@ -211,7 +229,7 @@ impl SetupWorkspace {
         self.step_runtime().await;
         let notice = self
             .owner
-            .reconcile(Some(&mut self.client), &self.terminals, None);
+            .reconcile(Some(&mut self.client), &self.terminals);
         assert!(
             notice.is_none(),
             "native controller reported a setup error: {notice:?}"
@@ -739,7 +757,7 @@ async fn a_closed_failed_setup_terminal_is_no_longer_a_navigation_target() {
         let notice =
             workspace
                 .owner
-                .reconcile(Some(&mut workspace.client), &workspace.terminals, None);
+                .reconcile(Some(&mut workspace.client), &workspace.terminals);
         assert!(notice.is_none());
         let failed = workspace.owner.screen().setup_failed.clone().unwrap();
         assert_eq!(
@@ -963,9 +981,12 @@ async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_cla
 /// Legacy "starts a terminal review with the selected edits".
 #[tokio::test]
 async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         let provider = AgentProvider::Codex;
-        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        let bridge = std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI");
+        let mut workspace = SetupWorkspace::open(&[provider], Some(bridge.into())).await;
+        let codex = workspace.workspace.parent().unwrap().join("bin/codex");
+        fs::write(codex, TYPED_CODEX).unwrap();
         assert_eq!(
             workspace
                 .client
@@ -977,9 +998,9 @@ async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
         let epoch = super::super::layout_session::editable_epoch(&workspace.client)
             .unwrap()
             .clone();
-        // Shell syntax stays literal, up to the longest prompt a launch takes.
+        // Shell syntax stays literal, up to the longest prompt a start takes.
         let mut prompt = "Review $HOME `edits` ".to_owned();
-        prompt.push_str(&"x".repeat(cate_protocol::terminal_rpc::MAX_PROMPT_BYTES - prompt.len()));
+        prompt.push_str(&"x".repeat(cate_protocol::agent_rpc::MAX_PROMPT_BYTES - prompt.len()));
         workspace
             .owner
             .pick_review(
@@ -1006,18 +1027,22 @@ async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
         workspace.wanted.push(panel.clone());
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
-        // The child writes its long argument in pieces.
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !workspace
-                .launches(provider)
-                .iter()
-                .any(|launch| launch.ends_with(&prompt))
-            {
+        assert_eq!(workspace.launches(provider), [""]);
+        // Cate types it into the open session, then presses Enter.
+        prompt.push('\r');
+        let typed = workspace.workspace.join("codex.typed");
+        let received = tokio::time::timeout(Duration::from_secs(15), async {
+            while fs::read_to_string(&typed).unwrap_or_default() != prompt {
                 workspace.step().await;
             }
         })
-        .await
-        .expect("the agent did not receive the whole prompt");
+        .await;
+        let length = fs::metadata(&typed).map(|typed| typed.len());
+        assert!(
+            received.is_ok(),
+            "the agent received {length:?} of {} bytes",
+            prompt.len()
+        );
         let document = &workspace
             .client
             .session()
@@ -1133,7 +1158,7 @@ async fn providers_report_a_real_hook_policy_inspection_failure() {
         assert!(
             workspace
                 .owner
-                .reconcile(Some(&mut workspace.client), &workspace.terminals, None)
+                .reconcile(Some(&mut workspace.client), &workspace.terminals)
                 .is_none()
         );
 
@@ -1158,10 +1183,9 @@ async fn providers_report_a_real_hook_policy_inspection_failure() {
                 break;
             }
         }
-        let notice =
-            workspace
-                .owner
-                .reconcile(Some(&mut workspace.client), &workspace.terminals, None);
+        let notice = workspace
+            .owner
+            .reconcile(Some(&mut workspace.client), &workspace.terminals);
         assert!(workspace.owner.screen().hooks.is_none());
 
         fs::remove_file(&policy_path).unwrap();

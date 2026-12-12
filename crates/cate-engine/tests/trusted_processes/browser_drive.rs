@@ -26,6 +26,7 @@ pub(super) async fn browser_peer(config: &EngineConfig, key: u8, feature: &str) 
         read,
         write,
         next: 0,
+        controls: 0,
         inbox: BTreeMap::new(),
     }
 }

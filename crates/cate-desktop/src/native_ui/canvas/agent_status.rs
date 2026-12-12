@@ -6,7 +6,7 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     agent_spawn::agent_logo,
-    agent_threads, bind_button_action,
+    bind_button_action,
     design::{self, ActiveCateTheme, Glyph, ui_px},
     review_session::{ReviewAction, ReviewScreens},
     worker::Request,
@@ -117,6 +117,7 @@ impl WorkspaceCanvas {
         use cate_model::relations::{
             RelationContextMode, relation_graph, relation_graph_panels, relation_target_ids,
         };
+        use cate_protocol::agent_rpc::AgentHooksIssue;
         let entry = self.agent_activity.as_deref().and_then(|activity| {
             activity
                 .activity
@@ -130,24 +131,27 @@ impl WorkspaceCanvas {
         });
         let hooks = entry.and_then(|entry| {
             let name = entry.provider.definition().display_name;
-            match agent_threads::hooks_issue(
-                entry,
-                self.agents.hook_mode(entry.provider),
-                &self.agents.hooks_need_approval,
-            )? {
-                agent_threads::HooksIssue::Off => Some((
+            let activity = &self.agent_activity.as_deref()?.activity;
+            Some(match activity.hooks_issue(entry)? {
+                AgentHooksIssue::Off => (
                     "Cate integration off",
                     format!(
                         "{name} runs without Cate integration, so its status and connected panels do not reach Cate. Click to fix."
                     ),
-                )),
-                agent_threads::HooksIssue::NeedsApproval => Some((
+                ),
+                AgentHooksIssue::NeedsApproval => (
                     "Cate integration needs approval",
                     format!(
                         "{name} has not approved Cate integration yet. Approve them in the agent, or click for settings."
                     ),
-                )),
-            }
+                ),
+                AgentHooksIssue::Unconfirmed => (
+                    "Cate integration not confirmed",
+                    format!(
+                        "{name} has not confirmed Cate integration yet. It may be asking something in its terminal. Approve them in the agent, or click for settings."
+                    ),
+                ),
+            })
         });
         let connected = relation_graph_panels(&relation_graph(&self.document, panel, false));
         if hooks.is_none() && lines.is_none() && connected.is_empty() {
@@ -841,6 +845,7 @@ mod tests {
                 entries: vec![entry("agent", 7), entry("replaced", 3)],
                 turn_completions: Vec::new(),
                 permissions: Vec::new(),
+                hooks_issues: Vec::new(),
             },
             sessions: SessionCatalog {
                 epoch: EpochId::new("fixture-epoch").unwrap(),

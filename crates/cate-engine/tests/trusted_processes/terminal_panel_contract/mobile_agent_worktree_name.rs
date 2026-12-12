@@ -12,16 +12,21 @@ fn native_agents_run_in_managed_checkouts_with_the_exact_supplied_prompt_names()
         let executable = fixture.root().join("codex");
         fs::write(
             &executable,
-            r#"#!/bin/sh
-set -eu
+            format!(
+                "#!/bin/sh\nset -eu\n{}{}",
+                crate::agent_start::CODEX_OPENS,
+                r#"
 test -t 0 && test -t 1 && test -t 2
-for argument do prompt=$argument; done
+IFS= read -r prompt
 printf '%s\n' "$(pwd -P)" "$prompt" > agent-receipt-tmp
-mv agent-receipt-tmp agent-receipt
-"#,
+/bin/mv agent-receipt-tmp agent-receipt
+"#
+            ),
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        // In use here: Auto turns its hooks on.
+        fs::create_dir(workspace.join(".codex")).unwrap();
         let mut runtime = config
             .start_local_terminals_with_shell(profile(fixture.root().join("home"), "/bin/sh", &[]))
             .await
@@ -33,7 +38,7 @@ mv agent-receipt-tmp agent-receipt
                 cate_engine::AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::new(),
-                    hook_bridge: None,
+                    hook_bridge: Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()),
                 },
             )]))
             .unwrap();
@@ -130,9 +135,9 @@ mv agent-receipt-tmp agent-receipt
                     .as_ref(),
                 Some(worktree)
             );
-            let expected = format!("{path}\nComplete this coding task:\n\n{prompt}\n");
+            let expected = format!("{path}\n{prompt}\n");
             let launched = checkout.join("agent-receipt");
-            timeout(Duration::from_secs(5), async {
+            timeout(Duration::from_secs(10), async {
                 loop {
                     if let Ok(actual) = fs::read_to_string(&launched) {
                         assert_eq!(actual, expected);

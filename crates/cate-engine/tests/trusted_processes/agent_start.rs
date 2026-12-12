@@ -1,7 +1,8 @@
 //! `cate agent start` from a Cate terminal (legacy e2e/agent-start.spec.ts):
 //! the actual CLI, holding the calling terminal's credentials, starts a fake
-//! `codex` found on the shell PATH in a new terminal panel beside the caller,
-//! with the prompt as argv in the caller's checkout. A restart never replays it.
+//! `codex` found on the shell PATH in a new terminal panel beside the caller, in
+//! the caller's checkout, and types it the prompt once it is at its prompt. A
+//! restart never replays either.
 use super::{
     ScreenPeer, caller_peer, caller_terminal, caller_wire_launch, caption_snapshot, change_cli,
     cli_policy, config, continuation_exited, grant, panel_change, ready, run, session_catalog,
@@ -13,6 +14,30 @@ use cate_protocol::{
 };
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
+
+/// Codex before its first prompt: it reports nothing, and says through its app
+/// server that it trusts Cate's hooks. Its first line is its first prompt.
+pub(super) const CODEX_OPENS: &str = r#"
+if [ "${1-}" = app-server ]; then
+    IFS= read -r _
+    printf '%s\n' '{"id":1,"result":{}}'
+    IFS= read -r _
+    IFS= read -r request
+    cwd=$(printf '%s\n' "$request" | /usr/bin/sed 's/.*"cwds":\["\([^"]*\)".*/\1/')
+    printf '{"id":2,"result":{"data":[{"cwd":"%s","errors":[],"hooks":[{"sourcePath":"%s/.codex/hooks.json","handlerType":"command","command":"CATE_HOOK_PROVIDER=codex fixture agent-hook","enabled":true,"trustStatus":"trusted"}]}]}}\n' "$cwd" "$cwd"
+    exit 0
+fi
+"#;
+const CODEX_FIRST_TURN: &str = r#"
+IFS= read -r first
+report() {
+    printf '{"hook_event_name":"%s","session_id":"6925f46a-a0ff-464b-a96e-5193d5116da5","prompt":"%s"}' "$1" "$first" |
+        CATE_HOOK_PROVIDER=codex "$CATE_START_TEST_CLI" agent-hook > /dev/null
+}
+report UserPromptSubmit
+report Stop
+printf '%s\n' "$first" > agent-first-prompt
+"#;
 
 fn fake_codex(bin: &Path, log: &Path, report_title: bool, terminal_input: &str) {
     let script = bin.join("codex");
@@ -28,7 +53,7 @@ CATE_HOOK_PROVIDER=codex "$CATE_START_TEST_CLI" agent-hook < test-session-start.
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nset -eu\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\n{terminal_input}",
+            "#!/bin/sh\nset -eu\n{CODEX_OPENS}\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\n{CODEX_FIRST_TURN}\n{terminal_input}",
             log.display()
         ),
     )
@@ -59,7 +84,7 @@ async fn cli(
 }
 
 #[test]
-fn cli_agent_start_launches_beside_the_caller_with_the_prompt_as_argv() {
+fn cli_agent_start_launches_beside_the_caller_and_types_the_prompt() {
     verify_agent_start(false, None);
 }
 
@@ -108,6 +133,8 @@ fn verify_agent_start_lifecycle(
     run(async {
         let (fixture, config) = config();
         let workspace = fs::canonicalize(config.runtime.workspace()).unwrap();
+        // In use here: Auto turns its hooks on.
+        fs::create_dir(workspace.join(".codex")).unwrap();
         let bin = fixture.root().join("agent-bin");
         fs::create_dir(&bin).unwrap();
         let log = fixture.root().join("codex-launches");
@@ -177,7 +204,9 @@ done
             .start_local_terminals_with_shell(profile())
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime
+            .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
+            .unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -369,16 +398,14 @@ done
             .find(|row| row.id.panel == started.panel_id)
             .expect("agent placement acknowledgement must name the visible panel");
         timeout(Duration::from_secs(10), async {
-            while !launches(&log).ends_with("no shell\n") {
+            while !launches(&log).ends_with("\n\n") {
                 sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .expect("the started agent never ran");
-        let launched = format!(
-            "{}\nComplete this coding task:\n\n--literal task; no shell\n",
-            workspace.display()
-        );
+        // Its interactive session, without arguments.
+        let launched = format!("{}\n\n", workspace.display());
         assert_eq!(launches(&log), launched);
 
         // Placed on the caller's canvas beside it, titled after its prompt.
@@ -408,10 +435,12 @@ done
             };
             assert_eq!(run.panel_id, started.panel_id);
             assert_eq!(run.title, title.trim());
-            assert_eq!(run.state, AgentStatus::Unknown);
+            // It works from the start: its prompt is on its way.
+            assert_eq!(run.state, AgentStatus::Running);
             assert!(!run.can_receive_prompt);
+            assert_eq!((run.blocked, run.prompts.queued), (None, 1));
             fs::write(workspace.join("report-test-title"), b"").unwrap();
-            timeout(Duration::from_secs(5), async {
+            timeout(Duration::from_secs(15), async {
                 loop {
                     let Reply::Ok(runs) =
                         caller_terminal::<api::ListAgents>(&mut observer, &()).await
@@ -424,6 +453,7 @@ done
                             entry.panel_id == started.panel_id
                                 && entry.state == AgentStatus::Idle
                                 && entry.can_receive_prompt
+                                && entry.prompts == api::AgentPromptCounts::default()
                         })
                     {
                         break;
@@ -452,6 +482,15 @@ done
             document.canvases[&canvas].nodes[&node].rect.x,
             40.0 + 540.0 + 24.0
         );
+
+        let first = workspace.join("agent-first-prompt");
+        timeout(Duration::from_secs(15), async {
+            while fs::read_to_string(&first).ok().as_deref() != Some("--literal task; no shell\n") {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the started agent did not get its prompt");
 
         // The panel's next start is a plain shell. The first launch was consumed.
         let source = session_catalog(&mut peer)
@@ -679,7 +718,9 @@ done
             .start_local_terminals_with_shell(profile())
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime
+            .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
+            .unwrap();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stopped.await;
@@ -715,6 +756,7 @@ fn an_oversized_agent_prompt_never_places_or_starts_a_review_terminal() {
     run(async {
         let (fixture, config) = config();
         let root = fixture.root();
+        fs::create_dir(config.runtime.workspace().join(".codex")).unwrap();
         let bin = root.join("review-agent-bin");
         let home = root.join("review-agent-home");
         fs::create_dir(&bin).unwrap();
@@ -730,11 +772,19 @@ fn an_oversized_agent_prompt_never_places_or_starts_a_review_terminal() {
                 fallbacks: vec![],
                 home,
                 terminal_type: "xterm-256color".into(),
-                environment: BTreeMap::from([("PATH".into(), bin.display().to_string())]),
+                environment: BTreeMap::from([
+                    ("PATH".into(), bin.display().to_string()),
+                    (
+                        "CATE_START_TEST_CLI".into(),
+                        std::env::var("CATE_TEST_CLI").unwrap(),
+                    ),
+                ]),
             })
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime
+            .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
+            .unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -784,8 +834,9 @@ fn an_oversized_agent_prompt_never_places_or_starts_a_review_terminal() {
         };
         let reply = caller_terminal::<api::StartAgent>(&mut caller, &valid).await;
         assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
-        timeout(Duration::from_secs(3), async {
-            while !launches(&log).contains(&valid.prompt) {
+        let first = config.runtime.workspace().join("agent-first-prompt");
+        timeout(Duration::from_secs(10), async {
+            while !launches(&first).contains(&valid.prompt) {
                 sleep(Duration::from_millis(5)).await;
             }
         })

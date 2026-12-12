@@ -1,7 +1,8 @@
 //! `cate agent start` and `cate agent types`: a terminal running the CLI
 //! starts an agent in a new terminal panel next to it (legacy
 //! `cate.agent.start`). The runtime places the panel, reserves its session
-//! for the agent and launches the CLI with the prompt as argv.
+//! for the agent, launches the CLI's interactive session and queues the
+//! prompt for it like any other.
 use super::CallerService;
 use cate_model::{
     AgentProvider, CanvasId, DockId, Document, EDITOR_DEFINITION, NodeId, Operation, Panel,
@@ -18,6 +19,7 @@ use std::collections::BTreeMap;
 const GAP: f64 = 24.0;
 /// How far down a canvas the start looks for free space.
 const PLACEMENT_TRIES: usize = 32;
+const HOOKS_OFF: &str = "agent-hooks-not-ready: its Cate integration is not on in this checkout; turn it on in Settings";
 /// Legacy titled an unnamed agent panel after the start of its prompt.
 const PROMPT_TITLE_CHARS: usize = 54;
 
@@ -53,14 +55,25 @@ impl CallerService {
             .agent_providers_after_login()
             .await
             .map_err(session_error)?;
+        let ready = self.hook_ready_agents(None).await?;
         Ok(AgentProvider::ALL
             .into_iter()
             .map(|agent_id| api::AgentType {
                 agent_id,
                 display_name: agent_id.definition().display_name.into(),
-                ready: found.contains(&agent_id),
+                ready: found.contains(&agent_id) && ready.contains(&agent_id),
             })
             .collect())
+    }
+
+    async fn hook_ready_agents(
+        &self,
+        checkout: Option<String>,
+    ) -> Result<Vec<AgentProvider>, RpcError> {
+        self.trust
+            .hook_ready_agents(checkout)
+            .await
+            .map_err(|_| error(Code::Gone, "the agent settings are unavailable"))
     }
 
     pub(super) async fn start_agent(
@@ -85,12 +98,38 @@ impl CallerService {
             .agent_providers_after_login()
             .await
             .map_err(session_error)?;
+        // Without its hooks no prompt could be confirmed, so none is started.
+        let document = self
+            .document
+            .snapshot()
+            .await
+            .map_err(|_| error(Code::Gone, "the workspace document is unavailable"))?;
+        let checkout = request
+            .worktree_id
+            .as_ref()
+            .or_else(|| document.document.panels.get(&caller)?.worktree.as_ref())
+            .and_then(|id| Some(document.document.worktrees.get(id)?.path.clone()));
+        let ready = self.hook_ready_agents(checkout).await?;
+        if found.is_empty() {
+            return Err(error(Code::Gone, "no agent CLI is installed here"));
+        }
         let agent_id = match request.agent_id {
-            Some(agent) if found.contains(&agent) => agent,
-            Some(_) => return Err(error(Code::Gone, "that agent CLI is not installed here")),
-            None => *found
-                .first()
-                .ok_or_else(|| error(Code::Gone, "no agent CLI is installed here"))?,
+            Some(agent) if !found.contains(&agent) => {
+                return Err(error(Code::Gone, "that agent CLI is not installed here"));
+            }
+            Some(agent) if !ready.contains(&agent) => {
+                return Err(error(Code::Conflict, HOOKS_OFF));
+            }
+            Some(agent) => agent,
+            None => found
+                .into_iter()
+                .find(|agent| ready.contains(agent))
+                .ok_or_else(|| {
+                    error(
+                        Code::Conflict,
+                        "agent-hooks-not-ready: no installed agent CLI has its Cate integration on in this checkout",
+                    )
+                })?,
         };
         let (size, history_lines, palette) = sessions
             .launch_viewport(&caller)
@@ -139,7 +178,7 @@ impl CallerService {
             Some(session) => sessions
                 .launch_configured_agent(rpc::AgentLaunchRequest {
                     provider: agent_id,
-                    prompt: Some(request.prompt),
+                    prompt: Some(request.prompt.trim().into()),
                     terminal: rpc::ShellLaunchRequest {
                         session,
                         operation: 1,
@@ -160,6 +199,9 @@ impl CallerService {
                 panel_id: created,
                 agent_id,
             }),
+            rpc::LaunchOutcome::Rejected {
+                reason: rpc::LaunchRejection::AgentHooksOff,
+            } => Err(error(Code::Conflict, HOOKS_OFF)),
             rpc::LaunchOutcome::Rejected { .. } => {
                 Err(error(Code::Conflict, "the agent could not start"))
             }

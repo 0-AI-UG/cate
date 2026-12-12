@@ -835,7 +835,7 @@ fn plan_for(
             cursor_key: transcript.cursor_key,
             archive_proof: transcript.codex_archive.clone(),
         },
-        agent.activity.status(),
+        agent.status(),
     )
 }
 

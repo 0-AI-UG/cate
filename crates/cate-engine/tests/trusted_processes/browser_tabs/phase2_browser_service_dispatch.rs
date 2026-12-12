@@ -348,6 +348,7 @@ fn an_authenticated_browser_controller_cannot_read_the_saved_login_secret() {
             read,
             write,
             next: 0,
+            controls: 0,
             inbox: BTreeMap::new(),
         };
         let draft = passwords::LoginDraft {

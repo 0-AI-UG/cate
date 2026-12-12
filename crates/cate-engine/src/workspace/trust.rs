@@ -96,6 +96,8 @@ struct Inner {
     agent_changes: watch::Sender<()>,
     agent_edit_changes: watch::Sender<()>,
     cleanup_requested: Arc<AtomicBool>,
+    /// A prompt longer than a terminal takes at once is being typed.
+    typing_long_prompt: AtomicBool,
     root_identity: (u64, u64),
     /// The workspace settings: the `cli*` caller policy, the terminal
     /// scrollback and the usage price overrides.
@@ -889,12 +891,14 @@ impl RuntimeEndpoint {
                     },
                     entries: Vec::new(),
                     turn_completions: Vec::new(),
+                    hooks_issues: Vec::new(),
                     permissions: Vec::new(),
                 }))
                 .0,
                 agent_changes: watch::channel(()).0,
                 agent_edit_changes: watch::channel(()).0,
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
+                typing_long_prompt: AtomicBool::new(false),
                 root_identity,
                 settings,
                 model_rates: std::sync::OnceLock::new(),

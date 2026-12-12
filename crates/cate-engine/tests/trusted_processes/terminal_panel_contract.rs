@@ -609,6 +609,8 @@ fn failed_native_agent_placement_can_be_compensated_by_removing_the_worktree() {
                 },
             )]))
             .unwrap();
+        // In use here: Auto turns its hooks on.
+        fs::create_dir(config.runtime.workspace().join(".codex")).unwrap();
         grant(&runtime.trust()).await;
         let document = runtime.document_handle().clone();
         let epoch = runtime.endpoint().epoch().clone();

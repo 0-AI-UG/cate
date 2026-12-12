@@ -20,7 +20,7 @@ pub(crate) use agent_approval::{ApprovalCache, codex_approval_mode};
 pub use agent_approval::{CodexApproval, read_codex_approval};
 mod agent_discovery;
 mod agent_hook_trust;
-pub(crate) use agent_hook_trust::{CodexHookProbe, codex_hook_trust};
+pub(crate) use agent_hook_trust::{AgentHookTrust, CodexHookProbe, codex_hook_trust};
 mod agent_limits;
 mod agent_setup;
 mod continuation;
@@ -585,11 +585,6 @@ impl TerminalSessions {
                 .cloned()
                 .ok_or(TerminalSessionError::NotReady)?
         };
-        let args = request
-            .provider
-            .definition()
-            .launch_args(request.prompt.as_deref())
-            .map_err(|_| TerminalSessionError::InvalidCommand)?;
         let wire = rpc::LaunchRequest {
             session: request.terminal.session,
             operation: request.terminal.operation,
@@ -600,7 +595,7 @@ impl TerminalSessions {
                     .expect("validated provider executable")
                     .into(),
             ),
-            args,
+            args: Vec::new(),
             environment: profile.environment,
             size: request.terminal.size,
             history_lines: request.terminal.history_lines,
@@ -1066,20 +1061,25 @@ impl TerminalSessions {
         {
             return Err(TerminalSessionError::InvalidCommand);
         }
-        let args = definition
-            .launch_args(launch.prompt.as_deref())
-            .map_err(|_| TerminalSessionError::InvalidCommand)?;
+        if launch
+            .prompt
+            .as_deref()
+            .is_some_and(|prompt| !cate_protocol::agent_rpc::valid_prompt_text(prompt))
+        {
+            return Err(TerminalSessionError::InvalidCommand);
+        }
         self.start_kind(
             id,
             TrustedProcessSpec {
                 program: launch.executable,
-                args: args.into_iter().map(Into::into).collect(),
+                args: Vec::new(),
                 environment: launch.environment,
             },
             size,
             options,
             crate::workspace::TerminalProcessLaunch::Agent {
                 provider: launch.provider,
+                prompt: launch.prompt,
                 hook_bridge: launch.hook_bridge,
             },
         )
@@ -1347,6 +1347,22 @@ impl TerminalSessions {
                 TrustedProcessError::Trust(TrustError::Capacity) => TerminalSessionError::Busy,
                 error => TerminalSessionError::Native(error),
             })
+    }
+    /// Waits for the worker's periodic look at the processes instead of
+    /// refusing the stop meanwhile.
+    pub(crate) async fn stop_when_free(
+        &self,
+        request: rpc::StopRequest,
+    ) -> Result<rpc::StopReply, TerminalSessionError> {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(500);
+        loop {
+            match self.stop(request.clone()) {
+                Err(TerminalSessionError::Busy) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                reply => return reply,
+            }
+        }
     }
     pub(crate) fn stop(
         &self,
@@ -1642,10 +1658,11 @@ impl LaunchKind {
             Self::Shell => Launch::Shell,
             Self::Agent {
                 provider,
+                prompt,
                 hook_bridge,
-                ..
             } => Launch::Agent {
                 provider,
+                prompt,
                 hook_bridge,
             },
         }
@@ -1679,6 +1696,9 @@ impl LaunchJob {
                         | TrustedProcessError::RootChanged
                         | TrustedProcessError::Trust(TrustError::Storage),
                     ) => R::Untrusted,
+                    TerminalSessionError::Native(TrustedProcessError::AgentHooksOff) => {
+                        R::AgentHooksOff
+                    }
                     TerminalSessionError::Native(TrustedProcessError::Capacity) => R::Capacity,
                     TerminalSessionError::Native(
                         TrustedProcessError::InvalidCommand
@@ -3034,9 +3054,16 @@ mod tests {
                 async move {
                     let process = crate::TrustedProcessId::from_number(terminal);
                     loop {
-                        trust.reap_processes().await.unwrap();
-                        if trust.cached_terminal_finished(process).unwrap() == Some(true) {
-                            return trust.terminal_frame(process).await.unwrap();
+                        // Codex is asked about its hooks at the same time.
+                        match trust.reap_processes().await {
+                            Err(crate::TrustError::Capacity) => {}
+                            result => result.unwrap(),
+                        }
+                        if matches!(trust.cached_terminal_finished(process), Ok(Some(true))) {
+                            match trust.terminal_frame(process).await {
+                                Err(TrustedProcessError::Capacity) => {}
+                                frame => return frame.unwrap(),
+                            }
                         }
                         tokio::time::sleep(Duration::from_millis(5)).await;
                     }
@@ -3065,7 +3092,7 @@ mod tests {
 
             let agent_output = fixture_root.join("agent-cwd");
             let executable = fixture_root.join("codex");
-            fs::write(&executable, b"#!/bin/sh\n/bin/pwd > \"$FIXTURE_OUTPUT\"\n").unwrap();
+            fs::write(&executable, b"#!/bin/sh\n[ \"${1-}\" != app-server ] || exit 1\n/bin/pwd > \"$FIXTURE_OUTPUT\"\n").unwrap();
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
             let bridge = fixture_root.join("hook-bridge");
             fs::write(&bridge, b"#!/bin/sh\nexit 0\n").unwrap();

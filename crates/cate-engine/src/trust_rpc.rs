@@ -18,8 +18,6 @@ pub(crate) struct TrustService {
     conversations: crate::workspace::ConversationFeeds,
     live_usage: Mutex<LiveUsage>,
     historical_usage: Mutex<HistoricalUsage>,
-    /// One Codex `hooks/list` at a time per connection.
-    hook_trust: Mutex<()>,
 }
 impl TrustService {
     pub(crate) fn new(
@@ -37,7 +35,6 @@ impl TrustService {
             conversations: Default::default(),
             live_usage: Mutex::default(),
             historical_usage: Mutex::new(HistoricalUsage::new(document, terminals)),
-            hook_trust: Mutex::new(()),
         }
     }
 
@@ -93,12 +90,6 @@ impl TrustService {
                 prompt_reply::<agent::PollEditHistory>(
                     self.handle.poll_agent_edit_history(request).await,
                 )
-            }
-            Ok(agent::Call::HookTrust(target)) => {
-                let Ok(_probe) = self.hook_trust.try_lock() else {
-                    return failure(TrustError::Conflict);
-                };
-                prompt_reply::<agent::HookTrust>(self.handle.agent_hook_trust(target).await)
             }
             Ok(agent::Call::PreviewContext(request)) => {
                 let preview = self

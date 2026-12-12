@@ -1,7 +1,8 @@
 use super::*;
 use cate_model::{EpochId, Panel, PanelKind};
 use cate_protocol::{
-    agent_rpc::{ActivityCursor, ActivitySnapshot, HookPolicyCursor},
+    agent_rpc::{ActivityCursor, ActivitySnapshot, AgentHooksIssue, AgentHooksNotice},
+    external_api::TerminalResource,
     terminal_rpc::{SessionCatalog, SessionId, SessionInfo, SessionState},
 };
 
@@ -28,23 +29,10 @@ fn session(id: &str) -> SessionInfo {
     }
 }
 
-/// The hook modes of a workspace that saved `mode` for Codex.
-fn hooks(mode: AgentHookMode) -> HookPolicySnapshot {
-    HookPolicySnapshot {
-        cursor: HookPolicyCursor {
-            epoch: EpochId::new("epoch").unwrap(),
-            revision: 1,
-        },
-        overrides: [(AgentProvider::Codex, mode)].into(),
-    }
-}
-
 /// A workspace whose panels are terminals; `agents` run in some of them.
 struct Fixture {
     document: Document,
     activity: Option<AgentNotificationSnapshot>,
-    hooks: Option<HookPolicySnapshot>,
-    needs_approval: Vec<TerminalResource>,
     watch: ThreadWatch,
 }
 
@@ -66,8 +54,6 @@ impl Fixture {
         let mut fixture = Self {
             document,
             activity: None,
-            hooks: Some(hooks(AgentHookMode::Auto)),
-            needs_approval: Vec::new(),
             watch: ThreadWatch::default(),
         };
         fixture.agents(&[]);
@@ -93,6 +79,7 @@ impl Fixture {
                     .collect(),
                 turn_completions: Vec::new(),
                 permissions: Vec::new(),
+                hooks_issues: Vec::new(),
             },
             sessions: SessionCatalog {
                 epoch,
@@ -101,14 +88,24 @@ impl Fixture {
         });
     }
 
+    fn issue(&mut self, id: &str, issue: AgentHooksIssue) {
+        let notice = AgentHooksNotice {
+            terminal: TerminalResource {
+                session: session(id).id,
+                terminal: 1,
+            },
+            issue,
+        };
+        let activity = &mut self.activity.as_mut().unwrap().activity;
+        activity.hooks_issues.push(notice);
+    }
+
     /// The titles listed at `now`, the warning's count and the next wake.
     fn read(&mut self, now: u64) -> (Vec<String>, usize, Option<Duration>) {
         let (read, next) = self.watch.read(
             &ThreadSources {
                 document: &self.document,
                 activity: self.activity.as_ref(),
-                hooks: self.hooks.as_ref(),
-                needs_approval: &self.needs_approval,
             },
             MS(now),
         );
@@ -170,20 +167,14 @@ fn a_panel_without_an_agent_is_never_a_thread() {
 fn agents_without_a_status_are_counted_not_listed() {
     let mut fixture = Fixture::new(&["one", "two"]);
     fixture.agents(&[("one", AgentStatus::Unknown), ("two", AgentStatus::Unknown)]);
-    fixture.hooks = Some(hooks(AgentHookMode::Off));
+    fixture.issue("one", AgentHooksIssue::Off);
+    fixture.issue("two", AgentHooksIssue::Unconfirmed);
     assert_eq!(fixture.read(0), (vec![], 2, None));
 
-    fixture.hooks = Some(hooks(AgentHookMode::Auto));
-    fixture.needs_approval = vec![TerminalResource {
-        session: session("one").id,
-        terminal: 1,
-    }];
+    // One just opened is ready like any other.
+    fixture.agents(&[("one", AgentStatus::Unknown), ("two", AgentStatus::Unknown)]);
+    fixture.issue("one", AgentHooksIssue::NeedsApproval);
     assert_eq!(fixture.read(10), (vec![], 1, Some(MS(1_510))));
-
-    // Until the hook modes are read, a silent agent is neither.
-    fixture.hooks = None;
-    fixture.needs_approval.clear();
-    assert_eq!(fixture.read(20), (vec![], 0, None));
 }
 
 #[test]
@@ -227,8 +218,6 @@ fn kept(path: &str, fixture: &Fixture) -> OpenWorkspace {
             .into()
         }),
         terminals: None,
-        hooks: fixture.hooks.clone().map(Into::into),
-        hooks_need_approval: fixture.needs_approval.clone(),
     }
 }
 
@@ -268,13 +257,10 @@ fn threads_of_every_open_workspace_list_in_sidebar_order() {
     };
     let mut off = Fixture::new(&["a"]);
     off.agents(&[("a", AgentStatus::Unknown)]);
-    off.hooks = Some(hooks(AgentHookMode::Off));
+    off.issue("a", AgentHooksIssue::Off);
     let mut waiting = Fixture::new(&["b"]);
     waiting.agents(&[("b", AgentStatus::Unknown)]);
-    waiting.needs_approval = vec![TerminalResource {
-        session: session("b").id,
-        terminal: 1,
-    }];
+    waiting.issue("b", AgentHooksIssue::NeedsApproval);
     let open = BTreeMap::from([(0, kept("/second", &waiting)), (1, kept("/first", &off))]);
     watches.read(None, &open, MS(5));
     assert_eq!(unreported(&watches), [1, 1]);
@@ -299,8 +285,6 @@ fn showing_another_workspace_keeps_a_held_wait_running() {
         ThreadSources {
             document: &fixture.document,
             activity: fixture.activity.as_ref(),
-            hooks: fixture.hooks.as_ref(),
-            needs_approval: &[],
         }
     }
     watches.read(Some((&shown, sources(&fixture))), &BTreeMap::new(), MS(0));

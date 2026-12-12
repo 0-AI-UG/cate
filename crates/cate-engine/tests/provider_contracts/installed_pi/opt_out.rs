@@ -53,7 +53,8 @@ async fn verify_opt_out(mode: OptOut) {
     let executable = profile.executable.clone();
     let environment = profile.environment.clone();
     if mode != OptOut::OutsideCate {
-        use_wrapper_flags(&executable, "--print");
+        // A one-shot run: Cate has no prompt to type.
+        use_wrapper_flags(&executable, &format!("--print '{}'", model::FIRST.prompt));
     }
     let mut runtime = config.start_local_terminals().await.unwrap();
     runtime
@@ -95,8 +96,7 @@ async fn verify_opt_out(mode: OptOut) {
     }
     let turn = &model::FIRST;
     let bridge = workspace.join(".pi/extensions/cate-hook.ts");
-    let mut request = launch(provider, panel.id.clone());
-    request.prompt = (mode != OptOut::OutsideCate).then(|| turn.prompt.into());
+    let request = launch(provider, panel.id.clone());
     let terminal = launch_pi(&mut peer, &request).await;
 
     if mode == OptOut::OutsideCate {
@@ -140,7 +140,16 @@ async fn verify_opt_out(mode: OptOut) {
         assert!(inactive.turn_completions.is_empty());
         match mode {
             OptOut::HooksOff => {
-                assert!(inactive.entries.is_empty());
+                assert_eq!(
+                    inactive.hooks_issues,
+                    [agent_rpc::AgentHooksNotice {
+                        terminal: TerminalResource {
+                            session: panel.id.clone(),
+                            terminal,
+                        },
+                        issue: agent_rpc::AgentHooksIssue::Off,
+                    }]
+                );
                 assert!(!bridge.exists());
             }
             OptOut::PiUntrusted => {

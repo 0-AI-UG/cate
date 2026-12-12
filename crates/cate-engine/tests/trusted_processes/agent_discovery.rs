@@ -104,7 +104,7 @@ fn discovered_provider_on_shell_path_launches_with_shell_environment() {
         let launch = terminal::AgentLaunchRequest {
             provider: AgentProvider::Codex,
             setup: None,
-            prompt: Some("Fix the failing test".into()),
+            prompt: None,
             terminal: terminal::ShellLaunchRequest {
                 session,
                 operation: 1,
@@ -132,10 +132,7 @@ fn discovered_provider_on_shell_path_launches_with_shell_environment() {
         )
         .await
         .unwrap();
-        assert_eq!(
-            fs::read(workspace.join("agent-argv")).unwrap(),
-            b"Complete this coding task:\n\nFix the failing test"
-        );
+        assert_eq!(fs::read(workspace.join("agent-argv")).unwrap(), b"");
         assert_eq!(
             fs::read_to_string(workspace.join("agent-home")).unwrap(),
             home.to_str().unwrap()

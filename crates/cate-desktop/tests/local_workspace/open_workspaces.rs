@@ -116,9 +116,7 @@ fn an_open_workspace_that_is_not_shown_keeps_its_work_until_it_is_closed() {
         let mut shown = open(workspaces, &second).await;
         let mut states = open_workspaces.subscribe();
         let connected = kept(&mut states, |state| {
-            state.connection == OpenConnection::Connected
-                && state.terminals.is_some()
-                && state.hooks.is_some()
+            state.connection == OpenConnection::Connected && state.terminals.is_some()
         })
         .await;
         assert_eq!(connected.workspace, location);

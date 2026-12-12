@@ -37,6 +37,7 @@ fn snapshot(session: &SessionInfo, revision: u64, status: AgentStatus) -> Activi
         }],
         turn_completions: Vec::new(),
         permissions: Vec::new(),
+        hooks_issues: Vec::new(),
     }
 }
 

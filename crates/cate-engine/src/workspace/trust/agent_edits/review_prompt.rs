@@ -4,9 +4,9 @@ use super::{Attribution, Edit, History, error};
 use crate::repository::apply_command::write_hunks;
 use cate_protocol::{
     RpcError, RpcErrorCode as Code,
-    agent_rpc::{EditCheckout, EditCoverage, EditDiff},
+    agent_rpc::{EditCheckout, EditCoverage, EditDiff, MAX_PROMPT_BYTES},
     repository_rpc::DiffSide,
-    terminal_rpc::{MAX_PROMPT_BYTES, SessionId},
+    terminal_rpc::SessionId,
 };
 use std::fmt::Write as _;
 

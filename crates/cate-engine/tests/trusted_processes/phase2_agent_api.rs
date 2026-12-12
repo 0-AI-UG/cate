@@ -62,7 +62,7 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
             .join(AgentProvider::Codex.definition().executable);
         fs::write(
             &executable,
-            b"#!/bin/sh\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact phase2_agent_api::agent_api_child --nocapture\n",
+            b"#!/bin/sh\n[ \"${1-}\" != app-server ] || exit 1\nexec \"$CATE_AGENT_FIXTURE\" --ignored --exact phase2_agent_api::agent_api_child --nocapture\n",
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -103,7 +103,7 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
                         ),
                         ("CODEX_HOME".into(), codex_home.to_str().unwrap().into()),
                     ]),
-                    hook_bridge: None,
+                    hook_bridge: Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()),
                 },
             )]))
             .unwrap();
@@ -224,7 +224,7 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
                 "readiness resolved before admission: {premature:?}"
             );
             fs::write(workspace.join("api-admit-session"), b"true").unwrap();
-            let Reply::Ok(value) = timeout(Duration::from_secs(2), &mut waiting).await.unwrap()
+            let Reply::Ok(value) = timeout(Duration::from_secs(5), &mut waiting).await.unwrap()
             else {
                 panic!("the exact admitted provider did not become ready");
             };

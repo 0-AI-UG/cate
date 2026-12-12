@@ -2136,10 +2136,7 @@ impl Owner {
             share.reconcile(connection.client_mut());
             skill_catalog.reconcile(connection.client_mut());
             historical_usage.reconcile(connection.client_mut());
-            let activity = self.updates.borrow().agent_activity.clone();
-            if let Some(message) =
-                agent_spawn.reconcile(connection.client_mut(), &terminals, activity.as_deref())
-            {
+            if let Some(message) = agent_spawn.reconcile(connection.client_mut(), &terminals) {
                 notice = Some(message);
             }
             self.updates.send_if_modified(|snapshot| {

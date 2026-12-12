@@ -54,7 +54,6 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
-const PROMPT: &str = "Read 'quoted text'; keep $(printf literal)\non one argument.";
 const FIXTURES: &str = include_str!("../../../fixtures/agents/provider-contracts.json");
 const EXECUTABLE: &str = include_str!("../../../fixtures/agents/provider-fixture.sh");
 const WAIT: Duration = Duration::from_secs(5);
@@ -64,7 +63,6 @@ const WAIT: Duration = Duration::from_secs(5);
 struct Contract {
     provider: AgentProvider,
     executable: String,
-    prompt_prefix: Vec<String>,
     resume_prefix: Vec<String>,
     hook_path: String,
     events: [Event; 3],
@@ -87,7 +85,7 @@ fn contracts() -> Vec<Contract> {
 }
 
 #[test]
-fn provider_fixture_registry_matches_direct_launch_and_resume_declarations() {
+fn provider_fixture_registry_matches_resume_declarations() {
     for contract in contracts() {
         let definition = contract.provider.definition();
         assert_eq!(definition.executable, contract.executable);
@@ -95,10 +93,6 @@ fn provider_fixture_registry_matches_direct_launch_and_resume_declarations() {
         resume.push("fixture-session".into());
         assert_eq!(definition.resume_args("fixture-session"), Some(resume));
         assert!(definition.resume_args("--unexpected").is_none());
-
-        let mut prompt = contract.prompt_prefix;
-        prompt.push(format!("Complete this coding task:\n\n{PROMPT}"));
-        assert_eq!(definition.launch_args(Some(PROMPT)).unwrap(), prompt);
     }
 }
 
@@ -194,7 +188,6 @@ async fn provider_matrix() {
             request.terminal.operation += 1;
         }
         if contract.provider == AgentProvider::OpenCode {
-            request.prompt = Some("Fix it".into());
             let mut params = serde_json::to_value(&request).unwrap();
             params["provider"] = "/bin/sh".into();
             peer.next += 1;
@@ -242,7 +235,8 @@ async fn provider_matrix() {
                 agent_rpc::ConversationUpdate::Snapshot { snapshot, .. } if snapshot.page.is_none()
             ));
         }
-        let mut expected = vec![
+        // Its interactive session: a prompt never goes on the command line.
+        let expected = vec![
             workspace.to_str().unwrap().to_owned(),
             root.join("home").to_str().unwrap().to_owned(),
             contract.provider.as_str().to_owned(),
@@ -253,9 +247,6 @@ async fn provider_matrix() {
             }
             .to_owned(),
         ];
-        expected.extend(contract.prompt_prefix.iter().cloned());
-        let prompt = request.prompt.as_deref().unwrap();
-        expected.push(format!("Complete this coding task:\n\n{prompt}"));
         let argv = fs::read_to_string(root.join("argv")).unwrap();
         let argv: Vec<_> = argv.strip_suffix('\0').unwrap().split('\0').collect();
         assert_eq!(
@@ -568,7 +559,7 @@ fn launch(
     terminal_rpc::AgentLaunchRequest {
         provider,
         setup: None,
-        prompt: Some(PROMPT.into()),
+        prompt: None,
         terminal: terminal_rpc::ShellLaunchRequest {
             session,
             operation: 1,

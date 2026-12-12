@@ -1,13 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::fmt;
-
-const TASK_PREFIX: &str = "Complete this coding task:\n\n";
-
-/// A started agent's first prompt as the person wrote it, without the prefix
-/// [`AgentProviderDefinition::launch_args`] added.
-pub fn agent_task_text(text: &str) -> &str {
-    text.strip_prefix(TASK_PREFIX).unwrap_or(text)
-}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -73,24 +64,15 @@ pub struct AgentProviderDefinition {
     pub executable: &'static str,
     /// Some CLIs announce a session before its resume data exists.
     pub resumable_at_session_start: bool,
+    /// Its hooks report it at its prompt as it opens. One that sends none
+    /// until its first prompt counts as at its prompt once it has booted.
+    pub reports_at_launch: bool,
     /// One PTY byte per key, in the order the provider expects.
     pub interrupt_keys: &'static [u8],
     pub project_skills: &'static str,
     pub skill_name_matches_directory: bool,
-    prompt_flag: Option<&'static str>,
     resume: &'static [&'static str],
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InvalidAgentPrompt;
-
-impl fmt::Display for InvalidAgentPrompt {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("agent prompt must contain text and cannot contain NUL bytes")
-    }
-}
-
-impl std::error::Error for InvalidAgentPrompt {}
 
 impl AgentProvider {
     pub const fn as_str(self) -> &'static str {
@@ -112,10 +94,6 @@ impl AgentProvider {
                 Self::OpenCode => ("OpenCode", "opencode", true, &["--session"]),
                 Self::Pi => ("Pi", "pi", false, &["--session"]),
             };
-        let prompt_flag = match self {
-            Self::OpenCode => Some("--prompt"),
-            _ => None,
-        };
         let interrupt_keys: &[_] = match self {
             Self::Codex => b"\x03",
             Self::OpenCode => b"\x1b\x1b",
@@ -125,6 +103,7 @@ impl AgentProvider {
             display_name,
             executable,
             resumable_at_session_start,
+            reports_at_launch: matches!(self, Self::ClaudeCode | Self::Pi),
             interrupt_keys,
             project_skills: match self {
                 Self::ClaudeCode => ".claude/skills",
@@ -133,7 +112,6 @@ impl AgentProvider {
                 Self::Pi => ".pi/skills",
             },
             skill_name_matches_directory: matches!(self, Self::ClaudeCode),
-            prompt_flag,
             resume,
         }
     }
@@ -146,20 +124,6 @@ impl AgentProvider {
 }
 
 impl AgentProviderDefinition {
-    /// Arguments after the registry executable, intended for direct process launch.
-    pub fn launch_args(&self, prompt: Option<&str>) -> Result<Vec<String>, InvalidAgentPrompt> {
-        let mut args = Vec::new();
-        if let Some(prompt) = prompt {
-            let prompt = prompt.trim();
-            if prompt.is_empty() || prompt.contains('\0') {
-                return Err(InvalidAgentPrompt);
-            }
-            args.extend(self.prompt_flag.map(str::to_owned));
-            args.push(format!("{TASK_PREFIX}{prompt}"));
-        }
-        Ok(args)
-    }
-
     /// Only bare, bounded IDs are accepted as positional resume arguments.
     pub fn resume_args(&self, session: &str) -> Option<Vec<String>> {
         let bytes = session.as_bytes();

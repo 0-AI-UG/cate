@@ -10,9 +10,18 @@ use super::{
     AgentLaunchProfile,
     agent_limits::{Step, converse},
 };
-use cate_protocol::agent_rpc::AgentHookTrust;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+
+/// Whether Codex runs the hooks Cate installed in the agent's checkout.
+/// Unknown when it could not say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgentHookTrust {
+    Trusted,
+    /// Codex lists Cate's hooks as untrusted or modified since trusted.
+    ApprovalRequired,
+    Unknown,
+}
 
 /// The hook command marker Cate writes for Codex (`agent_hooks`).
 const MARKER: &str = "CATE_HOOK_PROVIDER=codex ";

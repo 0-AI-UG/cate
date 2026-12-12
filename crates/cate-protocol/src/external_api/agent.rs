@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_rpc::{PromptState, valid_prompt_text};
+use crate::agent_rpc::{AgentHooksIssue, PromptState, valid_prompt_text};
 use std::{fmt, num::NonZeroU64, str::FromStr};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,13 +102,18 @@ pub struct AgentRun {
     pub agent_id: cate_model::AgentProvider,
     pub state: cate_model::AgentStatus,
     pub can_receive_prompt: bool,
+    /// Why no prompt goes out until a person acts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<AgentHooksIssue>,
     pub prompts: AgentPromptCounts,
 }
 
 impl AgentRun {
     pub fn ready_for_wait(&self) -> bool {
-        self.can_receive_prompt
-            && (self.prompts.failed > 0 || self.prompts == AgentPromptCounts::default())
+        // Nothing more to wait for: only a person can go on.
+        self.blocked.is_some()
+            || self.can_receive_prompt
+                && (self.prompts.failed > 0 || self.prompts == AgentPromptCounts::default())
     }
 }
 
@@ -147,7 +152,6 @@ pub struct AgentWaitReply {
     pub timed_out: bool,
 }
 
-/// `cate agent start` prompts go to the CLI as argv, like legacy's 50 000.
 pub const MAX_AGENT_START_PROMPT_BYTES: usize = 50_000;
 pub const MAX_AGENT_START_TITLE_CHARS: usize = 80;
 pub const AGENT_ID_ARG: &str = "agent";
@@ -155,8 +159,8 @@ pub const AGENT_TITLE_ARG: &str = "title";
 pub const AGENT_WORKTREE_ARG: &str = "worktree";
 pub const AGENT_CANVAS_ARG: &str = "canvas";
 
-/// Start an agent CLI on a prompt in a new terminal panel: next to the
-/// calling panel, or on the canvas of `canvas_panel_id`.
+/// Start an agent CLI in a new terminal panel: next to the calling panel, or
+/// on the canvas of `canvas_panel_id`. Its prompt is queued for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentStartRequest {
@@ -170,12 +174,8 @@ pub struct AgentStartRequest {
 }
 impl AgentStartRequest {
     pub fn valid(&self) -> bool {
-        !self.prompt.trim().is_empty()
-            && self.prompt.len() <= MAX_AGENT_START_PROMPT_BYTES
-            && self
-                .prompt
-                .chars()
-                .all(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t'))
+        self.prompt.len() <= MAX_AGENT_START_PROMPT_BYTES
+            && valid_prompt_text(&self.prompt)
             && self.title.as_ref().is_none_or(|title| {
                 !title.trim().is_empty()
                     && title.chars().count() <= MAX_AGENT_START_TITLE_CHARS
@@ -194,7 +194,8 @@ pub struct AgentStarted {
     pub agent_id: cate_model::AgentProvider,
 }
 /// One agent CLI: `ready` when it is installed where this workspace's
-/// terminals run, so `cate agent start` can launch it.
+/// terminals run and its Cate integration is on in the workspace root, so
+/// `cate agent start` can give it a prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentType {
@@ -206,7 +207,7 @@ pub struct AgentType {
 pub const AGENT_START: ApiCommand = ApiCommand {
     method: StartAgent::SPEC,
     words: ["agent", "start"],
-    help: "Start an agent on a prompt in a new terminal panel next to this one",
+    help: "Start an agent in a new terminal panel next to this one, and give it a prompt",
     access: ApiAccess::Control,
     opt_in: None,
     target: ApiTarget::None,

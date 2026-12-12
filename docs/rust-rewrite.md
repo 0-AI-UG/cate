@@ -2571,19 +2571,34 @@ Each feed numbers revisions in its own range, so `after` names its feed; any
 other poll gets a snapshot from a free feed. A seventh concurrent poll fails
 with Conflict, and a refused watch shows no activity.
 
-`agent.hookTrust` reads hook trust for one live agent terminal. For a Codex
-agent launched with Cate's hooks, the runtime runs `codex app-server`
-(`initialize`, then `hooks/list` for the agent's checkout) with the agent's
-launch environment minus `CATE_*` variables, under the limits probe's deadline
-and output bound, trusting and starting nothing. Only Cate's hooks in that
-checkout's `.codex/hooks.json` count: any untrusted or modified one answers
-`approvalRequired`, all enabled and trusted or managed answers `trusted`,
-anything else `unknown`. Other agents answer `unknown`. One read per connection
-at a time; a second gets Conflict. The desktop asks for each silent Codex agent
-(status Unknown, hooks not off), one at a time and every 15 seconds, and shows
-"Hooks need approval" with legacy's hint to review them in Codex's `/hooks`.
+The runtime decides whether an agent's hooks reach Cate, and publishes each
+reason they do not with the activity (`hooks_issues`): `off` when it runs
+without Cate's hooks, `needsApproval` when its CLI has not approved them, and
+`unconfirmed` after two answers in a row that do not say. Only Codex has a trust
+of its own. For a Codex agent no hook came from yet, the runtime runs `codex
+app-server` (`initialize`, then `hooks/list` for the agent's checkout) with the
+agent's launch environment minus `CATE_*` variables, under the limits probe's
+deadline and output bound, trusting and starting nothing. Only Cate's hooks in
+that checkout's `.codex/hooks.json` count. It asks again every 15 seconds, or
+every 3 seconds while a prompt waits, and never twice at once for one agent.
 
 ### Terminal prompt queue
+
+A started agent opens its interactive session: no launch argument ever carries a
+prompt. Its first prompt is the first item of its terminal's queue. Claude Code
+and Pi report as they open and are waited for, since they may show a dialog until
+then. Codex and OpenCode report nothing before their first prompt, so they count
+as at their prompt once they have been up for 3 seconds with hooks that will
+report the prompt, and showed the cursor after that. A prompt is one paste. Its
+Enter goes once output after the paste has rested for 100 ms, or after 2 seconds:
+a CLI may drop an Enter it reads with the paste, and the first output alone may
+still be its start screen. An agent whose hooks are off or not approved refuses
+new prompts; one that is not confirmed keeps them waiting. A prompt takes up to
+127 KiB and a queue up to 256 KiB, so a snapshot fits one control message.
+
+`cate agent start` picks an installed agent whose hooks are on, or set to Auto
+with the agent's own folder in the checkout or the workspace root, before it
+places anything.
 
 Terminal prompt reads, polls and mutations bind the runtime epoch, panel session
 and native terminal identity. The runtime checks that resource under the queue
@@ -4298,7 +4313,7 @@ Pull Requests list:
 - `agent.reviewPrompt` renders every retained edit of one terminal session, or of
   all, as the prompt of "Review with…". The runtime builds it because a client
   holds only one history page. Scopes over 120,000 patch characters, or over the
-  127 KiB a launch prompt takes, are refused whole.
+  127 KiB a prompt takes, are refused whole.
 - `agent.pollEditHistory` binds a page to an epoch and durable edit revision,
   wakes after persistence and rechecks trust before publishing. History and diff
   fetches run concurrently; a new page keeps the source filter and expanded

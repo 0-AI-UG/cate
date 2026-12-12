@@ -1,11 +1,12 @@
 use super::{
     ANSWER, MODEL, PROFILE, PROMPT, Peer, answer_model, launch_profile, prompts,
-    read_model_request, retry_terminal, verify_transcript, verify_usage, wait_for_activity,
+    read_model_request, reply, retry_terminal, verify_transcript, verify_usage, wait_for_activity,
 };
 use crate::{contracts, create_panels, launch};
 use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_model::{AgentProvider, AgentStatus};
 use cate_protocol::{
+    Reply,
     agent_rpc::{self, ConversationRole},
     external_api::TerminalResource,
     terminal_rpc,
@@ -182,6 +183,21 @@ async fn installed_opencode_exposes_live_usage_from_projected_session() {
             session: resource.session.clone(), terminal, provider, status: AgentStatus::Idle,
         };
         wait_for_activity(&mut peer, &idle).await;
+        // It counts as idle once it is up, before it reports this session.
+        timeout(Duration::from_secs(5), async {
+            let request = agent_rpc::ConversationRequest {
+                terminal: resource.clone(),
+                older_than: None,
+            };
+            while !matches!(
+                reply::<agent_rpc::Conversation>(&mut peer, &request).await,
+                Reply::Ok(_)
+            ) {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("OpenCode did not report its session");
         let (admitted, generation) = verify_transcript(&mut peer, &resource, &[]).await;
         assert_eq!(admitted, session);
         let initial = peer.call::<agent_rpc::LiveUsage>(&resource).await;

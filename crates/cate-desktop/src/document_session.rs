@@ -817,23 +817,6 @@ impl LocalDocumentSession {
             })
             && self.agent_launch_requests.hooks(change)
     }
-    pub(crate) fn request_agent_hook_trust(
-        &mut self,
-        target: cate_protocol::external_api::TerminalResource,
-    ) -> bool {
-        self.agent_notification_connection()
-            .is_some_and(|(_, epoch)| target.session.epoch == epoch)
-            && self.agent_launch_requests.hook_trust(target)
-    }
-    pub(crate) fn take_agent_hook_trust(
-        &mut self,
-    ) -> Option<(
-        cate_protocol::external_api::TerminalResource,
-        Result<cate_protocol::agent_rpc::AgentHookTrust, cate_protocol::RpcErrorCode>,
-    )> {
-        self.agent_notification_connection()?;
-        self.agent_launch_requests.take_hook_trust()
-    }
     pub(crate) fn take_agent_hooks(
         &mut self,
     ) -> Option<Result<cate_protocol::agent_rpc::HookPolicySnapshot, cate_protocol::RpcErrorCode>>
