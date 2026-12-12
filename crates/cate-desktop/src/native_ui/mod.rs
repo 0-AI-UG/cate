@@ -453,9 +453,8 @@ struct WorkspacesView {
     /// The first-run tour, while it shows.
     tour: onboarding::Tour,
     /// The sidebar's threads and what they are watched with.
-    threads: agent_threads::ThreadWatches,
-    /// A thread or warning of another workspace, until that one shows.
-    thread_switch: Option<agent_threads::ThreadSwitch>,
+    threads: agent_threads::WorkspaceThreads,
+    thread_watch: agent_threads::ThreadWatch,
     thread_clock: std::time::Instant,
     /// Shows the next agent wait once it has lasted long enough.
     thread_wake: Option<(Duration, Task<()>)>,
@@ -724,7 +723,7 @@ impl WorkspacesView {
             whats_new_since: String::new(),
             tour: onboarding::Tour::default(),
             threads: Default::default(),
-            thread_switch: None,
+            thread_watch: Default::default(),
             thread_clock: std::time::Instant::now(),
             thread_wake: None,
             usage_price_editor: None,
@@ -843,6 +842,7 @@ impl WorkspacesView {
             self.settings_search = None;
             self.palette = None;
             self.whats_new_open = false;
+            self.thread_watch = Default::default();
             self.share_local = None;
             self.workspace_settings_inputs = Default::default();
         }
@@ -1303,7 +1303,6 @@ impl Render for WorkspacesView {
             self.window_title = title;
         }
         self.watch_threads(cx);
-        self.finish_thread_switch(window, cx);
         let device_settings = match shell::shown_page(self.settings_page, self.open_pages()) {
             Some(page) => self.device_settings_content(page, window, cx),
             None => None,
