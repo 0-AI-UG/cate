@@ -32,8 +32,35 @@ pub(super) struct PowerScreen {
     pub open: bool,
     snapshot: Option<Arc<PowerSnapshot>>,
     updating: bool,
+    /// A keep-awake request is under way.
+    requesting: bool,
+    /// The last keep-awake request did not go through.
+    request_failed: bool,
     error: Option<&'static str>,
     lifetime: LifetimeScreen,
+}
+
+/// The canvas button's view of the manual keep-awake request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct KeepAwakeStatus {
+    /// The request and its scheduled end (runtime Unix milliseconds), once a
+    /// supported status is known.
+    pub state: Option<(KeepAwake, Option<u64>)>,
+    pub requesting: bool,
+    pub failed: bool,
+}
+
+impl Default for KeepAwakeStatus {
+    fn default() -> Self {
+        PowerScreen::default().keep_awake()
+    }
+}
+
+impl KeepAwakeStatus {
+    /// No change can be asked for now.
+    pub fn pending(&self) -> bool {
+        self.state.is_none() || self.requesting
+    }
 }
 
 pub(super) enum PowerIntent {
@@ -106,6 +133,7 @@ impl WorkspacePower {
             }
             PowerIntent::ToggleKeepAwake | PowerIntent::SetKeepAwake(_) => {
                 if self.toggle == KeepAwakeToggle::Idle {
+                    self.screen.request_failed = false;
                     self.toggle = KeepAwakeToggle::Requested;
                     self.target = match intent {
                         PowerIntent::SetKeepAwake(mode) => Some(mode),
@@ -124,7 +152,12 @@ impl WorkspacePower {
         }
     }
 
-    pub(super) fn reconcile(&mut self, mut client: Option<&mut LocalReconnectSession>) {
+    pub(super) fn reconcile(&mut self, client: Option<&mut LocalReconnectSession>) {
+        self.step(client);
+        self.screen.requesting = self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
+    }
+
+    fn step(&mut self, mut client: Option<&mut LocalReconnectSession>) {
         self.screen
             .lifetime
             .reconcile(client.as_deref_mut(), self.screen.open);
@@ -132,6 +165,8 @@ impl WorkspacePower {
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
             self.screen.snapshot = None;
+            self.screen.request_failed |=
+                self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
             self.toggle = KeepAwakeToggle::Idle;
             if std::mem::take(&mut self.screen.updating) && self.screen.open {
                 self.screen.error = Some("The connection closed before confirming the change.");
@@ -143,7 +178,8 @@ impl WorkspacePower {
         if !self.screen.open {
             // Closed, the status stays observed for the keep-awake indicator.
             if let Some(reply) = reply {
-                self.screen.updating = false;
+                let changing = std::mem::take(&mut self.screen.updating)
+                    || self.toggle == KeepAwakeToggle::Changing;
                 self.toggle = match self.toggle {
                     KeepAwakeToggle::Reading => KeepAwakeToggle::Requested,
                     KeepAwakeToggle::Changing => KeepAwakeToggle::Idle,
@@ -154,6 +190,7 @@ impl WorkspacePower {
                         self.screen.snapshot = Some(Arc::new(snapshot));
                     }
                     _ => {
+                        self.screen.request_failed |= changing;
                         self.screen.snapshot = None;
                         self.retry = Some(Instant::now() + RETRY_DELAY);
                     }
@@ -203,6 +240,7 @@ impl WorkspacePower {
                     }
                 }
                 Err(error) if updating => {
+                    self.screen.request_failed = true;
                     self.screen.snapshot = None;
                     self.screen.error = Some(if error.code == RpcErrorCode::Conflict {
                         "Power settings changed. Review the current status and try again."
@@ -284,13 +322,16 @@ fn toggled(snapshot: &PowerSnapshot) -> Option<PowerChange> {
 }
 
 impl PowerScreen {
-    /// The manual keep-awake request and its scheduled end (runtime Unix
-    /// milliseconds), once a supported status is known.
-    pub(super) fn keep_awake(&self) -> Option<(KeepAwake, Option<u64>)> {
-        self.snapshot
-            .as_deref()
-            .filter(|snapshot| snapshot.supported)
-            .map(|snapshot| (snapshot.mode, snapshot.expires_at_ms))
+    pub(super) fn keep_awake(&self) -> KeepAwakeStatus {
+        KeepAwakeStatus {
+            state: self
+                .snapshot
+                .as_deref()
+                .filter(|snapshot| snapshot.supported)
+                .map(|snapshot| (snapshot.mode, snapshot.expires_at_ms)),
+            requesting: self.requesting,
+            failed: self.request_failed,
+        }
     }
 
     fn accepts(&self, change: &PowerChange) -> bool {
@@ -447,8 +488,11 @@ pub(super) fn remaining_label(expires_at_ms: Option<u64>, now_ms: u64) -> String
 }
 
 /// The keep-awake button's accessible name (legacy `KeepAwakeButton`).
-pub(super) fn keep_awake_label(state: Option<(KeepAwake, Option<u64>)>, now_ms: u64) -> String {
-    match state {
+pub(super) fn keep_awake_label(status: KeepAwakeStatus, now_ms: u64) -> String {
+    if status.failed {
+        return "Keep awake failed, retry".into();
+    }
+    match status.state {
         None | Some((KeepAwake::Off, _)) => "Keep awake: off".into(),
         Some((KeepAwake::UntilStopped, _)) => "Keep awake: unlimited".into(),
         Some((KeepAwake::Timed { .. }, end)) => {
@@ -477,22 +521,32 @@ mod tests {
         assert_eq!(remaining_label(Some(now + 30 * 60_000), now), "30m");
         assert_eq!(remaining_label(Some(now + 60 * 60_000), now), "1h");
         assert_eq!(remaining_label(Some(now + 125 * 60_000 - 1), now), "2h 5m");
-        assert_eq!(keep_awake_label(None, now), "Keep awake: off");
-        assert_eq!(
-            keep_awake_label(Some((KeepAwake::Off, None)), now),
-            "Keep awake: off"
-        );
-        assert_eq!(
-            keep_awake_label(Some((KeepAwake::UntilStopped, None)), now),
-            "Keep awake: unlimited"
-        );
-        assert_eq!(
-            keep_awake_label(
-                Some((KeepAwake::Timed { seconds: 3_600 }, Some(now + 59 * 60_000))),
-                now
+        let hour = KeepAwake::Timed { seconds: 3_600 };
+        for (state, label) in [
+            (None, "Keep awake: off"),
+            (Some((KeepAwake::Off, None)), "Keep awake: off"),
+            (
+                Some((KeepAwake::UntilStopped, None)),
+                "Keep awake: unlimited",
             ),
-            "Keep awake: 59m remaining"
-        );
+            (
+                Some((hour, Some(now + 59 * 60_000))),
+                "Keep awake: 59m remaining",
+            ),
+        ] {
+            let status = KeepAwakeStatus {
+                state,
+                requesting: false,
+                failed: false,
+            };
+            assert_eq!(keep_awake_label(status, now), label);
+            assert_eq!(status.pending(), state.is_none());
+            let failed = KeepAwakeStatus {
+                failed: true,
+                ..status
+            };
+            assert_eq!(keep_awake_label(failed, now), "Keep awake failed, retry");
+        }
     }
 
     #[test]
@@ -610,7 +664,11 @@ mod tests {
             // The closed screen keeps the status for the indicator.
             assert_eq!(
                 power.screen().keep_awake(),
-                Some((KeepAwake::UntilStopped, None))
+                KeepAwakeStatus {
+                    state: Some((KeepAwake::UntilStopped, None)),
+                    requesting: false,
+                    failed: false,
+                }
             );
             assert_eq!(enabled.revision, initial.revision + 1);
             assert_eq!(enabled.epoch, initial.epoch);
@@ -633,6 +691,29 @@ mod tests {
             assert_eq!(disabled.epoch, initial.epoch);
             assert!(power.screen().open);
             assert_eq!(power.screen().snapshot.as_deref(), Some(&disabled));
+
+            // A request the connection did not outlive can be tried again.
+            for open in [true, false] {
+                if power.screen().open != open {
+                    power.act(Some(&mut shortcut), PowerIntent::Toggle);
+                }
+                power.reconcile(Some(&mut shortcut));
+                while power.screen().keep_awake().pending() {
+                    shortcut.step().await.unwrap();
+                    power.reconcile(Some(&mut shortcut));
+                }
+                power.act(Some(&mut shortcut), PowerIntent::ToggleKeepAwake);
+                let asked = power.screen().keep_awake();
+                assert!(asked.requesting && !asked.failed);
+                shortcut.stop();
+                power.reconcile(Some(&mut shortcut));
+                let failed = power.screen().keep_awake();
+                assert!(failed.failed && !failed.requesting && failed.pending());
+                shortcut.retry().unwrap();
+                while !matches!(shortcut.state(), ReconnectState::Live { .. }) {
+                    shortcut.step().await.unwrap();
+                }
+            }
 
             shortcut.stop();
             observer.stop();

@@ -1287,6 +1287,7 @@ impl WorkspaceCanvas {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.refresh_keep_awake_menu(window, cx);
         self.apply_pending_review_source();
         self.apply_terminal_open_focus(window, cx);
         self.apply_file_open(window, cx);

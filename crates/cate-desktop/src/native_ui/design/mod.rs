@@ -14,7 +14,10 @@ pub(super) use controls::{
 };
 pub(super) use icons::{Assets, Glyph};
 pub(super) use list_nav::digit_of;
-pub(super) use menu::{At, Menu, MenuRow, Picked, install_menus, menu_layer, menu_open, show_menu};
+pub(super) use menu::{
+    At, Menu, MenuRow, Picked, close_menu, install_menus, menu_layer, menu_open, menu_shows,
+    show_flyout, show_menu, update_menu,
+};
 #[cfg(test)]
 pub(super) use theme::catalog;
 pub(super) use theme::{

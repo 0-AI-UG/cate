@@ -1,7 +1,7 @@
 //! The canvas toolbar's Keep Awake button (legacy `KeepAwakeButton`): keeps
 //! the runtime's machine awake for a while or until turned off. A click
-//! toggles unlimited or off; resting on it opens the durations above the
-//! horizontal toolbar or to the left of the compact column. While on, a
+//! toggles unlimited or off; resting on it opens the menu of durations above
+//! the horizontal toolbar or to the left of the compact column. While on, a
 //! badge counts down the request's time, refreshed every 15 seconds.
 
 use super::{
@@ -10,28 +10,32 @@ use super::{
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{self, ActiveCateTheme, Glyph, ui_px},
+    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, ui_px},
     worker::Request,
-    workspace_power::{self, PowerIntent},
+    workspace_power::{self, KeepAwakeStatus, PowerIntent},
 };
 use cate_protocol::runtime_rpc::KeepAwake;
 use gpui_kit::{
-    AnyElement, Context, IntoElement, MouseButton, Role, Task, Window, base::Selectable, div,
+    AnyElement, Bounds, Context, IntoElement, Pixels, Task, Window,
+    base::{Disableable, Selectable},
+    canvas, div,
     prelude::*,
 };
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 /// The legacy countdown refresh while a timed request runs.
 const COUNTDOWN: Duration = Duration::from_secs(15);
+const MENU: &str = "canvas-keep-awake-menu";
 
-/// The runtime's manual keep-awake request and the button's pop-over.
+/// The runtime's manual keep-awake request and the button's menu.
 #[derive(Default)]
 pub(super) struct KeepAwakeState {
-    /// The request and its scheduled end, once a supported status is known.
-    state: Option<(KeepAwake, Option<u64>)>,
+    status: KeepAwakeStatus,
     flyout: HoverIntent,
     flyout_timer: Option<Task<()>>,
     countdown: Option<Task<()>>,
+    /// Where the button was drawn.
+    button: Rc<Cell<Bounds<Pixels>>>,
 }
 
 fn now_ms() -> u64 {
@@ -42,14 +46,14 @@ impl WorkspaceCanvas {
     /// The keep-awake request the workspace's power status reports.
     pub(in crate::native_ui) fn update_keep_awake(
         &mut self,
-        state: Option<(KeepAwake, Option<u64>)>,
+        status: KeepAwakeStatus,
         cx: &mut Context<Self>,
     ) {
-        if self.dock_state.keep_awake.state != state {
-            self.dock_state.keep_awake.state = state;
+        if self.dock_state.keep_awake.status != status {
+            self.dock_state.keep_awake.status = status;
             cx.notify();
         }
-        let timed = matches!(state, Some((KeepAwake::Timed { .. }, Some(_))));
+        let timed = matches!(status.state, Some((KeepAwake::Timed { .. }, Some(_))));
         if !timed {
             self.dock_state.keep_awake.countdown = None;
         } else if self.dock_state.keep_awake.countdown.is_none() {
@@ -58,8 +62,8 @@ impl WorkspaceCanvas {
                 timer.await;
                 let _ = view.update(cx, |view, cx| {
                     view.dock_state.keep_awake.countdown = None;
-                    let state = view.dock_state.keep_awake.state;
-                    view.update_keep_awake(state, cx);
+                    let status = view.dock_state.keep_awake.status;
+                    view.update_keep_awake(status, cx);
                     cx.notify();
                 });
             }));
@@ -76,112 +80,72 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
-    pub(super) fn keep_awake_button(&self, horizontal: bool, cx: &Context<Self>) -> AnyElement {
-        let state = self.dock_state.keep_awake.state;
-        let now = now_ms();
-        let on = state.filter(|(mode, _)| *mode != KeepAwake::Off);
-        let open = self.dock_state.keep_awake.flyout.open && self.dock_state.background.is_none();
-        let theme = &cx.cate().app;
-        let flyout = open.then(|| {
-            let (text, hover) = (theme.text_primary, theme.hover);
-            let rows = [
-                (
-                    "30m",
-                    "Keep awake for 30m",
-                    KeepAwake::Timed { seconds: 30 * 60 },
-                ),
-                (
-                    "1h",
-                    "Keep awake for 1h",
-                    KeepAwake::Timed { seconds: 60 * 60 },
-                ),
-                (
-                    "5h",
-                    "Keep awake for 5h",
-                    KeepAwake::Timed { seconds: 300 * 60 },
-                ),
-                ("Unlimited", "Keep awake unlimited", KeepAwake::UntilStopped),
-            ]
-            .into_iter()
-            .chain(on.map(|_| ("Turn off", "Turn off", KeepAwake::Off)))
-            .enumerate()
-            .map(|(index, (label, name, mode))| {
-                div()
-                    .id(("canvas-keep-awake-duration", index))
-                    .role(Role::MenuItem)
-                    .aria_label(name)
-                    .h(ui_px(26.0))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(text)
-                    .cursor_pointer()
-                    .hover(move |row| row.bg(hover))
-                    .child(label)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        cx.stop_propagation();
-                        view.request_keep_awake(PowerIntent::SetKeepAwake(mode), cx);
-                    }))
-            });
-            let card = self
-                .card(cx)
-                .id("canvas-keep-awake-menu")
-                .role(Role::Menu)
-                .aria_label("Keep awake duration")
-                .occlude()
-                .min_w(ui_px(148.0))
-                .p_1()
-                .flex()
-                .flex_col()
-                .gap(ui_px(2.0))
-                .children(rows);
-            let holder = div()
-                .id("canvas-keep-awake-flyout")
-                .absolute()
-                .flex()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
-                    view.hover_keep_awake(HoverPart::Menu, *hovered, window, cx);
-                }));
-            if horizontal {
-                holder
-                    .left_0()
-                    .right_0()
-                    .bottom(gpui_kit::relative(1.0))
-                    .pb(ui_px(10.0))
-                    .justify_center()
-                    .child(card)
-            } else {
-                holder
-                    .top_0()
-                    .bottom_0()
-                    .right(gpui_kit::relative(1.0))
-                    .pr(ui_px(10.0))
-                    .items_center()
-                    .child(card)
-            }
+    fn keep_awake_rows(&self, cx: &Context<Self>) -> Vec<Vec<MenuRow>> {
+        let status = self.dock_state.keep_awake.status;
+        let timed = |minutes: u32| KeepAwake::Timed {
+            seconds: minutes * 60,
+        };
+        let on = status.state.filter(|(mode, _)| *mode != KeepAwake::Off);
+        let rows = [
+            ("30m", "Keep awake for 30m", timed(30)),
+            ("1h", "Keep awake for 1h", timed(60)),
+            ("5h", "Keep awake for 5h", timed(300)),
+            ("Unlimited", "Keep awake unlimited", KeepAwake::UntilStopped),
+        ]
+        .into_iter()
+        .chain(on.map(|_| ("Turn off", "Turn off", KeepAwake::Off)))
+        .map(|(label, name, mode)| {
+            MenuRow::new(
+                label,
+                label,
+                cx.listener(move |view, _: &Picked, _, cx| {
+                    view.request_keep_awake(PowerIntent::SetKeepAwake(mode), cx);
+                }),
+            )
+            .name(name)
+            .enabled(!status.pending())
         });
+        vec![rows.collect()]
+    }
+
+    pub(super) fn keep_awake_button(
+        &self,
+        horizontal: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let status = self.dock_state.keep_awake.status;
+        let now = now_ms();
+        let on = status.state.filter(|(mode, _)| *mode != KeepAwake::Off);
+        let theme = &cx.cate().app;
+        let drawn = Rc::clone(&self.dock_state.keep_awake.button);
         let button = bind_button_action(
             design::icon_button(
                 "canvas-keep-awake",
                 Glyph::Coffee,
-                workspace_power::keep_awake_label(state, now),
+                workspace_power::keep_awake_label(status, now),
             )
-            .selected(on.is_some() || open),
+            .selected(on.is_some() || design::menu_shows(MENU, window, cx))
+            .disabled(status.pending()),
             cx,
-            |view, _, cx| view.request_keep_awake(PowerIntent::ToggleKeepAwake, cx),
+            |view, window, cx| {
+                view.close_keep_awake_menu(window, cx);
+                view.request_keep_awake(PowerIntent::ToggleKeepAwake, cx);
+            },
         );
         div()
             .id("canvas-keep-awake")
             .relative()
             .flex_none()
-            .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
-                view.hover_keep_awake(HoverPart::Trigger, *hovered, window, cx);
+            .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
+                view.hover_keep_awake(HoverPart::Trigger, *hovered, horizontal, window, cx);
             }))
             .child(button)
+            .child(
+                canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
             .children(on.map(|(_, end)| {
                 div()
                     .absolute()
@@ -198,7 +162,6 @@ impl WorkspaceCanvas {
                     .whitespace_nowrap()
                     .child(workspace_power::remaining_label(end, now))
             }))
-            .children(flyout)
             .into_any_element()
     }
 
@@ -206,9 +169,14 @@ impl WorkspaceCanvas {
         &mut self,
         part: HoverPart,
         hovered: bool,
+        horizontal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A pick, a key or a press elsewhere closed the menu meanwhile.
+        if self.dock_state.keep_awake.flyout.open && !design::menu_shows(MENU, window, cx) {
+            self.dock_state.keep_awake.flyout.close();
+        }
         let Some(delay) = self.dock_state.keep_awake.flyout.hover(part, hovered) else {
             self.dock_state.keep_awake.flyout_timer = None;
             return;
@@ -217,12 +185,67 @@ impl WorkspaceCanvas {
         self.dock_state.keep_awake.flyout_timer =
             Some(cx.spawn_in(window, async move |view, cx| {
                 timer.await;
-                let _ = view.update(cx, |view, cx| {
+                let _ = view.update_in(cx, |view, window, cx| {
                     view.dock_state.keep_awake.flyout_timer = None;
-                    if view.dock_state.keep_awake.flyout.settle() {
-                        cx.notify();
+                    if !view.dock_state.keep_awake.flyout.settle() {
+                        return;
+                    }
+                    if view.dock_state.keep_awake.flyout.open {
+                        view.open_keep_awake_menu(horizontal, window, cx);
+                    } else {
+                        view.close_keep_awake_menu(window, cx);
                     }
                 });
             }));
+    }
+
+    fn open_keep_awake_menu(
+        &mut self,
+        horizontal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let button = self.dock_state.keep_awake.button.get();
+        // Not while something is dragged, nor over another open menu.
+        if self.dock_state.background.is_some() || design::menu_open(window, cx) {
+            self.dock_state.keep_awake.flyout.close();
+            return;
+        }
+        let menu = Menu {
+            id: MENU.into(),
+            label: "Keep awake duration".into(),
+            groups: self.keep_awake_rows(cx),
+            at: if horizontal {
+                At::Above(button)
+            } else {
+                At::Left(button)
+            },
+        };
+        let view = cx.weak_entity();
+        design::show_flyout(
+            menu,
+            move |over, window, cx| {
+                let _ = view.update(cx, |view, cx| {
+                    view.hover_keep_awake(HoverPart::Menu, over, horizontal, window, cx);
+                });
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// The status may change while the menu is open.
+    pub(super) fn refresh_keep_awake_menu(&self, window: &Window, cx: &mut Context<Self>) {
+        if design::menu_shows(MENU, window, cx) {
+            design::update_menu(MENU, self.keep_awake_rows(cx), window, cx);
+        }
+    }
+
+    fn close_keep_awake_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if design::menu_shows(MENU, window, cx) {
+            design::close_menu(window, cx);
+        }
+        cx.notify();
     }
 }

@@ -1,8 +1,9 @@
 //! The window's one menu (Electron `ContextMenu` and `Menu`), at the pointer
-//! or under the button that opened it. Every row has the same keys: Up and
+//! or beside the button that opened it. Every row has the same keys: Up and
 //! Down move, Home and End jump, Enter picks, 1 to 9 pick a row, Right opens
 //! a submenu, Left leaves it, Escape and Tab close. A row names the action it
-//! runs to show that action's current key. A window root draws `layer`.
+//! runs to show that action's current key. An open menu takes new content
+//! through `update_menu`. A window root draws `layer`.
 
 use super::{
     ActiveCateTheme,
@@ -22,6 +23,8 @@ const MIN_WIDTH: f32 = 200.0;
 const MAX_WIDTH: f32 = 320.0;
 /// Kept free around a menu.
 const MARGIN: f32 = 8.0;
+/// Between a flyout and its button.
+const FLYOUT_GAP: f32 = 10.0;
 
 /// What a row's handler gets, so `Context::listener` can make one.
 pub(in crate::native_ui) struct Picked;
@@ -41,6 +44,8 @@ enum Does {
 pub(in crate::native_ui) struct MenuRow {
     id: SharedString,
     label: SharedString,
+    /// The accessible name, where the label alone is not one.
+    name: Option<SharedString>,
     enabled: bool,
     keys: Option<Keys>,
     does: Does,
@@ -67,12 +72,17 @@ impl MenuRow {
         label: impl Into<SharedString>,
         pick: impl Fn(&Picked, &mut Window, &mut App) + 'static,
     ) -> Self {
+        Self::of(id.into(), label.into(), Does::Pick(Rc::new(pick)))
+    }
+
+    fn of(id: SharedString, label: SharedString, does: Does) -> Self {
         Self {
-            id: id.into(),
-            label: label.into(),
+            id,
+            label,
+            name: None,
             enabled: true,
             keys: None,
-            does: Does::Pick(Rc::new(pick)),
+            does,
         }
     }
 
@@ -81,13 +91,13 @@ impl MenuRow {
         label: impl Into<SharedString>,
         groups: Vec<Vec<MenuRow>>,
     ) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            enabled: groups.iter().any(|group| !group.is_empty()),
-            keys: None,
-            does: Does::Open(groups),
-        }
+        let enabled = groups.iter().any(|group| !group.is_empty());
+        Self::of(id.into(), label.into(), Does::Open(groups)).enabled(enabled)
+    }
+
+    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -122,7 +132,23 @@ pub(in crate::native_ui) enum At {
     /// Under this button, lined up with its right edge. Opening it again
     /// closes the menu.
     Button(Bounds<Pixels>),
+    /// A flyout above this button, over its middle.
+    Above(Bounds<Pixels>),
+    /// A flyout to the left of this button, lined up with its bottom.
+    Left(Bounds<Pixels>),
 }
+
+impl At {
+    fn button(&self) -> Option<&Bounds<Pixels>> {
+        match self {
+            Self::Pointer(_) => None,
+            Self::Button(button) | Self::Above(button) | Self::Left(button) => Some(button),
+        }
+    }
+}
+
+/// What to do when the pointer comes over a menu or leaves it.
+type Hover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// The open menu of each window.
 #[derive(Default)]
@@ -147,15 +173,34 @@ pub(in crate::native_ui) fn install_menus(cx: &mut App) {
 
 /// Opens `menu` in this window in place of the one open there.
 pub(in crate::native_ui) fn show_menu(menu: Menu, window: &mut Window, cx: &mut App) {
-    let toggled = matches!(menu.at, At::Button(_))
-        && open_in(window, cx).is_some_and(|open| open.at == menu.at);
+    open_menu(menu, None, window, cx);
+}
+
+/// Like `show_menu`, for a flyout that closes again once the pointer has left
+/// it and its button.
+pub(in crate::native_ui) fn show_flyout(
+    menu: Menu,
+    hover: impl Fn(bool, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_menu(menu, Some(Rc::new(hover)), window, cx);
+}
+
+fn open_menu(menu: Menu, hover: Option<Hover>, window: &mut Window, cx: &mut App) {
+    let toggled =
+        menu.at.button().is_some() && open_in(window, cx).is_some_and(|open| open.at == menu.at);
     close_menu(window, cx);
     if toggled || menu.groups.iter().all(Vec::is_empty) {
         return;
     }
     let before = window.focused(cx);
     let at = menu.at;
-    let list = cx.new(|cx| MenuList::new(menu.id, menu.label, menu.groups, window, cx));
+    let list = cx.new(|cx| {
+        let mut list = MenuList::new(menu.id, menu.label, menu.groups, window, cx);
+        list.hover = hover;
+        list
+    });
     list.read(cx).focus.clone().focus(window, cx);
     cx.global_mut::<OpenMenus>().0.insert(
         window.window_handle().window_id(),
@@ -200,6 +245,26 @@ pub(in crate::native_ui) fn menu_open(window: &Window, cx: &App) -> bool {
     open_in(window, cx).is_some()
 }
 
+/// Whether the menu open in this window is the one called `id`.
+pub(in crate::native_ui) fn menu_shows(id: &str, window: &Window, cx: &App) -> bool {
+    open_in(window, cx).is_some_and(|open| open.list.read(cx).id == id)
+}
+
+/// Replaces what the menu `id` offers while it is open; the active row stays
+/// the active one.
+pub(in crate::native_ui) fn update_menu(
+    id: &str,
+    groups: Vec<Vec<MenuRow>>,
+    window: &Window,
+    cx: &mut App,
+) {
+    let list = open_in(window, cx).map(|open| open.list.clone());
+    let Some(list) = list.filter(|list| list.read(cx).id == id) else {
+        return;
+    };
+    list.update(cx, |list, cx| list.replace(groups, cx));
+}
+
 /// The open menu, drawn by the window's root over everything else.
 pub(in crate::native_ui) fn menu_layer(window: &Window, cx: &App) -> Option<AnyElement> {
     let open = open_in(window, cx)?;
@@ -208,6 +273,14 @@ pub(in crate::native_ui) fn menu_layer(window: &Window, cx: &App) -> Option<AnyE
         At::Button(button) => (
             point(button.right(), button.bottom() + px(4.0)),
             Anchor::TopRight,
+        ),
+        At::Above(button) => (
+            point(button.center().x, button.top() - px(FLYOUT_GAP)),
+            Anchor::BottomCenter,
+        ),
+        At::Left(button) => (
+            point(button.left() - px(FLYOUT_GAP), button.bottom()),
+            Anchor::BottomRight,
         ),
     };
     Some(
@@ -236,7 +309,21 @@ struct MenuList {
     parent: Option<gpui_kit::WeakEntity<MenuList>>,
     /// Where it was drawn.
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    hover: Option<Hover>,
     _leaves: Subscription,
+}
+
+/// The rows of `groups` in one list, and where each group after the first
+/// starts.
+fn joined(groups: Vec<Vec<MenuRow>>) -> (Vec<MenuRow>, Vec<usize>) {
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    for group in groups.into_iter().filter(|group| !group.is_empty()) {
+        if !rows.is_empty() {
+            starts.push(rows.len());
+        }
+        rows.extend(group);
+    }
+    (rows, starts)
 }
 
 impl MenuList {
@@ -256,13 +343,7 @@ impl MenuList {
                 close_later(cx.entity_id(), window, cx);
             }
         });
-        let (mut rows, mut starts) = (Vec::new(), Vec::new());
-        for group in groups.into_iter().filter(|group| !group.is_empty()) {
-            if !rows.is_empty() {
-                starts.push(rows.len());
-            }
-            rows.extend(group);
-        }
+        let (rows, starts) = joined(groups);
         Self {
             id,
             label,
@@ -273,7 +354,27 @@ impl MenuList {
             sub: None,
             parent: None,
             bounds: Rc::default(),
+            hover: None,
             _leaves: leaves,
+        }
+    }
+
+    fn replace(&mut self, groups: Vec<Vec<MenuRow>>, cx: &mut Context<Self>) {
+        let seen = |list: &Self| {
+            let rows = list.rows.iter();
+            rows.map(|row| (row.id.clone(), row.label.clone(), row.enabled))
+                .collect::<Vec<_>>()
+        };
+        let before = seen(self);
+        let active = self.nav.active.map(|index| self.rows[index].id.clone());
+        self.close_sub(cx);
+        (self.rows, self.starts) = joined(groups);
+        self.nav.active =
+            active.and_then(|id| self.rows.iter().position(|row| row.enabled && row.id == id));
+        // This also runs while the window draws, which must not ask for
+        // another frame each time.
+        if seen(self) != before {
+            cx.notify();
         }
     }
 
@@ -439,7 +540,7 @@ impl Render for MenuList {
                     .focusable(false)
                     .disabled(!enabled)
                     .role(Role::MenuItem)
-                    .accessibility_label(row.label.clone())
+                    .accessibility_label(row.name.clone().unwrap_or_else(|| row.label.clone()))
                     .when(opens, |row| row.aria_expanded(sub.is_some()))
                     .relative()
                     .flex_none()
@@ -522,13 +623,15 @@ impl Render for MenuList {
             .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .when_some(self.hover.clone(), |list, hover| {
+                list.on_hover(move |over, window, cx| hover(*over, window, cx))
+            })
             .when(self.parent.is_none(), |list| {
                 list.on_mouse_down_out(cx.listener(|list, event: &MouseDownEvent, window, cx| {
                     // Its own button closes it with the click.
-                    let on_button = open_in(window, cx).is_some_and(|open| match open.at {
-                        At::Button(button) => button.contains(&event.position),
-                        At::Pointer(_) => false,
-                    });
+                    let on_button = open_in(window, cx)
+                        .and_then(|open| open.at.button())
+                        .is_some_and(|button| button.contains(&event.position));
                     if !on_button && !list.covers(event.position, cx) {
                         close_later(cx.entity_id(), window, cx);
                     }
