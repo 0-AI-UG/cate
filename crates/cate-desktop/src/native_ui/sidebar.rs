@@ -15,6 +15,7 @@ use super::{
     sidebar_menu::MenuTarget,
     worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen},
     workspace_label,
+    workspace_sections::{Section, sections},
     workspace_share::ShareIntent,
     workspace_usage::UsageIntent,
 };
@@ -440,6 +441,7 @@ impl WorkspacesView {
         index: usize,
         workspace: &DesktopWorkspace,
         current: bool,
+        in_use: bool,
         share: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -518,10 +520,12 @@ impl WorkspacesView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .when(!in_use, |name| name.opacity(0.7))
                             .child(self.snapshot.history.name(workspace))
                             .into_any_element()
                     }),
             )
+            .children(self.kept_status(workspace, cx))
             .children(share)
             .into_any_element()
     }
@@ -611,33 +615,40 @@ impl WorkspacesView {
         let update = self.update_button(unread, cx);
         let listed = &self.snapshot.history.listed;
         let mut workspaces: Vec<AnyElement> = Vec::new();
-        let mut current_shown = false;
         let mut share = share;
-        for (index, workspace) in listed.iter().enumerate() {
-            let current = workspace == folder;
-            workspaces.push(self.workspace_row(
-                index,
-                workspace,
-                current,
-                if current { share.take() } else { None },
-                cx,
-            ));
-            if current {
-                current_shown = true;
-                workspaces.push(self.expanded(folder, cx));
+        if !listed.contains(folder) {
+            workspaces.push(self.workspace_row(listed.len(), folder, true, true, share.take(), cx));
+            workspaces.push(self.expanded(folder, cx));
+        }
+        let connected = matches!(self.snapshot.screen, Screen::Workspace { .. });
+        for (section, entries) in sections(
+            listed,
+            connected.then_some(folder),
+            &self.snapshot.kept,
+            tokio::time::Instant::now(),
+        ) {
+            if entries.is_empty() {
+                continue;
             }
+            let in_use = section != Section::NotOpen;
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if !self.section_collapsed(section) {
+                for index in entries {
+                    let workspace = &listed[index];
+                    let current = workspace == folder;
+                    let share = if current { share.take() } else { None };
+                    rows.push(self.workspace_row(index, workspace, current, in_use, share, cx));
+                    if current {
+                        rows.push(self.expanded(folder, cx));
+                    }
+                }
+            }
+            workspaces.push(self.section(section, rows, cx));
         }
-        if !current_shown {
-            workspaces.insert(0, self.expanded(folder, cx));
-            workspaces.insert(
-                0,
-                self.workspace_row(listed.len(), folder, true, share.take(), cx),
-            );
-        }
+        workspaces.extend(self.background_section(cx));
         let projects = div()
             .flex()
             .flex_col()
-            .child(design::section_label("Projects", cx))
             .children(workspaces)
             .into_any_element();
         // Threads of every open workspace (legacy `ThreadList`), above
@@ -866,7 +877,7 @@ impl WorkspacesView {
 
     /// Collapses or expands a sidebar tree row, persisted in the device's
     /// shell state.
-    fn toggle_tree_collapsed(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_tree_collapsed(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(mut state) = self.snapshot.ui_state.clone() else {
             return;
         };

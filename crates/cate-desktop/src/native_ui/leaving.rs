@@ -32,7 +32,7 @@ pub(super) enum Leaving {
 }
 
 /// "Claude, npm and 2 more".
-fn work_summary(work: &[RunningWork]) -> String {
+pub(super) fn work_summary(work: &[RunningWork]) -> String {
     const SHOWN: usize = 3;
     let labels: Vec<_> = work.iter().map(|work| work.label.as_str()).collect();
     match labels.as_slice() {
@@ -137,6 +137,16 @@ pub(super) async fn confirm(
 }
 
 impl WorkspacesView {
+    /// The workspace whose screen shows, connected or not.
+    pub(super) fn shown_workspace(&self) -> Option<&DesktopWorkspace> {
+        match &self.snapshot.screen {
+            Screen::Workspace { folder, .. }
+            | Screen::OpeningFailed { folder, .. }
+            | Screen::RuntimeStopped { folder, .. } => Some(folder),
+            _ => None,
+        }
+    }
+
     /// Closes workspaces: this window leaves them, after asking when work
     /// would end, and they go from the sidebar. When the shown one closes,
     /// its nearest neighbour left in the list shows next.
@@ -158,13 +168,7 @@ impl WorkspacesView {
             let stopping = stopping.await.unwrap_or_default();
             if confirm(&view, &stopping, cx).await {
                 let _ = view.update(cx, |view, cx| {
-                    let shown = match &view.snapshot.screen {
-                        Screen::Workspace { folder, .. }
-                        | Screen::OpeningFailed { folder, .. }
-                        | Screen::RuntimeStopped { folder, .. } => Some(folder),
-                        _ => None,
-                    };
-                    let next = shown.and_then(|shown| {
+                    let next = view.shown_workspace().and_then(|shown| {
                         next_after_close(&view.snapshot.history.listed, shown, &closing)
                     });
                     view.request(Request::CloseWorkspaces { closing, next }, cx);

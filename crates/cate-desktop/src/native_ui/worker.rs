@@ -61,12 +61,14 @@ use cate_protocol::{
 };
 use cate_transport::machine::SshTarget;
 use kept::KeptWorkspaces;
+mod workspace_activity;
 use remote::{MACHINE_TIMEOUT, MachineFolders, PickedMachine, RemoteMachine};
 use std::{
     collections::BTreeMap, ffi::OsString, io, num::NonZeroU64, os::unix::ffi::OsStringExt,
     path::PathBuf, sync::Arc, thread::JoinHandle,
 };
 use tokio::sync::{mpsc, watch};
+pub(super) use workspace_activity::RunningIntent;
 
 mod browser_history;
 mod browser_page;
@@ -200,6 +202,11 @@ pub(super) enum Request {
     AskLeaving {
         workspaces: Option<Vec<DesktopWorkspace>>,
         answer: tokio::sync::oneshot::Sender<Vec<super::leaving::StoppingWorkspace>>,
+    },
+    /// A workspace running on this machine that the sidebar does not list.
+    Running {
+        root: PathBuf,
+        intent: RunningIntent,
     },
     /// Leaves workspaces on purpose and drops them from the sidebar. When
     /// the shown one closes, `next` shows.
@@ -610,6 +617,8 @@ pub(super) const STOPPED_STATUS: &str = "Workspace runtime stopped";
 #[derive(Clone)]
 pub(super) struct Snapshot {
     pub history: WorkspaceHistory,
+    /// The folders of the workspaces running on this machine.
+    pub running: Vec<PathBuf>,
     pub screen: Screen,
     pub notice: Option<String>,
     pub ssh_prompt: Option<Arc<ssh_prompt::Prompt>>,
@@ -647,6 +656,7 @@ impl Snapshot {
     fn starting() -> Self {
         Self {
             history: WorkspaceHistory::default(),
+            running: Vec::new(),
             screen: Screen::Starting,
             notice: None,
             ssh_prompt: None,
@@ -1044,10 +1054,13 @@ impl Owner {
         let observe = observe_device_settings(workspaces, self.updates.clone());
         let mut open = KeptWorkspaces::default();
         let kept = kept::observe(open.subscribe(), self.updates.clone());
+        let running =
+            workspace_activity::observe_running(workspaces.running_here(), self.updates.clone());
         let result = tokio::select! {
             result = self.drive_screens(workspaces, browser_updates, terminal_palette, &mut open) => result,
             never = observe => match never {},
             never = kept => match never {},
+            never = running => match never {},
         };
         result.and(open.finish(self.quit_blockers.restarting()).await)
     }
@@ -1389,6 +1402,10 @@ impl Owner {
                         answer,
                     } => {
                         drive_state.open.answer_leaving(None, wanted, answer).await;
+                        continue;
+                    }
+                    Request::Running { root, intent } => {
+                        self.serve_running(workspaces, root, intent);
                         continue;
                     }
                     Request::CloseWorkspaces { closing, next } => {
@@ -3338,6 +3355,9 @@ impl Owner {
                 }) => {
                     let shown = connection.client_mut().map(|client| (&folder, client));
                     open.answer_leaving(shown, wanted, answer).await;
+                }
+                Some(Request::Running { root, intent }) => {
+                    self.serve_running(workspaces, root, intent);
                 }
                 Some(Request::CloseWorkspaces { closing, next }) => {
                     let closes = closing.contains(&folder);

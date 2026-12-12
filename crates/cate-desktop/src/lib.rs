@@ -43,7 +43,7 @@ pub use app::{
     DesktopTrustPrompt, DesktopWindowOpening, DesktopWindowRequest, DesktopWindowStart,
     DesktopWorkspace, DesktopWorkspaceConnection, DesktopWorkspaces, DeviceWorkspaceHistory,
     DirectSelectedWorkspace, MarkdownDiagramBlock, NotificationPreferenceChange, PreparedWorkspace,
-    WorkspaceHistorySnapshot, is_pdf_path,
+    RunningHere, WorkspaceHistorySnapshot, is_pdf_path,
 };
 #[cfg(target_os = "macos")]
 pub use app::{

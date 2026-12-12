@@ -35,7 +35,7 @@ mod workspace_registry;
 mod workspace_stop;
 #[cfg(unix)]
 pub use workspace_registry::{
-    WorkspaceOverlap, WorkspaceStartupRegistry, inspect_workspace_overlap,
+    WorkspaceOverlap, WorkspaceStartupRegistry, active_workspaces, inspect_workspace_overlap,
 };
 #[cfg(unix)]
 pub use workspace_stop::{

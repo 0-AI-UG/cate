@@ -132,6 +132,17 @@ fn an_open_workspace_that_is_not_shown_keeps_its_work_until_it_is_closed() {
         assert!(terminals.terminals.iter().all(|entry| entry.exit.is_none()));
         assert_eq!(terminals.terminals.len(), 1);
 
+        // Both run on this machine; asking about one leaves it running.
+        let running = workspaces.running_here();
+        let mut roots = vec![paths.workspace().to_owned(), second.canonicalize().unwrap()];
+        roots.sort();
+        assert_eq!(running.list().await.unwrap(), roots);
+        let work = running.work(paths.workspace()).await.unwrap();
+        assert_eq!(work.len(), 1);
+        assert_eq!(work[0].label, "sleep");
+        let still = kept(&mut states, |state| state.terminals.is_some()).await;
+        assert_eq!(still.terminals.unwrap().epoch, epoch);
+
         let mut outcomes = open_workspaces
             .leave_outcomes(Some(std::slice::from_ref(&location)))
             .await;
@@ -212,6 +223,55 @@ fn showing_a_kept_workspace_again_finds_the_same_runtime() {
         assert_eq!(epoch(&again), before);
         Box::pin(open_workspaces.keep(again)).await.unwrap();
         open_workspaces.leave_all().await.unwrap();
+        wait_for_runtime_reaping(workspaces.host()).await;
+        assert!(desktop.finish_exit().await.unwrap().is_empty());
+    }));
+}
+
+#[test]
+fn a_workspace_running_in_the_background_stops_when_asked() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let root = fixture.root().join("engines");
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root,
+            release_key: key,
+            client_name: "background workspaces".into(),
+            client_features: vec![],
+            idle_grace: Duration::from_secs(60),
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        workspaces
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+        let running = workspaces.running_here();
+        assert!(running.list().await.unwrap().is_empty());
+
+        // Dropped, not left: its runtime goes on without a client.
+        let first = open(workspaces, paths.workspace()).await;
+        let mut open_workspaces = OpenWorkspaces::default();
+        Box::pin(open_workspaces.keep(first)).await.unwrap();
+        open_workspaces.release_all().await.unwrap();
+        assert_eq!(running.list().await.unwrap(), [paths.workspace()]);
+        assert!(running.work(paths.workspace()).await.unwrap().is_empty());
+
+        running.stop(paths.workspace()).await.unwrap();
+        timeout(Duration::from_secs(8), async {
+            while !running.list().await.unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the stopped workspace must leave the list");
+        assert!(running.work(paths.workspace()).await.is_err());
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));

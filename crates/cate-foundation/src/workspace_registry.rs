@@ -1,4 +1,7 @@
-use crate::{FileLockMode, JsonStore, Load, PrivateFileLock, paths::WorkspacePaths};
+use crate::{
+    FileLockMode, JsonStore, Load, PrivateFileLock,
+    paths::{DataPaths, WorkspacePaths},
+};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, open, statat, unlinkat};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -376,27 +379,7 @@ fn find_overlap(
         if !has_live_owner {
             continue;
         }
-        // An active registration is another owner's state: never quarantine
-        // or repair it from a probing startup.
-        let record = JsonStore::new(
-            &entry.path().join(ROOT_RECORD),
-            MAX_RECORD_BYTES,
-            RootRecord::valid,
-        )
-        .map_err(io::Error::other)?
-        .read_only()
-        .map_err(io::Error::other)?
-        .ok_or_else(|| invalid("active runtime has no workspace registration"))?;
-        let active = record.path();
-        let active_paths = WorkspacePaths::new(
-            &active,
-            &crate::paths::DataPaths::new(requested.data_root())?,
-        )?;
-        if active_paths.workspace() != active || active_paths.runtime_id().as_bytes() != bytes {
-            return Err(invalid(
-                "active workspace registration does not match its canonical identity",
-            ));
-        }
+        let active = active_root(&entry.path(), bytes, requested.data_root())?;
         if active != requested.workspace()
             && (active.starts_with(requested.workspace())
                 || requested.workspace().starts_with(&active))
@@ -414,4 +397,53 @@ fn find_overlap(
         return Err(invalid(REGISTRATION_LIMIT));
     }
     Ok(None)
+}
+
+/// The root a live registration in `directory` names. It is another owner's
+/// state: a reader never quarantines or repairs it.
+fn active_root(directory: &Path, id: &[u8], data_root: &Path) -> io::Result<PathBuf> {
+    let record = JsonStore::new(
+        &directory.join(ROOT_RECORD),
+        MAX_RECORD_BYTES,
+        RootRecord::valid,
+    )
+    .map_err(io::Error::other)?
+    .read_only()
+    .map_err(io::Error::other)?
+    .ok_or_else(|| invalid("active runtime has no workspace registration"))?;
+    let active = record.path();
+    let paths = WorkspacePaths::new(&active, &DataPaths::new(data_root)?)?;
+    if paths.workspace() != active || paths.runtime_id().as_bytes() != id {
+        return Err(invalid(
+            "active workspace registration does not match its canonical identity",
+        ));
+    }
+    Ok(active)
+}
+
+/// The roots of every workspace a runtime runs for on this machine, sorted.
+/// Only reads: it starts, repairs and creates nothing. A registration that
+/// cannot be read is left out.
+pub fn active_workspaces(data: &DataPaths) -> io::Result<Vec<PathBuf>> {
+    let directory = data.root.join("workspaces");
+    let _guard =
+        match PrivateFileLock::try_existing(&directory.join(REGISTRY_LOCK), FileLockMode::Shared) {
+            Ok(guard) => guard,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+    let mut active = Vec::new();
+    for entry in fs::read_dir(&directory)?.take(MAX_REGISTRY_SCAN_ENTRIES) {
+        let entry = entry?;
+        let live =
+            PrivateFileLock::try_existing(&entry.path().join(ACTIVITY), FileLockMode::Exclusive)
+                .is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock);
+        if live
+            && let Ok(root) = active_root(&entry.path(), entry.file_name().as_bytes(), &data.root)
+        {
+            active.push(root);
+        }
+    }
+    active.sort();
+    Ok(active)
 }

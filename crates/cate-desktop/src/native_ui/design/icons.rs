@@ -513,6 +513,7 @@ glyphs! {
     Sparkles => "sparkles",
     Square => "square",
     Terminal => "terminal",
+    TriangleAlert => "triangle-alert",
     Undo2 => "undo-2",
     Users => "users",
     Wrench => "wrench",

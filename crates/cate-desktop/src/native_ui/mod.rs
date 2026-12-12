@@ -70,6 +70,7 @@ mod worker;
 mod workspace_opening;
 mod workspace_picker;
 mod workspace_power;
+mod workspace_sections;
 mod workspace_settings;
 mod workspace_share;
 mod workspace_usage;

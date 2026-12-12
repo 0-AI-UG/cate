@@ -128,3 +128,39 @@ fn resolves_data_symlinks_and_rejects_links_into_project_or_dangling_links() {
     );
     assert!(fs::read_dir(&workspace).unwrap().next().is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn active_workspaces_are_the_ones_a_runtime_holds() {
+    use cate_foundation::{WorkspaceStartupRegistry, active_workspaces, prepare_private_directory};
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+
+    let fixture = TestRun::new_in(std::path::Path::new("/tmp")).unwrap();
+    let data = DataPaths::new(&fixture.root().join("d")).unwrap();
+    assert!(active_workspaces(&data).unwrap().is_empty());
+    assert!(!data.root.exists(), "listing must not create data");
+
+    let mut leases = Vec::new();
+    for name in ["b", "a"] {
+        let folder = fixture.root().join(name);
+        fs::create_dir(&folder).unwrap();
+        let paths = WorkspacePaths::new(&folder, &data).unwrap();
+        prepare_private_directory(paths.directory()).unwrap();
+        let registry = paths.data_root().join("workspaces");
+        let socket = UnixListener::bind(paths.socket()).unwrap();
+        fs::set_permissions(paths.socket(), fs::Permissions::from_mode(0o600)).unwrap();
+        let lease = WorkspaceStartupRegistry::acquire(&registry)
+            .unwrap()
+            .register(&paths)
+            .unwrap();
+        leases.push((paths.workspace().to_owned(), lease, socket));
+    }
+    let [b, a] = [0, 1].map(|index| leases[index].0.clone());
+    assert_eq!(active_workspaces(&data).unwrap(), [a.clone(), b]);
+
+    // A runtime that exited, and one whose folder is gone, are not listed.
+    drop(leases.remove(0));
+    assert_eq!(active_workspaces(&data).unwrap(), std::slice::from_ref(&a));
+    fs::remove_dir(&a).unwrap();
+    assert!(active_workspaces(&data).unwrap().is_empty());
+}

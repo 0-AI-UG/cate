@@ -8,7 +8,7 @@ use super::{
     design::{ActiveCateTheme, metrics::ROW_HEIGHT},
     palette::ShellCommand,
     shell::SettingsPage,
-    worker::Screen,
+    worker::{Request, Screen},
 };
 use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
@@ -24,6 +24,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum MenuTarget {
@@ -31,6 +32,8 @@ pub(super) enum MenuTarget {
     Panel(PanelId),
     /// Two or more selected workspace rows (legacy bulk menu).
     Selection(usize),
+    /// A workspace running in the background.
+    Background(PathBuf),
 }
 
 pub(super) struct SidebarMenu {
@@ -49,6 +52,8 @@ pub(super) struct PanelRename {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item {
+    OpenWorkspace,
+    StopWorkspace,
     SelectWorkspace,
     Share,
     WorkspaceSettings,
@@ -65,6 +70,8 @@ enum Item {
 impl Item {
     fn label(self) -> &'static str {
         match self {
+            Self::OpenWorkspace => "Open Workspace",
+            Self::StopWorkspace => "Stop Workspace",
             Self::SelectWorkspace => "Select Workspace",
             Self::Share => "Share Workspace…",
             Self::WorkspaceSettings => "Workspace Settings…",
@@ -173,6 +180,13 @@ impl WorkspacesView {
                 "Workspace Menu",
             ),
             MenuTarget::Panel(_) => (panel_items(), "Panel Menu"),
+            MenuTarget::Background(_) => (
+                vec![
+                    vec![(Item::OpenWorkspace, true)],
+                    vec![(Item::StopWorkspace, true)],
+                ],
+                "Workspace Menu",
+            ),
             MenuTarget::Selection(_) => {
                 (vec![vec![(Item::CloseSelected, true)]], "Workspaces Menu")
             }
@@ -259,6 +273,12 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         match (target, item) {
+            (MenuTarget::Background(root), Item::OpenWorkspace) => {
+                self.request(Request::Open(root.clone()), cx)
+            }
+            (MenuTarget::Background(root), Item::StopWorkspace) => {
+                self.stop_background(root, window, cx)
+            }
             (MenuTarget::Selection(_), _) => self.close_selected_workspaces(window, cx),
             (MenuTarget::Workspace(workspace), Item::RenameWorkspace) => {
                 self.begin_workspace_rename(workspace.clone(), window, cx)

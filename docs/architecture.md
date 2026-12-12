@@ -1667,6 +1667,12 @@ Publishing a synchronized saved local or machine workspace rechecks membership
 under the same history lock as Forget. A forgotten entry withdraws that pending
 open and leaves the workspace out of history.
 
+The sidebar lists a workspace as in use while it is connected, connecting or for
+a minute after its connection dropped, and as not open otherwise. Below them it
+lists the workspaces running on this machine that it does not show, which can be
+opened or, after a question when work would end, stopped. Reading that list never
+starts a runtime.
+
 Opening proceeds through connection, compatibility, initial document and trust.
 Disconnected workspaces remain visible but inert with actionable state, while
 other workspaces and the sidebar remain usable: the desktop covers the workspace's

@@ -1,6 +1,7 @@
 //! The workspaces this window has open and does not show, and how it leaves
 //! workspaces (architecture 7.4).
 
+use super::super::workspace_sections::placement_changes_at;
 use super::{super::leaving::StoppingWorkspace, *};
 use cate_desktop::{OpenWorkspace, OpenWorkspaces};
 use tokio::sync::oneshot;
@@ -12,16 +13,31 @@ pub(super) struct KeptWorkspaces {
     scopes: Vec<(DesktopWorkspace, ssh_prompt::Scope)>,
 }
 
-/// Keeps the window snapshot's `kept` workspaces current.
+/// Keeps the window snapshot's `kept` workspaces current, also when one
+/// goes to "Not open" by time alone.
 pub(super) async fn observe(
     mut open: watch::Receiver<BTreeMap<u64, OpenWorkspace>>,
     updates: watch::Sender<Snapshot>,
 ) -> std::convert::Infallible {
     loop {
         let kept = Arc::new(open.borrow_and_update().clone());
+        let now = tokio::time::Instant::now();
+        let moves = kept
+            .values()
+            .filter_map(|workspace| placement_changes_at(workspace.connection, now))
+            .min();
         updates.send_modify(|snapshot| snapshot.kept = kept);
-        if open.changed().await.is_err() {
-            std::future::pending::<()>().await;
+        let moved = async {
+            match moves {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            changed = open.changed() => if changed.is_err() {
+                std::future::pending::<()>().await;
+            },
+            () = moved => {}
         }
     }
 }
@@ -161,6 +177,10 @@ impl Owner {
                     *next_open = next.map(NextOpen::Saved);
                 }
                 closes
+            }
+            Some(Request::Running { root, intent }) => {
+                self.serve_running(workspaces, root, intent);
+                false
             }
             request => Self::withdraws_open(&self.updates, request.as_ref()),
         }

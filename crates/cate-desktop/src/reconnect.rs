@@ -2355,7 +2355,21 @@ impl LocalReconnectSession {
         if self.stoppable_epoch()? != &status.epoch || !displayed.is_active() {
             return Err(stale_stop());
         }
-        let outcome = if status.readiness != rpc::Readiness::Idle {
+        let outcome = self.request_stop(status).await?;
+        if outcome == rpc::UpdateOutcome::Committed {
+            self.observe_runtime_stop(WorkspaceStopped {
+                epoch: status.epoch.clone(),
+            });
+        }
+        Ok(outcome)
+    }
+
+    async fn request_stop(
+        &mut self,
+        status: &cate_protocol::runtime_rpc::StopStatus,
+    ) -> io::Result<cate_protocol::runtime_rpc::UpdateOutcome> {
+        use cate_protocol::runtime_rpc as rpc;
+        if status.readiness != rpc::Readiness::Idle {
             self.session
                 .runtime_request::<rpc::CommitConfirmedStop>(status)
                 .await
@@ -2364,13 +2378,20 @@ impl LocalReconnectSession {
                 .runtime_request::<rpc::CommitIdleStop>(status)
                 .await
         }
-        .map_err(io::Error::other)?;
-        if outcome == rpc::UpdateOutcome::Committed {
-            self.observe_runtime_stop(WorkspaceStopped {
-                epoch: status.epoch.clone(),
-            });
+        .map_err(io::Error::other)
+    }
+
+    /// Stops the connected runtime for everyone, with its running work. The
+    /// person was asked before.
+    pub(crate) async fn stop_runtime(&mut self) -> io::Result<()> {
+        let status = self.runtime_stop_readiness().await?;
+        match self.request_stop(&status).await? {
+            cate_protocol::runtime_rpc::UpdateOutcome::Committed => {
+                self.stop();
+                Ok(())
+            }
+            _ => Err(io::Error::other("the runtime did not stop")),
         }
-        Ok(outcome)
     }
 
     fn stoppable_epoch(&self) -> io::Result<&EpochId> {

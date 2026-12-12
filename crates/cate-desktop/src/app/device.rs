@@ -342,6 +342,9 @@ impl DesktopDevice {
     }
 }
 
+mod running_here;
+pub use running_here::RunningHere;
+
 pub struct DesktopWorkspaces {
     closed: bool,
     history: DeviceWorkspaceHistory,

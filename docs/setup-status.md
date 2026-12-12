@@ -335,7 +335,9 @@ in Git history and the sibling checkout.
 - Sidebar: workspaces, panel tree grouped by worktree, agent threads as
   Electron's cards (workspace, Working or Needs you, hover Snooze and Settle)
   with projects between attention and work, collaborator avatars on the shown
-  workspace's row, What's New and Electron's update icon button (Check for
+  workspace's row, the collapsible sections Workspaces, Shared with you, Not
+  open (after a minute without a connection) and Running in background (open or
+  stop what still runs on this machine), What's New and Electron's update icon button (Check for
   updates, Restart to update, Update failed. Click to retry.). Restart to
   update opens the update dialog. The plus button and Command-O
   open the workspace picker over the workspace. Multi-select, reorder, rename, close,
